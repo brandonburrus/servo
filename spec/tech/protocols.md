@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Protocols
-description: "Wire and log formats: the dispatcher protocol, the event schema, the planned session connection, and the external plugin protocol."
+description: "Wire and log formats: the dispatcher protocol, the event schema, the session connection, and the external plugin protocol."
 tags: [spec, tech, protocols]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
@@ -16,13 +16,13 @@ All wire types live in `servo-agent-sdk` (MIT), under the `servo_agent_sdk::prot
 
 ## Dispatcher protocol
 
-Carries hosted command invocations from the `servo` shim client, running inside a bash process, to the session that hosts the command.
+Carries hosted command invocations from the `servo` shim client, running inside a bash process, to the session that hosts the command, and the three things a `servo` process asks that session about itself.
 
-- **Transport:** Unix domain socket at `SERVO_SOCKET`. One connection per invocation. JSON-RPC 2.0 messages, one per line (NDJSON, UTF-8, `\n`-terminated). The socket file is mode `0600`; if the mode cannot be set, the socket is removed and startup fails.
+- **Transport:** Unix domain socket at `SERVO_SOCKET`. One connection per request. JSON-RPC 2.0 messages, one per line (NDJSON, UTF-8, `\n`-terminated). The socket file is mode `0600`; if the mode cannot be set, the socket is removed and startup fails.
 - **Limits:** at most 64 connections are served at once; a connection over the cap is closed without a frame. A connection has 5 seconds to send its request line before it is closed without a frame. Closing the session refuses new invocations and aborts the connection tasks still serving accepted connections.
-- **Auth:** every request carries `token`, the value of `SERVO_TOKEN`. The token is compared in constant time from a small envelope before the rest of the request is decoded; a mismatch returns error `-32001` and closes the connection even if the rest of the line is malformed. Each `bash` call, background job, and command a person typed gets a token of its own, and what it starts holds that token, so an invocation is recorded and permitted as part of what started it ([permissions](permissions.md#how-a-command-is-decided)). A token authorizes every command the session exposes. One whose holder has ended still names it for the life of the session, and its invocations then belong to no call. The same goes for a connection from a process that does not descend from the one the holder started.
+- **Auth:** every request carries `token`, the value of `SERVO_TOKEN`. The token is compared in constant time from a small envelope before the rest of the request is decoded; a mismatch returns error `-32001` and closes the connection even if the rest of the line is malformed. Each `bash` call, background job, and command a person typed gets a token of its own, and what it starts holds that token, so an invocation is recorded and permitted as part of what started it ([permissions](permissions.md#how-a-command-is-decided)). A token authorizes every command the session exposes, and the one a person's `!` command got also says the caller is the person's while that command runs ([ADR-0074](../adr/0074-person-commands-and-learned-secrets.md)). One whose holder has ended still names it for the life of the session, and its invocations then belong to no call. The same goes for a connection from a process that does not descend from the one the holder started.
 - **Client constraints:** the shim uses blocking std I/O only, so startup does not pay for an async runtime.
-- **Shims:** a session installs one symlink per hosted command in `<session>/bin/`, each pointing at the `servo` binary, and prepends that directory to the shell's `PATH`. The binary is a shim only when `SERVO_SOCKET` is set and `argv[0]` resolves to an executable in the session's own `bin/`, the `PATH` entry spelled `<SERVO_SESSION_ID>/bin`, wherever it sits (a venv activation or a login shell puts directories ahead of it); `argv[0]`'s basename then names the command, and a command cannot take the program's own name. A renamed or symlinked install elsewhere runs the harness, not a shim. A name that another binary on the resolved `PATH` already answers to is printed as a startup warning, because inside the session the shim wins. A hosted command that declares `Command::requires_owner` is installed only on an owner-capable session: an ownerless session (headless or child) has no shim for it, leaves it out of its prompt index and server catalog, and refuses a direct invocation as unknown.
+- **Shims:** a session installs one symlink per hosted command in `<session>/bin/`, each pointing at the `servo` binary, and prepends that directory to the shell's `PATH`. The binary is a shim only when `SERVO_SOCKET` is set and `argv[0]` resolves to an executable in the session's own `bin/`, the `PATH` entry spelled `<SERVO_SESSION_ID>/bin`, wherever it sits (a venv activation or a login shell puts directories ahead of it); `argv[0]`'s basename then names the command, and a command cannot take the program's own name. A renamed or symlinked install elsewhere runs the harness, not a shim. A name that another binary on the resolved `PATH` already answers to is printed as a startup warning, because inside the session the shim wins. The session also links the running binary into that directory under its own file name, so `servo` in a command is the build the session runs; that name is the program and never a shim, and every session has the link and the socket, one that hosts no command included. A hosted command that declares `Command::requires_owner` is installed only on an owner-capable session: an ownerless session (headless or child) has no shim for it, leaves it out of its prompt index and server catalog, and refuses a direct invocation as unknown.
 - **`--help`:** `--help` and `-h` never reach the plugin. The server answers from the command's `CommandSpec::help` and exits 0, so a command cannot be broken by the one invocation every user tries first.
 
 ### `command.invoke` (client → server, request)
@@ -39,7 +39,7 @@ Carries hosted command invocations from the `servo` shim client, running inside 
 ```
 
 - `stdin_b64` is non-null only when the shim's stdin is not a TTY and not `/dev/null`. The shim reads it to EOF, capped at 8 MiB, which is also the server's cap; above it the shim refuses locally with exit 2 rather than growing the session's memory. A command that returns `Err` after reading stdin is answered `-32003`.
-- `env` carries the caller's environment as the shim inherited it, including the `SERVO_*` variables the host added. The host is authoritative: `Server::invoke` filters it to `SERVO_*` names plus the command spec's `env_allowlist`, and the external-command runner applies the same allowlist again. Allowlist entries are validated at startup (`^[A-Za-z_][A-Za-z0-9_]*$`, unique, never `SERVO_*`). Values never appear in logs, events, or errors from the filter. A caller cannot grant itself a variable the command spec did not allow. The session wiring is the host's own: it sets `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and `SERVO_BASH=1` on every invocation, over whatever the caller sent; a caller's `SERVO_SESSION_ID`, `SERVO_HOME`, and `SERVO_CONFIG` are always dropped (and the caller's session id stays dropped when the dispatcher hosts no session), because an executor grants socket access to whatever `SERVO_SOCKET` names and a command cannot redirect the host's configuration. A caller-supplied `cwd` must be an absolute path to an existing directory; anything else is refused with `-32003` before the command is spawned.
+- `env` carries the caller's environment as the shim inherited it, including the `SERVO_*` variables the host added. The host is authoritative: `Server::invoke` filters it to `SERVO_*` names plus the command spec's `env_allowlist`, and the external-command runner applies the same allowlist again. Allowlist entries are validated at startup (`^[A-Za-z_][A-Za-z0-9_]*$`, unique, never `SERVO_*`). Values never appear in logs, events, or errors from the filter. A caller cannot grant itself a variable the command spec did not allow. The session wiring is the host's own: it sets `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and `SERVO_BASH=1` on every invocation, over whatever the caller sent, except that `SERVO_TOKEN` stays the caller's, so what the command starts speaks for whoever invoked it. It leaves the marker off only for one that presents the running `!` command's token from a process that does not carry the marker ([ADR-0074](../adr/0074-person-commands-and-learned-secrets.md)); a caller's `SERVO_SESSION_ID`, `SERVO_HOME`, and `SERVO_CONFIG` are always dropped (and the caller's session id stays dropped when the dispatcher hosts no session), because an executor grants socket access to whatever `SERVO_SOCKET` names and a command cannot redirect the host's configuration. A caller-supplied `cwd` must be an absolute path to an existing directory; anything else is refused with `-32003` before the command is spawned.
 
 ### `command.output` (server → client, notification, 0..n)
 
@@ -59,39 +59,56 @@ Output travels in frames of at most 64 KiB, one per write of that size, so a com
 
 | Error code | Meaning | Shim behavior |
 |---|---|---|
-| `-32600` | Not a `command.invoke` this protocol defines | stderr message, exit 1 |
+| `-32600` | Not a request this protocol defines | stderr message, exit 1 |
 | `-32001` | Bad token | stderr `servo: the session token does not match`, exit 126 |
 | `-32002` | Unknown command | stderr ``servo: `<name>` is not a command this session hosts``, exit 127 |
-| `-32003` | Command failed (plugin `Err`, a panic, or the call that invoked it was interrupted) | stderr message, exit 1 |
+| `-32003` | Command failed (plugin `Err`, a panic, or the call that invoked it was interrupted), or the session could not do what a request about it asked | stderr message, exit 1 |
 | `-32004` | Session closing | stderr message, exit 75 |
 
 An invocation the owner's permissions refuse is `-32003` with the reason.
-
-### `permissions.inherit` (client → server, request)
-
-A `servo run` started inside a session sends `{"token": "<hex>"}` and reads back what decides the calling session's commands: its mode, entries, answers, and whether the read-only list is on ([permissions](permissions.md#headless-runs)). It is private to Servo and carries no stability promise.
 
 The shim prints the server's message on one line, prefixed `servo: `, the way a command reports its own failure. Output already streamed stays streamed: a refusal is not a rollback.
 
 If the connection fails (socket missing), the shim prints `servo: session not reachable (SERVO_SOCKET=…)` and exits 69.
 
+### Requests about the session (client → server)
+
+A `servo` process inside a session asks these of it. No command runs, the answer is one response with no output frames, and a session that is closing answers `-32004`.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"session.rename","params":{"token":"<hex>","title":"parser rewrite"}}
+{"jsonrpc":"2.0","id":1,"result":{"title":"parser rewrite"}}
+```
+
+`session.rename` names the session the way `/rename` does: the title is redacted, trimmed, and cut to 60 characters, and the result is the title as stored. The session holds its own lock, so this is the only way it is named from inside (`servo session rename --current`, which reports a failure as its own and exits 2).
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"secret.resolved","params":{"token":"<hex>","name":"provider/openai"}}
+{"jsonrpc":"2.0","id":1,"result":{}}
+```
+
+`secret.resolved` carries a secret's name and never its value: the session reads it from its own secret store, which makes the value one its redactor knows, in streams already open too. Only the running `!` command's token is answered, and only from a process that command started, because a learned value can be tested against: anything else gets `-32003`, as do a name no store holds, a store failure, and a session that redacts nothing. `servo secret get` sends it before it writes a value and writes nothing on an error, a socket that is gone or refuses the connection included, nor when the secret changed while the session was reading it.
+
+`permissions.inherit` carries only the token. A `servo run` started inside a session sends it and reads back what decides the calling session's commands: its mode, entries, answers, and whether the read-only list is on ([permissions](permissions.md#headless-runs)). It is private to Servo and carries no stability promise.
+
 ## Event schema
 
 Events form the persisted log (`events.jsonl`) and the live broadcast. **Committed** events are persisted. **Transient** events (deltas) are broadcast only. Every event carries `type`. A committed one also carries `seq` (starts at 1, gap-free) and `ts`, which the SDK holds together as `Event::stamp` and reads through `seq()` and `ts()`; a line with no `ts` loads with an empty time. The SDK keeps the two vocabularies apart as `CommittedPayload` and `TransientPayload`: `Event::committed` accepts only the former and `Event::transient` only the latter, while `EventPayload` is the flat wire union (plus `Unknown`) that decodes either kind and serializes unchanged, so the JSON shape does not move.
 
-Every log's `session.created` names its `schema_version` and the `servo_version` that wrote it, and `session.resumed` repeats `schema_version` so a resumed run's `--json` stream starts with the version too. The current schema is version 5, which adds the `permission.*` events and `detail.guarded`; versions 1 through 4 stay readable through upgrades on read (`warning` becomes `session.warning`, a warning record with no stored `hint` reads as a remark, a child spec's `tools: false` becomes `no_tools`, `raw_blob` reads as `reply_blob`, and a pre-v3 `model.response` with `text`, `reasoning`, and `tool_calls` is upgraded to ordered `blocks`). Schema v3 logs keep their inline `message_ids` and `reply_blob` and are read as written; schema v4 replaces `message_ids` with a count and rolling hash and records the parsed-reply hash instead of storing the reply twice. Whole-log readers gate on the `session.created` header before decoding records: a schema version newer than this build reports the log as written by a newer Servo, naming the schema version and writer, and the CLI's hint says to upgrade; a schema version older than the minimum this build reads is corrupt. Within a supported schema, unknown fields are additive, and an unknown event type is preserved as `Unknown { type, raw }` whose raw object is kept and which folds ignore. A fork copies untouched records byte-for-byte, so fields this build does not model survive it. The gate applies to every complete record, while a torn tail is left alone. The JSON Schema of every root wire type is derived behind the SDK's `schema` feature and held to a committed snapshot in CI (`task schema:check`).
+Every log's `session.created` names its `schema_version` and the `servo_version` that wrote it, and `session.resumed` repeats `schema_version` so a resumed run's `--json` stream starts with the version too. The current schema is version 6; versions 1 through 5 stay readable through upgrades on read (`warning` becomes `session.warning`, a warning record with no stored `hint` reads as a remark, a child spec's `tools: false` becomes `no_tools`, `raw_blob` reads as `reply_blob`, and a pre-v3 `model.response` with `text`, `reasoning`, and `tool_calls` is upgraded to ordered `blocks`). Schema v3 logs keep their inline `message_ids` and `reply_blob` and are read as written; schema v4 replaces `message_ids` with a count and rolling hash and records the parsed-reply hash instead of storing the reply twice. Schema v5 adds the `agent.*` events and changes nothing about how a v4 log reads. Schema v6 adds the `permission.*` events and `detail.guarded`, and changes nothing about how a v5 log reads. Whole-log readers gate on the `session.created` header before decoding records: a schema version newer than this build reports the log as written by a newer Servo, naming the schema version and writer, and the CLI's hint says to upgrade; a schema version older than the minimum this build reads is corrupt. Within a supported schema, unknown fields are additive, and an unknown event type is preserved as `Unknown { type, raw }` whose raw object is kept and which folds ignore. A fork copies untouched records byte-for-byte, so fields this build does not model survive it. The gate applies to every complete record, while a torn tail is left alone. The JSON Schema of every root wire type is derived behind the SDK's `schema` feature and held to a committed snapshot in CI (`task schema:check`).
 
 | type | Committed | Fields |
 |---|---|---|
-| `session.created` | yes | `schema_version` (5), `session_id`, `parent_id?`, `depth` (0 for a session a person started), `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`}. `reasoning_effort` is the stored override this run started with (from a flag or a change before the first turn), absent when the model's configured default or no control applies. `forked_from` is present only in a fork: the session it was copied from, the turn it ends on (counted from 1), and the `seq` of the last record it copied; every other field is the source's ([sessions](sessions.md#forks)). |
-| `session.resumed` | yes | `schema_version` (5), `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?`. `model` and `provider` are present only when this run differs from the one the log recorded, which is what `-m` on a resume does. `reasoning_effort` is present only when this run passes `--effort`/`--thinking` with a level that differs from the stored override, or from what the log remembers for the provider and model it runs; absent leaves the recorded override in place (or leaves it cleared when the current model does not support it). |
+| `session.created` | yes | `schema_version` (6), `session_id`, `parent_id?`, `depth` (0 for a session a person started), `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`}. `reasoning_effort` is the stored override this run started with (from a flag or a change before the first turn), absent when the model's configured default or no control applies. `forked_from` is present only in a fork: the session it was copied from, the turn it ends on (counted from 1), and the `seq` of the last record it copied; every other field is the source's ([sessions](sessions.md#forks)). |
+| `session.resumed` | yes | `schema_version` (6), `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?`. `model` and `provider` are present only when this run differs from the one the log recorded, which is what `-m` on a resume does. `reasoning_effort` is present only when this run passes `--effort`/`--thinking` with a level that differs from the stored override, or from what the log remembers for the provider and model it runs; absent leaves the recorded override in place (or leaves it cleared when the current model does not support it). |
 | `session.reloaded` | yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [`{id, version}`], `api?`, `executor?` (the encoder and executor in force from here on; a fold and `meta.json` take them), `reasoning_effort_cleared?` (true when the reload withdrew the effort override; absent means it stands). Committed after an explicit `/reload` succeeds, once the session has a `session.created`; never written for a session that has not started. |
 | `model.changed` | yes | `provider`, `model`, `api`. A switch mid-session: the last one in the log is the model the session is on, and a resume starts there. |
 | `reasoning.changed` | yes | `reasoning_effort?`. The session's stored reasoning effort override changed between turns: a level sets it, and an absent field clears it to the model's default (or no control). Committed when a frontend changes or clears the override, when a model switch restores the target model's remembered level or falls back to its default when the target has no remembered level or does not declare it, or when a resume clears an unsupported override (a `/reload` says so on `session.reloaded` instead). A switch or resume that drops a remembered level the model no longer declares also commits it, even with no override in force. Levels chosen on more than one model before the first turn follow `session.created` as `model.changed` and `reasoning.changed` pairs that end on the model in use, since `session.created` holds only one. Selecting a level never changes the transcript. The event applies to the model in force at that point in the log, so replaying `session.created`, `session.resumed`, `session.reloaded`, `model.changed`, and `reasoning.changed` reconstructs each provider/model's remembered level. |
 | `session.renamed` | yes | `title`, `generated?`. The session was named: by a person (`/rename`, `servo session rename`), or with `generated: true` by the summarizer from the first message (`session.auto_title`). The title is the latest name a person gave, else the latest generated one, else the first line of the first message, so a generated name never replaces a person's, whichever landed first. The title is stored as it is shown: trimmed, one line with no control character, and cut to 60 characters with a trailing ellipsis. It is not conversation: it does not date the session. |
 | `user.message` | yes | `msg_id`, `content` [ContentPart], `steered?`. `steered` is `true` for a message delivered into a turn that was already running (`F88`) and absent for the one that opens a turn, so a log written before steering reads as it always did. A steered message is committed between rounds, after the results of the reply's calls and before the next `model.request`, and sits inside its turn between that turn's `turn.started` and `turn.finished`. |
 | `steer.refused` | yes | `turn_id`. A steered input was refused by a `user_message` hook before it committed. The surface removes that input from its steering dock; what was typed behind it stays for the session to run. |
-| `developer.message` | yes | `msg_id`, `content` [ContentPart], `trigger?` (`WakeTrigger`). A harness-authored message the model reads in the developer role, never as user input. It starts a turn like `user.message` but skips user hooks, attachments, mention and skill parsing, steering markers, and title derivation; its content is redacted like a user message. `trigger` is absent for a plain developer message. Today's only kind is `{kind:"background_jobs", count}`, set when a `job wake` settles and the terminal renders the wake note from it; the field is metadata for surfaces and does not change the fold. Unknown kinds remain readable. |
+| `developer.message` | yes | `msg_id`, `content`, `trigger?` (`WakeTrigger`), `steered?`. A harness-authored message the model reads in the developer role, never as user input. It starts a turn like `user.message`, or with `steered: true` reaches one that is running, as the notice that agents ended does; either way it skips user hooks, attachments, mention and skill parsing, and title derivation; its content is redacted like a user message. `trigger` is absent for a plain developer message. The kinds are `{kind:"background_jobs", count}`, set when a `job wake` settles, and `{kind:"agents", count}`, set when agents ended; the terminal renders the wake note from it; the field is metadata for surfaces and does not change the fold. Unknown kinds remain readable. |
+| `agent.report` | yes | `msg_id`, `content`, `agents` [{`id`, `child_id?`, `turn?`}]. What agents answered, read right after the `developer.message` that says they ended. An answer has been delivered exactly when a record like this names the agent. It runs no user hooks, names no session, and is never the owner speaking. |
 | `turn.started` | yes | `turn_id` |
 | `steering.requeued` | no | `from_turn`, `turn_id`. Input steered into `from_turn` was not read before that turn ended and now opens `turn_id` as the next turn. Broadcast when the task decides the move, before the new turn's `user.message`; the committed opening message is what a replay sees. |
 | `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_count`, `message_ids_hash`, `context_policy?`, `context_edits?`, `messages_blob?`, `tools_blob?`, `params` (object), `reasoning_effort?`, `cache_markers?`, `dialect?`, `system_prompt_sha256`, `body_sha256`, `body_len`. Schema v4 records how many identified messages the transcript held and a rolling hash of their ids rather than the full id list; `context_policy` names the policy that shaped the view and `context_edits` counts the edits in force. Older logs keep `message_ids`. `reasoning_effort` is the post-hook canonical effort the round asked for, present when one is in force. `cache_markers` is true, and otherwise absent, when the encoder marked the request for the provider's prompt cache; the markers themselves are in the wire bytes only and are never stored. `dialect` is the encoder's resolved capabilities, `{system_role, reasoning_echo, strict_tools}`, written whole when any member is off its default (`system`, `undeclared`, `false`) and omitted when all are at it, so a request that sets none of them is recorded as it is today and a replay encodes the same bytes without reading config or the models.dev cache ([ADR-0041](../adr/0041-capabilities-are-declared-or-read-from-the-catalog.md)). The typed request knobs other than `strict_tools` are recorded in `params` under their wire names. |
@@ -107,18 +124,22 @@ Every log's `session.created` names its `schema_version` and the `servo_version`
 
 `error_kind` gains `quota` and `context_length` (`S419`). `quota` is a permanent failure such as a 429 whose envelope says `insufficient_quota`, which is never retried. `context_length` is a request the model's window rejected (`context_length_exceeded`), which arrives as a 400 and is not retried. The status error behind a failed request carries the response's `{error:{type?, code?, param?}}` envelope as `api_error` (`code` is a string or a number on the wire), which decides the two kinds. A `context_length` failure sets `ContextInfo.rejected_for_length`, cleared by the next reply, so `context usage` and the context meter can say the limit was the cause ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)).
 | `model.error` | yes | `req_id`, `error_kind`, `status?`, `message` |
+| `model.side_request` | yes | `req_id` (`side_<ulid>`), `purpose` (an open string, `compaction` today), `provider`, `model`, `finish_reason`, `usage`, `latency_ms`. A plugin asked the summarizer role something apart from the conversation and got a reply ([ADR-0066](../adr/0066-compaction-keeps-the-conversation.md)). `servo usage` and budgets count its request, tokens, and cost, and never a turn. Neither its input nor its text is recorded here. |
 | `tool.started` | yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | no | `call_id`, `data` (text chunk) |
 | `tool.vetoed` | yes | `call_id`, `plugin`, `reason` |
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?` |
 | `shell.started` | yes | `shell_id`, `command`, `timeout_s`. A command a person asked the session to run, outside any turn ([ADR-0030](../adr/0030-person-run-shell-commands.md)). `shell_id` is minted as `shell_<n>` from the counter messages and turns share. `command` is the redacted copy. |
 | `shell.output` | no | `shell_id`, `data` (text chunk, redacted) |
+| `queue.changed` | no | `queue` [{`id`, `turn_id`, `steering`, `text`, `attachments?`}]. The messages a person sent that the model has not read, whole, each time the list changes: input steered into the running turn first, then the turns queued behind it. `text` is redacted and `attachments` are file names. A wake and an `ask` are not messages a person sent and are not listed, nor is one whose turn starts at once. A message leaves the list when its turn comes up, when the running turn reads or refuses it, or when it is taken back, so one that is listed can be taken back. Between a turn coming up and its `user.message` its hooks run, and the message is in neither. One the running turn ended without reading stays under the same `id`, with a turn of its own. |
 | `shell.finished` | yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`. The `tool.finished` fields less `shell_reset` and `cwd`, plus the command and the id of the message it folds to. |
 | `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified), `session_id?` (present only when the group belonged to a descendant session that the resumed session settled, at any depth; the descendant's own log records its own groups without it, so absent means the command was the session's own, and a log written before the field reads the same). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md), [ADR-0027](../adr/0027-settle-descendants-on-resume.md)). |
 | `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `turn.finished` | yes | `turn_id`, `reason` (`completed`\|`interrupted`\|`error`\|`stopped`), `stopped_by?` {`plugin`, `reason`, `kind?`, `hint?`}; `kind` is an open string, `limit` or `hook_fault` today |
-| `child.spawned` | yes | `child_id`, `kind` (`child`\|`fork`), `spec` (including `model_role` when a role other than the default was asked) |
+| `child.spawned` | yes | `child_id`, `kind` (`child`\|`fork`), `spec` (including `model_role` when a role other than the default was asked), `agent_id?` (the id of the agent the session belongs to) |
+| `agent.queued` | yes | `id`, `label`, `spec`. An agent was started, or one that had ended was continued ([subagents](subagents.md#records-and-recovery)). `spec` is the same type as `child.spawned`'s and holds the whole setup: `task` (what it was last told), `definition?` {`name`, `sha256`}, `instructions?`, `skills?` (names, read again each time the agent is opened), `model?`, `effort?`, `commands`, `limits?` {`requests?`, `tokens?`, `cost_micros?`}, `read_only?`, `unenforced?` (nothing held it to read-only, which the owner allowed), `fork?`, and `worktree?` {`source`, `branch`, `start`, `base?`}. The last one before an `agent.ended` is what the agent is held to. |
+| `agent.ended` | yes | `id`, `state` (`finished`\|`failed`\|`limited`\|`stopped`\|`interrupted`), `child_id?`, `turn?`, `reported`. An agent stopped working. `reported` is true when nothing is owed to this session about it: `agent run` printed the answer, or this session stopped it. `child_id` is absent for one that never got a session and `turn` when no turn ran. An `agent.queued` with none after it was cut off by a crash. |
 | `context.edit` | yes | `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids` [msg_id], `text?` (the summary, for `summarize` only). A change to the model's view of the transcript, committed by the `context` command or any plugin holding the session's handle ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). Every id names a logged message; a tool result has none and is edited with the message that made its call. |
 | `approval.requested` | yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` {`exit_code?`, `denials` [{`operation`, `target`}], `grant?` {`write?`, `network?`}, `guarded?` (true when a file the owner's entries refuse is among the denials, so a run without the sandbox is not on offer)} |
 | `approval.resolved` | yes | `approval_id`, `decision` (`allow_once`\|`allow_unsandboxed`\|`deny`), `by` (`user`\|`policy`\|`hook`) |
@@ -134,7 +155,8 @@ Every log's `session.created` names its `schema_version` and the `servo_version`
 | `mcp.elicitation.resolved` | yes | `server`, `request_id`, `mode`, `action` (`accept`\|`decline`\|`cancel`), `source` (`user`\|`hook`\|`policy`\|`cancel`), `reason?` (for example `no_owner`, `unsupported_mode`, `missing_url`, `invalid_schema`, `unsupported_schema`, `invalid_answer`, `cancelled`) |
 | `plugin.error` | yes | `plugin`, `point`, `message`. Emitted once per plugin per session for the first fault, naming the hook point where it happened and the error, panic, timeout, or invalid answer. |
 | `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
-| `session.notice` | yes | `kind`, `message`. A neutral outcome that needs no action, emitted for example by compaction as `kind: "compaction"`; not a warning, carries no hint, and is not part of the transcript the model sees. `kind` is an open string: a surface renders the kinds it knows (today `compaction`) and ignores any other while preserving the value in the log. |
+| `session.notice` | yes | `kind`, `message`. A neutral outcome that needs no action, emitted for example by compaction as `kind: "compaction"`; not a warning, carries no hint, and is not part of the transcript the model sees. `kind` is an open string: a surface renders the kinds it knows (today `compaction`, and `feedback`, a short status for the person) and ignores any other while preserving the value in the log. |
+| `session.progress` | no | `kind`, `message`. Something of a notice kind is running, `compaction` today, until a `session.notice` of the kind or a warning follows. Broadcast only, so a log never says something is still running after a crash. |
 | `session.warning` | yes | `code`, `message`, `hint?`. Every current producer writes a non-empty `hint` saying how to resolve the warning; the field is omitted only on records written before hints existed, which replay as a plain remark rather than as a warning missing its hint. A plugin's `SessionCtx::warn(message, hint)` commits one with the plugin's id as `code`. A blocked prompt commits one with code `user_message_blocked` and the refusing plugin and reason in `message`. A child session records its startup warnings in its own log rather than printing them: plugin configuration warnings with code `plugin`, the local log's missing-home warning with code `logging.file`, and a telemetry configuration warning with code `telemetry.export`, each with its message redacted. A resume commits one with code `prompt_cache` when the provider's prompt cache starts cold: the prompt is not the one the last request sent, or the encoder version moved (never when `caching.mode` is `none`, and never when the log holds no `model.request`). The loop commits `truncated` when a reply reaches the output token limit and `finish_reason` when a reply ends with an unenumerated finish reason, naming the value. |
 
 Planned (`S420`): `model.response` also records the served `model`,
@@ -144,7 +166,7 @@ differs from the requested one is named rather than assumed.
 
 `plugin.event` is the session-visible notification a plugin emits about its own domain. The `sandbox` plugin's `macos` executor emits `{ plugin: "sandbox", kind: "network.denied", data: { ts_ms, session_id?, command_id?, host, port, reason } }` when the egress broker refuses a destination; destination host, reason, and `command_id` are redacted before the session commits the event, and the same redacted metadata is appended as JSONL to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600` file in a real `0700` directory opened without following symlinks, `event: "sandbox.network.denied"`). If that append fails, the broker emits a `session.warning` event with code `sandbox.audit` carrying a redacted message and its hint instead of discarding the failure. No request or response content is recorded. The event is metadata only and grants nothing. The same `session.warning` code reports that the executor cannot read kernel refusals.
 
-`approval.requested` and `approval.resolved` record a request to rerun a `bash` call the sandbox refused ([executors](executors.md#escalation-on-denial)), or a command a person ran, whose `call_id` is its `shell_id` ([executors](executors.md#person-run-commands)). `detail.grant` is the narrow grant on offer, absent when only an unsandboxed run would get past the denials; `network` is `"open"` or `{"hosts": ["host:port"]}`. A `permission_request` hook may answer `allow` (granting only the offered capabilities once), `deny`, or `ask`; `by: "hook"` records a hook-made decision and skips the owner question. Both are persisted and neither adds a message.
+`approval.requested` and `approval.resolved` record a request to rerun a `bash` call the sandbox refused ([executors](executors.md#escalation-on-denial)), or a command a person ran, whose `call_id` is its `shell_id` ([executors](executors.md#person-run-commands)). Empty `denials` with no `exit_code` is a person's command asked about before it has run, because it reads a secret the sandbox blocks: the answers are `allow_unsandboxed` and `deny`. `detail.grant` is the narrow grant on offer, absent when only an unsandboxed run would get past the denials; `network` is `"open"` or `{"hosts": ["host:port"]}`. A `permission_request` hook may answer `allow` (granting only the offered capabilities once), `deny`, or `ask`; `by: "hook"` records a hook-made decision and skips the owner question. Both are persisted and neither adds a message.
 
 The `permission.*` events are about whether a line may run at all ([permissions](permissions.md#records)). They are apart from `approval.*`, which is typed for a sandbox rerun. A `PermissionItem` is `{kind, words?, path?, access?, start?, end?, verdict, cause, suggested?}`: a command by its `words` with quotes removed, where `null` is a word known only when the line runs, or a file by its absolute `path`. `start` and `end` are byte offsets into the redacted `line`, absent when the part is not in it as written. `cause` is `{type: "entry", entry, source?}`, `{type: "mode", mode, source?}`, or `{type: "guard", reason}`. A refused line has no `tool.started`: the model reads a `tool.vetoed` whose `plugin` is `permissions`.
 
@@ -210,6 +232,8 @@ The default view (`core.identity` policy) builds the request messages in log ord
 |---|---|
 | `user.message` | `{role:"user", content, name?}`. The transcript message's optional `name` is the participant name, absent when blank, and an assistant message carries one the same way; a tool message never does. The `user.message` event carries no name field and no surface sets one yet, so a message rebuilt from the log has none (`S425`). A steered message folds exactly like the one that opened its turn: where it sits in the log is where the model reads it, so a resume rebuilds the conversation the live turn saw. |
 | `developer.message` | `{role:"developer", content}`. A wake's message is encoded by `chat_completions` with the literal `developer` role, and the fold keeps it at its log position. |
+| `agent.report` | `{role:"report", content}`, a role of the canonical transcript only: `chat_completions` sends it with the `user` wire role, because an agent may have read hostile text and must not speak with the harness's authority. It is a role of its own here so that nothing that looks for the owner's words finds it. |
+| `agent.queued`, `agent.ended` | Nothing. |
 | `model.response` | `{role:"assistant", blocks, reasoning_details?, reasoning_field?}` with the reply's ordered text, reasoning (with any provider `opaque` metadata), and tool calls. Reasoning (and `reasoning_details`, and the `reasoning_field` it arrived in) is carried only when the reply had some, so a resume draws the thought the live turn drew and the next request can echo it back. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: [{type:"text", text: <result header + output_inline>}], is_error, annotations?}`. A vetoed call's text is `denied by <plugin>: <reason>` and its result is an error. `annotations` is what `tool_after` hooks recorded about a `tool.finished`, a list of `{plugin, kind, data}` copied from the event and omitted when empty. The host sets `plugin`, redacts the strings in `data`, and records no more than 16 KiB of them as JSON for one call, warning under the plugin's id about one it drops. No provider encodes them, and a log written before they existed folds with none. |
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. When that call was hosting a command and a session below it left something behind (a running group, an open turn, or a session the resume could not settle), it names the sessions it was waiting on and says what became of their work instead. |
@@ -224,6 +248,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |
 | `reasoning.changed` | Nothing: reasoning effort is request metadata, not a message. The next request carries it as `model.request.reasoning_effort` when one is in force. |
 | `session.notice` | Nothing: a notice is a surface outcome (a compaction report), not a transcript message and never sent to the model. |
+| `model.side_request` | Nothing: it is what a request apart from the conversation used. What the plugin did with the answer, such as a `context.edit`, is its own event. |
 | `session.renamed` | Nothing: a name is the session's label, not a message. |
 
 Text the fold puts in a message, snapshot, warning, or error, and a session's
@@ -242,9 +267,96 @@ The system message is the session's current system prompt: from the latest `sess
 
 ## Session connection
 
-Planned (`F65`). A surface in another process drives a session over a Unix socket, with the same
-framing as the dispatcher protocol. [Detached sessions](detached-sessions.md#the-connection) holds its
-methods, versions, and rules.
+A surface in another process drives a session over a Unix socket. `servo_agent_core::connection` holds
+both ends (`Server`, `Client`), and `servo_agent_sdk::protocol::connection` the types, each of which names
+its method and its answer. **No released build opens such a socket yet**: the host that does is `F136`.
+Why it works this way is in [detached sessions](detached-sessions.md#the-connection).
+
+- **Transport:** a stream of JSON-RPC 2.0 messages, one per line, with calls in both directions. Each side
+  numbers its own calls. A line is at most 1 MiB, and a longer one ends the connection.
+- **Pieces:** a message over 256 KiB is sent as `piece` notifications `{id, data, last?}`. Joined in order,
+  the `data` of one `id` is the message. Other messages may come between them.
+- **Socket:** `run/servo-<uid>/<ulid>.sock` or the shorter folder, as for the dispatcher, with mode `0600` in a
+  folder of mode `0700`. The host also checks that the other side is the same user. It serves at most 64
+  clients at once.
+- **Greeting:** the first call is `hello`. Before it, and when the protocol number differs, the host answers
+  only `stop` (and `leave`, once greeted) and refuses the rest with `-32010`. `hello` and `stop` never change.
+  A client that has not said hello within 5 seconds is let go.
+
+| Client to host | Params | Answer |
+|---|---|---|
+| `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`) | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`} |
+| `open` | `limit?` (400, at most 4,000) or `after?` (a `seq`) | `page` {`events`, `more`}, `live` [event], `waiting` [event], `queue`, `position`. Events follow from there. A `seq` past the log's end is refused |
+| `history` | `before` (a `seq`), `limit?` | `events`, `more` |
+| `send` | `text`, `attachments?` [id] | `turn_id`. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded |
+| `steer` | as `send` | `delivery` (`steered`\|`queued`), `turn_id` |
+| `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}]. Refused once the message has left the list. The message is then the client's: one that is lost before it reads the answer takes it along |
+| `attachment` | `name`, `data_b64` | `attachment_id`, `name`. The file is checked here, and kept for this client until a message takes it, 128 MiB in all |
+| `interrupt` | `jobs?` | `{}` |
+| `shell` | `command` | `shell_id` |
+| `set` | `{"model": …}`, `{"effort": …}` (null clears it), or `{"name": …}` | `{}` |
+| `reload` | none | the `ReloadReport` |
+| `answer` | `approval_id` and `decision`, or `question_id` and `reply` | `{}`. Refused when that request is not pending |
+| `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended. One at a time for each client |
+| `slash.cancel` | none | `{}`. Refused for a command that does not allow it |
+| `page.detail` | `page_id`, `row` | `text` |
+| `aside.close` | `aside_id` | `{}` |
+| `data` | `source: "prompt"` | `report`: the prompt, its parts, and the tool definitions |
+| `data` | `source: "request"`, `seq` | `request`: `verified`, with `body`, or with `reason` and `hint` |
+| `leave`, `stop` | none | `{}` |
+
+| Host to client | Kind | Holds |
+|---|---|---|
+| `event` | told | `{"type":"event","event",…}`, or `{"type":"lagged","dropped"}` |
+| `state` | told | The groups `session`, `model`, `activity`, `guard`, `jobs`, `display`, `commands`, and `prompt`. All of them after the greeting, then each one whole when anything in it changed |
+| `ui.print` | told | `text`, `notice?` |
+| `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol) |
+| `ui.aside` | told | `aside_id`, `title`, and later the same with `text` or `error` |
+| `ui.ask`, `ui.pick` | asked | as in the external plugin protocol |
+| `ui.page` | asked | `page_id`, `title`, `content`: text, text in `parts` (a `text` part with an optional `marker`, a `note`, or a `rule`), or a table whose rows say with `has_detail` whether there is something behind them. Answered when it is closed |
+| `ui.switch` | asked | a stored session's ID, or a new session's folder and worktree. Answered with the `id` and `cwd` it opened |
+
+**One moment.** `open` is answered from one hold of the lock every event is recorded under. `live` is the reply and
+command output that no committed event holds yet, as `model.delta`, `tool.output`, and `shell.output` events with their
+pieces joined; of a command's output it keeps the last 64 KiB. `waiting` is the `approval.requested`,
+`permission.requested`, and `question.requested` events with no answer. All of it is events, so a client folds it as it folds the stream. A page
+starts where no call is open: at a message that opens a turn, at `shell.started`, or in a very long turn at a
+`model.request`.
+
+**A page is one message**, so its events are at most 8 MiB as JSON, and more only where a single turn or round of one is
+longer. That holds for `after` too: a client that missed more than a page is given the newest of it. It sees that by a
+first event past `after` + 1, and asks `history` for those between.
+
+**Order.** Events, `state`, and the answers to calls that change them (`hello`, `open`, `send`, `steer`, `queue.take`,
+`shell`, `set`, `reload`, `slash.run`, `leave`) arrive in the order they were made. The host gives such an answer only
+after every event the session had made when it was ready, and after what had changed in `state` by then. A `state` is never
+ahead of the events before it, and can be a moment behind them. What a slash command says (`ui.*`)
+arrives in its own order and before the command's answer, but may pass an event made just before it. Every other answer of
+up to 256 KiB goes ahead of what is waiting, between two pieces if need be. A client does the same with `interrupt`,
+`answer`, `slash.cancel`, `aside.close`, and `stop`, so an interrupt can overtake a message that is itself long enough to
+go in pieces. Calls are taken in the order they arrive. One that has to wait holds up no other, except that a `send` or
+`steer` waits for the one before it to be taken.
+
+**`state`** is read every 100 ms while a client is connected, since plugins say their statuses and adornments only when
+asked. `activity.phase` is `idle`, `working`, or `ended`. A session that is ending is `working` until its hooks have run
+and its log is closed. `ended` is the last thing a client is told, after every event, and then the connection closes. One
+that closes without `ended` has lost its host.
+
+**A client that does not read.** Past 8 MiB waiting for it, the host reads no more events for that client, holds the
+answers that keep their place behind those events, and takes no message back for it. The session's own buffer of 1,024 then runs over: pieces of a reply and
+of a command's output are dropped and counted in `lagged`. Committed events are recovered from the record, and the last
+`queue.changed` is sent again when it was among the dropped. `Client` does its part for a surface that is busy: past 8 MiB
+that the surface has not taken, it stops reading, which the host then sees. While a call waits for its answer it reads on,
+drops and counts pieces itself, and keeps the rest.
+
+**A client that leaves** in the middle of a slash command does not stop it. What the command asks is then answered with
+nothing: an empty line, no choice, a closed page. Its asides stop. A `reload` it asked for also goes on, for the others.
+
+| Error code | Meaning |
+|---|---|
+| `-32700`, `-32600`, `-32601`, `-32602` | Not JSON (the connection ends), not a call, no such method, wrong parameters |
+| `-32010` | Not greeted, or another protocol |
+| `-32003`, `-32004`, `-32600` with `data` | The session's own refusal. `data` is its error envelope: `code`, `message`, `hint?`, `retryable`, `status?`. A failure that is not `retryable` is not retried, whatever its class |
 
 <a id="external-plugin-protocol-m1"></a>
 
@@ -286,6 +398,7 @@ stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 The parameters of `hook.call`, and the parameters and results of the last eight
 methods, exist as data types with their method-name constants in
 `sdk/src/protocol/plugin_host.rs`; each of the eight takes a `session_id` beside
-what is listed. No transport carries them.
+what is listed. The session connection carries the four `ui.*` ones, and no transport
+carries the rest.
 
 Timeouts: `hook.call` 5s, `initialize` 10s. Other calls have no host timeout because commands carry the model's bash timeout. If the plugin crashes, the host disables its contributions for the process lifetime. In-flight command invocations get exit 1 with `servo: plugin <id> exited`.

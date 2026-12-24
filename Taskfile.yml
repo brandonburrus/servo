@@ -121,14 +121,17 @@ tasks:
     desc: Run the platform-gated native sandbox and CLI containment tests
     cmds:
       - cargo nextest run -p servo-agent-plugin-sandbox --no-fail-fast --no-tests=pass --locked
-      - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass --locked -E 'test(/macos/)'
+      - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass --locked -E 'test(/macos|agent::worktree/)'
       # A command line is read before it runs, and the `bash` of macOS is an older one.
       - cargo nextest run -p servo-agent-core --no-fail-fast --locked -E 'test(/^permissions::tests::/)'
       # The end-to-end containment tests need the real kernel and binary too:
-      # escalation, the mach-lookup allowlist, the refused terminal write, the
-      # files permission entries guard, and reading with git in `manual`.
+      # escalation and when it must not ask, the mach-lookup allowlist, the refused
+      # terminal write, a session in a worktree, read-only agents, the files permission
+      # entries guard, and reading with git in `manual`. One read-only test calls the
+      # MCP fixture.
       - cargo build -p servo-agent --bin servo --locked
-      - cargo nextest run -p servo-agent-e2e --no-fail-fast --locked -E 'test(/a_refused_command|an_approved_rerun|a_sandboxed_command_cannot|a_guarded_file|git_reads_without_a_question/)'
+      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
+      - cargo nextest run -p servo-agent-e2e --no-fail-fast --locked -E 'test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|git_reads_without_a_question/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any
@@ -298,11 +301,12 @@ tasks:
       - npm run build
 
   docs:config:
-    desc: Rewrite the generated tables in the config reference from the key tree
+    desc: Rewrite the generated config reference tables and the published config schema
     env:
       UPDATE_CONFIG_DOCS: "1"
     cmds:
       - cargo test -p servo-agent-core --locked --lib the_reference_tables_match_the_key_tree
+      - cargo test -p servo-agent --locked --lib the_published_config_schema_is_what_the_code_gives
 
   docs:check:
     desc: Check docs types, tests, build, and local links for every edition

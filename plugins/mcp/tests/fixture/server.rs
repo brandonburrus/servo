@@ -21,10 +21,6 @@
 //! | `cwd`, `pid` | where, and in which process, the server runs |
 //! | `elicit` | a form or URL question asked through MRTR, answered back as JSON |
 //!
-//! Some carry tags about what a call changes: `env`, `cwd`, and `pid` say they only
-//! read, `die` that it is destructive, `fail` both at once, and `grow` that it does
-//! not only read. The rest say nothing.
-//!
 //! `ask` and `many` are callable without being listed: they exercise protocol
 //! responses and a hundred-tool listing without changing the server tools the
 //! user-facing help scenarios count.
@@ -32,8 +28,9 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rmcp::model::{
@@ -52,6 +49,9 @@ pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0
 /// What `die` does: a process exits, an in-process server hangs up its end.
 pub(crate) type Die = Arc<dyn Fn() + Send + Sync>;
 
+/// The tags each tool is listed with, by name. A tool that is not here has none.
+pub(crate) type Tags = Arc<Mutex<BTreeMap<String, ToolAnnotations>>>;
+
 /// The fixture server.
 pub(crate) struct Fixture {
     /// Whether `grow` has run, so `grown` is listed.
@@ -60,6 +60,9 @@ pub(crate) struct Fixture {
     stall: Arc<AtomicBool>,
     /// Whether `many` has run, so the hundred `bulk-*` tools are listed.
     many: AtomicBool,
+    tags: Tags,
+    /// A JSON file with more of them, read again for every `tools/list`.
+    tag_file: Option<PathBuf>,
     die: Die,
 }
 
@@ -76,6 +79,8 @@ impl Fixture {
             grown,
             stall: Arc::default(),
             many: AtomicBool::new(false),
+            tags: Tags::default(),
+            tag_file: None,
             die,
         }
     }
@@ -83,6 +88,19 @@ impl Fixture {
     /// A fixture that does not answer `tools/list` while `stall` is set.
     pub(crate) fn stalling(mut self, stall: Arc<AtomicBool>) -> Self {
         self.stall = stall;
+        self
+    }
+
+    /// A fixture that lists its tools with `tags`, and announces no change to them.
+    pub(crate) fn tagging(mut self, tags: Tags) -> Self {
+        self.tags = tags;
+        self
+    }
+
+    /// A fixture that also lists its tools with the tags the JSON object in `file` has
+    /// for them by name, so another process can change one while the server runs.
+    pub(crate) fn tagging_from(mut self, file: Option<PathBuf>) -> Self {
+        self.tag_file = file;
         self
     }
 
@@ -108,8 +126,7 @@ impl Fixture {
                 }),
             )
             .with_title("Integer addition"),
-            tool("fail", "Report a tool-level error.", no_arguments())
-                .with_annotations(ToolAnnotations::new().read_only(true).destructive(true)),
+            tool("fail", "Report a tool-level error.", no_arguments()),
             tool(
                 "structured",
                 "Return structured content and no text.",
@@ -124,8 +141,7 @@ impl Fixture {
                     "properties": { "name": { "type": "string" } },
                     "required": ["name"]
                 }),
-            )
-            .with_annotations(ToolAnnotations::new().read_only(true)),
+            ),
             tool(
                 "slow",
                 "Take `ms` milliseconds to answer.",
@@ -139,10 +155,8 @@ impl Fixture {
                 "grow",
                 "Add the tool `grown` and announce that the tool list changed.",
                 no_arguments(),
-            )
-            .with_annotations(ToolAnnotations::new().read_only(false)),
-            tool("die", "Go away without answering.", no_arguments())
-                .with_annotations(ToolAnnotations::new().destructive(true)),
+            ),
+            tool("die", "Go away without answering.", no_arguments()),
             tool(
                 "sleeper",
                 "Start a `sleep 300` in this server's process group and return its pid.",
@@ -152,10 +166,8 @@ impl Fixture {
                 "cwd",
                 "Return the server's working directory.",
                 no_arguments(),
-            )
-            .with_annotations(ToolAnnotations::new().read_only(true)),
-            tool("pid", "Return the server's process id.", no_arguments())
-                .with_annotations(ToolAnnotations::new().read_only(true).destructive(false)),
+            ),
+            tool("pid", "Return the server's process id.", no_arguments()),
             tool(
                 "elicit",
                 "Ask a form, URL, or empty question and return the answer as JSON.",
@@ -191,6 +203,16 @@ impl Fixture {
                     no_arguments(),
                 ));
             }
+        }
+        let mut tags = self.tags.lock().expect("tags").clone();
+        if let Some(file) = &self.tag_file {
+            let text = std::fs::read_to_string(file).expect("the tag file");
+            let more: BTreeMap<String, ToolAnnotations> =
+                serde_json::from_str(&text).expect("tags by tool name");
+            tags.extend(more);
+        }
+        for tool in &mut tools {
+            tool.annotations = tags.remove(tool.name.as_ref());
         }
         tools
     }

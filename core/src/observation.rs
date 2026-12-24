@@ -294,6 +294,36 @@ impl<'a> Observation<'a> {
                 .content(Some("content"), Some("servo.content.developer"), || {
                     content.as_str()
                 }),
+            EventPayload::AgentReport {
+                msg_id,
+                content,
+                agents,
+            } => new("agent.report", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("agent_count", agents.len() as u64)
+                .log("chars", content.chars().count() as u64)
+                .content(Some("content"), Some("servo.content.agent_report"), || {
+                    content.as_str()
+                }),
+            EventPayload::AgentQueued { id, label, spec } => new("agent.queued", LogLevel::Info)
+                .log("agent_id", id.as_str())
+                .content(Some("label"), None, || label.as_str())
+                .log("read_only", spec.read_only)
+                .log("fork", spec.fork)
+                .log("worktree", spec.worktree.is_some())
+                .content(Some("task"), None, || spec.task.as_str()),
+            EventPayload::AgentEnded {
+                id,
+                state,
+                child_id,
+                turn,
+                reported,
+            } => new("agent.ended", LogLevel::Info)
+                .log("agent_id", id.as_str())
+                .log("state", state.as_str())
+                .log("child_id", child_id.as_ref().map(|id| id.as_str()))
+                .log("turn_id", turn.as_ref().map(|id| id.as_str()))
+                .log("reported", *reported),
             // A name is something a person typed, so it is a count unless content
             // is allowed, as a user message is.
             EventPayload::SessionRenamed { title, .. } => new("session.renamed", LogLevel::Info)
@@ -305,6 +335,23 @@ impl<'a> Observation<'a> {
             } => new("context.edit", LogLevel::Info)
                 .log("op", op.as_str())
                 .log("message_count", msg_ids.len() as u64),
+            EventPayload::ModelSideRequest {
+                req_id,
+                purpose,
+                provider,
+                model,
+                finish_reason,
+                usage,
+                latency_ms,
+            } => new("model.side_request", LogLevel::Info)
+                .log("req_id", req_id.as_str())
+                .log("purpose", purpose.as_str())
+                .log("provider", provider.as_str())
+                .log("model", model.as_str())
+                .log("finish_reason", finish_reason.as_str())
+                .log("input_tokens", usage.input_tokens)
+                .log("output_tokens", usage.output_tokens)
+                .log("latency_ms", *latency_ms),
             EventPayload::TurnStarted { turn_id } => new("turn.started", LogLevel::Info)
                 .both("turn_id", "turn.id", turn_id.as_str())
                 .trace(

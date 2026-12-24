@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::NoteKind;
 use async_trait::async_trait;
 use servo_agent_sdk::StoredSession;
 use servo_agent_sdk::Warning;
@@ -1278,7 +1279,7 @@ async fn the_note_of_a_move_is_in_the_replacements_transcript() {
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
             block,
-            Block::Output(said) if said == "working in worktree `fix` on branch `servo/fix`"
+            Block::Note { kind: NoteKind::Feedback, text } if text == "working in worktree `fix` on branch `servo/fix`"
         )),
         "the note is shown"
     );
@@ -1308,7 +1309,7 @@ async fn a_kept_session_shows_why_and_takes_the_prompt_itself() {
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
             block,
-            Block::Output(said) if said == "not a git checkout; working in place"
+            Block::Note { kind: NoteKind::Feedback, text } if text == "not a git checkout; working in place"
         )),
         "the note is shown"
     );
@@ -1689,7 +1690,10 @@ async fn the_warnings_of_a_moved_session_follow_its_note() {
         .blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Output(said) => Some(said.as_str()),
+            Block::Note {
+                kind: NoteKind::Feedback,
+                text,
+            } => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -3022,4 +3026,409 @@ async fn a_command_cancelled_after_it_opened_a_session_shows_that_session() {
             .expect("the record is not poisoned")
             .is_empty()
     );
+}
+
+use crate::agents::fake::{FakeTree, agent};
+use servo_agent_sdk::{AgentInfo, AgentState};
+use std::sync::atomic::Ordering;
+
+/// The loop's state over `session`, with nothing to read keys from.
+fn attended(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<'_> {
+    let manager = Arc::new(Where::default());
+    Attended {
+        shared: surface(&manager, None),
+        session,
+        caps: caps(&manager),
+        signals: Arc::new(signals),
+        stream: Box::pin(futures::stream::pending()),
+        monitor: Monitor::default(),
+        reply: Reply::default(),
+        agents: crate::agents::Watch::default(),
+        offers: Offers::default(),
+        dirty: false,
+        arrived: false,
+        resized: false,
+        saving: permission::Saving::default(),
+    }
+}
+
+/// What the surface did with a person who asked to leave.
+fn asked_about(attended: &Attended<'_>) -> Option<String> {
+    let app = attended.shared.app();
+    assert_eq!(
+        app.quit,
+        app.leaving.is_none(),
+        "it left or it asked, one of the two"
+    );
+    app.leaving
+        .as_ref()
+        .map(|leaving| leaving.question.question.clone())
+}
+
+fn working(count: usize) -> Vec<AgentInfo> {
+    (1..=count)
+        .map(|id| agent(&id.to_string(), "worker", AgentState::Running))
+        .collect()
+}
+
+/// Every mix of what can be going asks and names just that, and nothing going leaves
+/// at once. `/quit` and an idle Ctrl+C are one way out.
+#[tokio::test(start_paused = true)]
+async fn leaving_asks_exactly_when_something_is_going() {
+    for (turn, agents, jobs, said) in [
+        (false, 0, 0, None),
+        (true, 0, 0, Some("Still running: 1 turn")),
+        (false, 2, 0, Some("Still running: 2 agents")),
+        (false, 0, 1, Some("Still running: 1 job")),
+        (true, 1, 0, Some("Still running: 1 turn, 1 agent")),
+        (true, 0, 2, Some("Still running: 1 turn, 2 jobs")),
+        (false, 1, 1, Some("Still running: 1 agent, 1 job")),
+        (true, 2, 1, Some("Still running: 1 turn, 2 agents, 1 job")),
+    ] {
+        let tree = FakeTree::of(working(agents));
+        tree.turn.send_replace(turn);
+        tree.jobs.store(jobs, Ordering::SeqCst);
+        for by_command in [false, true] {
+            let mut session: Arc<dyn SessionHandle> = tree.clone();
+            let mut attended = attended(&mut session, Signals::none());
+            match by_command {
+                true => attended.shared.quit(),
+                false => attended.act(Action::Quit).await.expect("taken"),
+            }
+            assert!(!attended.shared.app().quit, "the loop answers, not the key");
+            attended.answer_leaving().await;
+            assert_eq!(asked_about(&attended).as_deref(), said);
+        }
+    }
+}
+
+/// An agent waiting for a slot is work a person asked for as much as one that has it.
+#[tokio::test(start_paused = true)]
+async fn a_queued_agent_is_something_to_ask_about() {
+    let mut session: Arc<dyn SessionHandle> =
+        FakeTree::of([agent("1", "late", AgentState::Queued)]);
+    let mut attended = attended(&mut session, Signals::none());
+    attended.shared.quit();
+    attended.answer_leaving().await;
+    assert_eq!(
+        asked_about(&attended).as_deref(),
+        Some("Still running: 1 agent")
+    );
+}
+
+/// A command the person ran with `!` is no turn, and is named as what it is.
+#[tokio::test(start_paused = true)]
+async fn a_shell_command_is_named_as_a_command() {
+    let tree = FakeTree::of([]);
+    tree.turn.send_replace(true);
+    let mut session: Arc<dyn SessionHandle> = tree;
+    let mut attended = attended(&mut session, Signals::none());
+    attended.shared.app().person = Some(servo_agent_sdk::CallId::new("call"));
+    attended.shared.quit();
+    attended.answer_leaving().await;
+    assert_eq!(
+        asked_about(&attended).as_deref(),
+        Some("Still running: 1 command")
+    );
+}
+
+/// Nobody is there to answer a question a signal would raise, whatever is going, and
+/// one that arrives over the question leaves too.
+#[tokio::test(start_paused = true)]
+async fn a_signal_leaves_without_asking() {
+    let tree = FakeTree::of(working(2));
+    tree.turn.send_replace(true);
+    tree.jobs.store(1, Ordering::SeqCst);
+    let mut session: Arc<dyn SessionHandle> = tree;
+    let mut attended = attended(&mut session, Signals::raised());
+    attended.shared.quit();
+    attended.answer_leaving().await;
+    assert!(attended.shared.app().quit);
+    assert!(attended.shared.app().leaving.is_none());
+}
+
+/// The count under the question is live, and once nothing is left there is nothing to
+/// ask about: the person already said they want to leave.
+#[tokio::test(start_paused = true)]
+async fn work_that_ends_under_the_question_answers_it() {
+    let tree = FakeTree::of(working(2));
+    let mut session: Arc<dyn SessionHandle> = tree.clone();
+    let mut attended = attended(&mut session, Signals::none());
+    attended.shared.quit();
+    attended.answer_leaving().await;
+    attended.dirty = false;
+    attended.tick();
+
+    tree.get("1").end(AgentState::Finished);
+    attended.tick();
+    assert!(attended.dirty, "the new count is drawn");
+    assert_eq!(
+        asked_about(&attended).as_deref(),
+        Some("Still running: 1 agent")
+    );
+
+    // The last answer starts a turn, which is still something going.
+    tree.turn.send_replace(true);
+    tree.get("2").end(AgentState::Finished);
+    attended.tick();
+    assert_eq!(
+        asked_about(&attended).as_deref(),
+        Some("Still running: 1 turn")
+    );
+    tree.turn.send_replace(false);
+    attended.tick();
+    assert!(attended.shared.app().quit);
+}
+
+/// Nothing is counted down for a person who never asked to leave.
+#[tokio::test(start_paused = true)]
+async fn work_that_ends_with_no_question_up_leaves_nothing() {
+    let tree = FakeTree::of(working(1));
+    let mut session: Arc<dyn SessionHandle> = tree.clone();
+    let mut attended = attended(&mut session, Signals::none());
+    attended.tick();
+    assert_eq!(attended.shared.app().live_agents, 1);
+    tree.get("1").end(AgentState::Finished);
+    attended.tick();
+    assert_eq!(attended.shared.app().live_agents, 0);
+    assert!(!attended.shared.app().quit);
+}
+
+/// Bare `/agents` is the surface's screen, with or without the plugin whose command it
+/// is; anything after it is that command's.
+#[tokio::test(start_paused = true)]
+async fn agents_with_nothing_after_it_opens_the_screen() {
+    let tree = FakeTree::of(working(1));
+    let mut session: Arc<dyn SessionHandle> = tree;
+    let mut attended = attended(&mut session, Signals::none());
+    attended
+        .act(Action::Slash("/agents".to_owned()))
+        .await
+        .expect("it opens");
+    assert!(attended.shared.app().agents.is_some());
+
+    // The loop keeps it: the list arrives, and what a key asks of an agent is done
+    // without the key waiting for it.
+    attended
+        .agents
+        .follow(&attended.shared.app(), attended.session);
+    let news = within(attended.agents.next()).await;
+    assert!(attended.agents.heard(&mut attended.shared.app(), news));
+    let ask = {
+        let mut app = attended.shared.app();
+        let press = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE));
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Enter)
+    };
+    assert!(matches!(ask, Action::Agents(_)));
+    attended.act(ask).await.expect("asked");
+    let news = within(attended.agents.next()).await;
+    assert!(attended.agents.heard(&mut attended.shared.app(), news));
+
+    attended.shared.app().agents = None;
+    attended
+        .act(Action::Slash("/agents list".to_owned()))
+        .await
+        .expect("said");
+    let app = attended.shared.app();
+    assert!(app.agents.is_none(), "the command's, not the screen's");
+    assert!(
+        matches!(app.blocks.last(), Some(Block::Failure { problem, .. }) if problem == "there is no /agents"),
+        "and this build has no such command"
+    );
+}
+
+/// How a command that says it is compacting goes on.
+#[derive(Clone, Copy)]
+enum Goes {
+    /// To the end.
+    Through,
+    /// Nowhere: it waits to be cancelled.
+    Waits,
+    /// To its outcome, and then waits on something else.
+    OnAfterwards,
+    /// To a return with no word of how the compaction went.
+    Silent,
+}
+
+struct Compacts(Goes);
+
+#[async_trait]
+impl SlashCommand for Compacts {
+    fn name(&self) -> &str {
+        "compact"
+    }
+
+    fn summary(&self) -> &str {
+        "compacts"
+    }
+
+    fn cancellable(&self) -> bool {
+        true
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let kind = servo_agent_sdk::NoticeKind::Compaction;
+        services.progress(kind.clone(), "Compaction is running...");
+        match self.0 {
+            Goes::Waits => std::future::pending::<()>().await,
+            Goes::Silent => return Ok(()),
+            Goes::Through | Goes::OnAfterwards => {}
+        }
+        services.notice(kind, "Compaction complete");
+        if matches!(self.0, Goes::OnAfterwards) {
+            std::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+}
+
+/// Nothing is left on screen but how it went: no line about the command running, and
+/// the key that cancels it is taught only while it does.
+#[tokio::test]
+async fn a_cancellable_command_leaves_only_what_it_came_to() {
+    for (goes, said) in [
+        (Goes::Through, "Compaction complete"),
+        (Goes::Waits, "Compaction cancelled; nothing was changed."),
+        (Goes::Silent, "Compaction stopped before it finished."),
+    ] {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![entry(Compacts(goes))]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        slash_cancellable(&shared, &session, "/compact", &Signals::raised()).await;
+
+        let app = shared.app();
+        let [Block::Note { text, .. }] = &app.blocks[..] else {
+            panic!("one line, not {}", app.blocks.len());
+        };
+        assert_eq!(text, said);
+        assert!(!app.cancellable, "the command is over");
+    }
+}
+
+/// Once it has said what it did, a cancel cannot claim that nothing was changed.
+#[tokio::test]
+async fn cancelling_a_command_that_said_what_it_did_does_not_deny_it() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    shared.replace_slash_commands(vec![entry(Compacts(Goes::OnAfterwards))]);
+    let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+    slash_cancellable(&shared, &session, "/compact", &Signals::raised()).await;
+
+    let app = shared.app();
+    let said: Vec<&str> = app
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Note { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Compaction complete",
+            "/compact was cancelled; what it had already said stands"
+        ]
+    );
+}
+
+/// A command with nothing of its own to say still says that it was cancelled.
+#[tokio::test]
+async fn a_cancelled_command_that_showed_no_progress_is_named() {
+    let shared = surface(&Arc::new(Where::default()), None);
+
+    cancelled(&shared, "stall", 0, false).await;
+
+    let app = shared.app();
+    let [Block::Note { text, .. }] = &app.blocks[..] else {
+        panic!("one line, not {}", app.blocks.len());
+    };
+    assert_eq!(text, "/stall was cancelled; nothing was changed");
+}
+
+/// A command that records that it ran.
+struct Runs(Arc<std::sync::atomic::AtomicBool>);
+
+#[async_trait]
+impl SlashCommand for Runs {
+    fn name(&self) -> &str {
+        "runs"
+    }
+
+    fn summary(&self) -> &str {
+        "records that it ran"
+    }
+
+    fn echoed(&self) -> bool {
+        false
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// `--help` prints the command's page under the line that asked, and the command
+/// itself does not run, even one that keeps its line off the screen otherwise.
+#[tokio::test]
+async fn a_help_flag_prints_the_page_instead_of_running_the_command() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    shared.replace_slash_commands(vec![entry(Runs(Arc::clone(&ran)))]);
+    let session = Taking::named("s") as Arc<dyn SessionHandle>;
+
+    echo(&shared, "/runs -h");
+    slash(&shared, &session, "/runs -h").await;
+
+    assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    let app = shared.app();
+    assert!(
+        matches!(
+            &app.blocks[..],
+            [Block::User { text, .. }, Block::Output(page)]
+                if text == "/runs -h" && page.starts_with("**`/runs`**")
+        ),
+        "{:?}",
+        app.blocks.len()
+    );
+}
+
+/// What takes a moment says so, and the row clears when it is over, so an idle
+/// surface is not left claiming to be busy.
+#[tokio::test]
+async fn a_wait_long_enough_to_notice_is_named_and_then_cleared() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    let seen = attending(&shared, "Running /new", async {
+        tokio::time::sleep(NOTICE + Duration::from_millis(150)).await;
+        shared.app().activity.clone()
+    })
+    .await;
+    assert_eq!(seen.as_deref(), Some("Running /new"));
+    assert_eq!(shared.app().activity, None);
+    assert_eq!(shared.app().status, crate::app::Status::Idle);
+}
+
+/// A command that answers at once never flashes a row.
+#[tokio::test]
+async fn a_wait_too_short_to_notice_is_not_named() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    let seen = attending(&shared, "Running /help", async {
+        tokio::task::yield_now().await;
+        shared.app().activity.clone()
+    })
+    .await;
+    assert_eq!(seen, None);
 }

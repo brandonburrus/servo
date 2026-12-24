@@ -139,7 +139,10 @@ fn an_untrusted_projects_skills_are_withheld_and_counted() {
     assert_eq!(load.status.code(), Some(1), "{load:?}");
     let said = text(&load.stderr);
     assert!(said.contains("error: no skill named local"), "{said}");
-    assert!(said.contains("hint: skill ls lists the skills"), "{said}");
+    assert!(
+        said.contains("hint: servo skill ls lists the skills"),
+        "{said}"
+    );
 }
 
 /// A grant is what makes the project's skills load, and the project then wins a

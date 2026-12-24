@@ -95,14 +95,18 @@ operation boundary without ending the turn).
 A point accepts only the outcomes it allows; an unsupported outcome is a fault.
 
 `SessionCtx` gives `session()`, the handle a command in the same session gets
-when the host has one. From a hook, `spawn`, `context`, `context_text`, and
-`edit_context` work. The handle is `Arc<dyn SessionOps>`, which has no `ask` or
+when the host has one. From a hook, `spawn`, `context`, `context_text`,
+`edit_context`, and `ask_summarizer` work. The handle is `Arc<dyn SessionOps>`, which has no `ask` or
 other driving call.
 
 It also gives `warn(message, hint)`, which commits a `session.warning` event whose
 `code` is the plugin's id, and `notice(kind, message)`, which commits a neutral
 `session.notice` for an outcome that needs no action (`NoticeKind::Compaction` is
-the current kind). It also gives `session_id()`, `cwd()`, and `context_window()`. The
+the current kind). `progress(kind, message)` says what the plugin is busy with
+now: it broadcasts a `session.progress` that is never logged, and a surface shows
+it until a notice of the same kind or a warning says how it went.
+
+It also gives `session_id()`, `cwd()`, and `context_window()`. The
 context window belongs to the model the session asks now, and is absent when
 `providers.<name>.models.<id>.context_window` is not set.
 

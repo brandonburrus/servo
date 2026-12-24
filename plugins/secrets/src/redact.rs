@@ -112,7 +112,7 @@ impl ModelRequestHook for RedactionHook {
                         }
                     }
                 }
-                Message::Developer { content } => {
+                Message::Developer { content } | Message::Report { content } => {
                     let redaction = redactor.redact(content, &known);
                     if redaction.count > 0 {
                         *content = redaction.text;

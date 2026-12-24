@@ -265,6 +265,13 @@ fn a_page_is_built_from_its_title_and_what_it_holds() {
         PageContent::Text("line one\nline two".to_owned())
     );
 
+    let parts = Page::parts("System prompt", vec![crate::PagePart::Rule]);
+    assert_eq!(parts.title, "System prompt");
+    assert_eq!(
+        parts.content,
+        PageContent::Parts(vec![crate::PagePart::Rule])
+    );
+
     let table = Page::table(
         "Messages",
         ["Id", "Role"],
@@ -385,4 +392,15 @@ fn a_switch_request_and_its_answer_cross_a_wire() {
         serde_json::from_value::<Switched>(written).unwrap(),
         switched
     );
+}
+
+/// A row shows its value until it is given something else to show.
+#[test]
+fn a_completion_shows_its_value_unless_it_is_given_a_label() {
+    let plain = Completion::new("jobs logs", "Read a log");
+    assert_eq!(
+        (&*plain.value, plain.label.as_deref(), &*plain.detail),
+        ("jobs logs", None, "Read a log")
+    );
+    assert_eq!(plain.with_label("Logs").label.as_deref(), Some("Logs"));
 }

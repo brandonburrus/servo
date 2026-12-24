@@ -1559,6 +1559,7 @@ fn a_developer_message_id_raises_the_next_minted_id() {
             msg_id: MsgId::from("msg_7"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            steered: false,
         },
     ));
     let recovery = recovery(&events);
@@ -1667,6 +1668,34 @@ fn a_persons_command_waiting_on_an_approval_is_denied_and_says_it_was_not_rerun(
     };
     assert_eq!(output_inline.as_str(), UNANSWERED_APPROVAL_NOTE);
     assert_eq!(msg_id.as_str(), "msg_8", "above apr_7");
+}
+
+/// A command asked about ahead of its run has done nothing, which is what the
+/// model is told.
+#[test]
+fn a_persons_command_that_was_asked_about_before_it_ran_says_it_did_not() {
+    let mut events = a_command_the_process_died_in();
+    events.push(committed(
+        7,
+        CommittedPayload::ApprovalRequested {
+            approval_id: ApprovalId::from("apr_7"),
+            call_id: CallId::from("shell_5"),
+            detail: servo_agent_sdk::Escalation::new(None, Vec::new(), None),
+        },
+    ));
+    let recovery = recovery(&events);
+
+    let CommittedPayload::ShellFinished {
+        outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
+        ..
+    } = &recovery.repair[1]
+    else {
+        panic!(
+            "the command is closed after the approval: {:?}",
+            recovery.repair
+        );
+    };
+    assert_eq!(output_inline.as_str(), UNSTARTED_APPROVAL_NOTE);
 }
 
 /// A plugin command the person's command was hosting is closed once, before the

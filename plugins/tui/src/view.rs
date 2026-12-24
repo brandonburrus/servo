@@ -27,7 +27,7 @@ use std::time::Duration;
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
@@ -45,6 +45,7 @@ use crate::menu::{Candidate, Menu};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
+use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
@@ -101,6 +102,10 @@ pub(crate) struct View<'a> {
     pub(crate) status: &'a Status,
     /// The live status a plugin reports, shown above the prompt.
     pub(crate) plugin_status: Option<&'a str>,
+    /// What the surface itself is waiting on, shown in the same place.
+    pub(crate) activity: Option<&'a str>,
+    /// A command that `Esc` cancels is running.
+    pub(crate) cancellable: bool,
     /// The first row of the transcript to show, once it is scrolled up.
     /// While following, it is also the highest row the view has reached, so a
     /// streaming block that grows and then folds does not move the rows above it
@@ -131,6 +136,8 @@ pub(crate) struct View<'a> {
     pub(crate) keys: &'a Keymap,
     /// The `/keybinds` screen, when it is over the surface.
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
+    /// The `/agents` screen, when it is over the surface.
+    pub(crate) agents: Option<&'a crate::agents::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -142,7 +149,9 @@ pub(crate) struct View<'a> {
     pub(crate) adornments: &'a [Arc<dyn PromptAdornment>],
     /// How many background jobs the session has running.
     pub(crate) background_jobs: usize,
-    /// Whether the pop-up asking to force-stop them is open.
+    /// How many agents below the session are queued or working.
+    pub(crate) live_agents: usize,
+    /// Whether the pop-up asking to force-stop the jobs is open.
     pub(crate) force_stop: bool,
     /// How much of each command is drawn before it is expanded.
     pub(crate) commands: CommandLevel,
@@ -159,6 +168,8 @@ pub(crate) struct View<'a> {
     pub(crate) startup: Option<&'a StartupQuestion>,
     /// Whether that question is an approval request, where `Esc` denies.
     pub(crate) approving: bool,
+    /// Whether that question is the one asked before leaving, where `Esc` stays.
+    pub(crate) leaving: bool,
     /// The owner question from the model, while one is waiting for an answer.
     /// Approval and startup take precedence and hide it without discarding its draft.
     pub(crate) question: Option<&'a Question>,
@@ -252,12 +263,19 @@ impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
         let draft = app.input.as_draft();
         let prompt = app.input.text();
-        let free = app.approval.is_none() && app.startup.is_none();
-        let permission = app.permissions.front().filter(|_| free);
+        // The one of these on top has the field's place, in the order `App::handle`
+        // gives them the keys: an approval request, the question about leaving, which
+        // comes back once that is answered, a permission question, an owner question.
+        let leaving = app
+            .leaving
+            .as_ref()
+            .filter(|_| app.approval.is_none() && app.startup.is_none());
+        let modal = app.approval.is_some() || app.startup.is_some() || leaving.is_some();
+        let permission = app.permissions.front().filter(|_| !modal);
         let question = app
             .question
             .as_ref()
-            .filter(|_| free && permission.is_none());
+            .filter(|_| !modal && permission.is_none());
         Self {
             blocks: &app.blocks,
             prompt,
@@ -272,6 +290,8 @@ impl<'a> From<&'a App> for View<'a> {
             usage: app.usage,
             status: &app.status,
             plugin_status: app.plugin_status.as_deref(),
+            activity: app.activity.as_deref(),
+            cancellable: app.cancellable,
             scroll: app.scroll,
             window: app.window,
             follow: app.follow,
@@ -283,9 +303,15 @@ impl<'a> From<&'a App> for View<'a> {
             alternate_held: app.alternate_held(),
             keys: &app.keymap,
             keybinds: app.keybinds.as_ref(),
+            // A question takes the keyboard from the screen, so it takes its place.
+            agents: app
+                .agents
+                .as_ref()
+                .filter(|_| !modal && permission.is_none() && question.is_none()),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
+            live_agents: app.live_agents,
             force_stop: app.force_stop,
             commands: app.commands,
             menu: app.list(),
@@ -295,17 +321,23 @@ impl<'a> From<&'a App> for View<'a> {
             startup: app
                 .startup
                 .as_ref()
-                .or_else(|| app.approval.as_ref().map(|approval| &approval.question)),
-            startup_pick: app
-                .approval
-                .as_ref()
-                .map_or(app.startup_pick, |approval| approval.pick),
+                .or_else(|| app.approval.as_ref().map(|approval| &approval.question))
+                .or_else(|| leaving.map(|leaving| &leaving.question)),
+            startup_pick: match (&app.approval, leaving) {
+                (Some(approval), _) => approval.pick,
+                (None, Some(leaving)) => leaving.pick,
+                (None, None) => app.startup_pick,
+            },
             approving: app.approval.is_some(),
+            leaving: leaving.is_some(),
             question,
             permission,
             permissions: app.permissions.len(),
             hide_timers: app.plugin_status.is_some() || question.is_some(),
-            shown: app.approval.as_ref().map(|approval| &approval.shown),
+            shown: match (&app.approval, leaving) {
+                (Some(approval), _) => Some(&approval.shown),
+                (None, leaving) => leaving.map(|leaving| &leaving.shown),
+            },
             approval: app.approval.as_ref(),
             ticks: app.ticks,
             adornment_ticks: app.adornment_ticks,
@@ -357,6 +389,9 @@ pub(crate) struct Settled {
     pub(crate) high: usize,
     /// Whether this draw actually showed the force-stop question.
     pub(crate) force_stop_shown: bool,
+    /// The first row of the box that took the field's place to be answered, which
+    /// is where the wheel starts moving that box rather than the transcript.
+    pub(crate) answer_top: Option<u16>,
 }
 
 impl Default for Settled {
@@ -372,6 +407,7 @@ impl Default for Settled {
             unseen: 0,
             high: 0,
             force_stop_shown: false,
+            answer_top: None,
         }
     }
 }
@@ -432,6 +468,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
 
     draw_title(frame, layout[0], view);
     let mut settled = draw_transcript(frame, layout[1], view);
+    settled.answer_top = modal.then_some(layout[5].y);
     draw_dock(frame, layout[2], view);
     draw_activity(frame, layout[3], view);
     if let Some(open) = &view.menu {
@@ -451,6 +488,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             rows,
             view.picker.is_none()
                 && view.keybinds.is_none()
+                && view.agents.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
                 && !view.force_stop,
@@ -464,18 +502,21 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(open) = view.picker {
         crate::picker::draw(frame, layout[1], open, view.palette, view.keys);
     }
-    // The `/keybinds` screen takes the whole band between the title and the status
-    // row, field and all: it is a screen of its own and not a box on the transcript.
-    if let Some(editor) = view.keybinds {
-        let band = Rect {
-            x: area.x,
-            y: layout[1].y,
-            width: area.width,
-            height: layout[6].y.saturating_sub(layout[1].y),
-        };
-        if let Some(caret) = crate::keybinds::draw(frame, band, editor, view.palette) {
-            frame.set_cursor_position(caret);
-        }
+    // A screen takes the whole band between the title and the status row, field and
+    // all: it is a surface of its own and not a box on the transcript.
+    let band = Rect {
+        x: area.x,
+        y: layout[1].y,
+        width: area.width,
+        height: layout[6].y.saturating_sub(layout[1].y),
+    };
+    if let Some(editor) = view.keybinds
+        && let Some(caret) = crate::keybinds::draw(frame, band, editor, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
+    if let Some(screen) = view.agents {
+        crate::agents::draw(frame, band, screen, view.palette);
     }
     if let Some(open) = view.aside {
         crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
@@ -665,14 +706,6 @@ const COMMAND: char = '↳';
 /// Dimmed, because it is the model's own aside and it sits over its own words.
 const THOUGHT: char = '◌';
 
-/// The mark a passing remark takes: `~` (TILDE, U+007E), the machine talking about
-/// itself — a session started, a leftover command stopped.
-///
-/// ASCII, so it is one cell in every character-width mode. The `·` it replaced was
-/// East Asian **Ambiguous**, and a mark that widens is a mark that moves the words
-/// after it on the one terminal that does.
-const REMARK: char = '~';
-
 /// The mark a harness wake takes: `↵` (DOWNWARDS ARROW WITH CORNER LEFTWARDS,
 /// U+21B5), the harness returning to the conversation after something it was
 /// waiting on settled. Neutral width, so it stays one cell beside the other marks.
@@ -691,8 +724,8 @@ const ASKED: char = '?';
 /// surface; only the mark's own row moves.
 pub(crate) const FAULT: char = '▲';
 
-/// The mark a warning or error's hint takes: `✦` (BLACK FOUR POINTED STAR,
-/// U+2726), dim, in the same column as `▲`.
+/// The mark a warning or error's hint and a feedback message take: `✦` (BLACK
+/// FOUR POINTED STAR, U+2726), dim, in the same column as `▲`.
 pub(crate) const HINT: char = '✦';
 
 /// The mark a compaction outcome takes: `▰` (BLACK PARALLELOGRAM, U+25B0), dim
@@ -862,6 +895,14 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
         };
     }
+    // While such a command runs it is the only key that does anything, and it is the
+    // surface's own rather than a binding: a moved `Cancel` does not move it.
+    if view.cancellable {
+        return vec![Hint {
+            keys: vec!["Esc".to_owned()],
+            verb: "Cancel",
+        }];
+    }
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
@@ -869,6 +910,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         })
     };
     if view.startup.is_some() {
+        let decline = if view.leaving { "Cancel" } else { "Decline" };
         let (previous, next, choose, leave, refuse) = if view.approving {
             (
                 KeyAction::ApprovalPrevious,
@@ -883,7 +925,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 KeyAction::PickerNext,
                 KeyAction::PickerChoose,
                 KeyAction::PickerCancel,
-                "Decline",
+                decline,
             )
         };
         // Only the question the surface asks of a person who might type a line is
@@ -958,6 +1000,30 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             hint(KeyAction::QuestionNewline, "Newline"),
             hint(KeyAction::QuestionDecline, "Decline"),
         ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.agents {
+        use crate::agents::Mode;
+        return match screen.mode() {
+            Mode::List { any: false } => vec![hint(KeyAction::AgentsClose, "Close")],
+            Mode::List { any: true } => vec![
+                moving(keys, KeyAction::AgentsPrevious, KeyAction::AgentsNext, true),
+                hint(KeyAction::AgentsOpen, "Open"),
+                hint(KeyAction::AgentsStop, "Stop"),
+                hint(KeyAction::AgentsClose, "Close"),
+            ],
+            Mode::Confirm => vec![
+                hint(KeyAction::AgentsOpen, "Stop"),
+                hint(KeyAction::AgentsClose, "Keep"),
+            ],
+            Mode::Open => vec![
+                hint(KeyAction::ToggleOutput, "Expand"),
+                hint(KeyAction::Submit, "Send"),
+                hint(KeyAction::Cancel, "Back"),
+            ],
+        }
         .into_iter()
         .flatten()
         .collect();
@@ -1486,6 +1552,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         unseen,
         high,
         force_stop_shown: false,
+        answer_top: None,
     }
 }
 
@@ -1507,11 +1574,16 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
         _ => rows,
     };
     let room = width.saturating_sub(2);
+    // Written over a row of the transcript, so it takes none of that row's link.
+    let unlinked = |style: Style| style.underline_color(Color::Reset);
     let line = Line::from(vec![
-        Span::raw(" "),
-        Span::styled("↓", palette.style(Role::Accent)),
-        Span::raw(" "),
-        Span::styled(clip(&body, room).to_owned(), palette.style(Role::Dim)),
+        Span::styled(" ", unlinked(Style::new())),
+        Span::styled("↓", unlinked(palette.style(Role::Accent))),
+        Span::styled(" ", unlinked(Style::new())),
+        Span::styled(
+            clip(&body, room).to_owned(),
+            unlinked(palette.style(Role::Dim)),
+        ),
     ]);
     let row = Rect {
         x: area.x,
@@ -1530,6 +1602,7 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
         .with_busy(view.status.busy())
         .with_turn_ms(view.turn_ms)
         .with_background_jobs(view.background_jobs)
+        .with_agents(view.live_agents)
         .with_tick(view.adornment_ticks);
     let mut ordered: Vec<(usize, &Arc<dyn PromptAdornment>)> = view
         .adornments
@@ -1583,7 +1656,14 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     } else {
         view.question.map(|_| "Waiting for user input...")
     };
-    let activity = view.status.activity();
+    // A list or a page on screen is waiting on the person, so the command behind
+    // it is not something to report as busy.
+    let surface = view
+        .activity
+        .filter(|_| view.picker.is_none() && view.page.is_none() && view.keybinds.is_none());
+    let activity = surface
+        .map(str::to_owned)
+        .or_else(|| view.status.activity());
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
     if plugin.is_none()
@@ -1637,10 +1717,10 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     draw_row_inner(frame, area, GAP, left, right);
 }
 
-/// Prompt adornments in the row under the field, hidden while `/keybinds` owns
-/// the band above the status row.
+/// Prompt adornments in the row under the field, hidden while a screen owns the band
+/// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    if view.keybinds.is_some() {
+    if view.keybinds.is_some() || view.agents.is_some() {
         return;
     }
     let left = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowLeft);
@@ -1828,8 +1908,8 @@ fn group_summary_text(
 }
 
 /// The one line a folded work group leaves behind: what was thought, what was run,
-/// which background jobs were started, what was asked, and what was loaded,
-/// naming only the parts there were.
+/// which background jobs were started, what was asked, what was loaded, and which
+/// agents were started and completed, naming only the parts there were.
 ///
 /// Two parts are joined with `and` and three run on as a list, so a group that
 /// thought, ran commands, and loaded skills reads `Thought for 10s, ran 4
@@ -1857,6 +1937,16 @@ fn summary_text(summary: Summary, hide_timers: bool) -> String {
         how_many(summary.questions, "question", "questions").map(|said| format!("asked {said}")),
     );
     parts.extend(how_many(summary.skills, "skill", "skills").map(|said| format!("loaded {said}")));
+    parts.extend(
+        how_many(summary.mcp_calls, "MCP tool", "MCP tools").map(|said| format!("called {said}")),
+    );
+    parts.extend(
+        how_many(summary.agents_started, "agent", "agents").map(|said| format!("started {said}")),
+    );
+    parts.extend(
+        how_many(summary.agents_completed, "agent", "agents")
+            .map(|said| format!("{said} completed")),
+    );
     // A sentence starts with a capital, and the thought already has one.
     if !has_thought && let Some(first) = parts.first_mut() {
         first.get_mut(..1).map(str::make_ascii_uppercase);
@@ -1987,7 +2077,9 @@ fn dock_section<S: AsRef<str>>(
     for text in &lines[..shown] {
         drawn.push(turned(
             Some("◆"),
-            &clip(text.as_ref(), width.saturating_sub(2)),
+            vec![Span::raw(
+                clip(text.as_ref(), width.saturating_sub(2)).to_string(),
+            )],
             width,
             Ink::new(palette),
             palette.style(role),
@@ -2002,6 +2094,74 @@ fn dock_section<S: AsRef<str>>(
         )));
     }
     drawn
+}
+
+/// The rows an agent's conversation keeps from the field under it: the top edge, two
+/// rows to read, the line above the field, and the field's two edges.
+const AGENT_FLOOR: usize = 6;
+
+/// Draw the conversation of an agent in `app` over `area`, in a box whose foot is the
+/// field that sends to it.
+///
+/// It is the session's own transcript, activity row, and field, drawn from another
+/// app, so an agent's conversation reads and scrolls as the one it came from does.
+/// `said` takes the activity row's place when there is something to say.
+pub(crate) fn draw_agent(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    top: Line<'static>,
+    said: Option<Line<'static>>,
+) -> Settled {
+    let mut view = View::from(app);
+    // A slash, a `!`, and an `@` are the session's own; to an agent they are text.
+    view.shell = false;
+    view.marks.retain(|(_, role)| *role == Role::Paste);
+    let width = area.width as usize;
+    let rows = prompt_rows(
+        view.prompt,
+        width,
+        send(&view).word.is_some(),
+        (area.height as usize).saturating_sub(AGENT_FLOOR),
+    );
+    let layout = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+        Constraint::Length((rows + 2) as u16),
+    ])
+    .split(area);
+    let inside = |area: Rect| Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    frame.render_widget(Paragraph::new(top), layout[0]);
+    let settled = draw_transcript(frame, inside(layout[1]), &view);
+    match said {
+        Some(said) => {
+            let mut row = inside(layout[2]);
+            row.x += 1;
+            row.width = row.width.saturating_sub(1);
+            frame.render_widget(Paragraph::new(said), row);
+        }
+        None => draw_activity(frame, inside(layout[2]), &view),
+    }
+    draw_prompt(frame, layout[3], &view, rows, true);
+    let dim = view.palette.style(Role::Dim);
+    let buffer = frame.buffer_mut();
+    buffer.set_line(
+        layout[3].x,
+        layout[3].y,
+        &crate::menu::seam(width, view.palette),
+        area.width,
+    );
+    for y in layout[1].y..layout[3].y {
+        for x in [area.x, area.right() - 1] {
+            buffer[(x, y)].set_symbol("│").set_style(dim);
+        }
+    }
+    settled
 }
 
 /// How much the field's frame takes from each side: a border cell and a space.
@@ -2144,13 +2304,17 @@ fn plain_startup(
     rows: usize,
 ) -> StartupLayout {
     let mut lines = Vec::new();
-    for part in wrap(&question.detail, inner) {
-        lines.push((part, Role::Dim));
+    // A question with nothing to say ahead of it starts on the first row.
+    if !question.detail.is_empty() {
+        for part in wrap(&question.detail, inner) {
+            lines.push((part, Role::Dim));
+        }
     }
     let detail = lines.len();
     for part in wrap(&question.question, inner) {
         lines.push((part, Role::Prose));
     }
+    let air = lines.len();
     lines.push((String::new(), Role::Dim));
     // Where each choice ends, to say afterwards how many are in view.
     let mut ends = Vec::with_capacity(question.choices.len());
@@ -2162,10 +2326,14 @@ fn plain_startup(
         }
         ends.push(lines.len());
     }
-    // The detail gives up its rows first: a reader who cannot see the choices
-    // would be choosing blind.
-    let over = lines.len().saturating_sub(rows).min(detail);
+    // The detail gives up its rows first, and then the air above the choices: a
+    // reader who cannot see the choices would be choosing blind.
+    let mut over = lines.len().saturating_sub(rows).min(detail);
     lines.drain(detail - over..detail);
+    if lines.len() > rows {
+        lines.remove(air - over);
+        over += 1;
+    }
     // Choices whose rows are all in view, counted from the first.
     let visible = ends.iter().take_while(|end| **end - over <= rows).count();
     StartupLayout {
@@ -2918,7 +3086,7 @@ fn clip(text: &str, room: usize) -> String {
 /// the edge so the band is a block rather than a highlighted paragraph.
 fn turned(
     mark: Option<&str>,
-    text: &str,
+    words: Vec<Span<'static>>,
     width: usize,
     ink: Ink,
     mark_style: Style,
@@ -2926,17 +3094,16 @@ fn turned(
     // One cell before the mark, so a turn does not sit against the terminal's own
     // edge. Every row of a turn keeps that cell, whether or not it carries a mark,
     // so a wrapped line stays in the column its first row started in.
-    let mut spans = Vec::with_capacity(5);
+    let drawn: usize = words.iter().map(|span| cells(&span.content)).sum();
+    let mut spans = Vec::with_capacity(words.len() + 4);
     spans.push(Span::raw(" ".repeat(MARK - 2)));
     match mark {
         Some(mark) => spans.push(Span::styled(mark.to_owned(), mark_style)),
         None => spans.push(Span::raw(" ")),
     }
     spans.push(Span::raw(" "));
-    spans.push(Span::raw(text.to_owned()));
-    spans.push(Span::raw(
-        " ".repeat(width.saturating_sub(MARK + cells(text))),
-    ));
+    spans.extend(words);
+    spans.push(Span::raw(" ".repeat(width.saturating_sub(MARK + drawn))));
     Line::from(spans).style(ink.band)
 }
 
@@ -3362,8 +3529,7 @@ fn spaced(
     if lines.is_empty() {
         return (0, 0);
     }
-    let adjacent =
-        commands == CommandLevel::Description && matches!(block, Block::Tool(_)) && after_tool;
+    let adjacent = commands == CommandLevel::Description && listed_command(block) && after_tool;
     let gap = if adjacent { 0 } else { BLOCK_GAP };
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
@@ -3374,6 +3540,13 @@ fn spaced(
     }
     out.extend(lines);
     (content, start)
+}
+
+/// Whether `block` is a command the model ran, which at the `description` level
+/// sits against the one before it. A person's command keeps its own room, as
+/// their turns do, so two of their bands never run together.
+fn listed_command(block: &Block) -> bool {
+    matches!(block, Block::Tool(tool) if !tool.person)
 }
 
 /// The rows a block starts with that say nothing: the gap `spaced` puts above it.
@@ -3442,7 +3615,8 @@ fn block_lines_stream(
             ran,
             files,
             attachments,
-        } => user_lines(out, (text, *ran), files, attachments, width, ink),
+            marks,
+        } => user_lines(out, (text, *ran, marks), files, attachments, width, ink),
         Block::Reply {
             text,
             reasoning,
@@ -3496,14 +3670,93 @@ fn block_lines_stream(
             return drawn.max(tool_arrived(tool, width, commands));
         }
         Block::Skill { name } => out.push(skill_row("Loaded", name, width, ink)),
+        Block::Report {
+            title,
+            words,
+            state,
+            took_ms,
+            expanded,
+        } => {
+            let took = took_ms.filter(|_| !hide_timers);
+            return report_lines(out, (title, *state, took), words, *expanded, width, ink);
+        }
     }
     out.len() - before
+}
+
+/// What an agent answered, as a command's block with no command in it: which agent and
+/// how it ended, then its words folded the way output is. Returns how many rows it has
+/// arrived in.
+///
+/// Nothing on it is a turn's or a reply's, and the words stay quieter than either,
+/// because neither the person nor this session's model said them.
+fn report_lines(
+    out: &mut Vec<Line<'static>>,
+    (title, state, took): (&str, Option<AgentState>, Option<u64>),
+    words: &str,
+    expanded: bool,
+    width: usize,
+    ink: Ink,
+) -> usize {
+    let mark = match state {
+        Some(AgentState::Finished) => Some(("✓", ink.mark)),
+        Some(AgentState::Failed) => Some(("✗", ink.alert)),
+        Some(_) => Some(("■", ink.warn)),
+        None => None,
+    };
+    let mut status: Vec<Span<'static>> = Vec::new();
+    if let Some((mark, style)) = mark {
+        status.push(Span::styled(mark, style));
+        status.extend(took.map(|took| Span::styled(format!(" {}", elapsed(took)), ink.dim)));
+    }
+    let status_width: usize = status.iter().map(Span::width).sum();
+    let title = clip(title, width.saturating_sub(MARK + status_width + 2));
+    let between = width.saturating_sub(MARK + cells(&title) + status_width);
+    let mut line = lead(CALL, ink.accent);
+    line.push(Span::styled(title, ink.prose));
+    line.push(Span::raw(" ".repeat(between)));
+    line.extend(status);
+    out.push(Line::from(line));
+    if words.is_empty() {
+        return 1;
+    }
+    let room = width.saturating_sub(MARK).max(1);
+    let total = words.lines().count();
+    // What a failed one said is what went wrong, as a failed command's output is.
+    let quiet = if state == Some(AgentState::Failed) && !ink.plain {
+        ink.alert.add_modifier(Modifier::DIM)
+    } else {
+        ink.dim
+    };
+    let rows = if expanded {
+        thought_layout(words, room, ink, quiet)
+    } else {
+        let head: Vec<(char, Style)> = words
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .map(|ch| (ch, quiet))
+            .collect();
+        vec![Line::from(with_more(
+            &head,
+            room,
+            total.saturating_sub(1),
+            ink,
+        ))]
+    };
+    for row in rows {
+        let mut spans = vec![Span::raw(" ".repeat(MARK))];
+        spans.extend(row.spans);
+        out.push(Line::from(spans).style(row.style));
+    }
+    1 + total
 }
 
 /// The words of a turn the person typed, and what it carried.
 fn user_lines(
     out: &mut Vec<Line<'static>>,
-    (text, ran): (&str, bool),
+    (text, ran, marks): (&str, bool, &[Range<usize>]),
     files: &[crate::mention::Mentioned],
     attachments: &[Attachment],
     width: usize,
@@ -3523,11 +3776,11 @@ fn user_lines(
         true => ink.mark,
         false => ink.alert,
     };
-    let mut rows = prompt_lines(text, width.saturating_sub(MARK).max(1));
-    let first = rows.remove(0);
-    out.push(turned(Some("◆"), &first, width, ink, mark));
-    for row in rows {
-        out.push(turned(None, &row, width, ink, mark));
+    let room = width.saturating_sub(MARK).max(1);
+    let rows = prompt_lines(text, room);
+    for (at, (row, offset)) in rows.iter().zip(prompt_offsets(text, room)).enumerate() {
+        let words = marked(row, offset, marks, ink.accent);
+        out.push(turned((at == 0).then_some("◆"), words, width, ink, mark));
     }
     // The files sit under the words they were sent with, off the band: the
     // band is the turn's own words and nothing else, and a file is something
@@ -3774,10 +4027,17 @@ pub(crate) fn plain_feedback(text: &str) -> String {
 fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: usize, ink: Ink) {
     let text = plain_feedback(text);
     let body = width.saturating_sub(MARK).max(1);
-    if kind == NoteKind::Compaction {
+    // A compaction and a feedback message are one remark each, so the mark is
+    // on the first row and the rest hangs in the body column.
+    let once = match kind {
+        NoteKind::Compaction => Some(COMPACTED),
+        NoteKind::Feedback => Some(HINT),
+        NoteKind::Question | NoteKind::Wake => None,
+    };
+    if let Some(mark) = once {
         let mut rows = prompt_lines(&text, body).into_iter();
         if let Some(first) = rows.next() {
-            let mut spans = lead(COMPACTED, ink.dim);
+            let mut spans = lead(mark, ink.dim);
             spans.push(Span::styled(first, ink.dim));
             out.push(Line::from(spans));
         }
@@ -3789,19 +4049,17 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         }
         return;
     }
-    // The mark names the kind and the tone says how much it matters: `~`
-    // for the machine's own working, `?` while the surface waits on an
-    // answer, and `↵` in the primary cyan accent for the harness waking
-    // itself.
+    // The mark names the kind and the tone says how much it matters: `?` while
+    // the surface waits on an answer, and `↵` in the primary cyan accent for
+    // the harness waking itself.
     let (mark, mark_style, style) = match kind {
-        NoteKind::Remark => (REMARK, ink.dim, ink.dim),
         NoteKind::Question => (ASKED, ink.accent, ink.accent),
         NoteKind::Wake => (
             ACTIVATED,
             ink.accent,
             ink.dim.add_modifier(Modifier::ITALIC),
         ),
-        NoteKind::Compaction => unreachable!("handled above"),
+        NoteKind::Feedback | NoteKind::Compaction => unreachable!("handled above"),
     };
     // A note cannot be expanded and the transcript does not scroll
     // sideways, so each of its lines is wrapped to what the row has left
@@ -3987,7 +4245,18 @@ fn tool_title(
     // fit side by side. A clipped exit code is a different fact than the whole
     // one, so it moves to a row of its own rather than losing its last digit.
     let beside = rest.is_empty() && MARK + cells(&first) + 2 + status_width <= width;
-    let mut line = lead(CALL, ink.accent);
+    // A command the person ran is something they said, so its line takes their
+    // green and sits on their band, however it ended. What it printed does not.
+    let mark_style = if tool.person { ink.mark } else { ink.accent };
+    let banded = |mut spans: Vec<Span<'static>>| {
+        if !tool.person {
+            return Line::from(spans);
+        }
+        let drawn: usize = spans.iter().map(Span::width).sum();
+        spans.push(Span::raw(" ".repeat(width.saturating_sub(drawn))));
+        Line::from(spans).style(ink.band)
+    };
+    let mut line = lead(CALL, mark_style);
     line.push(Span::styled(first.clone(), description_style));
     if beside {
         line.push(Span::raw(
@@ -4002,9 +4271,9 @@ fn tool_title(
             line.push(Span::styled(word.clone(), ink.dim));
         }
     }
-    out.push(Line::from(line));
+    out.push(banded(line));
     for row in rest {
-        out.push(Line::from(vec![
+        out.push(banded(vec![
             Span::raw(" ".repeat(MARK)),
             Span::styled(row, description_style),
         ]));

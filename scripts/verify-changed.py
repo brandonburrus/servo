@@ -34,6 +34,11 @@ GLOBAL_FILES = (
     "ruff.toml",
 )
 
+# `servo-agent` compiles these in, for `servo docs` and the test that holds its
+# Markdown to the site's, so a change to them is a change to it.
+EMBEDDED_PATHS = ("docs/content/latest/", "testing/docs-markdown/")
+EMBEDDING_CRATE = "servo-agent"
+
 # The suite's own crate. A change to the binary it drives is left to CI's
 # `End-to-end` job; `task test:e2e` runs it by hand.
 E2E_CRATE = "servo-agent-e2e"
@@ -125,9 +130,12 @@ def select(
             # member manifest is a gate input, not just that crate's business.
             global_change = True
             continue
+        if text.startswith(EMBEDDED_PATHS):
+            selected.add(EMBEDDING_CRATE)
+            continue
         owners = [name for name, directory in dirs.items() if absolute.is_relative_to(directory)]
         if not owners:
-            # Docs and the Python eval harness are outside the workspace.
+            # The docs site and the Python eval harness are outside the workspace.
             continue
         selected.add(max(owners, key=lambda name: len(dirs[name].parts)))
     return global_change, selected

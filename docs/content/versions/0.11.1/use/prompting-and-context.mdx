@@ -1,0 +1,122 @@
+---
+title: Prompting and Context
+description: "Write useful prompts, attach files, and run commands yourself in a session."
+order: 5
+---
+
+A good prompt tells Servo what you want and what finished work looks like. This
+page covers the everyday controls for giving the model the context it needs
+without leaving the terminal.
+
+## State the outcome
+
+Say what should change and how you will check it. Include the error you saw when
+one is part of the task.
+
+<Prompt>
+  Fix the failing test in tests/todo.test.ts, then run the todo suite.
+</Prompt>
+
+Servo can inspect the project from there. Name a file or a command when you want
+to point it at something specific.
+
+## Mention files with `@`
+
+Type `@` to pick a file from the workspace. A picker opens with the matching
+files. Keep typing to narrow it, move with `Up` and `Down`, and press `Tab` or
+`Enter` to take a row. A directory opens its contents, and a file ends the
+mention.
+
+<Prompt>
+  Explain how @src/main.rs starts up
+</Prompt>
+
+When you send the line, Servo reads each named file and sends its text after
+your words. The transcript shows what you typed and each file it attached.
+
+Servo reads a mentioned file only when it is inside the project folder and
+outside protected paths, is UTF-8 text, and is at most 256 KiB. All mentions in
+one line can total at most 1 MiB.
+
+Write a path containing spaces as `@"my notes.txt"`. If a file cannot be read,
+Servo sends the mention as typed and warns you. The file list hides hidden
+files and paths ignored by `.gitignore`, though typing the full path still reads
+the file if it passes the checks.
+
+Servo scans only a line you typed that does not start with `/` or `!`. Pasted
+text and the model's own messages never become mentions.
+
+## Run a command yourself
+
+Start a line with `!` to run a shell command without the model:
+
+<Prompt>
+  !git status
+</Prompt>
+
+Press `Enter` to run the command in the project folder under the same sandbox
+as the model's commands. A refused command raises the same approval question.
+
+The output appears in the transcript in full. Press `Ctrl+C` to stop a long
+command.
+
+A command you run takes no model turn, but the model reads it. What you ran and
+what it printed reach the model with your next message. Commands run between
+turns only. While a turn runs, the line stays in the prompt with a warning.
+
+Commands run without a terminal, so interactive programs do not work. To send
+text that begins with `!` to the model, put a space before it.
+
+With `worktree.auto` on, the first `!` of a session moves it into its worktree,
+just as a first prompt does. See [Worktrees](/docs/use/worktrees/).
+
+## Paste long text
+
+A paste of more than 10 lines or 1,000 characters collapses into one
+placeholder. The cursor moves over it, and `Backspace` removes it as one
+character. The model receives the whole text.
+
+Pasted text is never treated as a command. A pasted `/Users/me/notes.md` goes to
+the model as text, and a pasted `!` or `@` means nothing special. Line breaks in
+a paste become newlines.
+
+If you type `!` and then paste a large block, Servo shows the whole block in the
+prompt before running anything. The first `Enter` writes the paste out in the
+line, and the second `Enter` runs it.
+
+## Edit a long prompt
+
+Press `Ctrl+E` between turns to write a prompt in your editor. Servo opens
+`$VISUAL`, or `$EDITOR` when `$VISUAL` is empty, with your draft in a temporary
+file.
+
+Save and quit, and the file contents replace the prompt. The prompt is not sent
+until you press `Enter`. If the editor exits with an error, the prompt stays as
+it was and a warning says so.
+
+With neither variable set, Servo asks you to set one, such as `EDITOR=vi`, and
+start again.
+
+## Copy a reply or start fresh
+
+`/copy` puts the last reply on your clipboard as Markdown. `/copy 2` copies the
+one before it. See [/copy](/reference/slash-commands/copy/) for clipboard
+behavior over `ssh`.
+
+`/clear` starts a fresh session with an empty screen, the same as `/new`. It
+deletes nothing. If the session you left has anything in it, Servo prints its
+ID, and `/resume` with that ID brings it back.
+
+## Recap
+
+- Describe the change and how to verify it in the same prompt.
+- Type `@path` to send a file with your message; use `@"name with spaces"`.
+- Type `!command` to run a shell command yourself between turns.
+- Press `Ctrl+E` to edit a long prompt in your editor.
+- Use `/copy` to copy a reply and `/new` or `/clear` to start fresh.
+
+## Next
+
+- [Steering and Answering Questions](/docs/use/steering-and-questions/)
+- [Context Files](/docs/customize/instructions/)
+- [Context and Compaction](/docs/use/context-management/)

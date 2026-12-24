@@ -12,15 +12,17 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
-    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Permissions, ProjectConfigPolicy,
-    Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings,
-    SharedContext, Shell, StoredLog,
+    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Permissions, Place,
+    ProjectConfigPolicy, Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
+    SessionSettings, SharedContext, Shell, StoredLog,
 };
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
-    ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId, SessionOps, Warning,
+    ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, FileRule, Provider,
+    ReasoningEffort, ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId,
+    SessionOps, Warning,
 };
 
+use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
 use crate::app;
 use crate::args::Fail;
 use crate::assemble::{
@@ -35,12 +37,18 @@ use crate::version::VERSION as SERVO_VERSION;
 #[derive(Clone, Debug)]
 pub(crate) enum Role {
     /// The session a frontend opened, or a resume of one nobody spawned.
-    Top { owner: bool },
+    Top {
+        owner: bool,
+        /// The definition the whole run follows, when it was started as one.
+        run_as: Option<RunAs>,
+    },
     /// A session a plugin spawned, or a resume of one.
     Child {
         base: Option<String>,
         scope: Scope,
         no_tools: bool,
+        /// What the prompt of an agent has besides, when it is one.
+        agent: Option<AgentPrompt>,
     },
 }
 
@@ -58,7 +66,7 @@ pub(crate) enum Scope {
 
 impl Role {
     pub(crate) fn owner(&self) -> bool {
-        matches!(self, Self::Top { owner: true })
+        matches!(self, Self::Top { owner: true, .. })
     }
 
     pub(crate) fn no_tools(&self) -> bool {
@@ -69,9 +77,16 @@ impl Role {
         matches!(self, Self::Top { .. })
     }
 
+    /// Whether it can be held to limits its own config does not have.
+    pub(crate) fn held(&self) -> bool {
+        !matches!(self, Self::Top { run_as: None, .. })
+    }
+
     pub(crate) fn keeps(&self, name: &str) -> bool {
         match self {
-            Self::Top { .. } => true,
+            Self::Top { run_as, .. } => run_as
+                .as_ref()
+                .is_none_or(|run_as| run_as.commands.allows(name)),
             Self::Child {
                 scope: Scope::Names(allowed),
                 ..
@@ -85,9 +100,56 @@ impl Role {
 
     fn prompt(&self, prepared: &app::Prepared, workspace: &str, hosted: &[String]) -> Prompt {
         match self {
-            Self::Top { owner } => prepared.prompt_for(workspace, *owner),
-            Self::Child { base, .. } => prepared.child_prompt(workspace, hosted, base.as_deref()),
+            Self::Top {
+                owner,
+                run_as: None,
+            } => prepared.prompt_for(workspace, *owner),
+            Self::Top {
+                run_as: Some(run_as),
+                ..
+            } => prepared.child_prompt(workspace, hosted, None, &run_as.prompt.blocks()),
+            Self::Child { base, agent, .. } => {
+                let added = agent.as_ref().map(AgentPrompt::blocks).unwrap_or_default();
+                let prompt = prepared.child_prompt(workspace, hosted, base.as_deref(), &added);
+                match agent.as_ref().and_then(|agent| agent.verbatim.as_ref()) {
+                    // Already scrubbed by the session that sent it.
+                    Some(text) => prompt.with_text(text),
+                    None => prompt,
+                }
+            }
         }
+    }
+
+    /// Whether the prompt lists the commands that only an owner answers. A copy of a
+    /// session with an owner lists them and has none.
+    fn lists_owner_commands(&self) -> bool {
+        self.owner() || self.copied()
+    }
+
+    /// Whether the prompt lists commands this session may not use.
+    fn copied(&self) -> bool {
+        matches!(self, Self::Child { agent: Some(agent), .. } if agent.verbatim.is_some())
+    }
+
+    /// The commands of `offered` this role hosts. A session with no owner gets none that
+    /// only an owner answers, and a read-only one only those that keep to that. One
+    /// whose prompt was copied gets the others as refusals, because its prompt lists
+    /// them.
+    fn commands(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
+        offered
+            .into_iter()
+            .filter(|registered| self.keeps(&registered.spec().name))
+            .filter_map(|registered| {
+                let why = if registered.requires_owner() && !self.owner() {
+                    "refused, because nobody can answer a question here"
+                } else if read_only && !registered.command().honors_read_only() {
+                    "refused, because this session has no write access to the project"
+                } else {
+                    return Some(registered);
+                };
+                self.copied().then(|| Withheld::replace(&registered, why))
+            })
+            .collect()
     }
 }
 
@@ -120,6 +182,8 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) policy: ProjectConfigPolicy,
     pub(crate) headless: HeadlessPolicy,
     pub(crate) permissions: SharedPermissions,
+    pub(crate) sandbox: RunSandbox,
+    pub(crate) place: Place,
 }
 
 /// What decides a session's commands, and whether it is the session's own.
@@ -129,6 +193,23 @@ pub(crate) struct SharedPermissions {
     /// Set for the session a surface has open. One it started is handed its
     /// parent's, and neither records in them nor reloads them.
     pub(crate) own: bool,
+}
+
+impl SharedPermissions {
+    /// The files the sandbox of a session that works in `workspace` guards.
+    fn file_rules(&self, workspace: &str) -> Result<Vec<FileRule>, Fail> {
+        if self.own {
+            return Ok(self.held.current_file_rules());
+        }
+        self.held
+            .agent_file_rules(Path::new(workspace))
+            .map_err(|error| {
+                Fail::new(
+                    format!("a permissions.files entry could not be kept for an agent: {error}"),
+                    "change the entry, or the name of the folder this session works in",
+                )
+            })
+    }
 }
 
 /// The settings, prompt, commands and handles one session is built from.
@@ -146,6 +227,8 @@ pub(crate) struct SessionPlan {
     overrides: Vec<ConfigOverride>,
     pub(crate) headless: HeadlessPolicy,
     permissions: SharedPermissions,
+    sandbox: RunSandbox,
+    place: Place,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
     pub(crate) warnings: Vec<Warning>,
@@ -186,6 +269,8 @@ impl SessionPlan {
             policy,
             headless,
             permissions,
+            sandbox,
+            place,
         } = input;
 
         let selector = ModelSelector::new(prepared.config.model_selector());
@@ -229,18 +314,20 @@ impl SessionPlan {
             Some(open.as_ref()),
             Some(&emitter),
             &redaction,
-            permissions.held.current_file_rules(),
+            app::HeldTo {
+                file_rules: permissions.file_rules(&workspace)?,
+                read_only: place.read_only,
+            },
         )?;
-        let hosted: Vec<String> = prepared
-            .command_names(role.owner())
-            .into_iter()
-            .filter(|name| role.keeps(name))
-            .collect();
-        let commands: Vec<RegisteredCommand> = prepared
-            .hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner())
-            .into_iter()
-            .filter(|registered| role.keeps(&registered.spec().name))
-            .collect();
+        let commands = role.commands(
+            prepared.hosted_commands(
+                executor.clone(),
+                Some(&open.run_dir()),
+                role.lists_owner_commands(),
+            ),
+            place.read_only,
+        );
+        let hosted = names_of(&commands);
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
         let mut warnings = Vec::new();
         warnings.extend(app::budget_warning(&prompt));
@@ -269,21 +356,27 @@ impl SessionPlan {
             .with_identity(identity.clone())
             .with_context(context.clone())
             .with_redaction(redaction.clone())
-            .with_posture(Arc::clone(&posture));
+            .with_posture(Arc::clone(&posture))
+            .with_place(place.clone());
+        place.tree.configure(
+            hosting.id(),
+            prepared.plugins.spend_cap().unwrap_or_default(),
+            prepared.config.price_table(),
+        );
         let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             hosting.clone(),
             host.clone(),
             emitter.clone(),
             children.clone(),
         );
-        let dispatcher = build_dispatcher(
+        let dispatcher = Some(build_dispatcher(
             &socket,
-            Some((open.meta().id.clone(), open.bin_dir())),
+            Some(open.meta().id.clone()),
+            Some(open.bin_dir()),
             &commands,
             &emitter,
             Some(handle.clone()),
-            permissions.held.in_use(),
-        )?;
+        )?);
         let extra_env = dispatcher
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
@@ -319,7 +412,7 @@ impl SessionPlan {
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,
-            hooks: prepared.plugins.hooks().to_vec(),
+            hooks: prepared.plugins.session_hooks(role.held()),
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             session_dir: Some(open.dir().to_path_buf()),
         };
@@ -340,6 +433,8 @@ impl SessionPlan {
             overrides: prepared.overrides.clone(),
             headless,
             permissions,
+            sandbox,
+            place,
             prompt,
             redaction,
             warnings,
@@ -392,6 +487,7 @@ impl SessionPlan {
     }
 
     pub(crate) fn install(&self, session: &mut Session) {
+        session.join(self.place.clone());
         session.set_redaction(self.redaction.clone());
         session.set_approvals(self.approval.clone());
         if self.role.owner() {
@@ -424,6 +520,8 @@ impl SessionPlan {
             approve: self.approve,
             headless: Arc::clone(&self.headless),
             permissions: self.permissions.clone(),
+            sandbox: Arc::clone(&self.sandbox),
+            read_only: self.place.read_only,
         }));
         let permissions = Arc::clone(&self.permissions.held);
         if self.permissions.own {
@@ -465,6 +563,7 @@ pub(crate) struct WireInput<'a> {
     pub(crate) approve: Option<ApprovalPolicy>,
     pub(crate) headless: &'a HeadlessPolicy,
     pub(crate) permissions: &'a SharedPermissions,
+    pub(crate) read_only: bool,
 }
 
 /// Recompute what a session with `role` would be wired with from `prepared`.
@@ -481,6 +580,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         approve,
         headless,
         permissions,
+        read_only,
     } = input;
     let providers = prepared.providers();
     let redaction = providers.redaction();
@@ -488,7 +588,9 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     let file_rules = if permissions.own {
         permissions.held.file_rules(configured)
     } else {
-        permissions.held.current_file_rules()
+        permissions
+            .file_rules(workspace)
+            .map_err(|fail| Error::Other(fail.message()))?
     };
     let executor = prepared
         .create_executor_with_redaction(
@@ -496,19 +598,21 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             Some(open),
             Some(emitter),
             &redaction,
-            file_rules,
+            app::HeldTo {
+                file_rules,
+                read_only,
+            },
         )
         .map_err(|fail| Error::Other(fail.message()))?;
-    let hosted: Vec<String> = prepared
-        .command_names(role.owner())
-        .into_iter()
-        .filter(|name| role.keeps(name))
-        .collect();
-    let commands: Vec<RegisteredCommand> = prepared
-        .hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner())
-        .into_iter()
-        .filter(|registered| role.keeps(&registered.spec().name))
-        .collect();
+    let commands = role.commands(
+        prepared.hosted_commands(
+            executor.clone(),
+            Some(&open.run_dir()),
+            role.lists_owner_commands(),
+        ),
+        read_only,
+    );
+    let hosted = names_of(&commands);
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
     let mut warnings = prepared.plugins.warnings().to_vec();
     warnings.extend(app::budget_warning(&prompt));
@@ -516,24 +620,20 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     let provider = prepared
         .lazy_provider(&providers)
         .map_err(|fail| Error::Other(fail.message()))?;
-    let dispatcher = if existing.is_some() {
-        existing
-    } else if commands.is_empty()
-        && !permissions.held.in_use()
-        && !Permissions::new(configured).in_use()
-    {
-        None
-    } else {
-        Some(Arc::new(
-            Dispatcher::prepare(
+    let dispatcher = match existing {
+        Some(existing) => Some(existing),
+        None => {
+            let fresh = Dispatcher::prepare(
                 Some(open.meta().id.clone()),
                 Some(open.bin_dir()),
                 &commands,
                 emitter.clone(),
                 Some(handle),
             )
-            .map_err(|error| Error::Other(error.to_string()))?,
-        ))
+            .map_err(|error| Error::Other(error.to_string()))?;
+            link_program(&fresh).map_err(|fail| Error::Other(fail.message()))?;
+            Some(Arc::new(fresh))
+        }
     };
     let extra_env = dispatcher
         .as_ref()
@@ -564,23 +664,26 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     })
 }
 
-/// The dispatcher a session's commands call back to, with the session and the
-/// folder its shims go in.
+/// The names of `commands`, which is what the prompt lists and a child may be given.
+fn names_of(commands: &[RegisteredCommand]) -> Vec<String> {
+    commands
+        .iter()
+        .map(|registered| registered.spec().name.clone())
+        .collect()
+}
+
+/// The session's socket, with the folder its shims go in. There is one even with no
+/// command to host, because `servo` run inside the session asks it what a nested run
+/// may do, to rename the session, and to learn a secret before printing it.
 fn build_dispatcher(
     socket: &Socket,
-    session: Option<(SessionId, std::path::PathBuf)>,
+    session: Option<SessionId>,
+    bin: Option<std::path::PathBuf>,
     commands: &[RegisteredCommand],
     emitter: &Emitter,
     handle: Option<Arc<dyn SessionOps>>,
-    permissions: bool,
-) -> Result<Option<Arc<Dispatcher>>, Fail> {
-    // A nested run asks the session it was started from what it may do, so there
-    // has to be something to ask even with no command to host.
-    if commands.is_empty() && !permissions {
-        return Ok(None);
-    }
-    let (session, bin) = session.unzip();
-    match socket {
+) -> Result<Arc<Dispatcher>, Fail> {
+    let dispatcher = match socket {
         Socket::Start => Dispatcher::start(session, bin, commands, emitter.clone(), handle),
         Socket::StartOn(runtime) => Dispatcher::start_on(
             runtime.clone(),
@@ -591,8 +694,22 @@ fn build_dispatcher(
             handle,
         ),
     }
-    .map(|dispatcher| Some(Arc::new(dispatcher)))
-    .map_err(|error| Fail::new(error.problem(), error.hint()))
+    .map_err(|error| Fail::new(error.problem(), error.hint()))?;
+    link_program(&dispatcher)?;
+    Ok(Arc::new(dispatcher))
+}
+
+/// Put this binary on the session's `PATH` under its own name, so `servo` run
+/// from a command is the version the session is.
+fn link_program(dispatcher: &Dispatcher) -> Result<(), Fail> {
+    dispatcher
+        .link_program(crate::plugins::program())
+        .map_err(|error| {
+            Fail::new(
+                format!("servo could not be put on the session's PATH: {error}"),
+                "the session directory has to be writable",
+            )
+        })
 }
 
 #[cfg(test)]

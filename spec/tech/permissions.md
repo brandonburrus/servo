@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Permissions
 
-**Status**: Built, except [questions from agents](#questions-from-agents), which wait for subagents (`F54`) · **Owner**: @brandonburrus
+**Status**: Built, except [questions from agents](#questions-from-agents) (`S516`) and allowing an untagged MCP tool by name for a read-only agent (`S590`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F38`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0018](../adr/0018-sandbox-escalation-in-the-tool-path.md), [ADR-0015](../adr/0015-macos-containment-policy-and-egress.md)
 
 Permissions decide whether a command the model wrote may run, before it runs. The owner
@@ -134,13 +134,14 @@ about the file settles it.
 
 **Servo commands** take part like any other, by their name and arguments. `job start -- npm
 install` is also checked as `npm install`, because a command says where the one it starts begins
-(`Command::starts`). The ones that only touch the session, such as
-`context`, `skill`, `ask-user`, `agent list`, and `job logs`, are row 5. So is an MCP tool
-tagged read-only and not destructive. `agent start`, `job start`, and every other MCP tool
-are not. In `manual`, a command nothing else settled is asked whether these arguments act
-(`Command::effect`), and one that does not say is treated as acting. An MCP server is connected
-to for its tags then, and only then. It cannot answer for a file its output goes to, so
-`context usage > notes.txt` is asked about.
+(`Command::starts`). The ones that only touch the session are row 5: `context`, `skill`,
+`ask-user`, `job` with `list`, `logs`, `wake`, or `kill`, and `agent` with `list`, `transcript`,
+`wake`, or `stop`. So is an MCP tool tagged read-only and not destructive. `job start`,
+`agent start`, `agent run`, `agent send`, and every other MCP tool are not. In `manual`, a command
+nothing else settled is asked whether these arguments act (`Command::effect`), and one that does not
+say is treated as acting. An MCP server is asked for its tags then, and only then, and again each
+time, since they can change. It cannot
+answer for a file its output goes to, so `context usage > notes.txt` is asked about.
 
 **A Servo command is checked again when it is invoked**, because a script can call one where
 no parser sees it. Each `bash` call, job, and `!` command gets its own token in its
@@ -157,7 +158,8 @@ A job's token also settles what the line that started the job was allowed. A job
 once is not asked for again, because a turn can be interrupted and a job would go on asking.
 
 **A token counts as running only from a process its call started.** It travels in the environment,
-which one process can read of another on macOS, so a loop an earlier call left behind could pick up
+which one process can read of another on macOS outside the sandbox
+([ADR-0078](../adr/0078-a-command-reads-only-its-own-processes.md)), so a loop an earlier call left behind could pick up
 the token of a command the owner typed. Servo follows the parents of whoever connects, and one that
 does not lead to the call's own shell is treated as a call that has ended.
 
@@ -250,14 +252,16 @@ A file rule is enforced twice, because each way misses something.
   or dates. Listing a folder looks at every file in it, and `git status` at every file it tracks.
 - **A folder made elsewhere and moved into place is not stopped** when the glob does not name the
   folder itself, as with one moved into `db/` under `db/**/*.sql`.
-- **A relative glob holds in two checkouts** when a command runs in another one: that one and the
-  session's.
+- **A relative glob holds in every checkout in play:** the one the command runs in, the session's, and
+  for an agent the one its owner works in. An agent in a worktree of its own can still name your files.
+- **A link on the way to a guarded path stays where it is**, as the folders do. One that leads to
+  nothing yet is followed too, since what is put there later is what the path names.
 - **A file guarded both ways needs both allowed** to be removed or moved, because a `read` rule blocks
   that too.
 - **A stopped `ask` path raises a question** that can offer it, whether or not the command
   failed, since `rm x || true` hides the failure. Reading the refusals costs about 10 ms, and a
   command that succeeded is read only when an `ask` file entry exists. It uses the queue and the box in this spec,
-  so an agent's reaches the owner, and `--approve` never answers it. The whole command runs
+  and `--approve` never answers it. In an agent nobody is asked and the path stays refused. The whole command runs
   again, so anything it already did happens twice, and the question says so.
 - **A `deny` path is never offered.** When a refusal includes one, the sandbox's own question
   does not offer to run without the sandbox either. When every refusal is one, no question is
@@ -279,8 +283,8 @@ remove either.
 ## Asking the owner
 
 The question takes the prompt field's place, in the box sandbox reruns use. It shows the
-whole line with the part that raised it marked, the rule or mode behind it, and the agent if
-one asked. `No` is selected first.
+whole line with the part that raised it marked and the rule or mode behind it. `No` is selected
+first.
 
 | Answer | Effect |
 |---|---|
@@ -308,9 +312,8 @@ are written to its log and are in force again whenever it is resumed.
 
 - An answer is recorded as the glob or path and the time. Folding the log gives the current
   set, as it does for the model and the effort level.
-- **It covers the session's agents**, at every depth, including ones already running. An
-  answer to an agent's question is recorded in the top session's log, so it is shared by all
-  of them and survives with it.
+- **It covers the session's agents**, at every depth, including ones already running, so it is
+  shared by all of them. They keep no answers of their own.
 - **A `deny` always wins over it**, including one added after the answer was given.
 - **A fork and a new session start with none.** They are different sessions. A fork copies its
   source's log, so reading stops at the point where it was made. It keeps the source's mode,
@@ -374,11 +377,23 @@ today, and its token marks it as the owner's.
 
 ## Questions from agents
 
-**Not built.** It needs subagents (`F54`). Until then a session another one started follows its
-parent's mode, entries, and answers, changes included, and what would ask is refused.
+An agent follows the mode, the entries, and the session answers of the session that started it:
 
-A child never prompts by itself. Its question goes to the surface that has its top session
-open, labelled with the agent.
+- **Live, and at every depth.** A change holds from the agent's next command, and so it does for one
+  that is continued after a restart.
+- **Nothing of its own loosens them**, neither its definition nor the config of the directory it
+  works in, which can be a worktree of its own.
+- **What would ask is refused**, and the agent is told that nobody can approve it. With
+  `--on-ask fail` the whole run ends there, before any session of it asks a model again.
+- **The git commands Servo runs for its worktree are held to the file entries too.** They would
+  otherwise put a file the model may not read into a commit, which `git show` prints. The start is
+  refused in place of that. Only the new checkout is written whole, guarded files included.
+  When it holds one the agent may not read, the start takes a second longer: git reads a file as new as
+  its index again, and would then count it as changed and commit nothing.
+
+**Not built** (`S516`): asking the owner instead. The agent still never prompts by itself. Its
+question goes to the surface that has its top session open, labelled with the agent, and the answer
+is recorded in the top session's log.
 
 - **It waits for a good moment.** The status row says at once how many agents are waiting. The
   box opens when the prompt field is empty and no other box is up. With text in the field,
@@ -487,10 +502,10 @@ for `F38`.
 | Read-only list | Every entry with an accepted option and with a refused one; a redirection; an unknown word; an assignment; a program of the same name in the project; `git` with and without a sandbox, with each kind of helper as a script in the project, with an included configuration file there, and with Git LFS; a rule that overrides it; turned off |
 | Files | Reading and writing, before the run and from a script; rename, hard link, symbolic link, and a folder moved out; `dir` and `cd`; `rm x \|\| true`; a file made later; an answer about a command does not settle a file; an approved path is not asked about twice; a `deny` path is never offered; no sandbox |
 | Answers | Each answer; an edited glob; "always" writes the config and keeps its comments; "always" left out when it should be |
-| Memory | An answer and a mode survive a resume and a crash; a later `deny` wins; a fork has none; `forget`; an agent's answer is shared |
+| Memory | An answer and a mode survive a resume and a crash; a later `deny` wins; a fork has none; `forget`; an answer holds in the session's agents |
 | Modes | Config, flag, command, and key; an agent already running; a project's stricter mode |
 | Headless | Refused and listed; `--on-ask fail`; a nested run takes the parent's mode and rules; each loosening is refused |
-| Agents | Two waiting questions; typing is not interrupted; one answer settles both; stop while waiting; two levels deep |
+| Agents | Entries, the mode, and answers hold two levels deep, after a restart, and in a worktree with a config of its own; what would ask is refused. With `S516`: two waiting questions; typing is not interrupted; one answer settles both; stop while waiting |
 | Hooks | Deny, allow, failure, no effect on `deny`, and `allow` from a project handler ignored |
 | Owner's commands | `!` is not asked about or stopped by a file rule; a background loop cannot use its token |
 | Parser | A corpus of real commands; deep nesting, open and hidden, never ends the process |

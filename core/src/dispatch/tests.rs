@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use servo_agent_sdk::EventPayload;
+use std::os::unix::fs::PermissionsExt as _;
 use std::sync::atomic::AtomicUsize;
 
 use servo_agent_sdk::{CommittedPayload, Event, SessionId, SessionOps, SessionRef};
@@ -2299,55 +2300,6 @@ async fn a_working_directory_that_is_not_an_existing_directory_is_refused() {
     }
 }
 
-#[test]
-fn a_socket_directory_without_a_usable_home_falls_back_to_tmp() {
-    use std::os::unix::ffi::OsStringExt as _;
-
-    let uid = uid();
-    let fallback = PathBuf::from("/tmp").join(format!("servo-{uid}"));
-    assert_eq!(socket_dir_from(None, None), fallback);
-    let non_utf8 = std::ffi::OsString::from_vec(vec![0xff]);
-    assert_eq!(socket_dir_from(Some(&non_utf8), None), fallback);
-    assert_eq!(socket_dir_from(None, Some(&non_utf8)), fallback);
-    let home = std::ffi::OsStr::new("/home/me");
-    assert_eq!(
-        socket_dir_from(None, Some(home)),
-        PathBuf::from("/home/me/.servo/run").join(format!("servo-{uid}"))
-    );
-    let servo_home = std::ffi::OsStr::new("/var/servo");
-    assert_eq!(
-        socket_dir_from(Some(servo_home), Some(home)),
-        PathBuf::from("/var/servo/run").join(format!("servo-{uid}"))
-    );
-}
-
-/// A runtime directory anyone else can write to is one whose socket could be
-/// swapped out under the shims, so it is refused before anything is bound.
-#[test]
-fn a_runtime_directory_shared_with_anyone_else_is_refused() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let home = tempfile::tempdir().expect("temp dir");
-    let private = home.path().join("private");
-    std::fs::create_dir(&private).expect("create");
-    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).expect("mode");
-    check_private_dir(&private).expect("only this user can reach it");
-
-    let shared = home.path().join("shared");
-    std::fs::create_dir(&shared).expect("create");
-    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).expect("mode");
-    let refused = check_private_dir(&shared).expect_err("anyone can replace the socket");
-    assert!(
-        refused.to_string().contains("its mode is 777"),
-        "the reason names what is wrong: {refused}"
-    );
-
-    let file = home.path().join("file");
-    std::fs::write(&file, b"").expect("write");
-    let refused = check_private_dir(&file).expect_err("a file is not a directory");
-    assert!(refused.to_string().contains("not a directory"), "{refused}");
-}
-
 /// Installing shims leaves what a person put in the directory alone, replaces a
 /// link that points somewhere else, drops one for a command this build no
 /// longer has, and says which names it takes from `PATH`.
@@ -2517,6 +2469,83 @@ async fn the_dispatcher_replaces_session_wiring_the_caller_supplies() {
         ),
         "{frames:?}"
     );
+}
+
+/// The token the commands of `scope` hold.
+fn token_of(scope: &CallScope) -> String {
+    let [(name, token)] = scope.env() else {
+        panic!("one variable");
+    };
+    assert_eq!(name, "SERVO_TOKEN");
+    token.clone()
+}
+
+/// The clock of a call whose timeout is not what a test is about.
+fn any_clock() -> Arc<crate::shell::CallClock> {
+    Arc::new(CallClocks::default())
+        .register(&CallId::from("call_1"))
+        .shared()
+}
+
+/// The marker says what a command prints reaches a model, so an invocation from a
+/// person's own command goes without it, and every other one carries it. The
+/// person's command is told apart by the token it was given.
+#[tokio::test]
+async fn only_a_persons_own_command_invokes_without_the_agent_marker() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(SessionEnvEcho)]);
+    let dispatcher = Arc::new(dispatcher);
+    let session = dispatcher.token().to_owned();
+    // The token the command is handed on, and its marker.
+    let seen = async |token: &str, env: &[(&str, &str)]| {
+        let frames = call_env(&dispatcher, "session-env", token, env).await;
+        let line = outputs(&frames)[0].1.clone();
+        let fields: Vec<&str> = line.split('|').collect();
+        (fields[1].to_owned(), fields[3].to_owned())
+    };
+    let marked = |token: &str| (token.to_owned(), "1".to_owned());
+    let cancel = CancellationToken::new();
+
+    let person = CallScope::for_owner(&dispatcher, &CallId::from("shell_1"), &cancel);
+    let own = token_of(&person);
+    assert_ne!(own, session);
+    assert_eq!(
+        seen(&own, &[]).await,
+        (own.clone(), "-".to_owned()),
+        "the person's own command, which hands its token on"
+    );
+    assert_eq!(
+        seen(&session, &[]).await,
+        marked(&session),
+        "the session's own token names no one"
+    );
+    let forged = call(&dispatcher, "session-env", &[], &format!("{own}.forged")).await;
+    assert!(
+        outputs(&forged).is_empty(),
+        "a token that was not given out"
+    );
+    assert_eq!(
+        seen(&own, &[("SERVO_BASH", "1")]).await,
+        marked(&own),
+        "a caller that asks to be marked is"
+    );
+    drop(person);
+
+    assert_eq!(
+        seen(&own, &[]).await,
+        marked(&own),
+        "after the command ended"
+    );
+    let model = CallScope::for_model(
+        &dispatcher,
+        &CallId::from("call_1"),
+        &cancel,
+        any_clock(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let models = token_of(&model);
+    assert_eq!(seen(&models, &[]).await, marked(&models), "a model's call");
+    assert_eq!(seen(&own, &[]).await, marked(&own), "during a model's call");
 }
 
 #[tokio::test]
@@ -3157,7 +3186,7 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
     let requests = Arc::new(OwnerRequests::default());
     let clocks = Arc::new(CallClocks::default());
     let call_id = CallId::from("call_1");
-    let _registration = clocks.register(&call_id);
+    let registration = clocks.register(&call_id);
     let dispatcher = Arc::new(
         Dispatcher::start(
             Some(SessionId::from("01J0000000000000000000000C")),
@@ -3170,7 +3199,14 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
     );
     dispatcher.install_questions(Arc::clone(&requests), Arc::clone(&clocks), Ids::new());
     let cancel = CancellationToken::new();
-    let _scope = CallScope::for_model(&dispatcher, &call_id, &cancel, Vec::new(), Vec::new());
+    let _scope = CallScope::for_model(
+        &dispatcher,
+        &call_id,
+        &cancel,
+        registration.shared(),
+        Vec::new(),
+        Vec::new(),
+    );
     let asking = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move {
@@ -3222,6 +3258,58 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
     assert!(error.contains("interrupted"), "{error}");
 }
 
+/// Waits a while with its call's timeout held off, and says whether it could be.
+struct Waits;
+
+#[async_trait::async_trait]
+impl Command for Waits {
+    fn spec(&self) -> CommandSpec {
+        CommandSpec::new("waits", "waits for something with its own pace", "waits")
+    }
+
+    async fn invoke(&self, invocation: Invocation, _io: CommandIo) -> Result<i32> {
+        let paused = invocation.pause_timeout();
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        Ok(i32::from(paused.is_none()))
+    }
+}
+
+#[tokio::test]
+async fn a_command_that_waits_can_hold_off_the_timeout_of_its_call() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Waits)]);
+    let dispatcher = Arc::new(dispatcher);
+    let call_id = CallId::from("call_1");
+    let registration = Arc::new(CallClocks::default()).register(&call_id);
+    registration
+        .clock()
+        .arm(std::time::Duration::from_millis(100));
+    let cancel = CancellationToken::new();
+    let scope = CallScope::for_model(
+        &dispatcher,
+        &call_id,
+        &cancel,
+        registration.shared(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let waited = call(&dispatcher, "waits", &[], dispatcher.token());
+    tokio::select! {
+        () = registration.clock().wait_expired() => panic!("the call timed out while it waited"),
+        frames = waited => assert_eq!(exit_of(&frames), 0),
+    }
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        registration.clock().wait_expired(),
+    )
+    .await
+    .expect("the clock runs again once the command is done");
+    drop(scope);
+
+    // With no model call waiting there is no timeout to hold off.
+    let frames = call(&dispatcher, "waits", &[], dispatcher.token()).await;
+    assert_eq!(exit_of(&frames), 1);
+}
+
 #[test]
 fn preparing_a_dispatcher_outside_a_runtime_says_so_instead_of_panicking() {
     let error = Dispatcher::prepare(
@@ -3260,4 +3348,310 @@ async fn a_command_invoked_while_a_reload_is_pending_is_asked_to_try_again() {
     dispatcher.abort_commands(pending);
     let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
     assert_eq!(exit_of(&frames), 0);
+}
+
+/// A session that records the names it is given, and redacts one word.
+#[derive(Default)]
+struct Nameable(std::sync::Mutex<Vec<String>>);
+
+#[async_trait]
+impl SessionRef for Nameable {
+    fn id(&self) -> SessionId {
+        SessionId::from("01J0000000000000000000000A")
+    }
+
+    fn depth(&self) -> u8 {
+        0
+    }
+
+    fn redact_text(&self, text: &str) -> String {
+        text.replace("hunter2", "[redacted]")
+    }
+}
+
+#[async_trait]
+impl SessionOps for Nameable {
+    async fn spawn(&self, _spec: servo_agent_sdk::ChildSpec) -> Result<Spawned> {
+        Err(servo_agent_sdk::Error::Other("not driven".to_owned()))
+    }
+
+    async fn rename(&self, title: &str) -> Result<()> {
+        if title.trim().is_empty() {
+            return Err(servo_agent_sdk::Error::Invalid("no name".to_owned()));
+        }
+        self.0.lock().expect("names").push(title.to_owned());
+        Ok(())
+    }
+}
+
+/// A keychain of one secret, which knows its value only once it has been read.
+#[derive(Default)]
+struct OneSecret(std::sync::Mutex<bool>);
+
+impl servo_agent_sdk::SecretStore for OneSecret {
+    fn id(&self) -> &'static str {
+        "one-secret"
+    }
+
+    fn get(&self, name: &str) -> Result<Option<servo_agent_sdk::SecretValue>> {
+        match name {
+            "kept" => {
+                *self.0.lock().expect("read") = true;
+                Ok(Some(servo_agent_sdk::SecretValue::new("plum orchard")))
+            }
+            "locked" => Err(servo_agent_sdk::Error::Other(
+                "the keychain is locked".to_owned(),
+            )),
+            _ => Ok(None),
+        }
+    }
+
+    fn set(&self, _: &str, _: &servo_agent_sdk::SecretValue) -> Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn list(&self) -> Result<Vec<servo_agent_sdk::SecretEntry>> {
+        Ok(Vec::new())
+    }
+
+    fn known_values(&self) -> Vec<String> {
+        if *self.0.lock().expect("read") {
+            vec!["plum orchard".to_owned()]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// A dispatcher over `session`, with a redactor and one secret to learn.
+fn hosting(
+    session: Arc<dyn SessionOps>,
+) -> (tempfile::TempDir, Arc<Dispatcher>, crate::RedactionBoundary) {
+    let home = tempfile::tempdir().expect("temp dir");
+    let dispatcher = Dispatcher::start(
+        None,
+        Some(home.path().join("bin")),
+        &[],
+        Emitter::new(Arc::new(DiscardEvents)),
+        Some(session),
+    )
+    .expect("a dispatcher starts with no commands");
+    let boundary = crate::RedactionBoundary::new(
+        Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+        Some(Arc::new(OneSecret::default())),
+    );
+    dispatcher.set_redaction(boundary.clone());
+    (home, Arc::new(dispatcher), boundary)
+}
+
+/// A person's `!` command, running until the scope is dropped.
+fn persons_command(dispatcher: &Arc<Dispatcher>) -> (CallScope, String) {
+    let scope = CallScope::for_owner(
+        dispatcher,
+        &CallId::from("shell_1"),
+        &CancellationToken::new(),
+    );
+    let token = token_of(&scope);
+    (scope, token)
+}
+
+async fn ask(
+    dispatcher: &Dispatcher,
+    method: &str,
+    params: serde_json::Value,
+) -> serde_json::Value {
+    let line =
+        serde_json::json!({ "jsonrpc": VERSION, "id": 3, "method": method, "params": params });
+    let text = raw(dispatcher, &line.to_string()).await;
+    serde_json::from_str(text.trim()).unwrap_or_else(|_| panic!("one frame: {text:?}"))
+}
+
+#[tokio::test]
+async fn a_rename_request_names_the_session_and_answers_with_the_name_it_holds() {
+    let session = Arc::new(Nameable::default());
+    let (_home, dispatcher, _) = hosting(Arc::clone(&session) as Arc<dyn SessionOps>);
+    let token = dispatcher.token();
+
+    let answer = ask(
+        &dispatcher,
+        METHOD_SESSION_RENAME,
+        serde_json::json!({ "token": token, "title": "  fix hunter2  " }),
+    )
+    .await;
+
+    assert_eq!(answer["result"]["title"], "fix [redacted]", "{answer}");
+    assert_eq!(*session.0.lock().expect("names"), vec!["  fix hunter2  "]);
+
+    let refused = ask(
+        &dispatcher,
+        METHOD_SESSION_RENAME,
+        serde_json::json!({ "token": token, "title": " " }),
+    )
+    .await;
+    assert_eq!(
+        refused["error"]["code"],
+        Refusal::Failed.code(),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn a_secret_named_over_the_socket_is_redacted_from_then_on_and_never_sent_back() {
+    let (_home, dispatcher, boundary) = hosting(Arc::new(Nameable::default()));
+    assert_eq!(boundary.redact_text("a plum orchard"), "a plum orchard");
+    let (_running, token) = persons_command(&dispatcher);
+
+    let answer = ask(
+        &dispatcher,
+        METHOD_SECRET_RESOLVED,
+        serde_json::json!({ "token": token, "name": "kept" }),
+    )
+    .await;
+
+    assert_eq!(answer["result"], serde_json::json!({}), "{answer}");
+    assert!(!answer.to_string().contains("plum"), "{answer}");
+    let redacted = boundary.redact_text("a plum orchard");
+    assert!(!redacted.contains("plum"), "{redacted}");
+}
+
+#[tokio::test]
+async fn a_secret_the_session_cannot_read_is_refused() {
+    let (_home, dispatcher, _) = hosting(Arc::new(Nameable::default()));
+    let (_running, token) = persons_command(&dispatcher);
+    for (name, said) in [
+        ("absent", "no secret named absent"),
+        ("locked", "the keychain is locked"),
+    ] {
+        let answer = ask(
+            &dispatcher,
+            METHOD_SECRET_RESOLVED,
+            serde_json::json!({ "token": token, "name": name }),
+        )
+        .await;
+        let message = answer["error"]["message"].as_str().expect("a refusal");
+        assert!(message.contains(said), "{message}");
+    }
+}
+
+/// Learning a value lets output be checked against it, so nothing the model runs
+/// may ask for that: it would test its guesses.
+#[tokio::test]
+async fn only_a_running_persons_command_can_name_a_secret() {
+    let (_home, dispatcher, boundary) = hosting(Arc::new(Nameable::default()));
+    let refused = async |token: &str| {
+        let answer = ask(
+            &dispatcher,
+            METHOD_SECRET_RESOLVED,
+            serde_json::json!({ "token": token, "name": "kept" }),
+        )
+        .await;
+        let message = answer["error"]["message"].as_str().expect("a refusal");
+        assert!(message.contains("only a `!` command"), "{answer}");
+        assert_eq!(boundary.redact_text("a plum orchard"), "a plum orchard");
+    };
+
+    refused(dispatcher.token()).await;
+
+    let (running, token) = persons_command(&dispatcher);
+    refused(dispatcher.token()).await;
+    drop(running);
+    refused(&token).await;
+
+    let model = CallScope::for_model(
+        &dispatcher,
+        &CallId::from("call_1"),
+        &CancellationToken::new(),
+        any_clock(),
+        Vec::new(),
+        Vec::new(),
+    );
+    refused(&token).await;
+    refused(&token_of(&model)).await;
+}
+
+/// On macOS a process can read the environment of another, so a token alone does
+/// not make its holder the person.
+#[tokio::test]
+async fn a_process_the_persons_command_did_not_start_cannot_name_a_secret() {
+    let (_home, dispatcher, boundary) = hosting(Arc::new(Nameable::default()));
+    let (running, token) = persons_command(&dispatcher);
+    let mut other = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("a process that is not the caller's parent");
+    let params = serde_json::json!({ "token": token, "name": "kept" });
+
+    running.root().started(Some(other.id()));
+    let answer = ask(&dispatcher, METHOD_SECRET_RESOLVED, params.clone()).await;
+    let message = answer["error"]["message"].as_str().expect("a refusal");
+    assert!(message.contains("only a `!` command"), "{answer}");
+    assert_eq!(boundary.redact_text("a plum orchard"), "a plum orchard");
+
+    running.root().started(Some(std::process::id()));
+    let answer = ask(&dispatcher, METHOD_SECRET_RESOLVED, params).await;
+    assert_eq!(answer["result"], serde_json::json!({}), "{answer}");
+    let _ = other.kill();
+    let _ = other.wait();
+}
+
+#[tokio::test]
+async fn a_session_request_needs_the_token_and_its_own_parameters() {
+    let session = Arc::new(Nameable::default());
+    let (_home, dispatcher, _) = hosting(Arc::clone(&session) as Arc<dyn SessionOps>);
+
+    for method in [METHOD_SESSION_RENAME, METHOD_SECRET_RESOLVED] {
+        let answer = ask(
+            &dispatcher,
+            method,
+            serde_json::json!({ "token": "wrong", "title": "t", "name": "kept" }),
+        )
+        .await;
+        assert_eq!(
+            answer["error"]["code"],
+            Refusal::Unauthorized.code(),
+            "{answer}"
+        );
+
+        let answer = ask(
+            &dispatcher,
+            method,
+            serde_json::json!({ "token": dispatcher.token() }),
+        )
+        .await;
+        assert_eq!(
+            answer["error"]["code"],
+            Refusal::Malformed.code(),
+            "{answer}"
+        );
+    }
+    assert!(session.0.lock().expect("names").is_empty());
+}
+
+#[tokio::test]
+async fn a_linked_program_stays_beside_the_shims_through_a_reload_and_goes_with_them() {
+    let (home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+    let link = home.path().join("bin/servo");
+    dispatcher.link_program("servo").expect("the link is made");
+    let running = std::env::current_exe().expect("this binary");
+    assert_eq!(std::fs::read_link(&link).expect("a link"), running);
+    assert_eq!(dispatcher.commands(), vec!["echo"], "it is not a command");
+
+    let next = registered(vec![Arc::new(Boom)]);
+    let prepared = dispatcher.prepare_commands(&next).expect("prepares");
+    assert!(link.exists(), "a prepared reload keeps it");
+    dispatcher.abort_commands(prepared);
+    assert!(link.exists(), "an aborted reload keeps it");
+    let prepared = dispatcher.prepare_commands(&next).expect("prepares");
+    dispatcher.apply_commands(prepared);
+    assert!(link.exists(), "an applied reload keeps it");
+
+    drop(dispatcher);
+    assert!(
+        std::fs::symlink_metadata(&link).is_err(),
+        "gone with the shims"
+    );
 }

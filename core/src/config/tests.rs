@@ -4421,6 +4421,85 @@ fn an_arbitrary_manifest_rule_narrows_any_plugin_id_and_limit_key() {
     assert_eq!(config.plugins["throttle"]["limits"]["burst"], json!(2));
 }
 
+struct CappedStub;
+
+#[async_trait::async_trait]
+impl Plugin for CappedStub {
+    fn manifest(&self) -> Manifest {
+        const RULES: &[NarrowRule] = &[
+            NarrowRule::limit_from("depth", 2),
+            NarrowRule::user_only("unsafe.anyway"),
+        ];
+        Manifest::new("capped", "0.0.0", "capped stub").with_narrow(RULES)
+    }
+
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
+        Ok(())
+    }
+}
+
+/// What a trusted project's `capped` block does over the user's.
+fn capped(user: Value, project: Value) -> Result<Value, String> {
+    let mut config: Value = serde_json::from_str(user_config_with_model()).expect("json");
+    config["capped"] = user;
+    let dir = tree(&[
+        ("home/config.json", &config.to_string()),
+        (".git/HEAD", ""),
+        (".servo.json", &json!({ "capped": project }).to_string()),
+    ]);
+    grant_project(&dir);
+    load_with_plugin(&project_sources(&dir), std::sync::Arc::new(CappedStub))
+        .map(|config| {
+            let mut block = config.plugins["capped"].clone();
+            block.remove(crate::config::PLUGIN_LAYERS_KEY);
+            Value::Object(block)
+        })
+        .map_err(|refused| refused.problem().to_owned())
+}
+
+/// A cap the owner never touched is still a cap.
+#[test]
+fn a_project_cannot_raise_a_limit_above_the_plugins_own_default() {
+    assert_eq!(
+        capped(json!({}), json!({"depth": 3})),
+        Err("sets capped.depth to 3, which raises the limit of 2 already in effect".to_owned())
+    );
+    assert_eq!(
+        capped(json!({}), json!({"depth": null})),
+        Err(
+            "sets capped.depth to null, which would remove the limit of 2 already in effect"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        capped(json!({}), json!({"depth": 1})),
+        Ok(json!({"depth": 1}))
+    );
+    assert_eq!(
+        capped(json!({}), json!({"depth": 2})),
+        Ok(json!({"depth": 2}))
+    );
+    // The owner's own number is what counts once there is one.
+    assert_eq!(
+        capped(json!({"depth": 5}), json!({"depth": 4})),
+        Ok(json!({"depth": 4}))
+    );
+}
+
+#[test]
+fn a_project_cannot_make_a_setting_that_is_the_owners() {
+    for value in [json!(true), json!(false), json!(null)] {
+        assert_eq!(
+            capped(json!({}), json!({"unsafe": {"anyway": value}})),
+            Err("sets capped.unsafe.anyway, which only user config may set".to_owned())
+        );
+    }
+    assert_eq!(
+        capped(json!({"unsafe": {"anyway": true}}), json!({"depth": 1})),
+        Ok(json!({"unsafe": {"anyway": true}, "depth": 1}))
+    );
+}
+
 #[test]
 fn narrowing_still_refuses_a_raising_layer_for_a_disabled_plugin() {
     let dir = budget_repo(
@@ -6060,7 +6139,10 @@ fn outside_a_repository_the_working_directory_holds_the_project_file() {
 
     assert_eq!(report.file, dir.path().join(".servo.json"));
     assert!(report.changed);
-    assert_eq!(read_json(&report.file), json!({"hello": {"mode": "fast"}}));
+    assert_eq!(
+        read_json(&report.file),
+        json!({"$schema": "https://getservo.dev/config.json", "hello": {"mode": "fast"}})
+    );
 }
 
 #[test]
@@ -6654,4 +6736,43 @@ fn a_role_set_on_the_command_line_that_cannot_resolve_still_names_the_role() {
 /// Loads and renders finish on their first poll here: no test plugin waits.
 fn drive<T>(future: impl std::future::Future<Output = T>) -> T {
     futures::FutureExt::now_or_never(future).expect("nothing here waits on anything")
+}
+
+/// A `$schema` line is for the editor: it loads from either file, no plugin is
+/// handed it, and a project's asks nobody for trust.
+#[test]
+fn a_schema_key_loads_from_user_and_project_files_without_trust() {
+    let schema = "https://example.com/config.schema.json";
+    let user = json!({
+        "$schema": schema,
+        "model": {"default": "openai/gpt-5"},
+        "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+    });
+    let dir = tree(&[
+        ("home/config.json", &user.to_string()),
+        (".servo.json", &json!({"$schema": schema}).to_string()),
+    ]);
+    let sources = Sources::new(dir.path())
+        .with_user_config(dir.path().join("home/config.json"))
+        .with_env("K", "sk-test");
+
+    // No trust is given, so a gated key would be refused here.
+    let config = load(&sources, None).expect("a schema key is not a setting");
+
+    assert!(
+        !config.plugins.contains_key("$schema"),
+        "{:?}",
+        config.plugins
+    );
+}
+
+#[test]
+fn a_schema_key_that_is_not_a_string_is_refused() {
+    let error = config_from(json!({
+        "$schema": {"url": "x"},
+        "model": {"default": "openai/gpt-5"},
+        "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+    }))
+    .expect_err("an object is not a schema");
+    assert!(error.problem().contains("$schema"), "{}", error.problem());
 }

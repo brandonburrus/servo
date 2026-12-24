@@ -28,6 +28,7 @@ fn turn(text: &str) -> Block {
         ran: true,
         files: Vec::new(),
         attachments: Vec::new(),
+        marks: Vec::new(),
     }
 }
 
@@ -161,6 +162,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         usage: Some(Usage::new(1_240, 340, None, None)),
         status,
         plugin_status: None,
+        activity: None,
+        cancellable: false,
         scroll: 0,
         window: 0,
         follow: true,
@@ -179,9 +182,11 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         alternate_held: false,
         keys: Keymap::standard(),
         keybinds: None,
+        agents: None,
         turn_ms: None,
         adornments: crate::adornments::builtin_slice(),
         background_jobs: 0,
+        live_agents: 0,
         force_stop: false,
         commands: CommandLevel::Command,
         menu: None,
@@ -194,6 +199,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         permissions: 0,
         hide_timers: false,
         approving: false,
+        leaving: false,
         shown: None,
         approval: None,
         startup_pick: 0,
@@ -234,6 +240,9 @@ fn finished(output: &str) -> Tool {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     }
 }
 
@@ -756,6 +765,7 @@ fn the_draw_reports_where_the_transcript_settled() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     };
     terminal
         .draw(|frame| settled = draw(frame, &view))
@@ -958,6 +968,7 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     };
     terminal
         .draw(|frame| settled = draw(frame, &view(&blocks, &Status::Idle)))
@@ -970,7 +981,7 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         .expect("the frame renders");
     let anchor = drawn_at(&scrolled, 40, 12);
     blocks.push(Block::Note {
-        kind: NoteKind::Remark,
+        kind: NoteKind::Feedback,
         text: "a note that arrived later".to_owned(),
     });
     let longer = View {
@@ -1020,7 +1031,7 @@ fn a_frozen_reader_keeps_their_rows_and_sees_what_arrived_below() {
     *thinking = true;
     blocks.push(turn("a question after the freeze"));
     blocks.push(Block::Note {
-        kind: NoteKind::Remark,
+        kind: NoteKind::Feedback,
         text: "a late remark".to_owned(),
     });
 
@@ -1102,6 +1113,7 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     };
     let mut chosen = 0;
     for scroll in 0..40 {
@@ -1653,7 +1665,7 @@ fn every_row_of_the_field_ends_on_its_own_border() {
 fn a_scrolled_view_still_turns_the_mark() {
     let mut blocks: Vec<Block> = (0..12)
         .map(|index| Block::Note {
-            kind: NoteKind::Remark,
+            kind: NoteKind::Feedback,
             text: format!("row {index}"),
         })
         .collect();
@@ -1998,6 +2010,7 @@ fn carrying(text: &str, attachments: Vec<Attachment>) -> Block {
         ran: true,
         files: Vec::new(),
         attachments,
+        marks: Vec::new(),
     }
 }
 
@@ -2212,6 +2225,21 @@ fn a_long_transcript_keeps_the_newest_lines_and_the_prompt() {
     insta::assert_snapshot!(drawn(&view, 12));
 }
 
+/// A feedback message that wraps is one message: its mark is on the first row
+/// only, and the rest hangs in the body column.
+#[test]
+fn a_wrapped_feedback_message_has_one_mark() {
+    let blocks = vec![Block::Note {
+        kind: NoteKind::Feedback,
+        text: "the previous session is the one named here\nand a second line".to_owned(),
+    }];
+
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 30, 20);
+
+    assert_eq!(drawn.matches(HINT).count(), 1, "{drawn}");
+    assert!(drawn.contains("and a second line"), "{drawn}");
+}
+
 /// The whole surface at the width the design was drawn at: a title row, a
 /// status row, and the field between them with a blank row each side.
 #[test]
@@ -2225,15 +2253,11 @@ fn the_branch_glyph_measures_one_cell_at_every_width() {
     // same whether a command is being described, run, or stepped away from.
     assert_eq!(Line::from("↳").width(), 1);
     assert_eq!(Line::from("$").width(), 1);
-    // A note's marks: `~` and `?` are ASCII, `↵` and `▰` are Neutral, so each
-    // is one cell in every character-width mode, which the `·` they replaced
-    // (U+00B7, Ambiguous) was not. The fault's `▲` is Ambiguous and shares the
-    // mark column too.
-    for mark in [REMARK, ASKED, ACTIVATED, COMPACTED, FAULT, HINT] {
+    // A note's marks: `?` is ASCII, and `✦`, `↵`, and `▰` are Neutral, so each
+    // is one cell in every character-width mode. The fault's `▲` is Ambiguous
+    // and shares the mark column too.
+    for mark in [ASKED, ACTIVATED, COMPACTED, FAULT, HINT] {
         assert_eq!(Line::from(mark.to_string()).width(), 1, "{mark:?}");
-    }
-    for mark in [REMARK, ASKED] {
-        assert!(mark.is_ascii(), "{mark:?} is ASCII");
     }
     // The reply's mark is cut from the same block as the turn's `\u{25c6}` and at
     // the same size, so the gutter weighs the same whether the turn is running or
@@ -3284,7 +3308,7 @@ fn a_failure_reads_as_an_error_and_a_hint() {
 fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     let blocks = vec![
         Block::Note {
-            kind: NoteKind::Remark,
+            kind: NoteKind::Feedback,
             text: "started session 01JQ".to_owned(),
         },
         Block::Note {
@@ -3320,7 +3344,7 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     };
 
     let (mark, y, body) = at("started session");
-    assert_eq!(mark, REMARK, "a remark's mark");
+    assert_eq!(mark, HINT, "a feedback message's mark");
     assert_eq!(frame.hue(MARK - 2, y), hue(Role::Dim), "a remark is dim");
     assert_eq!(frame.hue(body, y), hue(Role::Dim));
 
@@ -3597,6 +3621,7 @@ fn a_line_that_did_not_run_takes_the_alert_tone_on_its_mark() {
         ran: false,
         files: Vec::new(),
         attachments: Vec::new(),
+        marks: Vec::new(),
     }];
     let frame = probe_at(&view(&failed, &Status::Idle), 80, 16);
     let (x, y) = (0..16)
@@ -4279,6 +4304,9 @@ fn a_call_is_drawn_while_it_is_being_written() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     })];
     let executing = Status::Executing;
     let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -4408,12 +4436,12 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         .find(|row| row.contains("Thinking"))
         .unwrap_or_else(|| panic!("the readout says what it is doing"));
     assert!(
-        readout.contains("Background Job(s): 2"),
+        readout.contains("Background Jobs: 2"),
         "the count is on the readout: {readout}"
     );
     let clock = readout.find("1m 05s").expect("the clock is on the row");
     let jobs = readout
-        .find("Background Job(s): 2")
+        .find("Background Jobs: 2")
         .expect("the count is on the row");
     assert!(jobs < clock, "the count sits before the clock: {readout}");
     assert_eq!(
@@ -4422,7 +4450,7 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         "the clock ends the row at the right edge: {readout}"
     );
     let mark = spinner(0);
-    assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
+    assert!(readout.contains(&format!("{mark} Background Jobs: 2")));
 
     running.adornment_ticks = WEDGE;
     let turned = probe_at(&running, 80, 24);
@@ -4431,13 +4459,13 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         .find(|row| row.contains("Thinking"))
         .expect("the readout is still drawn");
     let mark = spinner(1);
-    assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
+    assert!(readout.contains(&format!("{mark} Background Jobs: 2")));
 
     // The job count stays when the clock is shed to fit a narrow screen.
     let narrow = probe_at(&running, 36, 24);
     let readout = (1..23)
         .map(|y| narrow.row(y))
-        .find(|row| row.contains("Background Job(s): 2"))
+        .find(|row| row.contains("Background Jobs: 2"))
         .expect("the count stays on a narrow row");
     assert!(
         !readout.contains("1m 05s"),
@@ -4450,11 +4478,11 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
     let frame = probe_at(&resting, 80, 24);
     let readout = (1..23)
         .map(|y| frame.row(y))
-        .find(|row| row.contains("Background Job(s): 3"))
+        .find(|row| row.contains("Background Jobs: 3"))
         .unwrap_or_else(|| panic!("the idle row shows the count"));
     assert!(!readout.contains("Thinking"), "{readout}");
     assert_eq!(cells(readout), 80, "{readout}");
-    assert!(readout.contains(&format!("{} Background Job(s): 3", spinner(0))));
+    assert!(readout.contains(&format!("{} Background Jobs: 3", spinner(0))));
 }
 
 struct TestAdornment<F> {
@@ -5211,6 +5239,7 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
             },
         ],
         attachments: Vec::new(),
+        marks: Vec::new(),
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
     assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
@@ -6109,6 +6138,9 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 skills,
                 background_jobs: 0,
+                mcp_calls: 0,
+                agents_started: 0,
+                agents_completed: 0,
             },
             false,
         )
@@ -6148,10 +6180,53 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 background_jobs,
                 skills,
+                mcp_calls: 0,
+                agents_started: 0,
+                agents_completed: 0,
             },
             false,
         )
     };
+    let called = |thought: Option<u64>, skills, mcp_calls| {
+        summary_text(
+            Summary {
+                thought: thought.map(Duration::from_millis),
+                skills,
+                mcp_calls,
+                ..Summary::default()
+            },
+            false,
+        )
+    };
+    assert_eq!(
+        called(Some(500), 1, 2),
+        "Thought for 500ms, loaded 1 skill, called 2 MCP tools"
+    );
+    assert_eq!(called(None, 0, 1), "Called 1 MCP tool");
+
+    let with_agents = |thought: Option<u64>, commands, agents_started, agents_completed| {
+        summary_text(
+            Summary {
+                thought: thought.map(Duration::from_millis),
+                commands,
+                agents_started,
+                agents_completed,
+                ..Summary::default()
+            },
+            false,
+        )
+    };
+    assert_eq!(with_agents(None, 0, 1, 0), "Started 1 agent");
+    assert_eq!(with_agents(None, 0, 0, 2), "2 agents completed");
+    assert_eq!(
+        with_agents(Some(320), 2, 0, 1),
+        "Thought for 320ms, ran 2 commands, 1 agent completed"
+    );
+    assert_eq!(
+        with_agents(Some(200), 0, 3, 1),
+        "Thought for 200ms, started 3 agents, 1 agent completed"
+    );
+
     assert_eq!(said_jobs(None, 0, 1, 0, 0), "Started 1 background job");
     assert_eq!(said_jobs(None, 0, 2, 0, 0), "Started 2 background jobs");
     assert_eq!(
@@ -6221,13 +6296,13 @@ fn a_skill_the_model_loaded_replaces_the_command_and_its_output() {
         CommandLevel::Output,
     ] {
         let mut done = finished("the skill's whole text\n");
-        done.command = "skill load fix".to_owned();
+        done.command = "skill fix".to_owned();
         let rows = rendered_tool(done, 60, level);
         assert_eq!(rows.len(), 1, "{level:?}: {rows:?}");
         assert!(rows[0].contains("Loaded 1 skill: fix"), "{rows:?}");
     }
     let mut loading = running(0);
-    loading.command = "skill load fix".to_owned();
+    loading.command = "skill fix".to_owned();
     let rows = rendered_tool(loading, 60, CommandLevel::Output);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].contains("Loading 1 skill: fix"), "{rows:?}");
@@ -6238,7 +6313,7 @@ fn a_skill_the_model_loaded_replaces_the_command_and_its_output() {
 #[test]
 fn a_skill_load_that_failed_or_was_opened_is_drawn_as_a_command() {
     let mut failed = finished("error: no skill named `fix`\n");
-    failed.command = "skill load fix".to_owned();
+    failed.command = "skill fix".to_owned();
     failed.state = ToolState::Failed;
     failed.exit = Some(1);
     let rows = rendered_tool(failed, 60, CommandLevel::Output).join("\n");
@@ -6246,7 +6321,7 @@ fn a_skill_load_that_failed_or_was_opened_is_drawn_as_a_command() {
     assert!(!rows.contains("Loaded 1 skill"), "{rows}");
 
     let mut opened = finished("the skill's whole text\n");
-    opened.command = "skill load fix".to_owned();
+    opened.command = "skill fix".to_owned();
     opened.expanded = true;
     let rows = rendered_tool(opened, 60, CommandLevel::Output).join("\n");
     assert!(rows.contains("the skill's whole text"), "{rows}");
@@ -6327,7 +6402,7 @@ fn a_settled_tail_thought_folds_into_the_group_summary() {
 fn a_condensed_group_says_how_many_skills_were_loaded() {
     let skill_load = |name: &str| {
         let mut tool = finished("the skill's whole text\n");
-        tool.command = format!("skill load {name}");
+        tool.command = format!("skill {name}");
         Block::Tool(tool)
     };
     let mut blocks = vec![
@@ -6349,7 +6424,7 @@ fn a_condensed_group_says_how_many_skills_were_loaded() {
         "{drawn}"
     );
     assert!(!drawn.contains("the skill's whole text"), "{drawn}");
-    assert!(!drawn.contains("skill load review"), "{drawn}");
+    assert!(!drawn.contains("skill review"), "{drawn}");
 
     // In the full transcript each is a row of its own, so the names show.
     let named = vec![
@@ -6659,6 +6734,26 @@ fn the_status_row_teaches_the_keys_a_person_gave_the_actions() {
     assert!(row.contains(&format!("{ALT}+J Newline")), "{row}");
     assert!(!row.contains("Shift+Enter"), "{row}");
     assert!(!row.contains("Expand"), "{row}");
+}
+
+/// While a command that can be cancelled runs, the one key that does anything is the
+/// only one taught, and it is `Esc` wherever a person moved their own cancel key.
+#[test]
+fn a_command_that_can_be_cancelled_teaches_escape_and_nothing_else() {
+    let blocks = vec![turn("/compact")];
+    let status = Status::Idle;
+    let running = View {
+        cancellable: true,
+        plugin_status: Some("Compacting"),
+        ..view(&blocks, &status)
+    };
+
+    let drawn = drawn_at(&running, 80, 16);
+
+    let row = drawn.lines().last().expect("a status row");
+    assert!(row.ends_with("Esc Cancel"), "{row}");
+    assert!(!row.contains("Newline") && !row.contains("Expand"), "{row}");
+    assert!(drawn.contains("Compacting"), "{drawn}");
 }
 
 #[test]
@@ -7367,6 +7462,13 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     let blocks = vec![
         pure_thought(1_200, "the quiet reasoning"),
         Block::Tool(failed),
+        Block::Report {
+            title: "reviewer agent completed".to_owned(),
+            words: "Fine.".to_owned(),
+            state: Some(AgentState::Finished),
+            took_ms: Some(3_240),
+            expanded: false,
+        },
         Block::Reply {
             reasoning: "more working".to_owned(),
             text: "working on it".to_owned(),
@@ -7389,6 +7491,9 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     assert!(before.contains("Thought for 1.2s"), "{before}");
     assert!(before.contains("(exit 101) 1.4s"), "{before}");
     assert!(before.contains("2.0s"), "{before}");
+    assert!(before.contains("✓ 3.2s"), "{before}");
+    // Nothing in the transcript changes from here on, only what may be shown of it.
+    screen.dirty = blocks.len();
 
     let q = owner_question("Which target", None, &["Staging"], false);
     screen.question = Some(&q);
@@ -7399,6 +7504,7 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     assert!(!hidden.contains("1.2s"), "{hidden}");
     assert!(!hidden.contains("1.4s"), "{hidden}");
     assert!(!hidden.contains("2.0s"), "{hidden}");
+    assert!(!hidden.contains("3.2s"), "{hidden}");
     assert!(hidden.contains("Thought"), "{hidden}");
     assert!(!hidden.contains("Thought for"), "{hidden}");
     assert!(hidden.contains("(exit 101)"), "{hidden}");
@@ -8075,4 +8181,206 @@ fn a_call_growing_above_unreached_units_leaves_a_following_view_at_the_end() {
     let after = screen_rows(&mut app, 61);
 
     assert_eq!(after, before);
+}
+
+/// An answer is a command's block without the command: the same mark, the same edge for
+/// how it went, and one row of what came back.
+#[test]
+fn an_agents_answer_is_drawn_as_a_commands_output_is() {
+    let ended = |title: &str, words: &str, state, expanded| Block::Report {
+        title: title.to_owned(),
+        words: words.to_owned(),
+        state,
+        took_ms: Some(3_240),
+        expanded,
+    };
+    let report = |expanded| {
+        ended(
+            "reviewer agent completed",
+            "## Findings\n\n- an overflow in `lex`\n- a leak",
+            Some(AgentState::Finished),
+            expanded,
+        )
+    };
+    let blocks = vec![
+        turn("review the parser"),
+        Block::Note {
+            kind: NoteKind::Wake,
+            text: "Servo activated from 1 agent ending".to_owned(),
+        },
+        report(false),
+        report(true),
+        ended("Agent 2 failed", "no key", Some(AgentState::Failed), false),
+        ended("Agent 3 was stopped", "", Some(AgentState::Stopped), false),
+        ended("Agent 4 answered", "Fine.", None, false),
+    ];
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 60, 30);
+    insta::assert_snapshot!(drawn);
+
+    let hidden = View {
+        hide_timers: true,
+        ..view(&blocks, &Status::Idle)
+    };
+    let drawn = drawn_at(&hidden, 60, 30);
+    assert!(drawn.contains('✓') && !drawn.contains("3.2s"), "{drawn}");
+    for width in [1, 6, 20] {
+        drawn_at(&view(&blocks, &Status::Idle), width, 24);
+    }
+}
+
+/// The surface behind the question about leaving, with that question up.
+fn leaving() -> App {
+    let mut app = App::new(
+        "claude-sonnet-5".to_owned(),
+        crate::history::History::at(None),
+    );
+    app.cwd = "~/src/servo".to_owned();
+    app.branch = Some("main".to_owned());
+    app.leaving = Some(crate::leaving::Leaving::new(crate::leaving::Going {
+        turns: 1,
+        commands: 0,
+        agents: 2,
+        jobs: 1,
+    }));
+    app
+}
+
+#[test]
+fn the_question_about_leaving_takes_the_fields_place() {
+    insta::assert_snapshot!(drawn_at(&View::from(&leaving()), 80, 24));
+}
+
+/// A short terminal gives up the air before the choices, and a choice that is not on
+/// screen cannot be taken.
+#[test]
+fn a_short_terminal_shows_the_choices_about_leaving_it_can() {
+    for (height, shown) in [(24, 2), (9, 2), (8, 1), (7, 0)] {
+        let app = leaving();
+        let frame = drawn_at(&View::from(&app), 80, height);
+        assert!(frame.contains("Still running: 1 turn"), "{height}: {frame}");
+        let leaving = app.leaving.as_ref().expect("the question");
+        assert_eq!(leaving.shown.get(), shown, "{height}: {frame}");
+    }
+}
+
+/// A command or a switch behind an idle session still says something is
+/// happening, and stops saying it while a list waits on the person.
+#[test]
+fn a_wait_of_the_surfaces_own_is_shown_until_a_list_is_up() {
+    let blocks = vec![turn("/worktree new")];
+    let status = Status::Idle;
+    let waiting = View {
+        activity: Some("Running /worktree"),
+        ..view(&blocks, &status)
+    };
+    assert!(drawn(&waiting, 12).contains("Running /worktree"));
+
+    let open = Picker::new("Resume which session?", sessions(), 12);
+    let picking = View {
+        activity: Some("Running /resume"),
+        ..picking(&blocks, &status, &open)
+    };
+    assert!(!drawn_at(&picking, 80, 24).contains("Running /resume"));
+}
+
+/// The plugin's own word for what it is doing says more than the command's name.
+#[test]
+fn a_plugin_status_is_said_over_the_surfaces_own_wait() {
+    let blocks = vec![turn("/worktree new")];
+    let status = Status::Idle;
+    let both = View {
+        activity: Some("Running /worktree"),
+        plugin_status: Some("Creating new worktree"),
+        ..view(&blocks, &status)
+    };
+    let drawn = drawn(&both, 12);
+    assert!(drawn.contains("Creating new worktree"), "{drawn}");
+    assert!(!drawn.contains("Running /worktree"), "{drawn}");
+}
+
+/// A command the person ran is drawn as their turn is: a green `$` and the band
+/// over its own line, green however it ended, with what it printed on the page.
+#[test]
+fn a_command_the_person_ran_sits_on_their_band_and_its_output_does_not() {
+    let mut ran = finished("src");
+    ran.description = "ls missing".to_owned();
+    ran.command = "ls missing".to_owned();
+    ran.person = true;
+    ran.state = ToolState::Failed;
+    ran.exit = Some(1);
+    let blocks = vec![Block::Tool(ran)];
+    let view = view(&blocks, &Status::Idle);
+    let frame = probe_at(&view, 48, 14);
+    let band = palette().style(Role::Band).bg.expect("a fill");
+
+    let (dollar, row) = frame.find("$ ls missing");
+    assert_eq!(frame.hue(dollar, row), hue(Role::User));
+    for x in 0..48 {
+        assert_eq!(frame.ground(x, row), band, "cell {x} of the command's row");
+    }
+    let (_, printed) = frame.find("src");
+    assert_ne!(
+        frame.ground(MARK, printed),
+        band,
+        "the output is off the band"
+    );
+}
+
+/// The model's command keeps its accent `$` and no band.
+#[test]
+fn a_command_the_model_ran_takes_no_band() {
+    let blocks = vec![Block::Tool(finished("ok"))];
+    let view = view(&blocks, &Status::Idle);
+    let frame = probe_at(&view, 48, 14);
+    let (dollar, row) = frame.find("$ ");
+    assert_eq!(frame.hue(dollar, row), hue(Role::Accent));
+    assert_ne!(Some(frame.ground(0, row)), palette().style(Role::Band).bg);
+}
+
+/// At the level that sets the model's commands against each other, a person's
+/// keeps the blank row every turn has, so two bands never run together.
+#[test]
+fn a_persons_command_keeps_its_row_of_air_at_the_description_level() {
+    let person = |command: &str| {
+        let mut ran = finished("");
+        ran.description = command.to_owned();
+        ran.command = command.to_owned();
+        ran.person = true;
+        Block::Tool(ran)
+    };
+    let blocks = vec![person("true"), person("false"), Block::Tool(finished(""))];
+    let mut view = view(&blocks, &Status::Idle);
+    view.commands = CommandLevel::Description;
+    let frame = probe_at(&view, 48, 20);
+    let (_, first) = frame.find("$ true");
+    let (_, second) = frame.find("$ false");
+    let (_, model) = frame.find("$ run the tests");
+    assert_eq!(second - first, 2, "a blank row between two of the person's");
+    assert_eq!(model - second, 2, "and before the model's");
+}
+
+/// A real command keeps the field's accent once its line is a turn, on whichever
+/// row the wrap put it, and the words around it stay prose.
+#[test]
+fn a_marked_name_keeps_its_accent_in_the_transcript() {
+    let blocks = vec![Block::User {
+        text: "please look this over carefully with /okf now".to_owned(),
+        ran: true,
+        files: Vec::new(),
+        attachments: Vec::new(),
+        marks: vec![std::ops::Range { start: 37, end: 41 }],
+    }];
+    let view = view(&blocks, &Status::Idle);
+    let frame = probe_at(&view, 30, 14);
+    let (name, row) = frame.find("/okf");
+    assert_eq!(frame.hue(name, row), hue(Role::Accent));
+    assert_eq!(frame.hue(name + 3, row), hue(Role::Accent));
+    assert_ne!(
+        frame.hue(name + 5, row),
+        hue(Role::Accent),
+        "`now` is prose"
+    );
+    let (first, top) = frame.find("please");
+    assert_ne!(frame.hue(first, top), hue(Role::Accent));
+    assert!(row > top, "the name wrapped to a later row");
 }

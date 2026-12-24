@@ -76,10 +76,11 @@ what the model sees:
 
 - You can drop, summarize, or pin individual messages with the `context`
   command.
-- Compaction replaces older messages with a summary. The latest turn and pinned
-  messages stay. Messages dropped before a compaction are not in the summary.
-  Running compaction again replaces the previous summary rather than adding to
-  it.
+- Compaction replaces the work between your older messages with summaries, and
+  keeps your messages and the model's answers. When that would not free enough,
+  or when you run `/compact full`, everything before the latest turn becomes one
+  summary, earlier summaries included. The latest turn and pinned messages stay
+  either way, and messages dropped before a compaction are not in a summary.
 
 Neither changes what the session recorded. The conversation still holds every
 original message, so `servo session inspect` and later resumes can see them.
@@ -93,8 +94,7 @@ reasoning choices. The original session is never changed. A pending question in
 the original is cancelled for the fork. [Checkpoints](/docs/use/checkpoints/)
 and background jobs do not come along with the fork.
 
-Fork only copies sessions you started, not a session Servo created for a title
-or a summary.
+Fork only copies sessions you started, not a helper session Servo created.
 
 ## Checkpoints are not conversation history
 

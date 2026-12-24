@@ -1,0 +1,207 @@
+---
+title: Configuration and Trust
+description: "How Servo combines user, project, environment, and command settings, and what a repository is allowed to change."
+order: 50
+---
+
+Servo reads settings from your user config, a project's config, environment
+variables, and command-line flags. Your settings apply everywhere, and a project
+can adjust only a small set of keys. That keeps a repository from redirecting
+your credentials or turning off a safety control.
+
+## How settings combine
+
+Settings are applied from the broadest source to the most specific:
+
+| Order | Source | What it can set |
+|---|---|---|
+| 1 (lowest) | `~/.servo/config.json` | Every key, including user-only keys. |
+| 2 | `.servo.json` from the repository root down to your working directory | Project-safe keys. A nearer file overrides a farther one. |
+| 3 | `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_THEME` | The default model, provider endpoint, credential source, and theme. |
+| 4 | `-c <key>=<value>` before the command | Any key, including user-only keys, for that run only. It beats an environment variable for the same key and is never written to a file. |
+| 5 (highest) | `-m` or `--model`, and `--bash-verbosity LEVEL` on `servo run` | The default model role or command verbosity for one run. |
+
+Outside a git repository, Servo checks only the working directory for
+`.servo.json`. A resumed session reads project files from its stored working
+directory, not from where you ran the resume command.
+
+`SERVO_CONFIG` replaces the user config path. `SERVO_HOME` replaces `~/.servo`
+for config, sessions, history, logs, and the project trust store.
+
+Objects merge key by key. Scalars and arrays replace the earlier value whole, so
+a later `bash.env_strip` list replaces an earlier one rather than adding to it.
+
+Edit the user file with [`servo config`](/reference/commands/config/) or
+`/config` inside a session. It changes one key at a time, keeps your comments
+and formatting, refuses a value Servo would reject at startup, and says whether
+a running session picks the change up. `servo config edit` opens the whole file
+in your editor with the same checks.
+
+## File syntax and errors
+
+Config files are JSONC, so comments and trailing commas are accepted. Single
+quotes, bare property names, missing commas, and non-JSON numbers such as `NaN`
+are errors that name the file, line, and column. A file with only comments is
+treated as an empty object.
+
+An unknown top-level key or a wrong type stops startup with an error naming the
+file and key. A typo in a trust setting fails loudly instead of being ignored.
+An unknown plugin block is refused with the list of plugins this build installs.
+
+Configuration and usage errors print an `Error:` line naming the file, key, or
+variable and, when possible, a `Hint:` line suggesting a fix. They exit with
+status 2. The
+[config.json reference](/reference/configuration/config-json/) lists every key,
+default, and accepted value.
+
+## What a project can set
+
+A project `.servo.json` can set:
+
+- `model` and `budgets`.
+- `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`,
+  `bash.inline_output_lines`, and `bash.max_output_bytes`, only to keep or lower
+  the effective value. A project cannot raise a limit set by your config, the
+  defaults, or an earlier project file. `-c` is not narrowed.
+- `tui.bash_verbosity` and `tui.transcript_verbosity`.
+- `sandbox`, only to narrow the policy. A project cannot weaken the mode, widen
+  `sandbox.network.mode`, add an allowed destination outside your list, remove
+  your deny or `read_deny` entries, or add an environment variable your
+  `env_allow` does not cover. Its deny rules are added to yours.
+- `budgeting`, only to tighten limits. A project can add a limit you left
+  unset, lower one of yours, or turn on `predictive_stopping`. It cannot raise
+  or erase a limit or turn predictive stopping off. Your own `-c` overrides are
+  not narrowed.
+- Plugin and built-in settings, after you trust the project root. A plugin can
+  mark settings that a project may only tighten, and Servo enforces that before
+  any plugin starts. The budget limits above work this way.
+
+Security settings stay user-only even for a trusted project: `providers`
+(including `base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`,
+`pricing`, and `caching`), `telemetry`, `logging`, `experimental`, `trust.*`,
+`permissions.*`, `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`, and
+`tui.submit_while_running`, plus the host-owned `disabled` and `hook_timeout_s`
+on plugins and hooks. `theme` is user-only too, so a repository cannot change
+how your terminal looks.
+
+If a project sets a user-only key, Servo refuses to start, names the file and
+key, and suggests moving the value to user config or the matching environment
+variable:
+
+```text
+Error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
+Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
+```
+
+## Trust a project
+
+A `.servo.json` that sets plugin or built-in entries needs your trust first.
+Trust covers one project root together with the contents of its `.servo.json`
+and `SKILL.md` files. Editing, checking out, or pulling a change to any of them
+ends the grant, and Servo asks again. That includes a change Servo writes for
+you into the project's config.
+
+The decision is stored outside the repository, in Servo's home directory. A
+missing trust store trusts nothing, and a store written by an earlier Servo
+grants nothing until you grant each project again. Manage it with
+[`servo trust`](/reference/commands/trust/):
+
+```sh
+servo trust status
+servo trust grant
+servo trust revoke
+```
+
+`servo run` never prompts. An untrusted project whose config sets gated keys
+exits with status 2 and an error naming the root and keys, plus a hint to run
+`servo trust grant`.
+
+Bare `servo` asks before opening a session. A question box replaces the prompt
+and offers `Trust` and `Decline`. Move with `j` and `k` or the arrow keys, choose
+with Enter or Space, and decline with Esc or Ctrl-C. Servo asks for any
+untrusted project workspace, even one whose config sets no gated keys.
+
+Accepting records the project's current files and loads its settings. Declining
+follows `trust.deny_behavior`: `quit` is the default and exits without a session;
+`no_config` starts with the project's settings skipped and a notice naming them.
+A child session inherits its parent's choice. Trusting a project never unlocks
+the user-only keys above. A worktree Servo creates inherits its source's trust
+when its `.servo.json` and `SKILL.md` files match, so it does not ask again.
+
+### What trust unlocks
+
+- **MCP servers**: a project's `mcp.servers` load only after the grant, and each
+  one also needs `servo mcp approve <name>` for its exact definition. Changing
+  the definition cancels the approval, and revoking trust removes approvals. An
+  approved server runs with your rights, outside the sandbox, so read the
+  definition first. `servo mcp add --scope project` needs the project trusted.
+  See [MCP Servers](/docs/customize/mcp/).
+- **Hooks**: a project's `hooks.handlers` load only after the grant. Their
+  commands and HTTP requests then run on your machine, outside the sandbox.
+  Project files cannot set `hooks.disabled` or `hooks.hook_timeout_s`. See
+  [Hooks](/docs/customize/hooks/).
+- **Skills**: a project's skills are read only after the grant. An untrusted
+  project's skills are counted and never opened. See
+  [Skills](/docs/customize/skills/).
+
+Only a person can grant or revoke trust. `servo trust` is hidden from the model's
+help and refused in commands the model runs.
+
+## Credentials and shell commands
+
+No config key holds a secret. A provider names its key source with
+`api_key_env` or `api_key_secret`, and defaults to a stored secret named
+`provider/<name>`. `SERVO_API_KEY_ENV` overrides either source with an
+environment variable name. Keys are read when first used, so startup never
+unlocks the keychain and a missing key fails that request.
+
+Store keys with [`servo secret`](/reference/commands/secret/), such as
+`servo secret set provider/openai`. Stored values never go into config, session
+logs, or diagnostics. Servo also removes secrets and common credential patterns
+from command output before the model sees it, and from messages you send and
+answers the model returns. See [Secrets](/docs/customize/secrets/) for the store
+and the redaction rules.
+
+Shell commands inherit only the environment variables `sandbox.env_allow`
+names. Variables named by `api_key_env` are then removed, along with names in
+`bash.env_strip`. Commands can still read files your account can read. The model cannot run `servo secret` or `servo trust`. These
+refusals are guardrails, not security boundaries. The real boundaries are the
+sandbox and your OS keychain's access controls.
+
+<Callout type="warning" label="Containment depends on the platform">
+On macOS, `sandbox.mode` defaults to `macos`, so commands run under the macOS
+sandbox with credential paths protected and network access off unless
+configured. On other platforms the default is `none`, and every command runs
+with your user permissions. A project can narrow the sandbox but never widen or
+remove it. Commands that plugins host run outside this containment. Run
+`servo sandbox status` before trusting a task with sensitive files, and treat
+the model's output as untrusted until you have checked it.
+</Callout>
+
+## Logging and telemetry
+
+Logging and telemetry are user-only. Servo writes a local log to
+`<servo_home>/logs/servo.log` at level `info` by default. Prompts and command
+output stay out unless `logging.include_content` is true, and credentials are
+never written. `SERVO_LOG_LEVEL` changes only the local level.
+
+Trace export stays off until you set `telemetry.otlp.endpoint`.
+`telemetry.otlp.include_content` defaults to false, and credentials are never
+exported even when it is true. Logging and telemetry changes apply when a
+session starts or resumes; `/reload` does not apply them.
+
+## Recap
+
+- User config applies everywhere; project config can set only safe keys, and
+  some only to make limits tighter.
+- Project plugin settings, MCP servers, hooks, and skills wait for
+  `servo trust grant`, and a change to `.servo.json` or a `SKILL.md` asks again.
+- A project MCP server also needs `servo mcp approve`.
+- Credentials live in the secret store and are never written to config.
+- Config errors name the file and key and exit with status 2.
+
+## Next
+
+- [Secrets](/docs/customize/secrets/)
+- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Configuration reference](/reference/configuration/)

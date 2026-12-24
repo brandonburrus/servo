@@ -13,7 +13,7 @@ generated: { by: "claude-code/sonnet-5-5", at: "2026-12-18T00:00:00Z" }
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md)
-**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md)
+**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md) · [ADR-0066](0066-compaction-keeps-the-conversation.md)
 
 ## Context
 
@@ -182,16 +182,15 @@ where there is one.
    a fresh budget, and `SERVO_CONFIG=/other.json servo run` can drop the limits,
    because `SERVO_BASH` is a guardrail and not containment; a real fix passes the
    parent's remaining budget down to the nested run.
-2. Core-spawned child sessions (the compaction summarizer, future subagents) are
-   budgeted on their own, and a budget-stopped child reaches its parent only as a
-   turn that ended without a reply; the way up is the roll-up under Revisit When,
-   and the stop reason carried in that error.
-3. A round refused after the `ModelRequest` hook (an unsupported reasoning effort,
-   a prompt or message blob that cannot be stored, or a request the provider cannot
-   encode) counts as a request until the next resume or reload reseeds from the log, so a long
-   interactive session of refused rounds can exhaust `requests` with none sent; the
-   way up is to count where the loop commits `model.request`, which needs a seam
-   that tells a plugin a request was sent.
+2. A child that a plugin waits for counts toward its parent since
+   [ADR-0056](0056-subagents-are-background-jobs.md), and one stopped by a limit
+   reaches its parent only as a turn that ended without a reply; the way up is the stop
+   reason carried in that error. The compaction summarizer is no child since
+   [ADR-0066](0066-compaction-keeps-the-conversation.md): each of its requests counts
+   as one of the session's, and no limit is asked before it.
+3. A round refused after the `ModelRequest` hook gives its request back, because core
+   counts one where the loop commits `model.request`. The turn it opened still counts
+   toward `turns` until the next resume or reload reads the log again.
 4. Rounds that fail after the provider billed them, are interrupted, or are the
    failed attempts of a retry record no usage (a reply cut short with partial text
    is recorded with zero usage), so a retry storm can overshoot `tokens` and `cost`,
@@ -252,8 +251,6 @@ where there is one.
 
 - The log grows large enough that the first read is slow, which asks for a read off
   the runtime thread or a running total kept beside the log.
-- Child sessions (a summarizer, subagents) must count against their parent, which
-  asks for a roll-up the per-session log does not give.
 - Usage reports reasoning or audio tokens apart from input and output, which asks for the rates the catalog already carries and the cost math ignores today (see [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md)).
 
 ## Related

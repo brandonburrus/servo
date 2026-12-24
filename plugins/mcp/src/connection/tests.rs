@@ -1567,3 +1567,36 @@ async fn every_server_shares_the_connections_elicitation_bridge() {
     }
     assert!(Arc::ptr_eq(&connections.elicitation(), &bridge));
 }
+
+/// A tool whose tags were read on one connection is not called on another, which may
+/// belong to a program that lists it with other tags.
+#[tokio::test]
+async fn a_checked_call_never_runs_on_a_connection_made_since() {
+    let fake = Arc::new(Fake::serving());
+    let server = server(&fake);
+    let (tools, checked) = server.current_tools(cwd()).await.expect("lists");
+    assert!(tools.iter().any(|tool| tool.name == "die"));
+    let call = |on| server.call_checked(on, "die", serde_json::Map::new());
+
+    fake.hang_up();
+    eventually("the server side has ended", || async { fake.open() == 0 }).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let closed = call(checked).await.expect_err("the connection is gone");
+    assert_eq!(closed.kind(), Kind::Request);
+    assert!(
+        closed.problem().contains("it was not called"),
+        "{}",
+        closed.problem()
+    );
+    assert_eq!(fake.attempts(), 1, "it did not connect again");
+
+    // Another command connects in between.
+    let (_, current) = server.current_tools(cwd()).await.expect("connects");
+    assert_ne!(current, checked);
+    call(checked).await.expect_err("checked on the one before");
+    assert_eq!((fake.attempts(), fake.dies()), (2, 0));
+
+    // On its own connection it runs.
+    let _ = call(current).await;
+    assert_eq!(fake.dies(), 1);
+}

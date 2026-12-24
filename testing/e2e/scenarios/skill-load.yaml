@@ -1,5 +1,5 @@
 # A skill reached the way the model reaches it: the prompt names it, the model
-# runs `skill load` through bash, the shim asks the session over its socket, and
+# runs `skill <name>` through bash, the shim asks the session over its socket, and
 # the plugin answers with the skill's body, its path, and the files beside it.
 reply:
   - assert:
@@ -9,7 +9,7 @@ reply:
     tool_calls:
       - name: bash
         arguments:
-          command: "skill load demo"
+          command: "skill demo"
           description: "Load the demo skill"
   - assert:
       messages: 4
@@ -17,7 +17,7 @@ reply:
     tool_calls:
       - name: bash
         arguments:
-          command: "skill load missing; echo \"code=$?\""
+          command: "skill missing; echo \"code=$?\""
           description: "Load a skill that is not there"
   - assert:
       messages: 6

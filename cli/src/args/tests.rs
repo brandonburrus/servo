@@ -962,6 +962,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             no_stream: false,
             quiet: true,
             commands: None,
+            agent: None,
             model: Some("local/llama".to_owned()),
             effort: None,
             resume: None,
@@ -1348,6 +1349,29 @@ fn an_agent_bash_call_cannot_ask_for_a_worktree() {
     let human = help(HelpTopic::Run, Access::Human);
     assert!(human.contains("--worktree[=<name>]"), "{human}");
     assert!(human.contains("--no-worktree"), "{human}");
+}
+
+#[test]
+fn a_run_follows_one_agent_definition() {
+    assert_eq!(run_of(&["run", "x"]).agent, None);
+    for argv in [
+        &["run", "--agent", "reviewer", "x"][..],
+        &["run", "x", "--agent=reviewer"][..],
+    ] {
+        let args = run_of(argv);
+        assert_eq!(args.agent.as_deref(), Some("reviewer"));
+        assert_eq!(args.task, Task::Text("x".to_owned()));
+        assert!(Access::AgentBash.denied(&invoke(argv).unwrap()).is_none());
+    }
+    let twice = invoke(&["run", "--agent", "a", "--agent", "b", "x"]).unwrap_err();
+    assert!(
+        twice.to_string().contains("one agent definition"),
+        "{twice}"
+    );
+    assert!(
+        invoke(&["run", "x", "--agent"]).is_err(),
+        "a name is needed"
+    );
 }
 
 #[test]
@@ -1742,6 +1766,28 @@ fn rename_refuses_a_missing_id_or_name_and_an_unknown_flag() {
     assert_eq!(error.problem, "session rename needs a name");
     assert_eq!(error.hint, "servo session rename <id> <name>");
     assert!(parse_args(&["session", "rename", "01ABC", "--json"]).is_err());
+}
+
+#[test]
+fn rename_current_takes_every_word_as_the_name_wherever_the_flag_sits() {
+    for line in [
+        &["session", "rename", "--current", "fix", "the", "parser"][..],
+        &["session", "rename", "fix", "--current", "the", "parser"],
+        &["session", "rename", "fix the parser", "--current"],
+    ] {
+        assert_eq!(
+            parse_args(line).unwrap(),
+            Command::Session(SessionArgs::RenameCurrent {
+                name: "fix the parser".to_owned()
+            }),
+            "{line:?}"
+        );
+    }
+    let error = parse_args(&["session", "rename", "--current"]).unwrap_err();
+    assert_eq!(error.problem, "session rename needs a name");
+    assert_eq!(error.hint, "servo session rename --current <name>");
+    let rename = invoke(&["session", "rename", "--current", "a name"]).unwrap();
+    assert!(Access::AgentBash.denied(&rename).is_none());
 }
 
 #[test]

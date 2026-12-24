@@ -17,22 +17,24 @@ use serde_json::{Map, Value};
 use servo_agent_core::{
     ChildHost, Children, Config, ConfigOverride, CurrentSession, Descendant, DiscardEvents,
     Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, Inherited, KeySource, LockedDir,
-    OpenSession, Permissions, PermissionsConfig, ProviderConfig, REASONING_CAPABILITIES_HINT,
-    ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings, SessionStore,
-    StoreError, StoredKey, StoredLog, TuiConfig, turn_left_open,
+    OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
+    REASONING_CAPABILITIES_HINT, ResumeFindings, Session, SessionRefresh, SessionRefresher,
+    SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, Error, PermissionMode, ReasoningEffort, SessionId, Warning,
+    ApprovalPolicy, ApprovalReport, ChildSpec, Error, PermissionMode, ReasoningEffort, SessionId,
+    Warning,
 };
 use servo_agent_sdk::{
     PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
     StatusContribution,
 };
 
+use crate::agent::{RunAs, RunSandbox};
 use crate::app;
 use crate::args::{Fail, Resume};
-use crate::child::{self, ChildSessions, HeadlessPolicy};
+use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
 use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
@@ -611,6 +613,8 @@ pub(crate) struct Request {
     pub(crate) logging: LoggingCell,
     /// How this session's project config was gated at startup.
     pub(crate) policy: ProjectConfigPolicy,
+    /// The definition a whole run follows.
+    pub(crate) run_as: Option<Arc<ChildSpec>>,
     /// What the command line, and the session that started this process, say about
     /// permission.
     pub(crate) permissions: StartPermissions,
@@ -795,11 +799,13 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         owner_questions,
         approve,
         policy,
+        run_as,
         permissions: start,
     } = request;
     let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
+    let sandbox: RunSandbox = Arc::new(Mutex::new(prepared.config.sandbox.clone()));
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
     let (telemetry, telemetry_warning) = telemetry_cell.resolve_with_boundary(
@@ -823,16 +829,49 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // session is never owner-capable: even when a surface reopens it, its model
     // does not get to wait on a person through `ask-user`.
     let resumed = child::resumed_child(&store, &open.meta(), &prepared.plugins)?;
+    if resumed.is_some() && run_as.is_some() {
+        return Err(Fail::new(
+            format!(
+                "session {} was started by another session and keeps what that one gave it",
+                open.meta().id
+            ),
+            "drop --agent to continue it",
+        ));
+    }
+    let run_as_role = match &run_as {
+        Some(spec) => Some(RunAs::of(spec, &prepared)?),
+        None => None,
+    };
+    for problem in run_as_role.iter().flat_map(|run_as| &run_as.missing) {
+        warnings.push(Warning::new(
+            format!("{problem}, so the session works without it"),
+            "fix the skills in the agent definition, or add the skill",
+        ));
+    }
     let role = match &resumed {
         Some(resumed) => crate::plan::Role::Child {
             base: resumed.base.clone(),
             scope: crate::plan::Scope::Names(resumed.allowed.clone()),
             no_tools: resumed.no_tools,
+            agent: None,
         },
         None => crate::plan::Role::Top {
             owner: owner_questions,
+            run_as: run_as_role,
         },
     };
+
+    let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only)
+        || run_as.as_ref().is_some_and(|spec| spec.read_only);
+    let place = Place {
+        read_only,
+        ..Place::default()
+    };
+    let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
+    if let Some(limits) = given.or(run_as.map(|spec| spec.limits)) {
+        child::check_limits_kept(&prepared.plugins, !limits.is_empty())?;
+        place.tree.join(&open.meta().id, None, limits.into());
+    }
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
@@ -864,6 +903,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         prepared.overrides.clone(),
         Arc::clone(&headless),
         Arc::clone(&permissions),
+        Arc::clone(&sandbox),
     );
     let plan = crate::plan::SessionPlan::build(crate::plan::PlanInput {
         open: Arc::clone(&open),
@@ -880,7 +920,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         approve,
         socket: crate::plan::Socket::Start,
         emitter: emitter.clone(),
-        host,
+        host: Arc::clone(&host),
         children: children.clone(),
         policy,
         headless: Arc::clone(&headless),
@@ -888,9 +928,18 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             held: Arc::clone(&permissions),
             own: true,
         },
+        sandbox,
+        place,
     })?;
     warnings.extend(plan.warnings.iter().cloned());
-    let hosted_handle = plan.handle.clone();
+    let hosting = plan.hosting.clone();
+    // What a frontend does with it, it does for the owner.
+    let hosted_handle = CurrentSession::surface(
+        hosting.clone(),
+        Arc::clone(&host),
+        emitter.clone(),
+        children.clone(),
+    );
     let installed = Arc::clone(&plan.installed);
     let shadowed = plan.shadowed.clone();
     let session = if resuming {
@@ -941,6 +990,16 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // account of it.
     if session.log_failure().is_none() {
         settle_descendants(descendants);
+        // After those, because an agent's own log is where its answer is read from,
+        // and it is closed there.
+        CurrentSession::resume_agents(
+            hosting,
+            host,
+            emitter,
+            children.clone(),
+            &fanout.committed(),
+        )
+        .await;
     }
 
     logging_cell.acknowledge_warning();
@@ -976,6 +1035,9 @@ pub(crate) struct CliRefresher {
     /// Read by the children this run starts.
     pub(crate) headless: HeadlessPolicy,
     pub(crate) permissions: SharedPermissions,
+    /// Read by the agents this run starts.
+    pub(crate) sandbox: RunSandbox,
+    pub(crate) read_only: bool,
 }
 
 /// Who answers an approval request: the person when there is one, otherwise the
@@ -1020,16 +1082,21 @@ impl SessionRefresher for CliRefresher {
             approve: self.approve,
             headless: &self.headless,
             permissions: &self.permissions,
+            read_only: self.read_only,
         })?;
         let refreshed = Installed::of(&prepared);
         let hosting = self.hosting.clone();
         let installed = Arc::clone(&self.installed);
         let headless = Arc::clone(&self.headless);
+        let sandbox = Arc::clone(&self.sandbox);
+        let refreshed_sandbox = prepared.config.sandbox.clone();
         let update_headless = self.role.is_top();
         let refresh_redaction = wired.redaction.clone();
         let refreshed_posture = wired.shell.posture();
         let hosted_names = wired.hosted.clone();
         let shared_approval = wired.approval.clone();
+        let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
+        let prices = prepared.config.price_table();
         let on_commit = Box::new(move || {
             *installed
                 .lock()
@@ -1037,10 +1104,16 @@ impl SessionRefresher for CliRefresher {
             hosting.set_commands(hosted_names);
             hosting.set_redaction(refresh_redaction);
             hosting.set_posture(refreshed_posture);
+            // An agent is judged by this from its next request on.
+            let tree = &hosting.place().tree;
+            tree.configure(hosting.id(), spend_cap, prices);
             if update_headless {
                 *headless
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = shared_approval;
+                *sandbox
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = refreshed_sandbox;
             }
         });
         Ok(SessionRefresh {
@@ -1048,7 +1121,7 @@ impl SessionRefresher for CliRefresher {
             provider: wired.provider,
             reasoning: wired.reasoning,
             shell: wired.shell,
-            hooks: prepared.plugins.hooks().to_vec(),
+            hooks: prepared.plugins.session_hooks(self.role.held()),
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),
@@ -1065,6 +1138,7 @@ impl SessionRefresher for CliRefresher {
                 .own
                 .then(|| prepared.config.permissions.clone()),
             warnings: wired.warnings,
+            ignored: ignored_effort_warnings(&prepared.config.providers),
             on_commit: Some(on_commit),
         })
     }

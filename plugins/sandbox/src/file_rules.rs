@@ -1,8 +1,8 @@
 //! The owner's file rules, held by the kernel while a command runs.
 //!
 //! A rule names a path, so it says nothing about a file that got another name.
-//! Each one therefore also pins what it names, and the folders leading there, so
-//! that nothing can be moved, linked, or cloned out from under it.
+//! Each one therefore also pins what it names, and the folders and links leading
+//! there, so that nothing can be moved, linked, or cloned out from under it.
 
 mod expression;
 
@@ -64,8 +64,10 @@ struct Held {
     /// It names everything there is under a folder. Then it leaves the scratch
     /// folder to temporary files, and nothing it guards can be moved in there.
     everything: bool,
-    /// The named start of the glob, which stays where it is with every folder
-    /// above it. There is none when nothing can be moved out from under it.
+    /// What stays where it is, with every folder above it: the named start of the
+    /// glob, unless nothing can be moved out from under it, and each link on the way
+    /// there. One that led elsewhere when the rule is read again would leave what it
+    /// leads to now without a rule.
     starts: Vec<PathBuf>,
     /// Expressions for those and the folders above them.
     above: Vec<String>,
@@ -428,11 +430,12 @@ fn hold(rule: &FileRule, places: &Places) -> Result<Held> {
                 let mut starts = matcher.starts().iter();
                 starts.any(|start| scratch != start && scratch.starts_with(start))
             }));
-    let starts = if contained && !everything {
+    let mut starts = if contained && !everything {
         Vec::new()
     } else {
         matcher.starts().to_vec()
     };
+    starts.extend(matcher.links().iter().cloned());
     let mut above = Vec::new();
     for start in &starts {
         for path in places.spell(start)? {

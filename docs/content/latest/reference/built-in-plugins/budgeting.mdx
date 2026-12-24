@@ -236,13 +236,18 @@ record types a newer Servo adds.
   price change reaches a running session with `/reload`, which also prices what
   the session already spent at the new prices. A catalog refreshed in the
   background is read by the next session.
-- A `/reload` rebuilds the totals from the log, so a request that was counted
-  and then refused before it went out is forgotten, and a session that sent
-  requests while a reload had left the plugin with no limit is judged on what it
-  sent.
+- A request that is refused before it goes out is not counted, and a session
+  that sent requests while a reload had left the plugin with no limit is judged
+  on what it sent.
+- `requests`, `tokens`, and `cost` cover the sessions a session starts too, and a
+  resume counts them again from their own logs. Before each request Servo checks
+  the session that sends it and every session above it, and the reason names the
+  session whose limit was reached when it is one above. `turns` is counted for each
+  session alone.
 
-Child sessions are budgeted on their own, and the requests that title a session
-and the side questions asked with `/btw` are not recorded.
+The requests that title a session and the side questions asked with `/btw` are not
+recorded. A compaction's summarizer requests are recorded in the session's log and
+count toward `requests`, `tokens`, and `cost` at once, and never as turns.
 [Limits of the guardrail](/docs/use/budgets/#limits-of-the-guardrail) lists
 what the budget does not cover.
 

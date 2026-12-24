@@ -60,8 +60,9 @@ A later committed event captures the result: the parsed reply in `model.response
 and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
 replays token deltas or partial command output.
 
-Records name schema version `5` and carry the fields listed in the reference.
-Servo reads versions 1 through 5, upgrading older records on read.
+Records name schema version `6` and carry the fields listed in the reference.
+Servo reads versions 1 through 6, upgrading older records on read. Version 6 adds
+the `permission.*` events and changes nothing about how a version 5 log reads.
 Credentials are redacted before an event is written. Servo checks the schema
 in `session.created` before reading a log: a log written with a newer schema is
 refused with an error naming the schema version and writer, and the CLI tells
@@ -85,7 +86,8 @@ The default view maps each event to at most one message:
 | `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
 | `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
 | `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
-| `developer.message` | A developer message with its content parts. The harness writes it, not the person: it starts a turn and encodes in the developer role without user hooks, attachments, mentions, skills, steering markers, or title derivation. A background wake carries an optional trigger (`background_jobs` with the settled count), which the terminal draws as a primary cyan `↵` activation note (`Servo activated from N background job(s) completing`) in italic dim text instead of a user message. |
+| `developer.message` | A developer message with its content parts. The harness writes it, not the person: it starts a turn and encodes in the developer role without user hooks, attachments, mentions, skills, steering markers, or title derivation. A background wake carries an optional trigger (`background_jobs` with the settled count), which the terminal draws as a primary cyan `↵` activation note (`Servo activated from N background job(s) completing`) in italic dim text instead of a user message. When agents end, the same kind of message names them (`agents` with the count); it can also reach a turn that is already running. |
+| `agent.report` | What the agents named by the message before it answered, between markers none of them saw. The transcript keeps it as a role of its own, and it is sent to the model in the `user` role: an agent's words carry neither the harness's authority nor the owner's. |
 | `model.response` | An assistant message with the ordered `blocks` (text, reasoning with any provider `opaque` metadata, and tool calls). |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID, marked as an error when the command failed, a hook vetoed it, or it had no permission to run. A vetoed call reads `denied by <plugin>: <reason>`, where the plugin is `permissions` for a refused permission. |
 | `shell.finished` | A user message at the position of the event, `<shell command="…">` around the result, with the id the event carries. A command a person ran has no call to answer, so it is not a tool result. `shell.started` adds no message. |
@@ -246,9 +248,10 @@ when one is, so replay reproduces the body exactly.
 For the same key, request params override `extra_body`, so a request that set
 that key in params replays exactly. Encoder version 4 added the canonical
 `reasoning_effort` behavior, version 5 refuses a request that asks for more than
-one choice (`n` above 1), and version 6 flattens a tool result's text parts into
-one string while ignoring its error flag. Replay keeps frozen encoders for
-versions 1 through 6, so logs written by older versions of the same API still
+one choice (`n` above 1), version 6 flattens a tool result's text parts into
+one string while ignoring its error flag, and version 7 sends what agents
+answered in the `user` role. Replay keeps frozen encoders for
+versions 1 through 7, so logs written by older versions of the same API still
 verify; an unsupported version is refused. A request `n` above 1 is refused from
 version 5; earlier versions encoded it while decoding only the first choice.
 

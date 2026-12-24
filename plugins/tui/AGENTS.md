@@ -24,15 +24,18 @@ gotcha there unless it spans files.
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
   no turn behind it: do not start the turn monitor for it, and call
   `settle_placement` before it runs.
-- **Boxes are modal.** While the answer box, the owner question or the force-stop
-  question is up, `App::handle` gives it every key and `App::paste` keeps pastes
-  out of the prompt, so Ctrl+C never reaches the turn behind it. A new box needs
-  both, and a `fixed` key that closes it.
-- **Three boxes can want the field's place, in a fixed order**: the sandbox approval,
-  permission questions oldest first, then the owner question. `App::handle`,
-  `App::paste` and `View::from` each encode that order and must agree. Every path
-  that takes a box down restarts the next one's `SETTLE` (`stand_permission`), or
-  the `Enter` that closed one box answers the next.
+- **Boxes are modal.** While the answer box, a permission or owner question, the
+  force-stop question or the one about leaving is up, `App::handle` gives it every key
+  and `App::paste` keeps pastes out of the prompt, so nothing but the box decides what
+  Ctrl+C does to the turn behind it. A new box needs
+  both, and a `fixed` key that closes it. It also decides what the wheel does: in
+  `App::wheel_box`, or in its own loop in `surface.rs`.
+- **Four boxes can want the field's place, in a fixed order**: the sandbox approval,
+  the question about leaving, permission questions oldest first, then the owner
+  question. `App::handle`, `App::paste`, `App::wheel_box` and `View::from` each encode
+  that order and must agree, and any of the four hides the `/agents` screen. Every path
+  that takes a box down restarts the wait of the next one (`stand_permission`,
+  `stand_leaving`), or the `Enter` that closed one box answers the next.
 - **A permission question always gets an answer.** Its box is gone before "always"
   is written to the config, so that task (`frontend/permission.rs`) answers even
   when the write fails: a question left open with no box holds its call for good.
@@ -47,6 +50,21 @@ gotcha there unless it spans files.
 - **Never await `session.send` in the loop.** Send through `Monitor::send`: the
   answer waits for the turn to start, which a locked keychain holds back, and
   awaiting it freezes the frame and the keys.
+- **`/agents` alone is a screen in the main loop, not a modal one**, because the
+  agents and the session go on behind it. `agents/watch.rs` waits for what it
+  needs, a key only returns `Action::Agents`, and what was asked goes on after it
+  closes. It opens before the command is looked up; `/agents <anything>` is the
+  agents plugin's.
+- **An open agent is a second `App`**, drawn by `view::draw_agent`. Never call its
+  `key` or `submit`: `/`, `!` and `@` are only text to an agent.
+- **Leaving is asked, not done.** Set `App.leave`, and `answer_leaving` quits or asks
+  while a turn, a command, an agent or a job is going. Only `App.quit` ends the
+  loop, and a signal sets it directly.
+- **`answers` in `app.rs` splits `agent.report`** on the lines that
+  `Delivery::answers` in `core/src/agents/mail.rs` writes. Change the two together.
+- **A link travels as an underline colour** (`links.rs`), which `link` turns into
+  OSC 8 after the frame is drawn. Anything drawn over the transcript without
+  `Clear` must reset `underline_color`, or it inherits the link under it.
 - **SDK only.** Depend on `servo-agent-sdk` and no other workspace crate
   (`task deps:rule`), so code shared with the CLI is copied. Core owns what `!`
   runs ([ADR-0030](../../spec/adr/0030-person-run-shell-commands.md)).
@@ -80,6 +98,8 @@ one:
   `view/permission.rs` (the box), `frontend/permission.rs` (answers, the mode) and
   `commands/permissions.rs`. The contract is `spec/tech/permissions.md`.
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
+- `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
+  and turn a test starts and ends. `leaving.rs`: the question before quitting.
 
 ## Testing
 

@@ -164,6 +164,10 @@ const UNANSWERED_APPROVAL_NOTE: &str = "The sandbox refused part of this command
 const UNANSWERED_PERMISSION_NOTE: &str = "servo ended before the owner answered. Nothing on the \
     line ran";
 
+/// What a person's command reads when servo ended while asking whether to run it.
+const UNSTARTED_APPROVAL_NOTE: &str = "servo ended before the request to run this command \
+    without the sandbox was answered, so it did not run.";
+
 /// What a call reads when servo ended while its question was still pending.
 const UNANSWERED_QUESTION_NOTE: &str = "servo ended before the question was answered, so no \
     answer was given. What it did before asking happened.";
@@ -669,7 +673,7 @@ fn close_shells(
         .collect();
 
     for (index, (shell_id, command)) in open.iter().enumerate() {
-        let (closing, waiting, asking, hosting) = {
+        let (closing, waiting, unstarted, asking, hosting) = {
             // What the log itself says is open names who was hosting, and what the
             // turn's repair has closed since only says what is left to close: a
             // command the turn's repair settled was still hosting when the process
@@ -688,6 +692,7 @@ fn close_shells(
             };
             let mut closing = Vec::new();
             let mut waiting = false;
+            let mut unstarted = false;
             let mut asking = false;
             let mut hosting = false;
             for payload in payloads(events) {
@@ -709,9 +714,11 @@ fn close_shells(
                     EventPayload::ApprovalRequested {
                         approval_id,
                         call_id,
-                        ..
+                        detail,
                     } if call_id == *shell_id && !settled.approval(approval_id) => {
                         waiting = true;
+                        // Nothing refused and no status: it was asked ahead.
+                        unstarted = detail.denials.is_empty() && detail.exit_code.is_none();
                         closing.push(CommittedPayload::ApprovalResolved {
                             approval_id: approval_id.clone(),
                             decision: ApprovalDecision::Deny,
@@ -732,7 +739,7 @@ fn close_shells(
                     _ => {}
                 }
             }
-            (closing, waiting, asking, hosting)
+            (closing, waiting, unstarted, asking, hosting)
         };
         recovery.repair.extend(closing);
 
@@ -741,7 +748,9 @@ fn close_shells(
         // reconciled before the next begins.
         // Sessions below this one can only have been waited on by a command that
         // was hosting a plugin command, the same rule a model's call follows.
-        let note: Cow<'static, str> = if waiting {
+        let note: Cow<'static, str> = if unstarted {
+            Cow::Borrowed(UNSTARTED_APPROVAL_NOTE)
+        } else if waiting {
             Cow::Borrowed(UNANSWERED_APPROVAL_NOTE)
         } else if asking {
             Cow::Borrowed(UNANSWERED_QUESTION_NOTE)
@@ -879,6 +888,7 @@ fn counter_of(event: &Event) -> u64 {
     let id = match &event.payload {
         EventPayload::UserMessage { msg_id, .. }
         | EventPayload::DeveloperMessage { msg_id, .. }
+        | EventPayload::AgentReport { msg_id, .. }
         | EventPayload::ModelResponse { msg_id, .. } => msg_id.as_str(),
         EventPayload::TurnStarted { turn_id } | EventPayload::TurnFinished { turn_id, .. } => {
             turn_id.as_str()

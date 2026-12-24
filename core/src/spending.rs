@@ -1,0 +1,163 @@
+//! What a tree of sessions spent, read from their logs and asked about by their hooks.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use servo_agent_sdk::{
+    Error, Event, EventPayload, LimitReached, ModelRef, Result, SessionId, Spend, SpendLimit,
+    Spending,
+};
+
+use crate::child::ChildHost;
+use crate::tree::{Bill, History, Tree};
+
+/// The account of a tree, as one session of it asks.
+pub(crate) struct SessionSpending {
+    tree: Tree,
+    session: SessionId,
+}
+
+impl SessionSpending {
+    pub(crate) fn new(tree: Tree, session: SessionId) -> Self {
+        Self { tree, session }
+    }
+}
+
+impl fmt::Debug for SessionSpending {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionSpending")
+            .field("session", &self.session)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait]
+impl Spending for SessionSpending {
+    fn limits(&self) -> Vec<SpendLimit> {
+        self.tree.limits(&self.session)
+    }
+
+    async fn restore(&self) -> Result<()> {
+        count_limited(&self.tree, &self.session).await
+    }
+
+    fn reached(&self) -> Option<LimitReached> {
+        self.tree.limit_reached(&self.session)
+    }
+
+    fn reserve(&self, next: Option<Spend>) -> Option<LimitReached> {
+        self.tree.reserve(&self.session, next)
+    }
+}
+
+/// A session's stored log, read off the threads that drive sessions.
+pub(crate) async fn stored_events(
+    host: &Arc<dyn ChildHost>,
+    session: &SessionId,
+) -> Result<Vec<Event>> {
+    let (host, session) = (Arc::clone(host), session.clone());
+    tokio::task::spawn_blocking(move || host.stored(&session))
+        .await
+        .map_err(|error| Error::Other(format!("the session log could not be read: {error}")))?
+}
+
+/// Tell `tree` what `events`, the log of `session`, says it used and which sessions it
+/// started.
+///
+/// What a fork copied is left out: the session it was copied from paid for that and
+/// started those.
+pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId, events: &[Event]) {
+    tree.read_with(host);
+    let mut copied_through = 0;
+    let mut history = History::default();
+    let mut asked = None;
+    for event in events {
+        if let EventPayload::SessionCreated { forked_from, .. } = &event.payload {
+            copied_through = forked_from.as_ref().map_or(0, |from| from.seq);
+        }
+        if event.seq().is_some_and(|seq| seq <= copied_through) {
+            continue;
+        }
+        match &event.payload {
+            EventPayload::ModelRequest {
+                attempt,
+                provider,
+                model,
+                ..
+            } => {
+                // The retries of one round are one request.
+                history.requests += u64::from(*attempt == 1);
+                asked = Some(ModelRef::new(provider, model));
+            }
+            EventPayload::ModelResponse { usage, .. } => {
+                if let Some(model) = asked.clone() {
+                    history.bills.push(Bill {
+                        model,
+                        usage: *usage,
+                    });
+                }
+            }
+            EventPayload::ModelSideRequest {
+                provider,
+                model,
+                usage,
+                ..
+            } => {
+                history.requests += 1;
+                history.bills.push(Bill {
+                    model: ModelRef::new(provider, model),
+                    usage: *usage,
+                });
+            }
+            EventPayload::ChildSpawned { child_id, spec, .. } => {
+                tree.found(child_id, session, spec.limits.into());
+            }
+            _ => {}
+        }
+    }
+    tree.restore(session, history);
+}
+
+/// Read the logs of the sessions at and below `top` that this process has not had
+/// open, so `tree` knows what they used.
+///
+/// One that cannot be read does not keep the others from being counted, and is the
+/// error once they are.
+pub(crate) async fn count_unread(tree: &Tree, top: &SessionId) -> Result<()> {
+    let Some(host) = tree.reader() else {
+        return Ok(());
+    };
+    let mut unreadable = BTreeMap::new();
+    while let Some(session) = tree
+        .unread(top)
+        .into_iter()
+        .find(|session| !unreadable.contains_key(session))
+    {
+        match stored_events(&host, &session).await {
+            Ok(events) => count(tree, &host, &session, &events),
+            Err(error) => {
+                unreadable.insert(session, error);
+            }
+        }
+    }
+    match unreadable.pop_first() {
+        Some((session, error)) => Err(Error::Other(format!(
+            "could not read what session {session} used: {error}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// [`count_unread`] for everything a limit on `session` covers. With no limit nothing
+/// is read.
+pub(crate) async fn count_limited(tree: &Tree, session: &SessionId) -> Result<()> {
+    match tree.limits(session).last() {
+        Some(highest) => count_unread(tree, highest.above.as_ref().unwrap_or(session)).await,
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

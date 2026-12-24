@@ -155,7 +155,7 @@ fn candidate(
     if existing.is_none() && value.is_none() {
         return Ok(None);
     }
-    let text = existing.as_deref().unwrap_or("");
+    let text = existing.as_deref().unwrap_or(super::NEW_CONFIG_FILE);
     let updated = edit_text(text, key, value)
         .map_err(|(problem, hint)| ConfigError::file(path, problem, hint))?;
     let after = parse(path, &updated)?;

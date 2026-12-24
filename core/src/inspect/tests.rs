@@ -680,6 +680,7 @@ fn developer_and_shell_messages_are_listed_with_their_records() {
                 msg_id: MsgId::from("dev_1"),
                 content: "wake up".to_owned(),
                 trigger: None,
+                steered: false,
             },
         ),
         committed(

@@ -9,14 +9,21 @@ repository.workspace = true
 publish = true
 license = "FSL-1.1-MIT"
 
+[features]
+# The JSON Schema of this plugin's settings, for the generator of the published
+# config schema. Off in a release build, so `schemars` stays out of the binary.
+schema = ["dep:schemars", "servo-agent-sdk/schema"]
+
 [dependencies]
 async-trait.workspace = true
+futures.workspace = true
+schemars = { workspace = true, optional = true }
 serde.workspace = true
+serde_json.workspace = true
 servo-agent-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]
-futures.workspace = true
 # Tests construct registries and session state with the host-side SDK APIs.
 servo-agent-sdk = { workspace = true, features = ["host"] }
 serde_json.workspace = true

@@ -15,23 +15,27 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use servo_agent_sdk::{
-    CallId, CommittedPayload, Error, FileRule, InvocationId, InvokeParams, InvokeResult,
-    METHOD_INVOKE, METHOD_OUTPUT, Notification, OUTPUT_CHUNK, OutputParams, QuestionHost,
-    QuestionId, QuestionOutcome, QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, Request,
-    Response, Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION, Warning,
+    CallId, CommittedPayload, EmptyResult, Error, FileRule, InvocationId, InvokeParams,
+    InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED, METHOD_SESSION_RENAME,
+    Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId, QuestionOutcome,
+    QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, RenameParams, RenameResult, Request,
+    Response, Result as SdkResult, RpcError, STDIN_LIMIT, SecretResolvedParams, SessionId, Stream,
+    VERSION, Warning,
 };
-use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps};
+use servo_agent_sdk::{
+    CallTimeout, Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps,
+    TimeoutPaused,
+};
 use subtle::ConstantTimeEq as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -44,7 +48,9 @@ use crate::external_command::granted;
 use crate::id;
 use crate::permissions::{Inherited, METHOD_INHERIT};
 use crate::session::{Checkpoint, Ids, OwnerRequests};
-use crate::shell::{BASH_ENV, CallClocks};
+use crate::shell::{BASH_ENV, CallClock, CallClocks};
+use crate::socket::{BindError, bind_private, socket_path};
+use crate::title::chosen_title;
 
 mod callers;
 mod lineage;
@@ -66,11 +72,6 @@ const MAX_CONNECTIONS: usize = 64;
 /// whole request in memory before it connects, so a line that has not arrived by
 /// now is a client that is not following the protocol.
 const FIRST_LINE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// The longest `sun_path` a Unix socket may have, with room for the terminating
-/// NUL. A path over this is refused by the kernel, so it is what picks the
-/// fallback directory.
-const SUN_PATH_MAX: usize = 100;
 
 /// A dispatcher that could not be started, in the two lines the CLI prints.
 #[derive(Debug)]
@@ -120,6 +121,15 @@ pub(crate) struct CallScope {
     pass: Pass,
 }
 
+/// A call's clock as a command may use it.
+struct Timeout(Arc<CallClock>);
+
+impl CallTimeout for Timeout {
+    fn pause(&self) -> Option<TimeoutPaused> {
+        self.0.pause().map(TimeoutPaused::new)
+    }
+}
+
 impl CallScope {
     /// A person's own shell call, which cannot ask the owner questions and which
     /// no permission applies to.
@@ -134,18 +144,20 @@ impl CallScope {
         )
     }
 
-    /// A model bash call, which can ask questions when an owner is attached.
-    /// `settled` are the commands on its line and `approved` the guarded files it
-    /// was allowed to touch.
+    /// A model bash call, which can ask questions when an owner is attached and is
+    /// timed out by `clock`. `settled` are the commands on its line and `approved`
+    /// the guarded files it was allowed to touch.
     pub(crate) fn for_model(
         dispatcher: &Arc<Dispatcher>,
         call_id: &CallId,
         cancel: &CancellationToken,
+        clock: Arc<CallClock>,
         settled: Vec<Vec<Option<String>>>,
         approved: Vec<FileRule>,
     ) -> Self {
         let mut caller = Caller::new(Origin::Model, Some(call_id.clone()), cancel.clone());
         caller.questions = true;
+        caller.clock = Some(clock);
         caller.settled = Arc::new(settled);
         caller.approved = Arc::new(approved);
         Self::start(dispatcher, caller)
@@ -231,6 +243,8 @@ pub struct Dispatcher {
     warnings: Mutex<Vec<Warning>>,
     /// The commands this session hosts, as the shims name them.
     commands: Mutex<Vec<String>>,
+    /// The name [`Dispatcher::link_program`] put beside the shims.
+    program: OnceLock<String>,
     /// The live command table, replaceable on reload.
     table: Arc<Mutex<CommandTable>>,
     /// Serializes invocation admission with a table replacement.
@@ -528,55 +542,7 @@ impl Dispatcher {
         };
         let token = mint_token()?;
 
-        let dir = socket.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-        crate::store::create_dir_private(&dir).map_err(|error| {
-            DispatchError::new(
-                format!(
-                    "the runtime directory {} could not be made: {error}",
-                    dir.display()
-                ),
-                "a session needs a place for its socket; check $SERVO_HOME",
-            )
-        })?;
-        // The fallback root is `/tmp`, where any user can pre-create a directory
-        // named after this one. A directory that is not ours, or that anyone else
-        // can reach, is one whose socket could be replaced between the bind below
-        // and the shim that connects to it.
-        check_private_dir(&dir).map_err(|error| {
-            DispatchError::new(
-                format!(
-                    "the runtime directory {} is not private to this user: {error}",
-                    dir.display()
-                ),
-                "remove it, or point $SERVO_HOME at a directory only you own",
-            )
-        })?;
-        // A socket file at this path is one a dead servo left: the name is minted
-        // per session, so nothing else can own it.
-        let _ = std::fs::remove_file(&socket);
-        let listener = UnixListener::bind(&socket).map_err(|error| {
-            DispatchError::new(
-                format!(
-                    "the dispatcher socket {} could not be bound: {error}",
-                    socket.display()
-                ),
-                "this is where a session's plugin commands arrive; check the runtime directory",
-            )
-        })?;
-        if let Err(error) =
-            std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
-        {
-            // A socket others can reach is no better than no private directory:
-            // remove it rather than leave it behind for a later start to trust.
-            let _ = std::fs::remove_file(&socket);
-            return Err(DispatchError::new(
-                format!(
-                    "the dispatcher socket {} could not be restricted to this user: {error}",
-                    socket.display()
-                ),
-                "the runtime directory has to allow owner-only socket permissions",
-            ));
-        }
+        let listener = bind_private(&socket).map_err(|error| unbound(&socket, error))?;
 
         let warnings = match &bin {
             Some(bin) => match install_shims(bin, &commands) {
@@ -607,8 +573,7 @@ impl Dispatcher {
         let closed = Arc::new(AtomicBool::new(false));
         let callers = Arc::new(Callers::default());
         let checkpoint = Arc::new(Mutex::new(None));
-        let mut host_env = wiring(&socket, &token, session_id.as_ref());
-        host_env.push((BASH_ENV.to_owned(), "1".to_owned()));
+        let host_env = wiring(&socket, &token, session_id.as_ref());
         let state = Arc::new(Server {
             host_env,
             table: Arc::clone(&table),
@@ -643,6 +608,7 @@ impl Dispatcher {
             bin,
             session_id,
             commands: Mutex::new(commands),
+            program: OnceLock::new(),
             table,
             gate,
             reloading,
@@ -795,13 +761,9 @@ impl Dispatcher {
         }
         let fresh = command_table(commands);
         let names = table_names(&fresh);
-        let old = self
-            .commands
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let old = self.shimmed(&self.commands.lock().unwrap_or_else(PoisonError::into_inner));
         let warnings = match &self.bin {
-            Some(bin) => match install_shims(bin, &names) {
+            Some(bin) => match install_shims(bin, &self.shimmed(&names)) {
                 Ok(warnings) => warnings,
                 Err(error) => {
                     let _ = install_shims(bin, &old);
@@ -859,6 +821,29 @@ impl Dispatcher {
             .iter()
             .map(|(name, (_, command))| (name.clone(), Arc::clone(command)))
             .collect()
+    }
+
+    /// Put the running executable in the shim directory as `name`, so the
+    /// session's shell finds the version it is running under. It stays through
+    /// every reload and goes with the shims. Without a shim directory, nothing is
+    /// done.
+    pub fn link_program(&self, name: &str) -> io::Result<()> {
+        let Some(bin) = &self.bin else {
+            return Ok(());
+        };
+        self.program.get_or_init(|| name.to_owned());
+        let hosted = self.commands();
+        install_shims(bin, &self.shimmed(&hosted)).map(|_| ())
+    }
+
+    /// The name the running program is linked under, once it is.
+    pub(crate) fn program(&self) -> Option<&str> {
+        self.program.get().map(String::as_str)
+    }
+
+    /// What the shim directory holds: the hosted commands, and the program.
+    fn shimmed(&self, hosted: &[String]) -> Vec<String> {
+        hosted.iter().chain(self.program.get()).cloned().collect()
     }
 
     /// The environment the session's shell runs with, so a command is reachable
@@ -1247,6 +1232,8 @@ enum Frame {
     Reply(Box<Response<InvokeResult>>),
     /// The answer to a nested run that asks what it may do.
     Inherited(Box<Response<Inherited>>),
+    /// The answer to a request about the session itself.
+    Session(Box<Response<serde_json::Value>>),
 }
 
 /// How much of a command's output may be waiting for a shim that is not reading
@@ -1511,30 +1498,36 @@ async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
                 reply(&frames, server.inherited(id));
                 Ok(())
             }
-            Precheck::Authorized(caller) => match parse(&line) {
-                Parsed::Request(id, request) => {
-                    // A shim that disconnects has nothing left to read, so the one
-                    // thing its command is still running for is gone.
-                    let hung_up = hung_up(reader.into_inner().into_inner());
-                    // Only the processes a call started may use what it was
-                    // allowed, whoever has come by its token.
-                    let caller = if caller.has_privileges() && !caller.root.started_by(peer).await {
-                        caller.ended()
-                    } else {
-                        *caller
-                    };
-                    server
-                        .invoke(id, &request.params, &caller, (&frames, &output), hung_up)
-                        .await
+            Precheck::Authorized(caller) => {
+                // Only the processes a call started may use what it was allowed,
+                // whoever has come by its token.
+                let caller = if caller.has_privileges() && !caller.root.started_by(peer).await {
+                    caller.ended()
+                } else {
+                    *caller
+                };
+                match parse(&line) {
+                    Parsed::Request(id, request) => {
+                        // A shim that disconnects has nothing left to read, so the one
+                        // thing its command is still running for is gone.
+                        let hung_up = hung_up(reader.into_inner().into_inner());
+                        server
+                            .invoke(id, &request.params, &caller, (&frames, &output), hung_up)
+                            .await
+                    }
+                    Parsed::Session(id, request) => {
+                        reply(&frames, server.about_session(id, request, &caller).await);
+                        Ok(())
+                    }
+                    Parsed::Malformed(id, reason) => {
+                        reply(&frames, refuse(id, Refusal::Malformed, reason));
+                        Ok(())
+                    }
+                    // Nothing to answer, so nothing to send: the shim is not following
+                    // the protocol and will report its own failure.
+                    Parsed::Unreadable => Ok(()),
                 }
-                Parsed::Malformed(id, reason) => {
-                    reply(&frames, refuse(id, Refusal::Malformed, reason));
-                    Ok(())
-                }
-                // Nothing to answer, so nothing to send: the shim is not following
-                // the protocol and will report its own failure.
-                Parsed::Unreadable => Ok(()),
-            },
+            }
         },
     };
 
@@ -1779,11 +1772,23 @@ impl Server {
             return Ok(());
         }
         let exit_code = {
+            // A process a person's own command started does not carry the marker;
+            // everything else is marked whatever its caller sent, including a
+            // process the model left running while the person's command runs.
+            let person =
+                self.by_person(caller, &params.token) && !params.env.contains_key(BASH_ENV);
             let invocation =
-                match invocation_for(params, stdin, self.session.clone(), &spec, &self.host_env) {
-                    Ok(invocation) => invocation
-                        .with_cancel(tracked.cancel.clone())
-                        .with_call_id(call_id),
+                match invocation_for(params, stdin, self.session.clone(), &spec, &self.host_env)
+                    .map(|invocation| marked(invocation, person))
+                {
+                    Ok(mut invocation) => {
+                        if let Some(clock) = active.as_ref().and_then(|call| call.clock.clone()) {
+                            invocation = invocation.with_timeout(Arc::new(Timeout(clock)));
+                        }
+                        invocation
+                            .with_cancel(tracked.cancel.clone())
+                            .with_call_id(call_id)
+                    }
                     Err(error) => {
                         self.finish(&invocation_id, 1, started, tracked);
                         reply(frames, refuse(id, Refusal::Failed, error));
@@ -1829,6 +1834,68 @@ impl Server {
         self.finish(&invocation_id, exit_code, started, tracked);
         reply(frames, answer(id, exit_code));
         Ok(())
+    }
+
+    /// Answer a request about the session itself. No command runs and nothing is
+    /// recorded but what the request itself changes.
+    async fn about_session(&self, id: u64, request: SessionRequest, caller: &Caller) -> Frame {
+        if self.closed.load(Ordering::SeqCst) {
+            return refuse(id, Refusal::Busy, "the session is closing");
+        }
+        let answered = match request {
+            SessionRequest::Rename(params) => self
+                .rename(&params.title)
+                .await
+                .map(|title| serde_json::to_value(RenameResult::new(title))),
+            SessionRequest::SecretResolved(params) => {
+                // Learning a value makes it one that output is checked against,
+                // which would let a model test its guesses at it (ADR-0074).
+                if self.by_person(caller, &params.token) {
+                    self.learn_secret(&params.name)
+                        .await
+                        .map(|()| serde_json::to_value(EmptyResult::new()))
+                } else {
+                    Err("only a `!` command that is running can name a secret".to_owned())
+                }
+            }
+        };
+        match answered {
+            Ok(Ok(result)) => Frame::Session(Box::new(Response {
+                jsonrpc: VERSION.to_owned(),
+                id,
+                result: Some(result),
+                error: None,
+            })),
+            Ok(Err(error)) => refuse(id, Refusal::Failed, error.to_string()),
+            Err(message) => refuse(id, Refusal::Failed, message),
+        }
+    }
+
+    /// Name the session, and say the name as it is now held.
+    async fn rename(&self, title: &str) -> Result<String, String> {
+        let Some(session) = &self.session else {
+            return Err("this session cannot be renamed".to_owned());
+        };
+        session
+            .rename(title)
+            .await
+            .map_err(|error| error.to_string())?;
+        // What the handle stores is the redacted name, cleaned the same way.
+        chosen_title(&session.redact_text(title)).map_err(|refusal| refusal.to_string())
+    }
+
+    /// Have the session read `name`, so it redacts the value that is about to be
+    /// printed (ADR-0074). Nothing about the value goes back.
+    async fn learn_secret(&self, name: &str) -> Result<(), String> {
+        let boundary = self
+            .redaction
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match boundary {
+            Some(boundary) => boundary.learn_secret(name).await,
+            None => Err("this session redacts nothing".to_owned()),
+        }
     }
 
     /// Look up a command and count it as running, or refuse the invocation.
@@ -1900,6 +1967,13 @@ impl Server {
             );
         }
         self.callers.find(token)
+    }
+
+    /// Whether `caller` is the person's command that is running, and says so with
+    /// the token that command was given: the session's own speaks for any call.
+    fn by_person(&self, caller: &Caller, given: &str) -> bool {
+        let session: bool = self.token.as_bytes().ct_eq(given.as_bytes()).into();
+        caller.origin == Origin::Owner && caller.is_live() && !session
     }
 
     /// The call `caller` speaks for while it runs, and the redaction in force.
@@ -2152,6 +2226,7 @@ async fn write_frames(
             }
             Frame::Reply(response) => (serde_json::to_string(&response), None),
             Frame::Inherited(response) => (serde_json::to_string(&response), None),
+            Frame::Session(response) => (serde_json::to_string(&response), None),
         };
         // The command is waiting for this room, whether the frame was written or
         // not, so it is given back either way.
@@ -2276,7 +2351,7 @@ fn precheck(line: &str, holder: impl FnOnce(&str) -> Option<Caller>) -> Precheck
         return Precheck::Malformed(id, format!("this socket speaks JSON-RPC {VERSION}"));
     }
     match auth.method {
-        Some(METHOD_INVOKE) => {}
+        Some(METHOD_INVOKE | METHOD_SESSION_RENAME | METHOD_SECRET_RESOLVED) => {}
         Some(METHOD_INHERIT) => return Precheck::Inherit(id),
         Some(other) => {
             return Precheck::Malformed(
@@ -2294,9 +2369,16 @@ fn precheck(line: &str, holder: impl FnOnce(&str) -> Option<Caller>) -> Precheck
     Precheck::Authorized(Box::new(caller))
 }
 
+enum SessionRequest {
+    Rename(RenameParams),
+    SecretResolved(SecretResolvedParams),
+}
+
 /// What one connection's line turned out to be.
 enum Parsed {
     Request(u64, Request<InvokeParams>),
+    /// A request about the session rather than a command it hosts.
+    Session(u64, SessionRequest),
     /// The id could be read but the rest of the request could not, so the shim
     /// gets a refusal rather than silence.
     Malformed(u64, String),
@@ -2325,6 +2407,20 @@ fn parse(line: &str) -> Parsed {
         _ => {
             return Parsed::Malformed(id, format!("this socket speaks JSON-RPC {VERSION}"));
         }
+    }
+    if let Some(method @ (METHOD_SESSION_RENAME | METHOD_SECRET_RESOLVED)) =
+        raw.get("method").and_then(serde_json::Value::as_str)
+    {
+        let params = raw.get("params").cloned().unwrap_or_default();
+        let request = if method == METHOD_SESSION_RENAME {
+            serde_json::from_value(params).map(SessionRequest::Rename)
+        } else {
+            serde_json::from_value(params).map(SessionRequest::SecretResolved)
+        };
+        return match request {
+            Ok(request) => Parsed::Session(id, request),
+            Err(_) => Parsed::Malformed(id, format!("the request is not a well-formed {method}")),
+        };
     }
     let Ok(request) = serde_json::from_value::<Request<InvokeParams>>(raw) else {
         return Parsed::Malformed(
@@ -2434,9 +2530,22 @@ fn invocation_for(
         invocation = invocation.with_stdin(stdin);
     }
     if let Some(session) = session {
-        invocation = invocation.with_session(session);
+        invocation = invocation
+            .with_read_only(session.read_only())
+            .with_session(session);
     }
     Ok(invocation)
+}
+
+/// `invocation` with the marker that says its output reaches a model, unless a
+/// person ran it.
+fn marked(mut invocation: Invocation, person: bool) -> Invocation {
+    if person {
+        invocation.env.remove(BASH_ENV);
+    } else {
+        invocation.env.insert(BASH_ENV.to_owned(), "1".to_owned());
+    }
+    invocation
 }
 
 fn command_table(commands: &[RegisteredCommand]) -> CommandTable {
@@ -2468,86 +2577,28 @@ fn mint_token() -> Result<String, DispatchError> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Where the socket goes: a per-user directory under the host-owned servo home,
-/// or under `/tmp` when that path is too long for a socket.
-fn socket_path() -> PathBuf {
-    let name = format!("{}.sock", id::new_id_string());
-    let primary = socket_dir().join(&name);
-    if primary.as_os_str().len() <= SUN_PATH_MAX {
-        return primary;
+/// What a dispatcher whose `socket` could not be bound says about it.
+fn unbound(socket: &Path, error: BindError) -> DispatchError {
+    let dir = socket.parent().unwrap_or(Path::new("")).display();
+    let socket = socket.display();
+    match error {
+        BindError::Folder(error) => DispatchError::new(
+            format!("the runtime directory {dir} could not be made: {error}"),
+            "a session needs a place for its socket; check $SERVO_HOME",
+        ),
+        BindError::NotPrivate(error) => DispatchError::new(
+            format!("the runtime directory {dir} is not private to this user: {error}"),
+            "remove it, or point $SERVO_HOME at a directory only you own",
+        ),
+        BindError::Bind(error) => DispatchError::new(
+            format!("the dispatcher socket {socket} could not be bound: {error}"),
+            "this is where a session's plugin commands arrive; check the runtime directory",
+        ),
+        BindError::Restrict(error) => DispatchError::new(
+            format!("the dispatcher socket {socket} could not be restricted to this user: {error}"),
+            "the runtime directory has to allow owner-only socket permissions",
+        ),
     }
-    // `sun_path` is 104 bytes and every socket path here ends in a 26-character
-    // id, so a deep servo home has to be shortened rather than guessed at.
-    Path::new("/tmp")
-        .join(format!("servo-{}", uid()))
-        .join(name)
-}
-
-/// The directory the per-user socket lives in.
-///
-/// It sits under the host-owned servo home, outside every sandbox-writable
-/// directory. The path reaches a shim as `SERVO_SOCKET`, which is a string, so a
-/// home whose bytes are not UTF-8 cannot name its own socket: the shim would
-/// connect somewhere that does not exist. Such a root is skipped rather than
-/// spelled lossily, and `/tmp` answers instead.
-fn socket_dir() -> PathBuf {
-    socket_dir_from(
-        std::env::var_os("SERVO_HOME").as_deref(),
-        std::env::var_os("HOME").as_deref(),
-    )
-}
-
-fn socket_dir_from(
-    servo_home: Option<&std::ffi::OsStr>,
-    home: Option<&std::ffi::OsStr>,
-) -> PathBuf {
-    let root = servo_home
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            home.filter(|value| !value.is_empty())
-                .map(|home| PathBuf::from(home).join(servo_agent_sdk::SERVO_HOME_DIR))
-        })
-        .filter(|path| path.as_os_str().to_str().is_some());
-    match root {
-        Some(root) => root
-            .join(servo_agent_sdk::RUN_DIR)
-            .join(format!("servo-{}", uid())),
-        None => PathBuf::from("/tmp").join(format!("servo-{}", uid())),
-    }
-}
-
-fn uid() -> u32 {
-    nix::unistd::Uid::current().as_raw()
-}
-
-/// Whether `dir` is one this user alone can use.
-///
-/// It has to be a real directory, owned by this user, that no group or other user
-/// can write to. A directory this user cannot write to cannot be bound in at all,
-/// so the case left to catch is one that is writable *and* shared: whoever owns it
-/// could unlink this session's socket and answer in its place.
-fn check_private_dir(dir: &Path) -> io::Result<()> {
-    let metadata = std::fs::symlink_metadata(dir)?;
-    if !metadata.is_dir() {
-        return Err(io::Error::other("it is not a directory"));
-    }
-    use std::os::unix::fs::MetadataExt as _;
-    if metadata.uid() != uid() {
-        return Err(io::Error::other(format!(
-            "it is owned by uid {}, not {}",
-            metadata.uid(),
-            uid()
-        )));
-    }
-    let shared = metadata.permissions().mode() & 0o077;
-    if shared != 0 {
-        return Err(io::Error::other(format!(
-            "its mode is {:o}",
-            metadata.permissions().mode() & 0o777
-        )));
-    }
-    Ok(())
 }
 
 /// One symlink per command, named after it and pointing at this executable.
@@ -2579,7 +2630,10 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(&exe, &link)?;
         }
-        if let Some(found) = find_on_path(name) {
+        // The program finding itself on `PATH` is what was asked for.
+        if exe.file_name() != Some(OsStr::new(name))
+            && let Some(found) = find_on_path(name)
+        {
             warnings.push(Warning::new(
                 format!(
                     "the {name} command shadows {} inside sessions",

@@ -1023,6 +1023,7 @@ fn the_incremental_cache_matches_a_full_render_at_every_growth_step() {
         "Use [a link][ref].\n\n[ref]: https://example.com\n\nAfter.\n",
         "Some text\n\n<div>\nhtml\n</div>\n\nAfter html.\n",
         "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter table.\n",
+        "Claimed[^1].\n\n[^1]: Source.\n\nAfter the note.\n",
     ];
     let chrome = chrome();
     let base = Style::new().add_modifier(Modifier::ITALIC);
@@ -1145,4 +1146,192 @@ fn shortcut_keys_are_coloured_by_what_they_do() {
     assert_eq!(style_of("+").fg, chrome.prose.fg);
     assert_eq!(style_of("Up").fg, chrome.key.fg);
     assert_eq!(style_of("Down").fg, chrome.key.fg);
+}
+
+/// A definition is drawn under its mark, and the text after it is still there: a
+/// parser that stopped at the definition's end would cut the reply short.
+#[test]
+fn footnotes_keep_the_reply_after_their_definitions() {
+    let said = text(&render(
+        "A claim[^1] and another[^note].\n\n\
+         [^1]: The first source.\n\
+         [^note]: A second, with a list:\n\n    - one\n\n\
+         The reply goes on.\n",
+        60,
+    ));
+    assert_eq!(
+        said,
+        [
+            "A claim[1] and another[note].",
+            "",
+            "[1] The first source.",
+            "[note] A second, with a list:",
+            "       • one",
+            "",
+            "The reply goes on.",
+        ]
+    );
+}
+
+/// A quote's parser has to end at the quote, not at a definition inside it.
+#[test]
+fn a_footnote_inside_a_quote_stays_inside_it() {
+    let said = text(&render("> quoted[^1]\n>\n> [^1]: inside\n\nafter", 40));
+    assert_eq!(said, ["│ quoted[1]", "│", "│ [1] inside", "", "after"]);
+}
+
+/// A reference with no definition is what was written.
+#[test]
+fn a_footnote_reference_with_no_definition_stays_as_typed() {
+    assert_eq!(text(&render("see[^9] here", 40)), ["see[^9] here"]);
+}
+
+/// A reply still arriving draws what the whole reply draws, whatever byte the
+/// definition has reached.
+#[test]
+fn a_streamed_footnote_ends_up_drawn_as_the_whole_reply_is() {
+    let reply = "First[^a].\n\nSecond.\n\n[^a]: Note.\n\nThird.\n";
+    let mut cache = MarkdownCache::default();
+    let mut last = Vec::new();
+    for end in 1..=reply.len() {
+        last = text(cache.render(&reply[..end], 40, chrome(), Style::new(), 0));
+    }
+    assert_eq!(last, text(&render(reply, 40)));
+    assert!(last.contains(&"Third.".to_owned()), "{last:?}");
+}
+
+/// A reply that ends on its definition has no newline to finish that line, and
+/// the reference above it is drawn all the same.
+#[test]
+fn a_streamed_definition_with_no_newline_after_it_still_marks_its_reference() {
+    let reply = "Claim.[^1]\n\nMore.\n\n[^1]: Source.";
+    let mut cache = MarkdownCache::default();
+    let mut last = Vec::new();
+    for end in 1..=reply.len() {
+        last = text(cache.render(&reply[..end], 40, chrome(), Style::new(), 0));
+    }
+    assert_eq!(last, text(&render(reply, 40)));
+    assert_eq!(last[0], "Claim.[1]", "{last:?}");
+}
+
+/// The text of a link and the address beside it are both clickable, on every row
+/// they wrap over, and nothing else is.
+#[test]
+fn a_web_links_words_and_address_are_tagged_across_a_wrap() {
+    let lines = render(
+        "See [the long reference manual](https://example.com/manual) today.",
+        20,
+    );
+    let tagged: Vec<String> = lines
+        .iter()
+        .flat_map(|line| &line.spans)
+        .filter(|span| span.style.underline_color.is_some())
+        .map(|span| span.content.trim().to_owned())
+        .filter(|words| !words.is_empty())
+        .collect();
+    let joined = tagged.concat().replace(' ', "");
+    assert_eq!(joined, "thelongreferencemanual(https://example.com/manual)");
+    assert!(lines.len() > 2, "it wrapped: {:?}", text(&lines));
+}
+
+#[test]
+fn a_link_in_a_table_is_tagged_and_a_local_one_is_not() {
+    let tagged = |markdown: &str| {
+        render(markdown, 60)
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.style.underline_color.is_some())
+    };
+    assert!(tagged("| a |\n| - |\n| <https://example.com> |\n"));
+    assert!(tagged("[mail](mailto:a@example.com)"));
+    for plain in [
+        "[file](file:///etc/hosts)",
+        "[rel](docs/a.md)",
+        "https://bare",
+    ] {
+        assert!(!tagged(plain), "{plain}");
+    }
+}
+
+const DIAGRAM: &str = "```mermaid\nflowchart LR\n  A[Owner] --> B[Surface]\n```";
+
+fn is_drawn(lines: &[Line<'static>]) -> bool {
+    let all = text(lines).join("\n");
+    all.contains("Owner") && !all.contains("flowchart")
+}
+
+#[test]
+fn a_mermaid_fence_is_drawn_in_place_of_its_source_wherever_it_sits() {
+    let quoted = DIAGRAM.replace('\n', "\n> ");
+    let listed = DIAGRAM.replace('\n', "\n  ");
+    for reply in [
+        DIAGRAM.to_owned(),
+        format!("Like so:\n{DIAGRAM}\n\nThat is all."),
+        format!("> {quoted}"),
+        format!("- {listed}"),
+        DIAGRAM.replace("```", "~~~"),
+    ] {
+        let lines = render(&reply, 60);
+
+        assert!(is_drawn(&lines), "{reply}\n{:#?}", text(&lines));
+    }
+}
+
+#[test]
+fn a_diagram_that_cannot_be_drawn_keeps_its_outline_and_source() {
+    let reply = "```mermaid\nflowchart TD\n  A[unclosed --> B\n```";
+
+    let rows = text(&render(reply, 60));
+
+    assert!(rows[0].starts_with('╭') && rows[0].contains("mermaid"));
+    assert!(rows.iter().any(|row| row.contains("flowchart TD")));
+}
+
+#[test]
+fn a_fence_still_open_shows_its_source_until_it_closes() {
+    for before in ["", "Like so:\n", "> ", "- "] {
+        let open = format!("{before}```mermaid\n  flowchart LR\n  A[Owner] --> B[Surface]\n");
+        let open = match before {
+            "> " => open.trim_end().replace('\n', "\n> "),
+            "- " => open.trim_end().replace('\n', "\n  "),
+            _ => open,
+        };
+
+        let rows = text(&render(&open, 60)).join("\n");
+
+        assert!(rows.contains("flowchart LR"), "{before:?}\n{rows}");
+    }
+}
+
+#[test]
+fn a_streamed_diagram_is_drawn_when_its_fence_closes() {
+    for before in ["", "Like so:\n"] {
+        let reply = format!("{before}{DIAGRAM}\n");
+        let mut cache = MarkdownCache::default();
+        for (at, _) in reply.char_indices().skip(before.len() + 12) {
+            let so_far = &reply[..at];
+            if so_far.trim_end().ends_with("```") && so_far.matches("```").count() == 2 {
+                break;
+            }
+            let lines = cache.render(so_far, 60, chrome(), Style::new(), 0);
+            assert!(!is_drawn(lines), "drawn early at {so_far:?}");
+        }
+
+        let lines = cache.render(&reply, 60, chrome(), Style::new(), 0);
+
+        assert!(is_drawn(lines), "{:#?}", text(lines));
+    }
+}
+
+#[test]
+fn a_diagram_takes_the_same_rows_with_and_without_its_colours() {
+    let plain = Chrome {
+        unhighlighted: true,
+        ..chrome().monochrome()
+    };
+
+    assert_eq!(
+        text(&super::render(DIAGRAM, 60, plain)),
+        text(&render(DIAGRAM, 60))
+    );
 }

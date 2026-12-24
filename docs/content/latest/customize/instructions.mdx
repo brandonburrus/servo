@@ -65,9 +65,10 @@ manual rules are listed by path, so the model can read one when it applies.
 
 ## Size limits and scope
 
-Each file is cut at `max_context_read_tokens` (default 1500) or
-`max_context_read_lines` (default 300), whichever comes first. A cut file ends
-with a footer naming it, so the model knows where to read the rest.
+Each file is cut at `max_context_read_tokens` (default 3500) or
+`max_context_read_lines` (default 200), whichever comes first. A cut file ends
+with a footer naming it and the lines it showed, so the model knows where to
+read the rest.
 
 Servo reads nothing outside the workspace, and configured paths must be relative
 paths inside it. Context files load even before you
@@ -105,7 +106,7 @@ every option and default.
 - `AGENTS.md` and the other top-level context files reach the model every turn.
 - Nested files and pattern-scoped rules attach once, when a command touches
   their directory or a matching file.
-- Each file is read once and capped at 1500 tokens or 300 lines by default.
+- Each file is read once and capped at 3500 tokens or 200 lines by default.
 - Change file names, nesting, rules, or limits in the `context_files` block.
 
 ## Next

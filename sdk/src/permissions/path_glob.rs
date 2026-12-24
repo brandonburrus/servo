@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use regex::{Regex, RegexBuilder};
 
 use super::NAMES_IGNORE_CASE;
-use crate::paths::resolve_links;
+use crate::paths::follow_links;
 use crate::{Error, Result};
 
 /// Where a path glob starts from.
@@ -70,6 +70,7 @@ pub struct PathMatcher {
     sources: Vec<String>,
     compiled: Vec<Regex>,
     starts: Vec<PathBuf>,
+    links: Vec<PathBuf>,
 }
 
 impl PathGlob {
@@ -154,9 +155,12 @@ impl PathGlob {
                 .collect(),
         };
         let mut starts = Vec::new();
+        let mut links = Vec::new();
         for mut start in bases {
             start.extend(&self.parts[..fixed]);
-            for start in [resolve_links(&start), start] {
+            let (real, followed) = follow_links(&start);
+            links.extend(followed);
+            for start in [real, start] {
                 if !starts.contains(&start) {
                     starts.push(start);
                 }
@@ -187,6 +191,7 @@ impl PathGlob {
             sources,
             compiled,
             starts,
+            links,
         })
     }
 
@@ -268,6 +273,13 @@ impl PathMatcher {
     #[must_use]
     pub fn starts(&self) -> &[PathBuf] {
         &self.starts
+    }
+
+    /// Every link on the way to those folders. One that is made to lead elsewhere
+    /// takes the files out from under the rule as well.
+    #[must_use]
+    pub fn links(&self) -> &[PathBuf] {
+        &self.links
     }
 
     /// Whether the glob names `path`, which is absolute and has no `..`.

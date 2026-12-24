@@ -1,7 +1,7 @@
 //! Wire types for every boundary servo speaks across: the canonical transcript,
 //! the session event log, the provider seam, the dispatcher JSON-RPC protocol
-//! plugin commands arrive on, and (later) the `serve` protocol a desktop frontend
-//! drives.
+//! plugin commands arrive on, and the [`connection`] a surface in another process
+//! drives a session over.
 //!
 //! The types are MIT like the crate that holds them, so a plugin author can
 //! vendor them without inheriting the harness license (see
@@ -16,7 +16,10 @@
 //! - Struct fields serialize in declaration order, so reordering a field is a
 //!   wire change: stored `body_sha256` hashes stop verifying.
 
+mod agent;
 mod approval;
+#[cfg(feature = "plugin")]
+pub mod connection;
 mod context;
 mod dispatch;
 mod event;
@@ -28,21 +31,24 @@ mod pick;
 mod plugin_host;
 mod prompt;
 mod question;
+mod queue;
 mod session;
 mod snapshot;
 mod text;
 mod tool;
 mod transcript;
 
+pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
 pub use approval::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,
     ESCALATION_KIND, Escalation, Grant, NetworkGrant,
 };
 pub use context::{ContextEntry, ContextInfo};
 pub use dispatch::{
-    InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, Notification, OUTPUT_CHUNK,
-    OutputParams, REQUEST_LIMIT, Refusal, Request, Response, RpcError, STDIN_LIMIT, Stream,
-    VERSION,
+    InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED,
+    METHOD_SESSION_RENAME, Notification, OUTPUT_CHUNK, OutputParams, REQUEST_LIMIT, Refusal,
+    RenameParams, RenameResult, Request, Response, RpcError, STDIN_LIMIT, SecretResolvedParams,
+    Stream, VERSION,
 };
 pub use event::{
     BlobRef, CallId, ChildKind, ChildSpawnSpec, CommittedPayload, ContextOp, EVENT_SCHEMA_VERSION,
@@ -73,6 +79,7 @@ pub use plugin_host::{
 };
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
+pub use queue::{QueueId, QueuedInput};
 pub use session::{
     CommandFilter, DEFAULT_MAX_DEPTH, ForkedFrom, ModelRole, SessionMeta, SessionStatus,
 };

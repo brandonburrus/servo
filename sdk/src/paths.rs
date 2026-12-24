@@ -20,6 +20,8 @@ pub const CREDENTIALS_FILE: &str = "credentials.json";
 pub const SERVO_HOME_DIR: &str = ".servo";
 /// User themes under the servo home.
 pub const THEMES_DIR: &str = "themes";
+/// Where worktrees go under the servo home when `worktree.root` is unset.
+pub const WORKTREES_DIR: &str = "worktrees";
 /// Session state under the servo home.
 pub const SESSIONS_DIR: &str = "sessions";
 /// Command history under the servo home.
@@ -140,18 +142,62 @@ pub fn network_denials_path(servo_home: &std::path::Path) -> std::path::PathBuf 
     servo_home.join(LOGS_DIR).join(NETWORK_DENIALS_FILE)
 }
 
-/// `path` with every link in the part of it that exists followed.
+/// `path` with every link in it followed.
 ///
-/// The rest is kept as it is, so a file that is not there yet still gets the path
-/// it will have. A relative path is taken from the process's directory.
+/// What is not there is kept as it is, so a file that is not there yet still gets
+/// the path it will have. A relative path is taken from the process's directory.
 #[must_use]
 pub fn resolve_links(path: &std::path::Path) -> std::path::PathBuf {
-    let mut existing = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    std::fs::canonicalize(path).unwrap_or_else(|_| follow_links(path).0)
+}
+
+/// Where `path` leads, as [`resolve_links`] says it, and every link on the way
+/// there. A link that leads to nothing yet is followed all the same, since what is
+/// put there later is what the path will name.
+#[must_use]
+pub fn follow_links(path: &std::path::Path) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+    use std::path::{Component, PathBuf};
+
+    /// As many as the kernel follows in one path.
+    const MOST: usize = 32;
+
+    let mut rest = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut reached = PathBuf::new();
+    let mut links = Vec::new();
+    loop {
+        let mut parts = rest.components();
+        let Some(part) = parts.next() else { break };
+        let after = parts.as_path().to_path_buf();
+        rest = match part {
+            Component::CurDir => after,
+            Component::ParentDir => {
+                reached.pop();
+                after
+            }
+            part => match std::fs::read_link(reached.join(part)) {
+                Ok(target) if links.len() < MOST => {
+                    links.push(as_stored(&reached).join(part));
+                    target.join(after)
+                }
+                _ => {
+                    reached.push(part);
+                    after
+                }
+            },
+        };
+    }
+    (as_stored(&reached), links)
+}
+
+/// `path`, which holds no link, with the part of it that exists spelled as the
+/// disk has it.
+fn as_stored(path: &std::path::Path) -> std::path::PathBuf {
+    let mut existing = path.to_path_buf();
     let mut missing = Vec::new();
     loop {
-        if let Ok(mut resolved) = std::fs::canonicalize(&existing) {
-            resolved.extend(missing.iter().rev());
-            return resolved;
+        if let Ok(mut stored) = std::fs::canonicalize(&existing) {
+            stored.extend(missing.iter().rev());
+            return stored;
         }
         let Some(name) = existing.file_name().map(std::ffi::OsStr::to_os_string) else {
             return path.to_path_buf();
@@ -200,3 +246,6 @@ pub fn resolve_read_deny(
         })
         .collect()
 }
+
+#[cfg(all(test, unix))]
+mod tests;

@@ -14,8 +14,31 @@ use crate::skill::one_line;
 /// The name the model and the person both run.
 pub(crate) const NAME: &str = "skill";
 
+/// Which command-line shape a [`SkillCommand`] answers.
+///
+/// The model loads a skill by naming it; `servo skill` keeps the sub-commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// The model's `skill <name>`: one name, and it loads that skill.
+    Model,
+    /// `servo skill`: the `ls` and `load` sub-commands.
+    Cli,
+}
+
+const MODEL_SUMMARY: &str = "Load a skill's instructions by name.";
+
+const MODEL_HELP: &str = "\
+usage: skill <name>
+
+Print a skill's instructions, the path to its directory, and the other files it
+carries. Read those files as the instructions call for them.
+
+A skill is a directory holding a SKILL.md. The prompt lists each one by name and
+description. `servo skill ls` lists every skill this session can load, and
+`servo skill load <name>` prints one from the command line.";
+
 const SUMMARY: &str =
-    "Load a skill's instructions; run `skill load <name>` before a task a listed skill covers.";
+    "List and load skills; the model runs `skill <name>` before a task a listed skill covers.";
 
 const HELP: &str = "\
 usage: skill [ls] [--json]
@@ -27,7 +50,7 @@ load    Print a skill's instructions, the path to its directory, and the other
         files it carries. Read those files as the instructions call for them.
 
 A skill is a directory holding a SKILL.md. The prompt lists each one by name and
-description; `load` is how its instructions reach you.";
+description; `servo skill load <name>` is how its instructions reach you.";
 
 /// Who is running the command, which decides what a skill that limits who may
 /// invoke it looks like.
@@ -48,11 +71,16 @@ pub enum Audience {
 pub(crate) struct SkillCommand {
     catalog: Arc<Catalog>,
     audience: Audience,
+    form: Form,
 }
 
 impl SkillCommand {
-    pub(crate) fn new(catalog: Arc<Catalog>, audience: Audience) -> Self {
-        Self { catalog, audience }
+    pub(crate) fn new(catalog: Arc<Catalog>, audience: Audience, form: Form) -> Self {
+        Self {
+            catalog,
+            audience,
+            form,
+        }
     }
 
     /// The skills this audience is shown.
@@ -192,7 +220,7 @@ impl SkillCommand {
         let skill = self.catalog.find(name).ok_or_else(|| Failure {
             code: 1,
             problem: format!("no skill named {name}"),
-            hint: "skill ls lists the skills this session can load".to_owned(),
+            hint: "servo skill ls lists the skills this session can load".to_owned(),
         })?;
         if self.audience == Audience::Model && !skill.model_invocable {
             return Err(if skill.user_invocable {
@@ -205,7 +233,7 @@ impl SkillCommand {
                 Failure {
                     code: 1,
                     problem: format!("the skill {name} is not available to the model"),
-                    hint: "skill ls lists the skills this session can load".to_owned(),
+                    hint: "servo skill ls lists the skills this session can load".to_owned(),
                 }
             });
         }
@@ -218,7 +246,7 @@ pub(crate) fn render(skill: &Skill) -> std::result::Result<String, Failure> {
     load::render(skill).map_err(|problem| Failure {
         code: 1,
         problem: format!("the skill {} could not be loaded: {problem}", skill.name),
-        hint: "check its SKILL.md, or run skill ls".to_owned(),
+        hint: "check its SKILL.md, or run servo skill ls".to_owned(),
     })
 }
 
@@ -240,11 +268,11 @@ pub(crate) struct Failure {
 }
 
 impl Failure {
-    fn usage(problem: impl Into<String>) -> Self {
+    fn usage(problem: impl Into<String>, hint: &str) -> Self {
         Self {
             code: 2,
             problem: problem.into(),
-            hint: "run skill --help".to_owned(),
+            hint: hint.to_owned(),
         }
     }
 }
@@ -252,10 +280,18 @@ impl Failure {
 #[async_trait]
 impl Command for SkillCommand {
     fn spec(&self) -> CommandSpec {
-        CommandSpec::new(NAME, SUMMARY, HELP)
+        match self.form {
+            Form::Model => CommandSpec::new(NAME, MODEL_SUMMARY, MODEL_HELP),
+            Form::Cli => CommandSpec::new(NAME, SUMMARY, HELP),
+        }
     }
 
-    /// Both verbs print what is on disk. Loading a skill runs none of the scripts
+    // It only reads.
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
+    /// Every form prints what is on disk. Loading a skill runs none of the scripts
     /// it carries: the model runs those itself, as commands that are checked.
     async fn effect(&self, _argv: &[String]) -> CommandEffect {
         CommandEffect::Session
@@ -263,13 +299,30 @@ impl Command for SkillCommand {
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let argv: Vec<&str> = invocation.argv.iter().map(String::as_str).collect();
-        let outcome = match argv.as_slice() {
-            [] | ["ls"] => Ok(self.list(false)),
-            ["ls", "--json"] | ["--json"] => Ok(self.list(true)),
-            ["load", name] => self.load(name),
-            ["load"] => Err(Failure::usage("skill load needs the name of a skill")),
-            ["load", ..] => Err(Failure::usage("skill load takes one skill name")),
-            [other, ..] => Err(Failure::usage(format!("{other} is not a skill command"))),
+        let usage = match self.form {
+            Form::Model => "run skill --help",
+            Form::Cli => "run servo skill --help",
+        };
+        let outcome = match self.form {
+            Form::Model => match argv.as_slice() {
+                [name] => self.load(name),
+                [] => Err(Failure::usage("skill needs the name of a skill", usage)),
+                [..] => Err(Failure::usage("skill takes one skill name", usage)),
+            },
+            Form::Cli => match argv.as_slice() {
+                [] | ["ls"] => Ok(self.list(false)),
+                ["ls", "--json"] | ["--json"] => Ok(self.list(true)),
+                ["load", name] => self.load(name),
+                ["load"] => Err(Failure::usage(
+                    "skill load needs the name of a skill",
+                    usage,
+                )),
+                ["load", ..] => Err(Failure::usage("skill load takes one skill name", usage)),
+                [other, ..] => Err(Failure::usage(
+                    format!("{other} is not a skill command"),
+                    usage,
+                )),
+            },
         };
         match outcome {
             Ok(text) => {
@@ -289,45 +342,6 @@ async fn write(sink: &mut (dyn tokio::io::AsyncWrite + Send + Unpin), text: &str
     sink.write_all(text.as_bytes())
         .await
         .map_err(|error| Error::Other(format!("could not write the output: {error}")))
-}
-
-#[cfg(test)]
-pub(crate) mod testing {
-    use std::io;
-    use std::pin::Pin;
-    use std::sync::{Arc, Mutex};
-    use std::task::{Context, Poll};
-
-    use tokio::io::AsyncWrite;
-
-    /// A sink a test can read back, since `CommandIo` takes its writers by value.
-    #[derive(Clone, Debug, Default)]
-    pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl Capture {
-        pub(crate) fn text(&self) -> String {
-            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-        }
-    }
-
-    impl AsyncWrite for Capture {
-        fn poll_write(
-            self: Pin<&mut Self>,
-            _: &mut Context<'_>,
-            buf: &[u8],
-        ) -> Poll<io::Result<usize>> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Poll::Ready(Ok(buf.len()))
-        }
-
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-
-        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-    }
 }
 
 #[cfg(test)]

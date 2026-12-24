@@ -14,6 +14,7 @@ solves the problem.
 |---|---|---|
 | The model to know your project's conventions every time | [Context Files](/docs/customize/instructions/) | `AGENTS.md` and rule files in the repository |
 | A repeatable task the model can do on request | [Skills](/docs/customize/skills/) | A skill directory with `SKILL.md` |
+| A helper with its own instructions, model, and limits that you start by name | [Agents](/docs/customize/agents/) | A Markdown file in an `agents/` folder |
 | The model to call an external service's tools | [MCP Servers](/docs/customize/mcp/) | `mcp.servers` or `servo mcp add` |
 | To watch, log, or block actions at a point in a session | [Hooks](/docs/customize/hooks/) | `hooks.handlers` in config |
 | To keep a key out of config and out of model-visible text | [Secrets](/docs/customize/secrets/) | The OS keychain, through `servo secret` |
@@ -27,14 +28,16 @@ solves the problem.
   belongs in a review skill.
 - A skill changes what the model is told to do. A hook checks a decision after
   it is made. To stop a prompt or a tool call from going ahead, you need a hook.
+- A skill runs in your conversation. A custom agent does its task in a conversation
+  of its own, and only its answer comes back.
 - An MCP server is a program that already exists. A skill that calls a script
   you wrote is simpler when nothing else needs the server.
 - Secrets hold values you might type into config otherwise. Provider keys, MCP
   tokens, and header values all read from the same store, so storing one also
   lets Servo redact it from model-visible text.
 - Context files load from the repository whether or not you trust it,
-  because they are files the model could read anyway. Project skills, MCP
-  servers, hooks, and plugin settings wait for a
+  because they are files the model could read anyway. Project skills, custom
+  agents, MCP servers, hooks, and plugin settings wait for a
   [trust grant](/docs/customize/configuration-and-trust/#trust-a-project), and
   each project MCP server also needs `servo mcp approve`.
 

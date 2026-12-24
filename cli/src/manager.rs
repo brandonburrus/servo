@@ -16,19 +16,21 @@ use servo_agent_core::{
     ProjectConfigPolicy, SessionStore, Started, StoredLog, TuiConfig,
 };
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome, HookPayload,
-    HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode, PermissionModeSource,
-    Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningEffort,
-    ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle,
-    SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupQuestion,
+    ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
+    HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode,
+    PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
+    Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupQuestion,
     StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, Warning};
 use tokio::task::JoinHandle;
 
+use crate::agent::RunAs;
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::assemble::{self, Built, Installed, Opening, Request, StartPermissions};
+use crate::child::check_limits_kept;
 use crate::config;
 use crate::logging::LoggingCell;
 use crate::plugins;
@@ -100,7 +102,16 @@ pub(crate) struct Manager {
     /// What the command line says about permission, for the first session opened:
     /// a flag is about the session it was typed for.
     start_permissions: Mutex<StartPermissions>,
+    /// The definition the session it opens follows.
+    run_as: Option<Arc<ChildSpec>>,
+    /// The handles [`Sessions::close`] is ending or has ended, so closing one
+    /// again does nothing but wait for the first: a command that removes its own
+    /// session's worktree closes it before the surface showing it does.
+    closed: Mutex<Vec<Closing>>,
 }
+
+/// A handle being closed, with the lock held until its close has finished.
+type Closing = (Weak<dyn SessionHandle>, Arc<tokio::sync::Mutex<()>>);
 
 /// One session this manager opened, and the handle it was opened for.
 ///
@@ -124,7 +135,8 @@ struct Registered {
 }
 
 /// A session created with `WorktreeChoice::Auto`, whose place `worktree.auto`
-/// decides when its first prompt is about to be sent.
+/// decides when its first prompt is about to be sent. It is kept with the
+/// setting off too, since the person can turn it on before sending.
 #[derive(Clone, Debug)]
 struct Deferred {
     /// The directory the session works in, which a worktree would branch from.
@@ -228,6 +240,8 @@ impl Manager {
     ) -> Self {
         Self {
             at_once: false,
+            run_as: None,
+            closed: Mutex::new(Vec::new()),
             open: Mutex::new(BTreeMap::new()),
             telemetry: TelemetryCell::new(),
             logging: LoggingCell::new(),
@@ -261,6 +275,12 @@ impl Manager {
         )
     }
 
+    /// The directory the surface reads its settings from, unless that was a
+    /// worktree since removed.
+    fn surface_dir(&self) -> Option<PathBuf> {
+        self.cwd.clone().filter(|dir| dir.is_dir())
+    }
+
     /// The same manager, opening its first session with what startup loaded.
     pub(crate) fn holding(self, startup: app::Startup) -> Self {
         *self
@@ -283,6 +303,12 @@ impl Manager {
     /// already, so there is no unused session to leave behind.
     pub(crate) fn placing_at_once(mut self) -> Self {
         self.at_once = true;
+        self
+    }
+
+    /// The same manager, holding the session it opens to a definition.
+    pub(crate) fn running_as(mut self, definition: Option<ChildSpec>) -> Self {
+        self.run_as = definition.map(Arc::new);
         self
     }
 
@@ -316,7 +342,8 @@ impl Manager {
         // A new session was checked before it was stored; a resumed one is
         // checked here, before anything is written to its log.
         if resuming {
-            accepted(&prepared, &open.attachments).map_err(Unopened::Refused)?;
+            accepted(&prepared, &open.attachments, self.run_as.as_deref())
+                .map_err(Unopened::Refused)?;
         }
         let plugin_warnings = prepared.plugins.warnings().to_vec();
         let built = assemble::build(Request {
@@ -341,6 +368,7 @@ impl Manager {
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),
             policy: self.policy(),
+            run_as: self.run_as.clone(),
             permissions: self.start_permissions(),
         })
         .await
@@ -447,12 +475,26 @@ impl Manager {
         .ok_or_else(|| Error::Invalid(format!("session {id} is not one this manager opened")))
     }
 
+    fn closed(&self) -> MutexGuard<'_, Vec<Closing>> {
+        self.closed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
     /// The sessions this manager is driving, or the reason it stopped.
     fn registry(&self) -> Result<MutexGuard<'_, BTreeMap<SessionId, Registered>>> {
         self.open
             .lock()
             .map_err(|_| Error::Other("the session registry was poisoned".to_owned()))
     }
+}
+
+/// The error for a `worktree` setting that was written while the session
+/// waiting on it could not read it again, so the person does not write it twice.
+fn saved_only(key: &str, error: &Error) -> Error {
+    Error::Invalid(format!(
+        "{key} was saved, but this session could not read the settings again, so its first prompt follows the old ones: {error}"
+    ))
 }
 
 /// The workspace a frontend named, as the absolute string the store records.
@@ -563,7 +605,7 @@ impl Manager {
         let cwd = live
             .as_ref()
             .map(|(_, workspace, _)| workspace.clone())
-            .or_else(|| self.cwd.clone());
+            .or_else(|| self.surface_dir());
         let policy = self.policy();
         let frontend = self.frontend.clone();
         let (sources, setup, set) =
@@ -672,15 +714,16 @@ impl Manager {
         let attachments = open.attachments.clone();
         let asked = open.clone();
         let at_once = self.at_once;
-        let (prepared, deferred, notes) = tokio::task::spawn_blocking(move || {
+        let run_as = self.run_as.clone();
+        let (prepared, deferred, notes, warnings) = tokio::task::spawn_blocking(move || {
             // Refused while nothing is stored: the worktree's own config decides
             // for a session made in one, and a worktree refused here is discarded.
             let arranged = arranged(prepared, worktree, at_once, &asked, |path| {
                 let next = prepare_in(path)?;
-                accepted(&next, &attachments)?;
+                accepted(&next, &attachments, run_as.as_deref())?;
                 Ok(next)
             })?;
-            accepted(&arranged.0, &attachments)?;
+            accepted(&arranged.0, &attachments, run_as.as_deref())?;
             Ok(arranged)
         })
         .await
@@ -720,7 +763,7 @@ impl Manager {
             rewrite,
             unsettled,
             descendants: Vec::new(),
-            warnings: Vec::new(),
+            warnings,
             deferred,
             open,
             notes,
@@ -824,7 +867,7 @@ impl Manager {
         // A new worktree branches from the directory asked for, or else from the
         // one this surface started in.
         let asked = match &worktree {
-            WorktreeChoice::New(_) => asked.or_else(|| self.cwd.clone()),
+            WorktreeChoice::New(_) => asked.or_else(|| self.surface_dir()),
             _ => asked,
         };
         let here = named(asked.as_deref()).map_err(Unopened::Manager)?;
@@ -901,6 +944,10 @@ impl Manager {
         let Some(deferred) = self.take_deferred(session).map_err(Unopened::Manager)? else {
             return Ok(Move::Kept { note: None });
         };
+        // With the setting off nothing is being decided, so no hook is asked.
+        if !deferred.worktrees.auto() {
+            return Ok(Move::Kept { note: None });
+        }
         let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
         payload.source = Some("auto".to_owned());
         payload.cwd = Some(deferred.source.display().to_string());
@@ -979,9 +1026,11 @@ impl Manager {
                 "check it with /permissions before the next message",
             ));
         }
+        let note = made.lines().join("\n");
+        opened.warnings.extend(made.untrusted);
         Ok(Move::Moved {
             opened: Box::new(opened),
-            note: made.lines().join("\n"),
+            note,
         })
     }
 }
@@ -1049,7 +1098,30 @@ impl Sessions for Manager {
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
-        self.take(&session)?.closer.close(reason).await
+        // Decided in one step, so of two calls for a handle one closes it and
+        // the other returns only once that is done.
+        let first = {
+            let mut closed = self.closed();
+            closed.retain(|(handle, _)| handle.strong_count() > 0);
+            match closed.iter().find(|(handle, _)| holds(handle, &session)) {
+                Some((_, done)) => Err(Arc::clone(done)),
+                None => {
+                    let registered = self.take(&session)?;
+                    let done = Arc::new(tokio::sync::Mutex::new(()));
+                    // A lock nothing else has seen is free to take.
+                    let held = Arc::clone(&done).try_lock_owned().ok();
+                    closed.push((Arc::downgrade(&session), done));
+                    Ok((registered, held))
+                }
+            }
+        };
+        match first {
+            Err(done) => {
+                drop(done.lock().await);
+                Ok(())
+            }
+            Ok((registered, _held)) => registered.closer.close(reason).await,
+        }
     }
 }
 
@@ -1077,7 +1149,8 @@ impl SessionControl for Manager {
             trust::Decision::Quit => return Ok(StartupAnswer::stop()),
             trust::Decision::Continue { policy, warning } => (policy, warning),
         };
-        let config = app::read_at(self.cwd.as_deref(), policy, &self.overrides).map_err(failed)?;
+        let config =
+            app::read_at(self.surface_dir().as_deref(), policy, &self.overrides).map_err(failed)?;
         let setup = config.prompt_setup();
         let plugins =
             plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
@@ -1184,7 +1257,7 @@ impl SessionSurfaces for Manager {
 impl PluginAdmin for Manager {
     async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
         let (_, _, set) = app::load_at(
-            self.cwd.as_deref(),
+            self.surface_dir().as_deref(),
             self.policy(),
             Load::Listing,
             &self.overrides,
@@ -1214,8 +1287,12 @@ impl PluginAdmin for Manager {
         &self,
         edit: &servo_agent_sdk::SettingEdit,
     ) -> Result<servo_agent_sdk::SettingEditReport> {
-        let sources =
-            app::sources_at(self.cwd.as_deref(), self.policy(), &self.overrides).map_err(failed)?;
+        let sources = app::sources_at(
+            self.surface_dir().as_deref(),
+            self.policy(),
+            &self.overrides,
+        )
+        .map_err(failed)?;
         servo_agent_core::edit_plugin_setting(&sources, edit)
             .map_err(|error| failed(app::fail_from(error)))
     }
@@ -1249,9 +1326,12 @@ impl ConfigAdmin for Manager {
         key: &str,
         value: &str,
     ) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(Some(session), |sources, toggle| {
+        let change = self.write_config(Some(session), |sources, toggle| {
             config::set(sources, key, value, toggle)
-        })
+        })?;
+        self.resettle(session, &change.key)
+            .map_err(|error| saved_only(&change.key, &error))?;
+        Ok(change)
     }
 
     async fn config_unset_for_session(
@@ -1259,9 +1339,12 @@ impl ConfigAdmin for Manager {
         session: &Arc<dyn SessionHandle>,
         key: &str,
     ) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(Some(session), |sources, toggle| {
+        let change = self.write_config(Some(session), |sources, toggle| {
             config::unset(sources, key, toggle)
-        })
+        })?;
+        self.resettle(session, &change.key)
+            .map_err(|error| saved_only(&change.key, &error))?;
+        Ok(change)
     }
 }
 
@@ -1280,19 +1363,28 @@ impl ThemeAdmin for Manager {
 
 #[async_trait]
 impl WorktreeAdmin for Manager {
-    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
+    async fn remove_worktree(&self, path: &Path, force: bool) -> Result<WorktreeRemoved> {
         // Read from the worktree being removed, not from the surface's own
         // starting directory: a session a `/resume` switched to may be a
-        // different project's, with its own `worktree.root`, and the worktree
-        // itself already carries that project's trust and config by
-        // inheritance (ADR-0028).
-        let worktrees = self.worktrees(path).map_err(failed)?;
+        // different project's, with its own `worktree.root`. One whose project
+        // file was edited or deleted no longer says where Servo made it, so the
+        // main checkout is asked when the worktree's own settings do not.
+        let own = self.worktrees(path);
+        let worktrees = match own {
+            Ok(own) if own.manages(path) => own,
+            own => servo_agent_plugin_worktree::git::Checkout::detect(path)
+                .and_then(|checkout| checkout.main())
+                .and_then(|main| self.worktrees(&main).ok())
+                .filter(|main| main.manages(path))
+                .map_or(own, Ok)
+                .map_err(failed)?,
+        };
         let (store, _) = sessions::store().map_err(failed)?;
         let live = self.live()?;
         let path = path.to_path_buf();
         // git runs on the blocking pool, off the thread driving the sessions.
         tokio::task::spawn_blocking(move || {
-            worktrees.remove(&path, |path| holder_of(&store, &live, path))
+            worktrees.remove(&path, force, |path| holder_of(&store, &live, path))
         })
         .await
         .map_err(|error| Error::Other(format!("the worktree removal did not finish: {error}")))?
@@ -1325,6 +1417,22 @@ impl Manager {
             .filter(|(_, registered)| registered.session.upgrade().is_some())
             .map(|(id, registered)| (id.clone(), PathBuf::from(&registered.workspace)))
             .collect())
+    }
+
+    /// A `worktree` setting written through a session that has sent nothing yet
+    /// decides where that session goes, so its deferral reads the settings again.
+    fn resettle(&self, session: &Arc<dyn SessionHandle>, key: &str) -> Result<()> {
+        if key != "worktree" && !key.starts_with("worktree.") {
+            return Ok(());
+        }
+        let Some(mut deferred) = self.take_deferred(session)? else {
+            return Ok(());
+        };
+        let read = self
+            .worktrees(&deferred.source)
+            .map(|worktrees| deferred.worktrees = worktrees);
+        self.restore_deferred(session, deferred)?;
+        read.map_err(failed)
     }
 
     /// The deferral recorded for `session`, taken so only one send can act on it.
@@ -1402,42 +1510,56 @@ fn replacement(open: &OpenOptions, path: &Path, model: String, effort: Option<&s
     }
 }
 
-/// Refuse a file of a kind the prepared model is declared not to take.
-fn accepted(prepared: &app::Prepared, attachments: &[Attachment]) -> std::result::Result<(), Fail> {
+/// Refuse a file of a kind the prepared model is declared not to take, and a
+/// definition this config cannot hold a run to.
+fn accepted(
+    prepared: &app::Prepared,
+    attachments: &[Attachment],
+    run_as: Option<&ChildSpec>,
+) -> std::result::Result<(), Fail> {
     run::check_declared_parts(
         &prepared.config.reasoning_profile(&prepared.config.model),
         &prepared.config.model.provider,
         &prepared.config.model.id,
         attachments,
-    )
+    )?;
+    let Some(spec) = run_as else {
+        return Ok(());
+    };
+    check_limits_kept(&prepared.plugins, !spec.limits.is_empty())?;
+    RunAs::of(spec, prepared).map(drop)
 }
+
+/// What [`arranged`] settled: what the session is built from, a deferral the
+/// first send settles, and what to say and warn about where it works.
+type Arranged = (app::Prepared, Option<Deferred>, Vec<String>, Vec<Warning>);
 
 /// What a new session is built from, given where it was asked to work: the
 /// prepared source, with a deferral for `Auto` that the first send settles (or,
 /// `at_once`, the worktree made now), or a session `prepare_in` prepared again in
-/// the worktree `New` made, with what to say about where it works.
+/// the worktree `New` made, with what to say and warn about where it works.
 fn arranged(
     prepared: app::Prepared,
     choice: WorktreeChoice,
     at_once: bool,
     open: &OpenOptions,
     prepare_in: impl FnOnce(&str) -> std::result::Result<app::Prepared, Fail>,
-) -> std::result::Result<(app::Prepared, Option<Deferred>, Vec<String>), Fail> {
+) -> std::result::Result<Arranged, Fail> {
     let (worktrees, made) = match choice {
         WorktreeChoice::Auto => {
             let worktrees = Worktrees::of(&prepared)?;
             if !at_once {
-                // With the setting off nothing is going to be decided, so no hook
-                // is asked about it on the first send.
-                let deferred = worktrees.auto().then(|| Deferred {
+                let deferred = Some(Deferred {
                     source: prepared.cwd.clone(),
                     worktrees,
                     open: open.clone(),
                 });
-                return Ok((prepared, deferred, Vec::new()));
+                return Ok((prepared, deferred, Vec::new(), Vec::new()));
             }
             match worktrees.place(&prepared.cwd)? {
-                Placement::Kept(note) => return Ok((prepared, None, note.into_iter().collect())),
+                Placement::Kept(note) => {
+                    return Ok((prepared, None, note.into_iter().collect(), Vec::new()));
+                }
                 Placement::Made(made) => (worktrees, made),
             }
         }
@@ -1446,10 +1568,15 @@ fn arranged(
             let made = worktrees.create(&prepared.cwd, name.as_deref())?;
             (worktrees, made)
         }
-        _ => return Ok((prepared, None, Vec::new())),
+        _ => return Ok((prepared, None, Vec::new(), Vec::new())),
     };
     match made.workspace().and_then(prepare_in) {
-        Ok(next) => Ok((next, None, made.lines())),
+        Ok(next) => Ok((
+            next,
+            None,
+            made.lines(),
+            made.untrusted.into_iter().collect(),
+        )),
         Err(error) => {
             worktrees.discard(&prepared.cwd, &made.created);
             Err(error)

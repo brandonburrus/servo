@@ -3,6 +3,7 @@
 //! surface a session and a frontend would give the plugin.
 
 use servo_agent_sdk::{SwitchTo, Switched};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -103,18 +104,27 @@ impl SessionDriver for Handle {
 pub(crate) struct Surface {
     /// What `print` and `warn` were given, in order.
     pub(crate) said: Mutex<Vec<String>>,
-    /// The rows the last pick offered.
+    /// The rows the first pick offered.
     pub(crate) offered: Mutex<Vec<PickItem>>,
-    /// The index the next pick answers, or `None` for Esc.
-    pub(crate) choose: Mutex<Option<usize>>,
+    /// The question put after a row was picked: its title and rows.
+    pub(crate) asked: Mutex<Option<(String, Vec<PickItem>)>>,
+    /// What each pick answers in turn, `None` for Esc, which is also the answer
+    /// once they run out.
+    picks: Mutex<VecDeque<Option<usize>>>,
 }
 
 impl Surface {
+    /// Picks the row `index` and goes ahead when asked, or dismisses the list.
     pub(crate) fn choosing(index: Option<usize>) -> Self {
+        Self::answering([index, Some(1)])
+    }
+
+    pub(crate) fn answering(picks: impl IntoIterator<Item = Option<usize>>) -> Self {
         Self {
             said: Mutex::new(Vec::new()),
             offered: Mutex::new(Vec::new()),
-            choose: Mutex::new(index),
+            asked: Mutex::new(None),
+            picks: Mutex::new(picks.into_iter().collect()),
         }
     }
 
@@ -134,9 +144,14 @@ impl FrontendServices for Surface {
         Ok(String::new())
     }
 
-    async fn pick(&self, _: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
-        *self.offered.lock().unwrap() = items;
-        Ok(*self.choose.lock().unwrap())
+    async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
+        let mut offered = self.offered.lock().unwrap();
+        if offered.is_empty() {
+            *offered = items;
+        } else {
+            *self.asked.lock().unwrap() = Some((title.to_owned(), items));
+        }
+        Ok(self.picks.lock().unwrap().pop_front().flatten())
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {

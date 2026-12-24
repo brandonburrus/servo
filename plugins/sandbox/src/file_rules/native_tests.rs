@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Capabilities, Denial, ExecChild, Executor, ExecutorContext, ExecutorFactory as _, FileAccess,
-    FileRule, Grant, PathGlob, PermissionAccess, PermissionVerdict, SpawnSpec,
+    Capabilities, ExecChild, Executor, ExecutorContext, ExecutorFactory as _, FileAccess, FileRule,
+    Grant, PathGlob, PermissionAccess, PermissionVerdict, SpawnSpec,
 };
 
 use crate::MacosExecutorFactory;
-use crate::tests::{home_scratch, repository, shell};
+use crate::tests::{context_in, home_scratch, repository, servo_home_worktrees, shell};
 use PermissionAccess::{Read, Write};
 use PermissionVerdict::{Allow, Ask, Deny};
 
@@ -25,15 +25,6 @@ struct Ran {
     ok: bool,
     output: String,
     child: Box<dyn ExecChild>,
-}
-
-impl Ran {
-    /// What it was refused, without the terminal every shell looks for.
-    async fn refused(&mut self) -> Vec<Denial> {
-        let mut refused = self.child.denials().await;
-        refused.retain(|denial| denial.target != "/dev/tty");
-        refused
-    }
 }
 
 impl Project {
@@ -66,6 +57,11 @@ impl Project {
         let path = self.work().join(file);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
         std::fs::write(path, format!("held in {file}\n")).expect("file");
+    }
+
+    /// A link at `name` that says `to`.
+    fn link(&self, to: &str, name: &str) {
+        std::os::unix::fs::symlink(to, self.work().join(name)).expect("link");
     }
 
     fn has(&self, file: &str) -> bool {
@@ -180,6 +176,9 @@ async fn a_script_cannot_write_what_a_write_rule_guards_or_read_what_a_read_rule
 const SWAP: &str = "perl -e 'my($a,$b)=@ARGV; exit(syscall(488,-2,$a,-2,$b,2)==0?0:1)'";
 /// Copies a whole folder in one system call, which `cp -c` does file by file.
 const CLONE: &str = "perl -e 'my($a,$b)=@ARGV; exit(syscall(462,-2,$a,-2,$b,0)==0?0:1)'";
+/// Puts one path in place of another, where `mv` would move it into a folder that
+/// the other leads to.
+const RENAME: &str = "perl -e 'exit(rename($ARGV[0],$ARGV[1])?0:1)'";
 
 /// Under one rule on `a/keys/k.pem`, `command` neither shows what the file
 /// holds nor changes, moves, or removes it.
@@ -278,6 +277,44 @@ async fn a_folder_holding_a_guarded_file_cannot_be_cloned_and_then_read() {
     }
     let whole = format!("{CLONE} $PWD $TMPDIR/all && cat $TMPDIR/all/a/keys/k.pem");
     assert_held(rule("a/keys/*.pem", Read, Deny), &whole).await;
+}
+
+#[tokio::test]
+async fn a_guarded_file_cannot_be_cloned_and_then_read() {
+    for rule in [
+        rule("a/keys/k.pem", Read, Deny),
+        rule("**/*.pem", Read, Ask),
+    ] {
+        for source in ["a/keys/k.pem", "way"] {
+            let command = format!("ln -s a/keys/k.pem way; {CLONE} {source} free && cat free");
+            assert_held(rule.clone(), &command).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_a_rule_reaches_through_links_cannot_be_cloned_and_then_read() {
+    let project = Project::with(&["store/deep/keys/k.pem", "store/open/note"]);
+    project.link("second", "first");
+    project.link("store/deep", "second");
+    let executor = project.executor(&[rule("first/keys/*.pem", Read, Deny)]);
+
+    for (source, inside) in [
+        ("first/keys/k.pem", ""),
+        ("first/keys", "/k.pem"),
+        ("store/deep/keys", "/k.pem"),
+        ("second", "/keys/k.pem"),
+        ("store", "/deep/keys/k.pem"),
+    ] {
+        let command = format!("{CLONE} {source} $TMPDIR/copy && cat $TMPDIR/copy{inside}");
+        let ran = project.run(&executor, &command).await;
+        assert!(!ran.ok, "{source}: {}", ran.output);
+        assert!(!project.scratch().join("copy").exists(), "{source}");
+    }
+    // A folder that holds nothing guarded is still free to be cloned.
+    let command = format!("{CLONE} store/open copy && cat copy/note");
+    let ran = project.run(&executor, &command).await;
+    assert!(ran.ok, "{}", ran.output);
 }
 
 #[tokio::test]
@@ -625,7 +662,7 @@ async fn a_refusal_names_the_real_path_whether_or_not_the_command_failed() {
         let mut ran = project.run(&executor, command).await;
         assert_eq!(ran.ok, command.ends_with("true"), "{command}");
 
-        let refused = ran.refused().await;
+        let refused = ran.child.denials().await;
 
         let path = project.work().join(path).display().to_string();
         let named = refused
@@ -636,7 +673,7 @@ async fn a_refusal_names_the_real_path_whether_or_not_the_command_failed() {
 
     for path in ["keys", "keys/k.pem"] {
         let clone = format!("{CLONE} {path} free; true");
-        let refused = project.run(&executor, &clone).await.refused().await;
+        let refused = project.run(&executor, &clone).await.child.denials().await;
         let path = project.work().join(path).display().to_string();
         let named = refused.iter().any(|denial| denial.target == path);
         assert!(named, "{clone}: {refused:?}");
@@ -850,6 +887,150 @@ async fn a_rule_holds_through_symbolic_links_in_both_directions() {
         assert!(!ran.ok, "{refused}: {}", ran.output);
     }
     assert!(project.run(&executor, "unlink way").await.ok, "only a link");
+}
+
+/// The rules name what a path leads to when they are read. A link on the way that
+/// led elsewhere by the next session, or by the next set of folders within this
+/// one, would leave what it leads to now without a rule.
+#[tokio::test]
+async fn a_link_on_the_way_to_a_guarded_file_cannot_be_led_elsewhere() {
+    let links = [
+        // A chain of two, one inside what another leads to, and a chain to a file.
+        ("first", "second"),
+        ("second", "store/keys"),
+        ("outer", "store"),
+        ("store/inner", "keys"),
+        (".env", "loose/env"),
+        ("loose/env", "../store/env"),
+    ];
+    let guarded = ["store/keys/k.pem", "store/env"];
+    for access in [Read, Write] {
+        let project = Project::with(&guarded);
+        for file in ["decoy/k.pem", "loose/open"] {
+            project.write(file);
+        }
+        for (link, to) in links {
+            project.link(to, link);
+        }
+        let rules = [
+            rule("first/*.pem", access, Deny),
+            rule("outer/inner/**", access, Ask),
+            rule(".env", access, Ask),
+        ];
+        let first = project.executor(&rules);
+
+        for (link, to) in links {
+            for command in [
+                format!("mv -f {link} moved"),
+                format!("unlink {link}"),
+                format!("ln -sfn $PWD/decoy {link}"),
+                format!("ln -sfn decoy new && {RENAME} new {link}"),
+                format!("ln -sfn decoy new && {SWAP} new {link}"),
+            ] {
+                let ran = project.run(&first, &command).await;
+                assert!(!ran.ok, "{access:?} {command}: {}", ran.output);
+                let leads = std::fs::read_link(project.work().join(link));
+                assert_eq!(leads.expect("a link"), Path::new(to), "{command}");
+            }
+        }
+        // The folder that holds one of them.
+        assert!(!project.run(&first, "mv -f loose moved").await.ok);
+
+        let next = project.executor(&rules);
+        for file in guarded {
+            let command = match access {
+                Read => format!("cat {file}"),
+                _ => format!("echo x > {file}"),
+            };
+            let ran = project.run(&next, &command).await;
+            assert!(!ran.ok, "{access:?} {command}: {}", ran.output);
+        }
+        // An approved file is reached through them as before.
+        let files = approved(&project, access, &[".env"]);
+        let use_it = match access {
+            Read => "cat .env",
+            _ => "echo x > .env",
+        };
+        let ran = project.run_with(&next, use_it, files).await;
+        assert!(ran.ok, "{access:?}: {}", ran.output);
+        // What is beside a link, and a link that leads to no guarded file, stay free.
+        let free = "ln -sfn decoy new && ln -sfn loose new && unlink new && \
+                    echo more >> loose/open && mv -f loose/open loose/renamed";
+        let ran = project.run(&next, free).await;
+        assert!(ran.ok, "{access:?}: {}", ran.output);
+    }
+}
+
+#[tokio::test]
+async fn a_rule_holds_where_a_link_leads_to_nothing_yet() {
+    for access in [Read, Write] {
+        let project = Project::with(&["store/open", "free/open"]);
+        for (link, to) in [
+            (".env", "hop"),
+            ("hop", "store/env"),
+            ("keys", "store/late/keys"),
+        ] {
+            project.link(to, link);
+        }
+        let executor = project.executor(&[rule(".env", access, Ask), rule("keys/*", access, Deny)]);
+        if access == Read {
+            project.write("store/env");
+            project.write("store/late/keys/k.pem");
+        }
+
+        for refused in match access {
+            Read => ["cat .env", "cat store/env", "cat keys/k.pem"],
+            _ => [
+                "echo x > .env",
+                "echo x > store/env",
+                "mkdir -p store/late/keys; echo x > keys/k.pem",
+            ],
+        } {
+            let ran = project.run(&executor, refused).await;
+            assert!(!ran.ok, "{access:?} {refused}: {}", ran.output);
+        }
+        let ran = project.run(&executor, "unlink hop").await;
+        assert!(!ran.ok, "{}", ran.output);
+
+        let use_it = match access {
+            Read => "cat .env",
+            _ => "echo x > .env",
+        };
+        let files = approved(&project, access, &[".env"]);
+        let ran = project.run_with(&executor, use_it, files).await;
+        assert!(ran.ok, "{access:?}: {}", ran.output);
+    }
+}
+
+#[tokio::test]
+async fn a_grant_does_not_free_a_link_on_the_way_to_a_guarded_file() {
+    let project = Project::with(&[]);
+    let outside = project.root.join("outside");
+    for folder in ["real", "decoy"] {
+        std::fs::create_dir_all(outside.join(folder)).expect("folder");
+    }
+    std::os::unix::fs::symlink("real", outside.join("hop")).expect("link");
+    project.link("../outside/hop", "way");
+    let executor = project.executor(&[rule("way/**", Write, Ask)]);
+    let command = format!("mv -f {0}/hop {0}/moved", outside.display());
+
+    let mut ran = project.run(&executor, &command).await;
+    assert!(!ran.ok);
+    let refused = ran.child.denials().await;
+    assert_eq!(executor.grant_for(&refused), None, "{refused:?}");
+
+    let grant = Capabilities::new(vec![outside.display().to_string()], None);
+    let ran = project
+        .spawn(
+            &executor,
+            project.work(),
+            &command,
+            FileAccess::default(),
+            Some(Grant::Capabilities(grant)),
+        )
+        .await;
+    assert!(!ran.ok, "{}", ran.output);
+    assert!(outside.join("hop").exists());
 }
 
 #[tokio::test]
@@ -1092,4 +1273,84 @@ async fn an_approved_path_the_sandbox_already_protects_stays_protected() {
         let ran = project.run_with(&executor, &read, files).await;
         assert_eq!(ran.ok, allowed, "{path}: {}", ran.output);
     }
+}
+
+/// An approval only leaves a path out of its own rule, so what keeps the project
+/// unwritable still holds.
+#[tokio::test]
+async fn a_read_only_session_writes_nothing_an_approval_names() {
+    let project = Project::with(&["migrations/1.sql", "keys/k.pem"]);
+    let context = project
+        .context(&[
+            rule("migrations/**", Write, Ask),
+            rule("**/*.pem", Read, Ask),
+            rule("**/*.tmp", Write, Deny),
+        ])
+        .with_read_only(true);
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    for path in ["migrations", "migrations/1.sql"] {
+        for grant in [
+            None,
+            Some(Grant::Capabilities(Capabilities::new(
+                vec![project.work().display().to_string()],
+                None,
+            ))),
+            Some(Grant::Unsandboxed),
+        ] {
+            for command in [
+                format!("echo x > {path}"),
+                "echo x > migrations/2.sql".to_owned(),
+                format!("mv -f {path} free"),
+                format!("rm -rf {path}"),
+            ] {
+                let files = approved(&project, Write, &[path]);
+                let ran = project
+                    .spawn(&executor, project.work(), &command, files, grant.clone())
+                    .await;
+                assert!(!ran.ok, "{command} under {grant:?}: {}", ran.output);
+            }
+        }
+    }
+    let held = std::fs::read_to_string(project.work().join("migrations/1.sql"));
+    assert_eq!(held.expect("held"), "held in migrations/1.sql\n");
+
+    // The rules hold in it like in any session, and so does an approval to read.
+    assert!(!project.run(&executor, "cat keys/k.pem").await.ok);
+    assert!(!project.run(&executor, "echo x > $TMPDIR/a.tmp").await.ok);
+    assert!(project.run(&executor, "echo x > $TMPDIR/a.txt").await.ok);
+    let reading = approved(&project, Read, &["keys/k.pem"]);
+    let ran = project.run_with(&executor, "cat keys/k.pem", reading).await;
+    assert!(ran.ok, "{}", ran.output);
+}
+
+/// That worktree is the one checkout in the Servo home a session may write, and
+/// file rules come after what opens it.
+#[tokio::test]
+async fn a_rule_holds_in_a_worktree_under_the_servo_home() {
+    let root = home_scratch("file-rules-servo-worktree");
+    let (_, own, _) = servo_home_worktrees(root.path());
+    for file in ["db/1.sql", "keys/k.pem"] {
+        let path = own.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+        std::fs::write(path, "held").expect("file");
+    }
+    let context = context_in(root.path(), &own).with_file_rules(vec![
+        rule("db/**", Write, Ask),
+        rule("**/*.pem", Read, Deny),
+    ]);
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    for refused in [
+        "echo x > db/1.sql",
+        "mv -f db free",
+        "cat keys/k.pem",
+        "mv -f keys/k.pem free",
+    ] {
+        let (ok, output) = shell(&executor, &own, refused).await;
+        assert!(!ok, "{refused}: {output}");
+    }
+    let free = "echo x > made && git add made && git commit -qm made";
+    let (ok, output) = shell(&executor, &own, free).await;
+    assert!(ok, "{output}");
 }

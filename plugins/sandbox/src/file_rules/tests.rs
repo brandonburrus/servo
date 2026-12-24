@@ -155,6 +155,39 @@ fn a_refusal_a_grant_would_not_lift_is_known() {
     assert!(!refuses("network-outbound", "db.example.com:443", &[]));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_on_the_way_is_pinned_even_when_no_folder_has_to_be() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let root = std::fs::canonicalize(dir.path()).expect("canonical");
+    for folder in ["work/deep", "tmp"] {
+        std::fs::create_dir_all(root.join(folder)).expect("folder");
+    }
+    std::os::unix::fs::symlink("hop", root.join("way")).expect("link");
+    std::os::unix::fs::symlink(&root, root.join("hop")).expect("link");
+    // Everything a command can write is under where the links lead.
+    let context = ExecutorContext::new(
+        root.join("work"),
+        Some(root.clone()),
+        Some(root.join(".servo")),
+        None,
+        root.join("tmp"),
+    )
+    .with_file_rules(vec![asking("~/way/**/*.pem")]);
+    let rules = FileRules::new(&context, &Layout::from_context(&context)).expect("rules");
+    let refuses = |operation: &str, path: &str| {
+        let target = root.join(path).display().to_string();
+        rules.refuse(&[Denial::new(operation, target)], &[])
+    };
+
+    for link in ["way", "hop"] {
+        assert!(refuses("file-write-unlink", link), "{link}");
+        assert!(!refuses("file-write-create", link), "{link}");
+    }
+    assert!(!refuses("file-write-unlink", "work/deep"));
+    assert!(refuses("file-write-create", "work/deep/k.pem"));
+}
+
 #[test]
 fn a_glob_gives_each_level_of_folders_it_goes_through() {
     let below = |glob: &str, contained| -> Vec<String> {

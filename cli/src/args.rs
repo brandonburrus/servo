@@ -62,6 +62,7 @@ pub(crate) enum Command {
     Mcp(McpArgs),
     Skill(SkillArgs),
     Usage(UsageArgs),
+    Docs(DocsArgs),
     Config(ConfigArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
@@ -236,7 +237,19 @@ pub(crate) enum SessionArgs {
         id: String,
         name: String,
     },
+    /// Name the session this command runs inside.
+    RenameCurrent {
+        name: String,
+    },
     Inspect(InspectArgs),
+}
+
+/// `servo docs`: the manual built into this binary.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DocsArgs {
+    List,
+    Page(String),
+    Grep(String),
 }
 
 /// `servo secret`: manage keychain-backed secrets.
@@ -378,6 +391,7 @@ pub(crate) enum HelpTopic {
     SkillLs,
     SkillLoad,
     Usage,
+    Docs,
     Config,
     ConfigGet,
     ConfigSet,
@@ -402,6 +416,8 @@ pub(crate) struct RunArgs {
     /// asked for the default: `tui.bash_verbosity` is the setting between the two, and
     /// `--bash-verbosity` is what overrides it.
     pub commands: Option<CommandLevel>,
+    /// `--agent`: the definition the whole run follows.
+    pub agent: Option<String>,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
     /// `--effort/--thinking`: the reasoning level this run asks for.
@@ -697,6 +713,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         no_stream: false,
         quiet: false,
         commands: None,
+        agent: None,
         model: None,
         effort: None,
         resume: None,
@@ -795,6 +812,17 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     Fail::new("--model takes text", "use provider/model, or just model")
                 })?;
                 args.model = Some(value);
+            }
+            Long("agent") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new("--agent takes text", "use the name of an agent definition")
+                })?;
+                if args.agent.replace(value).is_some() {
+                    return Err(Fail::new(
+                        "a run follows one agent definition",
+                        "pass --agent only once",
+                    ));
+                }
             }
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
             Short('r') | Long("resume") => {
@@ -973,9 +1001,11 @@ pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut id = None;
     let mut words: Vec<String> = Vec::new();
+    let mut current = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionRename)),
+            Long("current") => current = true,
             Value(value) => {
                 let text = value.into_string().map_err(|_| {
                     Fail::new("a name has to be text", "see servo session rename --help")
@@ -988,6 +1018,20 @@ pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
             }
             other => return Err(other.unexpected().into()),
         }
+    }
+    if current {
+        // With `--current` there is no id: the first word, wherever the flag sat,
+        // is the start of the name.
+        let words: Vec<String> = id.into_iter().chain(words).collect();
+        if words.is_empty() {
+            return Err(Fail::new(
+                "session rename needs a name",
+                "servo session rename --current <name>",
+            ));
+        }
+        return Ok(Command::Session(SessionArgs::RenameCurrent {
+            name: words.join(" "),
+        }));
     }
     let id = id.ok_or_else(|| {
         Fail::new(
@@ -1240,6 +1284,34 @@ pub(crate) fn doctor_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         }
     }
     Ok(Command::Doctor(mode))
+}
+
+pub(crate) fn docs_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let parser = &mut *line.parser;
+    let mut named = None;
+    while let Some(arg) = parser.next()? {
+        let asked = match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Docs)),
+            Long("grep") => DocsArgs::Grep(docs_text(parser.value()?)?),
+            Value(value) => DocsArgs::Page(docs_text(value)?),
+            other => return Err(other.unexpected().into()),
+        };
+        if named.replace(asked).is_some() {
+            return Err(Fail::new(
+                "servo docs takes one page or one --grep",
+                "quote a search of several words; see servo docs --help",
+            ));
+        }
+    }
+    Ok(Command::Docs(named.unwrap_or(DocsArgs::List)))
+}
+
+fn docs_text(value: std::ffi::OsString) -> Result<String, Fail> {
+    value
+        .into_string()
+        .ok()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| Fail::new("servo docs needs text", "see servo docs --help"))
 }
 
 pub(crate) fn skill_load(line: &mut Line<'_>) -> Result<Command, Fail> {
@@ -1669,6 +1741,7 @@ Commands:
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
   doctor [options]       Diagnose the installation and environment
+  docs [page]            Read or search the manual built into servo
   help [command]         Show this text, or one command's
 
 Options:
@@ -1680,6 +1753,25 @@ Options:
   -V, --version          Print the version and the build target
 
 Run `servo <command> --help` for its arguments, options, and output.
+";
+
+pub(crate) const DOCS_HELP: &str = "\
+Usage: servo docs [<page>]
+       servo docs --grep <text>
+
+Read the manual built into this servo, which needs no network and describes this
+version. With no argument, list the pages.
+
+Arguments:
+  <page>         A page as the list names it (use/sessions), its address on the
+                 site (/docs/use/sessions/), or its last part when only one page
+                 has it
+
+Options:
+  --grep <text>  Print the lines of any page that hold the text, ignoring case,
+                 as page:line: words; at most 100 lines
+
+A page or a search that finds nothing exits 1.
 ";
 
 pub(crate) const USAGE_HELP: &str = "\
@@ -1730,6 +1822,9 @@ Options:
                         What a command block shows: description, command, or
                         output (default: command)
   -q, --quiet           Keep the command block, drop its output and progress
+      --agent <name>    Run as an agent definition, with its instructions, model,
+                        effort, commands, limits, and restrictions. The options
+                        given here win over it
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
       --effort LEVEL, --thinking LEVEL
                         Ask for a reasoning effort level the model supports
@@ -1738,7 +1833,7 @@ Options:
                         session (a child resumes by its id while the session
                         that started it is still stored)
       --worktree[=<name>]
-                        Work in a new git worktree on branch `servo/<name>`,
+                        Work in a new git worktree on branch `<prefix>/<name>`,
                         branched from this directory's HEAD (default name:
                         random)
       --no-worktree     Work in this directory even when worktree.auto is set
@@ -1812,6 +1907,7 @@ Prints the new session's id and how to resume it.
 
 pub(crate) const SESSION_RENAME_HELP: &str = "\
 Usage: servo session rename <id> <name>
+       servo session rename --current <name>
 
 Give a session a name, which a listing shows as its title in place of the first
 line of its first message. Naming it again replaces the name.
@@ -1822,8 +1918,9 @@ Arguments:
   <name>       The words after the id, joined by single spaces. One line, cut to
                60 characters; a name that starts with a dash follows `--`
 
-A session another servo process is running cannot be renamed from here; use
-`/rename` inside it. Prints the name as it is stored.
+A session another servo process is running cannot be renamed by its id. Inside a
+session, `--current` names that session, as `/rename` does. Prints the name as it
+is stored.
 ";
 
 pub(crate) const SESSION_INSPECT_HELP: &str = "\
@@ -1980,7 +2077,7 @@ Options:
 pub(crate) const SKILL_LOAD_HELP: &str = "\
 Usage: servo skill load <name>
 
-Print what the model gets from `skill load <name>`: the skill's instructions (the
+Print what the model gets from `skill <name>`: the skill's instructions (the
 first 200 lines), the path to its directory, and the other files it carries.
 
 Arguments:

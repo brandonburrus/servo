@@ -49,13 +49,43 @@ commas, and non-JSON numbers such as `NaN` are syntax errors that report the
 file and line and column. A comments-only file is an empty object. Session
 records, wire payloads, and plugin payloads remain strict JSON.
 
+## Editor validation
+
+`https://getservo.dev/config.json` is a JSON Schema for `config.json` and
+`.servo.json`. An editor that reads JSON Schema uses it to describe each key and
+to flag a misspelled key, a wrong type, or a value that is not one of a key's
+choices.
+
+```jsonc
+{
+  "$schema": "https://getservo.dev/config.json",
+  "model": { "default": "openai/gpt-5" }
+}
+```
+
+Servo adds that line to a config file it creates. You can add it to a file you
+already have. The key itself needs no trust, but adding it to the `.servo.json`
+of a trusted project changes what you trusted, so
+[grant trust](/docs/customize/configuration-and-trust/#trust-a-project) again.
+
+The schema reads one file at a time, so it accepts some files Servo refuses:
+
+- A top-level key it does not know is taken as a plugin's block, so a misspelled
+  section name passes.
+- It cannot tell the two files apart, so a user-only key in `.servo.json` passes.
+- A rule that compares settings, such as a project raising a limit, is checked
+  when Servo starts.
+
+The published file describes the latest release.
+
 ## Top-level keys
 
 | Key | User-only | Type | Default |
 |---|---|---|---|
+| `$schema` | No | string | none |
 | `model` | No | object of roles | `default` required after overrides |
 | `providers` | Partly; see below | object keyed by provider name | none built in |
-| `budgets` | No | object | `system_prompt_warn_limit: 4000` |
+| `budgets` | No | object | `system_prompt_warn_limit: 10000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
 | `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
@@ -74,8 +104,11 @@ records, wire payloads, and plugin payloads remain strict JSON.
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
-`jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`,
+`jobs`, `agents`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`,
 and `hooks`.
+
+`$schema` names the JSON Schema an editor checks the file against. Servo does not
+read it, and a project `.servo.json` that sets it needs no trust for it.
 
 ## `model`
 
@@ -309,8 +342,8 @@ out `tool_choice: "required"`, because it refuses every call. In an ordinary
 session `"required"` goes only on the first model request of a turn, so the model
 starts the turn with a tool call; the later requests of that turn carry no
 `tool_choice`, and the turn ends when the model answers. A retry of the first
-request keeps it. `"auto"` and `"none"` go on every request. The summarizer child that
-[compaction](/reference/built-in-plugins/compaction/) starts, and the request for a
+request keeps it. `"auto"` and `"none"` go on every request. The summarizer requests of a
+[compaction](/reference/built-in-plugins/compaction/), and the request for a
 session title, are sent no `response_format`, not even one set in `extra_body`, so
 the summary and the title stay plain text.
 
@@ -478,7 +511,7 @@ beside `caching.mode` on a provider and under a model:
 
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
-| `system_prompt_warn_limit` | No | integer | `4000` | Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed. | after `/reload` |
+| `system_prompt_warn_limit` | No | integer | `10000` | Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed. | after `/reload` |
 
 {/* /config */}
 
@@ -493,7 +526,7 @@ beside `caching.mode` on a provider and under a model:
 | `mode` | No, narrows only | string | `"macos"` on macOS, `"none"` elsewhere | Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. | after `/reload` |
 | `read_deny` | No, narrows only | array of strings | credential and history paths (below) | Paths the confined executor denies reads to. Each entry is `~`, `~/...`, or an absolute path, non-empty and without control characters or `..`. Setting it replaces the defaults. Protected paths (`~/.ssh`, `~/.gnupg`, keychains, the user config file, and Servo state) stay protected whatever this list holds. | after `/reload` |
 | `env_allow` | No, narrows only | array of strings | standard shell/toolchain list (below) | Environment variables a `bash` command may inherit. Each entry is a variable name or a prefix ending in `*`; the name is non-empty ASCII letters, digits, or `_`. Setting it replaces the defaults. Servo's own variables are set after this filter and cannot be removed by it. | after `/reload` |
-| `network.mode` | No, narrows only | `off` \| `allowlist` \| `open` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. | after `/reload` |
+| `network.mode` | No, narrows only | `off` \| `allowlist` \| `open` \| `deny` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. | after `/reload` |
 | `network.allow` | No, narrows only | array of strings | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. | after `/reload` |
 | `network.deny` | No, narrows only | array of strings | `[]` | Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error. | after `/reload` |
 
@@ -684,6 +717,10 @@ beat a project's stricter value. A `-c` entry replaces yours for the same glob
 and stands beside a project's. A mode chosen with `--permissions` or
 `/permissions` is saved with the session and beats `mode`.
 
+An [agent](/reference/built-in-plugins/agents/#permission) follows what decides the
+commands of the session that started it. The config of the directory it works in
+cannot loosen that.
+
 ### Headless reruns
 
 ```jsonc title="~/.servo/config.json"
@@ -745,7 +782,7 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
 | `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. | next session |
-| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, and loaded skills fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
+| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
 | `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
 | `disabled` | Yes | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. | next session |
 | `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
@@ -848,7 +885,7 @@ reached at that provider's own endpoint and key.
 
 Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
 (version 2, canonical project roots paired with a content digest of the project's
-`.servo.json` and `SKILL.md` files, plus an optional sorted `approvals` list of
+`.servo.json`, `SKILL.md`, and agent definition files, plus an optional sorted `approvals` list of
 `{root, plugin, entry, definition_sha256}` for exact plugin-entry approvals), managed
 with [`servo trust`](/reference/commands/trust/) and
 [`servo mcp approve`](/reference/commands/mcp/). Editing those files invalidates the
@@ -978,8 +1015,8 @@ project `.servo.json` may set the block only after the project root is trusted.
 |---|---|---|---|
 | `files` | array of strings | `["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"]` | Root context files shown in the system prompt. Replaces the default list. |
 | `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the first command that touches them. |
-| `max_context_read_tokens` | integer | `1500` | The most of any one file shown in the prompt or an attachment, in tokens. At least 1. |
-| `max_context_read_lines` | integer | `300` | The most lines of any one file shown. At least 1. Whichever of the two limits is reached first applies. |
+| `max_context_read_tokens` | integer | `3500` | The most of any one file shown in the prompt or an attachment, in tokens. At least 1. |
+| `max_context_read_lines` | integer | `200` | The most lines of any one file shown. At least 1. Whichever of the two limits is reached first applies. |
 | `rule_files.enabled` | boolean | `true` | Read Cursor `*.mdc` rule files. |
 | `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned recursively for `*.mdc`. Replaces the default list. |
 | `instruction_files.enabled` | boolean | `true` | Read Copilot `*.instructions.md` files. |
@@ -1016,9 +1053,9 @@ Servo creates git worktrees, and whether new sessions get one automatically.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<name>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
+| `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
 | `auto` | boolean | `false` | Give every new top-level session (bare `servo`, `/new`, and `servo run` without `--resume`) its own worktree on its first prompt. Resumed and child sessions are never moved. |
-| `default_prefix` | string | `"agents"` | The leading path segment given to a name Servo draws itself (`<prefix>/<adjective>-<noun>-<3 hex characters>`); empty turns it off. Never applies to a name you choose. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. |
+| `default_prefix` | string | `"agents"` | The leading segment of every new worktree's branch and path, `<prefix>/<name>`, whether you choose the name or Servo draws one (`<adjective>-<noun>-<3 hex characters>`); empty turns it off. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. |
 
 Any other key is an error. With `worktree.disabled: true`,
 `servo run --worktree` is refused naming the plugin and `worktree.auto` has no
@@ -1073,6 +1110,40 @@ plugin's hooks have 30 seconds. With `jobs.disabled: true`, the `job` command,
 supervises background jobs, stops them at session end, and reconciles their
 guards on resume. A project `.servo.json` may set the entry only when the
 project root is trusted.
+
+### `agents`
+
+The [agents plugin](/reference/built-in-plugins/agents/)'s entry: how many agents
+may work and how deep, what each may spend, and where definitions are read from.
+
+```jsonc
+{
+  "agents": {
+    "max_depth": 2,
+    "caution_at": 4,
+    "max_running": 8,
+    "limits": { "requests": 100, "tokens": 2000000, "cost": 5.0 },
+    "models": { "sonnet": "anthropic/claude-sonnet-5-6" }
+  }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `max_depth` | integer | `2` | Levels of agents below a session, from 0 through 255. `0` turns agents off. |
+| `caution_at` | integer | `4` | Starting an agent prints one line about the added cost when it brings the agents running or queued to more than this many. |
+| `max_running` | integer | `8` | Agents of one session's tree that work at once, at least 1. The rest wait in a queue. |
+| `limits` | object | none | `requests`, `tokens`, and `cost` in US dollars for each agent that sets none itself. |
+| `models` | object | none | Short model names used in definitions, each with a `provider/model`. |
+| `allow_unenforced_read_only` | boolean | `false` | Whether a read-only agent may start where no sandbox enforces it. User-only. |
+| `global_dirs` | array of strings | `agents/` under each supported tool's home directory | Your definition directories: absolute paths, or paths starting with `~/`. User-only. |
+| `project_dirs` | array of strings | `agents/` under each supported tool's project directory | The project's definition directories, relative to its root. |
+
+A trusted project may lower `max_depth`, `caution_at`, and `max_running`, and may
+lower or add a limit. A value of the wrong type or an unknown key stops startup
+with an error naming it. The
+[plugin reference](/reference/built-in-plugins/agents/#settings) has the rules for
+the directory lists.
 
 ### `hooks`
 
@@ -1180,7 +1251,7 @@ left out below except where shown for the host-owned keys they still accept.
   "providers": {},
 
   "budgets": {
-    "system_prompt_warn_limit": 4000
+    "system_prompt_warn_limit": 10000
   },
 
   "sandbox": {
@@ -1240,9 +1311,9 @@ left out below except where shown for the host-owned keys they still accept.
     }
   },
 
-  // `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, and `worktree` are the default-build
-  // plugins with settings of their own; see their own sections above. `skills`
-  // also ships by default, but its `global_dirs`/`project_dirs` defaults are
+  // `agents`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, and `worktree` are the
+  // default-build plugins with settings of their own; see their own sections above. `skills`
+  // also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of `agents`, are
   // computed from the environment (home directory, `SERVO_HOME`) rather than a
   // fixed value; see the skills plugin reference.
   "hooks": {
@@ -1250,13 +1321,14 @@ left out below except where shown for the host-owned keys they still accept.
   },
   "compaction": {
     "auto": false,
-    "auto_threshold_percent": 80
+    "auto_threshold_percent": 90,
+    "strategy": "per_message"
   },
   "context_files": {
     "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
     "read_nested": true,
-    "max_context_read_tokens": 1500,
-    "max_context_read_lines": 300,
+    "max_context_read_tokens": 3500,
+    "max_context_read_lines": 200,
     "rule_files": {
       "enabled": true,
       "directories": [".cursor/rules"]
@@ -1280,6 +1352,14 @@ left out below except where shown for the host-owned keys they still accept.
   },
   "jobs": {
     "max_log_bytes": 52428800
+  },
+  "agents": {
+    "max_depth": 2,
+    "caution_at": 4,
+    "max_running": 8,
+    "limits": {},
+    "models": {},
+    "allow_unenforced_read_only": false
   }
 }
 ```

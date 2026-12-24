@@ -12,6 +12,7 @@
 
 mod actor;
 pub mod admin;
+mod agents;
 mod aside;
 mod ask_user;
 mod attachment;
@@ -19,6 +20,7 @@ mod background;
 mod child;
 mod clock;
 mod config;
+pub mod connection;
 mod dispatch;
 mod durable;
 mod env;
@@ -37,6 +39,7 @@ mod permissions;
 mod plugins;
 mod prompt;
 mod provider;
+mod queue;
 mod reasoning_details;
 mod recover;
 mod redact;
@@ -45,25 +48,31 @@ mod response;
 mod retry;
 mod session;
 mod shell;
+mod side_request;
+mod socket;
+mod spending;
 mod steer;
 mod store;
 mod supervisor;
 mod telemetry;
 mod title;
 mod titler;
+mod tree;
 mod trust;
 
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
 pub use actor::{Closer, Started, start};
+pub use agents::{AgentTable, AgentWork};
 pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{
-    ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
-    ReasoningSelector, SharedContext, commands_from, granted_from,
+    AgentOpen, AgentSetup, ChildHost, ChildRequest, ChildSession, Children, CurrentSession,
+    Hosting, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext, commands_from,
+    granted_from,
 };
-pub use clock::{rfc3339_millis, today};
+pub use clock::rfc3339_millis;
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CommandRule,
     Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
@@ -83,8 +92,8 @@ pub use config::{
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
-    changed_keys as changed_config_keys, check_user_settings, key_text as config_key_text,
-    locate_key as locate_config_key, parse_key as parse_config_key,
+    changed_keys as changed_config_keys, check_user_settings, config_json_schema,
+    key_text as config_key_text, locate_key as locate_config_key, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, replace_user_config_if,
     set_user_key_if as set_user_config_key_if, unset_user_key_if as unset_user_config_key_if,
 };
@@ -106,8 +115,9 @@ pub use plugins::{
     PluginSettings, RedactionBoundary, SUMMARY_MAX_WORDS, diagnose_plugins, plugin_config,
 };
 pub use prompt::{
-    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
+    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, HostBlock, INDEX_ORDER, IndexEntry, Prompt,
     SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Size, estimate_tokens, render, render_with,
+    render_with_blocks,
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,
@@ -136,7 +146,8 @@ pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
 pub use title::NameRefusal;
+pub use tree::{Seat, Tree, Used};
 pub use trust::{
-    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION,
-    TrustError, TrustStore,
+    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, Standing, TRUST_FILE,
+    TRUST_VERSION, TrustError, TrustStore,
 };

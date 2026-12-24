@@ -5,9 +5,10 @@ use servo_agent_sdk::{
     PermissionVerdict, QuestionId, StreamItem, ToolCallDelta, TransientPayload, TurnId, TurnReason,
 };
 
-use crate::app::{Action, App, Block, SETTLE};
+use crate::app::{Action, App, Block, SETTLE, WHEEL};
 use crate::history::History;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::leaving::{Going, Leaving};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use servo_agent_sdk::TranscriptVerbosity;
 
 pub(crate) fn app() -> App {
@@ -574,6 +575,127 @@ fn a_question_uncovered_by_the_end_of_a_turn_has_to_stand() {
             resolve("perm_1", PermissionAnswer::deny(None))
         );
     }
+}
+
+fn asked_to_leave(app: &mut App) {
+    app.leaving = Some(Leaving::new(Going {
+        turns: 1,
+        ..Going::default()
+    }));
+}
+
+/// A person who asked to leave answers that first, with the questions still waiting
+/// behind it, and the `Enter` that kept the session does not answer one of them.
+#[test]
+fn the_question_about_leaving_comes_before_a_permission_question() {
+    let mut app = app();
+    asked_to_leave(&mut app);
+    app.apply(Asking::push().event());
+    let screen = drawn(&mut app, 80, 24);
+    assert!(screen.contains("Still running: 1 turn"), "{screen}");
+    assert!(!screen.contains("Command:"), "{screen}");
+    app.paste("words");
+    settle(&mut app);
+
+    press(&mut app, KeyCode::Down);
+    assert_eq!(press(&mut app, KeyCode::Enter), Action::None);
+    assert!(app.leaving.is_none() && !app.quit, "the second row cancels");
+    let screen = drawn(&mut app, 80, 24);
+    assert!(screen.contains("Command: git push"), "{screen}");
+    assert_eq!(press(&mut app, KeyCode::Enter), Action::None);
+    settle(&mut app);
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        resolve("perm_1", PermissionAnswer::deny(None))
+    );
+}
+
+/// The `Enter` that closes an approval must not go on to end the session behind it,
+/// whichever way the approval closed.
+#[test]
+fn the_question_about_leaving_has_to_stand_once_an_approval_is_gone() {
+    for close in [
+        (|app: &mut App| {
+            press(app, KeyCode::Esc);
+        }) as fn(&mut App),
+        |app| {
+            app.apply(turn_finished("turn_1"));
+        },
+        App::unreported,
+    ] {
+        let mut app = app();
+        app.apply(turn_started("turn_1"));
+        asked_to_leave(&mut app);
+        app.leaving.as_mut().expect("the question").stand();
+        app.apply(refused_by_the_sandbox(false, None));
+        close(&mut app);
+        assert!(app.approval.is_none());
+        drawn(&mut app, 80, 24);
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.quit && app.leaving.is_some());
+        app.leaving.as_mut().expect("the question").stand();
+        press(&mut app, KeyCode::Enter);
+        assert!(app.quit);
+    }
+}
+
+/// The `/agents` screen gives its place to a question, with its keys and the wheel,
+/// and has it back after the answer.
+#[test]
+fn a_question_goes_over_the_agents_screen() {
+    let mut app = app();
+    app.agents = Some(crate::agents::Screen::new(&app));
+    let before = drawn(&mut app, 80, 24);
+    assert!(before.contains("Esc Close"), "{before}");
+    app.apply(Asking::push().event());
+    let screen = drawn(&mut app, 80, 24);
+    assert!(screen.contains("Command: git push"), "{screen}");
+    assert!(!screen.contains("Esc Close"), "{screen}");
+    assert_eq!(
+        press(&mut app, KeyCode::Esc),
+        resolve("perm_1", PermissionAnswer::deny(None))
+    );
+    assert!(app.agents.is_some());
+    assert_eq!(drawn(&mut app, 80, 24), before);
+}
+
+/// The wheel over the box reads a line too long for it and never moves the answer.
+/// Above the box, and over one with nothing more to read, it is the transcript's.
+#[test]
+fn the_wheel_reads_the_box_and_never_moves_its_answer() {
+    let wheel = |app: &mut App, row: u16| {
+        app.wheel(&MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 0,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let line = (0..60)
+        .map(|n| format!("echo {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut app = app();
+    app.apply(Asking::about(&line, vec![command("echo 59", "echo", manual())]).event());
+    let first = drawn(&mut app, 80, 24);
+    let scroll = |app: &App| app.permissions.front().expect("a box").read().scroll;
+    assert!(!wheel(&mut app, 0), "an empty transcript has nowhere to go");
+    assert_eq!(scroll(&app), 0);
+    assert!(wheel(&mut app, 20));
+    assert_eq!(scroll(&app), WHEEL);
+    assert_ne!(drawn(&mut app, 80, 24), first);
+    for _ in 0..60 {
+        wheel(&mut app, 20);
+        drawn(&mut app, 80, 24);
+    }
+    assert!(!wheel(&mut app, 20), "held at the end, not passed on");
+    let ask = app.permissions.front().expect("a box");
+    assert!(ask.read().whole, "reading it by the wheel is reading it");
+    assert_eq!(ask.pick, 0);
+
+    let mut app = standing(Asking::push());
+    wheel(&mut app, 20);
+    assert_eq!(app.permissions.front().expect("a box").pick, 0);
 }
 
 /// The pop-up that stops background jobs would take the `Enter` that answered the

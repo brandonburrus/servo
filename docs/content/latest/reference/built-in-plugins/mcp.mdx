@@ -188,6 +188,7 @@ opening a session, and `tools` still starts a server briefly to list its tools
 ```text
 mcp-<server>                              list the server's tools
 mcp-<server> --help                       the same list, with usage
+mcp-<server> --all                        list every tool, past the listing cap
 mcp-<server> --grep <pattern>             list the tools whose name or description matches
 mcp-<server> <tool> --help                the tool's description and flags
 mcp-<server> <tool>                       call with no arguments ({})
@@ -207,10 +208,11 @@ line per tool, sorted by name: the name, two spaces, and the first line of the
 tool's description, cut to 100 characters with a trailing `...`. A tool with no
 description is listed by name alone.
 
-A listing shows at most 40 tools, then how many are left out. `--grep <pattern>`
-keeps the tools whose name or description contains the pattern, ignoring case,
-and its first line counts them, for example
-`fixture: stdio server, 3 of 120 tools`.
+A listing shows at most 40 tools, then how many are left out. `--all` lists every
+one. `--grep <pattern>` keeps the tools whose name or description contains the
+pattern, ignoring case, and its first line counts them, for example
+`fixture: stdio server, 3 of 120 tools`. When nothing matches, the listing names
+up to five tools whose names are close to the pattern.
 
 **Tool help.** The tool's name, its title when it has one, its full description,
 and a `Flags:` section with one line per generated flag (its type or choices,

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_sdk::{
@@ -39,6 +39,9 @@ pub(crate) struct Surroundings {
     /// The root of the checkout the session works in, which is another one when
     /// the line runs elsewhere.
     pub(crate) workspace: PathBuf,
+    /// The root of the checkout the owner's own session works in, when that is
+    /// known: an agent can be in a worktree of its own.
+    pub(crate) owners: Option<PathBuf>,
     pub(crate) home: Option<PathBuf>,
     /// Every other folder the line's commands can write under.
     pub(crate) writable: Vec<PathBuf>,
@@ -48,6 +51,23 @@ pub(crate) struct Surroundings {
     pub(crate) confined: bool,
     /// The commands this session hosts, by name.
     pub(crate) hosted: Arc<BTreeMap<String, Arc<dyn Command>>>,
+}
+
+impl Surroundings {
+    /// The checkouts a relative file entry holds in: the one the line runs in, the
+    /// session's, and for an agent its owner's.
+    pub(super) fn checkouts(&self) -> Vec<&Path> {
+        let mut checkouts = vec![self.checkout.as_path()];
+        for checkout in [Some(&self.workspace), self.owners.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if checkout.is_absolute() && !checkouts.contains(&checkout.as_path()) {
+                checkouts.push(checkout);
+            }
+        }
+        checkouts
+    }
 }
 
 impl fmt::Debug for Surroundings {

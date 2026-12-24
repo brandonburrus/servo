@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use super::Session;
 use super::permission::{Asked, Settled, file_access};
 use crate::permissions::{Examined, Refused, sort_refused};
-use crate::shell::{CallClock, Outcome, OutputTap, ShellCall, ShellError};
+use crate::shell::{CallClock, Outcome, OutputTap, Shell, ShellCall, ShellError};
 
 /// The refusals named in a result, at most.
 const NAMED_DENIALS: usize = 5;
@@ -56,6 +56,31 @@ fn write_within_roots(path: &str, roots: &[PathBuf]) -> bool {
     roots
         .iter()
         .any(|root| resolve_for_scope(root).is_some_and(|root| target.starts_with(root)))
+}
+
+/// Whether `grant` could let a command change the project of a session working in
+/// `cwd`. An executor that enforces read-only offers no such grant and keeps denying
+/// the write under one; this holds whatever executor is running.
+fn reaches_project(grant: &Grant, cwd: &Path) -> bool {
+    let Grant::Capabilities(Capabilities { write, .. }) = grant else {
+        return true;
+    };
+    let root = cwd
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(cwd);
+    let Some(root) = resolve_for_scope(root) else {
+        return !write.is_empty();
+    };
+    write.iter().any(|path| {
+        // Write access to a folder is also the right to replace what it holds, and a
+        // linked worktree's history is in a `.git` outside its checkout.
+        resolve_for_scope(Path::new(path)).is_none_or(|path| {
+            path.starts_with(&root)
+                || root.starts_with(&path)
+                || path.components().any(|part| part.as_os_str() == ".git")
+        })
+    })
 }
 
 fn resolve_for_scope(path: &Path) -> Option<PathBuf> {
@@ -113,9 +138,10 @@ fn host_within_scope(offered: &str, configured: &[String]) -> bool {
         .any(|rule| rule.matches(&offered.host, port))
 }
 
-/// What a rerun is held to and watched by, the same as the run before it.
+/// What a rerun runs in and is watched by, the same as the run before it.
 #[derive(Clone, Copy)]
 pub(super) struct Watch<'a> {
+    pub(super) shell: &'a Shell,
     pub(super) cancel: &'a CancellationToken,
     pub(super) live: &'a dyn OutputTap,
     pub(super) clock: Option<&'a CallClock>,
@@ -213,7 +239,7 @@ impl Session {
                 ..call
             };
             let redaction = self.redaction.pass();
-            let again = self
+            let again = watch
                 .shell
                 .run_with_clock_and_redaction(
                     call,
@@ -244,7 +270,7 @@ impl Session {
         let guarded = refused.denied;
         // With a refused file among them, running without the sandbox is not a
         // choice, so with no narrow grant either there is nothing to ask.
-        if guarded && self.shell.grant_for(&refused.others).is_none() {
+        if guarded && watch.shell.grant_for(&refused.others).is_none() {
             let denied = named(&outcome.denials);
             return Some(Escalated {
                 outcome: Ok(outcome),
@@ -270,96 +296,14 @@ impl Session {
         guarded: bool,
         watch: Watch<'_>,
     ) -> Escalated {
-        let offer = self.shell.grant_for(denials);
-        let approval_id = ApprovalId::new(self.mint("apr"));
-        let report = self.approvals.report();
-        let detail = self.redacted(
-            Escalation::new(outcome.status.code, outcome.denials.clone(), offer.clone())
-                .with_guarded(guarded),
-        );
-        let mut verdict = crate::hooks::Verdict::Continue;
-        if self
-            .hooks
-            .has(servo_agent_sdk::HookPoint::PermissionRequest)
-        {
-            let mut payload = self.hook_payload(servo_agent_sdk::HookPoint::PermissionRequest);
-            payload.approval_id = Some(approval_id.to_string());
-            payload.call_id = Some(call.call_id.to_owned());
-            payload.kind = Some(ESCALATION_KIND.to_owned());
-            payload.detail = serde_json::to_value(&detail).ok();
-            payload.offer = offer
-                .as_ref()
-                .and_then(|offer| serde_json::to_value(offer).ok());
-            verdict = self.hooks.observe(payload, Some(watch.cancel)).await;
-        }
-        let decided_by_hook = match verdict {
-            crate::hooks::Verdict::Allow { .. } if offer.is_some() => {
-                Some((ApprovalDecision::AllowOnce, ApprovalBy::Hook))
-            }
-            crate::hooks::Verdict::Deny { .. } | crate::hooks::Verdict::Block { .. } => {
-                Some((ApprovalDecision::Deny, ApprovalBy::Hook))
-            }
-            _ => None,
-        };
-        // Registered before the request is recorded: whoever reads the record
-        // can answer it at once. A hook decision is already made, so there is
-        // no owner question to register.
-        let answer = (decided_by_hook.is_none() && report.asks).then(|| {
-            self.approvals
-                .wait_for(approval_id.clone(), offer.is_some(), !guarded)
-        });
-        self.emitter.commit(CommittedPayload::ApprovalRequested {
-            approval_id: approval_id.clone(),
-            call_id: CallId::from(call.call_id),
-            detail,
-        });
-        // A request the log could not take is never shown, so nobody will
-        // answer it: waiting would hold the turn for good.
-        let unrecorded = self.emitter.failure().is_some();
-        let (decision, by) = if let Some(decided) = decided_by_hook {
-            decided
-        } else {
-            match answer.filter(|_| !unrecorded) {
-                Some(answer) => {
-                    let decision = tokio::select! {
-                        biased;
-                        () = watch.cancel.cancelled() => None,
-                        decision = answer => decision.ok(),
-                    };
-                    (decision.unwrap_or(ApprovalDecision::Deny), ApprovalBy::User)
-                }
-                None => {
-                    let allowed = offer
-                        .as_ref()
-                        .is_some_and(|offer| headless_allows(&report, offer));
-                    let decision = if allowed {
-                        ApprovalDecision::AllowOnce
-                    } else {
-                        ApprovalDecision::Deny
-                    };
-                    (decision, ApprovalBy::Policy)
-                }
-            }
-        };
-        self.approvals.forget_approval(&approval_id);
-        self.emitter.commit(CommittedPayload::ApprovalResolved {
-            approval_id,
-            decision,
-            by,
-        });
+        let offer = watch.shell.grant_for(denials);
+        let detail = Escalation::new(outcome.status.code, outcome.denials.clone(), offer.clone())
+            .with_guarded(guarded);
+        let (decision, by) = self.decide(call.call_id, detail, watch.cancel).await;
 
         let denied = named(&outcome.denials);
-        let grant = match (decision, offer) {
-            (ApprovalDecision::AllowUnsandboxed, _) => Some(Grant::Unsandboxed),
-            (ApprovalDecision::AllowOnce, Some(offer)) => Some(Grant::Capabilities(offer)),
-            _ => None,
-        };
-        let refusal = match by {
-            ApprovalBy::User => "refused by the user",
-            ApprovalBy::Policy => "refused by policy",
-            ApprovalBy::Hook => "refused by hook",
-            _ => "refused by an unknown approver",
-        };
+        let grant = granted(decision, offer);
+        let refusal = refused_by(by);
         // Nothing runs on an approval the log does not hold.
         let Some(grant) =
             grant.filter(|_| !watch.cancel.is_cancelled() && self.emitter.failure().is_none())
@@ -380,7 +324,7 @@ impl Session {
         };
         let redaction = self.redaction.pass();
         Escalated {
-            outcome: self
+            outcome: watch
                 .shell
                 .run_with_clock_and_redaction(
                     call,
@@ -392,6 +336,105 @@ impl Session {
                 .await,
             note,
         }
+    }
+
+    /// Put one request about the call `call_id` to whoever decides, and record
+    /// the request and the answer.
+    pub(super) async fn decide(
+        &self,
+        call_id: &str,
+        detail: Escalation,
+        cancel: &CancellationToken,
+    ) -> (ApprovalDecision, ApprovalBy) {
+        let offer = detail.grant.clone();
+        let guarded = detail.guarded;
+        let approval_id = ApprovalId::new(self.mint("apr"));
+        let report = self.approvals.report();
+        let detail = self.redacted(detail);
+        let mut verdict = crate::hooks::Verdict::Continue;
+        if self
+            .hooks
+            .has(servo_agent_sdk::HookPoint::PermissionRequest)
+        {
+            let mut payload = self.hook_payload(servo_agent_sdk::HookPoint::PermissionRequest);
+            payload.approval_id = Some(approval_id.to_string());
+            payload.call_id = Some(call_id.to_owned());
+            payload.kind = Some(ESCALATION_KIND.to_owned());
+            payload.detail = serde_json::to_value(&detail).ok();
+            payload.offer = offer
+                .as_ref()
+                .and_then(|offer| serde_json::to_value(offer).ok());
+            verdict = self.hooks.observe(payload, Some(cancel)).await;
+        }
+        let decided_by_hook = match verdict {
+            crate::hooks::Verdict::Allow { .. } if offer.is_some() => {
+                Some((ApprovalDecision::AllowOnce, ApprovalBy::Hook))
+            }
+            crate::hooks::Verdict::Deny { .. } | crate::hooks::Verdict::Block { .. } => {
+                Some((ApprovalDecision::Deny, ApprovalBy::Hook))
+            }
+            _ => None,
+        };
+        let read_only = self.place().read_only;
+        // With no offer, all that is left to allow is running unsandboxed, which a
+        // read-only session never does.
+        let can_ask = report.asks && !(read_only && offer.is_none());
+        // Registered before the request is recorded: whoever reads the record
+        // can answer it at once. A hook decision is already made, so there is
+        // no owner question to register.
+        let answer = (decided_by_hook.is_none() && can_ask).then(|| {
+            self.approvals
+                .wait_for(approval_id.clone(), offer.is_some(), !guarded)
+        });
+        self.emitter.commit(CommittedPayload::ApprovalRequested {
+            approval_id: approval_id.clone(),
+            call_id: CallId::from(call_id),
+            detail,
+        });
+        // A request the log could not take is never shown, so nobody will
+        // answer it: waiting would hold the turn for good.
+        let unrecorded = self.emitter.failure().is_some();
+        let (decision, by) = if let Some(decided) = decided_by_hook {
+            decided
+        } else {
+            match answer.filter(|_| !unrecorded) {
+                Some(answer) => {
+                    let decision = tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => None,
+                        decision = answer => decision.ok(),
+                    };
+                    (decision.unwrap_or(ApprovalDecision::Deny), ApprovalBy::User)
+                }
+                None => {
+                    let allowed = offer
+                        .as_ref()
+                        .is_some_and(|offer| headless_allows(&report, offer));
+                    let decision = if allowed {
+                        ApprovalDecision::AllowOnce
+                    } else {
+                        ApprovalDecision::Deny
+                    };
+                    (decision, ApprovalBy::Policy)
+                }
+            }
+        };
+        // The one check for every answer: a hook's, a person's, or the policy's.
+        let undoes_read_only = read_only
+            && granted(decision, offer)
+                .is_some_and(|grant| reaches_project(&grant, Path::new(self.cwd())));
+        let (decision, by) = if undoes_read_only {
+            (ApprovalDecision::Deny, ApprovalBy::Policy)
+        } else {
+            (decision, by)
+        };
+        self.approvals.forget_approval(&approval_id);
+        self.emitter.commit(CommittedPayload::ApprovalResolved {
+            approval_id,
+            decision,
+            by,
+        });
+        (decision, by)
     }
 
     /// The copy of `detail` the log keeps.
@@ -413,6 +456,25 @@ impl Session {
             }
         }
         detail
+    }
+}
+
+/// What `decision` lets a command run with, given what was offered.
+fn granted(decision: ApprovalDecision, offer: Option<Capabilities>) -> Option<Grant> {
+    match (decision, offer) {
+        (ApprovalDecision::AllowUnsandboxed, _) => Some(Grant::Unsandboxed),
+        (ApprovalDecision::AllowOnce, Some(offer)) => Some(Grant::Capabilities(offer)),
+        _ => None,
+    }
+}
+
+/// Who said no, as a result tells it.
+pub(super) fn refused_by(by: ApprovalBy) -> &'static str {
+    match by {
+        ApprovalBy::User => "refused by the user",
+        ApprovalBy::Policy => "refused by policy",
+        ApprovalBy::Hook => "refused by hook",
+        _ => "refused by an unknown approver",
     }
 }
 

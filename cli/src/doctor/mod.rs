@@ -1,6 +1,8 @@
 //! `servo doctor`: read-only environment diagnostics.
 
 mod checks;
+
+pub(crate) use checks::terminal_size;
 mod render;
 mod report;
 

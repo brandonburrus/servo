@@ -422,7 +422,9 @@ fn file_edit(
             ));
         }
     };
-    let text = existing.clone().unwrap_or_else(|| "{}".to_owned());
+    let text = existing
+        .clone()
+        .unwrap_or_else(|| super::NEW_CONFIG_FILE.to_owned());
     let updated = edit(&text).map_err(|(problem, hint)| ConfigError::file(path, problem, hint))?;
     let changed = updated != text && (existing.is_some() || creates);
     Ok(changed.then_some(updated))

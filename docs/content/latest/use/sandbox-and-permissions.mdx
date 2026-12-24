@@ -137,6 +137,7 @@ program `git` would run.
 
 Servo's own commands that stay inside the session, such as `context` and
 `job list`, run too. So does an MCP tool that its server marks as read-only.
+Starting a job or an agent asks, and so does sending an agent a message.
 
 An `ask` or `deny` entry still applies to a listed command. Set
 `permissions.read_only_commands` to `false` to turn the list off.
@@ -176,8 +177,8 @@ all of them:
 /permissions forget --all
 ```
 
-Answers belong to the session. They hold for the helper sessions it starts and
-are still in force after you quit and resume. A new session or a fork starts
+Answers belong to the session. They hold for the [agents](#what-agents-may-run)
+it starts and are still in force after you quit and resume. A new session or a fork starts
 without them. An answer beats an `ask` entry, and a `deny` entry beats an answer,
 even a `deny` you add later.
 
@@ -264,6 +265,21 @@ Servo at startup with an error that names the file and key.
 You can still choose a looser mode for your own session with `/permissions all`.
 Servo then names the mode the project asks for beside yours.
 
+## What agents may run
+
+Your [agents](/docs/use/agents/) follow the mode, entries, and answers of your
+session, and so do the agents they start. A change you make reaches a running agent
+at its next command. Neither an agent's own file nor the config in its worktree can
+loosen them.
+
+An agent in a worktree of its own is held to a relative file entry there and in the
+checkout you work in.
+
+An agent cannot ask you, so a command that would ask is refused, and the agent is
+told. With `"git push": "ask"`, no agent can push. To let them, allow `git push` for
+this session the next time your own session asks, or change the entry to `allow`.
+Then send the agent a message to try again.
+
 ## Runs with nobody to answer
 
 `servo run` cannot ask, so a command that needs an answer is refused. The model
@@ -332,6 +348,15 @@ By default on macOS, a command can:
   writable.
 - Create processes and signal only processes in the same sandbox.
 
+A command can also read the command line and environment of only the processes
+it started. Keys often sit in another program's environment, including Servo's
+own. `launchctl print`, which shows what `launchctl setenv` stored, is refused.
+
+The same rule limits `lsof` and tools like it. They leave out your own programs
+and anything an earlier command or a background job started, so `lsof` can print
+nothing for a port that is in use. `netstat -anv` still names the process
+listening there.
+
 Protected paths are denied for reading and writing. Your user home protects
 `~/.ssh`, `~/.gnupg`, and `~/Library/Keychains`. Your Servo home (defaulting to
 `~/.servo`) protects `config.json`, `keybinds.json`, `secrets.json`,
@@ -340,8 +365,9 @@ directory, `history`, and `logs`. The resolved config file protects its path
 wherever it points. A protected path is denied even when it does not exist yet.
 
 Nothing else in your Servo home is writable either, apart from the session's
-`tmp/`. That includes the cached model prices a cost limit uses, so a command
-cannot zero a price.
+`tmp/` and, in a [worktree](/docs/use/worktrees/) at the default location, the
+worktree you are working in. That includes the cached model prices a cost limit
+uses, so a command cannot zero a price.
 
 Commands cannot write git metadata such as hooks and configuration in your
 workspace, nested repositories, or a linked worktree's data. In a linked
@@ -360,6 +386,12 @@ covers credential files and shell history, such as `~/.aws`, `~/.config/gh`,
 paths stay protected either way. The
 [config.json reference](/reference/configuration/config-json/#sandbox) lists the
 defaults.
+
+A command also cannot move or remove those paths, or clone a folder that holds
+one, because a copy under another name would be readable. A copy that already
+exists elsewhere is an ordinary file, so list its path too. If you keep dotfiles
+in a repository and a listed folder holds links into it, list the files those
+links lead to.
 
 Commands also inherit only the environment variables that `sandbox.env_allow`
 names, so anything else in your shell does not reach them. Servo then removes
@@ -433,7 +465,8 @@ the network half behaves differently.
 When a command fails and the sandbox refused something while it ran, Servo can
 run that whole command once more with more access. It asks only when the command
 exits unsuccessfully on its own. It does not ask after a timeout or interrupt,
-or when the command succeeded despite a refusal.
+or when the command succeeded despite a refusal. A refused write to your
+terminal, `/dev/tty`, never raises the question and is not listed in it.
 
 This question is about access and not about permission to run, so your
 `permissions.commands` entries do not answer it. A stop at a file you guard with
@@ -475,18 +508,34 @@ A granted folder still keeps git metadata and `.servo.json` write-protected.
 A narrow choice is withheld when it would name more than three paths or hosts,
 or when any refusal involves:
 
-- A protected path or a file read.
+- A protected path, a file read, or a clone of a folder that holds something
+  unreadable.
+- A write to a `read_deny` path, or moving or removing a folder that holds one.
 - A file one of your `permissions.files` entries names.
 - Git metadata, `.servo.json`, or anywhere in shared temporary space.
 - A write-protected path in the workspace, such as git hooks and config.
-- A direct network connection, a deny rule, `/dev/tty`, or another program's
-  Unix socket.
+- A direct network connection, a deny rule, or another program's Unix socket.
 
 When a narrowly granted or unsandboxed run ends, Servo stops its process group
 so a background process it left does not keep access.
 
 One rerun may not be enough for a tool that writes to several folders one after
 another. Change configuration to grant broader access to every command.
+
+### Before a `!` line reads a secret
+
+The sandbox keeps commands away from the keychain, so a `!` line that names
+`servo secret get` would fail to read. In a pipeline it would not even fail: the
+line's status is the last program's, and that program would receive nothing.
+Servo asks before such a line runs, with two choices:
+
+| Choice | Effect |
+|---|---|
+| `Deny` | Nothing runs. |
+| `Run once without the sandbox` | The whole line runs with no confinement, including any script it calls. |
+
+Servo reads the words of the line, so it does not ask about a read hidden in a
+script, a variable, or an alias.
 
 ### Reruns in a headless run
 
@@ -583,6 +632,10 @@ attempt is a configuration error naming the file and key.
   configuration. A project file cannot do this. Disabling the `sandbox` plugin
   while `mode` still resolves to `macos` makes startup fail; set `mode: "none"`
   explicitly to opt out.
+- An unconfined command can read the environment of your other programs, Servo
+  included, so keeping a key out of the command's own environment does not hide
+  it. This covers `mode: "none"`, the default outside macOS, and a rerun you
+  approve to run without the sandbox.
 - Reads are broadly allowed outside the protected and `read_deny` paths, so a
   command can read ordinary files your account can read. The sandbox restricts
   writes, credential and history paths, process signalling, and egress. It is
@@ -596,9 +649,10 @@ attempt is a configuration error naming the file and key.
   project and approved that server.
 - A rerun approval covers one run. Change the policy in configuration for
   broader access.
-- `SERVO_BASH`, which hides `servo secret` from model-started commands, is a
-  guardrail rather than a security boundary. The executor's confinement and the
-  OS keychain's access controls are the boundary.
+- `SERVO_BASH`, which hides `servo secret` from model-started commands (not from
+  a command you run with `!`), is a guardrail rather than a security boundary.
+  The executor's confinement and the OS keychain's access controls are the
+  boundary.
 
 ## Recap
 

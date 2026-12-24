@@ -136,6 +136,8 @@ async fn attended<'a>(
         stream,
         monitor: Monitor::default(),
         reply: Reply::default(),
+        agents: crate::agents::Watch::default(),
+        offers: Offers::default(),
         dirty: false,
         arrived: false,
         resized: false,
@@ -534,7 +536,7 @@ async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
     keys.push(KeyCode::Enter);
     let after = step(&mut attended, &keys).await;
     assert!(
-        after.contains("~ Allowed for this session: npm test"),
+        after.contains("✦ Allowed for this session: npm test"),
         "{after}"
     );
     assert_eq!(

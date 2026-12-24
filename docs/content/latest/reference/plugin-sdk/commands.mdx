@@ -50,6 +50,7 @@ itself an unlisted variable.
 come from the host, never from the caller, so in-process and external commands
 see the same session wiring as `bash`. The token is the one held by whatever
 invoked the command, so what an external command starts speaks for that caller.
+`SERVO_BASH` is left off for a process of a command a person ran with `!`.
 
 `Invocation` carries `argv`, `cwd`, `env`, `stdin: Option<Vec<u8>>`,
 `session: Option<Arc<dyn SessionOps>>`, `call_id: Option<CallId>`, and

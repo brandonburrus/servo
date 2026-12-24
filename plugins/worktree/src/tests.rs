@@ -28,6 +28,12 @@ fn it_adds_the_two_slash_commands_and_nothing_the_model_can_run() {
         .map(|registered| registered.item().name())
         .collect();
     assert_eq!(slash, ["worktree", "branch"]);
+    let statuses: Vec<&str> = contributions
+        .statuses()
+        .iter()
+        .map(|registered| registered.item().id())
+        .collect();
+    assert_eq!(statuses, ["activity"]);
     assert!(contributions.commands().is_empty());
     assert!(contributions.hooks().is_empty());
 }

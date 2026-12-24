@@ -43,6 +43,15 @@ pub const PLUGIN_ID: &str = "sandbox";
 pub const EXECUTOR_ID: &str = "macos";
 
 const SUMMARY: &str = "macOS seatbelt: workspace, scratch, and linked history writes only";
+const READ_ONLY_SUMMARY: &str = "macOS seatbelt: read-only project, scratch writes only";
+
+fn summary(read_only: bool) -> &'static str {
+    if read_only {
+        READ_ONLY_SUMMARY
+    } else {
+        SUMMARY
+    }
+}
 
 /// The base sandbox plugin, for the CLI composition root.
 #[must_use]
@@ -68,6 +77,10 @@ impl Plugin for Sandbox {
         registry.executor(Arc::new(MacosExecutorFactory));
         Ok(())
     }
+
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "type": "object", "additionalProperties": false }))
+    }
 }
 
 struct MacosExecutorFactory;
@@ -91,6 +104,10 @@ impl ExecutorFactory for MacosExecutorFactory {
         Ok(())
     }
 
+    fn enforces_read_only(&self) -> bool {
+        true
+    }
+
     fn create(&self, context: &ExecutorContext) -> Result<Arc<dyn Executor>> {
         validate_policy(&context.policy)?;
         self.availability().map_err(|reason| {
@@ -105,7 +122,7 @@ impl ExecutorFactory for MacosExecutorFactory {
         ));
         #[cfg(unix)]
         {
-            let layout = Layout::from_context(context);
+            let layout = layout(context)?;
             let files = FileRules::new(context, &layout)?;
             files.check(problem_with)?;
             let broker = if context.policy.mode == NetworkMode::Allowlist {
@@ -130,9 +147,13 @@ impl ExecutorFactory for MacosExecutorFactory {
             };
             let watcher = Arc::new(watcher(context.audit.clone())?);
             Ok(Arc::new(MacosExecutor {
-                inner: ProcessExecutor::new(EXECUTOR_ID, ExecutorInfo::new(true, SUMMARY)),
+                inner: ProcessExecutor::new(
+                    EXECUTOR_ID,
+                    ExecutorInfo::new(true, summary(context.read_only)),
+                ),
                 profile,
                 files,
+                read_only: context.read_only,
                 home: context.home.as_deref().map(normalized),
                 broker,
                 watcher,
@@ -149,12 +170,12 @@ impl ExecutorFactory for MacosExecutorFactory {
                 reason.message()
             ))
         })?;
-        let layout = Layout::from_context(context);
+        let layout = layout(context)?;
         Ok(SandboxPosture::new(
             EXECUTOR_ID.to_owned(),
             true,
             true,
-            SUMMARY.to_owned(),
+            summary(context.read_only).to_owned(),
             None,
             layout.writable,
             layout.protected,
@@ -164,6 +185,22 @@ impl ExecutorFactory for MacosExecutorFactory {
             true,
             0,
         ))
+    }
+}
+
+/// The paths the session's profiles name, refused when its directory has become a
+/// way to somewhere else.
+fn layout(context: &ExecutorContext) -> Result<Layout> {
+    let layout = Layout::from_context(context);
+    match &layout.redirected {
+        Some(target) => Err(Error::Invalid(format!(
+            "{} now leads through a link to {}, where its commands would write. Remove the \
+             link if you did not make it. If you moved the directory, start a new session \
+             where it is now",
+            context.workspace.display(),
+            target.display(),
+        ))),
+        None => Ok(layout),
     }
 }
 
@@ -255,6 +292,7 @@ struct MacosExecutor {
     inner: ProcessExecutor,
     profile: Profile,
     files: FileRules,
+    read_only: bool,
     home: Option<PathBuf>,
     broker: Option<Arc<Broker>>,
     watcher: Arc<Watcher>,
@@ -351,7 +389,7 @@ impl Executor for MacosExecutor {
     }
 
     fn info(&self) -> ExecutorInfo {
-        ExecutorInfo::new(true, SUMMARY)
+        ExecutorInfo::new(true, summary(self.read_only))
     }
 
     fn posture(&self) -> SandboxPosture {
@@ -359,7 +397,7 @@ impl Executor for MacosExecutor {
             EXECUTOR_ID.to_owned(),
             true,
             true,
-            SUMMARY.to_owned(),
+            summary(self.read_only).to_owned(),
             None,
             self.profile.layout.writable.clone(),
             self.profile.layout.protected.clone(),
@@ -388,6 +426,7 @@ impl Executor for MacosExecutor {
                 protected: &self.profile.layout.protected,
                 write_denied: &self.profile.layout.write_denied,
                 write_denied_entries: &self.profile.layout.write_denied_entries,
+                read_deny: &self.profile.layout.read_deny,
                 home: self.home.as_deref(),
                 policy: &self.profile.policy,
             },
@@ -401,7 +440,8 @@ impl Executor for MacosExecutor {
         let capabilities = match spec.grant.take() {
             None => None,
             Some(Grant::Capabilities(capabilities)) => Some(capabilities),
-            Some(Grant::Unsandboxed) => {
+            // Nobody can lift read-only, so a session held to it stays confined.
+            Some(Grant::Unsandboxed) if !self.read_only => {
                 let child = self.inner.spawn(spec)?;
                 self.grants.fetch_add(1, Ordering::Relaxed);
                 return Ok(child);

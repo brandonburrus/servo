@@ -1,18 +1,29 @@
 //! What the command prints: tool listings, tool help, and call results.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use rmcp::model::{CallToolResult, ContentBlock, ResourceContents, Tool};
 use serde_json::{Value, json};
 
 use crate::args;
+use crate::command::read_only_refusal;
 use crate::escape::{escape, escape_json, escape_line};
 
 /// The longest description a listing line carries.
 const LISTING_WIDTH: usize = 100;
 
-/// The most tool lines one listing prints before pointing at `--grep`.
+/// The most tool lines one listing prints before pointing at `--grep` and `--all`.
 const LISTING_LIMIT: usize = 40;
+
+/// What stands before the description of a tool a read-only session cannot call.
+const REFUSED: &str = "[refused]";
+/// How alike a `--grep` pattern and a tool's name, or one word of it, have to be for
+/// the name to be offered when nothing matches.
+const CLOSE_ENOUGH: f64 = 0.8;
+
+/// The most names one "nothing matches" line offers.
+const SUGGESTIONS: usize = 5;
 
 /// A tool's one-line description for a listing: its first line, cut to fit.
 fn one_line(description: Option<&str>) -> String {
@@ -62,19 +73,53 @@ pub(crate) fn tool_lines<'a>(
 /// `with_usage` adds the usage block `--help` shows.
 #[cfg(test)]
 pub(crate) fn tool_list(server: &str, transport: &str, tools: &[Tool], with_usage: bool) -> String {
-    tool_list_matching(server, transport, tools, with_usage, None)
+    let narrow = Narrow::default();
+    tool_list_matching(server, transport, tools, false, with_usage, narrow)
 }
 
-/// The listing, optionally narrowed to tools whose name or description contains
-/// `grep` (case-insensitively). At most [`LISTING_LIMIT`] tools are printed, with
-/// the remaining count and the `--grep` hint after them.
+/// Which tools a listing shows.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Narrow<'a> {
+    /// Keep the tools whose name or description contains this, ignoring case.
+    pub grep: Option<&'a str>,
+    /// Print every tool kept, past [`LISTING_LIMIT`].
+    pub all: bool,
+}
+
+/// The names closest to `pattern`, best first, for a search that found nothing.
+fn close_names<'a>(pattern: &str, tools: &'a [Tool]) -> Vec<&'a str> {
+    let pattern = pattern.to_lowercase();
+    let mut scored: Vec<(f64, &str)> = tools
+        .iter()
+        .filter_map(|tool| {
+            let name = tool.name.to_lowercase();
+            let score = std::iter::once(name.as_str())
+                .chain(name.split(['_', '-', '.']))
+                .map(|word| strsim::jaro_winkler(&pattern, word))
+                .fold(0.0, f64::max);
+            (score >= CLOSE_ENOUGH).then_some((score, tool.name.as_ref()))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    scored
+        .into_iter()
+        .take(SUGGESTIONS)
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// The listing, narrowed as `narrow` asks. Unless every tool was asked for, at most
+/// [`LISTING_LIMIT`] are printed, with the remaining count and how to see them after.
+/// `read_only` marks the tools a read-only session cannot call.
 pub(crate) fn tool_list_matching(
     server: &str,
     transport: &str,
     tools: &[Tool],
+    read_only: bool,
     with_usage: bool,
-    grep: Option<&str>,
+    narrow: Narrow<'_>,
 ) -> String {
+    let Narrow { grep, all } = narrow;
     let server = escape_line(server);
     let transport = escape_line(transport);
     let mut out = String::new();
@@ -93,39 +138,75 @@ pub(crate) fn tool_list_matching(
         })
         .collect();
     matched.sort_by(|a, b| a.name.cmp(&b.name));
-    let shown = matched.len().min(LISTING_LIMIT);
+    let limit = if all { usize::MAX } else { LISTING_LIMIT };
+    let shown = matched.len().min(limit);
     let count = match (grep, total) {
         (Some(_), _) => format!("{} of {} tools", matched.len(), total),
         (None, 1) => "1 tool".to_owned(),
         (None, n) => format!("{n} tools"),
     };
     let _ = writeln!(out, "{server}: {transport} server, {count}");
+    let refused = |tool: &Tool| read_only && read_only_refusal(tool).is_some();
+    if matched.iter().take(shown).any(|tool| refused(tool)) {
+        let _ = writeln!(
+            out,
+            "{REFUSED} marks a tool this read-only session cannot call"
+        );
+    }
     if !matched.is_empty() {
         out.push('\n');
     }
+    let lines: Vec<(&str, Option<Cow<'_, str>>)> = matched
+        .iter()
+        .take(shown)
+        .map(|tool| {
+            let text = tool.description.as_deref();
+            let description = if refused(tool) {
+                let text = text.unwrap_or_default().trim_start();
+                Some(Cow::Owned(format!("{REFUSED} {text}")))
+            } else {
+                text.map(Cow::Borrowed)
+            };
+            (tool.name.as_ref(), description)
+        })
+        .collect();
     out.push_str(&tool_lines(
-        matched
+        lines
             .iter()
-            .take(shown)
-            .map(|tool| (tool.name.as_ref(), tool.description.as_deref())),
+            .map(|(name, description)| (*name, description.as_deref())),
     ));
     if matched.len() > shown {
         let _ = writeln!(
             out,
-            "\n... and {} more; run mcp-{server} --grep <pattern> to narrow the list",
+            "\n... and {} more; run mcp-{server} --grep <pattern> to narrow the list, \
+             or mcp-{server} --all to print every tool",
             matched.len() - shown
         );
+    }
+    if let Some(pattern) = grep
+        && matched.is_empty()
+        && total > 0
+    {
+        let _ = write!(out, "\nNothing matches \"{}\".", escape_line(pattern));
+        let close = close_names(pattern, tools);
+        if close.is_empty() {
+            let _ = writeln!(out, " Run mcp-{server} --all to list every tool.");
+        } else {
+            let names: Vec<_> = close.into_iter().map(escape_line).collect();
+            let _ = writeln!(out, " Close names: {}", names.join(", "));
+        }
     }
     if with_usage {
         let command = format!("mcp-{server}");
         let _ = write!(
             out,
             "\nUsage:\n  \
+             {command} --all                         list every tool\n  \
              {command} --grep <pattern>              list tools whose name or description matches\n  \
              {command} <tool> --help                 show a tool's description and input schema\n  \
              {command} <tool> --json '<object>'      call a tool with a JSON object\n  \
              {command} <tool> --json -               call a tool with a JSON object from stdin\n  \
-             {command} --<property> <value>          call a tool with scalar properties\n"
+             {command} <tool> --<property> <value>   call a tool with scalar properties\n"
         );
     }
     out

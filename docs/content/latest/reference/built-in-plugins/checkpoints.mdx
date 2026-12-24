@@ -14,7 +14,7 @@ configuration are never written. The default build links the plugin. Setting
 
 - The [`/undo`](/reference/slash-commands/undo/) slash command: list the
   session's restore points, put the files back to how they were before the one
-  you pick, and say what changed.
+  you pick and confirm, and say what changed.
 - A `tool_after` hook that records what each `bash` call changed, and a
   `tool_before` hook that records anything changed since the last call, before
   each call.
@@ -84,6 +84,10 @@ A child session a plugin starts takes no checkpoints of its own. The call in the
 parent that ran the child is recorded after it finishes, and that point holds
 whatever the child changed in the same checkout. A child whose working directory
 is outside the parent's project is not checkpointed.
+
+An [agent](/docs/use/agents/) goes on after the call that started it. What it
+changes in the same checkout is part of the next restore point the session records,
+so `/undo` can put those files back too.
 
 ## Keeping the history short
 

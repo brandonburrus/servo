@@ -27,8 +27,8 @@ pub(crate) struct Refused {
 }
 
 /// Sort `denials`. A sandbox says only that it refused a path, not which rule
-/// did, so the entries are matched again, against the session's checkout and the
-/// one the command ran in, which is what the sandbox holds them in.
+/// did, so the entries are matched again, against every checkout the sandbox holds
+/// them in.
 ///
 /// `files` is what the command ran with. An `ask` entry on a file it was let past
 /// is not what stopped it, so asking about that again would settle nothing.
@@ -38,12 +38,10 @@ pub(crate) fn sort(
     around: &Surroundings,
     files: &FileAccess,
 ) -> Refused {
-    let checkouts = [&around.checkout, &around.workspace];
-    let held: Vec<Held<'_>> = checkouts
-        .iter()
-        .enumerate()
-        .filter(|(index, checkout)| !checkouts[..*index].contains(checkout))
-        .flat_map(|(_, checkout)| {
+    let held: Vec<Held<'_>> = around
+        .checkouts()
+        .into_iter()
+        .flat_map(|checkout| {
             let places = PathPlaces::new(checkout, around.home.as_deref(), &around.writable);
             policy
                 .files
@@ -157,6 +155,7 @@ impl<'a> Held<'a> {
                 .files
                 .starts()
                 .iter()
+                .chain(self.files.links())
                 .any(|start| start.starts_with(path))
                 || self.folders.iter().any(|folder| folder.is_match(path))
                 || (self.has_folders_below() && self.files.starts().iter().any(below)))

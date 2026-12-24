@@ -1,10 +1,11 @@
 use async_trait::async_trait;
+use servo_agent_sdk::Redactor as _;
 use servo_agent_sdk::{PromptBlock, Registry};
 
 use super::*;
 
 fn env() -> PromptEnv {
-    PromptEnv::new("macos", "aarch64", "/Users/u/src/repo", "2026-12-09")
+    PromptEnv::new("macos", "aarch64", "/Users/u/src/repo")
 }
 
 /// The core base alone, which is what a build with no optional plugins has.
@@ -89,12 +90,12 @@ async fn the_prompt_is_the_draft_filled_in() {
 async fn the_environment_block_lists_one_field_per_line() {
     let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
-            prompt.text().contains(
-                "Environment:\n- os: macos\n- arch: aarch64\n- cwd: /Users/u/src/repo\n- date: 2026-12-09\n- shell: bash"
-            ),
-            "{}",
-            prompt.text()
-        );
+        prompt.text().contains(
+            "Environment:\n- os: macos (aarch64)\n- cwd: /Users/u/src/repo\n\nWhen the task"
+        ),
+        "{}",
+        prompt.text()
+    );
 }
 
 #[tokio::test]
@@ -102,7 +103,7 @@ async fn the_base_prompt_fits_its_budget() {
     // The workspace path is the one valid input with no natural length bound.
     let long_path = format!("/Users/someone/{}", "checkout-name/".repeat(18));
     assert!(long_path.len() > 250, "{}", long_path.len());
-    let long = PromptEnv::new("macos", "aarch64", long_path, "2026-12-09");
+    let long = PromptEnv::new("macos", "aarch64", long_path);
     let prompt = render(&long, &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         prompt.base_tokens() <= BASE_PROMPT_MAX_TOKENS,
@@ -188,7 +189,7 @@ async fn a_contribution_below_the_index_renders_between_the_environment_and_it()
     )
     .await;
     let text = prompt.text();
-    let environment = text.find("- shell: bash").expect("environment block");
+    let environment = text.find("- cwd: ").expect("environment block");
     let block = text.find("\n\nstatus").expect("the contribution");
     let index = text.find("installed on PATH").expect("the index");
     assert!(environment < block && block < index, "{text}");
@@ -359,9 +360,9 @@ async fn an_over_budget_prompt_names_its_largest_contributions() {
         "{warning}"
     );
 
-    // Largest first, and the base prompt is the largest part.
+    // Largest first, and this command index is larger than the base prompt.
     let top = prompt.top_contributors(1);
-    assert_eq!(top[0].id, CORE_BASE);
+    assert_eq!(top[0].id, CORE_INDEX);
 }
 
 /// A rendered prompt says which budget it was measured against, so a caller
@@ -437,4 +438,159 @@ async fn a_replaced_base_reports_no_files_from_the_block_it_replaced() {
 
     assert!(prompt.text().starts_with("chosen"), "{}", prompt.text());
     assert!(prompt.sources().is_empty());
+}
+
+/// Each section's text, under the id that names it.
+fn blocks(prompt: &Prompt) -> Vec<(&str, &str)> {
+    prompt
+        .sections()
+        .iter()
+        .map(|section| {
+            (
+                section.id.as_str(),
+                &prompt.text()[section.start..section.end],
+            )
+        })
+        .collect()
+}
+
+/// The sections name each block where it stands, in order, leaving out the blank
+/// lines that join them. The closing line is the base's second block.
+#[tokio::test]
+async fn sections_say_where_each_block_stands() {
+    let contributions = with_base(registry("jobs", vec![Stub::text("status", 50)]));
+    let prompt = render(
+        &env(),
+        &contributions,
+        &commands(),
+        SYSTEM_PROMPT_WARN_LIMIT,
+    )
+    .await;
+
+    let blocks = blocks(&prompt);
+    let ids: Vec<&str> = blocks.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, [CORE_BASE, "jobs.status", CORE_INDEX, CORE_BASE]);
+    let joined: Vec<&str> = blocks.iter().map(|(_, block)| *block).collect();
+    assert_eq!(joined.join("\n\n"), prompt.text());
+}
+
+/// What the host adds for an agent is named like what a plugin adds.
+#[tokio::test]
+async fn a_block_the_host_added_has_a_section() {
+    let about = HostBlock {
+        id: "agent.about".to_owned(),
+        order: 1_000,
+        text: "You are an agent.".to_owned(),
+    };
+    let prompt = render_with_blocks(
+        &env(),
+        &Contributions::default(),
+        &[],
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Some("chosen"),
+        &[about],
+    )
+    .await;
+
+    assert_eq!(
+        blocks(&prompt),
+        [
+            (CORE_BASE, "chosen"),
+            ("agent.about", "You are an agent."),
+            (CORE_BASE, CLOSING)
+        ]
+    );
+}
+
+/// A block with nothing in it has no line to name, so it has no section.
+#[tokio::test]
+async fn a_block_with_no_text_has_no_section() {
+    let prompt = render_with(
+        &env(),
+        &Contributions::default(),
+        &[],
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Some(""),
+    )
+    .await;
+    assert_eq!(blocks(&prompt), [(CORE_BASE, CLOSING)]);
+}
+
+/// A rewrite that changes a block's length moves the ranges after it with the
+/// text, and leaves the measured sizes alone.
+#[tokio::test]
+async fn a_rewrite_inside_a_block_keeps_every_range_true() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    let rewritten = prompt.rewritten(|text| *text = text.replace("aarch64", "[redacted]"));
+
+    assert!(rewritten.text().contains("- os: macos ([redacted])"));
+    let after = blocks(&rewritten);
+    assert_eq!(after.len(), prompt.sections().len());
+    let joined: Vec<&str> = after.iter().map(|(_, block)| *block).collect();
+    assert_eq!(joined.join("\n\n"), rewritten.text());
+    assert_eq!(rewritten.sizes(), prompt.sizes());
+}
+
+/// A match that runs from one block into the next is still taken out of the
+/// text, and no range is reported for what is left.
+#[tokio::test]
+async fn a_rewrite_across_two_blocks_leaves_no_range_to_trust() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    let rewritten =
+        prompt.rewritten(|text| *text = text.replace("repo\n\nThe commands", "[redacted]"));
+
+    assert!(
+        rewritten.text().contains("[redacted]"),
+        "{}",
+        rewritten.text()
+    );
+    assert!(
+        rewritten.sections().is_empty(),
+        "{:?}",
+        rewritten.sections()
+    );
+}
+
+#[tokio::test]
+async fn a_rewrite_that_changes_nothing_keeps_the_prompt() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    assert_eq!(prompt.rewritten(|_| {}), prompt);
+}
+
+/// The pattern redactor ends a string it changed with a line saying so. That line
+/// belongs to no block, and it is not a match across two of them.
+#[tokio::test]
+async fn the_redactors_notice_does_not_cost_the_sections() {
+    let prompt = render_with(
+        &env(),
+        &Contributions::default(),
+        &commands(),
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Some("deploy with key-12345-abcde please"),
+    )
+    .await;
+    let redactor = servo_agent_sdk::redaction::PatternRedactor::new();
+    let known = ["key-12345-abcde".to_owned()];
+    let rewrite = |text: &mut String| {
+        let redaction = redactor.redact(text, &known);
+        if redaction.count > 0 {
+            *text = redaction.text;
+        }
+    };
+
+    let rewritten = prompt.rewritten(rewrite);
+
+    assert!(
+        rewritten.text().ends_with("\n[redacted 1 secret(s)]"),
+        "{}",
+        rewritten.text()
+    );
+    assert!(!rewritten.text().contains("key-12345-abcde"));
+    let after = blocks(&rewritten);
+    assert_eq!(after.len(), 3, "{after:?}");
+    assert_eq!(after[0].0, CORE_BASE);
+    assert!(!after[0].1.contains("secret(s)"), "{after:?}");
+    assert_eq!(after[2], (CORE_BASE, CLOSING));
+    // Publishing redacts the stored prompt again, notice and all.
+    assert_eq!(rewritten.rewritten(rewrite), rewritten);
 }

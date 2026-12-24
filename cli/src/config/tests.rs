@@ -443,3 +443,23 @@ fn an_edit_is_refused_when_the_config_changed_meanwhile() {
         unstartable.message()
     );
 }
+
+#[test]
+fn the_editor_starts_a_new_file_as_the_other_writers_do() {
+    let (_dir, sources, path) = home(None);
+    let key = servo_agent_core::parse_config_key("theme").expect("a key");
+    servo_agent_core::set_user_config_key_if::<servo_agent_core::ConfigError>(
+        &sources,
+        &key,
+        &json!("light"),
+        |_| Ok(()),
+    )
+    .expect("the file is created");
+
+    let written = fs::read_to_string(path).expect("created");
+    let start = NEW_CONFIG_FILE.trim_end_matches("\n}\n");
+    assert!(written.starts_with(start), "{written}");
+    let seed: Value = serde_json::from_str(NEW_CONFIG_FILE).expect("JSON");
+    let published = servo_agent_core::config_json_schema(&[]);
+    assert_eq!(seed, json!({ "$schema": published["$id"] }));
+}

@@ -325,16 +325,16 @@ pub(super) fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
             keys.sort();
             keys.dedup();
             project_layers.clear();
-            skipped.push(ProjectTrustGate::new(root, keys));
+            skipped.push(ProjectTrustGate::new(root, keys).because(trust.why()));
         } else if sources.project_config == ProjectConfigPolicy::SkipUntrusted {
             for layer in &mut project_layers {
                 files::strip_gated(layer);
             }
-            skipped.push(ProjectTrustGate::new(root, gated_keys));
+            skipped.push(ProjectTrustGate::new(root, gated_keys).because(trust.why()));
         } else {
-            return Err(ConfigError::trust_required(ProjectTrustGate::new(
-                root, gated_keys,
-            )));
+            return Err(ConfigError::trust_required(
+                ProjectTrustGate::new(root, gated_keys).because(trust.why()),
+            ));
         }
     }
 

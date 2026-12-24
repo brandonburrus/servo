@@ -10,7 +10,8 @@ use crate::protocol::{
     ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect, Escalation,
     FinishReason, ForkedFrom, HookPoint, OutputAnnotation, PermissionAccess, PermissionDecision,
     PermissionId, PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId,
-    QuestionOutcome, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage, id_type,
+    QuestionOutcome, QueuedInput, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage,
+    id_type,
 };
 
 id_type! {
@@ -270,6 +271,9 @@ impl ErrorKind {
 pub enum NoticeKind {
     /// The context was compacted, or the request to compact it had nothing to do.
     Compaction,
+    /// A short status the harness tells the person, such as what a command did
+    /// or why it did nothing.
+    Feedback,
     /// A kind this build does not know, preserved verbatim.
     #[doc(hidden)]
     Other(String),
@@ -280,10 +284,10 @@ impl NoticeKind {
     #[must_use]
     pub fn new(raw: impl Into<String>) -> Self {
         let value = raw.into();
-        if value == "compaction" {
-            Self::Compaction
-        } else {
-            Self::Other(value)
+        match value.as_str() {
+            "compaction" => Self::Compaction,
+            "feedback" => Self::Feedback,
+            _ => Self::Other(value),
         }
     }
 
@@ -292,6 +296,7 @@ impl NoticeKind {
     pub fn as_str(&self) -> &str {
         match self {
             Self::Compaction => "compaction",
+            Self::Feedback => "feedback",
             Self::Other(raw) => raw,
         }
     }
@@ -604,6 +609,11 @@ pub enum WakeTrigger {
         /// How many jobs settled in this wake.
         count: usize,
     },
+    /// Agents this session started ended.
+    Agents {
+        /// How many ended.
+        count: usize,
+    },
     /// A trigger kind this build does not know, kept so a newer build's log
     /// stays readable and rewrites without dropping its metadata.
     Unknown {
@@ -623,6 +633,12 @@ impl Serialize for WakeTrigger {
             Self::BackgroundJobs { count } => {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("kind", "background_jobs")?;
+                map.serialize_entry("count", count)?;
+                map.end()
+            }
+            Self::Agents { count } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("kind", "agents")?;
                 map.serialize_entry("count", count)?;
                 map.end()
             }
@@ -653,12 +669,15 @@ impl<'de> Deserialize<'de> for WakeTrigger {
             .as_str()
             .ok_or_else(|| D::Error::custom("wake trigger kind must be a string"))?
             .to_owned();
-        if kind == "background_jobs" {
+        if matches!(kind.as_str(), "background_jobs" | "agents") {
             let count = map
                 .remove("count")
                 .ok_or_else(|| D::Error::missing_field("count"))?;
             let count = serde_json::from_value::<usize>(count).map_err(D::Error::custom)?;
-            return Ok(Self::BackgroundJobs { count });
+            return Ok(match kind.as_str() {
+                "agents" => Self::Agents { count },
+                _ => Self::BackgroundJobs { count },
+            });
         }
         Ok(Self::Unknown {
             kind,
@@ -709,7 +728,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 5;
+pub const EVENT_SCHEMA_VERSION: u32 = 6;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1038,6 +1057,15 @@ pub enum TransientPayload {
     /// Broadcast only: a command's output as it arrives, already redacted.
     #[serde(rename = "shell.output")]
     ShellOutput { shell_id: CallId, data: String },
+    /// Broadcast only: something a plugin is busy with now. The `session.notice` or
+    /// warning that says how it went takes its place, so it is never logged: a log
+    /// must not say that something is running which no longer is.
+    #[serde(rename = "session.progress")]
+    Progress { kind: NoticeKind, message: String },
+    /// Broadcast only: the messages that wait to be read, whole, each time the list
+    /// changes.
+    #[serde(rename = "queue.changed")]
+    QueueChanged { queue: Vec<QueuedInput> },
 }
 
 impl TransientPayload {
@@ -1049,6 +1077,8 @@ impl TransientPayload {
             Self::ModelDelta { .. } => "model.delta",
             Self::ToolOutput { .. } => "tool.output",
             Self::ShellOutput { .. } => "shell.output",
+            Self::Progress { .. } => "session.progress",
+            Self::QueueChanged { .. } => "queue.changed",
         }
     }
 }
@@ -1058,6 +1088,8 @@ const TRANSIENT_EVENT_TYPES: &[&str] = &[
     "model.delta",
     "tool.output",
     "shell.output",
+    "session.progress",
+    "queue.changed",
 ];
 
 event_payload! {
@@ -1206,6 +1238,19 @@ event_payload! {
         content: String,
         @serde(default, skip_serializing_if = "Option::is_none")
         trigger: Option<WakeTrigger>,
+        /// Whether it reached a turn that was already running, rather than
+        /// opening one.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        steered: bool,
+    },
+    /// What agents answered, read by the model right after the developer message
+    /// that says they ended. It is not the owner speaking: it runs no
+    /// `UserMessage` hooks and names no session title. An agent's answer has been
+    /// delivered exactly when a record like this names it.
+    AgentReport("agent.report") {
+        msg_id: MsgId,
+        content: String,
+        agents: Vec<crate::protocol::ReportedAgent>,
     },
     TurnStarted("turn.started") {
         turn_id: TurnId,
@@ -1322,6 +1367,19 @@ event_payload! {
         reply_sha256: Option<Sha256Hex>,
         interrupted: bool,
     },
+    /// A request the harness sent beside the conversation and got an answer to,
+    /// such as a compaction summary. It belongs to no turn and nothing of it is in
+    /// the transcript; it is recorded so what it used is counted.
+    ModelSideRequest("model.side_request") {
+        req_id: ReqId,
+        /// What it was for, such as `compaction`.
+        purpose: String,
+        provider: String,
+        model: String,
+        finish_reason: FinishReason,
+        usage: Usage,
+        latency_ms: u64,
+    },
     ModelError("model.error") {
         req_id: ReqId,
         error_kind: ErrorKind,
@@ -1427,6 +1485,33 @@ event_payload! {
         /// The spec it was started with, typed so readers do not parse an
         /// unvalidated JSON value.
         spec: ChildSpawnSpec,
+        /// The id of the agent this session belongs to, when it is one.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        agent_id: Option<String>,
+    },
+    /// An agent was started, or one that had ended was continued: `spec.task` is
+    /// what it was told. The last one before an `agent.ended` holds what the agent
+    /// may do, so a definition edited later cannot widen a stored agent.
+    AgentQueued("agent.queued") {
+        id: String,
+        label: String,
+        spec: ChildSpawnSpec,
+    },
+    /// An agent stopped working. One whose last `agent.queued` has no such record
+    /// after it was cut off by a crash.
+    AgentEnded("agent.ended") {
+        id: String,
+        state: crate::protocol::AgentState,
+        /// Its session. Absent for an agent that never got one.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        child_id: Option<SessionId>,
+        /// The turn that ended. Absent when none ran.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        turn: Option<TurnId>,
+        /// Whether nothing is owed to this session about it: the call that started
+        /// it printed the answer, or this session stopped it itself. Otherwise an
+        /// `agent.report` that names it has to follow.
+        reported: bool,
     },
     /// A change to the model's view of the transcript, applied by the context
     /// policy both live and when the log is read back.
@@ -1710,6 +1795,35 @@ pub struct ChildSpawnSpec {
     pub cwd: Option<String>,
     #[serde(default = "default_max_depth")]
     pub max_depth: u8,
+    /// Instructions added after the base prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    /// The skills it has read when it starts, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::ReasoningEffort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<crate::protocol::AgentDefinition>,
+    /// Whether it started with a copy of this session's conversation.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fork: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only: bool,
+    /// Whether nothing held it to `read_only`: the owner allowed that.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unenforced: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::protocol::SpendLimits::is_empty"
+    )]
+    pub limits: crate::protocol::SpendLimits,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<crate::protocol::AgentWorktree>,
+    /// How many agents could work at once below the top session, when that is who
+    /// started this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_running: Option<usize>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -1729,6 +1843,16 @@ impl ChildSpawnSpec {
             granted: None,
             cwd: None,
             max_depth: crate::DEFAULT_MAX_DEPTH,
+            instructions: None,
+            skills: Vec::new(),
+            effort: None,
+            definition: None,
+            fork: false,
+            read_only: false,
+            unenforced: false,
+            limits: crate::protocol::SpendLimits::default(),
+            worktree: None,
+            max_running: None,
         }
     }
 

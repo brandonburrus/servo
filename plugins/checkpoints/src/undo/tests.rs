@@ -169,6 +169,29 @@ async fn pressing_escape_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_picked_change_is_restored_only_after_a_second_answer() {
+    let project = after_one_edit().await;
+    // Keep, which is the row an Enter would take, and Esc.
+    for answer in [Some(0), None] {
+        let surface = Surface::answering([Some(0), answer]);
+        run(&project, &surface, "").await;
+
+        let asked = surface.asked.lock().unwrap();
+        let (title, rows) = asked.as_ref().expect("asked before restoring");
+        assert_eq!(title, "Restore the files to before this change?");
+        assert_eq!(rows[0].label, "Keep");
+        assert_eq!(rows[1].label, "Restore");
+        assert_eq!(
+            rows[1].detail.as_deref(),
+            Some("to just before: Edit the readme")
+        );
+        assert_eq!(project.read("README").as_deref(), Some("changed\n"));
+        assert!(surface.text().contains("Nothing was changed"));
+        assert_eq!(Notes::shared().take(&project.plugin_dir()), None, "no note");
+    }
+}
+
+#[tokio::test]
 async fn a_pick_that_is_not_in_the_list_changes_nothing() {
     let project = after_one_edit().await;
     let surface = Surface::choosing(Some(7));

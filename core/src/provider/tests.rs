@@ -582,6 +582,55 @@ fn a_body_that_asks_for_a_discarded_answer_is_refused_before_any_key_is_read() {
     allowed.resolve("local/qwen3").expect("and at a switch");
 }
 
+/// The summarizer is offered no tool, and an endpoint refuses a tool knob without
+/// one. The session's own requests keep what the endpoint is configured with.
+#[tokio::test]
+async fn the_summarizer_is_not_sent_the_tool_knobs_its_endpoint_sets() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let user = dir.path().join("config.json");
+    std::fs::write(
+        &user,
+        serde_json::json!({"providers": {"local": {
+            "base_url": "http://127.0.0.1:1/v1",
+            "api_key_env": "K",
+            "extra_body": {
+                "tool_choice": "required",
+                "parallel_tool_calls": true,
+                "route": "fast",
+            },
+        }}})
+        .to_string(),
+    )
+    .expect("write");
+    let sources = Sources::new(dir.path())
+        .with_user_config(user)
+        .with_env("K", "k");
+    let config = load(&sources, Some("local/qwen3")).expect("loads");
+    let host = ConfiguredProviders::new(config, sources.env, None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let request = servo_agent_sdk::ModelRequest::new(
+        "sum up".to_owned(),
+        vec![servo_agent_sdk::Message::user("the work".to_owned())],
+        Vec::new(),
+        serde_json::Map::new(),
+        None,
+        false,
+        servo_agent_sdk::Media::default(),
+    );
+
+    for (provider, knobs) in [
+        (host.resolve_summarizer().expect("resolves").0, false),
+        (host.resolve("local/qwen3").expect("resolves").0, true),
+    ] {
+        provider.prepare().await.expect("ready");
+        let wire = provider.encode(&request).expect("encodes");
+        let body: serde_json::Value = serde_json::from_slice(&wire.body).expect("JSON");
+        assert_eq!(body["route"], "fast");
+        assert_eq!(body.get("tool_choice").is_some(), knobs, "{body}");
+        assert_eq!(body.get("parallel_tool_calls").is_some(), knobs, "{body}");
+    }
+}
+
 #[tokio::test]
 async fn a_lazy_provider_does_not_read_the_store_until_first_use() {
     let mut sources = Sources::new(std::env::temp_dir());

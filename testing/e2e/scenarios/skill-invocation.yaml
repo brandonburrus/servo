@@ -1,5 +1,5 @@
 # Who may invoke a skill is honored where the model is: the prompt names only the
-# skills it may load, `skill ls` shows it the same, and asking for one that only the
+# skills it may load, `servo skill ls` shows it the same, and asking for one that only the
 # user may run is refused with a pointer to the slash command, not loaded.
 reply:
   - assert:
@@ -10,7 +10,7 @@ reply:
     tool_calls:
       - name: bash
         arguments:
-          command: "skill ls | grep -c held || true"
+          command: "servo skill ls | grep -c held || true"
           description: "Count the held skill in the listing"
   - assert:
       messages: 4
@@ -18,7 +18,7 @@ reply:
     tool_calls:
       - name: bash
         arguments:
-          command: "skill load held; echo \"code=$?\""
+          command: "skill held; echo \"code=$?\""
           description: "Ask for the skill held back"
   - assert:
       messages: 6

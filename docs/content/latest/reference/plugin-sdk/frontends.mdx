@@ -30,6 +30,10 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn subcommands(&self) -> Vec<CommandDoc> { Vec::new() }
     fn cancellable(&self) -> bool { false }
     fn echoed(&self) -> bool { true }
+    async fn completions(&self, args: &str, services: &dyn FrontendServices,
+                         session: Arc<dyn SessionHandle>) -> Vec<Completion> {
+        Vec::new()
+    }
     async fn run(&self, args: &str, services: &dyn FrontendServices,
                  session: Arc<dyn SessionHandle>) -> Result<()>;
 }
@@ -40,6 +44,14 @@ conversation, where a typed line goes. A command whose answer is kept out of the
 conversation returns `false`, as `/btw` does, so nothing of it is left on
 screen. The line is still kept for recall.
 
+`completions` offers ways to finish what is typed after the command's name,
+for a frontend that lists them. `args` is that text. A `Completion` is built with
+`Completion::new(value, detail)`, and `with_label` shows something else in place
+of the value. Taking a row replaces everything after the name with `value`. The
+terminal interface asks as the person types, one question at a time, so the
+method must only read: nothing it prints, asks, or switches through `services`
+happens. The default offers nothing.
+
 `cancellable` says a person may cancel the command with Esc or Ctrl-C while it
 runs. A frontend awaits a command, so one that waits on something slow would
 otherwise hold the surface until it is done.
@@ -47,9 +59,12 @@ otherwise hold the surface until it is done.
 A command that answers `true` is dropped where it waits, so it must commit
 nothing until it has finished, and it must not read keys of its own (`ask` and
 `pick`). The terminal interface keeps drawing while it waits, drops the command
-on Esc or Ctrl-C, says `` `/name` was cancelled; nothing was changed``, and
-ignores every other key typed meanwhile. The default is `false`: the command
-runs to the end, as before.
+on Esc or Ctrl-C, and ignores every other key typed meanwhile. The default is
+`false`: the command runs to the end, as before.
+
+A cancelled command is reported as `/name was cancelled; nothing was changed`.
+When it had shown a compaction with `progress`, that line becomes
+`Compaction cancelled; nothing was changed.` instead.
 
 `Frontend::install` is called once before `run` with every slash command the
 enabled plugins contributed, aliases included; a surface that never routes
@@ -73,6 +88,7 @@ every workspace the surface opens (`Theme::dark()` by default).
 | `print` | Write a line to the frontend's output. |
 | `warn` | Show a `Warning` (`message` and a required `hint`) as a warning, drawn the way the frontend draws its own. The TUI draws `▲ Warning:` with a `✦ Hint:` row below; the default prints `Warning: <message>`. |
 | `notice` | Show a `NoticeKind` and `message` that needs no action, where the command carried on. `NoticeKind::Compaction` is the current kind. The TUI draws it as a dim `▰` with no label or hint; the default prints the message plainly and ignores the kind. |
+| `progress` | Show what the command is busy with now, as a `NoticeKind` and `message`. A `notice` of the same kind, or a `warn`, takes its place and says how it went. The TUI rewrites the one line; the default shows nothing. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
@@ -80,7 +96,7 @@ every workspace the surface opens (`Theme::dark()` by default).
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
-| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
+| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::parts(title, parts)` is `PagePart` values drawn one under the other: `Text { text, marker }` as given, its `marker` shown at the right and repeated while the part is scrolled through, `Note { text }` dimmed, and `Rule`, a line across the page; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
 | `sessions` | The `Sessions` to create, resume, list, fork, or close sessions. |
 | `control`, `surfaces`, `config`, `plugins`, `worktrees` | The host's optional capabilities, each `None` when the host has none. |
 | `switch_to` | Open a session and move the frontend to it once the command returns. It takes `SwitchTo::Stored(StoredSession::new(id))`, for a stored session's id or a prefix that names one, or `SwitchTo::New(NewSession)`, and returns `Switched { id, cwd }`. The session is opened before it answers, so a command hears `Error::Locked` for one another process is writing. The frontend says the warnings the session was opened with, and what the command printed goes with it. |
@@ -126,7 +142,7 @@ one of four slots from the live session state:
 |---|---|
 | `PromptAdornmentSlot` | `AboveLeft`, `AboveRight`, `BelowLeft`, or `BelowRight`; `ALL` lists all four, and `as_str()` spells them `above-left`, `above-right`, `below-left`, `below-right`. |
 | `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. |
-| `PromptAdornmentEnv` | Per-frame state: `cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, and `tick`. |
+| `PromptAdornmentEnv` | Per-frame state: `cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, `agents` (queued or working below the session), and `tick`. |
 | `PromptAdornment` | `Send + Sync`; `id()`, `slot()`, `order()` (default `0`), and `render(&PromptAdornmentEnv) -> Option<Vec<PromptAdornmentSpan>>`. |
 
 Rendering must be a pure function of the environment: the same environment
@@ -145,8 +161,10 @@ clock is always visually last at the right edge, and the two below slots use the
 reserved blank row under the field, hidden while `/keybinds` is open.
 
 Its built-in `BackgroundJobs` adornment draws the accent wedge spinner and dim
-`Background Job(s): N` in `above-right` while background jobs run; the terminal
-merges it before plugin adornments. On a narrow terminal the clock sheds first,
+`Background Jobs: N` in `above-right` while background jobs run, and `Agents: N`
+while agents are queued or working. With both it draws
+`Agents: 2 / Background Jobs: 1`. The terminal merges it before plugin
+adornments. On a narrow terminal the clock sheds first,
 then whole right-edge pieces from the front, then trailing left-row pieces while
 more than one remains; the last left piece clips to the available cells rather
 than vanishing.
@@ -233,6 +251,10 @@ statuses.
 | `attachments` | none | `with_attachments` | Files the first turn will carry. A kind the model is declared not to take is refused before a session is stored; the frontend still sends them with the turn. |
 | `forward` | `None` | `with_forward` | An `EventSink` that receives the session's events besides the log. |
 
+`Sessions::close` on a handle that is already closed does nothing. A command can
+close the session it runs in, as `/worktree rm` does, before the surface showing
+it closes it too.
+
 `EventSink::write` takes one stamped `Event` and must not block;
 `wants_transient` says whether it needs uncommitted events, and `sync` flushes
 it. `DiscardEvents` is the sink that drops everything.
@@ -272,10 +294,11 @@ open session loaded, for the same switch; `None` leaves the frontend's own.
   session's lock that never waits, so the answer is true only of the moment it
   was asked. A holder that has not yet written its process id is reported as `0`.
   The default answers `None`.
-- `WorktreeAdmin::remove_worktree` removes a worktree the host created, never
-  forced. A worktree a live session holds, one with uncommitted changes, and one
-  another tool created are refused. The branch it had checked out is deleted only
-  when git agrees it is merged.
+- `WorktreeAdmin::remove_worktree` removes a worktree the host created. A
+  worktree a live session holds and one another tool created are refused. One
+  with uncommitted changes is refused unless `force` is `true`, which deletes
+  them: pass it only after a person has confirmed. The branch it had checked out
+  is deleted only when git agrees it is merged.
 
 ### Administration
 
@@ -343,6 +366,8 @@ pub trait SessionRef: Send + Sync {
     fn sandbox(&self) -> Option<SandboxPosture>;
     fn approval_report(&self) -> Option<ApprovalReport>;
     fn reasoning(&self) -> ReasoningInfo;
+    fn title(&self) -> Option<String>;
+    fn activity(&self) -> Activity;
 }
 
 #[async_trait]
@@ -354,6 +379,7 @@ pub trait SessionOps: SessionRef {
     async fn context(&self) -> Result<ContextInfo>;
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
+    async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
 }
 
 #[async_trait]
@@ -381,6 +407,9 @@ pub trait SessionDriver: SessionOps {
         reply: QuestionReply,
     ) -> Result<()>;
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    async fn watch(&self, from: WatchFrom) -> Result<Watched>;
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
+    async fn take_queued(&self, id: &QueueId) -> Result<Input>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
@@ -420,7 +449,8 @@ A plugin uses the service to start, inspect, wait for, kill, and stop a
 session's jobs, and can arm a non-blocking `wake` watch that calls the listener
 installed with `set_wake_listener` when the selected jobs settle; the host turns
 that wake into a developer message the model reads as a developer-role turn. The
-[background jobs concept](/docs/use/background-jobs/) describes the lifecycle.
+[jobs reference](/reference/built-in-plugins/jobs/#session-lifetime) describes the
+lifecycle.
 
 `redact_text` removes what the host would scrub from text a plugin read itself,
 such as a job log, before showing it to a person or the model. `sandbox` returns
@@ -465,15 +495,48 @@ backwards. `StreamItem` serializes with a `type` of `event` or `lagged`, and
 omits `queued_at_unix_us` when it is `None`. `ask` on a session's own turn
 returns `Error::Reentrant`.
 
+`watch` is how a surface joins a session that is already working. It returns
+`Watched { moment, events }`. The `Moment` holds a `page` of the newest committed
+events, the reply and command output still arriving (`live`), approvals,
+permission questions, and other questions nobody has answered (`waiting`), messages
+the model has not read (`queue`), and the `position` of the last committed event. `events` continues from
+that moment, with nothing missed and nothing repeated.
+
+`page`, `waiting`, and `live` hold ordinary events, so a surface folds them as it
+folds the stream. Apply `page` first, then any `waiting` event the page does not
+hold, then `live`. A running command's output in `live` is its last 64 KiB.
+
+`WatchFrom::Newest(limit)` starts with about `limit` events. `WatchFrom::After(seq)`
+gives a surface that was here before the committed events it missed, and is
+refused when the log has not reached `seq`. `history(before, limit)` returns the
+page that ends just before `before`. A `HistoryPage` says with `more` whether
+older events remain, and starts where no tool call is open.
+
+A page holds at most 8 MiB of events, or one round of a turn when that alone is
+longer. After a long absence `WatchFrom::After(seq)` can therefore start later than
+`seq + 1`. Read the events between with `history`.
+
+`take_queued(id)` takes back a message named in `queue`, with its text as it was
+typed and its files. A message the session has started on is no longer in `queue`
+and is refused, so it is either edited or run.
+
+`activity` answers without waiting: `busy` while a turn or a person's command runs,
+a turn is queued, or the session is ending; `ended` once its hooks have run and its
+log is closed; `turn_ms`, how long the current turn has run; and `last`, a shared
+`Arc<TurnOutcome>` of the turn that ended last. `title` is what a session listing shows.
+
+Test and custom handles inherit defaults: `watch`, `history`, and `take_queued`
+return an `Invalid` error, `activity` is idle, and `title` is `None`.
+
 `reload` is the explicit refresh behind `/reload`: it is refused while a turn is
 running, rebuilds config, plugins, prompt, dispatcher, provider, executor,
 hooks, commands, and context policy as one transaction, commits
 `session.reloaded` on success, and returns `ReloadReport` with the new prompt
 hash/blob, enabled plugins, the names of the rebuilt slash commands, and
-`warnings` as typed `Warning` values (message and required hint) for the person at the surface. The report is serializable data; read
+`warnings` as typed `Warning` values (message and required hint) for the person at the surface. `attention` holds those of them to show even where the rest are not: how commands are confined changed, a setting is ignored, or the reasoning effort was cleared. The report is serializable data; read
 the rebuilt slash commands, prompt adornments, and live statuses from
 `SessionSurfaces`. Build one with `ReloadReport::new(sha256, blob)` followed by
-`with_plugins`, `with_slash_commands`, and `with_warnings`.
+`with_plugins`, `with_slash_commands`, `with_warnings`, and `with_attention`.
 
 Its default implementation returns an unsupported error so test and custom
 handles need not implement it. A failed reload leaves previous state untouched.
@@ -491,6 +554,12 @@ edit can name, with its id, `user` or `assistant` role, and size in bytes),
 `last_input_tokens`, the model's `limit`, the summarizer model's
 `summarizer_limit`, and the `edits` so far.
 
+An entry's `tool_calls` is true for an assistant message that called tools, so
+the last one of a turn that did not is the turn's answer. `measured_edits` is how
+many of the `edits` the request behind `last_input_tokens` already carried. When
+`edits` holds more than that, the count describes a context that has since
+changed.
+
 `edit_context` commits a `context.edit` built with `ContextEdit::drop_messages`
 , `summarize`, `pin`, or `unpin`; an edit that names no message, a message the
 session does not hold, or a summary with no text is refused and commits nothing.
@@ -501,6 +570,27 @@ characters; an id the session does not hold is refused. Unlike `snapshot`, they
 work from the handle a command runs with, because a command cannot ask the
 session it runs inside; the handle a frontend drives delegates to it. A child
 handle uses the defaults, which return an error.
+
+`ask_summarizer` sends one request to the `summarizer` model role, outside the
+conversation, and answers with a `SummarizerReply`:
+
+```rust
+let reply = session
+    .ask_summarizer(SummarizerRequest::new("compaction", instructions, input))
+    .await?;
+```
+
+- The first argument is the `purpose` recorded in the `model.side_request` event.
+  `instructions` is sent as the system prompt and `input` as the one user
+  message.
+- `SummarizerReply` carries `text`, `end` (a `ReplyEnd`), and `usage`. Treat the
+  text as an answer only when `end` is `Complete`.
+- No session is started and no tool is offered, so text in `input` cannot make
+  anything run. No `ModelRequest` or `ModelResponse` hook sees the request, but
+  the session's redaction applies to what is sent and what comes back.
+- A failure worth retrying is retried. Several requests may be out at once, and
+  dropping the future abandons its request.
+- The default returns an error, and so does a child's handle.
 
 `ephemeral_fork` returns a handle on a copy of the session that lives only in
 memory, for a question that must leave nothing behind (`/btw` uses it). The copy
@@ -554,6 +644,13 @@ values (`id`, `bytes`, estimated `tokens`), the total and the base in tokens, th
 budget, the `system_prompt_warn_limit`, and the `warning` startup would give when the
 prompt is over it. The session publishes it when it starts and again after a reload, so
 it answers while a turn runs and never reflects a hook that rewrote one request's prompt.
+
+Its `sections` say where each contribution's block stands in `text`, in order, as a
+`PromptSection` of `id`, `start`, and `end`: byte offsets, `end` not included. The blank
+line that joins two blocks belongs to neither. A contribution that renders two blocks
+appears twice, as `core.base` does. When a redacted secret straddles two blocks, no range
+can be trusted and `sections` is empty. It is also empty for an agent started with
+`--fork`, which sends its parent's prompt as it was.
 
 `inspect` returns an `Inspection` of every committed message, including a developer
 message and a person's finished shell command: its `id`, `role`, size in `bytes` and

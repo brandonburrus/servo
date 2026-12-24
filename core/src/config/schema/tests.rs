@@ -1095,6 +1095,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
 
     let rate = || json!(1.5);
     let mut keys = vec![
+        ("$schema", json!("x"), Project, Reload),
         ("model", json!({}), Project, NextSession),
         ("model.default", json!("p/m"), Project, NextSession),
         ("model.summarizer", json!("p/m"), Project, Reload),
@@ -1297,7 +1298,7 @@ fn gated_plugin_keys_are_listed_before_gated_provider_keys() {
 /// open.
 fn entries_under(at: &str, node: &'static Node, found: &mut Vec<(String, &'static Entry)>) {
     match node {
-        Node::Object(fields) | Node::StringOrObject(fields) | Node::OpenObject(fields) => {
+        Node::Object(fields) | Node::OneOfOrObject(_, fields) | Node::OpenObject(fields) => {
             for field in *fields {
                 let key = join(at, field.name);
                 entries_under(&key, &field.node, found);
@@ -1365,7 +1366,7 @@ fn the_core_roots_are_listed_from_the_tree_in_its_order() {
         ),
     ];
     assert_eq!(names::<2>(&tree), ["b", "a"]);
-    assert_eq!(CORE_ROOTS.first(), Some(&"model"));
+    assert_eq!(CORE_ROOTS.first(), Some(&"$schema"));
 }
 
 #[test]

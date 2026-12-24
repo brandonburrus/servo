@@ -20,6 +20,16 @@ pub(crate) const METHOD_INHERIT: &str = "permissions.inherit";
 /// The session answers from memory, so one that has not by now is not going to.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// Whether a file entry is read against a checkout.
+pub(crate) fn is_relative(pattern: &str) -> bool {
+    !pattern.starts_with(['/', '~'])
+}
+
+/// The relative `pattern`, as an entry about `checkout` alone.
+pub(crate) fn anchored(checkout: &Path, pattern: &str) -> String {
+    format!("{}/{pattern}", checkout.display())
+}
+
 /// One entry in force in the calling session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct InheritedEntry {
@@ -85,12 +95,11 @@ impl Inherited {
             .filter(|entry| {
                 entry.pattern.kind == PermissionKind::File
                     && entry.verdict != PermissionVerdict::Allow
-                    && !entry.pattern.pattern.starts_with(['/', '~'])
+                    && is_relative(&entry.pattern.pattern)
             })
             .cloned()
             .map(|mut entry| {
-                entry.pattern.pattern =
-                    format!("{}/{}", self.checkout.display(), entry.pattern.pattern);
+                entry.pattern.pattern = anchored(&self.checkout, &entry.pattern.pattern);
                 entry
             })
             .collect();

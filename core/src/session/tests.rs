@@ -124,7 +124,7 @@ fn started(set: SessionSettings, cwd: &Path, sink: Arc<dyn crate::EventSink>) ->
     Session::start(
         set,
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -164,7 +164,7 @@ async fn a_close_before_the_first_turn_leaves_the_commands_where_they_were() {
     let mut session = Session::start(
         settings,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -286,7 +286,7 @@ async fn the_first_sink_failure_is_readable_from_the_session() {
     let mut session = Session::start(
         settings(&cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -358,7 +358,7 @@ async fn a_model_switch_is_committed_and_used_from_the_next_turn() {
     let mut session = Session::start(
         set,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -404,7 +404,7 @@ async fn a_switch_before_the_first_message_is_what_the_identity_records() {
     let mut session = Session::start(
         set,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -466,7 +466,7 @@ fn session_with_settings(
     Session::start(
         set,
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -801,7 +801,7 @@ async fn resume_keeps_a_supported_effort_lets_the_flag_win_and_clears_an_unsuppo
 
     let render = || {
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -916,7 +916,7 @@ async fn resume_restores_each_provider_models_remembered_effort() {
 
     let render = || {
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -1012,7 +1012,7 @@ fn resume_effort_session(
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
     let prompt = futures::FutureExt::now_or_never(crate::prompt::render(
-        &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+        &PromptEnv::new("linux", "x86_64", "."),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
@@ -1925,6 +1925,7 @@ fn an_owner_that_did_not_write_the_record_waits_for_the_one_that_did() {
                     child_id: "sess_child".into(),
                     kind: servo_agent_sdk::ChildKind::Child,
                     spec: servo_agent_sdk::ChildSpawnSpec::new("go"),
+                    agent_id: None,
                 });
             }
             let _ = done.send(());
@@ -2150,7 +2151,7 @@ async fn the_next_turn_asks_the_model_the_session_switched_to() {
     let mut session = Session::start(
         set,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -2228,7 +2229,7 @@ async fn a_model_switch_seeds_redaction_with_the_new_providers_credentials() {
     let mut session = Session::start(
         set,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -2381,7 +2382,7 @@ async fn switching_to_the_model_in_use_commits_nothing() {
     let mut session = Session::start(
         set,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -2672,7 +2673,7 @@ async fn a_model_that_does_not_resolve_leaves_the_session_alone() {
     let mut session = Session::start(
         set,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -2722,7 +2723,7 @@ async fn a_switch_the_log_could_not_record_leaves_the_model_alone() {
     let mut session = Session::start(
         set,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -2763,7 +2764,7 @@ async fn a_switch_reaches_the_selector_a_child_inherits() {
     let mut session = Session::start(
         set,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -2901,7 +2902,7 @@ async fn a_tool_output_spill_file_is_redacted() {
     let mut session = Session::start(
         settings(cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -2963,7 +2964,7 @@ async fn endpoint_secrets_are_redacted_from_session_output_spill_transcript_and_
     let mut session = Session::start(
         settings(&cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -3087,7 +3088,7 @@ async fn a_prompt_a_hook_rewrote_that_cannot_be_stored_is_an_error() {
             ..settings(&cwd)
         },
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -3358,7 +3359,7 @@ fn session_with(cwd: &Path, keeps: &Keeps, provider: Arc<dyn Provider>) -> Sessi
     Session::start(
         settings(cwd),
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -3540,7 +3541,7 @@ async fn a_reply_the_sink_refused_after_recording_it_is_still_answered() {
     let mut session = Session::start(
         settings(&cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -3708,7 +3709,7 @@ async fn a_reused_call_id_the_sink_refused_is_answered_again() {
     let mut session = Session::start(
         settings(&cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -3748,7 +3749,7 @@ async fn a_turn_the_sink_refused_to_open_is_still_closed() {
     let mut session = Session::start(
         settings(&cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -3793,7 +3794,7 @@ async fn a_turn_the_sink_refused_to_close_is_not_closed_twice() {
     let mut session = Session::start(
         settings(&cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -3838,7 +3839,7 @@ async fn a_result_the_sink_refused_after_recording_it_is_not_answered_twice() {
     let mut session = Session::start(
         settings(&cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -3904,7 +3905,7 @@ async fn an_abandoned_turn_stops_the_command_it_was_running() {
     let mut session = Session::start(
         settings(&cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -4691,7 +4692,7 @@ fn instructed_prompt() -> crate::prompt::Prompt {
     contributions.add(registry);
     // Nothing here waits on a runtime, and this is built by synchronous helpers.
     futures::FutureExt::now_or_never(crate::prompt::render(
-        &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+        &PromptEnv::new("linux", "x86_64", "."),
         &contributions,
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
@@ -4887,7 +4888,7 @@ fn session_watched(
             ..settings(cwd)
         },
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -7266,7 +7267,7 @@ async fn a_resumed_session_continues_the_conversation_the_log_recorded() {
     let mut resumed = Session::resume(
         settings(&cwd),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -7699,7 +7700,7 @@ async fn a_resume_that_changed_the_model_says_so_in_the_log() {
     let _resumed = Session::resume(
         switched,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -8435,7 +8436,7 @@ async fn a_reply_is_redacted_before_it_is_stored_or_delivered() {
     let mut session = Session::start(
         config,
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -8503,7 +8504,7 @@ async fn a_host_redacted_prompt_is_stored_and_hashed_with_the_request() {
     let mut config = settings(&cwd);
     config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
     let prompt = crate::prompt::render(
-        &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+        &PromptEnv::new("linux", "x86_64", "."),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
@@ -9896,7 +9897,7 @@ where
 
 fn reload_prompt(text: &str) -> crate::prompt::Prompt {
     futures::FutureExt::now_or_never(crate::prompt::render(
-        &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+        &PromptEnv::new("linux", "x86_64", "."),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
@@ -9928,6 +9929,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         approval: None,
         permissions: None,
         warnings: Vec::new(),
+        ignored: Vec::new(),
         on_commit: None,
     }
 }
@@ -10201,7 +10203,7 @@ fn reloading_to(
         let mut fresh = refresh(
             &cwd,
             futures::FutureExt::now_or_never(crate::prompt::render(
-                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &PromptEnv::new("linux", "x86_64", "."),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
                 SYSTEM_PROMPT_WARN_LIMIT,
@@ -10277,7 +10279,7 @@ async fn reload_warnings(
     before: Posed,
     after: Posed,
     host: &[&str],
-) -> Vec<servo_agent_sdk::Warning> {
+) -> servo_agent_sdk::ReloadReport {
     let cwd = tempfile::tempdir().expect("temp dir");
     let shell =
         |executor: Posed, cwd: &Path| Shell::new(Arc::new(executor), ShellSettings::new(cwd));
@@ -10300,50 +10302,65 @@ async fn reload_warnings(
         let mut fresh = refresh(&path, reload_prompt("before"));
         fresh.shell = shell(Posed(name, network.clone()), &path);
         fresh.warnings.clone_from(&host);
+        fresh.ignored = host
+            .iter()
+            .filter(|warning| warning.message.ends_with("is ignored"))
+            .cloned()
+            .collect();
         Ok(fresh)
     })));
-    session
-        .reload()
-        .await
-        .expect("a warning never stops it")
-        .warnings
+    session.reload().await.expect("a warning never stops it")
 }
 
 #[tokio::test]
 async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
     use servo_agent_sdk::NetworkMode::{Allowlist, Off};
-    let warnings = reload_warnings(
+    let report = reload_warnings(
         Posed("tight", policy(Off, &[], &[])),
         Posed(
             "loose",
             policy(Allowlist, &["a.test:443", "b.test"], &["c.test"]),
         ),
-        &["a plugin warned"],
+        &["a plugin warned", "a setting is ignored"],
     )
     .await;
-    let shown: Vec<_> = warnings
-        .iter()
-        .map(|warning| warning.message.as_str())
-        .collect();
+    let messages = |warnings: &[servo_agent_sdk::Warning]| -> Vec<String> {
+        warnings
+            .iter()
+            .map(|warning| warning.message.clone())
+            .collect()
+    };
+    let confinement = [
+        "the sandbox executor changed from tight to loose",
+        "the sandbox network policy changed from off to \
+             allowlist, allow a.test:443 b.test, deny c.test",
+    ];
     assert_eq!(
-        shown,
+        messages(&report.warnings),
         [
-            "a plugin warned",
-            "the sandbox executor changed from tight to loose",
-            "the sandbox network policy changed from off to \
-                 allowlist, allow a.test:443 b.test, deny c.test",
+            &["a plugin warned", "a setting is ignored"][..],
+            &confinement
         ]
+        .concat()
     );
-    assert!(warnings.iter().all(|warning| !warning.hint.is_empty()));
+    assert_eq!(
+        messages(&report.attention),
+        [&["a setting is ignored"][..], &confinement].concat()
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .all(|warning| !warning.hint.is_empty())
+    );
 }
 
 #[tokio::test]
 async fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
     let same = || Posed("tight", policy(servo_agent_sdk::NetworkMode::Off, &[], &[]));
-    assert_eq!(
-        reload_warnings(same(), same(), &[]).await,
-        Vec::<servo_agent_sdk::Warning>::new()
-    );
+    let report = reload_warnings(same(), same(), &[]).await;
+    assert_eq!(report.warnings, Vec::<servo_agent_sdk::Warning>::new());
+    assert_eq!(report.attention, Vec::<servo_agent_sdk::Warning>::new());
 }
 
 struct Reloaded;
@@ -10486,6 +10503,10 @@ async fn a_reload_withdraws_an_effort_the_model_no_longer_declares() {
         "{warning:?}"
     );
     assert!(!warning.hint.is_empty(), "{warning:?}");
+    assert_eq!(
+        report.attention, report.warnings,
+        "a cleared effort is kept in sight"
+    );
 
     assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
     // The only `reasoning.changed` is the one `set_reasoning` wrote: the
@@ -10881,6 +10902,50 @@ async fn a_known_secret_is_redacted_from_the_published_prompt() {
     assert_eq!(report.text, "deploy with [redacted] please");
 }
 
+/// The published ranges are found in the text as redacted, so a secret that
+/// changed a block's length does not shift the names under it.
+#[tokio::test]
+async fn the_published_sections_follow_the_redacted_text() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let prompt = crate::prompt::render_with(
+        &PromptEnv::new("linux", "x86_64", "."),
+        &servo_agent_sdk::Contributions::default(),
+        &[],
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Some("deploy with key-12345-abcde please"),
+    )
+    .await;
+    let mut session = Session::start(
+        settings(cwd.path()),
+        prompt,
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(Keeps::default())),
+    );
+    session.set_redaction(
+        crate::plugins::RedactionBoundary::new(
+            Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+            None,
+        )
+        .with_seeds(["key-12345-abcde"]),
+    );
+    let shared = super::SharedContext::default();
+    session.share_context(&shared);
+
+    let report = shared.prompt().expect("published");
+    let [base, closing] = report.sections.as_slice() else {
+        panic!("a base and a closing line: {:?}", report.sections);
+    };
+    assert_eq!(
+        &report.text[base.start..base.end],
+        "deploy with [redacted] please"
+    );
+    assert_eq!(&report.text[closing.end..], "\n[redacted 1 secret(s)]");
+}
+
 /// Nothing is published until a cell is shared, and the cell reports that it has
 /// nothing rather than a prompt of no text.
 #[tokio::test]
@@ -10909,7 +10974,7 @@ async fn a_prompt_over_the_warn_limit_publishes_its_warning() {
     let mut session = Session::start(
         settings(cwd.path()),
         crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             1,
@@ -11444,8 +11509,8 @@ struct Steered {
 }
 
 /// Input as a person types it into a running turn.
-fn typed(text: &str) -> crate::steer::Steered {
-    crate::steer::Steered::plain(servo_agent_sdk::Input::new(text))
+fn typed(text: &str) -> crate::steer::Accepted {
+    crate::steer::Accepted::plain(servo_agent_sdk::Input::new(text))
 }
 
 /// Close the session's inbox and give the words of what no turn read.
@@ -13825,9 +13890,43 @@ async fn a_reply_made_after_a_context_edit_is_read_on_resume() {
         .await
         .expect("turn");
 
+    assert_eq!(
+        super::standing_usage(&keeps.events()).map(|(_, edits)| edits),
+        Some(1)
+    );
     let read = read_after_resume(keeps.events(), settings(&cwd)).await;
 
     assert_eq!(read, measured_at(500));
+}
+
+/// An edit made while the reply was on its way is logged before it and was not in
+/// what it measured, so the count of edits comes from the request.
+#[tokio::test]
+async fn a_resume_counts_the_edits_the_measured_request_carried() {
+    let is_response = |event: &Event| {
+        matches!(
+            event.payload,
+            servo_agent_sdk::EventPayload::ModelResponse { .. }
+        )
+    };
+    let (session, keeps) = log_measuring(&[500]).await;
+    session.emitter().commit(an_edit());
+    let mut events = keeps.events();
+    let edit = events.pop().expect("the edit");
+    let reply = events.iter().position(is_response).expect("a reply");
+    let counted = |events: &[Event]| super::standing_usage(events).map(|(_, edits)| edits);
+
+    let mut during = events.clone();
+    during.insert(reply, edit);
+    assert_eq!(counted(&during), Some(0), "asked before the edit");
+
+    during.retain(|event| {
+        !matches!(
+            event.payload,
+            servo_agent_sdk::EventPayload::ModelRequest { .. }
+        )
+    });
+    assert_eq!(counted(&during), Some(0), "a request nobody logged");
 }
 
 #[tokio::test]

@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use servo_agent_sdk::{
     CommandGlob, CommittedPayload, Denial, Event, EventPayload, FileAccess, FileRule, ForkedFrom,
-    PathGlob, PermissionAccess, PermissionMode, PermissionModeSource, PermissionPattern,
-    PermissionVerdict, SessionId,
+    PathGlob, PathPlaces, PermissionAccess, PermissionMode, PermissionModeSource,
+    PermissionPattern, PermissionVerdict, SessionId,
 };
 
 use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
@@ -559,4 +559,137 @@ fn refusals_that_were_not_kept_might_be_a_guarded_file() {
     };
     assert!(sort(&guarded).denied);
     assert!(!sort(&Policy::default()).denied);
+}
+
+/// An agent can have a checkout of its own, and can still name the owner's files.
+#[test]
+fn an_agent_in_its_own_checkout_is_held_to_the_entries_in_the_owners_too() {
+    let (read, write) = (PermissionAccess::Read, PermissionAccess::Write);
+    let permissions = Permissions::new(&PermissionsConfig {
+        files: vec![
+            file("./secrets", read, PermissionVerdict::Deny),
+            file("**/*.pem", write, PermissionVerdict::Ask),
+            file("db/seed", write, PermissionVerdict::Allow),
+            file("/etc/hosts", write, PermissionVerdict::Ask),
+            file("~/.netrc", read, PermissionVerdict::Deny),
+        ],
+        ..PermissionsConfig::default()
+    });
+    let guards = |rules: Vec<FileRule>, checkout: &str, path: &str| {
+        let home = std::path::Path::new("/home/me");
+        let places = PathPlaces::new(std::path::Path::new(checkout), Some(home), &[]);
+        rules.iter().any(|rule| {
+            let files = rule.pattern.resolve(&places).expect("a matcher");
+            rule.verdict != PermissionVerdict::Allow && files.is_match(std::path::Path::new(path))
+        })
+    };
+
+    // Nobody said yet where the owner works, so there is only the agent's.
+    let agents = || {
+        permissions
+            .agent_file_rules("/trees/a".as_ref())
+            .expect("rules")
+    };
+    assert!(guards(agents(), "/trees/a", "/trees/a/secrets/k"));
+    assert!(!guards(agents(), "/trees/a", "/work/secrets/k"));
+
+    permissions.work_in("/work".into());
+    for (path, guarded) in [
+        ("/trees/a/secrets/k", true),
+        ("/work/secrets/k", true),
+        ("/work/certs/a.pem", true),
+        ("/etc/hosts", true),
+        ("/home/me/.netrc", true),
+        ("/work/db/seed", false),
+        ("/elsewhere/secrets/k", false),
+    ] {
+        assert_eq!(guards(agents(), "/trees/a", path), guarded, "{path}");
+    }
+    // Nothing is said twice about one that works where the owner does.
+    let shared = permissions
+        .agent_file_rules("/work".as_ref())
+        .expect("rules");
+    assert_eq!(shared.len(), permissions.current_file_rules().len());
+
+    // Git writes a new checkout whole, out of one that stays guarded.
+    let filling = || {
+        permissions
+            .file_rules_around_new_checkout("/source".as_ref())
+            .expect("rules")
+    };
+    for (path, guarded) in [
+        ("/trees/a/secrets/k", false),
+        ("/trees/a/certs/a.pem", false),
+        ("/source/secrets/k", true),
+        ("/work/secrets/k", true),
+        ("/work/certs/a.pem", true),
+        ("/etc/hosts", true),
+    ] {
+        assert_eq!(guards(filling(), "/trees/a", path), guarded, "{path}");
+    }
+}
+
+#[test]
+fn a_run_nested_in_an_agent_is_held_in_the_owners_checkout() {
+    let permissions = Permissions::new(&PermissionsConfig {
+        files: vec![file(
+            "secrets",
+            PermissionAccess::Read,
+            PermissionVerdict::Deny,
+        )],
+        ..PermissionsConfig::default()
+    });
+    let entries = || -> Vec<String> {
+        let inherited = permissions.inherited("/trees/a".as_ref());
+        assert_eq!(inherited.checkout, std::path::Path::new("/trees/a"));
+        inherited
+            .entries
+            .into_iter()
+            .map(|entry| entry.pattern.pattern)
+            .collect()
+    };
+    assert_eq!(entries(), ["secrets"]);
+    permissions.work_in("/work".into());
+    assert_eq!(entries(), ["secrets", "/work/secrets"]);
+}
+
+/// The sandbox pins what leads to a guarded file, so what it refused about one is that
+/// entry's.
+#[cfg(unix)]
+#[test]
+fn a_refusal_in_the_owners_checkout_or_about_a_link_is_an_entrys() {
+    let tree = tempfile::tempdir().expect("temp dir");
+    let root = tree.path().canonicalize().expect("canonical");
+    std::fs::create_dir(root.join("store")).expect("dir");
+    std::os::unix::fs::symlink("hop", root.join(".env")).expect("link");
+    std::os::unix::fs::symlink("store/env", root.join("hop")).expect("link");
+    let policy = Policy::of(&PermissionsConfig {
+        files: vec![file(
+            ".env",
+            PermissionAccess::Write,
+            PermissionVerdict::Ask,
+        )],
+        ..PermissionsConfig::default()
+    });
+    let around = Surroundings {
+        dir: "/trees/a".into(),
+        checkout: "/trees/a".into(),
+        workspace: "/trees/a".into(),
+        owners: Some(root.clone()),
+        ..Surroundings::default()
+    };
+    for (operation, name, asked) in [
+        ("file-write-unlink", ".env", true),
+        ("file-write-unlink", "hop", true),
+        ("file-write-unlink", "store", true),
+        ("file-write-create", "store/env", true),
+        ("file-write-unlink", "store/other", false),
+        ("file-write-create", "hop2", false),
+    ] {
+        let target = root.join(name).display().to_string();
+        let denials = [Denial::new(operation, target.clone())];
+        let sorted = sort_refused(&denials, &policy, &around, &FileAccess::default());
+        assert_eq!(sorted.asks.len(), usize::from(asked), "{operation} {name}");
+        assert_eq!(sorted.others.is_empty(), asked, "{operation} {name}");
+    }
 }

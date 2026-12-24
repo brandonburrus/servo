@@ -1057,7 +1057,7 @@ async fn a_saved_output_is_owner_only() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let path = create_new_file(dir.path(), b"secret")
+    let path = create_new_file(dir.path(), SPILL_STEM, b"secret")
         .await
         .expect("the output is saved");
     let mode = std::fs::metadata(&path)
@@ -1179,7 +1179,7 @@ async fn a_spill_number_continues_past_what_is_already_there() {
     std::fs::write(dir.path().join("notes.txt"), b"not a spill").expect("the decoy file");
     std::fs::write(dir.path().join("bash-x.txt"), b"not a number").expect("the decoy file");
 
-    let path = create_new_file(dir.path(), b"eight")
+    let path = create_new_file(dir.path(), SPILL_STEM, b"eight")
         .await
         .expect("the output is saved");
     assert_eq!(path, dir.path().join("bash-8.txt"));

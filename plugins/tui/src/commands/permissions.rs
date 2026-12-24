@@ -7,8 +7,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, Error,
-    FrontendServices, NetworkGrant, PermissionAccess, PermissionMode, PermissionModeSource,
-    PermissionPattern, PermissionReport, Result, SessionHandle, SlashCommand, Warning,
+    FrontendServices, NetworkGrant, NoticeKind, PermissionAccess, PermissionMode,
+    PermissionModeSource, PermissionPattern, PermissionReport, Result, SessionHandle, SlashCommand,
+    Warning,
 };
 
 use super::{cell, first_word};
@@ -34,13 +35,11 @@ impl SlashCommand for Permissions {
     }
 
     fn details(&self) -> &str {
-        "With no argument, `ls`, or `list` it shows the mode and where it came from, every entry \
-         with its source, what you allowed for this session, the read-only list, whether the \
-         sandbox holds the file rules too, and what the sandbox's own questions granted. `all` \
-         and `manual` set the mode for this session, and a resume keeps it. `forget` drops one \
-         answer you gave for this session, spelled as it is listed, or all of them with \
-         `--all`; `rm`, `remove`, and `delete` do the same. A change applies from the next \
-         command, so it works while a turn is running."
+        "Shows what decides a command before it runs, or changes the mode.\n\n\
+         - With no argument, `ls`, or `list`, the mode and every entry with its source, what you allowed for this session, the read-only list, whether the sandbox holds the file rules too, and what the sandbox's own questions granted\n\
+         - `all` and `manual` set the mode for this session, and a resume keeps it\n\
+         - `forget` drops one answer you gave for this session, spelled as it is listed, or all of them with `--all`; `rm`, `remove`, and `delete` do the same\n\
+         - A change applies from the next command, so it works while a turn is running"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -88,7 +87,7 @@ impl SlashCommand for Permissions {
         };
         // Nothing changed when this warns, and the session goes on as it was.
         match done {
-            Ok(said) => services.print(&said),
+            Ok(said) => services.notice(NoticeKind::Feedback, &said),
             Err(warning) => services.warn(&warning),
         }
         Ok(())
@@ -121,7 +120,7 @@ async fn choose(
             said,
             "\n\nThe project asks for `{}` in {}",
             asked.as_str(),
-            cell(&file)
+            crate::app::plain(&file)
         );
     }
     Ok(said)
@@ -177,7 +176,11 @@ async fn show(services: &dyn FrontendServices, session: &dyn SessionHandle) -> R
         ));
     }
     if sections.is_empty() {
-        sections.push("This session has no permissions to report.".to_owned());
+        services.notice(
+            NoticeKind::Feedback,
+            "This session has no permissions to report.",
+        );
+        return Ok(());
     }
     services.print(&sections.join("\n"));
     Ok(())

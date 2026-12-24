@@ -409,7 +409,7 @@ fn a_recorded_reasoning_effort_replays_into_the_reencoded_body() {
 
     let replayed = seeded.replay(seq).expect("the record replays");
     assert!(replayed.verified());
-    assert_eq!(replayed.encoder_version, 6);
+    assert_eq!(replayed.encoder_version, 7);
     let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
     assert_eq!(body["reasoning_effort"], "high");
 }
@@ -1654,7 +1654,7 @@ impl servo_agent_sdk::ModelRequestHook for SteersOnce {
             && let Some(steering) = self.inbox.get()
         {
             steering
-                .offer(crate::steer::Steered::plain(servo_agent_sdk::Input::new(
+                .offer(crate::steer::Accepted::plain(servo_agent_sdk::Input::new(
                     "use the v2 api",
                 )))
                 .expect("the turn is running, so its inbox is open");
@@ -1725,12 +1725,7 @@ fn driven(
         reasoning_effort: None,
     };
     let prompt = futures::FutureExt::now_or_never(crate::render(
-        &servo_agent_sdk::PromptEnv::new(
-            "macos",
-            "aarch64",
-            dir.display().to_string(),
-            "2026-12-09",
-        ),
+        &servo_agent_sdk::PromptEnv::new("macos", "aarch64", dir.display().to_string()),
         &servo_agent_sdk::Contributions::default(),
         &[],
         crate::SYSTEM_PROMPT_WARN_LIMIT,

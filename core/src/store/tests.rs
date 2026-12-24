@@ -214,6 +214,7 @@ fn child_spawned(seq: u64, child: &SessionId, kind: servo_agent_sdk::ChildKind) 
             child_id: child.clone(),
             kind,
             spec: servo_agent_sdk::ChildSpawnSpec::new("look around"),
+            agent_id: None,
         },
     )
 }
@@ -1376,7 +1377,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     let (id, dir) = leftover(&store);
     append(
             &dir,
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":6,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":7,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
         );
 
     let check = |error: &StoreError| {
@@ -1384,7 +1385,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
             matches!(
                 error,
                 StoreError::NewerLog {
-                    schema_version: 6,
+                    schema_version: 7,
                     written_by: Some(by),
                 } if by == "9.9.9"
             ),
@@ -1393,7 +1394,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 5"), "{text}");
+        assert!(text.contains("version 6"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -1413,7 +1414,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     write_meta(&cached_dir, &cached_meta).expect("seed cached meta");
     fs::write(
             cached_dir.join(EVENTS_FILE),
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":6,\"servo_version\":\"9.9.9\"}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":7,\"servo_version\":\"9.9.9\"}\n",
         )
         .expect("newer cached log");
     let listed = store.list(None).expect("list with cache");
@@ -1439,7 +1440,7 @@ fn a_torn_newer_header_is_not_a_schema_error() {
     let (id, dir) = leftover(&store);
     append(
         &dir,
-        b"{\"type\":\"session.created\",\"schema_version\":6,\"servo_version\":\"9.9.9\"",
+        b"{\"type\":\"session.created\",\"schema_version\":7,\"servo_version\":\"9.9.9\"",
     );
     assert!(store.committed(&id).expect("torn tail ignored").is_empty());
 }
@@ -1926,6 +1927,7 @@ fn a_developer_message_updates_time_without_deriving_the_title() {
             msg_id: MsgId::from("msg_1"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            steered: false,
         },
     );
     events.write(developer).expect("write");
@@ -3089,10 +3091,20 @@ fn session_file_access_refuses_symlinks() {
 const GOLDEN_V0_9_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.9.0.jsonl");
 const GOLDEN_V0_10_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.10.0.jsonl");
 /// One line per release since 0.11.1, added by the release skill.
-const RECORDED_LOGS: &[(&str, &[u8])] = &[(
-    "0.11.1",
-    include_bytes!("../../tests/fixtures/logs/0.11.1.jsonl"),
-)];
+const RECORDED_LOGS: &[(&str, &[u8])] = &[
+    (
+        "0.11.1",
+        include_bytes!("../../tests/fixtures/logs/0.11.1.jsonl"),
+    ),
+    (
+        "0.11.2",
+        include_bytes!("../../tests/fixtures/logs/0.11.2.jsonl"),
+    ),
+    (
+        "0.11.3",
+        include_bytes!("../../tests/fixtures/logs/0.11.3.jsonl"),
+    ),
+];
 
 /// Seed a session directory with a release's log and the one blob its
 /// `session.created` cites.

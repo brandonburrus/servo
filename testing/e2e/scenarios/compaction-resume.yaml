@@ -17,7 +17,7 @@ actions:
   - run: ["run", "--json", "the first task"]
     write:
       .servo/config.json: |
-        { "compaction": { "auto": true, "auto_threshold_percent": 60 },
+        { "compaction": { "strategy": "full_window", "auto": true, "auto_threshold_percent": 60 },
           "providers": { "mock": { "models": { "scenario": { "context_window": 1000 } } } } }
   - run: ["run", "-r", "--json", "the second task"]
   - run: ["run", "-r", "--json", "the third task"]

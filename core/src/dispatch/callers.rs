@@ -14,6 +14,7 @@ use subtle::ConstantTimeEq as _;
 use tokio_util::sync::CancellationToken;
 
 use super::lineage::Root;
+use crate::shell::CallClock;
 
 /// What started the process that holds a token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,9 @@ pub(crate) struct Caller {
     pub(crate) cancel: CancellationToken,
     /// Only a live model bash call on an owner-capable surface may ask questions.
     pub(crate) questions: bool,
+    /// What the call is timed out by, which a command that waits may pause. A job
+    /// and a person's own command have no timeout.
+    pub(crate) clock: Option<Arc<CallClock>>,
     pub(crate) live: Arc<AtomicBool>,
     /// The commands whose permission is settled, with `None` for a word that was
     /// not known when it was.
@@ -55,6 +59,7 @@ impl Caller {
             call_id,
             cancel,
             questions: false,
+            clock: None,
             live: Arc::new(AtomicBool::new(true)),
             settled: Arc::default(),
             approved: Arc::default(),

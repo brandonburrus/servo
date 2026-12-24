@@ -1,14 +1,16 @@
 //! The question whether a line may run, from its arrival to the owner's answer.
 //!
 //! What is asked is an [`Ask`] in the conversation's queue, and the first in the
-//! queue is the box in the prompt field's place. Three boxes can want that place at
+//! queue is the box in the prompt field's place. Four boxes can want that place at
 //! once, and they take it in this order:
 //!
 //! 1. A sandbox approval. There is at most one, and the running call is held on it,
 //!    so nothing waits behind it for long.
-//! 2. Permission questions, oldest first. A line that may not run yet is as good as
+//! 2. The question about leaving. The person asked for it, and stopping answers
+//!    everything behind it, however many questions wait.
+//! 3. Permission questions, oldest first. A line that may not run yet is as good as
 //!    not written, so it comes before what a command that does run wants to know.
-//! 3. An owner question from `ask-user`.
+//! 4. An owner question from `ask-user`.
 //!
 //! Whatever is behind keeps what was typed into it, and has to stand on its own for
 //! [`SETTLE`] when it comes forward: the `Enter` that closed the box in front must
@@ -189,14 +191,25 @@ impl Ask {
     }
 
     fn scroll(&self, down: bool) {
+        self.scroll_by(down, self.read().viewport.saturating_sub(1).max(1));
+    }
+
+    /// Move the text `rows` rows, stopping at the ends, and say whether it moved.
+    fn scroll_by(&self, down: bool, rows: usize) -> bool {
         let mut read = self.read();
-        let page = read.viewport.saturating_sub(1).max(1);
+        let before = read.scroll;
         read.scroll = if down {
-            (read.scroll + page).min(read.max_scroll)
+            (before + rows).min(read.max_scroll)
         } else {
-            read.scroll.saturating_sub(page)
+            before.saturating_sub(rows)
         };
         self.record(read);
+        read.scroll != before
+    }
+
+    /// Give the text a notch of the wheel, or `None` when all of it is on screen.
+    pub(super) fn wheel(&self, down: bool, rows: usize) -> Option<bool> {
+        (self.read().max_scroll > 0).then(|| self.scroll_by(down, rows))
     }
 
     /// Move the keyboard between the answers and what is typed: the reason for a
@@ -524,7 +537,7 @@ impl Conversation {
         let note = asked.and_then(|asked| asked.note(answer, by, reason));
         let said = note.is_some();
         if let Some(note) = note {
-            self.remark(note);
+            self.feedback(note);
         }
         self.drop_permissions(|ask| ask.id == *id) || said
     }

@@ -1,6 +1,6 @@
 ---
 title: /worktree
-description: "Report the session's checkout, create a git worktree and switch to it, list the repository's worktrees, or remove one Servo created."
+description: "Report the session's checkout, create a git worktree and switch to it, list or remove worktrees, or turn automatic worktrees on and off."
 order: 31
 ---
 
@@ -14,6 +14,7 @@ exists only while that plugin is enabled. With `worktree.disabled: true`,
 /worktree new [name]
 /worktree ls
 /worktree rm [name]
+/worktree auto [on|off]
 ```
 
 `list` is an alias of `ls`, and `remove` and `delete` are aliases of `rm`.
@@ -37,24 +38,24 @@ A directory that is not a git checkout is reported as one.
 
 ## `/worktree new [name]`
 
-Creates a worktree at `<worktree.root>/<repo>/<name>` on a new branch
-`servo/<name>`, branched from the session's HEAD, then opens a fresh session in
+Creates a worktree at `<worktree.root>/<repo>/<branch>` on a new branch
+`<prefix>/<name>`, branched from the session's HEAD, then opens a fresh session in
 it and switches to it. The session you leave closes once the switch finishes.
-The new worktree inherits the session checkout's trust only when its
-`.servo.json` and `SKILL.md` content matches the source's digest; otherwise it
-starts untrusted.
+The new worktree is [trusted](/reference/commands/trust/#worktrees) when its
+project files match a trusted checkout's, and Servo warns you when they do
+not.
 
 The name follows the
 [naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes): a
 lowercase letter or digit, then up to 47 lowercase letters, digits, `.`, `_`, or
-`-`, making a valid git branch name after `servo/`. Without one, Servo draws one
-from a word list under `worktree.default_prefix` (`agents/mechanical-dragon-7d2`
+`-`, making a valid git branch name. Without one, Servo draws one from a word
+list. Both go under `worktree.default_prefix` (`agents/mechanical-dragon-7d2`
 by default). It is refused, with nothing created, when:
 
 - the session's directory is not a git checkout;
 - the repository has no commit to branch from;
 - the name breaks the naming rules;
-- a worktree with that name, or a `servo/<name>` branch, already exists.
+- a worktree with that name, or its branch, already exists.
 
 ## `/worktree ls`
 
@@ -72,31 +73,63 @@ cut off at the byte limit on a very large tree.
 ## `/worktree rm [name]`
 
 Removes a worktree Servo created. Without a name, it offers a picker of the
-worktrees Servo created that no live session holds.
+worktrees Servo created that no other live session holds, and marks the one this
+session is in.
 
 It refuses, and removes nothing, when the worktree is:
 
 - the main checkout;
 - one Servo did not create, because it is not under `worktree.root`;
-- held by a live session, this session's own included (switch to another session
-  first to remove the one you are in);
-- dirty, naming up to twenty of the changed files. Ignored files do not make a
-  worktree dirty and do not stop removal.
+- held by another live session;
+- locked (`git worktree unlock` it first).
 
-Otherwise it lists the commits that would stop `git branch -d` from deleting the
-branch: those its upstream does not reach, or, when it has no upstream, those
-the main checkout's HEAD does not reach. When the worktree has ignored files,
-the confirmation states their count and that git removes them with the worktree.
-It then asks you to confirm. When git's status output is cut off, the dirty list
-and ignored count say they are lower bounds; a removal with no changes seen
-before the cutoff is still refused, since a change could lie past it. On a yes
-it:
+Before asking, it prints what removing the worktree would take or leave behind:
 
-1. removes the worktree with `git worktree remove`, never with `--force`;
-2. deletes its branch with `git branch -d` when the branch is a `servo/` one.
-   When git refuses because the branch has unmerged commits, the branch is kept,
-   and the command names it. Any other branch is always kept.
+- up to twenty of the files with uncommitted changes, which are deleted;
+- the commits that stop `git branch -d` from deleting the branch: those its
+  upstream does not reach, or, when it has no upstream, those the main
+  checkout's HEAD does not reach. The branch is kept, so they are not lost;
+- for a detached HEAD, the commits nothing else reaches, which are lost;
+- the count of ignored files, which git removes with the worktree.
+
+A report too long to read around the list opens on a page first; close it to get
+the list. It then asks from a list that starts on **Keep**, so `Enter` alone
+removes nothing. If the worktree has uncommitted changes and they are no longer
+the ones you were shown, because a hook or the closing session wrote to it, it
+is kept and you are told to run the command again. On **Remove** it:
+
+1. removes the worktree with `git worktree remove`, adding `--force` only when
+   there are uncommitted changes, or when git's status output was cut off and
+   cannot show there are none;
+2. deletes its branch with `git branch -d` when Servo created the branch. When
+   git refuses because the branch has unmerged commits, the branch is kept, and
+   the command names it. Any other branch is always kept;
 3. revokes the trust of the worktree's root.
+
+### Removing the worktree you are in
+
+A session's directory cannot change, so Servo opens a session in the main
+checkout, switches you to it, closes the one you left, and then removes the
+worktree. It is refused while a turn is running, and nothing is removed if the
+new session cannot be opened. The worktree is also kept if the session you left
+does not close cleanly, such as when a background job does not stop.
+
+If you started `servo` inside the worktree and set `SERVO_HOME` or
+`SERVO_CONFIG` to a relative path, it is kept too: set an absolute path first.
+
+## `/worktree auto [on|off]`
+
+Sets [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees)
+in your user config. `/worktree auto` and `/worktree auto on` turn it on, and
+`/worktree auto off` turns it off.
+
+It applies to the current session too while you have not sent it a prompt or run
+a `!` command: turning it on moves the first of those into a new worktree, and
+turning it off keeps the session where it is. A session that has had either
+never moves.
+
+A trusted project's `.servo.json` that sets `worktree.auto` wins over your user
+config, so this command cannot override it.
 
 ## Who holds a worktree
 

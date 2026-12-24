@@ -112,6 +112,7 @@ impl World {
             &self.dispatcher,
             &CallId::from("call_1"),
             &CancellationToken::new(),
+            any_clock(),
             settled
                 .iter()
                 .map(|line| line.split(' ').map(|word| Some(word.to_owned())).collect())
@@ -357,6 +358,7 @@ async fn an_interrupted_call_takes_its_question_with_it() {
         &world.dispatcher,
         &CallId::from("call_1"),
         &cancel,
+        any_clock(),
         Vec::new(),
         Vec::new(),
     );
@@ -484,6 +486,7 @@ async fn a_job_is_given_the_files_its_line_was_allowed() {
         &world.dispatcher,
         &CallId::from("call_1"),
         &CancellationToken::new(),
+        any_clock(),
         Vec::new(),
         vec![allowed.clone()],
     );

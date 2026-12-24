@@ -12,6 +12,7 @@ use crate::{Executor, SessionId};
 
 /// How much network a command may use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum NetworkMode {
@@ -56,6 +57,7 @@ impl fmt::Display for NetworkMode {
 
 /// One host and port a network allow or deny rule names.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HostPort {
     /// Lower-case hostname or IP literal. A leading `*.` matches subdomains.
     pub host: String,
@@ -194,6 +196,7 @@ impl fmt::Display for HostPort {
 
 /// The network policy a session runs under.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct NetworkPolicy {
     /// The chosen mode.
@@ -279,6 +282,7 @@ impl NetworkPolicy {
 
 /// What one executor enforces, for status, the prompt, and diagnostics.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct SandboxPosture {
     /// The selected executor id.
@@ -547,6 +551,10 @@ pub struct ExecutorContext {
     /// The host's redaction boundary for audit records and events, when one is
     /// installed.
     pub redactor: Option<Arc<dyn TextRedactor>>,
+    /// Whether commands get no write access to the workspace, or to the repository
+    /// history a linked worktree can otherwise write. Only an executor whose factory
+    /// [`enforces_read_only`](ExecutorFactory::enforces_read_only) holds to it.
+    pub read_only: bool,
 }
 
 impl fmt::Debug for ExecutorContext {
@@ -565,6 +573,7 @@ impl fmt::Debug for ExecutorContext {
             .field("audit_path", &self.audit_path)
             .field("audit", &self.audit.as_ref().map(|_| "<sink>"))
             .field("redactor", &self.redactor.as_ref().map(|_| "<redactor>"))
+            .field("read_only", &self.read_only)
             .finish()
     }
 }
@@ -599,6 +608,7 @@ impl ExecutorContext {
             audit_path: None,
             audit: None,
             redactor: None,
+            read_only: false,
         }
     }
 
@@ -611,6 +621,7 @@ impl ExecutorContext {
         with_audit_path => audit_path: Option<PathBuf>,
         with_audit => audit: Option<Arc<dyn AuditSink>>,
         with_redactor => redactor: Option<Arc<dyn TextRedactor>>,
+        with_read_only => read_only: bool,
     );
 }
 
@@ -627,6 +638,12 @@ pub trait ExecutorFactory: Send + Sync {
 
     /// Build the executor for one session.
     fn create(&self, context: &ExecutorContext) -> crate::Result<std::sync::Arc<dyn Executor>>;
+
+    /// Whether an executor built with [`ExecutorContext::read_only`] refuses every
+    /// write to the project.
+    fn enforces_read_only(&self) -> bool {
+        false
+    }
 
     /// The posture this factory would report for `context`.
     ///

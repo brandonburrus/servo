@@ -23,9 +23,12 @@ What the build promises, how it is measured, and what happens when a component f
 | Named-shell call overhead | ≤5ms p95 | criterion bench (planned, `S444`) |
 | Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell (planned, `S177`) |
 | Keypress to render | ≤16ms | the harness's write to the frame line's `at_unix_us` |
+| Keypress to render, eight agents at work | ≤16ms | the same, with `scripts/tui-bench.py --agents 8` |
 | Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us` |
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench `resume/1k_events` in `core/benches/resume.rs` (`S178`) |
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
+| A piece of a reply, from the session to a client of its [connection](protocols.md#session-connection) | ≤2ms p95 | criterion bench `connection/piece` in `core/benches/connection.rs` |
+| Joining a 10,000-message session over its connection | ≤300ms p95 | criterion bench `connection/attach_10k_rows`, the same file |
 | `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench `sessions/1k_list` in `core/benches/sessions.rs` (`S178`) |
 
 Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 5` in a
@@ -43,7 +46,8 @@ harness does not cover it.
 The storage and stream criterion benches are in `task bench`. On a local macOS release build
 (`cargo bench -p servo-agent-core --bench resume --locked`, `--bench stream`, and
 `--bench sessions`) the 1k-event resume estimate was 2.8ms and the 1k-session listing estimate was
-132ms (115–154ms), both inside their targets. Three scenarios have no target and are there to
+132ms (115–154ms), both inside their targets. `--bench connection` gave under 0.1ms at p95 for a piece of a reply and under
+8ms for joining, both ends in one process. Three scenarios have no target and are there to
 compare a change against the run before it: `resume/10k_rows` (55ms), which resumes a
 10,000-message session of about 500 bytes a message the way the CLI wires one, with its event
 fanout, edit policy, redaction, and published context; `stream/1k_deltas` (2.1ms), one turn
@@ -53,7 +57,7 @@ records.
 
 The CLI reports the model-facing prompt budget (base prompt ≤100 tokens) through
 `servo session inspect --system-prompt --json`. It warns when the total exceeds
-`budgets.system_prompt_warn_limit` (default `4000`) without trimming context.
+`budgets.system_prompt_warn_limit` (default `10000`) without trimming context.
 Wiring the base budget into `task verify` is separate work.
 
 ## Failure Modes
@@ -75,7 +79,7 @@ Wiring the base budget into `task verify` is separate work.
 | Plugin startup failure | `register` returns Err | Servo refuses to start and names the plugin | Disable it in config |
 | Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
 | Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |
-| Prompt over warn limit | Estimate > `budgets.system_prompt_warn_limit` (default 4000) | Warning listing top contributors. Session proceeds. | Trim plugins or raise the limit |
+| Prompt over warn limit | Estimate > `budgets.system_prompt_warn_limit` (default 10000) | Warning listing top contributors. Session proceeds. | Trim plugins or raise the limit |
 | Socket token misuse | Token mismatch | Request rejected, warning logged | — |
 | OTLP exporter down | Exporter error, timeout, or redirect | One bounded warning for the process, and the session continues (`F16`). Export pauses for a second, twice as long after each failure in a row up to a minute, then tries again; spans finished during a pause are dropped. A stalled export never blocks observation; a full queue drops spans. | — |
 | Local log cannot be written | Directory, lock, open, write, rotate, or prune failure | One fixed warning for the process (`logging.file`), and the session, turn, or tool continues (`F104`). The file sink pauses for a second, twice as long after each failure in a row up to a minute, then tries again; lines written during a pause are lost. A lock held past its 100ms wait is one such failure. The warning reaches the session at its next event after the write failed, or prints at exit. | Free space or fix the log path; the sink resumes on its next retry |
@@ -85,7 +89,7 @@ Wiring the base budget into `task verify` is separate work.
 
 ## Security
 
-- **Execution:** `none` executes model-chosen commands with the user's permissions. This risk is documented here and in the README. The `macos` executor is the default on macOS, where it confines file writes, protects credential paths, and denies the network unless configured.
+- **Execution:** `none` executes model-chosen commands with the user's permissions. This risk is documented here and in the README. The `macos` executor is the default on macOS, where it confines file writes, protects credential paths, keeps a command from reading other processes' environments, and denies the network unless configured.
 - **Prompt injection:** repository content can steer the model. With `none` the mitigation is human oversight, not containment. Under `macos`, containment limits writes and network access independently of approval prompts. A refused command runs again only on an approval, for that one run ([executors](executors.md#escalation-on-denial)). The headless `always` policy grants without a person, which makes write containment advisory for unprotected paths; the default is `never`.
 - **Agent command guardrail:** every command the bash tool spawns gets `SERVO_BASH=1` after the strip list is applied. When it is set, the CLI hides and refuses interfaces meant for a person — bare `servo`, `servo session resume`, every `servo secret`, `servo trust`, and `servo config` command, `servo plugin enable|disable` (which could switch off redaction or containment), `servo mcp add|rm|login|approve` (which would add or approve a program that runs on the host outside the sandbox), and `servo run --approve always` (which would widen the run's sandbox), each including its help, and any `-c` override — before argument parsing, reading configuration, the keychain, or starting a surface; the verb table's per-row access decision refuses a denied path before the parser can report hidden subcommands or accept trailing help flags. `servo run` additionally refuses environment overrides that redirect its config, home, model, endpoint, or log/theme (`SERVO_CONFIG`, `SERVO_HOME`, `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME`). `servo doctor` and `servo usage` are read-only and stay available there, as do their help and JSON/bundle modes and every help page. It is an implicit guardrail, not containment: a command can unset the variable, and an executor/sandbox (plus OS keychain access controls) is what makes a boundary.
 - **Secrets:**

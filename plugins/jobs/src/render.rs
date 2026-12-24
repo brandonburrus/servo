@@ -1,19 +1,23 @@
 //! How a background job is rendered in command output and `/jobs`.
 
-use servo_agent_sdk::without_escapes;
+use servo_agent_sdk::{AgentState, BackgroundEntry, BackgroundKind, Result, without_escapes};
 
-use crate::manager::{Listed, Record, now_ms};
+use crate::agents;
+use crate::manager::{self, Host, Listed, Record, natural_cmp, now_ms};
 
-/// A reconciled job row, with every user-supplied or host-supplied text
+/// A job or agent row, with every user-supplied or host-supplied text
 /// safe-rendered and redacted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Row {
     id: String,
     name: String,
     status: String,
+    kind: BackgroundKind,
     age: String,
-    log_bytes: u64,
+    /// Absent for an agent, which has no log.
+    log_bytes: Option<u64>,
     truncated: bool,
+    note: Option<String>,
 }
 
 impl Row {
@@ -23,19 +27,33 @@ impl Row {
         redact: &(dyn Fn(&str) -> String + Send + Sync),
     ) -> Self {
         let record = &listed.record;
-        let name = record
-            .name
-            .as_deref()
-            .map(|name| cell(name, redact))
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "-".to_owned());
         Self {
             id: cell(&record.id, redact),
-            name,
+            name: name_cell(record.name.as_deref(), redact),
             status: status_label_with(record, redact),
+            kind: BackgroundKind::Command,
             age: format_age(now.saturating_sub(record.started_at_ms) / 1000),
-            log_bytes: listed.log_bytes,
+            log_bytes: Some(listed.log_bytes),
             truncated: record.truncated,
+            note: None,
+        }
+    }
+
+    pub(crate) fn from_agent(
+        agent: &BackgroundEntry,
+        state: AgentState,
+        now: u64,
+        redact: &(dyn Fn(&str) -> String + Send + Sync),
+    ) -> Self {
+        Self {
+            id: cell(&agent.id, redact),
+            name: name_cell(agent.label.as_deref(), redact),
+            status: state.to_string(),
+            kind: BackgroundKind::Agent,
+            age: format_age(now.saturating_sub(agent.started_at_ms) / 1000),
+            log_bytes: None,
+            truncated: false,
+            note: agent.note.as_deref().map(|note| cell(note, redact)),
         }
     }
 
@@ -45,32 +63,40 @@ impl Row {
             self.id.clone(),
             self.name.clone(),
             self.status.clone(),
+            self.kind.as_str().to_owned(),
             self.age.clone(),
-            format!("{} bytes", self.log_bytes),
         ];
+        if let Some(bytes) = self.log_bytes {
+            fields.push(format!("{bytes} bytes"));
+        }
         if self.truncated {
             fields.push("truncated".to_owned());
         }
+        fields.extend(self.note.clone());
         fields.join("\t")
     }
 
     /// One row of the `/jobs` Markdown table.
     pub(crate) fn markdown_row(&self) -> String {
-        let log = format!("{} bytes", self.log_bytes);
+        let log = self
+            .log_bytes
+            .map_or_else(|| "-".to_owned(), |bytes| format!("{bytes} bytes"));
         let mut notes = Vec::new();
         if self.truncated {
             notes.push("truncated".to_owned());
         }
+        notes.extend(self.note.clone());
         let notes = if notes.is_empty() {
             "-".to_owned()
         } else {
             notes.join("; ")
         };
         format!(
-            "| `{}` | {} | {} | {} | {} | {} |",
+            "| `{}` | {} | {} | {} | {} | {} | {} |",
             escape_pipe(&self.id),
             escape_pipe(&self.name),
             escape_pipe(&self.status),
+            self.kind.as_str(),
             escape_pipe(&self.age),
             escape_pipe(&log),
             escape_pipe(&notes)
@@ -80,7 +106,7 @@ impl Row {
 
 /// The header and divider of the `/jobs` Markdown table.
 pub(crate) const MARKDOWN_HEADER: &str =
-    "| ID | Name | Status | Age | Log | Notes |\n|---|---|---|---|---|---|";
+    "| ID | Name | Status | Kind | Age | Log | Notes |\n|---|---|---|---|---|---|---|";
 
 /// The status word `job list`, `job wake`, and `job kill` print.
 #[cfg(test)]
@@ -123,19 +149,47 @@ pub(crate) fn format_age(seconds: u64) -> String {
     }
 }
 
-pub(crate) fn render_rows(
-    listed: &[Listed],
+/// The session's processes and agents in the order of their ids, or `only` one kind.
+pub(crate) async fn list_rows(
+    host: &Host,
+    only: Option<BackgroundKind>,
     redact: &(dyn Fn(&str) -> String + Send + Sync),
-) -> Vec<Row> {
-    let now = now_ms();
-    listed
-        .iter()
-        .map(|job| Row::from_listed(job, now, redact))
-        .collect()
+) -> Result<Vec<Row>> {
+    let mut rows = Vec::new();
+    if only != Some(BackgroundKind::Agent) {
+        let jobs = manager::list(host).await?;
+        let now = now_ms();
+        rows.extend(jobs.iter().map(|job| Row::from_listed(job, now, redact)));
+    }
+    if only != Some(BackgroundKind::Command) {
+        let now = now_ms();
+        rows.extend(
+            agents::list(host)
+                .iter()
+                .map(|(agent, state)| Row::from_agent(agent, *state, now, redact)),
+        );
+    }
+    rows.sort_by(|left, right| natural_cmp(&left.id, &right.id));
+    Ok(rows)
+}
+
+/// What to call the entries `only` leaves, when there are none.
+pub(crate) fn noun(only: Option<BackgroundKind>) -> &'static str {
+    match only {
+        Some(BackgroundKind::Agent) => "agents",
+        Some(BackgroundKind::Command) => "background commands",
+        _ => "background jobs",
+    }
 }
 
 pub(crate) fn safe_text(raw: &str, redact: &(dyn Fn(&str) -> String + Send + Sync)) -> String {
     cell(raw, redact)
+}
+
+fn name_cell(name: Option<&str>, redact: &(dyn Fn(&str) -> String + Send + Sync)) -> String {
+    name.map(|name| cell(name, redact))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "-".to_owned())
 }
 
 /// Safe-render a metadata field to one line, then redact it. Metadata fields

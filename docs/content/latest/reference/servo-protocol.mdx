@@ -31,10 +31,11 @@ If that path would exceed the 100-byte Unix socket limit, or no UTF-8 servo home
 is available, the socket falls back to `/tmp/servo-<uid>/<ulid>.sock`. `SERVO_SOCKET`
 carries the actual path.
 
-One connection per invocation, JSON-RPC 2.0 over newline-delimited UTF-8, one
+One connection per request, JSON-RPC 2.0 over newline-delimited UTF-8, one
 message per line. The socket is owner-only (`0600`). At most 64 connections are
 served at once; a connection beyond the cap is closed without a frame, and an
 idle connection is closed if its request line does not arrive within 5 seconds. Closing the session aborts the connections still open.
+
 Every request carries a `token`, whose value is in `SERVO_TOKEN`. The token is
 checked before the rest of the request is decoded, and any valid token reaches
 every command the session exposes.
@@ -44,7 +45,8 @@ what it starts inherits it. The session uses the token to tell which of them an
 invocation belongs to, for the record and for
 [permission](#permission). A token outlives its holder, but an invocation made
 with it then belongs to no call. Neither does one from a process that the holder
-did not start.
+did not start. While a `!` command runs, its token also marks its requests as
+yours.
 
 ### `command.invoke` (client → server, request)
 
@@ -71,10 +73,12 @@ allowlist again. A plugin registers an allowlist with
 `CommandSpec::with_env_allowlist`; entries must be valid variable names, unique,
 and not start with `SERVO_`. Values never appear in filter errors or logs.
 
-The host sets `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and
-`SERVO_BASH=1` itself on every invocation, over whatever the caller sent, and
-always drops a caller's `SERVO_SESSION_ID`, `SERVO_HOME`, and `SERVO_CONFIG`. A
-caller-supplied `cwd` must be an absolute path to an existing directory, or the
+The host sets `SERVO_SOCKET`, `SERVO_SESSION_ID`, and `SERVO_BASH=1` itself on
+every invocation, over whatever the caller sent, and always drops a caller's
+`SERVO_SESSION_ID`, `SERVO_HOME`, and `SERVO_CONFIG`. `SERVO_TOKEN` is the token
+the request presented, so what the command starts speaks for the same caller.
+
+A caller-supplied `cwd` must be an absolute path to an existing directory, or the
 invocation is refused before the command is spawned. `stdin_b64` is non-null only
 when the shim's stdin is neither a TTY nor `/dev/null`; the shim and server both
 cap it at 8 MiB, and the shim refuses larger input locally with exit `2`.
@@ -91,6 +95,9 @@ invocation against the owner's permissions:
 | A call, job, or `!` command that has ended | It is decided now, and refused if it would need a question. |
 
 A refusal is `-32003` with the reason. A lone `--help` or `-h` is never checked.
+
+A request that presents the running `!` command's token runs without
+`SERVO_BASH`, unless its caller set the marker.
 
 ### `command.output` (server → client, notification)
 
@@ -110,10 +117,10 @@ shim that is not reading.
 
 | Code | Meaning | Shim behavior |
 |---|---|---|
-| `-32600` | Not a valid `command.invoke` | stderr message, exit `1` |
+| `-32600` | Not a valid request | stderr message, exit `1` |
 | `-32001` | The session gave out no such token | `servo: the session token does not match`, exit `126` |
 | `-32002` | Unknown command | ``servo: `<name>` is not a command this session hosts``, exit `127` |
-| `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted), or was refused for want of permission | stderr message, exit `1` |
+| `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted), was refused for want of permission, or the session refused a request about itself | stderr message, exit `1` |
 | `-32004` | Session closing | stderr message, exit `75` |
 
 If the socket is missing, the shim prints
@@ -121,6 +128,30 @@ If the socket is missing, the shim prints
 streamed stays streamed; a refusal is not a rollback. A lone `--help` or `-h`
 is answered by the server from the command's `CommandSpec::help` with exit `0`,
 unless the command overrides `Command::help`.
+
+### Requests about the session (client → server)
+
+A `servo` process inside a session also asks these of it. Each is answered with
+one response and no output frames.
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "session.rename", "params": { "token": "<hex>", "title": "parser rewrite" } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "title": "parser rewrite" } }
+```
+
+`session.rename` names the session, as `/rename` does, and answers with the name
+as stored. [`servo session rename --current`](/reference/commands/session/) sends
+it.
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "secret.resolved", "params": { "token": "<hex>", "name": "provider/openai" } }
+{ "jsonrpc": "2.0", "id": 1, "result": {} }
+```
+
+`secret.resolved` carries a secret's name, never its value. The session reads the
+secret so that it can redact it. Only the running `!` command's token is
+answered. [`servo secret get`](/reference/commands/secret/) sends it before it
+prints.
 
 ## Related
 

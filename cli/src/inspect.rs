@@ -6,17 +6,23 @@
 //! prompt on every request, and it is the largest single thing a session sends.
 
 use std::fmt::Write as _;
+use std::io::IsTerminal as _;
 
 use servo_agent_core::{
     BASE_PROMPT_MAX_TOKENS, IndexEntry, Prompt, Replay, ReplayError, ResponseError, SessionStore,
     StoredReply, estimate_tokens, replay, response as read_response,
 };
-use servo_agent_sdk::{SessionId, ToolDefinition};
+use servo_agent_sdk::palette::Role;
+use servo_agent_sdk::{PromptSection, SessionId, ToolDefinition};
 
 use crate::args::Fail;
 use crate::out::Out;
 use crate::sessions;
+use crate::style::Ink;
 use crate::table::{printable, printable_bidi, printable_json, printable_lines};
+
+/// The cells the report is laid across when stdout is not a terminal.
+const WIDTH: usize = 80;
 
 /// What `--json` prints. Stable from M0: the evals and `task verify` read it.
 pub(crate) fn report(
@@ -66,17 +72,25 @@ pub(crate) fn report(
         "commands": commands_json,
         "tools": tools_json,
         "prompt": prompt.text(),
+        "sections": prompt.sections(),
         "tool_schema": tools,
     })
 }
 
-/// The same report for a person: the prompt, then what each piece cost.
-pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition]) -> String {
-    let mut out = String::new();
-    out.push_str(&printable_bidi(prompt.text()));
-    if !out.ends_with('\n') {
+/// The same report for a person: the prompt between two lines, each contribution's
+/// block named at the right of `width` cells, then what each piece cost.
+pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition], width: usize, ink: &Ink) -> String {
+    let rule = ink.paint(Role::Faint, &"─".repeat(width));
+    let mut out = format!("{rule}\n");
+    for (id, piece) in pieces(prompt.text(), prompt.sections()) {
+        let piece = printable_bidi(piece);
+        match id {
+            Some(id) => named(&mut out, &piece, &format!("[{id}]"), width, ink),
+            None => out.push_str(&piece),
+        }
         out.push('\n');
     }
+    let _ = writeln!(out, "{rule}");
 
     out.push_str("\ntools:\n");
     for tool in tools {
@@ -109,6 +123,68 @@ pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition]) -> String {
         let _ = writeln!(out, "warning: {warning}");
     }
     out
+}
+
+/// The cells to lay the report across: the terminal's, or [`WIDTH`] when stdout is
+/// a pipe or a file.
+pub(crate) fn width() -> usize {
+    let size = std::io::stdout()
+        .is_terminal()
+        .then(crate::doctor::terminal_size)
+        .flatten();
+    size.map_or(WIDTH, |(columns, _)| usize::from(columns))
+}
+
+/// `text` cut before each of `sections`, each piece with the id of its section:
+/// one under the other they are the lines of `text` again. Sections that do not
+/// each begin a line of it, in order, name nothing. The terminal surface has its
+/// own copy, because it depends on the SDK alone.
+fn pieces<'a>(text: &'a str, sections: &'a [PromptSection]) -> Vec<(Option<&'a str>, &'a str)> {
+    let whole = vec![(None, text)];
+    let mut pieces = Vec::with_capacity(sections.len() + 1);
+    let (mut from, mut id) = (0, None);
+    for section in sections {
+        if section.start > from || id.is_some() {
+            let before = text.get(from..section.start);
+            let Some(before) = before.and_then(|piece| piece.strip_suffix('\n')) else {
+                return whole;
+            };
+            pieces.push((id, before));
+        }
+        (from, id) = (section.start, Some(section.id.as_str()));
+    }
+    let Some(rest) = text.get(from..) else {
+        return whole;
+    };
+    pieces.push((id, rest));
+    pieces
+}
+
+/// Write `piece` with `name` at the right of its first line, or on a line of its
+/// own above it where that line leaves no room, so no word of the prompt moves.
+///
+/// Cells are counted as characters, as the tables here are: a first line of wide
+/// characters or tabs can push its name onto the next terminal line.
+fn named(out: &mut String, piece: &str, name: &str, width: usize, ink: &Ink) {
+    let (first, rest) = match piece.split_once('\n') {
+        Some((first, rest)) => (first, Some(rest)),
+        None => (piece, None),
+    };
+    let used = first.chars().count();
+    let taken = name.chars().count();
+    let label = ink.paint(Role::Dim, name);
+    if used + 2 + taken <= width {
+        let _ = write!(out, "{first}{}{label}", " ".repeat(width - used - taken));
+        if let Some(rest) = rest {
+            let _ = write!(out, "\n{rest}");
+        }
+    } else {
+        let _ = write!(
+            out,
+            "{}{label}\n{piece}",
+            " ".repeat(width.saturating_sub(taken))
+        );
+    }
 }
 
 /// Re-encode the stored request at `seq` and print the body it was sent as.

@@ -15,6 +15,7 @@ use servo_agent_sdk::{
 use super::disk::{Disk, Found};
 use super::examine::Surroundings;
 use super::git;
+use super::inherit::is_relative;
 use super::line::{LineCommand, Places, Reading, Span, Text, Word};
 use super::links::{Links, plain};
 use super::policy::{Allowed, Policy};
@@ -309,6 +310,7 @@ struct RulesKey {
     answers: Vec<(String, PermissionAccess)>,
     checkout: PathBuf,
     workspace: PathBuf,
+    owners: Option<PathBuf>,
     home: Option<PathBuf>,
     writable: Vec<PathBuf>,
 }
@@ -338,6 +340,7 @@ impl Rules {
                 .collect(),
             checkout: around.checkout.clone(),
             workspace: around.workspace.clone(),
+            owners: around.owners.clone(),
             home: around.home.clone(),
             writable: around.writable.clone(),
         };
@@ -349,9 +352,11 @@ impl Rules {
             return Arc::clone(rules);
         }
         let places = places(around);
-        // A line run in another checkout still reaches the session's own.
-        let own = PathPlaces::new(&around.workspace, around.home.as_deref(), &around.writable);
-        let elsewhere = around.workspace.is_absolute() && around.workspace != around.checkout;
+        // A line run in another checkout still reaches these.
+        let elsewhere: Vec<PathPlaces<'_>> = around.checkouts()[1..]
+            .iter()
+            .map(|checkout| PathPlaces::new(checkout, around.home.as_deref(), &around.writable))
+            .collect();
         // A rule that cannot be read stopped the start, unless a folder has gone
         // odd since. The sandbox still has it then.
         let guards = policy
@@ -361,10 +366,13 @@ impl Rules {
             .filter(|(_, file)| file.rule.verdict != PermissionVerdict::Allow)
             .flat_map(|(index, file)| {
                 let pattern = &file.rule.pattern;
-                let relative = elsewhere && !pattern.as_str().starts_with(['/', '~']);
-                [Some(&places), relative.then_some(&own)]
-                    .into_iter()
-                    .flatten()
+                let others: &[PathPlaces<'_>] = if is_relative(pattern.as_str()) {
+                    &elsewhere
+                } else {
+                    &[]
+                };
+                std::iter::once(&places)
+                    .chain(others)
                     .filter_map(move |places| Some((index, pattern.resolve(places).ok()?)))
             })
             .collect();

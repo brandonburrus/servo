@@ -244,7 +244,7 @@ fn candidate(path: &Path) -> Option<PathBuf> {
 
 /// Read a skill file, checking that it is the skill's own and not a link out.
 ///
-/// `skill load` reads this file from the host, outside the sandbox the model's own
+/// `skill <name>` reads this file from the host, outside the sandbox the model's own
 /// commands run in, so a `SKILL.md` that links to some other file must not be able
 /// to put that file in the transcript.
 pub(crate) fn read_skill_file(dir: &Path) -> Result<String, String> {

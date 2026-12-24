@@ -30,6 +30,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::paths::PLUGIN_STATE_DIR;
 use crate::session::SessionOps;
+use crate::spend::Spending;
 use crate::warning::Warning;
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
@@ -216,6 +217,12 @@ impl SessionState {
         *lock(&self.cells.session) = session;
     }
 
+    /// Hand every plugin's context the account the session shares with its tree.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_spending(&self, spending: Arc<dyn Spending>) {
+        *lock(&self.cells.spending) = Some(spending);
+    }
+
     /// Hand every plugin's context the reentrant hook service.
     #[cfg(any(feature = "host", test))]
     pub fn set_hook_runner(&self, runner: Option<Arc<dyn HookRunner>>) {
@@ -250,6 +257,12 @@ impl SessionState {
     #[cfg(any(feature = "host", test))]
     pub fn set_noticer(&self, noticer: NoticeFn) {
         *lock(&self.cells.noticer) = Some(Noticer(noticer));
+    }
+
+    /// Say where a plugin's progress goes: called with the kind and the text.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_progress(&self, progress: NoticeFn) {
+        *lock(&self.cells.progress) = Some(Noticer(progress));
     }
 
     /// Say how the host scrubs text it is about to record, or that it does not.
@@ -385,6 +398,13 @@ impl SessionCtx {
         lock(&self.state.session).clone()
     }
 
+    /// What the session, everything below it, and the sessions above it have spent,
+    /// and the limits on that. Absent when the host keeps no such account.
+    #[must_use]
+    pub fn spending(&self) -> Option<Arc<dyn Spending>> {
+        lock(&self.state.spending).clone()
+    }
+
     /// Fire another hook point from inside this plugin's hook without going
     /// through the session mailbox, which would refuse the reentrant call.
     pub async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
@@ -419,6 +439,18 @@ impl SessionCtx {
         let noticer = lock(&self.state.noticer).clone();
         if let Some(noticer) = noticer {
             (noticer.0)(kind, message);
+        }
+    }
+
+    /// Tell the person what this plugin is busy with now, for as long as it is.
+    ///
+    /// Nothing is recorded. A surface shows it until a [`notice`](Self::notice) of
+    /// the same kind, or a [`warn`](Self::warn), says how it went. Dropped when the
+    /// host has nowhere to put it.
+    pub fn progress(&self, kind: NoticeKind, message: &str) {
+        let progress = lock(&self.state.progress).clone();
+        if let Some(progress) = progress {
+            (progress.0)(kind, message);
         }
     }
 
@@ -505,6 +537,8 @@ struct StateMap {
     rejected_for_length: AtomicBool,
     /// The handle a hook may use on its own session, when the host gave one.
     session: Mutex<Option<Arc<dyn SessionOps>>>,
+    /// What the session's tree has spent, when the host keeps count.
+    spending: Mutex<Option<Arc<dyn Spending>>>,
     /// Reentrant hook and elicitation service, when the host gave one.
     runner: Mutex<Option<Runner>>,
     /// The session's own directory, from which each plugin's is named.
@@ -513,6 +547,8 @@ struct StateMap {
     warner: Mutex<Option<Warner>>,
     /// Where a plugin's notices go.
     noticer: Mutex<Option<Noticer>>,
+    /// Where what a plugin is busy with now goes.
+    progress: Mutex<Option<Noticer>>,
     /// How the host scrubs text it records.
     redactor: Mutex<Option<Scrubber>>,
     /// Whether the session is closing for good.

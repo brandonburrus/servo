@@ -33,6 +33,22 @@ impl Tree {
         std::fs::write(path, contents).expect("write");
     }
 
+    /// A repository at `main` with a linked worktree at `path`, as git lays one out.
+    fn link_worktree(&self, path: &str) {
+        self.write("main/.git/HEAD", "ref: refs/heads/main\n");
+        self.write("main/.git/worktrees/wt/commondir", "../..\n");
+        let pointer = self.root.join(path).join(".git");
+        self.write(
+            "main/.git/worktrees/wt/gitdir",
+            &format!("{}\n", pointer.display()),
+        );
+        let gitdir = self.root.join("main/.git/worktrees/wt");
+        self.write(
+            &format!("{path}/.git"),
+            &format!("gitdir: {}\n", gitdir.display()),
+        );
+    }
+
     fn context(&self, workspace: &str, policy: NetworkPolicy) -> ExecutorContext {
         let home = self.root.join("home");
         ExecutorContext::new(
@@ -56,10 +72,12 @@ impl Tree {
         let above = self.root.ancestors().skip(1);
         for folder in above.filter(|folder| folder.parent().is_some()) {
             let folder = folder.to_str().expect("utf-8");
-            let rule =
-                format!("(deny file-write* (literal \"{folder}\") (with message \"{TAG}\"))\n");
-            assert!(out.contains(&rule), "{folder} is not pinned");
-            out = out.replace(&rule, "");
+            for operation in ["file-write*", "file-write-unlink", "file-clone"] {
+                let rule =
+                    format!("(deny {operation} (literal \"{folder}\") (with message \"{TAG}\"))\n");
+                assert!(out.contains(&rule), "{folder} is not pinned");
+                out = out.replace(&rule, "");
+            }
         }
         let root = self.root.to_str().expect("utf-8");
         // A pattern carries the path regex-escaped, and then quoted.
@@ -97,15 +115,7 @@ fn the_default_profile_of_a_checkout_matches_its_snapshot() {
 #[test]
 fn the_profile_of_a_linked_worktree_matches_its_snapshot() {
     let tree = Tree::new();
-    tree.write("main/.git/HEAD", "ref: refs/heads/main\n");
-    tree.write("main/.git/worktrees/wt/commondir", "../..\n");
-    let pointer = tree.root.join("wt/.git");
-    tree.write(
-        "main/.git/worktrees/wt/gitdir",
-        &format!("{}\n", pointer.display()),
-    );
-    let gitdir = tree.root.join("main/.git/worktrees/wt");
-    tree.write("wt/.git", &format!("gitdir: {}\n", gitdir.display()));
+    tree.link_worktree("wt");
     let allowlist = NetworkPolicy::default()
         .with_mode(NetworkMode::Allowlist)
         .with_allow(vec![HostPort::parse("example.com:443").expect("rule")]);
@@ -114,6 +124,29 @@ fn the_profile_of_a_linked_worktree_matches_its_snapshot() {
     let profile = render(&context, Some(4242), None, None);
 
     insta::assert_snapshot!("linked_worktree", tree.portable(&profile));
+}
+
+#[test]
+fn the_profile_of_a_worktree_under_the_servo_home_matches_its_snapshot() {
+    let tree = Tree::new();
+    tree.write("main/.git/HEAD", "ref: refs/heads/main\n");
+    tree.write("main/.git/worktrees/wt/commondir", "../..\n");
+    let workspace = "home/.servo/worktrees/main/agents/wt";
+    let pointer = tree.root.join(workspace).join(".git");
+    tree.write(
+        "main/.git/worktrees/wt/gitdir",
+        &format!("{}\n", pointer.display()),
+    );
+    let gitdir = tree.root.join("main/.git/worktrees/wt");
+    tree.write(
+        &format!("{workspace}/.git"),
+        &format!("gitdir: {}\n", gitdir.display()),
+    );
+    let context = tree.context(workspace, NetworkPolicy::default());
+
+    let profile = render(&context, None, None, None);
+
+    insta::assert_snapshot!("servo_home_worktree", tree.portable(&profile));
 }
 
 #[test]
@@ -170,4 +203,77 @@ fn the_rules_added_for_guarded_files_match_their_snapshot() {
         plain = plain.replace(&both, &letter.to_string());
     }
     insta::assert_snapshot!("file_rules", plain);
+}
+
+/// The grant names the project, and the rules that refuse it come later.
+#[test]
+fn the_profile_of_a_read_only_checkout_matches_its_snapshot() {
+    let tree = Tree::new();
+    tree.write("work/.git/HEAD", "ref: refs/heads/main\n");
+    let context = tree
+        .context("work", NetworkPolicy::default())
+        .with_read_only(true);
+    let mut grant = Capabilities::default();
+    let granted = tree.root.join("work");
+    grant
+        .write
+        .push(granted.to_str().expect("utf-8").to_owned());
+
+    let profile = render(&context, None, None, Some(&grant));
+
+    insta::assert_snapshot!("read_only_checkout", tree.portable(&profile));
+}
+
+#[test]
+fn the_profile_of_a_read_only_linked_worktree_matches_its_snapshot() {
+    let tree = Tree::new();
+    tree.link_worktree("home/.servo/worktrees/main/wt");
+    let context = tree
+        .context("home/.servo/worktrees/main/wt", NetworkPolicy::default())
+        .with_read_only(true);
+
+    let profile = render(&context, None, None, None);
+
+    insta::assert_snapshot!("read_only_linked_worktree", tree.portable(&profile));
+}
+
+#[test]
+fn only_a_real_worktree_in_the_servo_home_is_reopened() {
+    let tree = Tree::new();
+    tree.link_worktree("home/.servo/worktrees/main/wt");
+    tree.write("home/.servo/worktrees/main/plain/file", "");
+    tree.write("home/.servo/worktrees/main/wt/deep/file", "");
+    tree.write(
+        "home/.servo/worktrees/main/forged/.git",
+        &format!(
+            "gitdir: {}\n",
+            tree.root.join("main/.git/worktrees/wt").display()
+        ),
+    );
+    let reopened = |workspace: &str| {
+        Layout::from_context(&tree.context(workspace, NetworkPolicy::default())).own_worktree
+    };
+
+    let worktree = "home/.servo/worktrees/main/wt";
+    assert_eq!(reopened(worktree), Some(tree.root.join(worktree)));
+    let deep = "home/.servo/worktrees/main/wt/deep";
+    assert_eq!(reopened(deep), Some(tree.root.join(deep)));
+    for closed in [
+        "home/.servo",
+        "home/.servo/worktrees/main",
+        "home/.servo/worktrees/main/plain",
+        "home/.servo/worktrees/main/forged",
+        "main",
+    ] {
+        assert_eq!(reopened(closed), None, "{closed}");
+    }
+}
+
+#[test]
+fn a_worktree_inside_a_protected_folder_stays_closed() {
+    let tree = Tree::new();
+    tree.link_worktree("home/.servo/sessions/s/wt");
+    let context = tree.context("home/.servo/sessions/s/wt", NetworkPolicy::default());
+
+    assert_eq!(Layout::from_context(&context).own_worktree, None);
 }

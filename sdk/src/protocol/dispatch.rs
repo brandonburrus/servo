@@ -10,11 +10,21 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{Error, ErrorEnvelope};
+
 /// The only JSON-RPC version servo writes, and the only one it accepts.
 pub const VERSION: &str = "2.0";
 
 /// The shim's request: run a hosted command.
 pub const METHOD_INVOKE: &str = "command.invoke";
+
+/// A request to name the session the socket belongs to, answered with the name
+/// as it is stored.
+pub const METHOD_SESSION_RENAME: &str = "session.rename";
+
+/// A request to read a secret into the session before it is printed, so the
+/// session redacts it (ADR-0074). The answer is empty.
+pub const METHOD_SECRET_RESOLVED: &str = "secret.resolved";
 
 /// The server's streamed output chunk.
 pub const METHOD_OUTPUT: &str = "command.output";
@@ -184,6 +194,67 @@ impl InvokeParams {
     }
 }
 
+/// The `session.rename` parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RenameParams {
+    /// The session's dispatcher token.
+    pub token: String,
+    /// The name to give the session.
+    pub title: String,
+}
+
+impl RenameParams {
+    #[must_use]
+    pub fn new(token: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            token: token.into(),
+            title: title.into(),
+        }
+    }
+}
+
+/// What `session.rename` answers with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RenameResult {
+    /// The name as the session holds it: trimmed, cut, and redacted.
+    pub title: String,
+}
+
+impl RenameResult {
+    #[must_use]
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+        }
+    }
+}
+
+/// The `secret.resolved` parameters. They carry the secret's name and never its
+/// value: the session reads that from its own store.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SecretResolvedParams {
+    /// The session's dispatcher token.
+    pub token: String,
+    /// The secret's logical name, such as `provider/openai`.
+    pub name: String,
+}
+
+impl SecretResolvedParams {
+    #[must_use]
+    pub fn new(token: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            token: token.into(),
+            name: name.into(),
+        }
+    }
+}
+
 /// What a finished invocation reports back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -239,6 +310,9 @@ pub struct RpcError {
     pub code: i32,
     /// One line for the shim's stderr.
     pub message: String,
+    /// What a session said went wrong, when the failure is a session's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<ErrorEnvelope>,
 }
 
 impl RpcError {
@@ -248,6 +322,37 @@ impl RpcError {
         Self {
             code: refusal.code(),
             message: message.into(),
+            data: None,
+        }
+    }
+
+    /// An error with a `code` of the protocol's own rather than a [`Refusal`]'s.
+    #[must_use]
+    pub fn with_code(code: i32, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            data: None,
+        }
+    }
+
+    /// The error a session's failure is sent as, which [`Error::from`] reads back.
+    #[must_use]
+    pub fn failed(error: &Error) -> Self {
+        let data = error.envelope();
+        Self {
+            code: data.code.json_rpc_code(),
+            message: data.message.clone(),
+            data: Some(data),
+        }
+    }
+}
+
+impl From<RpcError> for Error {
+    fn from(error: RpcError) -> Self {
+        match error.data {
+            Some(envelope) => envelope.into(),
+            None => Self::Other(error.message),
         }
     }
 }

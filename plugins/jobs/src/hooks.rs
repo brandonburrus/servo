@@ -144,4 +144,4 @@ fn report_unverified(
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

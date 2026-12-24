@@ -1,16 +1,16 @@
 //! The policy a session and everything it started share, as the owner changes it.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
-    CommittedPayload, Event, EventPayload, FileRule, PermissionMode, PermissionModeSource,
-    PermissionPattern, PermissionReport, PermissionVerdict, Result,
+    CommittedPayload, Event, EventPayload, FileRule, PathGlob, PermissionMode,
+    PermissionModeSource, PermissionPattern, PermissionReport, PermissionVerdict, Result,
 };
 
-use super::inherit::{Inherited, InheritedEntry};
+use super::inherit::{Inherited, InheritedEntry, anchored, is_relative};
 use super::policy::{Allowed, Policy};
 use super::read_only;
 use crate::config::{CommandRule, PermissionsConfig};
@@ -115,6 +115,9 @@ pub struct Permissions {
     ends_run: AtomicBool,
     /// The first one that did, from a command inside a call that is still running.
     unanswered: Mutex<Option<Refusal>>,
+    /// The checkout of the session the owner has open. An agent of it can work in
+    /// another one, and its commands still reach this one.
+    checkout: OnceLock<PathBuf>,
 }
 
 impl fmt::Debug for Permissions {
@@ -160,6 +163,7 @@ impl Permissions {
             }),
             ends_run: AtomicBool::new(false),
             unanswered: Mutex::new(None),
+            checkout: OnceLock::new(),
         }
     }
 
@@ -199,6 +203,15 @@ impl Permissions {
     /// The policy as it stands.
     pub(crate) fn policy(&self) -> Arc<Policy> {
         Arc::clone(&self.state().policy)
+    }
+
+    /// Say which checkout the session the owner has open works in.
+    pub(crate) fn work_in(&self, checkout: PathBuf) {
+        let _ = self.checkout.set(checkout);
+    }
+
+    pub(crate) fn checkout(&self) -> Option<&Path> {
+        self.checkout.get().map(PathBuf::as_path)
     }
 
     /// Record the owner's choices in this session's log from now on.
@@ -255,6 +268,46 @@ impl Permissions {
         self.policy().file_rules()
     }
 
+    /// The files a sandbox guards for an agent that works in `workspace`. One in a
+    /// checkout of its own is held to the relative entries there and in the
+    /// owner's.
+    pub fn agent_file_rules(&self, workspace: &Path) -> Result<Vec<FileRule>> {
+        let here = checkout_of(workspace, workspace);
+        let owners = self.checkout().filter(|owners| *owners != here);
+        let mut rules = self.current_file_rules();
+        rules.extend(self.rules_in(owners)?);
+        Ok(rules)
+    }
+
+    /// The files a sandbox guards while git fills a new checkout from the one at
+    /// `source`. The relative entries hold there and in the owner's, and not in the
+    /// new one, whose files git has to write.
+    pub fn file_rules_around_new_checkout(&self, source: &Path) -> Result<Vec<FileRule>> {
+        let source = checkout_of(source, source);
+        let owners = self.checkout().filter(|owners| *owners != source);
+        let mut rules = self.current_file_rules();
+        rules.retain(|rule| !is_relative(rule.pattern.as_str()));
+        rules.extend(self.rules_in([source.as_path()].into_iter().chain(owners))?);
+        Ok(rules)
+    }
+
+    /// The relative entries that ask or refuse, as entries about each of
+    /// `checkouts` alone.
+    fn rules_in<'a>(&self, checkouts: impl IntoIterator<Item = &'a Path>) -> Result<Vec<FileRule>> {
+        let mut rules = self.current_file_rules();
+        rules.retain(|rule| {
+            rule.verdict != PermissionVerdict::Allow && is_relative(rule.pattern.as_str())
+        });
+        let mut there = Vec::new();
+        for checkout in checkouts {
+            for rule in &rules {
+                let pattern = PathGlob::parse(&anchored(checkout, rule.pattern.as_str()))?;
+                there.push(FileRule::new(pattern, rule.access, rule.verdict));
+            }
+        }
+        Ok(there)
+    }
+
     /// Whether anything could be refused or asked about.
     #[must_use]
     pub fn in_use(&self) -> bool {
@@ -264,7 +317,8 @@ impl Permissions {
     /// What a nested run started from here may do.
     pub(crate) fn inherited(&self, checkout: &Path) -> Inherited {
         let policy = self.policy();
-        Inherited {
+        let owners = self.checkout().unwrap_or(checkout);
+        let mut inherited = Inherited {
             mode: policy.mode,
             entries: policy
                 .entries()
@@ -277,8 +331,11 @@ impl Permissions {
                 .collect(),
             answers: policy.answers.iter().map(Allowed::pattern).collect(),
             read_only_commands: policy.read_only_commands,
-            checkout: checkout.to_path_buf(),
+            checkout: owners.to_path_buf(),
         }
+        .read_from(checkout);
+        inherited.checkout = checkout.to_path_buf();
+        inherited
     }
 
     /// Choose the mode for this session, and record it.

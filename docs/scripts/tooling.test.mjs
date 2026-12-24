@@ -173,6 +173,7 @@ test('verifySite finds broken links and missing deployment artifacts', (t) => {
   mkdirSync(join(dist, 'pagefind'), { recursive: true });
   writeFileSync(join(dist, 'CNAME'), 'getservo.dev\n');
   writeFileSync(join(dist, 'sitemap-index.xml'), '<urlset/>');
+  writeFileSync(join(dist, 'llms.txt'), '- [Home](https://getservo.dev/docs/)\n');
   writeFileSync(join(dist, 'pagefind', 'pagefind.js'), '');
   writeFileSync(
     join(dist, 'docs', 'index.html'),
@@ -188,6 +189,34 @@ test('verifySite finds broken links and missing deployment artifacts', (t) => {
 
   writeFileSync(join(dist, 'docs', 'index.html'), '<a href="/">home</a>');
   assert.deepEqual(verifySite(dist, root).errors, []);
+
+  const copies = (text) => {
+    writeFileSync(join(dist, 'docs', 'index.html'), `<button data-copy-text="${text}">Copy</button>`);
+    return verifySite(dist, root).errors;
+  };
+  assert.deepEqual(copies("/agents start --max-cost 2 Don't stop..."), []);
+  assert.match(copies('/agents start \u2014max-cost 2 Go')[0], /typographic punctuation/);
+});
+
+test('verifySite wants an llms.txt whose pages were all built', (t) => {
+  const root = fixture();
+  cleanup(t, root);
+  writeFileSync(
+    join(root, 'versions.json'),
+    JSON.stringify({ current: '0.1.0', releases: [{ version: '0.1.0', released: '2026-01-01', archived: false, cratesPublished: false }] }),
+  );
+  const dist = join(root, 'dist');
+  mkdirSync(join(dist, 'docs'), { recursive: true });
+  writeFileSync(join(dist, 'docs', 'index.html'), '');
+  const about = () => verifySite(dist, root).errors.filter((error) => error.includes('llms.txt'));
+
+  assert.deepEqual(about(), ['missing llms.txt']);
+  writeFileSync(join(dist, 'llms.txt'), '# Servo\n');
+  assert.deepEqual(about(), ['llms.txt links to no page']);
+  writeFileSync(join(dist, 'llms.txt'), '- [Gone](https://getservo.dev/docs/gone.md)\n');
+  assert.deepEqual(about(), ['llms.txt: broken link "/docs/gone.md"']);
+  writeFileSync(join(dist, 'docs', 'gone.md'), '');
+  assert.deepEqual(about(), []);
 });
 
 test('verifySite warns about missing archived release pages', (t) => {
@@ -209,6 +238,7 @@ test('verifySite warns about missing archived release pages', (t) => {
   writeFileSync(join(dist, 'docs', 'index.html'), '<p>ok</p>');
   writeFileSync(join(dist, 'CNAME'), 'getservo.dev\n');
   writeFileSync(join(dist, 'sitemap-index.xml'), '<urlset/>');
+  writeFileSync(join(dist, 'llms.txt'), '- [Home](https://getservo.dev/docs/)\n');
   writeFileSync(join(dist, 'pagefind', 'pagefind.js'), '');
   const { errors } = verifySite(dist, root);
   assert.ok(errors.some((error) => error.includes('/v/0.1.0/index.html')));
@@ -234,6 +264,7 @@ test('verifySite can verify the current edition without archive pages', (t) => {
   writeFileSync(join(dist, 'index.html'), '<a href="/docs/">docs</a>');
   writeFileSync(join(dist, 'CNAME'), 'getservo.dev\n');
   writeFileSync(join(dist, 'sitemap-index.xml'), '<urlset/>');
+  writeFileSync(join(dist, 'llms.txt'), '- [Home](https://getservo.dev/docs/)\n');
   writeFileSync(join(dist, 'pagefind', 'pagefind.js'), '');
   assert.deepEqual(verifySite(dist, root, { archives: false }).errors, []);
   assert.ok(verifySite(dist, root, { archives: true }).errors.some((error) => error.includes('/v/0.1.0/index.html')));

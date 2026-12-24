@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::testing::Capture;
 use super::*;
 use crate::catalog::{Scope, Shadowed, Skipped, Withheld};
+use crate::preload::Capture;
 
 fn skill_on_disk(root: &Path, name: &str, scope: Scope) -> Skill {
     let dir = root.join(name);
@@ -28,7 +28,23 @@ async fn run_as(audience: Audience, catalog: Catalog, argv: &[&str]) -> (i32, St
         argv.iter().map(|arg| (*arg).to_owned()).collect(),
         PathBuf::from("/tmp"),
     );
-    let code = SkillCommand::new(Arc::new(catalog), audience)
+    let code = SkillCommand::new(Arc::new(catalog), audience, Form::Cli)
+        .invoke(invocation, io)
+        .await
+        .unwrap();
+    (code, out.text(), err.text())
+}
+
+/// The model's own `skill`: one name, and it loads that skill.
+async fn run_model(catalog: Catalog, argv: &[&str]) -> (i32, String, String) {
+    let out = Capture::default();
+    let err = Capture::default();
+    let io = CommandIo::new(out.clone(), err.clone());
+    let invocation = Invocation::new(
+        argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        PathBuf::from("/tmp"),
+    );
+    let code = SkillCommand::new(Arc::new(catalog), Audience::Model, Form::Model)
         .invoke(invocation, io)
         .await
         .unwrap();
@@ -109,12 +125,61 @@ async fn the_model_gets_no_shadowed_heading_when_every_entry_is_hidden() {
 }
 
 #[test]
-fn the_summary_fits_the_index_and_names_the_load_command() {
-    let spec = SkillCommand::new(Arc::default(), Audience::Model).spec();
+fn the_model_summary_fits_the_index_and_names_the_load_command() {
+    let spec = SkillCommand::new(Arc::default(), Audience::Model, Form::Model).spec();
     assert_eq!(spec.name, "skill");
     assert!(spec.summary_words() <= 60, "{}", spec.summary_words());
-    assert!(spec.summary.contains("skill load <name>"));
-    assert!(spec.help.contains("usage: skill [ls] [--json]"));
+    assert!(
+        spec.summary.contains("Load a skill's instructions"),
+        "{}",
+        spec.summary
+    );
+    assert!(spec.help.contains("usage: skill <name>"), "{}", spec.help);
+    let cli = SkillCommand::new(Arc::default(), Audience::Person, Form::Cli).spec();
+    assert!(
+        cli.help.contains("usage: skill [ls] [--json]"),
+        "{}",
+        cli.help
+    );
+}
+
+#[tokio::test]
+async fn the_model_loads_a_skill_by_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let demo = skill_on_disk(tmp.path(), "demo", Scope::Global);
+    let (code, out, err) = run_model(catalog_of(vec![demo.clone()]), &["demo"]).await;
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        format!("Body of demo.\n\nFull skill path: {}\n", demo.dir.display())
+    );
+}
+
+#[tokio::test]
+async fn the_model_command_takes_one_skill_name() {
+    for argv in [&[][..], &["load", "demo"][..], &["demo", "extra"][..]] {
+        let (code, out, err) = run_model(catalog_of(Vec::new()), argv).await;
+        assert_eq!(code, 2, "{argv:?}");
+        assert_eq!(out, "", "{argv:?}");
+        assert!(err.ends_with("hint: run skill --help\n"), "{argv:?}: {err}");
+    }
+    let (code, _, err) = run_model(catalog_of(Vec::new()), &["missing"]).await;
+    assert_eq!(code, 1);
+    assert_eq!(
+        err,
+        "error: no skill named missing\nhint: servo skill ls lists the skills this session can load\n"
+    );
+}
+
+#[tokio::test]
+async fn the_model_is_refused_a_skill_only_the_user_may_run_by_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, out, err) = run_model(limited(tmp.path()), &["user-only"]).await;
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(
+        err,
+        "error: the skill user-only can only be run by the user\nhint: ask them to type /user-only\n"
+    );
 }
 
 #[tokio::test]
@@ -129,6 +194,35 @@ async fn load_prints_the_skill() {
     );
 }
 
+/// It is offered to a read-only session because a load only reads.
+#[tokio::test]
+async fn a_load_leaves_the_skill_directory_as_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let skill = skill_on_disk(tmp.path(), "deploy", Scope::Project);
+    let file = skill.dir.join("SKILL.md");
+    let before = (
+        fs::metadata(&skill.dir).unwrap().modified().unwrap(),
+        fs::metadata(&file).unwrap().modified().unwrap(),
+    );
+    let command = SkillCommand::new(
+        Arc::new(catalog_of(vec![skill.clone()])),
+        Audience::Model,
+        Form::Model,
+    );
+    assert!(command.honors_read_only());
+
+    let argv = vec!["deploy".to_owned()];
+    let invocation = Invocation::new(argv, tmp.path().to_path_buf()).with_read_only(true);
+    let io = CommandIo::new(Capture::default(), Capture::default());
+
+    assert_eq!(command.invoke(invocation, io).await.unwrap(), 0);
+    let after = (
+        fs::metadata(&skill.dir).unwrap().modified().unwrap(),
+        fs::metadata(&file).unwrap().modified().unwrap(),
+    );
+    assert_eq!(after, before);
+}
+
 #[tokio::test]
 async fn loading_an_unknown_skill_fails_and_points_at_ls() {
     let (code, out, err) = run(catalog_of(Vec::new()), &["load", "nope"]).await;
@@ -136,7 +230,7 @@ async fn loading_an_unknown_skill_fails_and_points_at_ls() {
     assert_eq!(out, "");
     assert_eq!(
         err,
-        "error: no skill named nope\nhint: skill ls lists the skills this session can load\n"
+        "error: no skill named nope\nhint: servo skill ls lists the skills this session can load\n"
     );
 }
 
@@ -165,7 +259,7 @@ async fn a_bad_call_is_a_usage_error() {
         assert_eq!(code, 2, "{argv:?}");
         assert_eq!(out, "");
         assert!(err.starts_with("error: "), "{err}");
-        assert!(err.ends_with("hint: run skill --help\n"), "{err}");
+        assert!(err.ends_with("hint: run servo skill --help\n"), "{err}");
     }
 }
 
@@ -408,34 +502,49 @@ async fn the_listing_carries_the_argument_hint() {
 }
 
 #[tokio::test]
-async fn every_verb_only_touches_the_session() {
+async fn every_form_only_touches_the_session() {
     let tmp = tempfile::tempdir().unwrap();
-    let command = SkillCommand::new(
-        Arc::new(catalog_of(vec![skill_on_disk(
-            tmp.path(),
-            "deploy",
-            Scope::Project,
-        )])),
-        Audience::Model,
-    );
-    for argv in [
-        vec![],
-        vec!["ls"],
-        vec!["ls", "--json"],
-        vec!["--json"],
-        vec!["load", "deploy"],
-        vec!["--help"],
-        // Refused when it runs, which prints an error and changes nothing.
-        vec!["load"],
-        vec!["load", "nothing"],
-        vec!["bogus"],
+    let catalog = Arc::new(catalog_of(vec![skill_on_disk(
+        tmp.path(),
+        "deploy",
+        Scope::Project,
+    )]));
+    for (form, lines) in [
+        (
+            Form::Model,
+            vec![
+                vec!["deploy"],
+                vec!["--help"],
+                // Refused when it runs, which prints an error and changes nothing.
+                vec![],
+                vec!["nothing"],
+                vec!["deploy", "extra"],
+            ],
+        ),
+        (
+            Form::Cli,
+            vec![
+                vec![],
+                vec!["ls"],
+                vec!["ls", "--json"],
+                vec!["--json"],
+                vec!["load", "deploy"],
+                vec!["--help"],
+                vec!["load"],
+                vec!["load", "nothing"],
+                vec!["bogus"],
+            ],
+        ),
     ] {
-        let words: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
-        assert_eq!(
-            command.effect(&words).await,
-            CommandEffect::Session,
-            "{argv:?}"
-        );
-        assert_eq!(command.starts(&words), None, "{argv:?}");
+        let command = SkillCommand::new(Arc::clone(&catalog), Audience::Model, form);
+        for argv in lines {
+            let words: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+            assert_eq!(
+                command.effect(&words).await,
+                CommandEffect::Session,
+                "{form:?} {argv:?}"
+            );
+            assert_eq!(command.starts(&words), None, "{form:?} {argv:?}");
+        }
     }
 }

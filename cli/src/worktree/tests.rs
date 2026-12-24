@@ -57,13 +57,13 @@ fn a_worktree_is_created_under_the_root_on_a_branch_of_its_own() {
         .worktrees(false)
         .create(&fixture.repo, Some("fix"))
         .expect("created");
-    let path = fixture.root().join("proj/fix");
+    let path = fixture.root().join("proj/agents/fix");
     assert_eq!(made.created.path, path);
-    assert_eq!(made.created.branch, "servo/fix");
-    assert_eq!(git::branch_at(&path).as_deref(), Some("servo/fix"));
+    assert_eq!(made.created.branch, "agents/fix");
+    assert_eq!(git::branch_at(&path).as_deref(), Some("agents/fix"));
     let lines = made.lines();
     assert_eq!(lines.len(), 1, "{lines:?}");
-    for named in [path.to_string_lossy().as_ref(), "servo/fix", "main"] {
+    for named in [path.to_string_lossy().as_ref(), "agents/fix", "main"] {
         assert!(lines[0].contains(named), "{named}: {lines:?}");
     }
     assert!(lines[0].contains(&made.created.base), "{lines:?}");
@@ -85,12 +85,34 @@ fn a_worktree_of_a_trusted_project_is_trusted() {
     assert!(fixture.trusted(&made.created.path));
 }
 
-/// Only identical project content inherits trust: an untracked config in the
-/// source is absent from the fresh checkout, so the target stays untrusted.
+/// A worktree takes the trust of its checkout while every trust file it has is
+/// that checkout's, whatever the checkout has besides, such as a skill inside an
+/// ignored dependency.
 #[test]
-fn a_worktree_with_different_project_content_does_not_inherit_trust() {
+fn a_worktree_that_lacks_a_file_of_the_trusted_checkout_is_trusted() {
     let fixture = Fixture::new(false);
-    fs::write(fixture.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("config");
+    let ignored = fixture.repo.join("node_modules/dependency");
+    fs::create_dir_all(&ignored).expect("dirs");
+    fs::write(ignored.join("SKILL.md"), "from a dependency").expect("skill");
+    fixture
+        .trust
+        .grant(&ProjectContent::resolve(&fixture.repo).expect("content"))
+        .expect("grant");
+    let made = fixture
+        .worktrees(false)
+        .create(&fixture.repo, Some("fix"))
+        .expect("created");
+    assert!(fixture.trusted(&made.created.path));
+    assert_eq!(made.untrusted, None);
+}
+
+/// The committed config is what the worktree gets, and the person trusted the
+/// edited one in the checkout, so they are told which file differs.
+#[test]
+fn a_worktree_whose_trust_file_differs_is_not_trusted_and_says_why() {
+    let fixture = Fixture::new(false);
+    commit(&fixture.repo, ".servo.json", "{}");
+    fs::write(fixture.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("edit");
     fixture
         .trust
         .grant(&ProjectContent::resolve(&fixture.repo).expect("content"))
@@ -101,6 +123,32 @@ fn a_worktree_with_different_project_content_does_not_inherit_trust() {
         .expect("created");
     assert!(fixture.trusted(&fixture.repo));
     assert!(!fixture.trusted(&made.created.path));
+    let warning = made.untrusted.expect("a warning");
+    assert!(
+        warning.message.contains(".servo.json differs there"),
+        "{warning:?}"
+    );
+    assert!(warning.hint.contains("servo trust grant"), "{warning:?}");
+}
+
+/// Inheritance reaches only from the main checkout, so a worktree made from a
+/// worktree the person trusted gets a grant of its own.
+#[test]
+fn a_worktree_of_a_trusted_worktree_is_trusted_when_the_main_checkout_is_not() {
+    let fixture = Fixture::new(false);
+    let worktrees = fixture.worktrees(false);
+    let source = worktrees
+        .create(&fixture.repo, Some("first"))
+        .expect("created")
+        .created
+        .path;
+    fixture
+        .trust
+        .grant(&ProjectContent::resolve(&source).expect("content"))
+        .expect("grant");
+    let made = worktrees.create(&source, Some("second")).expect("created");
+    assert!(fixture.trusted(&made.created.path));
+    assert!(!fixture.trusted(&fixture.repo));
 }
 
 /// A grant an earlier worktree at the same path left behind is not inherited
@@ -108,7 +156,7 @@ fn a_worktree_with_different_project_content_does_not_inherit_trust() {
 #[test]
 fn a_worktree_of_an_untrusted_project_replaces_a_stale_grant() {
     let fixture = Fixture::new(false);
-    let path = fixture.root().join("proj/fix");
+    let path = fixture.root().join("proj/agents/fix");
     fs::create_dir_all(&path).expect("an earlier checkout");
     fixture
         .trust
@@ -147,10 +195,10 @@ fn a_trust_failure_after_the_checkout_exists_discards_it() {
         .create(&fixture.repo, Some("fix"))
         .expect_err("the trust write fails");
     assert!(fail.to_string().contains("could not be trusted"), "{fail}");
-    let path = fixture.root().join("proj/fix");
+    let path = fixture.root().join("proj/agents/fix");
     assert!(!path.exists(), "the worktree was discarded: {fail}");
     assert!(
-        git_in(&fixture.repo, &["branch", "--list", "servo/fix"]).is_empty(),
+        git_in(&fixture.repo, &["branch", "--list", "agents/fix"]).is_empty(),
         "its branch went with it"
     );
 
@@ -179,7 +227,7 @@ fn discard_removes_a_clean_worktree_and_its_branch() {
     worktrees.discard(&fixture.repo, &made.created);
     assert!(!made.created.path.exists());
     assert!(
-        git_in(&fixture.repo, &["branch", "--list", "servo/fix"]).is_empty(),
+        git_in(&fixture.repo, &["branch", "--list", "agents/fix"]).is_empty(),
         "the branch went with the worktree"
     );
 }
@@ -231,7 +279,7 @@ fn discard_never_forces_a_dirty_worktree_or_touches_its_branch() {
         "a dirty worktree is not force-removed"
     );
     assert!(
-        !git_in(&fixture.repo, &["branch", "--list", "servo/fix"]).is_empty(),
+        !git_in(&fixture.repo, &["branch", "--list", "agents/fix"]).is_empty(),
         "its branch is kept since the worktree was not"
     );
 }
@@ -453,7 +501,7 @@ fn a_session_gets_the_worktree_it_names_or_the_setting_asks_for() {
         .worktrees(false)
         .create(&fixture.repo, Some("fix"))
         .expect("made");
-    assert_eq!(named.created.path, fixture.root().join("proj/fix"));
+    assert_eq!(named.created.path, fixture.root().join("proj/agents/fix"));
 
     let automatic = made(
         fixture
@@ -497,16 +545,16 @@ fn a_clean_worktree_is_removed_with_its_merged_branch_and_its_trust() {
         .path;
     assert!(fixture.trusted(&path));
 
-    let removed = worktrees.remove(&path, unheld).expect("removed");
+    let removed = worktrees.remove(&path, false, unheld).expect("removed");
     assert_eq!(
         removed,
         WorktreeRemoved::new(path.clone())
-            .with_branch(Some("servo/fix".to_owned()))
+            .with_branch(Some("agents/fix".to_owned()))
             .with_branch_deleted(true)
     );
     assert!(!path.exists());
     assert!(
-        !git_in(&fixture.repo, &["branch", "--list", "servo/fix"]).contains("servo/fix"),
+        !git_in(&fixture.repo, &["branch", "--list", "agents/fix"]).contains("agents/fix"),
         "the merged branch is gone"
     );
     let stored: Vec<PathBuf> = fixture
@@ -536,15 +584,31 @@ fn an_unmerged_branch_is_kept_and_the_reason_named() {
         .path;
     commit(&path, "WORK", "work\n");
 
-    let removed = worktrees.remove(&path, unheld).expect("removed");
+    let removed = worktrees.remove(&path, false, unheld).expect("removed");
     assert!(!path.exists());
     assert!(!removed.branch_deleted);
     let why = removed.kept_because.expect("a reason");
-    assert!(why.contains("servo/fix"), "{why}");
+    assert!(why.contains("agents/fix"), "{why}");
     assert!(
-        git_in(&fixture.repo, &["branch", "--list", "servo/fix"]).contains("servo/fix"),
+        git_in(&fixture.repo, &["branch", "--list", "agents/fix"]).contains("agents/fix"),
         "the commit is still reachable"
     );
+}
+
+/// A worktree from before branches were marked is still Servo's by its branch.
+#[test]
+fn a_branch_under_the_old_prefix_is_still_deleted() {
+    let fixture = Fixture::new(false);
+    let worktrees = fixture.worktrees(false);
+    let path = worktrees
+        .create(&fixture.repo, Some("fix"))
+        .expect("created")
+        .created
+        .path;
+    git_in(&path, &["switch", "--quiet", "-c", "servo/older"]);
+
+    let removed = worktrees.remove(&path, false, unheld).expect("removed");
+    assert!(removed.branch_deleted, "{removed:?}");
 }
 
 /// A branch the person switched the worktree to is theirs, not Servo's.
@@ -559,7 +623,7 @@ fn a_branch_servo_did_not_create_is_kept() {
         .path;
     git_in(&path, &["switch", "--quiet", "-c", "feature"]);
 
-    let removed = worktrees.remove(&path, unheld).expect("removed");
+    let removed = worktrees.remove(&path, false, unheld).expect("removed");
     assert_eq!(removed.branch.as_deref(), Some("feature"));
     assert!(!removed.branch_deleted);
     assert!(removed.kept_because.is_some());
@@ -586,7 +650,7 @@ fn a_worktree_servo_did_not_create_is_refused() {
     );
     let fail = fixture
         .worktrees(false)
-        .remove(&elsewhere, unheld)
+        .remove(&elsewhere, false, unheld)
         .expect_err("outside the root");
     assert!(
         fail.to_string().contains("not under the worktree root"),
@@ -603,14 +667,14 @@ fn a_worktree_servo_did_not_create_is_refused() {
         ..fixture.worktrees(false)
     };
     let fail = everything
-        .remove(&fixture.repo, unheld)
+        .remove(&fixture.repo, false, unheld)
         .expect_err("a main checkout");
     assert!(fail.to_string().contains("main checkout"), "{fail}");
     assert!(fixture.repo.join("README").exists());
 
     let fail = fixture
         .worktrees(false)
-        .remove(&fixture.root().join("proj/gone"), unheld)
+        .remove(&fixture.root().join("proj/gone"), false, unheld)
         .expect_err("not there");
     assert!(fail.to_string().contains("proj/gone"), "{fail}");
 }
@@ -628,7 +692,7 @@ fn a_worktree_a_session_holds_is_refused() {
         .path;
     let asked = std::cell::RefCell::new(None);
     let fail = worktrees
-        .remove(&path, |held: &Path| {
+        .remove(&path, true, |held: &Path| {
             *asked.borrow_mut() = Some(held.to_path_buf());
             Ok(Some((SessionId::from("01JHELD".to_owned()), 4242)))
         })
@@ -641,6 +705,29 @@ fn a_worktree_a_session_holds_is_refused() {
         "asked about the checkout"
     );
     assert!(path.exists());
+}
+
+/// Forced after a person agreed, the changes go with the checkout; the branch
+/// is still deleted only when git agrees it is merged, and locked still refuses.
+#[test]
+fn a_forced_removal_takes_uncommitted_work_and_keeps_an_unmerged_branch() {
+    let fixture = Fixture::new(false);
+    let worktrees = fixture.worktrees(false);
+    let path = worktrees
+        .create(&fixture.repo, Some("fix"))
+        .expect("created")
+        .created
+        .path;
+    commit(&path, "WORK", "work\n");
+    fs::write(path.join("scratch"), "x").expect("a dirty file");
+
+    let removed = worktrees.remove(&path, true, unheld).expect("removed");
+    assert!(!path.exists());
+    assert!(!removed.branch_deleted, "{removed:?}");
+    assert!(
+        git_in(&fixture.repo, &["branch", "--list", "agents/fix"]).contains("agents/fix"),
+        "its commit is still reachable"
+    );
 }
 
 /// git would refuse a dirty worktree anyway; the refusal names the files,
@@ -657,7 +744,7 @@ fn a_dirty_worktree_is_refused_naming_its_files() {
     for index in 0..25 {
         fs::write(path.join(format!("new-{index:02}")), "x").expect("write");
     }
-    let fail = worktrees.remove(&path, unheld).expect_err("dirty");
+    let fail = worktrees.remove(&path, false, unheld).expect_err("dirty");
     let text = fail.to_string();
     assert!(text.contains("new-00"), "{text}");
     assert!(text.contains("new-19"), "{text}");
@@ -678,7 +765,7 @@ fn auto_moves_a_session_in_a_main_checkout_into_a_new_worktree() {
     {
         Placement::Made(made) => {
             assert!(made.created.path.starts_with(fixture.root().join("proj")));
-            assert!(made.created.branch.starts_with("servo/"));
+            assert!(made.created.branch.starts_with("agents/"));
         }
         Placement::Kept(note) => panic!("kept: {note:?}"),
     }
@@ -742,4 +829,20 @@ fn auto_reports_any_other_failure() {
         .place(&fixture.repo)
         .expect_err("the root is a file");
     assert!(fail.to_string().contains("could not create"), "{fail}");
+}
+
+#[test]
+fn a_relative_servo_variable_is_named_and_an_absolute_or_empty_one_is_not() {
+    let with = |home: &str, config: &str| {
+        let (home, config) = (OsString::from(home), OsString::from(config));
+        relative_variable(move |name| match name {
+            "SERVO_HOME" => Some(home.clone()),
+            _ => Some(config.clone()),
+        })
+    };
+    assert_eq!(with("/abs", "/abs/config.json"), None);
+    assert_eq!(with("", ""), None);
+    assert_eq!(with(".servo-home", "/abs/config.json"), Some("SERVO_HOME"));
+    assert_eq!(with("/abs", "config.json"), Some("SERVO_CONFIG"));
+    assert_eq!(relative_variable(|_| None), None);
 }

@@ -1,80 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use async_trait::async_trait;
 use servo_agent_sdk::Warning;
 use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::{
-    BackgroundProcesses, BackgroundState, BackgroundStatus, ChildSpec, Error, EventStream,
-    ModelInfo, Result, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned,
-    TurnId, TurnOutcome,
-};
+use servo_agent_sdk::{BackgroundProcesses, BackgroundState, BackgroundStatus, SessionId};
 
 use super::*;
 use crate::manager;
 use crate::manager::tests::FakeBackground;
-
-pub(crate) struct StubSession {
-    pub(crate) dir: PathBuf,
-    pub(crate) background: Arc<dyn BackgroundProcesses>,
-}
-
-#[async_trait]
-impl SessionRef for StubSession {
-    fn id(&self) -> SessionId {
-        SessionId::from("sess_1")
-    }
-
-    fn depth(&self) -> u8 {
-        0
-    }
-
-    fn dir(&self) -> Option<PathBuf> {
-        Some(self.dir.clone())
-    }
-
-    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
-        Some(Arc::clone(&self.background))
-    }
-}
-
-#[async_trait]
-impl SessionOps for StubSession {
-    async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
-        Err(Error::Invalid("not here".to_owned()))
-    }
-}
-
-#[async_trait]
-impl SessionDriver for StubSession {
-    async fn ask(&self, _task: &str) -> Result<String> {
-        Err(Error::Invalid("not here".to_owned()))
-    }
-
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
-        Err(Error::Invalid("not here".to_owned()))
-    }
-
-    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-        Err(Error::Invalid("not here".to_owned()))
-    }
-
-    async fn snapshot(&self) -> Result<SessionSnapshot> {
-        Ok(SessionSnapshot::default())
-    }
-
-    async fn interrupt(&self) -> Result<()> {
-        Ok(())
-    }
-
-    async fn wait_idle(&self) -> Result<TurnOutcome> {
-        Err(Error::Invalid("no turn".to_owned()))
-    }
-
-    async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
-        Err(Error::Invalid("not here".to_owned()))
-    }
-}
+use crate::stubs::StubSession;
 
 type Warnings = Arc<Mutex<Vec<(String, Warning)>>>;
 
@@ -92,7 +26,7 @@ fn context(session: &Path, fake: &Arc<FakeBackground>, ending: bool) -> (Session
     state.set_session_dir(Some(session.to_path_buf()));
     state.set_session_handle(Some(Arc::new(StubSession {
         dir: session.to_path_buf(),
-        background: Arc::clone(fake) as Arc<dyn BackgroundProcesses>,
+        background: Arc::clone(fake),
     })));
     state.set_ending(ending);
     let ctx = state.ctx(&SessionId::from("sess_1"), session, "jobs");

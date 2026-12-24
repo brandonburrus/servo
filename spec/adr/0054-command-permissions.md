@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md)
+**Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md) · [ADR-0074](0074-person-commands-and-learned-secrets.md)
 **Amended by**: [ADR-0064](0064-auto-refuses-first.md)
 
 ## Context
@@ -122,7 +122,8 @@ its parts, and one refused part refuses the whole line.
 **A Servo command is also checked when it is invoked.** A script can call one, such as
 `mcp-github`, from inside `python`, where no parser sees it, but the call still reaches
 the session's dispatcher. The rules and the mode apply there too, unless the approved line
-already named that command with those words.
+already named that command with those words. Each `bash` call, job, and `!` command holds a token
+of its own, which tells the dispatcher what a request came from.
 
 The parser is [`brush-parser`](https://crates.io/crates/brush-parser), used only to read.
 The command still runs under `bash` from the original string.
@@ -242,8 +243,9 @@ default changes.
   subagents have a defined way to ask.
 - **Harder**: a new step on every command, a parser in core, and in `auto` a model request
   before each command no rule settles.
-- **Order**: rules and `manual` land first, and a child's questions with subagents (`F54`). `auto`
-  and Jev (`F124`) land after the provider work.
+- **Order**: rules, `manual`, and inheritance by agents land after subagents (`F54`), which shipped
+  without them, and a child's questions (`S516`) after that. `auto` and Jev (`F124`) land after the
+  provider work.
 
 ## Revisit When
 

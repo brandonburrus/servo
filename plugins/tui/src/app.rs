@@ -8,18 +8,20 @@
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
 };
+use servo_agent_sdk::AgentState;
 use servo_agent_sdk::display_safe;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
     EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
-    QuestionId, QuestionReply, ReapOutcome, StartupQuestion, ToolCallDelta, TransientPayload,
-    TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    QuestionId, QuestionReply, ReapOutcome, ReportedAgent, StartupQuestion, ToolCallDelta,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,12 +31,13 @@ use crate::files::Index;
 use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
+use crate::leaving::{Answer, Leaving};
 use crate::mention::{self, Mentioned};
-use crate::menu::{Candidate, Menu};
+use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
-pub(crate) use conversation::Conversation;
+pub(crate) use conversation::{Compactor, Conversation};
 
 /// How much of a running command's output is kept to draw.
 ///
@@ -60,7 +63,7 @@ const EXPAND: u64 = 64 * 1024;
 /// Two, not the scrollback's three: a transcript row is a wrapped line of a
 /// conversation rather than a line of output, so a notch is worth less of it and
 /// a reader who over-scrolls has further to walk back.
-const WHEEL: usize = 2;
+pub(crate) const WHEEL: usize = 2;
 
 /// What kind of thing a note is, which is what its mark says.
 ///
@@ -70,9 +73,9 @@ const WHEEL: usize = 2;
 /// harness wake.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum NoteKind {
-    /// The machine saying what it did to itself: a session started, a leftover
-    /// command stopped. True, and not news.
-    Remark,
+    /// The harness talking: what a command did or why it did nothing, a session
+    /// started, a leftover command stopped. True, and not news.
+    Feedback,
     /// The surface is asking, and will not go on without an answer.
     Question,
     /// Context was compacted, or the request had nothing to do.
@@ -142,6 +145,10 @@ pub(crate) enum Block {
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
+        /// The stretches of `text` that name a real command or skill, drawn in
+        /// the tone the field gave them. Only a line the surface echoed knows
+        /// which of its bytes were typed, so a line read back from a log has none.
+        marks: Vec<Range<usize>>,
     },
     /// What the model thought, what it said, whether it is still saying it, and
     /// how long it spent thinking.
@@ -180,6 +187,19 @@ pub(crate) enum Block {
     /// the way a finished thought is one line and not the reasoning. A skill the
     /// model loads itself is a [`Block::Tool`] that [`Tool::skill_load`] reads.
     Skill { name: String },
+    /// What an agent answered the session that started it.
+    ///
+    /// It is drawn as the command that did the work would be: the title says which agent
+    /// ended and how, and the words fold as a command's output does. They are the
+    /// agent's and nobody else's, so they have none of the marks of a turn or a reply.
+    Report {
+        title: String,
+        words: String,
+        /// How it ended, when its end was seen.
+        state: Option<AgentState>,
+        took_ms: Option<u64>,
+        expanded: bool,
+    },
     /// Markdown a slash command printed.
     ///
     /// It is drawn the way a reply is and is not part of the conversation: a
@@ -257,6 +277,13 @@ pub(crate) struct Tool {
     /// Counted when the nested `job start` invocation records a zero exit, so a
     /// failed or unclosed start is not rolled up as a job.
     pub(crate) background_jobs: usize,
+    /// How many MCP tools this call ran cleanly, counted as
+    /// [`Tool::background_jobs`] is.
+    pub(crate) mcp_calls: usize,
+    /// How many agents this call started, counted as [`Tool::background_jobs`] is.
+    pub(crate) agents_started: usize,
+    /// How many agents this call started, waited for, and had an answer from.
+    pub(crate) agents_completed: usize,
 }
 
 /// How a command ended.
@@ -291,19 +318,17 @@ impl Tool {
 
     /// The skill this command loaded, when loading one is all it did.
     ///
-    /// The model loads a skill by running `skill load <name>`, and what that
-    /// prints is the skill's text. Only the whole command is read that way: a line
-    /// that does anything else besides, or names something that is not a skill's
-    /// name, is an ordinary command, so what it printed is never hidden by a guess.
-    /// A call still being written is never read, because half a name is a name.
+    /// The model loads a skill by running `skill <name>`, and what that prints is
+    /// the skill's text. Only the whole command is read that way: a line that does
+    /// anything else besides, or names something that is not a skill's name, is an
+    /// ordinary command, so what it printed is never hidden by a guess. A call still
+    /// being written is never read, because half a name is a name.
     pub(crate) fn skill_load(&self) -> Option<&str> {
         if self.state == ToolState::Composing {
             return None;
         }
         let mut words = self.command.split_whitespace();
-        let (Some("skill"), Some("load"), Some(name), None) =
-            (words.next(), words.next(), words.next(), words.next())
-        else {
+        let (Some("skill"), Some(name), None) = (words.next(), words.next(), words.next()) else {
             return None;
         };
         is_skill_name(name).then_some(name)
@@ -498,7 +523,7 @@ pub(crate) fn group_start_at(
 
 /// Whether a block belongs in a condensed working group.
 ///
-/// Only pure thinking and commands that are working or succeeded may be hidden:
+/// Only pure thinking, and commands and agents that are working or succeeded, may be hidden:
 /// prose is the answer the reader came for, a note or failure is news, and a
 /// stopped or failed command is what went wrong.
 pub(crate) fn groupable(block: &Block) -> bool {
@@ -514,6 +539,8 @@ pub(crate) fn groupable(block: &Block) -> bool {
                 )
         }
         Block::Skill { .. } => true,
+        // Any other end is news.
+        Block::Report { state, .. } => *state == Some(AgentState::Finished),
         _ => false,
     }
 }
@@ -535,8 +562,8 @@ fn active_member(block: &Block) -> bool {
 /// A closed group, or one in an idle transcript, folds entirely. A group at the
 /// tail of the turn in flight keeps its newest active member rendered normally:
 /// streaming thought and running commands stay visible until the next action
-/// arrives. A settled command stays as the current result until something takes
-/// its place; a settled thought has no result of its own and folds into the
+/// arrives. A settled command, or an agent's answer, stays as the current result until
+/// something takes its place; a settled thought has no result of its own and folds into the
 /// summary as soon as its clock closes.
 pub(crate) fn group_normal_start(
     blocks: &[Block],
@@ -552,7 +579,11 @@ pub(crate) fn group_normal_start(
                 (current..end)
                     .find(|&at| active_member(&blocks[at]))
                     .or_else(|| {
-                        matches!(blocks.get(end - 1), Some(Block::Tool(_))).then_some(end - 1)
+                        matches!(
+                            blocks.get(end - 1),
+                            Some(Block::Tool(_) | Block::Report { .. })
+                        )
+                        .then_some(end - 1)
                     })
                     .unwrap_or(end)
             } else {
@@ -585,7 +616,7 @@ pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
     /// How many commands finished cleanly, not counting the ones that loaded a
-    /// skill, asked the owner a question, or started background jobs.
+    /// skill, asked the owner a question, or started background jobs or agents.
     pub(crate) commands: usize,
     /// How many questions the model asked the owner through finished calls.
     pub(crate) questions: usize,
@@ -593,6 +624,12 @@ pub(crate) struct Summary {
     pub(crate) background_jobs: usize,
     /// How many skills were loaded, by the person or by the model.
     pub(crate) skills: usize,
+    /// How many MCP tools were called cleanly.
+    pub(crate) mcp_calls: usize,
+    /// How many agents were started cleanly and left to work.
+    pub(crate) agents_started: usize,
+    /// How many agents finished and gave their answer.
+    pub(crate) agents_completed: usize,
 }
 
 impl Summary {
@@ -603,6 +640,9 @@ impl Summary {
             || self.questions > 0
             || self.background_jobs > 0
             || self.skills > 0
+            || self.mcp_calls > 0
+            || self.agents_started > 0
+            || self.agents_completed > 0
     }
 }
 
@@ -629,7 +669,8 @@ pub(crate) fn group_summary_stats(
 
 /// What a folded stretch of blocks adds up to: how long was thought, how many
 /// commands finished cleanly, how many background jobs were started, how many
-/// questions were asked, and how many skills were loaded.
+/// questions were asked, how many skills were loaded, and how many agents were started
+/// and completed.
 pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
     let mut summary = Summary::default();
@@ -653,11 +694,24 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                     summary.background_jobs += tool.background_jobs;
                     ordinary = false;
                 }
+                if tool.mcp_calls > 0 {
+                    summary.mcp_calls += tool.mcp_calls;
+                    ordinary = false;
+                }
+                if tool.agents_started + tool.agents_completed > 0 {
+                    summary.agents_started += tool.agents_started;
+                    summary.agents_completed += tool.agents_completed;
+                    ordinary = false;
+                }
                 if ordinary {
                     summary.commands += 1;
                 }
             }
             Block::Skill { .. } => summary.skills += 1,
+            Block::Report {
+                state: Some(AgentState::Finished),
+                ..
+            } => summary.agents_completed += 1,
             _ => {}
         }
     }
@@ -667,7 +721,7 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
 
 /// Whether a block is one `Ctrl+O` can open.
 pub(crate) fn expandable(block: &Block) -> bool {
-    matches!(block, Block::Tool(_))
+    matches!(block, Block::Tool(_) | Block::Report { .. })
         || matches!(
             block,
             Block::Reply { reasoning, .. } if !reasoning.trim().is_empty()
@@ -781,7 +835,7 @@ pub(crate) enum Action {
     Edit,
     /// Stop the turn that is running.
     Interrupt,
-    /// Leave.
+    /// Leave, or ask first when that would end something.
     Quit,
     /// Answer the approval request on screen.
     Resolve(ApprovalId, ApprovalDecision),
@@ -793,6 +847,8 @@ pub(crate) enum Action {
     CyclePermissions,
     /// Stop every background job the session has running.
     ForceStop,
+    /// Do what the `/agents` screen asks of an agent.
+    Agents(crate::agents::Ask),
 }
 
 /// The refusals an approval box names, at most.
@@ -929,13 +985,21 @@ impl Approval {
             decisions.push(ApprovalDecision::AllowUnsandboxed);
             ""
         };
-        Self {
-            id,
-            question: StartupQuestion::new(
+        // Nothing refused and no status is a command asked about before it has run.
+        let (title, question) = if detail.denials.is_empty() && detail.exit_code.is_none() {
+            (
+                "This line reads a secret, which the sandbox blocks".to_owned(),
+                "Run it without the sandbox?",
+            )
+        } else {
+            (
                 format!("The sandbox refused: {}{held}", denied.join(", ")),
                 "Run the whole command again? What it already did will happen twice.",
-                choices,
-            ),
+            )
+        };
+        Self {
+            id,
+            question: StartupQuestion::new(title, question, choices),
             decisions,
             pick: 0,
             opened: Instant::now(),
@@ -1039,6 +1103,28 @@ impl Question {
     pub(crate) fn is_choice(&self) -> bool {
         !self.choices.is_empty()
     }
+
+    /// Move to the next choice, or the next line of a written answer, stopping at
+    /// the ends. `None` when there is nothing here for the wheel to move.
+    fn wheel(&mut self, down: bool) -> Option<bool> {
+        if self.is_choice() {
+            let last = self.choices.len() - 1;
+            let next = match down {
+                true => (self.pick + 1).min(last),
+                false => self.pick.saturating_sub(1),
+            };
+            let moved = next != self.pick;
+            self.pick = next;
+            return (last > 0).then_some(moved);
+        }
+        if !self.answer.text().contains('\n') {
+            return None;
+        }
+        Some(match down {
+            true => self.answer.down_line(),
+            false => self.answer.up_line(),
+        })
+    }
 }
 
 /// A live question that is waiting for the one on screen to close.
@@ -1049,6 +1135,16 @@ pub(crate) struct WaitingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
+}
+
+/// Which way a notch of the wheel turns, `true` for down, or `None` for any other
+/// mouse report.
+pub(crate) fn notch(event: &MouseEvent) -> Option<bool> {
+    match event.kind {
+        MouseEventKind::ScrollUp => Some(false),
+        MouseEventKind::ScrollDown => Some(true),
+        _ => None,
+    }
 }
 
 /// A surface's state for one session.
@@ -1074,6 +1170,12 @@ pub(crate) struct App {
     /// Sampled from the installed statuses on every draw rather than held by the
     /// loop: a status can begin and end inside a command the loop is awaiting.
     pub(crate) plugin_status: Option<String>,
+    /// What the surface itself is waiting on, such as a command or a session
+    /// being opened. Apart from [`Status`], which is the session's and decides
+    /// what a key does.
+    pub(crate) activity: Option<String>,
+    /// A command that can be cancelled is running, and takes every other key.
+    pub(crate) cancellable: bool,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -1112,6 +1214,8 @@ pub(crate) struct App {
     pub(crate) commands: CommandLevel,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
+    /// What the command on the line offers for its arguments.
+    pub(crate) offered: Offered,
     /// The files a mention can name, as the completion list offers them.
     pub(crate) files: Index,
     /// What the sandbox keeps from commands, which a mention is kept from too.
@@ -1119,6 +1223,9 @@ pub(crate) struct App {
     /// The files the line just handed to the frontend named, to follow it to the
     /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
     attached: Option<String>,
+    /// Where the line just submitted typed the name of a skill, for the row
+    /// that echoes it.
+    skill_marks: Vec<Range<usize>>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
@@ -1157,7 +1264,15 @@ pub(crate) struct App {
     pub(crate) startup: Option<StartupQuestion>,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
+    /// Whether the surface is done.
     pub(crate) quit: bool,
+    /// Whether the person asked to leave, which the loop answers: only the session
+    /// knows what leaving would end.
+    pub(crate) leave: bool,
+    /// The question whether to end what is still going, while it waits.
+    pub(crate) leaving: Option<Leaving>,
+    /// The `/agents` screen, while it is over the surface.
+    pub(crate) agents: Option<crate::agents::Screen>,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How many ticks the transcript has seen while busy, for its spinners.
@@ -1171,21 +1286,64 @@ pub(crate) struct App {
     /// Whether the last draw actually showed the force-stop question, so Enter
     /// cannot confirm a prompt the reader has not seen.
     pub(crate) force_stop_shown: bool,
+    /// Where the box that took the field's place started on the last draw.
+    answer_top: Option<u16>,
 }
 
 /// The transcript's words for what activated the harness.
 fn wake_caption(trigger: &WakeTrigger) -> String {
     match trigger {
         WakeTrigger::BackgroundJobs { count } => {
-            let jobs = if *count == 1 {
-                "background job"
-            } else {
-                "background jobs"
-            };
-            format!("Servo activated from {count} {jobs} completing")
+            format!("Servo activated from {} completing", jobs(*count))
+        }
+        WakeTrigger::Agents { count } => {
+            format!("Servo activated from {} ending", agents(*count))
         }
         _ => "Servo activated".to_owned(),
     }
+}
+
+/// The same news when a turn was already running to read it, or `None` when what comes
+/// next in the transcript says it better: each agent's answer has a block of its own.
+fn ended_caption(trigger: &WakeTrigger) -> Option<String> {
+    match trigger {
+        WakeTrigger::BackgroundJobs { count } => Some(format!("{} completed", jobs(*count))),
+        WakeTrigger::Agents { .. } => None,
+        _ => Some("Background work ended".to_owned()),
+    }
+}
+
+fn jobs(count: usize) -> String {
+    format!(
+        "{count} background job{}",
+        if count == 1 { "" } else { "s" }
+    )
+}
+
+fn agents(count: usize) -> String {
+    format!("{count} agent{}", if count == 1 { "" } else { "s" })
+}
+
+/// What each of `agents` said, out of the one message that carries their words.
+///
+/// Each answer stands between two lines that name its agent and carry a token made
+/// after it was written, which the message's first line gives. Splitting on those
+/// whole lines is what keeps an answer that copies the format inside its own block.
+/// `None` when the message is not in that shape.
+fn answers<'a>(content: &'a str, agents: &[ReportedAgent]) -> Option<Vec<(String, &'a str)>> {
+    let (token, _) = content.strip_prefix('[')?.split_once(' ')?;
+    let mut rest = content;
+    agents
+        .iter()
+        .map(|ReportedAgent { id, .. }| {
+            let (words, after) = rest
+                .trim_start()
+                .strip_prefix(&format!("[{token} agent {id} begins]\n"))?
+                .split_once(&format!("\n[{token} agent {id} ends]"))?;
+            rest = after;
+            Some((id.clone(), words))
+        })
+        .collect()
 }
 
 impl std::ops::Deref for App {
@@ -1214,6 +1372,8 @@ impl App {
             checkout: std::env::current_dir().ok(),
             palette: Palette::default(),
             plugin_status: None,
+            activity: None,
+            cancellable: false,
             scroll: 0,
             bottom: 0,
             window: 0,
@@ -1226,9 +1386,11 @@ impl App {
             keybinds: None,
             commands: CommandLevel::default(),
             candidates: Vec::new(),
+            offered: Offered::default(),
             files: Index::default(),
             protected: Vec::new(),
             attached: None,
+            skill_marks: Vec::new(),
             unsent: None,
             workspace: PathBuf::new(),
             scan: None,
@@ -1241,11 +1403,15 @@ impl App {
             startup: None,
             startup_pick: 0,
             quit: false,
+            leave: false,
+            leaving: None,
+            agents: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             ticks: 0,
             adornment_ticks: 0,
             force_stop: false,
             force_stop_shown: false,
+            answer_top: None,
         }
     }
 
@@ -1261,6 +1427,12 @@ impl App {
             self.force_stop_shown = false;
         }
         changed
+    }
+
+    /// Record how many agents below the session are queued or working. Says
+    /// whether the count changed.
+    pub(crate) fn set_live_agents(&mut self, count: usize) -> bool {
+        std::mem::replace(&mut self.live_agents, count) != count
     }
 
     /// Float a box for an answer that has not landed, in place of one that was open.
@@ -1308,6 +1480,18 @@ impl App {
             (self.startup_pick + 1) % count
         } else {
             (self.startup_pick + count - 1) % count
+        };
+    }
+
+    /// Move the startup choice one notch of the wheel, stopping at either end.
+    pub(crate) fn startup_wheel(&mut self, down: bool) {
+        let last = self
+            .startup
+            .as_ref()
+            .map_or(0, |question| question.choices.len().saturating_sub(1));
+        self.startup_pick = match down {
+            true => (self.startup_pick + 1).min(last),
+            false => self.startup_pick.saturating_sub(1),
         };
     }
 
@@ -1416,13 +1600,20 @@ impl App {
         }
         changed |= self.clock();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
-        if self.background_jobs > 0 && self.adornment_ticks.is_multiple_of(WEDGE) {
+        if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
+        {
             changed = true;
         }
+        if let Some(screen) = &mut self.agents {
+            changed |= screen.spin(crate::agents::now_ms());
+        }
         if !self.status.busy() {
-            // A plugin's live status spins on an idle surface too, and so does the
-            // wait for permission a job asks for.
-            if self.plugin_status.is_some() || !self.permissions.is_empty() {
+            // A plugin's live status, or the surface's own wait, spins on an idle
+            // surface too, and so does the wait for permission a job asks for.
+            if self.plugin_status.is_some()
+                || self.activity.is_some()
+                || !self.permissions.is_empty()
+            {
                 self.ticks = self.ticks.wrapping_add(1);
                 changed = true;
             }
@@ -1473,6 +1664,10 @@ impl App {
             self.unseen = settled.unseen;
         }
         self.force_stop_shown = self.force_stop && settled.force_stop_shown;
+        if let Some(screen) = &mut self.agents {
+            screen.settle();
+        }
+        self.answer_top = settled.answer_top;
         self.dirty = self.blocks.len();
         self.touched.clear();
     }
@@ -1515,23 +1710,67 @@ impl App {
         (self.viewport / 2).max(1)
     }
 
-    /// What the wheel does: two rows a notch, the same way the arrows' page keys
-    /// count from the row the reader is on. Says whether the scroll moved, so a
-    /// notch that changed nothing draws no frame.
+    /// What the wheel does. A box that has something to move takes it; otherwise
+    /// it moves the transcript two rows a notch, counted from the row the reader is
+    /// on. Says whether anything moved, so a notch that changed nothing draws no
+    /// frame.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
-        let up = match event.kind {
-            MouseEventKind::ScrollUp => true,
-            MouseEventKind::ScrollDown => false,
-            _ => return false,
+        let Some(down) = notch(event) else {
+            return false;
         };
+        // A question goes over the `/agents` screen and gives the place back.
+        let asked = self.approval.is_some()
+            || self.leaving.is_some()
+            || !self.permissions.is_empty()
+            || self.question.is_some();
+        if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
+            return screen.wheel(event);
+        }
+        if let Some(moved) = self.wheel_box(event.row, down) {
+            return moved;
+        }
         let before = (self.scroll, self.follow);
-        self.scroll_by(up, WHEEL);
+        self.scroll_by(!down, WHEEL);
         (self.scroll, self.follow) != before
+    }
+
+    /// Give a notch to the box that is up, or `None` when it is the transcript's.
+    ///
+    /// A box in the field's place takes it only over its own rows, since the
+    /// transcript above is what a person reads to answer it. The wheel never moves
+    /// the choice of an approval or a permission question: a scroll nobody meant
+    /// must not change what `Enter` grants.
+    fn wheel_box(&mut self, row: u16, down: bool) -> Option<bool> {
+        let over_answer = self.answer_top.is_some_and(|top| row >= top);
+        if let Some(approval) = &self.approval {
+            let scrolls = over_answer && approval.max_scroll() > 0;
+            return scrolls.then(|| {
+                let before = approval.scroll();
+                approval.scroll_by(if down { 1 } else { -1 } * WHEEL as isize);
+                approval.scroll() != before
+            });
+        }
+        if let Some(leaving) = &mut self.leaving {
+            return over_answer.then(|| leaving.wheel(down));
+        }
+        if let Some(ask) = self.permissions.front() {
+            return over_answer.then(|| ask.wheel(down, WHEEL)).flatten();
+        }
+        if let Some(question) = &mut self.question {
+            return over_answer.then(|| question.wheel(down)).flatten();
+        }
+        self.aside
+            .as_mut()
+            .and_then(|aside| aside.wheel(down, WHEEL))
     }
 
     /// Fold one stream item in.
     pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
+        let covered = self.approval.is_some();
         let changed = self.conversation.apply(item);
+        if covered && self.approval.is_none() {
+            self.stand_leaving();
+        }
         // A job can ask while the pop-up that stops jobs is up. Left behind the box,
         // it would take the next `Enter` as its own.
         if !self.permissions.is_empty() {
@@ -1540,6 +1779,14 @@ impl App {
         }
         changed
     }
+
+    /// Start the wait of the question about leaving, once nothing covers it.
+    fn stand_leaving(&mut self) {
+        if let Some(leaving) = &mut self.leaving {
+            leaving.uncovered();
+        }
+    }
+
     /// What a line that opens with `!` asks for: its words, run as a command.
     ///
     /// Only a `!` that was typed counts, and a space before it makes the line the
@@ -1611,7 +1858,7 @@ impl App {
     /// paste as its answer's draft; a floated answer alone is modal in the same way
     /// as approval, and a paste is no more a key it answers to than a letter is.
     pub(crate) fn paste(&mut self, text: &str) {
-        if self.approval.is_some() {
+        if self.approval.is_some() || self.leaving.is_some() {
             return;
         }
         if !self.permissions.is_empty() {
@@ -1625,6 +1872,8 @@ impl App {
                 question.answer.paste(text);
                 question.blank = false;
             }
+        } else if let Some(screen) = &mut self.agents {
+            screen.paste(text);
         } else if self.aside.is_none() && !self.force_stop {
             self.input.paste(text);
         }
@@ -1658,7 +1907,9 @@ impl App {
         let named = mention::attach(&draft, &self.workspace, &self.protected);
         self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
         let mut skills: Vec<String> = Vec::new();
-        for (_, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+        self.skill_marks.clear();
+        for (range, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+            self.skill_marks.push(range);
             if !skills.contains(&name) {
                 skills.push(name);
             }
@@ -1814,12 +2065,37 @@ impl App {
     /// The line a prompt sent for a command, with the files it named shown beside it.
     pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<crate::mention::Mentioned>) {
         self.recall(line);
+        // A line that opens with a slash is a command, and only its name is one:
+        // what follows are its arguments, which load no skill of their own.
+        let marks = match line.starts_with('/') {
+            true => self.command_name(line),
+            false => std::mem::take(&mut self.skill_marks),
+        };
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
             files,
             attachments: Vec::new(),
+            marks,
         });
+    }
+
+    /// The stretch of `line` that names a command or a skill this build has, or
+    /// nothing for a name it does not.
+    fn command_name(&self, line: &str) -> Vec<Range<usize>> {
+        let end = line.find(char::is_whitespace).unwrap_or(line.len());
+        let name = &line[1..end];
+        let named = self.candidates.iter().any(|candidate| {
+            candidate.name.eq_ignore_ascii_case(name)
+                || candidate
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(name))
+        });
+        match named && !name.is_empty() {
+            true => vec![Range { start: 0, end }],
+            false => Vec::new(),
+        }
     }
 
     /// Drop what was said about a line that will never become a user message.
@@ -1898,6 +2174,7 @@ impl App {
         self.mark(from);
         // A request nobody will answer, its resolution never having reached us.
         if self.approval.take().is_some() {
+            self.stand_leaving();
             self.stand_permission();
         }
         self.drop_call_permissions();
@@ -1965,10 +2242,11 @@ impl App {
         }
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
-        // Approval takes precedence over a permission question, that over an owner
-        // question (see [`permission`]), and a question over a floated answer:
-        // whichever modal is on top is the one that answers, and what it does not take
-        // is dropped rather than passed to the view behind it.
+        // Approval takes precedence over the question about leaving, that over a
+        // permission question, that over an owner question (see [`permission`]), and a
+        // question over the `/agents` screen or a floated answer: whichever modal is on
+        // top is the one that answers, and what it does not take is dropped rather than
+        // passed to the view behind it.
         if let Some(approval) = &self.approval {
             let scrolls_box = match keymap.approval(&key) {
                 Some(KeyAction::ApprovalPageUp | KeyAction::ApprovalPageDown) => {
@@ -1987,11 +2265,33 @@ impl App {
                 _ => Action::None,
             };
         }
+        // A person who asked to leave answers that before a question that came after.
+        if let Some(leaving) = &mut self.leaving {
+            match leaving.key(&keymap, &key) {
+                Answer::Stay => {}
+                Answer::Stop => self.quit = true,
+                Answer::Cancel => {
+                    self.leaving = None;
+                    self.stand_permission();
+                }
+            }
+            return Action::None;
+        }
         if !self.permissions.is_empty() {
             return self.permission_key(&keymap, &key);
         }
         if self.question.is_some() {
             return self.question_key(&keymap, &key);
+        }
+        if let Some(screen) = &mut self.agents {
+            return match screen.key(&keymap, &key) {
+                crate::agents::Outcome::Stay => Action::None,
+                crate::agents::Outcome::Close => {
+                    self.agents = None;
+                    Action::None
+                }
+                crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
+            };
         }
         if self.force_stop {
             let action = keymap.force_stop(&key);
@@ -2272,6 +2572,7 @@ impl App {
         };
         let id = approval.id.clone();
         self.approval = None;
+        self.stand_leaving();
         self.show_next_question();
         Action::Resolve(id, decision)
     }
@@ -2290,7 +2591,8 @@ impl App {
             &self.files,
             self.input.text(),
             self.input.cursor(),
-        )?;
+        )
+        .or_else(|| Menu::arguments(&self.offered, self.input.text()))?;
         // A word read from the text can run into a placeholder, which is one
         // character: what a row replaces stops at its edge.
         let mut menu = menu;
@@ -2307,6 +2609,17 @@ impl App {
             _ => (0, 0),
         };
         Some(menu.at(picked, first))
+    }
+
+    /// The command and its arguments as typed, for the surface to ask the
+    /// command about. A pasted line names no command.
+    pub(crate) fn completing(&self) -> Option<(&str, &str)> {
+        crate::menu::arguments_of(self.input.text()).filter(|_| self.input.typed_at(0))
+    }
+
+    /// Whether a row of the list has been moved to since the line last changed.
+    fn walked(&self) -> bool {
+        self.walk.is_some_and(|(at, ..)| at == self.input.edits())
     }
 
     /// Move the list's pick one row, keeping the window around it.
@@ -2338,7 +2651,9 @@ impl App {
         }
     }
 
-    fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+    /// What a key of the field or the transcript does, once nothing in front of
+    /// them has taken it.
+    pub(crate) fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
         // The list is in front of the field, so it takes the keys that move through
         // it and the keys that take a row first. Closing it comes before the
         // interrupt `Esc` would otherwise be: closing a list is not how a turn is
@@ -2363,7 +2678,14 @@ impl App {
                 // whole one closes it — so taking a row finishes the picked one. A
                 // line that already names its command has no list to take the key,
                 // and runs.
-                Some(KeyAction::Complete) if rows => {
+                // A command's arguments may be what was meant as typed, so the
+                // key that sends a line sends it until a row has been moved to.
+                Some(KeyAction::Complete)
+                    if rows
+                        && !(menu.source == Source::Arguments
+                            && !self.walked()
+                            && keymap.focus(key) == Some(KeyAction::Submit)) =>
+                {
                     self.complete();
                     return Action::None;
                 }
@@ -2510,7 +2832,12 @@ impl App {
             | KeyAction::QuestionNewline
             | KeyAction::QuestionDecline
             | KeyAction::ForceStopConfirm
-            | KeyAction::ForceStopCancel => {}
+            | KeyAction::ForceStopCancel
+            | KeyAction::AgentsPrevious
+            | KeyAction::AgentsNext
+            | KeyAction::AgentsOpen
+            | KeyAction::AgentsStop
+            | KeyAction::AgentsClose => {}
         }
         Action::None
     }
@@ -2518,8 +2845,8 @@ impl App {
     /// What ctrl-c does, which depends on what is happening.
     ///
     /// A busy session is interrupted, a line with text in it is thrown away, and
-    /// otherwise the surface leaves. Leaving is safe because the session is closed
-    /// the way a turn that completed is, and the id to resume it by is printed.
+    /// otherwise the person asked to leave, which `/quit` is the other way to say:
+    /// what is still going behind an idle prompt is asked about there.
     pub(crate) fn interrupt(&mut self) -> Action {
         if self.status.busy() {
             self.status = Status::Stopping;
@@ -2585,12 +2912,14 @@ impl App {
         };
         let open = match self.blocks.get(at) {
             Some(Block::Tool(tool)) => tool.expanded,
+            Some(Block::Report { expanded, .. }) => *expanded,
             Some(Block::Reply { .. }) => self.expanded_reply == Some(at),
             _ => false,
         };
         if open {
             match self.blocks.get_mut(at) {
                 Some(Block::Tool(tool)) => tool.expanded = false,
+                Some(Block::Report { expanded, .. }) => *expanded = false,
                 Some(Block::Reply { .. }) => self.expanded_reply = None,
                 _ => {}
             }
@@ -2611,6 +2940,7 @@ impl App {
                     tool.output_whole = read_whole;
                 }
             }
+            Some(Block::Report { expanded, .. }) => *expanded = true,
             Some(Block::Reply { .. }) => self.expanded_reply = Some(at),
             _ => {}
         }
@@ -2622,10 +2952,9 @@ impl App {
     fn collapse_expanded(&mut self) {
         let mut closed = Vec::new();
         for (at, block) in self.blocks.iter_mut().enumerate() {
-            if let Block::Tool(tool) = block
-                && tool.expanded
+            if let Block::Tool(Tool { expanded, .. }) | Block::Report { expanded, .. } = block
+                && std::mem::take(expanded)
             {
-                tool.expanded = false;
                 closed.push(at);
             }
         }

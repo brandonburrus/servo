@@ -29,7 +29,7 @@ servo session fork <id> [--at TURN] [--here] [--files turn|now]
 servo session take <id> [--yes | --undo]
 ```
 
-- **A fork gets its own worktree** on its own `servo/<name>` branch, made by the same host path as
+- **A fork gets its own worktree** on its own branch, made by the same host path as
   every other Servo worktree. It inherits the source's trust when its config and skill files are the
   same as the source's, compared once the fork's files are in place
   ([ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md)). Otherwise, as when an
@@ -154,7 +154,7 @@ first, and `take` says so when it names the branch.
 ## Cleanup
 
 - **A worktree stays until the owner removes it** with `/worktree rm`, which reports unmerged and
-  uncommitted work first, as today.
+  uncommitted work and asks first ([ADR-0073](../adr/0073-confirmed-forced-worktree-removal.md)).
 - **One that was never used is removed when its session closes**, with its branch. It counts as unused
   when nothing changed since the start, it holds no ignored files, which could be something the
   owner put there, and no other stored session works in it.

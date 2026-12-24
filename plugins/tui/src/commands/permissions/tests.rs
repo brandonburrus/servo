@@ -5,7 +5,7 @@ use servo_agent_sdk::{
 };
 
 use super::*;
-use crate::app::{App, Block};
+use crate::app::{App, Block, NoteKind};
 use crate::history::History;
 use crate::surface::Shared;
 
@@ -13,8 +13,8 @@ fn fold(events: Vec<Event>) -> SessionSnapshot {
     Transcript::from_events(events).into_snapshot()
 }
 
-/// What `/permissions <args>` left on the surface: what it printed, then what it
-/// warned of with the hint.
+/// What `/permissions <args>` left on the surface: what it said, then what it warned of
+/// with the hint. A report is printed, and what it did is a feedback message.
 async fn ran(session: &Arc<FakeSession>, args: &str) -> (String, Vec<(String, String)>) {
     let shared = Shared::detached_with(
         App::new("a/model".to_owned(), History::at(None)),
@@ -31,7 +31,17 @@ async fn ran(session: &Arc<FakeSession>, args: &str) -> (String, Vec<(String, St
     let mut warned = Vec::new();
     for block in &app.blocks {
         match block {
-            Block::Output(text) => printed.push(text.clone()),
+            Block::Output(text) => {
+                assert!(
+                    text.starts_with("| | |"),
+                    "only a report is printed: {text}"
+                );
+                printed.push(text.clone());
+            }
+            Block::Note {
+                kind: NoteKind::Feedback,
+                text,
+            } => printed.push(text.clone()),
             Block::Warning { message, hint } => warned.push((message.clone(), hint.clone())),
             _ => panic!("nothing else is said"),
         }
@@ -295,6 +305,30 @@ fn help_names_each_spelling() {
                 vec!["rm".to_owned(), "remove".to_owned(), "delete".to_owned()]
             ),
         ]
+    );
+}
+
+/// `--help` after the command or any of its forms explains it and changes nothing.
+#[test]
+fn the_help_flag_explains_each_form() {
+    let docs = [CommandDoc::new("permissions", Permissions.summary())
+        .with_details(Permissions.details())
+        .with_subcommands(Permissions.subcommands())];
+    for (args, path) in [
+        ("--help", "permissions"),
+        ("manual -h", "permissions manual"),
+        ("rm --help", "permissions forget"),
+        ("list --help", "permissions ls"),
+    ] {
+        let asked = crate::commands::help_path(&docs, "permissions", args);
+        assert_eq!(asked.as_deref(), Some(path), "{args}");
+        let page = crate::commands::help_page(&docs, path);
+        assert!(page.contains(&format!("/{path}")), "{args}: {page}");
+    }
+    assert_eq!(
+        crate::commands::help_path(&docs, "permissions", "forget git --help"),
+        None,
+        "a glob can hold the flag"
     );
 }
 

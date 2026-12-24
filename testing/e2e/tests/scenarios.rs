@@ -146,6 +146,11 @@ fn a_trusted_project_may_lower_a_budget_but_not_raise_it_and_an_untrusted_one_is
 }
 
 #[test]
+fn a_budget_covers_the_sessions_below_it_and_counts_them_again_after_a_restart() {
+    servo_agent_e2e::common::run("budget-tree");
+}
+
+#[test]
 fn a_session_log_the_budget_cannot_read_stops_the_turn_with_exit_four() {
     servo_agent_e2e::common::run("budget-failclosed");
 }
@@ -355,6 +360,16 @@ fn a_provider_uses_the_secret_name_its_config_names() {
 }
 
 #[test]
+fn servo_in_a_session_reads_its_manual_and_names_the_session() {
+    servo_agent_e2e::common::run("agent-access");
+}
+
+#[test]
+fn a_secret_is_not_printed_for_a_model_that_gets_past_the_guardrail() {
+    servo_agent_e2e::common::run("agent-access-secret");
+}
+
+#[test]
 fn a_secret_in_command_output_is_redacted_and_agent_access_is_refused() {
     servo_agent_e2e::common::run("secrets-redaction");
 }
@@ -427,6 +442,12 @@ fn an_approved_rerun_is_limited_to_the_configured_roots() {
 #[test]
 fn a_sandboxed_command_cannot_reach_the_pasteboard_or_the_keychain() {
     servo_agent_e2e::common::run("sandbox-mach-services");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_command_cannot_read_the_environment_of_servo() {
+    servo_agent_e2e::common::run("sandbox-process-env");
 }
 
 #[test]

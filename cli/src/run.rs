@@ -13,11 +13,11 @@ use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{ConfigOverride, Inherited, TuiConfig};
-use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
+use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
-use servo_agent_sdk::{CreateOpts, Input, OpenOptions, SessionHandle};
-use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle};
+use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -30,7 +30,7 @@ use crate::manager::{Manager, Unopened};
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
-use crate::verbs::Verb;
+use crate::verbs::{Load, Owner, Verb};
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -55,8 +55,9 @@ pub(crate) async fn run(
         no_stream,
         quiet,
         commands,
-        model,
-        effort,
+        agent,
+        mut model,
+        mut effort,
         resume,
         approve,
         permissions,
@@ -100,6 +101,20 @@ pub(crate) async fn run(
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
+    let policy = verb.needs.policy()?;
+    let mut worktree = worktree;
+    let run_as = match &agent {
+        Some(name) => {
+            let mut spec = definition(name, model.take(), policy, &overrides)?;
+            // A resumed session keeps the directory it was started in.
+            spec.worktree &= !resuming;
+            worktree = defined_worktree(&spec, worktree, access)?;
+            model = spec.model.take();
+            effort = effort.or(spec.effort.take());
+            Some(spec)
+        }
+        None => None,
+    };
 
     // What the session says waits in the relay until there is a writer, which
     // its own config styles.
@@ -114,8 +129,9 @@ pub(crate) async fn run(
     if let Some(policy) = approve {
         open = open.with_approval(policy);
     }
-    let manager = Manager::with_startup(None, verb.needs.policy()?, None, None, overrides)
+    let manager = Manager::with_startup(None, policy, None, None, overrides)
         .placing_at_once()
+        .running_as(run_as)
         .permitting(permissions);
     let opened = if resuming {
         // A resumed session keeps its workspace, and its model unless `-m` asks
@@ -163,19 +179,23 @@ pub(crate) async fn run(
     watch_interrupt(cancel.clone());
 
     // A background job armed with `job wake` can wake this headless run into a
-    // developer turn too. The run takes the listener over from the session, so a
-    // wake is heard only between the turns the run is printing, and none after a
-    // turn that ends the run. It is installed before the first turn so a job that
-    // settles while it runs is already heard. The guard clears it on every exit
-    // from this function, including a panic.
-    let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
+    // developer turn too, and so can an agent's answer. The run takes both listeners
+    // over from the session, so each is heard only between the turns the run is
+    // printing, and none after a turn that ends the run. They are installed before the
+    // first turn so what settles while it runs is already heard. The guard clears the
+    // wakes on every exit from this function, including a panic.
+    let (heard, mut hears) = tokio::sync::mpsc::unbounded_channel();
     let background = manager.background(&session);
     let _wake_listener = background
         .as_ref()
         .map(|background| WakeListenerGuard(Arc::clone(background)));
     if let Some(background) = &background {
+        let answers = heard.clone();
+        background.set_answer_listener(move || {
+            let _ = answers.send(Heard::Answer);
+        });
         background.set_wake_listener(Some(Arc::new(move |event| {
-            let _ = wake_tx.send(event);
+            let _ = heard.send(Heard::Wake(event));
         })));
     }
 
@@ -189,8 +209,8 @@ pub(crate) async fn run(
     let finished = conversation
         .hold(
             Input::new(task).with_attachments(attachments),
-            &mut wake_rx,
-            || background.as_ref().is_some_and(|b| b.has_pending_wake()),
+            &mut hears,
+            || background.as_ref().is_some_and(|b| b.has_more_to_say()),
         )
         .await;
     if let Some(background) = &background {
@@ -198,6 +218,18 @@ pub(crate) async fn run(
     }
     for line in refused_lines(&sink.refused()) {
         eprintln!("{line}");
+    }
+
+    for agent in session.agents().await.unwrap_or_default() {
+        if agent.state.is_live() && !agent.id.contains('.') {
+            eprintln!(
+                "{}",
+                style::stderr(format_args!(
+                    "servo: agent {} ({}) was still working and is stopped",
+                    agent.id, agent.label
+                ))
+            );
+        }
     }
     // The session is over either way, so `session.end` hooks run on both paths: a
     // plugin that wrote a file at `session.start` cleans it up here, and only the
@@ -300,6 +332,59 @@ fn worktree_choice(choice: WorktreeChoice, access: Access) -> WorktreeChoice {
     }
 }
 
+/// What `servo run --agent` says while nothing reads definitions.
+const DEFINITIONS: Owner = Owner {
+    id: servo_agent_plugin_agents::PLUGIN_ID,
+    off: Some("the agents plugin is disabled, so no agent definitions are read"),
+};
+
+/// The agent definition `name` as this directory has it. `model` is the one the
+/// command line named, which wins.
+fn definition(
+    name: &str,
+    model: Option<String>,
+    policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
+) -> Result<ChildSpec, Fail> {
+    let (sources, setup, plugins) = app::load_at(None, policy, Load::Listing, overrides)?;
+    app::require_plugin(&plugins, Some(DEFINITIONS))?;
+    let config = servo_agent_core::plugin_config(
+        &setup.plugins,
+        DEFINITIONS.id,
+        &app::host_context(&sources),
+    );
+    servo_agent_plugin_agents::definition(&config, name, model).map_err(|error| {
+        Fail::new(
+            error.message(),
+            "definitions are Markdown files in ~/.servo/agents, or in .servo/agents of a \
+             trusted project",
+        )
+    })
+}
+
+/// Where a run that follows `spec` works, when the command line asked for `choice`.
+fn defined_worktree(
+    spec: &ChildSpec,
+    choice: WorktreeChoice,
+    access: Access,
+) -> Result<WorktreeChoice, Fail> {
+    match choice {
+        WorktreeChoice::New(_) if spec.read_only => Err(Fail::new(
+            "a read-only agent cannot have a worktree",
+            "drop --worktree",
+        )),
+        // One it could not write to is of no use.
+        WorktreeChoice::Auto if spec.read_only => Ok(WorktreeChoice::Off),
+        // What a bash tool call may not ask for, it may not get from a file either.
+        WorktreeChoice::Auto if spec.worktree && access == Access::AgentBash => Err(Fail::new(
+            "an agent definition that works in a worktree is not available from a bash tool call",
+            "pass --no-worktree to work in this directory",
+        )),
+        WorktreeChoice::Auto if spec.worktree => Ok(WorktreeChoice::New(None)),
+        choice => Ok(choice),
+    }
+}
+
 /// What a run's turns came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Finished {
@@ -321,14 +406,17 @@ struct Conversation<'a> {
 /// How often an interrupt is asked again while a turn has not ended.
 const INTERRUPT_AGAIN: Duration = Duration::from_millis(100);
 
+/// How often a run that waits asks whether there is still something to wait for.
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
+
 impl Conversation<'_> {
-    /// Hold the task's turn, then a developer turn for each settled job `wakes`
-    /// brings, until a turn does not finish of its own accord or no job is
-    /// `waiting` to wake the run.
+    /// Hold the task's turn, then a developer turn for each settled job and each agent's
+    /// answer that `hears` brings, until a turn does not finish of its own accord or
+    /// nothing the session started is `waiting` to be heard.
     async fn hold(
         &self,
         task: Input,
-        wakes: &mut UnboundedReceiver<BackgroundWakeEvent>,
+        hears: &mut UnboundedReceiver<Heard>,
         waiting: impl Fn() -> bool,
     ) -> Finished {
         let mut next = Some(task);
@@ -337,29 +425,39 @@ impl Conversation<'_> {
             reason: EndReason::Completed,
             named: false,
         };
+        // The last turn that was printed.
+        let mut seen = None;
         loop {
-            let sent = match next.take() {
-                Some(input) => self.interrupting(self.session.send(input)).await.map(drop),
-                None => match next_wake(wakes, waiting(), self.cancel).await {
-                    Wake::Event(event) => {
-                        self.manager.wake(self.session, &event);
-                        Ok(())
+            let held = match next.take() {
+                Some(input) => {
+                    let sent = self.interrupting(self.session.send(input)).await;
+                    self.settled(sent.map(drop)).await
+                }
+                None => match self.next(hears, &waiting).await {
+                    Next::Heard(heard) => {
+                        match heard {
+                            Heard::Wake(event) => self.manager.wake(self.session, &event),
+                            Heard::Answer => self.manager.read_answers(self.session),
+                        }
+                        self.settled(Ok(())).await
                     }
-                    Wake::Cancelled => {
+                    Next::Cancelled => {
                         return Finished {
                             code: 3,
                             reason: EndReason::Interrupted,
                             named: false,
                         };
                     }
-                    Wake::Closed => return finished,
+                    Next::Nothing => return finished,
                 },
             };
-            let waited = self.interrupting(self.session.wait_idle()).await;
-            let turn = match (sent, waited) {
-                (Ok(()), Ok(turn)) if turn.reason != TurnReason::Error => turn,
-                (sent, waited) => return self.failed(sent.and(waited.map(drop)).err()),
+            let turn = match held {
+                // The answer was read by a turn that ran meanwhile, so none ran for it.
+                Ok(turn) if seen.as_ref() == Some(&turn.turn_id) => continue,
+                Ok(turn) if turn.reason != TurnReason::Error => turn,
+                held => return self.failed(held.err()),
             };
+            seen = Some(turn.turn_id.clone());
             if !self.json {
                 print_answer(&turn.text, self.sink);
             }
@@ -376,6 +474,35 @@ impl Conversation<'_> {
             // the outcome that turn earned.
             if turn.reason != TurnReason::Completed || self.cancel.is_cancelled() {
                 return finished;
+            }
+        }
+    }
+
+    /// The turn that ends the wait for an idle session, when `sent` started one.
+    async fn settled(&self, sent: Result<(), Error>) -> Result<TurnOutcome, Error> {
+        let waited = self.interrupting(self.session.wait_idle()).await;
+        sent.and(waited)
+    }
+
+    /// Wait for the next thing to hear. What is already there is heard before an
+    /// interrupt, and a wait for something still to come ends on one instead of
+    /// hanging Ctrl-C.
+    async fn next(&self, hears: &mut UnboundedReceiver<Heard>, waiting: impl Fn() -> bool) -> Next {
+        loop {
+            // Asked first: what is no longer waited for has been heard by then.
+            let waits = waiting();
+            if let Ok(heard) = hears.try_recv() {
+                return Next::Heard(heard);
+            }
+            if !waits {
+                return Next::Nothing;
+            }
+            tokio::select! {
+                biased;
+                Some(heard) = hears.recv() => return Next::Heard(heard),
+                () = self.cancel.cancelled() => return Next::Cancelled,
+                // An agent that is stopped, or a wake whose jobs are gone, says nothing.
+                () = tokio::time::sleep(LOOK_AGAIN) => {}
             }
         }
     }
@@ -947,31 +1074,20 @@ impl Drop for WakeListenerGuard {
     }
 }
 
-enum Wake {
-    Event(servo_agent_sdk::BackgroundWakeEvent),
-    Cancelled,
-    Closed,
+/// What a run is told between its turns, each worth a turn of its own.
+enum Heard {
+    /// Jobs it asked to be woken for settled.
+    Wake(BackgroundWakeEvent),
+    /// An agent it started has answered.
+    Answer,
 }
 
-/// Wait for the next settled background job, racing an interrupt against the
-/// idle wait. A wake buffered before cancellation wins; a wait that would park
-/// with nothing to deliver ends as cancelled instead of hanging Ctrl-C.
-async fn next_wake(
-    wake_rx: &mut tokio::sync::mpsc::UnboundedReceiver<servo_agent_sdk::BackgroundWakeEvent>,
-    waiting: bool,
-    cancel: &CancellationToken,
-) -> Wake {
-    match wake_rx.try_recv() {
-        Ok(event) => Wake::Event(event),
-        Err(tokio::sync::mpsc::error::TryRecvError::Empty) if waiting => {
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => Wake::Cancelled,
-                event = wake_rx.recv() => event.map_or(Wake::Closed, Wake::Event),
-            }
-        }
-        Err(_) => Wake::Closed,
-    }
+/// What a run that holds its session open does next.
+enum Next {
+    Heard(Heard),
+    Cancelled,
+    /// Nothing more is coming.
+    Nothing,
 }
 
 /// How a turn's reason is recorded on the session when it ends the run.
