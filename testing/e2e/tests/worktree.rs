@@ -439,3 +439,58 @@ fn a_worktree_whose_checked_out_config_is_refused_is_discarded() {
         "its branch went with it"
     );
 }
+
+/// Under the default `worktree.root` a worktree is inside the Servo home, which
+/// the sandbox write-denies: a session still writes and commits in its own, and
+/// nowhere else there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_command_cannot_write_the_servo_home_beyond_its_own_worktree() {
+    use servo_agent_e2e::common::scenario::ToolCall;
+
+    let tree = Tree::new();
+    let other = tree.home.join("worktrees/proj/agents/other");
+    std::fs::create_dir_all(&other).expect("a second worktree's directory");
+    let refused = [
+        tree.home.join("planted"),
+        tree.home.join("config.json"),
+        tree.home.join("trust.json"),
+        tree.home.join("worktrees/planted"),
+        other.join("planted"),
+    ];
+    let attempts: String = refused
+        .iter()
+        .map(|path| format!("echo planted >> '{}'\n", path.display()))
+        .collect();
+    let command = format!(
+        "echo ok > made-here.txt && git add made-here.txt && \
+         git -c user.name=t -c user.email=t@example.invalid commit -qm made\n\
+         echo \"own-worktree=$?\"\n{attempts}"
+    );
+    let mut call = answer("");
+    call.text = None;
+    call.tool_calls = vec![ToolCall {
+        name: "bash".to_owned(),
+        arguments: serde_json::json!({ "command": command, "description": "Write" }),
+    }];
+    let mock = Mock::start(vec![call, answer("done")]);
+
+    let run = tree.servo(&tree.repo, &mock, &["run", "--worktree=fix", "write"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    let requests = mock.requests();
+    let result = requests[1]["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .expect("a tool result")["content"]
+        .to_string();
+
+    assert!(result.contains("own-worktree=0"), "{result}");
+    assert_eq!(
+        git(&tree.worktree("fix"), &["log", "-1", "--format=%s"]).trim(),
+        "made"
+    );
+    for path in refused {
+        let written = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(!written.contains("planted"), "{}: {result}", path.display());
+    }
+}

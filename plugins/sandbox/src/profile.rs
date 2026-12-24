@@ -114,10 +114,17 @@ impl Profile {
         }
         for path in &self.layout.write_denied {
             if let Some(text) = path.to_str() {
-                out.push_str(&format!(
-                    "(deny file-write* (subpath {}) {tagged})\n",
-                    quote(text)
-                ));
+                let mut filter = format!("(subpath {})", quote(text));
+                // An exception in the deny itself, not a later allow, which would
+                // also lift every other rule about what the worktree holds.
+                let held = self.layout.own_worktree.as_ref();
+                if let Some(worktree) = held.filter(|worktree| worktree.starts_with(path))
+                    && let Some(worktree) = worktree.to_str()
+                {
+                    let worktree = quote(worktree);
+                    filter = format!("(require-all {filter} (require-not (subpath {worktree})))");
+                }
+                out.push_str(&format!("(deny file-write* {filter} {tagged})\n"));
             }
         }
         for path in &self.layout.write_denied_entries {

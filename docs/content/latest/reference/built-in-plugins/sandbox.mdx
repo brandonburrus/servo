@@ -89,12 +89,21 @@ state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
 `dropped.tmp`, `reaped`, and `reaped.tmp`), which stays write-denied.
 
-The whole Servo home is write-denied except that private session scratch, so
-`cache` (the models.dev prices a cost limit is computed from) cannot be written,
-renamed, or replaced even when the Servo home is inside the workspace. Writes to
-Git metadata (`config`, `config.worktree`, `hooks`, and `commondir`) are denied
-under every granted root's `.git` entries, nested repositories and submodules,
-and a worktree's resolved `gitdir` and `commondir` targets.
+The whole Servo home is write-denied except that private session scratch and the
+session's own worktree, so `cache` (the models.dev prices a cost limit is
+computed from) cannot be written, renamed, or replaced even when the Servo home
+is inside the workspace.
+
+The worktree exception applies when the working directory is in a linked worktree
+under `<servo_home>/worktrees` that its repository points back at. It covers the
+working directory only, and the protections on that directory still hold. A
+linked worktree anywhere else in the Servo home, and the `worktrees` folders
+above one, stay read-only. So does a resumed session's directory when a symbolic
+link has since taken its place.
+
+Writes to Git metadata (`config`, `config.worktree`, `hooks`, and `commondir`)
+are denied under every granted root's `.git` entries, nested repositories and
+submodules, and a worktree's resolved `gitdir` and `commondir` targets.
 
 Before a `bash` command starts, Servo passes only inherited environment variables matching
 `sandbox.env_allow`; provider credentials named by `api_key_env` and

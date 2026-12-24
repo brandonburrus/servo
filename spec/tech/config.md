@@ -356,7 +356,11 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 - **Worktree settings** (`F101`, [ADR-0028](../adr/0028-worktree-plugin.md)) are the
   `worktree` plugin's entry. `worktree.root` is where Servo creates worktrees, as
   `<root>/<repo>/<branch>`: an absolute path or one starting with `~/`, defaulting to
-  `<SERVO_HOME>/worktrees`; a relative path is an error naming the key.
+  `<SERVO_HOME>/worktrees`; a relative path is an error naming the key. Under the
+  `macos` executor a session writes in its own worktree below that default and,
+  apart from its `tmp/`, nowhere else in the Servo home, so a `root` set elsewhere
+  inside it stays read-only to commands
+  ([ADR-0079](../adr/0079-a-session-writes-in-its-own-worktree.md)).
   `worktree.auto` (default `false`) gives every new top-level session its own
   worktree on its first prompt. `worktree.default_prefix` (default `"agents"`) is
   the leading path segment of every worktree Servo names a branch for, typed or

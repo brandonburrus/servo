@@ -33,6 +33,11 @@ name when the prefix is empty. `worktree.root` defaults to
 `<SERVO_HOME>/worktrees`, which is `~/.servo/worktrees` when `SERVO_HOME` is
 unset.
 
+With the macOS sandbox on, a session can write in its own worktree there, while
+the rest of the Servo home stays read-only to it apart from its `tmp/`. A
+`worktree.root` you set elsewhere inside the Servo home is read-only to
+sandboxed commands, so put a custom root outside it.
+
 Servo marks each branch it creates with `branch.<branch>.servo` in the
 repository's git config, holding the branch's name, so removing the worktree
 deletes only its own branches: a copy or a renamed branch is yours. A branch
