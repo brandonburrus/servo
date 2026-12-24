@@ -63,7 +63,8 @@ again. Servo will say once per switch that earlier thinking is not being sent (`
 **Two kinds are never sent**, on any API: thinking from a reply that broke off before its
 signature arrived, and thinking from a reply in which redaction changed something, since it no
 longer matches what was signed. The same goes for a signature on that reply's text or calls. The
-`phase` of a message on `responses` signs nothing and stays.
+`phase` of a message on `responses` signs nothing and stays. Provider data that has a secret in
+it is dropped before it is shown or recorded.
 
 ### On `messages`, nothing before it may change
 

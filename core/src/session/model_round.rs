@@ -465,13 +465,20 @@ impl<'a> ModelRound<'a> {
         let mut redacted_stream = StreamedReply::default();
         let mut tool_slots = ToolCallSlots::default();
         while let Some(delta) = futures::StreamExt::next(stream).await {
-            let delta = match delta {
+            let mut delta = match delta {
                 Ok(delta) => tool_slots.admit(delta),
                 Err(error) => {
                     stream_error = Some(error);
                     break;
                 }
             };
+            // Before anything shows or keeps it: an endpoint can repeat a thought
+            // in the data that goes with it.
+            if let Some(pass) = redaction
+                && thinking_rule(&self.session.settings.api).is_some()
+            {
+                pass.provider_data(&mut delta);
+            }
             // With a redactor active, each field streams through its own
             // holdback buffer: safe prefixes go out as they arrive, while a
             // tail that may still complete a secret stays buffered. A later

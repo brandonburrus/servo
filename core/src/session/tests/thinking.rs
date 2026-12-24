@@ -95,6 +95,7 @@ struct Run {
     open: Arc<OpenSession>,
     provider: Arc<Signs>,
     session: Session,
+    shown: Keeps,
 }
 
 fn thought(signature: &str) -> ModelDelta {
@@ -198,6 +199,7 @@ impl Run {
             attempts: Mutex::new(attempts.into_iter().collect()),
             bodies: Mutex::default(),
         });
+        let shown = Keeps::default();
         let session = Session::start(
             Self::settings(&dir, &open),
             prompt(&open),
@@ -206,7 +208,7 @@ impl Run {
                 Arc::new(LocalExecutor::new()),
                 ShellSettings::new(dir.path()),
             ),
-            Emitter::new(open.sink(Arc::new(DiscardEvents))),
+            Emitter::new(open.sink(Arc::new(shown.clone()))),
         );
         Self {
             dir,
@@ -214,6 +216,7 @@ impl Run {
             open,
             provider,
             session,
+            shown,
         }
     }
 
@@ -239,7 +242,7 @@ impl Run {
                 Arc::new(LocalExecutor::new()),
                 ShellSettings::new(self.dir.path()),
             ),
-            Emitter::new(self.open.sink(Arc::new(DiscardEvents))),
+            Emitter::new(self.open.sink(Arc::new(self.shown.clone()))),
             &log,
             ResumeFindings::default(),
         );
@@ -899,5 +902,29 @@ async fn a_responses_session_sends_each_thought_back_before_what_it_led_to() {
     // Not the fourth: this provider writes one model's name, whatever the session says.
     for seq in [requests[0], requests[1], requests[2], requests[4]] {
         crate::replay::replay(&run.store, &run.open.meta().id, seq).expect("rebuilds");
+    }
+}
+
+/// An endpoint can repeat a thought in the data that goes with it, where the words
+/// themselves are redacted and the data is not.
+#[tokio::test]
+async fn provider_data_with_a_secret_in_it_is_neither_shown_nor_recorded() {
+    for api in ["messages", "responses", "generate_content", "interactions"] {
+        let mut run = Run::on(
+            api,
+            [
+                says("holds session-secret", "a"),
+                says("b", "b"),
+                says("c", "c"),
+            ],
+        );
+        run.session.set_redaction(test_redaction());
+        run.say("one").await;
+        run.say("two").await;
+        run.say("three").await;
+        assert_eq!(run.signatures(), [vec![], vec![], vec!["b"]], "{api}");
+        let shown = serde_json::to_string(&run.shown.events()).expect("events are json");
+        assert!(shown.contains(r#""signature":"b""#), "{api}: {shown}");
+        assert!(!shown.contains("session-secret"), "{api}: {shown}");
     }
 }

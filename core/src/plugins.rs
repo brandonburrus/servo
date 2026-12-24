@@ -22,10 +22,10 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
     AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext,
-    Manifest, Message, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor,
-    RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
-    RegisteredProvider, Registry, Result, SecretStore, SettingsLayer, StreamRedaction, ToolCall,
-    Warning,
+    Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig,
+    Redactor, RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand,
+    RegisteredHook, RegisteredProvider, Registry, Result, SecretStore, SettingsLayer,
+    StreamRedaction, ToolCall, Warning,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -1674,6 +1674,23 @@ impl RedactionPass {
                 changed
             }
             Value::Null | Value::Bool(_) | Value::Number(_) => false,
+        }
+    }
+
+    /// Drop the provider data on a streamed piece when a secret is in it. It cannot
+    /// be redacted in place, because an endpoint takes back only what it wrote.
+    pub(crate) fn provider_data(&self, delta: &mut ModelDelta) {
+        let opaque = match delta {
+            ModelDelta::Reasoning(thought) => &mut thought.opaque,
+            ModelDelta::Text(text) => &mut text.opaque,
+            ModelDelta::ToolCall { opaque, .. } => opaque,
+            _ => return,
+        };
+        if opaque
+            .as_ref()
+            .is_some_and(|data| self.json_strings(&mut data.value().clone()))
+        {
+            *opaque = None;
         }
     }
 
