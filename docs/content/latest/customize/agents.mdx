@@ -1,25 +1,24 @@
 ---
 title: Agents
-description: "Save an agent's instructions, model, and limits in a file, and start it by name."
+description: "Write an agent once, with its own instructions and limits, and start it by name."
 order: 21
 ---
 
-A custom agent is an [agent](/docs/use/agents/) you set up once and start by name.
-One Markdown file holds its instructions, its model, and what it may do, so you
-do not repeat them each time you hand out the same kind of work.
+When you keep giving [agents](/docs/use/agents/) the same instructions, save them in
+a file. The file gives the agent a name. You or the model can start it by that name
+whenever the work comes up. Servo's messages call this file an agent definition.
 
-Use one for a role that needs its own conversation, such as a reviewer that cannot
-change files. For steps the model should follow in your conversation, write a
-[skill](/docs/customize/skills/) instead.
+A custom agent is for work you hand off. It runs in its own conversation, and you get
+its answer back. A [skill](/docs/customize/skills/) adds instructions to the
+conversation you are already in, which suits steps you want to follow along with.
 
-## Write your first one
+## Write a reviewer
 
-This example makes a reviewer that reads a diff and cannot write to the project.
+This agent looks for bugs in a diff. It can read the project and cannot change it.
 
 ### 1. Save the file
 
-Your own agents go in `~/.servo/agents/` and work in every project. Save this as
-`~/.servo/agents/reviewer.md`:
+Agents in `~/.servo/agents/` are yours and work in every project. Create this one:
 
 ```markdown title="~/.servo/agents/reviewer.md"
 ---
@@ -29,112 +28,122 @@ read_only: true
 limits: { requests: 40 }
 ---
 
-Read the diff first. Report only problems you can explain with a failing case.
+Read the diff first.
+Report only problems you can explain with a failing case.
 ```
 
-The block between the `---` lines sets the agent up. It needs a `name` and a
-`description`. The text below it becomes the agent's instructions, which come
-after Servo's own.
+The settings go between the two `---` lines. `name` and `description` are required.
+Here the agent also loses write access, and it stops after 40 requests to the model.
+The text below the settings is its instructions, which Servo adds to the ones every
+agent gets.
 
 ### 2. Load it
 
-Start a new session, or run `/reload` in an open one. Then run `/agents list`, which
-names every custom agent the session can start:
+Servo reads these files when a session starts. Run `/reload` if one is already open.
+Then list the agents Servo found:
+
+<Prompt>
+  /agents list
+</Prompt>
 
 | Definition | File | Fields not used |
 |---|---|---|
 | reviewer | /Users/me/.servo/agents/reviewer.md | - |
 
+Check the last column. A misspelled setting shows up there and does nothing, and an
+agent with `readonly: true` in place of `read_only: true` can still write.
+
 ### 3. Start it
 
-Ask for it by name:
+Ask for the agent by name:
 
 <Prompt>
   Have the reviewer look at this branch
 </Prompt>
 
-The model starts it with `agent start --agent reviewer` and a task it writes from
-your request. To start one without the model, write the task yourself:
+The model writes the task and starts the agent. You can also write the task yourself:
 
 <Prompt>
   /agents start --agent reviewer Review the diff on this branch
 </Prompt>
 
-It then works like any other agent. You can
-[watch and message it](/docs/use/agents/#watch-and-message-agents) in `/agents`,
-and its answer arrives in your conversation.
+Either way the answer arrives in your conversation. While the agent works, you can
+[watch and message it](/docs/use/agents/#watch-and-message-agents).
 
-## Choose what it can do
+## Choose the model, access, and limits
 
-An agent starts with the model, commands, and sandbox of the session that starts it.
-These fields change that. The file can take commands and access away, and never adds
-any your session does not have.
+An agent uses your session's model, commands, and sandbox unless its file says
+otherwise. The file can take access away. It cannot give an agent anything your
+session does not have.
 
-| Field | What it does |
+| Setting | What it does |
 |---|---|
 | `model` | Asks another model, written as `provider/model`. |
-| `effort` | Sets its [reasoning effort](/docs/use/models/#set-reasoning-effort). |
+| `effort` | Sets the [reasoning effort](/docs/use/models/#set-reasoning-effort). |
 | `read_only: true` | Removes write access to the project. |
-| `worktree: true` | Gives each agent a [worktree](/docs/use/worktrees/) and a branch of its own. Cannot be combined with `read_only`. |
-| `commands` | Offers only the Servo commands you list, such as `job` or `mcp-*`. |
-| `limits` | Stops the agent after a number of `requests` or `tokens`, or a `cost` in US dollars. |
+| `worktree: true` | Gives the agent a [worktree](/docs/use/worktrees/) on a branch of its own. Cannot be combined with `read_only`. |
+| `commands` | Keeps only the Servo commands you list, such as `job` or `mcp-*`. |
+| `limits` | Stops the agent at a number of `requests` or `tokens`, or at a `cost` in US dollars. |
 
-This one makes changes, so it works on its own branch. It names its own model and
-can spend up to two dollars:
+A second agent can do the fixing. This one changes files, so it gets its own branch.
+It stops once it has spent two dollars:
 
 ```markdown title="~/.servo/agents/fixer.md"
 ---
 name: fixer
-description: Fixes one failing test on its own branch. Use when a test fails and the cause is known.
+description: Fixes one failing test. Use when the cause is known.
 model: anthropic/claude-sonnet-5-6
 worktree: true
 commands: [job]
 limits: { cost: 2 }
 ---
 
-Run the failing test first. Make the smallest change that fixes it, then run the
-tests next to it. Say what was wrong and what you changed.
+Run the failing test first. Make the smallest change that fixes it.
+Then run the tests next to it, and say what was wrong and what you changed.
 ```
 
-`commands` covers Servo's own commands and the one each MCP server adds. It does not
-stop programs such as `git` or `npm`. To keep an agent from changing your files, set
-`read_only`.
+`commands: [job]` leaves the agent [background jobs](/docs/use/background-jobs/) and
+takes away the rest of Servo's commands, including the ones that load skills and start
+more agents. Programs such as `git` and `npm` still run. Use `read_only` when an agent
+must not change your files.
 
-An option given at the start wins over the file. `--model` replaces the model, for
-example, and `--max-requests` replaces that limit.
+Options you give at the start win over the file. `--model` replaces its model, for
+example, and `--max-requests` replaces its request limit.
 
-## Help the model pick the right one
+## Write a description the model can use
 
-The model decides from the name and the description alone. Say what the agent does
-and when to use it, as in "Reviews a diff for bugs. Use after a change is complete."
-"Review helper" gives it nothing to go on. The model sees the first 60 words.
+The model picks an agent by its name and description. It is not shown the rest of the
+file. Say what the agent does and when to use it. "Reviews a diff for bugs. Use after
+a change is complete." covers both, and "Review helper" covers neither. Servo cuts a
+description after 60 words.
 
-A custom agent does not see your conversation. Put what is true every time in the
-file, and leave the branch, the files, and the goal to the task.
+The instructions go to the agent itself, every time it starts. Put lasting rules
+there, such as which problems are worth reporting. The branch, the files, and the goal
+change from one start to the next, so they belong in the task.
 
-## Share one with a project
+## Share agents with a project
 
-Put the file in `.servo/agents/` in the repository and commit it. When a project and
-your home directory both have an agent of the same name, the project's is used and
-Servo names the file it left out.
+Save the file in `.servo/agents/` in the repository and commit it. Everyone who works
+on the project can then use the agent, once they
+[trust the project](/docs/customize/configuration-and-trust/#trust-a-project). Servo
+waits for that because agents follow whatever these files say. Adding or changing one
+ends the trust you gave, and Servo asks again.
 
-A project's agents load only after you
-[trust the project](/docs/customize/configuration-and-trust/#trust-a-project),
-because the model follows what they say. Adding or changing one ends an earlier
-grant, so Servo asks again.
+If the project and your home directory both have a `reviewer`, you get the project's.
+Servo warns you and names the file it left out.
 
-## Use files from other tools
+## Use agents from other tools
 
-Servo also reads the `agents/` folders under `.agents`, `.claude`, `.gemini`,
-`.opencode`, `.github`, and `.copilot`, in the project and in your home directory.
-Files you wrote for Claude Code, Gemini, OpenCode, or Copilot show up without being
-moved. Check two fields in them:
+Servo finds the agents you wrote for Claude Code, Gemini, OpenCode, or Copilot. It
+reads the `agents/` folders under `.agents`, `.claude`, `.gemini`, `.opencode`,
+`.github`, and `.copilot`, both in the project and in your home directory.
 
-- A short model name, such as `sonnet`, needs a full name in your config. Starting
-  the agent is refused until it has one.
-- A `tools` list restricts nothing here, because it names another program's tools.
-  Use `commands` and `read_only`. Servo warns about each field it does not use, and
-  `/agents list` says which file has it.
+Two of their settings need a look:
+
+- `tools` does nothing in Servo, because it lists another program's tools. An agent
+  that could only read there can write here until you add `read_only: true`.
+- `model` may hold a short name such as `sonnet`. Servo refuses to start the agent
+  until your config says which model that is:
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -144,39 +153,44 @@ moved. Check two fields in them:
 }
 ```
 
-## Run one from a script
+Servo warns at startup about settings it does not use, and `/agents list` shows which
+file has them.
 
-`servo run` can take the same file for a whole session, which suits a script or a CI
-job:
+## Run an agent from a script
+
+`servo run --agent` uses the file for a whole session, with no conversation to report
+back to. That suits a script or a CI job:
 
 ```sh
 servo run --agent reviewer "Review the changes since main."
 ```
 
-It prints the answer and exits. The exit code is `4` when one of the agent's limits
-stopped it.
+Servo prints the answer and exits. Exit code `4` means one of the agent's limits
+stopped it. [`servo run`](/reference/commands/run/#run-as-an-agent) lists what else can
+end a run.
 
 ## If it does not work
 
 | What you see | Why, and what to do |
 |---|---|
-| Your agent is not in `/agents list` | Servo could not use the file. The warning at startup names the file and the problem. For a project's agent, trust the project first. |
-| `no agent definition is called ...` | The message lists the names there are. Servo goes by the `name` field and ignores the file's name. |
+| Your agent is not in `/agents list` | Read the warning Servo printed at startup. It names the file and what is wrong with it. A project's agents also stay out until you trust the project. |
+| `no agent definition is called ...` | Servo goes by the `name` setting and ignores what the file is called. The message lists the names it knows. |
 | `... asks for the model sonnet, which has no provider` | Add the short name to `agents.models`, or write `provider/model` in the file. |
 | A read-only agent is refused | Nothing on this system can enforce it, which is the case on Linux. See [Take away write access](/docs/use/agents/#take-away-write-access). |
-| The model never picks it | Say when to use it in the description, or ask for it by name. |
+| The model never picks your agent | Say in the description when to use it, or ask for it by name. |
 
 ## Recap
 
-- A custom agent is a Markdown file with a `name`, a `description`, and
-  instructions.
-- `read_only`, `worktree`, `commands`, and `limits` set what it can do.
-- Yours live in `~/.servo/agents/`. A project's live in `.servo/agents/` and load once
-  you trust it.
-- The same file works for `agent start`, `/agents start`, and `servo run`.
+- One Markdown file in `~/.servo/agents/` or a project's `.servo/agents/` makes an
+  agent you can start by name.
+- The model chooses by the description, so say in it when to use the agent.
+- `read_only`, `commands`, and `limits` hold an agent back, and `worktree` keeps its
+  edits on a branch.
+- A `tools` list from another program restricts nothing in Servo.
+- `/agents list` shows the agents Servo found and any settings it did not use.
 
 ## Next
 
-- [Working with agents](/docs/use/agents/)
 - [Skills](/docs/customize/skills/)
+- [Configuration and Trust](/docs/customize/configuration-and-trust/)
 - [Definition file reference](/reference/built-in-plugins/agents/#definition-files)
