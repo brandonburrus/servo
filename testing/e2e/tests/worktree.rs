@@ -40,7 +40,7 @@ impl Tree {
 
     /// Where `--worktree=<name>` puts a worktree of `proj` under the default root.
     fn worktree(&self, name: &str) -> PathBuf {
-        self.home.join("worktrees/proj").join(name)
+        self.home.join("worktrees/proj/agents").join(name)
     }
 
     /// Every worktree directory Servo made for `proj`.
@@ -139,13 +139,13 @@ fn a_named_worktree_holds_the_session_and_a_resume_reattaches() {
     assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
     let path = tree.worktree("fix");
     assert!(path.join("README").is_file(), "{}", stderr(&run));
-    assert!(stderr(&run).contains("servo/fix"), "{}", stderr(&run));
-    assert!(git(&tree.repo, &["branch", "--list", "servo/fix"]).contains("servo/fix"));
+    assert!(stderr(&run).contains("agents/fix"), "{}", stderr(&run));
+    assert!(git(&tree.repo, &["branch", "--list", "agents/fix"]).contains("agents/fix"));
 
     let listed = sessions(&tree, &mock);
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert_eq!(listed[0]["cwd"], path.to_string_lossy().as_ref());
-    assert_eq!(listed[0]["branch"], "servo/fix");
+    assert_eq!(listed[0]["branch"], "agents/fix");
     let id = listed[0]["id"].as_str().expect("an id").to_owned();
 
     let resumed = tree.servo(
@@ -171,7 +171,7 @@ fn a_quiet_run_says_nothing_about_the_worktree_it_drew_a_name_for() {
     let mock = Mock::start(vec![answer("done")]);
     let run = tree.servo(&tree.repo, &mock, &["run", "-q", "--worktree", "hi"]);
     assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
-    assert!(!stderr(&run).contains("servo/"), "{}", stderr(&run));
+    assert!(!stderr(&run).contains("agents/"), "{}", stderr(&run));
     let made = tree.made();
     assert_eq!(made.len(), 1, "{made:?}");
     let leaf = made[0]
@@ -193,7 +193,7 @@ fn a_quiet_run_says_nothing_about_the_worktree_it_drew_a_name_for() {
         Some(std::ffi::OsStr::new("agents")),
         "the default prefix nests it under agents/"
     );
-    let branch = format!("servo/agents/{leaf}");
+    let branch = format!("agents/{leaf}");
     assert!(
         git(&tree.repo, &["branch", "--list"]).contains(&branch),
         "{branch}"
@@ -210,7 +210,7 @@ fn what_cannot_get_a_worktree_is_refused_and_leaves_nothing() {
     std::fs::create_dir_all(&elsewhere).expect("a plain directory");
     std::fs::create_dir_all(&empty).expect("an empty repository");
     git(&empty, &["init", "--quiet"]);
-    git(&tree.repo, &["branch", "servo/taken"]);
+    git(&tree.repo, &["branch", "agents/taken"]);
 
     let cases: [(&Path, &[&str]); 7] = [
         (&tree.repo, &["run", "--worktree", "--resume", "hi"]),
@@ -348,25 +348,67 @@ fn a_worktree_takes_the_trust_decision_of_its_source() {
     );
 }
 
-/// Trust is copied only when the checked-out project content matches the
-/// source: an untracked config in the source is absent from the worktree, so
-/// the worktree does not inherit the grant.
+/// A worktree the person made with git takes the trust of the checkout while
+/// every trust file it has is that checkout's, a skill only the checkout has
+/// notwithstanding, with the checkout's MCP server approvals, and says which file
+/// differs once one does.
 #[test]
-fn a_worktree_with_different_content_does_not_inherit_trust() {
+fn a_linked_worktree_inherits_trust_while_its_trust_files_match() {
     let tree = Tree::new();
-    std::fs::write(tree.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("a config");
-    let mock = Mock::start(vec![answer("different")]);
+    // A relative command, which anchors to a different path in each checkout.
+    std::fs::write(
+        tree.repo.join(".servo.json"),
+        r#"{"secrets": {}, "mcp": {"servers": {"local": {"command": "./server"}}}}"#,
+    )
+    .expect("a config");
+    git(&tree.repo, &["add", ".servo.json"]);
+    git(&tree.repo, &["commit", "--quiet", "-m", "config"]);
+    let ignored = tree.repo.join("node_modules/dependency");
+    std::fs::create_dir_all(&ignored).expect("directories");
+    std::fs::write(ignored.join("SKILL.md"), "a dependency's skill").expect("a skill");
+    let mock = Mock::start(Vec::new());
     let grant = tree.servo(&tree.repo, &mock, &["trust", "grant"]);
     assert_eq!(grant.status.code(), Some(0), "{grant:?}");
-    let run = tree.servo(&tree.repo, &mock, &["run", "--worktree=diff", "hi"]);
-    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
-    let status = tree.servo(
-        &tree.worktree("diff"),
-        &mock,
-        &["trust", "status", "--json"],
+    let approve = tree.servo(&tree.repo, &mock, &["mcp", "approve", "local"]);
+    assert_eq!(approve.status.code(), Some(0), "{approve:?}");
+
+    let by_hand = tree.repo.parent().expect("a parent").join("by-hand");
+    let target = by_hand.to_string_lossy();
+    git(
+        &tree.repo,
+        &["worktree", "add", "--quiet", "-b", "other", &target],
     );
-    let value: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
-    assert_eq!(value["trusted"], false, "{value}");
+    let status = |args: &[&str]| {
+        let out = tree.servo(&by_hand, &mock, args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let inherited = format!("Trusted: yes, inherited from {}", tree.repo.display());
+    assert!(
+        status(&["trust", "status"]).contains(&inherited),
+        "{inherited}"
+    );
+    let servers = status(&["mcp", "ls", "--json"]);
+    assert!(
+        servers.contains("local") && !servers.contains("needs_approval"),
+        "approved in the checkout: {servers}"
+    );
+    assert!(
+        status(&["trust", "revoke"]).contains("is still trusted"),
+        "a revoke here cannot end what the checkout grants"
+    );
+
+    std::fs::write(
+        by_hand.join(".servo.json"),
+        r#"{"secrets": {}, "context": {}}"#,
+    )
+    .expect("an edit");
+    let after = status(&["trust", "status"]);
+    assert!(
+        after.contains("Trusted: no (it is a worktree of")
+            && after.contains(".servo.json differs there"),
+        "{after}"
+    );
 }
 
 /// A worktree is discarded, branch included, when the step after it is made
@@ -391,7 +433,7 @@ fn a_worktree_whose_checked_out_config_is_refused_is_discarded() {
         tree.made()
     );
     assert!(
-        git(&tree.repo, &["branch", "--list", "servo/fix"])
+        git(&tree.repo, &["branch", "--list", "agents/fix"])
             .trim()
             .is_empty(),
         "its branch went with it"

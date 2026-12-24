@@ -53,6 +53,10 @@ use crate::trace;
 /// pace as before.
 pub(crate) const TICK: Duration = Duration::from_millis(33);
 
+/// How long a command or a switch runs before the surface says it is busy: long
+/// enough that one which answers at once does not flash a row.
+const NOTICE: Duration = Duration::from_millis(200);
+
 /// How long the events of a finished turn are still collected before the outcome
 /// settles what the turn did. The stream can answer that nothing is ready while
 /// events are still queued, so a drain that stops at the first quiet read would
@@ -1214,7 +1218,8 @@ async fn settle_placement(
         shared.app().placed = true;
         return Ok(Settled::Kept);
     };
-    let settled = match control.before_first_send(session).await {
+    let placing = control.before_first_send(session);
+    let settled = match attending(shared, "Preparing the session", placing).await {
         Err(error) => {
             let hint = crate::error_hint::hint(
                 &error,
@@ -1571,28 +1576,51 @@ async fn race<T>(running: impl Future<Output = T>, cancel: impl Future<Output = 
     }
 }
 
-/// [`slash`] for a command that cannot be cancelled.
+/// Await `work` while the surface keeps its clock and redraws, saying `label`
+/// once the wait is long enough to notice. Keys are left alone: a command that
+/// asks reads them through the surface itself.
 ///
-/// The screen keeps its clock and redraws while the command runs, so a command
-/// blocked on the keychain shows that wait and keeps its mark turning. Keys are
-/// left alone: a command that asks may read them through the surface itself.
+/// The session's [`Status`](crate::app::Status) is not touched, because it
+/// decides what a key does, and nothing here is a turn.
+async fn attending<T>(shared: &Shared, label: &str, work: impl Future<Output = T>) -> T {
+    let ticking = async {
+        let began = tokio::time::Instant::now();
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            {
+                let mut app = shared.app();
+                if began.elapsed() >= NOTICE && !shared.asking() {
+                    app.activity.get_or_insert_with(|| label.to_owned());
+                }
+                app.spin();
+            }
+            let _ = shared.draw();
+        }
+    };
+    let done = race(work, ticking).await.expect("the tick loop never ends");
+    if shared.app().activity.take().is_some() {
+        let _ = shared.draw();
+    }
+    done
+}
+
+/// [`slash`] for a command that cannot be cancelled. The screen redraws while the
+/// command runs, so a command blocked on the keychain shows that wait and keeps
+/// its mark turning.
 async fn slash_while_running(
     shared: &Shared,
     session: &Arc<dyn SessionHandle>,
     line: &str,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
-    let ticking = async {
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tick.tick().await;
-            shared.app().spin();
-            let _ = shared.draw();
-        }
-    };
-    race(slash(shared, session, line), ticking)
-        .await
-        .expect("the tick loop never ends")
+    let (name, _) = route(line);
+    attending(
+        shared,
+        &format!("Running /{name}"),
+        slash(shared, session, line),
+    )
+    .await
 }
 
 /// [`slash`] for a command that says it can be cancelled.
@@ -1803,7 +1831,8 @@ async fn switch(
     // A switch that served something is not undone by failing to close what it
     // left, but the replacement is where anyone would look for the failure: the
     // old session's hooks or its log did not finish, and the new one is running.
-    if let Err(error) = caps.sessions.close(old, reason).await {
+    let closing = caps.sessions.close(old, reason);
+    if let Err(error) = attending(shared, "Closing the previous session", closing).await {
         let hint = crate::error_hint::hint(
             &error,
             "the replacement session is running; check the session directory is writable and no other servo process holds the old session",

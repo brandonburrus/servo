@@ -110,6 +110,10 @@ A server is defined in **user** config or in **project** config:
   eager) in the trust
   store. Any change to the definition changes that digest and invalidates the
   approval; a trust grant is required for the current content before approving.
+  A linked worktree that qualifies to inherit its checkout's trust also has the
+  checkout's approvals, a relative `command` or `cwd` matched as it anchors in
+  the checkout and run as it anchors in the worktree
+  ([ADR-0072](../adr/0072-linked-worktrees-inherit-trust.md)).
   User-scope servers are always approved.
 
 When the same name is defined in more than one file, the **nearest** definition

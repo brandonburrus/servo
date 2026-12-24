@@ -29,7 +29,7 @@ servo session fork <id> [--at TURN] [--here] [--files turn|now]
 servo session take <id> [--yes | --undo]
 ```
 
-- **A fork gets its own worktree** on its own `servo/<name>` branch, made by the same host path as
+- **A fork gets its own worktree** on its own branch, made by the same host path as
   every other Servo worktree. It inherits the source's trust when its config and skill files are the
   same as the source's, compared once the fork's files are in place
   ([ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md)). Otherwise, as when an

@@ -1761,7 +1761,7 @@ Options:
                         session (a child resumes by its id while the session
                         that started it is still stored)
       --worktree[=<name>]
-                        Work in a new git worktree on branch `servo/<name>`,
+                        Work in a new git worktree on branch `<prefix>/<name>`,
                         branched from this directory's HEAD (default name:
                         random)
       --no-worktree     Work in this directory even when worktree.auto is set

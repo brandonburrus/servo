@@ -161,6 +161,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         usage: Some(Usage::new(1_240, 340, None, None)),
         status,
         plugin_status: None,
+        activity: None,
         cancellable: false,
         scroll: 0,
         window: 0,
@@ -8132,6 +8133,41 @@ fn a_call_growing_above_unreached_units_leaves_a_following_view_at_the_end() {
     let after = screen_rows(&mut app, 61);
 
     assert_eq!(after, before);
+}
+
+/// A command or a switch behind an idle session still says something is
+/// happening, and stops saying it while a list waits on the person.
+#[test]
+fn a_wait_of_the_surfaces_own_is_shown_until_a_list_is_up() {
+    let blocks = vec![turn("/worktree new")];
+    let status = Status::Idle;
+    let waiting = View {
+        activity: Some("Running /worktree"),
+        ..view(&blocks, &status)
+    };
+    assert!(drawn(&waiting, 12).contains("Running /worktree"));
+
+    let open = Picker::new("Resume which session?", sessions(), 12);
+    let picking = View {
+        activity: Some("Running /resume"),
+        ..picking(&blocks, &status, &open)
+    };
+    assert!(!drawn_at(&picking, 80, 24).contains("Running /resume"));
+}
+
+/// The plugin's own word for what it is doing says more than the command's name.
+#[test]
+fn a_plugin_status_is_said_over_the_surfaces_own_wait() {
+    let blocks = vec![turn("/worktree new")];
+    let status = Status::Idle;
+    let both = View {
+        activity: Some("Running /worktree"),
+        plugin_status: Some("Creating new worktree"),
+        ..view(&blocks, &status)
+    };
+    let drawn = drawn(&both, 12);
+    assert!(drawn.contains("Creating new worktree"), "{drawn}");
+    assert!(!drawn.contains("Running /worktree"), "{drawn}");
 }
 
 /// A command the person ran is drawn as their turn is: a green `$` and the band

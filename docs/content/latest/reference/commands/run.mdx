@@ -40,7 +40,7 @@ servo run --attach standup.mp3 "list the action items"
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
-| `--worktree[=<name>]` | Run in a new git worktree on its own `servo/<name>` branch. See [Worktrees](#worktrees). |
+| `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. |
 
@@ -94,20 +94,20 @@ question.
 ## Worktrees
 
 `--worktree` builds the session in a new git worktree at
-`<worktree.root>/<repo>/<name>`, on a new branch `servo/<name>` branched from
+`<worktree.root>/<repo>/<branch>`, on a new branch `<prefix>/<name>` branched from
 this directory's HEAD, and runs the task there. The name rides on `=`, like
 `--resume` 's id, because the next word is the task: `--worktree=fix-login`.
-Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`),
-under the `worktree.default_prefix` path segment (`agents` by default). A name
-you give yourself follows the
-[naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes) and
-ignores the prefix.
+Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`).
+The prefix is `worktree.default_prefix` (`agents` by default), and a name you
+give follows the
+[naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes).
 
 The worktree is created after the task is read, so an empty task leaves no
 checkout. One line on stderr names the worktree's path, its branch, and what it
-was branched from; `-q` drops it. The new worktree inherits this directory's
-trust only when its `.servo.json` and `SKILL.md` content matches the source's
-digest, so tracked project config of a trusted project applies there too.
+was branched from; `-q` drops it. The new worktree is
+[trusted](/reference/commands/trust/#worktrees) when each of its `.servo.json`
+and `SKILL.md` files matches the trusted checkout's, so tracked project config
+applies there too.
 
 With
 [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees) on,
@@ -124,7 +124,7 @@ started with `--worktree` resumes in its worktree and never gets a second one.
 - it is given with `--resume` or with `--no-worktree`;
 - this directory is not a git checkout;
 - the repository has no commit yet (an unborn HEAD);
-- the name breaks the naming rules, or the worktree or its `servo/<name>` branch
+- the name breaks the naming rules, or the worktree or its branch
   already exists;
 - the `worktree` plugin is disabled (`worktree.disabled: true`);
 - the run was started by the agent's `bash` tool (`SERVO_BASH`). The flag is

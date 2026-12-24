@@ -29,6 +29,13 @@ Project: /path/to/project
 Trusted: yes
 ```
 
+In a worktree the second line can also read `Trusted: yes, inherited from
+/path/to/project`, or name what keeps it untrusted:
+
+```text
+Trusted: no (it is a worktree of /path/to/project, but .servo.json differs there)
+```
+
 `--json` prints one object: `{"root":"/path/to/project","trusted":true}`.
 
 ## `servo trust grant`
@@ -56,7 +63,36 @@ startup trust question.
 ## `servo trust revoke`
 
 Removes the current project root and its approvals from the store, whatever content it
-was granted for. Revoking a root that was not trusted says so and exits 0.
+was granted for. Revoking a root that was not trusted says so and exits 0. In a
+worktree that inherits trust it says so and names the checkout to revoke.
+
+## Worktrees
+
+A linked worktree with no grant of its own is trusted when:
+
+- its repository's main checkout is trusted for its current files;
+- every `.servo.json` and `SKILL.md` in the worktree is at the same path in that
+  checkout, with the same contents.
+
+Files only the main checkout has, such as a skill inside an ignored dependency,
+do not matter. Settings that exist only there do not apply in the worktree.
+
+The worktree takes the answer from the main checkout every time, so revoking or
+changing the checkout ends it.
+
+Such a worktree also has the main checkout's MCP server approvals, so a server you
+approved there starts in the worktree too. An approval covers the server's
+definition, not the files it runs: a worktree made from someone else's branch
+runs that branch's copy of any script in the repository that an approved server
+points to, as long as the trust files match.
+
+`servo mcp approve` in such a worktree gives it a grant of its own, because an
+approval is recorded for a trusted root. That worktree then stays trusted, with
+what you approved there, after the main checkout is revoked or changes. Run
+`servo trust revoke` in the worktree to end it.
+
+A repository made with `git init --separate-git-dir` does not record where its
+main checkout is, so its worktrees are trusted on their own.
 
 ## Prompts and denial
 

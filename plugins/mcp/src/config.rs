@@ -8,7 +8,9 @@ use std::time::Duration;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig, SettingsLayer, Sha256Hex};
+use servo_agent_sdk::{
+    CommandSpec, ConfigScope, HostContext, PluginConfig, SettingsLayer, Sha256Hex,
+};
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -1045,10 +1047,12 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             ));
         };
         for (name, entry) in servers {
-            let mut def = parse_server(name, entry, &file)?;
+            let written = parse_server(name, entry, &file)?;
+            let mut def = written.clone();
             anchor_paths(&mut def, &layer.file);
             let approved = layer.scope == ConfigScope::User
-                || host.approves("mcp", name, &def.definition_sha256());
+                || host.approves("mcp", name, &def.definition_sha256())
+                || approved_in_checkout(host, name, &written, &layer.file);
             let entry = Entry {
                 def,
                 scope: layer.scope,
@@ -1069,6 +1073,26 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         }
     }
     Ok(resolved)
+}
+
+/// Whether an approval a linked worktree inherits from its main checkout covers
+/// this server. That approval was given with relative paths anchored there, so
+/// the definition is anchored there to match it, and still runs anchored here.
+/// The host says which approvals are inherited and from where ([ADR-0072]).
+///
+/// [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
+fn approved_in_checkout(host: &HostContext, name: &str, written: &ServerDef, file: &Path) -> bool {
+    let Some(within) = host
+        .project_root()
+        .and_then(|root| file.strip_prefix(root).ok())
+    else {
+        return false;
+    };
+    host.approves_inherited("mcp", name, |checkout| {
+        let mut there = written.clone();
+        anchor_paths(&mut there, &checkout.join(within));
+        there.definition_sha256()
+    })
 }
 
 fn anchor_paths(def: &mut ServerDef, file: &Path) {

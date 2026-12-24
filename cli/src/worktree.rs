@@ -2,22 +2,22 @@
 //!
 //! `servo run --worktree`, a session created with `WorktreeChoice::New`, and the
 //! lazy move before a session's first prompt all come here, so every worktree
-//! Servo makes copies its source's trust decision the same way ([ADR-0028]). The
-//! git work itself is the `worktree` plugin's library; this module decides when
-//! to call it and what the person is told.
+//! Servo makes is left with the same trust decision ([ADR-0072]). The git work
+//! itself is the `worktree` plugin's library; this module decides when to call it
+//! and what the person is told.
 //!
-//! [ADR-0028]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0028-worktree-plugin.md
+//! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::{
-    PluginSettings, ProjectContent, ProjectRoot, TRUST_FILE, TrustError, TrustStore,
+    PluginSettings, ProjectContent, ProjectRoot, Standing, TRUST_FILE, TrustError, TrustStore,
 };
 use servo_agent_plugin_worktree::git;
 use servo_agent_plugin_worktree::{ID, Settings};
-use servo_agent_sdk::{PluginConfig, SessionId, WorktreeRemoved};
+use servo_agent_sdk::{PluginConfig, SessionId, Warning, WorktreeRemoved};
 
 use crate::app;
 use crate::args::Fail;
@@ -55,6 +55,8 @@ pub(crate) struct Worktrees {
 #[derive(Clone, Debug)]
 pub(crate) struct Made {
     pub(crate) created: git::Created,
+    /// Why the worktree of a trusted checkout did not come out trusted.
+    pub(crate) untrusted: Option<Warning>,
 }
 
 impl Made {
@@ -152,8 +154,8 @@ impl Worktrees {
         })
     }
 
-    /// Remove a worktree Servo created at `path`, never forced, then its
-    /// `servo/` branch when git agrees it is merged, then its trust.
+    /// Remove a worktree Servo created at `path`, never forced, then its branch
+    /// when Servo made that too and git agrees it is merged, then its trust.
     ///
     /// `holder` names a session working in the worktree, which refuses it.
     pub(crate) fn remove(
@@ -206,7 +208,7 @@ impl Worktrees {
             return Err(Fail::new(
                 format!("session {id} (process {pid}) works in {}", path.display()),
                 "close that session first; to remove this session's own worktree, \
-                 switch away with /new",
+                 switch away with /worktree new or /resume",
             ));
         }
         let dirty = git::dirty_files(&path, true).map_err(refused)?;
@@ -225,16 +227,16 @@ impl Worktrees {
         let trust_root = ProjectRoot::resolve(&path).map_err(trust_fail)?;
         git::remove(&main, &path).map_err(refused)?;
         let branch = checkout.branch().map(str::to_owned);
-        let kept_because = match &branch {
-            Some(branch) if branch.starts_with(git::BRANCH_PREFIX) => {
-                // The worktree is already gone, so a git that will not run now
-                // keeps the branch rather than failing a removal that happened.
-                git::delete_branch(&main, branch)
-                    .unwrap_or_else(|refusal| Some(refusal.to_string()))
+        // The worktree is already gone, so a git that will not run now keeps the
+        // branch rather than failing a removal that happened.
+        let kept_because = branch.as_ref().and_then(|branch| {
+            match git::is_servo_branch(&main, branch) {
+                Ok(true) => git::delete_branch(&main, branch),
+                Ok(false) => Ok(Some(format!("{branch} is not a branch Servo created"))),
+                Err(refusal) => Err(refusal),
             }
-            Some(branch) => Some(format!("{branch} is not a branch Servo created")),
-            None => None,
-        };
+            .unwrap_or_else(|refusal| Some(refusal.to_string()))
+        });
         self.trust.revoke(&trust_root).map_err(|error| {
             Fail::new(
                 format!(
@@ -292,7 +294,7 @@ impl Worktrees {
     }
 
     /// Create a worktree of `source`'s repository, named `name` or at random, and
-    /// give it the source's trust decision.
+    /// settle its trust.
     ///
     /// A failure to record that decision discards the worktree it would have
     /// applied to rather than leaving an untrusted-or-wrongly-trusted checkout
@@ -303,8 +305,7 @@ impl Worktrees {
         let root = self.root()?;
         // Read before anything is created: a trust store that cannot be read
         // fails closed, and it should fail before it leaves a checkout behind.
-        let source_content = ProjectContent::resolve(source).map_err(trust_fail)?;
-        let trusted = self.trust.status(&source_content).map_err(trust_fail)?;
+        self.trust.roots().map_err(trust_fail)?;
         // The plugin is known enabled here: `self.root()` above already refused
         // a disabled one, so the settings this falls back from are never read.
         let prefix = self
@@ -312,27 +313,55 @@ impl Worktrees {
             .as_ref()
             .map_or("", |settings| settings.default_prefix.as_str());
         let created = git::add(source, &root, name, prefix).map_err(refused)?;
-        // Written either way, so a grant an earlier worktree at this path left in
-        // the store is replaced rather than inherited.
         let set = ProjectContent::resolve(&created.path).and_then(|target| {
-            if trusted && target.digest() == source_content.digest() {
-                self.trust.grant(&target)
-            } else {
-                self.trust.revoke(target.root())
+            // A grant an earlier worktree at this path left is dropped, not kept.
+            self.trust.revoke(target.root())?;
+            let standing = self.trust.standing(&target)?;
+            let Standing::Untrusted(why) = standing else {
+                return Ok(None);
+            };
+            // Inheritance covers a worktree of a trusted main checkout without a
+            // grant. A source granted for itself does not reach it, and only that
+            // grant is copied: read now, since it may have been revoked while git
+            // ran, and never an inherited decision, which would outlive a revoke
+            // of the checkout it came from.
+            let source = ProjectContent::resolve(source)?;
+            if target.digest() == source.digest()
+                && self.trust.standing(&source)? == Standing::Granted
+            {
+                self.trust.grant(&target)?;
+                return Ok(None);
             }
+            Ok(why)
         });
-        if let Err(error) = set {
-            self.discard(source, &created);
-            return Err(Fail::new(
-                format!(
-                    "the worktree at {} could not be trusted, so it was removed: {}",
-                    created.path.display(),
-                    error.problem()
-                ),
-                error.hint(),
-            ));
+        match set {
+            Ok(why) => {
+                let untrusted = why.map(|why| {
+                    Warning::new(
+                        format!(
+                            "the worktree {} is not trusted: {why}",
+                            created.path.display()
+                        ),
+                        format!(
+                            "run servo trust grant in {} to trust it as it is",
+                            created.path.display()
+                        ),
+                    )
+                });
+                Ok(Made { created, untrusted })
+            }
+            Err(error) => {
+                self.discard(source, &created);
+                Err(Fail::new(
+                    format!(
+                        "the worktree at {} could not be trusted, so it was removed: {}",
+                        created.path.display(),
+                        error.problem()
+                    ),
+                    error.hint(),
+                ))
+            }
         }
-        Ok(Made { created })
     }
 
     /// Remove a worktree [`git::add`] just created and its branch, on a
