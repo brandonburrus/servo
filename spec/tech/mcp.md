@@ -75,7 +75,7 @@ to a missing secret fails that server's connection with a hint naming
 `servo secret set <name>`; with the `secrets` plugin disabled, every reference
 fails the same way. `oauth.client_secret` accepts only a reference. A reference
 name starting `mcp/` is refused: that prefix is reserved for the plugin's stored
-OAuth logins.
+OAuth logins, and `servo secret set` refuses it too.
 
 **Names.** A server name matches `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and is at most
 28 characters, so `mcp-<name>` is a valid command name of at most 32.
