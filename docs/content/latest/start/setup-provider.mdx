@@ -9,7 +9,7 @@ access to, then choose the model Servo uses by default. You should have finished
 [Installing Servo](/docs/install/) first.
 
 This page sets up an OpenAI-compatible Chat Completions endpoint first, then
-[Anthropic](#connect-to-anthropic). For every
+[Anthropic](#connect-to-anthropic) and [Google](#connect-to-google). For every
 provider option, see the
 [config.json reference](/reference/configuration/config-json/).
 
@@ -97,6 +97,34 @@ Anthropic has its own API, so its provider entry names it with `"api": "messages
 
 Set `ANTHROPIC_API_KEY`, then run the same check as above. Claude's thinking and
 prompt caching are on without further settings.
+
+## Connect to Google
+
+To use Gemini models through Google's own API, name it with
+`"api": "generate_content"`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "google/gemini-4-neon"
+  },
+  "providers": {
+    "google": {
+      "api": "generate_content",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "api_key_env": "GEMINI_API_KEY",
+      // The levels /effort accepts for this model. Other models can have others.
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high", "xhigh"] }
+      }
+    }
+  }
+}
+```
+
+Set `GEMINI_API_KEY`, then run the same check as above. The same entry works for a
+gateway that offers this API: change `base_url` to the gateway's address, up to the part
+before `/models`.
 
 ## Set up with environment variables only
 

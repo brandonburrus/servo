@@ -44,8 +44,8 @@ disabled.
   records carry the redacted question, optional title, choices, multi-select
   flag, and outcome, never the answer or context.
 
-- The `chat_completions` and `messages` provider factories registered for
-  `providers.*.api`, and the `none` executor factory registered for `sandbox.mode`.
+- The `chat_completions`, `messages`, and `generate_content` provider factories
+  registered for `providers.*.api`, and the `none` executor factory registered for `sandbox.mode`.
 - The `identity` context policy registered for the host's transcript view; it
   sends the folded messages unchanged and is selected internally with no config
   key.
@@ -62,6 +62,13 @@ task text.
 The `messages` factory speaks the Anthropic Messages API, version `2026-10-21`. It
 encodes an image as an `image` block and a PDF as a `document` block, and refuses
 audio. See [The Messages API](/reference/configuration/config-json/#the-messages-api)
+for the settings that behave differently on it.
+
+## Generate Content encoding
+
+The `generate_content` factory speaks Google's Generate Content API. It encodes images,
+PDFs, and audio as `inlineData` parts, and names the model in the URL. See
+[The Generate Content API](/reference/configuration/config-json/#the-generate-content-api)
 for the settings that behave differently on it.
 
 ## Prompt blocks

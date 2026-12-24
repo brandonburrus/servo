@@ -33,8 +33,8 @@ string or a number). They are redacted like `message`, and `error_type()`,
 `code()`, and `param()` read them. A provider fills `api_error` in when the body
 has that shape and leaves it `None` otherwise.
 
-`is_quota()` is true for a `429` whose `code` or `type` is `insufficient_quota`,
-which is permanent and so not retried. `is_context_length()` is true when `code`
+`is_quota()` is true for a `402` or `429` whose `code` or `type` is
+`insufficient_quota`, which is permanent and so not retried. `is_context_length()` is true when `code`
 or `type` is `context_length_exceeded`, and that sets the over-limit signal.
 They decide the `quota` and `context_length` values of `error_kind`.
 `retry_after_ms` is the endpoint's own wait, whether it wrote `retry-after-ms`,

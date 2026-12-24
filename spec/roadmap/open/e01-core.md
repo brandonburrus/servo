@@ -33,7 +33,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S23** — Run a session through a built-in Anthropic Messages provider (`messages`), sending a model's thinking back only while the conversation before it is what was sent, by a digest in the log.
   - [ ] **S24** — Run a session through a built-in OpenAI Responses provider (`responses`), sending the whole conversation each time and storing nothing on the server.
   - [ ] **S553** — Run a session through a built-in Google Interactions provider (`interactions`), storing nothing on the server.
-  - [ ] **S529** — Run a session through Google's Generate Content API (`generate_content`), also built in, which gateways serve.
+  - [x] **S529** — Run a session through Google's Generate Content API (`generate_content`), also built in, which gateways serve.
   - [ ] **S554** — Send a model's thinking back on the other APIs only to one that can read it, and say once per switch that earlier thinking is not being sent.
   - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
 - [ ] **F126 — Model and capability discovery** (M11) (P2) (after `F112`) ([ADR-0053](../../adr/0053-discover-models-and-capabilities.md))

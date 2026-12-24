@@ -126,6 +126,12 @@ Compacting the conversation leaves some of Claude's earlier thinking out of late
 requests, because Claude rejects thinking when something before it has changed.
 The messages and results themselves are still sent.
 
+## Use Gemini with its own API
+
+Google's API carries Gemini's thinking from one step to the next, and it takes audio
+files as well as images and PDFs. Set `"api": "generate_content"` on the provider to
+use it, as [Set Up a Model Provider](/docs/setup-provider/#connect-to-google) shows.
+
 ## Understand reply warnings
 
 Servo tells you when an endpoint answers differently than you asked. These
@@ -153,8 +159,8 @@ attempt is recorded in the session.
 
 Servo waits as long as the endpoint asks, reading `retry-after-ms` and
 `Retry-After` in order and cutting any wait over one minute to one minute. A
-429 response that reports `insufficient_quota` is not retried, because waiting
-does not restore credit, and is recorded as a quota failure.
+402 or 429 response that reports `insufficient_quota` is not retried, because
+waiting does not restore credit, and is recorded as a quota failure.
 
 A request refused for exceeding the model's context window is recorded as a
 context-length failure. Until the next reply, `context usage` says the endpoint

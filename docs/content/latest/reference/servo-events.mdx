@@ -242,7 +242,7 @@ text and `refusal` as `finish_reason`.
 `model.retry` and `model.error` name the failure in `error_kind`: `connect`,
 `timeout`, `http_status` (any other error status, retried or not), `stream`,
 `decode`, `other`, and two the endpoint's error body decides.
-`quota` is a permanent refusal for want of credit, such as a 429 whose
+`quota` is a permanent refusal for want of credit, such as a 402 or 429 whose
 error says `insufficient_quota`, and is never retried. `context_length` is a request
 the model's window refused (`context_length_exceeded`).
 
@@ -262,12 +262,19 @@ has the digest of the request that produced it. If the endpoint refuses the thin
 anyway, Servo commits `thinking.dropped` and sends the request once more without it.
 No later request sends the thinking it covers.
 
+On `generate_content`, a reply's thinking goes back to the model and provider entry
+that its own `model.request` names, whatever has changed before it.
+
 `model.request` also carries `dialect`, `{system_role, reasoning_echo,
 strict_tools}`, when any member is off its default (`system`, `undeclared`,
 `false`), and omits it otherwise. It is the resolved capabilities the encoder wrote
 the request in, so a replay encodes the same bytes without your config or the
 models.dev cache. The request knobs of a model's `request` object other than
 `strict_tools` are recorded in `params` under their wire names.
+
+A `generate_content` request to a Google host also has `google_response_format: true`
+in its `dialect`. It says that the request asks for a structured answer with
+`responseFormat`. Without the member, it asks with `responseJsonSchema`.
 
 ### Content parts
 
