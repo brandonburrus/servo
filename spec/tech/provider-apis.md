@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Provider APIs
-description: "The built-in messages encoder and the planned responses, interactions, and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back."
+description: "The built-in messages and interactions encoders and the planned responses and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back."
 tags: [spec, tech, providers]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,10 +9,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Provider APIs
 
-**Status**: Approved by the owner on 2026-12-22. `messages` is built, the others are not · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. `messages` and `interactions` are built, the others are not · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F9`) · **Decisions**: [ADR-0063](../adr/0063-provider-apis-and-thinking.md), [ADR-0066](../adr/0066-provider-apis-are-built-into-core.md)
 
-Core speaks `chat_completions` and `messages`. Three more APIs will be built into it behind the same
+Core speaks `chat_completions`, `messages`, and `interactions`. Two more APIs will be built into it behind the same
 [`Provider` trait](providers.md), so a model can be used with its maker's own thinking,
 caching, and file support. A plugin can still add another.
 
@@ -146,19 +146,39 @@ dropping signatures there would fail the next request. Both keep all of their th
 
 ## `interactions`
 
-- **Version**: the `Api-Revision` header is fixed to the one Servo was tested with. The key goes
-  in `x-goog-api-key`.
-- **System prompt**: `system_instruction`. Developer messages are marked user text, since there is
-  no such role.
+- **Version**: the stable `v1` in the URL. No `Api-Revision` header is sent, because Google no longer
+  asks for one and turns old revisions off. A config can still set it. The key goes in
+  `x-goog-api-key`.
+- **Nothing stored**: every request says `store: false`. A configured `store: true`, `background: true`,
+  `previous_interaction_id`, or `continuation_token` is refused before anything is sent. So are
+  `temperature`, `top_p`, and `top_k`, which newer models ignore or reject.
+- **System prompt**: `system_instruction`. Developer messages are marked user text, as on
+  `messages`. Google's `system_input` step does not fit: it is a preview for a few models, must come
+  right before a user message, and cannot go with tool results.
+- **Order**: between two replies, every tool result in call order, then the user's text and files.
 - **Thinking**: `generation_config.thinking_level`, with `thinking_summaries: "auto"`. `thought`
-  steps go back exactly as received, and so does the signature on a `function_call` step. How a
-  call made by another provider's model is accepted without one is not documented†.
-- **Tool**: `function_call` and `function_result`, paired by `call_id`.
-- **Caching**: automatic, with nothing to send.
-- **Files**: `image`† and `document` parts with base64 data. Audio is sent†.
+  steps go back exactly as received, and so does a signature on a `function_call` step.
+- **Calls from another provider** are sent with no signature and no placeholder. Google's reference
+  lists no signature on a call, and does not say how it treats a call its model did not make.
+  Repeated call IDs and arguments that are not a JSON object are handled as on `messages`.
+- **Tool**: `function_call` and `function_result`, paired by `call_id`. `strict_tools` is the tool
+  choice `validated`. `parallel_tool_calls: false` is refused, since there is no such setting.
+- **Output limit**: `generation_config.max_output_tokens`, sent only when configured. It counts
+  thinking too.
+- **Caching**: automatic, with nothing to send, so `caching.mode: markers` is refused.
+  `store: false` does not turn it off: Google may keep an encrypted cached prefix for up to 12
+  hours for Gemini 4 models.
+- **Files**: `image`, `document` (PDF), and `audio` parts with base64 data, in a message and in a
+  tool result.
 - **Structured answers**: `response_format` with a schema. Google calls its use together with
   tools a preview, so a model counts as supporting it only where the catalog or the owner says
-  so.
+  so. Anywhere else a configured one is refused when the config loads.
+- **Endings**: `completed`, `requires_action`, and `incomplete`, which is cut off. `safety`,
+  `recitation`, `language`, `prohibited_content`, `spii`, `blocklist`, and `content_blocked` are
+  refusals, read from an error event, the final interaction, or an HTTP error, because Google does
+  not say which it uses. A malformed call is an error that is tried again.
+- **Usage**: Google counts thinking apart from output, and Servo adds the two.
+- **Too long** is not told apart from other invalid requests, because Google documents no code for it.
 
 ## `generate_content`
 

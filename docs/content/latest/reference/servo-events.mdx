@@ -215,8 +215,8 @@ encoder (version `6`) writes that canonical effort as `reasoning_effort`,
 overriding `params` and `extra_body` for that key, and removes any configured
 `reasoning_effort` when no canonical effort is set. Replay encodes an older
 `model.request` through the frozen encoder for its recorded version and refuses
-only a version it does not support; `chat_completions` versions 1 through 6 and
-`messages` version 1 are kept. In `chat_completions`, version 5
+only a version it does not support; `chat_completions` versions 1 through 6,
+`messages` version 1, and `interactions` version 1 are kept. In `chat_completions`, version 5
 refuses a request with `n` above 1, and version 6 writes a tool result's text
 parts as one flattened string, ignoring its error flag.
 

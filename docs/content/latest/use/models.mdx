@@ -126,6 +126,13 @@ Compacting the conversation leaves some of Claude's earlier thinking out of late
 requests, because Claude rejects thinking when something before it has changed.
 The messages and results themselves are still sent.
 
+## Use Gemini with its own API
+
+Google's API carries Gemini's thinking from one step to the next and caches your
+conversation. Set `"api": "interactions"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#connect-to-google) shows.
+Compacting or editing the conversation keeps the thinking that is still in it.
+
 ## Understand reply warnings
 
 Servo tells you when an endpoint answers differently than you asked. These

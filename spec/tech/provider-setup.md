@@ -31,7 +31,7 @@ request.
 |---|---|---|---|
 | `openai` | `responses` | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
 | `anthropic` | `messages` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` |
-| `google` | `interactions` | `https://generativelanguage.googleapis.com/v1beta` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+| `google` | `interactions` | `https://generativelanguage.googleapis.com/v1` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
 | `xai` | `responses` | `https://api.grok.com/v1` | `XAI_API_KEY` |
 | `deepseek` | `chat_completions` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
 | `mistral` | `chat_completions` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` |

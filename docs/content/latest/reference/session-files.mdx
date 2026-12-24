@@ -130,10 +130,10 @@ intact record from an edited one.
   re-encodes the stored request from the canonical transcript and recipe, checks
   the hash, and reports a mismatch as a failure.
 
-  Replay covers the built-in `chat_completions` and `messages` encoders, so a
-  request a plugin's provider encoded is refused. Replay keeps a frozen encoder
+  Replay covers the built-in `chat_completions`, `messages`, and `interactions`
+  encoders, so a request a plugin's provider encoded is refused. Replay keeps a frozen encoder
   for each historical version (`1` through `6` for `chat_completions`, `1` for
-  `messages`), so an older request reproduces
+  `messages` and `interactions`), so an older request reproduces
   the bytes its version wrote; a version it does not support is refused rather
   than re-encoded with current rules. In `chat_completions`,
   version `4` writes the canonical effort

@@ -142,7 +142,7 @@ and `decision` roles stay where they are.
 
 | Field | User-only | Type | Notes |
 |---|---|---|---|
-| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default) or [`messages`](#the-messages-api), both contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
+| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default), [`messages`](#the-messages-api), or [`interactions`](#the-interactions-api), all contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
@@ -155,13 +155,14 @@ and `decision` roles stay where they are.
 
 Headers config may not set: `host`, `content-length`, `connection`, and
 `transfer-encoding` for any `api`. A built-in API also refuses the ones it sets
-itself: `authorization`, `content-type`, and `accept` for `chat_completions`, and
-`x-api-key`, `anthropic-version`, `content-type`, and `accept` for `messages`.
+itself: `authorization`, `content-type`, and `accept` for `chat_completions`;
+`x-api-key`, `anthropic-version`, `content-type`, and `accept` for `messages`; and
+`x-goog-api-key`, `content-type`, and `accept` for `interactions`.
 
 Two providers may share one encoder. No provider definitions are built in; every
 provider is defined in config or by the environment-only default. The `core`
-plugin registers the built-in `chat_completions` and `messages` provider factories;
-other plugins can register more `api` factories. The two built-in providers follow a
+plugin registers the built-in `chat_completions`, `messages`, and `interactions`
+provider factories; other plugins can register more `api` factories. The built-in providers follow a
 redirect only when it is a 307 or 308 on the same origin, so your key never reaches a
 host you did not configure.
 
@@ -205,6 +206,54 @@ The same settings apply as for `chat_completions`, with these differences:
 Claude rejects its own earlier thinking when anything before it has changed, such as
 after a compaction or a `/reload` that changes the system prompt. Servo leaves that
 thinking out of later requests and keeps it in the session.
+
+### The Interactions API
+
+`"api": "interactions"` speaks the Google Interactions API, for Gemini models at
+Google. `base_url` ends before `/interactions`:
+
+```jsonc
+{
+  "providers": {
+    "google": {
+      "api": "interactions",
+      "base_url": "https://generativelanguage.googleapis.com/v1",
+      "api_key_env": "GEMINI_API_KEY",
+      "capabilities": {
+        // The levels your model takes. They differ from model to model.
+        "reasoning": { "efforts": ["low", "medium", "high"] }
+      }
+    }
+  }
+}
+```
+
+Servo sends the whole conversation with each request and `"store": false`, so Google
+keeps no copy of it as an interaction. Google still caches a repeated prompt. For
+Gemini 4 models it may keep that cache encrypted on disk for up to 12 hours.
+
+The same settings apply as for `chat_completions`, with these differences:
+
+- **Thinking** is shown as a summary. The model decides how much to think unless you
+  set an effort. `"generation_config": { "thinking_summaries": "none" }` in
+  `extra_body` turns the summary off.
+- **`extra_body.generation_config`** is merged field by field with the settings Servo
+  sends there, and Servo's win.
+- **Output limit**: `request.max_completion_tokens` counts thinking as well as the
+  answer. Unset, Servo sends none and Google's own limit applies.
+- **Prompt caching** is automatic. A `caching.mode` of `markers` and a `caching.ttl`
+  are refused.
+- **`strict_tools`** makes Google hold each call to the tool's schema.
+  `parallel_tool_calls: false` is refused, because the API has no such setting.
+- **`response_format`**: a JSON format is refused unless the
+  [models.dev catalog](#the-modelsdev-catalog) says the model supports structured
+  output, or `capabilities.request_params` names `response_format`. Google supports it
+  together with tools on Gemini 3 and Gemini 4 models only.
+- **Refused in `extra_body`**: `store`, `background`, `previous_interaction_id`, and
+  `continuation_token`, which need the conversation stored at Google, and
+  `temperature`, `top_p`, and `top_k`, which current models ignore or reject.
+- **Files**: images, PDFs, and audio are sent.
+- `capabilities.system_role` and `capabilities.reasoning.echo` do nothing.
 
 ### Reasoning effort
 
@@ -263,6 +312,8 @@ marked, never the markers, and `servo session inspect request` builds them
 again. Gateways differ in what they accept: the ones this was written against
 document markers on system and user text, and do not say whether a tool result
 can carry one, so `markers` is opt-in on `chat_completions`.
+
+The `interactions` API has no markers, so `markers` is refused on it.
 
 `caching.ttl` is how long the `messages` API keeps what a marker wrote: `"5m"` or
 `"1h"`. Left unset, Anthropic keeps it for five minutes. A write that lasts an hour

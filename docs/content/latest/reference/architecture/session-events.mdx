@@ -207,7 +207,7 @@ in the record.
 recipe, re-encodes it with the named encoder version, and compares both
 `body_sha256` and `body_len`. It prints the body only when both match. An
 unverified body is never printed. Replay covers the built-in
-`chat_completions` and `messages` encoders: a request a plugin's provider encoded is refused.
+`chat_completions`, `messages`, and `interactions` encoders: a request a plugin's provider encoded is refused.
 
 For a reply, `model.response` records the ordered assistant blocks (text,
 reasoning with any provider `opaque` metadata, and tool calls), the effective

@@ -95,8 +95,8 @@ assistant message can carry a `name`.
 Three more fields hold what the host decided for the encoder. `max_output_tokens` is
 the model's output limit and `cache_ttl` the configured cache lifetime.
 `replay_thinking` lists the indexes in `messages` of the replies whose signed
-thinking may go back. The host fills `max_output_tokens` and `replay_thinking` only
-for the built-in `messages` API.
+thinking may go back. The host fills `max_output_tokens` only for the built-in
+`messages` API, and `replay_thinking` only for `messages` and `interactions`.
 
 Text and reasoning arrive as `ModelDelta::Text(TextDelta)` and
 `ModelDelta::Reasoning(ReasoningDelta)`, built with `new(text)`. An endpoint that
@@ -155,8 +155,8 @@ command it starts and owns their signals.
 
 Providers are plugin contributions: a plugin registers a `ProviderFactory` under
 an `api` id, and the core refuses duplicate ids. `core` registers
-`ChatCompletionsFactory` for `chat_completions` and `MessagesFactory` for `messages`; an enabled plugin can register
-another dialect. The host validates every configured `providers.<name>.api`
+`ChatCompletionsFactory` for `chat_completions`, `MessagesFactory` for `messages`, and
+`InteractionsFactory` for `interactions`; an enabled plugin can register another dialect. The host validates every configured `providers.<name>.api`
 against the enabled registrations after plugin load, even when that provider is
 not selected.
 

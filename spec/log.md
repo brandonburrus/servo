@@ -1,5 +1,12 @@
 # Log
 
+## 2026-12-24
+
+- Core speaks the Google Interactions API (`interactions`, `S553`). It uses the stable `v1` URL and sends
+  no `Api-Revision` header, which replaces the fixed revision. [Provider APIs](tech/provider-apis.md#interactions)
+  now also covers how files, endings, and calls from other providers are sent, checked against
+  Google's documentation, and which settings are refused.
+
 ## 2026-12-23
 
 - Provider APIs are built into core and not plugins ([ADR-0066](adr/0066-provider-apis-are-built-into-core.md)),
