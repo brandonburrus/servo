@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -213,20 +214,31 @@ impl ProjectContent {
 /// Symlinked files and directories are followed with cycle detection so an
 /// out-of-tree target cannot change under a trusted path unnoticed.
 fn project_files(root: &Path) -> Result<Vec<String>, TrustError> {
+    project_files_within(root, MAX_PROJECT_DIRS)
+}
+
+/// [`project_files`] for a project of at most `limit` directories.
+fn project_files_within(root: &Path, limit: usize) -> Result<Vec<String>, TrustError> {
+    let worktrees = linked_worktrees(root);
     let mut files = Vec::new();
-    let mut ancestors = BTreeSet::new();
-    if let Ok(canonical) = fs::canonicalize(root) {
-        ancestors.insert(canonical);
+    let mut waiting = vec![Directory::root(root)];
+    let mut directories = waiting.len();
+    while let Some(directory) = waiting.pop() {
+        let found = read_directory(root, &directory, &worktrees, &mut files)?;
+        // Counted when found, not when read, so links that multiply the paths to a
+        // directory cannot grow the queue far past the limit.
+        directories += found.len();
+        if directories > limit {
+            return Err(TrustError::new(
+                format!(
+                    "the project at {} has too many directories to verify its trust content",
+                    root.display()
+                ),
+                "remove generated directory trees from the project or keep the repository smaller",
+            ));
+        }
+        waiting.extend(found);
     }
-    let mut directories = 0;
-    collect_project_files(
-        root,
-        Path::new(""),
-        &linked_worktrees(root),
-        &mut ancestors,
-        &mut directories,
-        &mut files,
-    )?;
     files.sort();
     files.dedup();
     Ok(files)
@@ -381,66 +393,104 @@ fn is_skipped_worktree(
         && !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink())
 }
 
-fn collect_project_files(
-    root: &Path,
-    relative: &Path,
-    worktrees: &BTreeSet<PathBuf>,
-    ancestors: &mut BTreeSet<PathBuf>,
-    directories: &mut usize,
-    files: &mut Vec<String>,
-) -> Result<(), TrustError> {
-    let directory = root.join(relative);
-    *directories += 1;
-    if *directories > MAX_PROJECT_DIRS {
-        return Err(TrustError::new(
-            format!(
-                "the project at {} has too many directories to verify its trust content",
-                root.display()
-            ),
-            "remove generated directory trees from the project or keep the repository smaller",
-        ));
+/// A directory the walk has found.
+struct Directory {
+    /// Its path below the root.
+    relative: PathBuf,
+    canonical: PathBuf,
+    /// The directory that lists it, or `None` for the root.
+    parent: Option<Rc<Directory>>,
+}
+
+impl Directory {
+    fn root(root: &Path) -> Rc<Self> {
+        Rc::new(Self {
+            relative: PathBuf::new(),
+            // A root that cannot be resolved fails when it is read, which says why.
+            canonical: fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+            parent: None,
+        })
     }
-    let entries = fs::read_dir(&directory).map_err(|error| content_error(&directory, error))?;
-    add_trust_files(root, relative, files)?;
+
+    /// Whether `canonical` is this directory or one on the way to it. Only those are
+    /// left out as cycles: a directory that two links reach is walked for each, because
+    /// a loader can open its files by either path.
+    fn is_within(&self, canonical: &Path) -> bool {
+        std::iter::successors(Some(self), |directory| directory.parent.as_deref())
+            .any(|directory| directory.canonical == canonical)
+    }
+}
+
+/// Record the trust files in `directory` and return the directories to walk below it.
+///
+/// The listing already says what each entry is, and a real directory's canonical path is
+/// its parent's plus its name, so only a symlink is looked up. Most entries of a large
+/// project are build output, and looking up each would be most of the time a walk takes.
+fn read_directory(
+    root: &Path,
+    directory: &Rc<Directory>,
+    worktrees: &BTreeSet<PathBuf>,
+    files: &mut Vec<String>,
+) -> Result<Vec<Rc<Directory>>, TrustError> {
+    let path = root.join(&directory.relative);
+    let entries = match fs::read_dir(&path) {
+        Ok(entries) => entries,
+        // It was there when its parent was listed, and a build may be rewriting the tree.
+        // One that is gone holds nothing a loader could open.
+        Err(error)
+            if directory.parent.is_some() && error.kind() == std::io::ErrorKind::NotFound =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(content_error(&path, error)),
+    };
+    add_trust_files(root, &directory.relative, files)?;
+    let mut found = Vec::new();
     let mut hidden = false;
     for entry in entries {
-        let entry = entry.map_err(|error| content_error(&directory, error))?;
+        let entry = entry.map_err(|error| content_error(&path, error))?;
         let name = entry.file_name();
         if name == ".git" {
             continue;
         }
         hidden |= name.as_encoded_bytes().starts_with(b".");
-        let child_relative = relative.join(&name);
         let path = entry.path();
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) => metadata,
+        let listed = entry.file_type();
+        let is_link = listed.as_ref().is_ok_and(fs::FileType::is_symlink);
+        let kind = if is_link {
+            fs::metadata(&path).map(|metadata| metadata.file_type())
+        } else {
+            listed
+        };
+        match kind {
+            Ok(kind) if kind.is_dir() => {}
+            Ok(_) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(content_error(&path, error)),
-        };
-        if metadata.is_dir() {
-            let canonical = fs::canonicalize(&path).map_err(|error| content_error(&path, error))?;
-            if is_skipped_worktree(&path, &child_relative, &canonical, worktrees)
-                || !ancestors.insert(canonical.clone())
-            {
-                continue;
-            }
-            collect_project_files(
-                root,
-                &child_relative,
-                worktrees,
-                ancestors,
-                directories,
-                files,
-            )?;
-            ancestors.remove(&canonical);
         }
+        let canonical = if is_link {
+            fs::canonicalize(&path).map_err(|error| content_error(&path, error))?
+        } else {
+            directory.canonical.join(&name)
+        };
+        let relative = directory.relative.join(&name);
+        if is_skipped_worktree(&path, &relative, &canonical, worktrees)
+            || directory.is_within(&canonical)
+        {
+            continue;
+        }
+        found.push(Rc::new(Directory {
+            relative,
+            canonical,
+            parent: Some(Rc::clone(directory)),
+        }));
     }
     // Looked for only beside a dot name, because this runs for every directory of
     // the project. No filesystem folds another character to a dot.
     if hidden {
-        add_agent_files(root, relative, files)?;
+        add_agent_files(root, &directory.relative, files)?;
     }
-    Ok(())
+    Ok(found)
 }
 
 /// Record the trust files in one directory, asking for each by the name its

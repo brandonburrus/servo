@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1442,4 +1443,450 @@ fn approving_again_saves_the_grant_a_stale_worktree_needs() {
 
     assert!(changed, "the grant is a change");
     assert_eq!(checkouts.standing(), Standing::Granted);
+}
+
+/// The recursive walk that the queue replaced, kept as the reference for what a
+/// fingerprint covers: finding anything else asks about every trusted project again, or
+/// misses a file. Also returns how many directories it walked, which it does not limit.
+fn recursive_project_files(root: &Path) -> Result<(Vec<String>, usize), TrustError> {
+    let mut files = Vec::new();
+    let mut ancestors = BTreeSet::new();
+    if let Ok(canonical) = fs::canonicalize(root) {
+        ancestors.insert(canonical);
+    }
+    let mut directories = 0;
+    collect_recursively(
+        root,
+        Path::new(""),
+        &linked_worktrees(root),
+        &mut ancestors,
+        &mut directories,
+        &mut files,
+    )?;
+    files.sort();
+    files.dedup();
+    Ok((files, directories))
+}
+
+fn collect_recursively(
+    root: &Path,
+    relative: &Path,
+    worktrees: &BTreeSet<PathBuf>,
+    ancestors: &mut BTreeSet<PathBuf>,
+    directories: &mut usize,
+    files: &mut Vec<String>,
+) -> Result<(), TrustError> {
+    let directory = root.join(relative);
+    *directories += 1;
+    let entries = fs::read_dir(&directory).map_err(|error| content_error(&directory, error))?;
+    add_trust_files(root, relative, files)?;
+    let mut hidden = false;
+    for entry in entries {
+        let entry = entry.map_err(|error| content_error(&directory, error))?;
+        let name = entry.file_name();
+        if name == ".git" {
+            continue;
+        }
+        hidden |= name.as_encoded_bytes().starts_with(b".");
+        let child_relative = relative.join(&name);
+        let path = entry.path();
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(content_error(&path, error)),
+        };
+        if metadata.is_dir() {
+            let canonical = fs::canonicalize(&path).map_err(|error| content_error(&path, error))?;
+            if is_skipped_worktree(&path, &child_relative, &canonical, worktrees)
+                || !ancestors.insert(canonical.clone())
+            {
+                continue;
+            }
+            collect_recursively(
+                root,
+                &child_relative,
+                worktrees,
+                ancestors,
+                directories,
+                files,
+            )?;
+            ancestors.remove(&canonical);
+        }
+    }
+    if hidden {
+        add_agent_files(root, relative, files)?;
+    }
+    Ok(())
+}
+
+/// Hold the walk of `project` to the recursive one in its files, its digest, and what it
+/// counts against the limit, and return the files.
+#[track_caller]
+fn walked_as_before(project: &Path) -> Vec<String> {
+    let root = canonical(project);
+    let (files, directories) = recursive_project_files(root.as_path()).expect("recursive walk");
+    let (digest, _) = project_digest(root.as_path(), files.clone()).expect("digest");
+    let walked = content(project);
+    assert_eq!(walked.files(), files, "{root}");
+    assert_eq!(walked.digest(), &digest, "{root}");
+    let within = |limit| project_files_within(root.as_path(), limit);
+    assert_eq!(within(directories).as_ref(), Ok(&files), "{root}");
+    assert!(
+        within(directories - 1).is_err(),
+        "{root} has {directories} directories"
+    );
+    files
+}
+
+#[test]
+fn nested_directories_are_walked_as_before() {
+    let project = repo();
+    for at in [
+        "SKILL.md",
+        "a/.servo.json",
+        "a/b/c/SKILL.md",
+        "a/b/notes.md",
+        "a/SKILL.md/inner.txt",
+        "a/.git/SKILL.md",
+    ] {
+        define(project.path(), at, at);
+    }
+    fs::create_dir(project.path().join("empty")).expect("mkdir");
+    assert_eq!(
+        walked_as_before(project.path()),
+        ["SKILL.md", "a/.servo.json", "a/b/c/SKILL.md"]
+    );
+}
+
+#[test]
+fn links_to_files_and_directories_are_walked_as_before() {
+    let outside = tempfile::tempdir().expect("temp dir");
+    define(outside.path(), "SKILL.md", "outside");
+    define(outside.path(), "deep/er/.servo.json", "{}");
+    let project = repo();
+    define(project.path(), "real/SKILL.md", "inside");
+    let link = |target: &Path, at| symlink(target, project.path().join(at)).expect("link");
+    link(&outside.path().join("SKILL.md"), "SKILL.md");
+    link(outside.path(), "real/linked");
+    link(Path::new("real"), "alias");
+    link(Path::new("nowhere"), "dangling");
+    link(Path::new("nowhere"), "real/.servo.json");
+    assert_eq!(
+        walked_as_before(project.path()),
+        [
+            "SKILL.md",
+            "alias/SKILL.md",
+            "alias/linked/SKILL.md",
+            "alias/linked/deep/er/.servo.json",
+            "real/SKILL.md",
+            "real/linked/SKILL.md",
+            "real/linked/deep/er/.servo.json",
+        ]
+    );
+}
+
+#[test]
+fn a_directory_reached_from_itself_is_left_out_as_before() {
+    let project = repo();
+    define(project.path(), "a/SKILL.md", "a");
+    define(project.path(), "b/SKILL.md", "b");
+    let link = |target: &Path, at| symlink(target, project.path().join(at)).expect("link");
+    link(Path::new("."), "a/itself");
+    link(Path::new("../b"), "a/to_b");
+    link(Path::new("../a"), "b/to_a");
+    link(project.path(), "b/to_root");
+    assert_eq!(
+        walked_as_before(project.path()),
+        [
+            "a/SKILL.md",
+            "a/to_b/SKILL.md",
+            "b/SKILL.md",
+            "b/to_a/SKILL.md"
+        ]
+    );
+}
+
+/// Below the link the root is an ordinary directory, and it is still the root.
+#[test]
+fn a_link_to_a_parent_of_the_root_is_walked_as_before() {
+    let parent = tempfile::tempdir().expect("temp dir");
+    let project = parent.path().join("project");
+    fs::create_dir_all(project.join(".git")).expect("git dir");
+    define(parent.path(), "SKILL.md", "above");
+    define(parent.path(), "other/SKILL.md", "beside");
+    define(&project, "SKILL.md", "root");
+    define(&project, "nested/SKILL.md", "below");
+    symlink("../..", project.join("nested/up")).expect("link");
+    assert_eq!(
+        walked_as_before(&project),
+        [
+            "SKILL.md",
+            "nested/SKILL.md",
+            "nested/up/SKILL.md",
+            "nested/up/other/SKILL.md",
+        ]
+    );
+}
+
+#[test]
+fn a_directory_two_links_reach_is_walked_for_each_as_before() {
+    let project = repo();
+    define(project.path(), "shared/SKILL.md", "shared");
+    define(project.path(), "shared/deep/SKILL.md", "deep");
+    symlink("shared", project.path().join("one")).expect("link");
+    symlink("shared", project.path().join("two")).expect("link");
+    assert_eq!(
+        walked_as_before(project.path()),
+        [
+            "one/SKILL.md",
+            "one/deep/SKILL.md",
+            "shared/SKILL.md",
+            "shared/deep/SKILL.md",
+            "two/SKILL.md",
+            "two/deep/SKILL.md",
+        ]
+    );
+}
+
+#[test]
+fn linked_worktrees_and_links_to_them_are_walked_as_before() {
+    let project = repo();
+    for (at, id) in [(".claude/worktrees/one", "one"), ("worktrees/two", "two")] {
+        linked_worktree(&project.path().join(".git"), &project.path().join(at), id);
+    }
+    let link = |target, at| symlink(target, project.path().join(at)).expect("link");
+    link("../.claude/worktrees/one", "worktrees/linked");
+    link(".claude/worktrees", "elsewhere");
+    link(".claude", "tool");
+    assert_eq!(
+        walked_as_before(project.path()),
+        ["elsewhere/one/SKILL.md", "worktrees/linked/SKILL.md"]
+    );
+}
+
+#[test]
+fn case_variants_are_walked_as_before() {
+    let project = repo();
+    define(project.path(), "one/.SERVO.json", "{}");
+    define(project.path(), "two/skill.md", "skill");
+    define(project.path(), "three/.Claude/Agents/Reviewer.MD", "review");
+    symlink("../ONE", project.path().join("one/again")).expect("link");
+    symlink("../TWO", project.path().join("three/two")).expect("link");
+    let expected: &[&str] = if project.path().join("ONE").is_dir() {
+        &[
+            "one/.servo.json",
+            "three/.claude/agents/Reviewer.MD",
+            "three/two/SKILL.md",
+            "two/SKILL.md",
+        ]
+    } else {
+        &[]
+    };
+    assert_eq!(walked_as_before(project.path()), expected);
+}
+
+#[test]
+fn agent_folders_are_walked_as_before() {
+    let outside = tempfile::tempdir().expect("temp dir");
+    define(outside.path(), "agents/shared.md", "shared");
+    let project = repo();
+    define(project.path(), ".claude/agents/reviewer.md", "review");
+    define(project.path(), ".claude/agents/notes.txt", "notes");
+    define(
+        project.path(),
+        "packages/api/.github/agents/deploy.md",
+        "deploy",
+    );
+    symlink(outside.path(), project.path().join(".servo")).expect("link");
+    symlink("../.claude", project.path().join("packages/.agents")).expect("link");
+    assert_eq!(
+        walked_as_before(project.path()),
+        [
+            ".claude/agents/reviewer.md",
+            ".servo/agents/shared.md",
+            "packages/.agents/agents/reviewer.md",
+            "packages/api/.github/agents/deploy.md",
+        ]
+    );
+}
+
+/// Each of these can hide a file that a loader would open, so none of them is passed
+/// over, and each says what it said before.
+#[test]
+fn what_cannot_be_read_fails_the_walk_as_before() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let refused = |project: &Path| {
+        let root = canonical(project);
+        let error = project_files(root.as_path()).expect_err("the walk fails closed");
+        let before = recursive_project_files(root.as_path()).expect_err("and did before");
+        assert_eq!(error, before);
+    };
+    let outside = tempfile::tempdir().expect("temp dir");
+    let locked = outside.path().join("locked");
+    fs::create_dir_all(locked.join("inner")).expect("mkdir");
+    let mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    mode(&locked, 0o000);
+    for target in [
+        locked.clone(),
+        locked.join("inner"),
+        PathBuf::from("linked"),
+    ] {
+        let project = repo();
+        fs::create_dir(project.path().join("nested")).expect("mkdir");
+        symlink(target, project.path().join("nested/linked")).expect("link");
+        refused(project.path());
+    }
+    mode(&locked, 0o700);
+
+    // Not to be opened, and to be listed but not searched.
+    for unreadable in [0o000, 0o600] {
+        let project = repo();
+        define(project.path(), "nested/locked/notes.txt", "notes");
+        let locked = project.path().join("nested/locked");
+        mode(&locked, unreadable);
+        refused(project.path());
+        mode(&locked, 0o700);
+    }
+}
+
+/// SplitMix64, so that a failing tree can be built again from its seed.
+struct Seeded(u64);
+
+impl Seeded {
+    fn pick<'a, T>(&mut self, choices: &'a [T]) -> &'a T {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^= mixed >> 31;
+        &choices[(mixed % choices.len() as u64) as usize]
+    }
+}
+
+/// Build a project directly below `parent` whose directories, trust files, linked
+/// worktree, and links are all placed by `seed`.
+fn random_project(parent: &Path, seed: u64) -> PathBuf {
+    let project = parent.join("project");
+    fs::create_dir_all(project.join(".git")).expect("git dir");
+    let mut random = Seeded(seed);
+    let mut directories = vec![parent.to_path_buf(), project.clone()];
+    for _ in 0..12 {
+        let name = random.pick(&["a", "b", "B", ".claude", ".github", "agents", "worktrees"]);
+        let at = random.pick(&directories).join(name);
+        fs::create_dir_all(&at).expect("mkdir");
+        directories.push(at);
+    }
+    let worktree = random.pick(&directories).join("wt");
+    linked_worktree(&project.join(".git"), &worktree, "wt");
+    directories.push(worktree);
+    for _ in 0..12 {
+        let name = random.pick(&[".servo.json", "SKILL.md", "skill.md", "reviewer.md"]);
+        fs::write(random.pick(&directories).join(name), name).expect("file");
+    }
+    for _ in 0..6 {
+        let name = random.pick(&["to", "too", ".servo", "worktrees", "SKILL.md"]);
+        let at = random.pick(&directories).join(name);
+        let into = random.pick(&directories);
+        let target = match *random.pick(&["directory", "directory", "directory", "up", "file"]) {
+            "directory" => into.clone(),
+            "up" => PathBuf::from(".."),
+            _ => into.join("SKILL.md"),
+        };
+        if fs::symlink_metadata(&at).is_err() {
+            symlink(target, at).expect("link");
+        }
+    }
+    project
+}
+
+#[test]
+fn random_trees_are_walked_as_before() {
+    for seed in 0..300 {
+        // The seed is in the root's path, which a failure names. A link up from the
+        // highest directory stays in this test's own.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = random_project(&dir.path().join(format!("seed-{seed}")), seed);
+        let root = canonical(&project);
+        if recursive_project_files(root.as_path()).is_ok() {
+            walked_as_before(&project);
+        } else {
+            // A link to itself: which entry is named depends on the order.
+            assert!(project_files(root.as_path()).is_err(), "{root}");
+        }
+    }
+}
+
+/// A directory counts once for each path to it: the root, `a`, `a/b`, `link`, `link/b`.
+#[test]
+fn a_project_of_more_directories_than_the_limit_fails_the_walk() {
+    let project = repo();
+    define(project.path(), "a/b/SKILL.md", "skill");
+    symlink("a", project.path().join("link")).expect("link");
+    let root = canonical(project.path());
+    assert_eq!(
+        project_files_within(root.as_path(), 5).expect("five directories"),
+        ["a/b/SKILL.md", "link/b/SKILL.md"]
+    );
+    let error = project_files_within(root.as_path(), 4).expect_err("one too many");
+    assert_eq!(
+        error,
+        TrustError::new(
+            format!("the project at {root} has too many directories to verify its trust content"),
+            "remove generated directory trees from the project or keep the repository smaller",
+        )
+    );
+}
+
+/// Find `target` in a project, change it with `meanwhile`, and only then walk it, as a
+/// build that rewrites the tree during the walk can.
+fn changed_before_its_turn(meanwhile: impl FnOnce(&Path)) -> Result<Vec<String>, TrustError> {
+    let project = repo();
+    define(project.path(), "target/debug/SKILL.md", "built");
+    let root = canonical(project.path());
+    let mut files = Vec::new();
+    let mut read = |directory: &Rc<Directory>| {
+        read_directory(root.as_path(), directory, &BTreeSet::new(), &mut files)
+    };
+    let found = read(&Directory::root(root.as_path())).expect("the root is read");
+    let [target] = &found[..] else {
+        panic!("only target is found");
+    };
+    meanwhile(&project.path().join("target"));
+    let below = read(target)?;
+    assert!(below.is_empty(), "nothing is left to walk");
+    Ok(files)
+}
+
+#[test]
+fn a_directory_that_is_gone_by_its_turn_is_skipped() {
+    let files = changed_before_its_turn(|target| fs::remove_dir_all(target).expect("remove"));
+    assert_eq!(files, Ok(Vec::new()));
+}
+
+#[test]
+fn a_directory_that_cannot_be_opened_at_its_turn_fails_the_walk() {
+    let error = changed_before_its_turn(|target| {
+        fs::remove_dir_all(target).expect("remove");
+        fs::write(target, "a file").expect("write");
+    })
+    .expect_err("only a directory that is gone is passed over");
+    assert!(
+        error
+            .problem()
+            .contains("could not read the project content"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_root_that_is_gone_fails_the_walk() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let gone = dir.path().join("gone");
+    assert_eq!(
+        project_files(&gone).expect_err("nothing was fingerprinted"),
+        recursive_project_files(&gone).expect_err("nor was it before")
+    );
 }
