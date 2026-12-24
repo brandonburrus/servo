@@ -352,24 +352,32 @@ impl Surface {
     /// The approval box ignores `Enter` until it has been open for a moment, so
     /// a test that pressed it once had to sleep first. Repeating it while the box
     /// stays up waits for the same state without betting on a fixed delay.
+    ///
+    /// The presses are spaced by time and not by what is drawn: the surface draws for
+    /// every key, so one press for each chunk can be typed faster than it is read, and
+    /// a box takes no key until there is none left to read.
     fn press_until_gone(&mut self, key: &str, unwanted: &str) {
         let deadline = Instant::now() + PATIENCE;
         while self.screen.text().contains(unwanted) {
-            let left = deadline.saturating_duration_since(Instant::now());
             assert!(
-                !left.is_zero(),
+                Instant::now() < deadline,
                 "the surface never dropped `{unwanted}` after {key:?}; it showed:\n{}",
                 self.screen.text()
             );
             self.type_at(key);
-            match self.seen.recv_timeout(left.min(Duration::from_millis(100))) {
-                Ok(chunk) => self.take(&chunk),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    panic!(
-                        "the surface exited while `{unwanted}` was still up; it showed:\n{}",
-                        self.screen.text()
-                    )
+            let pressed = Instant::now();
+            while pressed.elapsed() < Duration::from_millis(100)
+                && self.screen.text().contains(unwanted)
+            {
+                match self.seen.recv_timeout(Duration::from_millis(20)) {
+                    Ok(chunk) => self.take(&chunk),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        panic!(
+                            "the surface exited while `{unwanted}` was still up; it showed:\n{}",
+                            self.screen.text()
+                        )
+                    }
                 }
             }
         }
