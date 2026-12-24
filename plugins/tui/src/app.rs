@@ -865,6 +865,50 @@ const FILES_FRESH: Duration = Duration::from_secs(5);
 /// says, not the reader, so a key already on its way must not approve anything.
 pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 
+/// Since when a box has been one that a key can mark or answer: the one rule for the
+/// question about trust, an approval, and the question before leaving.
+///
+/// Keys are read in the order they were typed, but not always as they are typed: none is
+/// until the terminal has answered what it was asked. So when a key is read says nothing of
+/// when it was typed. It was typed at a box only if it is read after the reader found
+/// nothing left to read with that box on screen, and [`SETTLE`] is counted from then.
+#[derive(Debug, Default)]
+pub(crate) struct Standing {
+    drawn: bool,
+    since: Option<Instant>,
+}
+
+impl Standing {
+    /// A frame showed the box.
+    pub(crate) fn drawn(&mut self) {
+        self.drawn = true;
+    }
+
+    /// The reader has nothing left to read.
+    pub(crate) fn caught_up(&mut self) {
+        if self.drawn {
+            self.since.get_or_insert_with(Instant::now);
+        }
+    }
+
+    /// Whether a key read now was typed with the box on screen.
+    pub(crate) fn seen(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// Whether the box has also stood long enough to have been read.
+    pub(crate) fn settled(&self) -> bool {
+        self.since.is_some_and(|at| at.elapsed() >= SETTLE)
+    }
+
+    /// As if the box had been on screen for long enough to have been read.
+    #[cfg(test)]
+    pub(crate) fn stand(&mut self) {
+        self.drawn = true;
+        self.since = Some(Instant::now() - SETTLE);
+    }
+}
+
 /// `text` on one line, with nothing in it a terminal would act on and no run of
 /// spaces to push what follows onto a row of its own.
 pub(crate) fn plain(text: &str) -> String {
@@ -900,7 +944,7 @@ pub(crate) struct Approval {
     /// What each choice answers, in the order they are drawn.
     decisions: Vec<ApprovalDecision>,
     pub(crate) pick: usize,
-    opened: Instant,
+    standing: Standing,
     /// How many choices the last draw showed. Until one has, only the first,
     /// which refuses: a choice nobody could read is not one to take.
     pub(crate) shown: std::cell::Cell<usize>,
@@ -989,7 +1033,7 @@ impl Approval {
             question: StartupQuestion::new(title, question, choices),
             decisions,
             pick: 0,
-            opened: Instant::now(),
+            standing: Standing::default(),
             shown: std::cell::Cell::new(1),
             viewed: std::cell::Cell::new(command.is_none()),
             command,
@@ -1249,8 +1293,8 @@ pub(crate) struct App {
     /// can come up under a line being typed, and an `Enter` meant for that line must
     /// find nothing to take.
     pub(crate) startup_pick: Option<usize>,
-    /// When a frame first showed the startup question.
-    startup_drawn: Option<Instant>,
+    /// Since when a key can mark or take a startup choice.
+    startup_standing: Standing,
     /// Whether the surface is done.
     pub(crate) quit: bool,
     /// Whether the person asked to leave, which the loop answers: only the session
@@ -1390,7 +1434,7 @@ impl App {
             page: None,
             startup: None,
             startup_pick: None,
-            startup_drawn: None,
+            startup_standing: Standing::default(),
             quit: false,
             leave: false,
             leaving: None,
@@ -1469,7 +1513,7 @@ impl App {
         }
         self.startup = Some(question);
         self.startup_pick = None;
-        self.startup_drawn = None;
+        self.startup_standing = Standing::default();
     }
 
     /// Mark the startup choice below, or the one above, wrapping at either end: with none
@@ -1506,7 +1550,6 @@ impl App {
         }?;
         self.startup = None;
         self.startup_pick = None;
-        self.startup_drawn = None;
         Some(answer)
     }
 
@@ -1524,7 +1567,7 @@ impl App {
             KeyAction::PickerCancel => return Some(false),
             // Until it has stood long enough to be read, an arrow and an `Enter` are the
             // ones meant for what was on screen before it.
-            _ if self.startup_drawn.is_none_or(|at| at.elapsed() < SETTLE) => {}
+            _ if !self.startup_standing.settled() => {}
             KeyAction::ApprovalChoose => return self.startup_pick.map(|pick| pick == 0),
             KeyAction::ApprovalNext => self.mark_startup(true),
             KeyAction::ApprovalPrevious => self.mark_startup(false),
@@ -1718,12 +1761,39 @@ impl App {
         if let Some(screen) = &mut self.agents {
             screen.settle();
         }
-        if self.startup.is_some() {
-            self.startup_drawn.get_or_insert_with(Instant::now);
+        // A box another covers is off the screen, and stands anew once it is back.
+        if (self.startup.is_some() || self.approval.is_some())
+            && let Some(leaving) = &mut self.leaving
+        {
+            leaving.standing = Standing::default();
+        }
+        if let Some(standing) = self.standing() {
+            standing.drawn();
         }
         self.answer_top = settled.answer_top;
         self.dirty = self.blocks.len();
         self.touched.clear();
+    }
+
+    /// The [`Standing`] of the box on top, as the view picks it, when one is up.
+    fn standing(&mut self) -> Option<&mut Standing> {
+        if self.startup.is_some() {
+            Some(&mut self.startup_standing)
+        } else if self.approval.is_some() {
+            self.approval
+                .as_mut()
+                .map(|approval| &mut approval.standing)
+        } else {
+            self.leaving.as_mut().map(|leaving| &mut leaving.standing)
+        }
+    }
+
+    /// Nothing waits to be read, so what is read from now on was typed at what is on
+    /// screen.
+    pub(crate) fn caught_up(&mut self) {
+        if let Some(standing) = self.standing() {
+            standing.caught_up();
+        }
     }
 
     /// Follow the newest row again, dropping the frozen transcript and the count
@@ -2608,15 +2678,15 @@ impl App {
             }
             // Letters and space are what a line is typed with, so no binding can
             // give one to the box (`keybinds.json` refuses it).
-            KeyAction::ApprovalNext => {
+            KeyAction::ApprovalNext if approval.standing.seen() => {
                 approval.pick = (approval.pick + 1) % count;
                 return Action::None;
             }
-            KeyAction::ApprovalPrevious => {
+            KeyAction::ApprovalPrevious if approval.standing.seen() => {
                 approval.pick = (approval.pick + count - 1) % count;
                 return Action::None;
             }
-            KeyAction::ApprovalChoose if approval.opened.elapsed() >= SETTLE => {
+            KeyAction::ApprovalChoose if approval.standing.settled() => {
                 approval.decisions[approval.pick.min(count - 1)]
             }
             KeyAction::ApprovalDeny => ApprovalDecision::Deny,

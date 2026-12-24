@@ -34,6 +34,8 @@ enum Terminal {
     Plain,
     /// It speaks the kitty keyboard protocol.
     Kitty,
+    /// What [`Terminal::Plain`] says, only this long after it is asked.
+    Late(Duration),
     /// Nothing, so the surface gives up on it after two seconds.
     Silent,
 }
@@ -158,14 +160,27 @@ impl Surface {
                 // terminal that speaks the protocol answers the first with its flags,
                 // and every terminal answers the second.
                 let answer: &[u8] = match terminal {
-                    Terminal::Plain => b"\x1b[?62c",
+                    Terminal::Plain | Terminal::Late(_) => b"\x1b[?62c",
                     Terminal::Kitty => b"\x1b[?0u\x1b[?62c",
                     Terminal::Silent => b"",
                 };
                 if text.contains("\u{1b}[?u") {
-                    let mut keys = answering.lock().expect("the key writer");
-                    let _ = keys.write_all(answer);
-                    let _ = keys.flush();
+                    let answering = Arc::clone(&answering);
+                    let reply = move || {
+                        let mut keys = answering.lock().expect("the key writer");
+                        let _ = keys.write_all(answer);
+                        let _ = keys.flush();
+                    };
+                    match terminal {
+                        // Beside the reader, which goes on showing what is drawn.
+                        Terminal::Late(after) => {
+                            std::thread::spawn(move || {
+                                std::thread::sleep(after);
+                                reply();
+                            });
+                        }
+                        _ => reply(),
+                    }
                 }
                 if send.send(text).is_err() {
                     break;
@@ -357,28 +372,34 @@ impl Surface {
         }
     }
 
-    /// Mark `Trust`, the first choice of the question asked before a session.
+    /// Press `key` until `choice` is the one marked in the question that is up.
     ///
-    /// The question ignores an arrow until it has been on screen for a moment, so the
-    /// arrow is pressed again until the choice is marked. Each press is given longer than
-    /// that to have worked, or the next would move the mark on.
-    fn mark_trust(&mut self) {
-        let marked = "\u{203a} Trust";
+    /// A question ignores an arrow until the surface has it on screen with nothing left
+    /// to read, and the one about trust for a moment after that, so the key is pressed
+    /// again until the choice is marked. Each press is given longer than that moment to
+    /// have worked, or the next would move the mark on.
+    fn mark(&mut self, key: &str, choice: &str) {
+        let marked = format!("\u{203a} {choice}");
         let deadline = Instant::now() + PATIENCE;
-        while !self.screen.text().contains(marked) {
+        while !self.screen.text().contains(&marked) {
             assert!(
                 Instant::now() < deadline,
-                "the surface never marked `Trust`; it showed:\n{}",
+                "the surface never marked `{choice}`; it showed:\n{}",
                 self.screen.text()
             );
-            self.type_at("\u{1b}[B");
+            self.type_at(key);
             let pressed = Instant::now();
             while pressed.elapsed() < Duration::from_millis(700)
-                && !self.screen.text().contains(marked)
+                && !self.screen.text().contains(&marked)
             {
                 self.settle(Duration::from_millis(20));
             }
         }
+    }
+
+    /// Mark `Trust`, the first choice of the question asked before a session.
+    fn mark_trust(&mut self) {
+        self.mark("\u{1b}[B", "Trust");
     }
 
     /// Say that the project is trusted, at the question asked before a session.
@@ -672,7 +693,8 @@ fn quitting_with_a_job_running_asks_before_it_ends_it() {
     surface.type_at("\u{3}");
     surface.wait_for("Still running: 1 job");
     // The second row is the one that stays.
-    surface.type_at("j\r");
+    surface.mark("j", "Cancel");
+    surface.type_at("\r");
     surface.wait_until_gone("Still running");
 
     let pid = std::fs::read_to_string(scratch.path().join("job.pid")).expect("the job's pid");
@@ -1049,7 +1071,8 @@ fn quitting_with_agents_running_asks_before_it_ends_them() {
     surface.type_at("/quit\r");
     surface.wait_for("Still running: 2 agents");
     // The second row is the one that stays.
-    surface.type_at("j\r");
+    surface.mark("j", "Cancel");
+    surface.type_at("\r");
     surface.wait_until_gone("Still running");
     assert!(
         alive(&workspace, "second"),
@@ -3659,6 +3682,48 @@ fn a_line_typed_at_the_trust_question_grants_nothing() {
     assert_eq!(mock.received(), 0, "the line was sent to nobody");
 }
 
+/// A terminal can take long to say what it can do, or never say it, and no key is read
+/// until then. What was typed before the surface read any grants nothing, however long
+/// the question has stood by the time it does.
+#[test]
+fn keys_typed_before_a_slow_terminal_is_read_grant_nothing() {
+    for terminal in [
+        Terminal::Late(Duration::from_millis(1500)),
+        Terminal::Silent,
+    ] {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        let home = scratch.path().join("home");
+        let project = scratch.path().join("project");
+        for directory in [&home, &project] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+        let mock = Mock::start(Vec::new());
+
+        let mut surface = Surface::launch("servo", &project, &home, &[], &mock, |_| {}, terminal);
+        surface.wait_for("Trust this project");
+        // Down, as for a completion list or the history, and Enter.
+        surface.type_at("\u{1b}[B\r");
+        // Past the two seconds a terminal that says nothing is given.
+        surface.settle(Duration::from_secs(3));
+        assert!(
+            !home.join(".servo/trust.json").exists(),
+            "keys typed ahead must not write the trust store"
+        );
+        assert!(
+            surface.screen.text().contains("Trust this project"),
+            "the question is still up:\n{}",
+            surface.screen.text()
+        );
+
+        surface.trust_the_project();
+        surface.wait_until_ready();
+        assert!(home.join(".servo/trust.json").exists());
+        surface.type_at("\u{3}");
+        assert_eq!(surface.wait_for_exit(), 0);
+    }
+}
+
 /// A picker can be moved with letters a person gave it, and this question cannot: they
 /// are what a line is typed with. The arrows still answer it.
 #[test]
@@ -4938,7 +5003,7 @@ fn a_refused_command_is_answered_at_the_surface() {
         surface.screen.text()
     );
     // The box ignores `Enter` until it has stood long enough to be read.
-    surface.type_at("\u{1b}[B");
+    surface.mark("\u{1b}[B", "Allow once");
     surface.press_until_gone("\r", "Run once without the sandbox");
     surface.wait_for("first done");
     assert_eq!(std::fs::read_to_string(target).expect("written"), "ok\n");
@@ -4954,7 +5019,7 @@ fn a_refused_command_is_answered_at_the_surface() {
 
     surface.type_at("unsandboxed\r");
     surface.wait_for("Run once without the sandbox");
-    surface.type_at("\u{1b}[B\u{1b}[B");
+    surface.mark("\u{1b}[B", "Run once");
     surface.press_until_gone("\r", "Run once without the sandbox");
     surface.wait_for("third done");
     assert!(Path::new(target).exists());
@@ -6173,7 +6238,7 @@ fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
 #[cfg(target_os = "macos")]
 fn past_the_sandbox(surface: &mut Surface) {
     surface.wait_for("Run once without the sandbox");
-    surface.type_at("\u{1b}[B");
+    surface.mark("\u{1b}[B", "Run once");
     surface.press_until_gone("\r", "Run once without the sandbox");
 }
 

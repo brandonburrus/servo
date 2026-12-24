@@ -36,7 +36,7 @@ fn pressed(app: &mut App, code: KeyCode) -> Action {
 /// Let the box stand long enough that `Enter` answers it.
 fn read(app: &mut App) {
     let approval = app.approval.as_mut().expect("a box");
-    approval.opened -= SETTLE;
+    approval.standing.stand();
     // As a draw on a screen with room would have said.
     approval.shown.set(approval.decisions.len());
 }
@@ -88,7 +88,7 @@ fn only_the_choices_that_were_drawn_can_be_taken() {
     // Before anything was drawn, only refusing is on offer.
     let mut fresh = self::app();
     fresh.apply(asked(narrow()));
-    fresh.approval.as_mut().expect("a box").opened -= SETTLE;
+    fresh.approval.as_mut().expect("a box").standing.stand();
     pressed(&mut fresh, KeyCode::Down);
     assert_eq!(
         pressed(&mut fresh, KeyCode::Enter),
@@ -183,6 +183,7 @@ fn a_long_command_must_be_read_before_the_unsandboxed_choice_is_offered() {
     assert!(!approval.viewed());
     assert_eq!(approval.shown.get(), 2, "only Deny and Allow once count");
 
+    app.caught_up();
     pressed(&mut app, KeyCode::Down);
     pressed(&mut app, KeyCode::Down);
     assert_eq!(
@@ -494,7 +495,7 @@ fn trusting() -> App {
 impl App {
     /// Let the startup question have been on screen for as long as it takes to be read.
     pub(crate) fn read_the_startup_question(&mut self) {
-        self.startup_drawn = self.startup_drawn.map(|at| at - SETTLE);
+        self.startup_standing.stand();
     }
 }
 
@@ -683,8 +684,10 @@ fn a_startup_question_takes_no_answer_until_it_has_stood_on_screen() {
     assert_eq!(answer(&mut app), None, "no frame has shown it");
     app.settle(crate::view::Settled::default());
     assert_eq!(answer(&mut app), None, "it has only just been drawn");
+    app.caught_up();
+    assert_eq!(answer(&mut app), None, "it has only just been seen");
 
-    app.startup_drawn = app.startup_drawn.map(|at| at - SETTLE);
+    app.read_the_startup_question();
     assert_eq!(
         at_startup(&mut app, KeyCode::Enter),
         None,
@@ -8051,6 +8054,26 @@ fn an_approval_comes_before_the_question_about_leaving() {
     assert!(drawn(&mut app, 80, 24).contains("Still running: 1 turn"));
 }
 
+/// A question another box covered is off the screen: a key typed while it was is not one
+/// typed at it, so it stands anew once it is back.
+#[test]
+fn the_question_about_leaving_stands_anew_once_an_approval_is_answered() {
+    let mut app = app();
+    app.leaving = Some(Leaving::new(crate::leaving::Going {
+        turns: 1,
+        ..Default::default()
+    }));
+    drawn(&mut app, 80, 24);
+    app.leaving.as_mut().expect("the question").stand();
+    app.apply(started("call_1"));
+    app.apply(asked(narrow()));
+    drawn(&mut app, 80, 24);
+
+    pressed(&mut app, KeyCode::Esc);
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert!(!app.quit, "that Enter was typed at the approval");
+}
+
 fn compaction_progress() -> StreamItem {
     transient(TransientPayload::Progress {
         kind: servo_agent_sdk::NoticeKind::Compaction,
@@ -8339,6 +8362,8 @@ fn the_wheel_over_the_question_about_leaving_moves_its_row() {
     }));
     answering(&mut app);
     let pick = |app: &App| app.leaving.as_ref().expect("the question").pick;
+    assert!(!notched(&mut app, true, 18), "nobody has seen it yet");
+    app.leaving.as_mut().expect("the question").stand();
 
     assert!(notched(&mut app, true, 18));
     assert_eq!((pick(&app), app.scroll), (1, 10));

@@ -603,6 +603,66 @@ async fn a_typed_question_is_not_reported_as_work() {
     assert!(!shared.asking(), "dropping the wait lowers the flag");
 }
 
+/// The rule is one for every box: a key that waited to be read was typed at whatever was
+/// on screen then, and neither marks nor takes anything in a box that came up since.
+#[tokio::test]
+async fn keys_that_waited_to_be_read_move_nothing_in_an_approval_or_the_question_about_leaving() {
+    use futures::StreamExt;
+
+    let approving = surface();
+    approving.app().apply(StreamItem::Event {
+        event: Box::new(crate::agents::fake::event(
+            1,
+            servo_agent_sdk::CommittedPayload::ApprovalRequested {
+                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                call_id: "call_1".into(),
+                detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
+            },
+        )),
+        queued_at_unix_us: None,
+    });
+    let leaving = surface();
+    leaving.app().leaving = Some(crate::leaving::Leaving::new(crate::leaving::Going {
+        turns: 1,
+        ..Default::default()
+    }));
+
+    let mut waiting = Vec::new();
+    for shared in [approving, leaving] {
+        shared.draw().expect("drawn");
+        let (answer, answered) = tokio::sync::oneshot::channel::<bool>();
+        let asked = tokio::spawn(async move { answered.await.unwrap_or(false) });
+        let keys = [KeyCode::Down, KeyCode::Enter]
+            .map(|code| Ok(Input::Key(KeyEvent::new(code, KeyModifiers::NONE))));
+        let keys = futures::stream::iter(keys).chain(futures::stream::pending());
+        shared.read_with(Keyboard::asked(asked, keys.boxed()));
+        waiting.push((shared, answer));
+    }
+    tokio::time::sleep(crate::app::SETTLE + Duration::from_millis(100)).await;
+
+    for (shared, answer) in waiting {
+        answer.send(false).expect("it is waited for");
+        for _ in 0..2 {
+            let Some(Input::Key(key)) = shared.next_key().await else {
+                panic!("the key was kept");
+            };
+            let action = shared.app().key(key);
+            assert_eq!(action, crate::app::Action::None);
+            shared.draw().expect("drawn");
+        }
+        let app = shared.app();
+        assert!(!app.quit, "nothing was ended");
+        let picks = (
+            app.approval.as_ref().map(|approval| approval.pick),
+            app.leaving.as_ref().map(|leaving| leaving.pick),
+        );
+        assert!(
+            matches!(picks, (Some(0), None) | (None, Some(0))),
+            "the box is up with its first row marked: {picks:?}"
+        );
+    }
+}
+
 impl Shared {
     /// Keep what a frame showed, before the links are written into it.
     pub(super) fn record(&self, buffer: &ratatui::buffer::Buffer) {

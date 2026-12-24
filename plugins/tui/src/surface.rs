@@ -21,6 +21,7 @@ use servo_agent_sdk::{CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo,
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::Poll;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -496,7 +497,18 @@ impl Shared {
                 .unwrap_or_else(|poison| poison.into_inner())
                 .hear_keyboard(reports_keys);
         }
-        let event = keys.next().await?;
+        let event = {
+            let mut next = std::pin::pin!(keys.next());
+            // Polled once first, which is what tells a key that was waiting from one
+            // still to be typed.
+            match std::future::poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await {
+                Poll::Ready(event) => event,
+                Poll::Pending => {
+                    self.app().caught_up();
+                    next.await
+                }
+            }
+        }?;
         // The key is in hand here whether the loop reads it or a command
         // asking a question does, so this is where its wait begins. Only
         // what was typed counts: a resize, a focus change, a mouse report

@@ -13,6 +13,7 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::agents::fake::{FakeTree, event};
+use crate::app::SETTLE;
 use crate::frontend::tests::{Fixed, Quiet, entry};
 use crate::terminal::Keyboard;
 
@@ -787,6 +788,40 @@ async fn a_key_waits_for_the_terminals_answer_and_leaving_does_not_wait_for_ever
     let began = tokio::time::Instant::now();
     shared.give_back().await;
     assert_eq!(began.elapsed(), Duration::ZERO, "it has answered");
+}
+
+/// No key is read until the terminal says what it can do, which can be long after the
+/// question came up: what was typed meanwhile was typed at something else, and however
+/// late it is read it grants nothing.
+#[tokio::test]
+async fn keys_typed_before_the_terminal_answered_grant_nothing() {
+    let mut desk = Desk::new();
+    let (answer, answered) = oneshot::channel::<bool>();
+    let (typed, mut keys) = mpsc::unbounded_channel();
+    let keys = futures::stream::poll_fn(move |cx| keys.poll_recv(cx)).boxed();
+    let asked = tokio::spawn(async move { answered.await.unwrap_or(false) });
+    desk.shared.read_with(Keyboard::asked(asked, keys));
+    desk.typed = typed;
+    desk.host.startup.comes_to(Ok(question()));
+    desk.shows("Trust this project?").await;
+    desk.press(KeyCode::Down, KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.writes("x");
+
+    tokio::time::sleep(SETTLE + Duration::from_millis(100)).await;
+    answer.send(false).expect("it is waited for");
+    // Keys are read in order, so the last one says the others were.
+    desk.draft_is("x").await;
+    assert!(!desk.host.answered.asked(), "nothing was granted");
+    assert_eq!(desk.shared.app().startup_pick, None);
+
+    // Typed at the question, the same keys answer it.
+    tokio::time::sleep(SETTLE + Duration::from_millis(100)).await;
+    desk.press(KeyCode::Down, KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("answered", |desk| desk.host.answered.asked())
+        .await;
+    assert_eq!(*desk.host.agreed.lock().expect("not poisoned"), [true]);
 }
 
 /// The event a session working in `cwd` begins with.
