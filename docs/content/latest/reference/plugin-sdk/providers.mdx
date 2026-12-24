@@ -92,11 +92,15 @@ configuration would add. An assistant message can carry
 `reasoning_details`, the endpoint's structured reasoning kept verbatim, and a user or
 assistant message can carry a `name`.
 
-Three more fields hold what the host decided for the encoder. `max_output_tokens` is
-the model's output limit and `cache_ttl` the configured cache lifetime.
-`replay_thinking` lists the indexes in `messages` of the replies whose signed
-thinking may go back. The host fills `max_output_tokens` and `replay_thinking` only
-for the built-in `messages` API.
+Four more fields hold what the host decided for the encoder:
+
+- `max_output_tokens` is the model's output limit. The host fills it only for the
+  built-in `messages` API.
+- `cache_ttl` is the configured cache lifetime.
+- `cache_key` names the conversation whose prompt cache the request belongs to. The
+  host fills it only for the built-in `responses` API.
+- `replay_thinking` lists the indexes in `messages` of the replies whose signed or
+  encrypted thinking may go back. The host fills it only for those two APIs.
 
 Text and reasoning arrive as `ModelDelta::Text(TextDelta)` and
 `ModelDelta::Reasoning(ReasoningDelta)`, built with `new(text)`. An endpoint that
@@ -155,8 +159,8 @@ command it starts and owns their signals.
 
 Providers are plugin contributions: a plugin registers a `ProviderFactory` under
 an `api` id, and the core refuses duplicate ids. `core` registers
-`ChatCompletionsFactory` for `chat_completions` and `MessagesFactory` for `messages`; an enabled plugin can register
-another dialect. The host validates every configured `providers.<name>.api`
+`ChatCompletionsFactory` for `chat_completions`, `MessagesFactory` for `messages`, and
+`ResponsesFactory` for `responses`; an enabled plugin can register another dialect. The host validates every configured `providers.<name>.api`
 against the enabled registrations after plugin load, even when that provider is
 not selected.
 

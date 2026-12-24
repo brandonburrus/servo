@@ -1,5 +1,10 @@
 //! Which of the model's earlier thoughts a request sends back.
 //!
+//! Each API has its own [`ThinkingRule`]. Most ask only who made a reply, which
+//! the record of its request says. A reply counts as recorded only while its
+//! blocks are the ones in the log, so one that a hook or a redaction rewrote sends
+//! none.
+//!
 //! The Messages API signs a thinking block for the conversation it was made in,
 //! and refuses the request that sends it after any other. An edited context, a
 //! compaction, a hook, or a new system prompt all change that conversation, and so
@@ -16,26 +21,58 @@ use servo_agent_sdk::{
 use sha2::{Digest, Sha256};
 
 use crate::hash::{hex, sha256_hex};
+use crate::provider::{ThinkingRule, thinking_rule};
 
 /// Who a request goes to, as far as its thinking is tied to it.
 pub(crate) struct Recipient<'a> {
     pub(crate) api: &'a str,
     /// The name of the provider entry, which stands for the account.
     pub(crate) provider: &'a str,
+    pub(crate) model: &'a str,
     pub(crate) encoder_version: u32,
 }
 
-/// The replies whose thinking can go back, by what each was made from.
+/// What ties a reply's thinking to the requests that may send it back.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Origin {
+    /// The digest of the request it answered.
+    Conversation(Sha256Hex),
+    /// Who wrote it. No model where any of the provider's can read it.
+    Producer {
+        api: String,
+        provider: String,
+        model: Option<String>,
+    },
+}
+
+impl Origin {
+    /// `None` for an API without a rule, or a request that recorded no digest where
+    /// the rule needs one.
+    fn of(api: &str, provider: &str, model: &str, digest: Option<&Sha256Hex>) -> Option<Self> {
+        let model = match thinking_rule(api)? {
+            ThinkingRule::Conversation => return digest.cloned().map(Self::Conversation),
+            ThinkingRule::Model => Some(model.to_owned()),
+            ThinkingRule::Provider => None,
+        };
+        Some(Self::Producer {
+            api: api.to_owned(),
+            provider: provider.to_owned(),
+            model,
+        })
+    }
+}
+
+/// The replies whose thinking can go back, by where each came from.
 ///
 /// It is a function of the log: replaying the events that led to a request gives
 /// the marks that request was sent with.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ThinkingMemory {
-    /// The digest of each request that has no reply yet.
-    sent: BTreeMap<ReqId, Sha256Hex>,
-    /// The hash of each reply's blocks, under the digest of its request. One
-    /// request can have several replies: the turn was run again.
-    replies: BTreeMap<Sha256Hex, BTreeSet<Sha256Hex>>,
+    /// The origin a reply will have, for each request that has none yet.
+    sent: BTreeMap<ReqId, Origin>,
+    /// The hash of each reply's blocks, under its origin. One request can have
+    /// several replies: the turn was run again.
+    replies: BTreeMap<Origin, BTreeSet<Sha256Hex>>,
     newest: Option<MsgId>,
 }
 
@@ -52,10 +89,15 @@ impl ThinkingMemory {
         match payload {
             EventPayload::ModelRequest {
                 req_id,
-                thinking_digest: Some(digest),
+                api,
+                provider,
+                model,
+                thinking_digest,
                 ..
             } => {
-                self.sent.insert(req_id.clone(), digest.clone());
+                if let Some(origin) = Origin::of(api, provider, model, thinking_digest.as_ref()) {
+                    self.sent.insert(req_id.clone(), origin);
+                }
             }
             EventPayload::ModelResponse {
                 req_id,
@@ -63,8 +105,10 @@ impl ThinkingMemory {
                 blocks,
                 ..
             } => {
-                if let (Some(digest), Ok(blocks)) = (self.sent.remove(req_id), hash_of(blocks)) {
-                    self.replies.entry(digest).or_default().insert(blocks);
+                if let Some(origin) = self.sent.remove(req_id)
+                    && let Ok(blocks) = hash_of(blocks)
+                {
+                    self.replies.entry(origin).or_default().insert(blocks);
                     self.newest = Some(msg_id.clone());
                 }
             }
@@ -80,10 +124,49 @@ impl ThinkingMemory {
     }
 
     /// Mark the messages of `request` whose thinking goes back, and answer the
-    /// digest to record with it.
+    /// digest to record with it, for an API whose rule needs one.
     ///
     /// It has to run on the request as it is sent, after every hook.
     pub(crate) fn mark(
+        &self,
+        request: &mut ModelRequest,
+        to: &Recipient<'_>,
+    ) -> serde_json::Result<Option<Sha256Hex>> {
+        request.replay_thinking.clear();
+        match thinking_rule(to.api) {
+            None => Ok(None),
+            Some(ThinkingRule::Conversation) => self.mark_by_digest(request, to).map(Some),
+            Some(ThinkingRule::Model | ThinkingRule::Provider) => {
+                self.mark_by_producer(request, to)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Whether a block's own data arrived is left to the encoder, because only it
+    /// knows which blocks of its API carry any.
+    fn mark_by_producer(
+        &self,
+        request: &mut ModelRequest,
+        to: &Recipient<'_>,
+    ) -> serde_json::Result<()> {
+        let Some(replies) = Origin::of(to.api, to.provider, to.model, None)
+            .and_then(|origin| self.replies.get(&origin))
+        else {
+            return Ok(());
+        };
+        for (index, message) in request.messages.iter().enumerate() {
+            let blocks = message.blocks();
+            if blocks.iter().any(|block| block.opaque().is_some())
+                && replies.contains(&hash_of(blocks)?)
+            {
+                request.replay_thinking.insert(index);
+            }
+        }
+        Ok(())
+    }
+
+    fn mark_by_digest(
         &self,
         request: &mut ModelRequest,
         to: &Recipient<'_>,
@@ -101,7 +184,9 @@ impl ThinkingMemory {
         for (index, message) in request.messages.iter().enumerate() {
             let goes_back = if let Message::Assistant { blocks, .. } = message
                 && is_signed(blocks)
-                && let Some(replies) = self.replies.get(&hex(&digest.clone().finalize()))
+                && let Some(replies) = self
+                    .replies
+                    .get(&Origin::Conversation(hex(&digest.clone().finalize())))
             {
                 replies.contains(&hash_of(blocks)?)
             } else {

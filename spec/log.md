@@ -1,5 +1,12 @@
 # Log
 
+## 2026-12-24
+
+- Core speaks the OpenAI Responses API (`responses`, `S24`). [Provider APIs](tech/provider-apis.md#responses)
+  now also says which settings it refuses, what `prompt_cache_key` costs on newer models, and that a
+  fork keeps its source's key. `S24` also takes the thinking rule for every API from `S554`, which
+  keeps only the notice.
+
 ## 2026-12-23
 
 - Provider APIs are built into core and not plugins ([ADR-0066](adr/0066-provider-apis-are-built-into-core.md)),

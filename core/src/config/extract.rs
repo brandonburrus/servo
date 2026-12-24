@@ -27,9 +27,9 @@ use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
     LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities, ModelProfile, OtlpConfig,
     OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities,
-    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam,
-    ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig,
+    ProviderConfig, REASONING_CAPABILITIES_HINT, RESPONSES_API, ReasoningCapabilities,
+    RequestKnobs, RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig,
+    TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -151,6 +151,7 @@ fn extract_providers(
             origins,
             &field("caching"),
             &format!("providers.{name}"),
+            &api,
         )?;
         let cache_ttl = extract_cache_ttl(
             value.get("caching"),
@@ -188,12 +189,14 @@ fn extract_providers(
 
 /// Read a `caching` block: its `mode`, or nothing when the block says none, so
 /// the endpoint's setting (or the default) applies. `owner` names the provider or
-/// model the block sits under, for the message.
+/// model the block sits under, for the message. An API that has no markers to send
+/// refuses `markers`, which would otherwise read as something that is on.
 fn extract_caching(
     value: Option<&Value>,
     origins: &Origins,
     path: &KeyPath,
     owner: &str,
+    api: &str,
 ) -> Result<Option<CacheMode>, ConfigError> {
     let Some(mode) = value.and_then(|block| block.get("mode")) else {
         return Ok(None);
@@ -207,6 +210,14 @@ fn extract_caching(
             "a string",
         ));
     };
+    if api == RESPONSES_API && text == CacheMode::Markers.as_str() {
+        return Err(located(
+            origins,
+            &mode_path,
+            format!("{owner}.caching.mode is markers, but api {api} caches without them"),
+            "remove it, or use one of: prefix, none".to_owned(),
+        ));
+    }
     CacheMode::parse(text).map(Some).ok_or_else(|| {
         located(
             origins,
@@ -530,7 +541,7 @@ fn extract_model(
         &append(model_path, &["pricing"]),
     )?;
     let caching_path = append(model_path, &["caching"]);
-    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner)?;
+    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner, api)?;
     let cache_ttl = extract_cache_ttl(profile.get("caching"), origins, &caching_path, &owner, api)?;
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
     Ok(ModelProfile {

@@ -19,6 +19,9 @@ use crate::redact::Redactions;
 
 /// How one API's replies are read.
 pub(super) trait Decoder: Default + Send + 'static {
+    /// The longest one event may be.
+    const MAX_EVENT_BYTES: usize = MAX_EVENT_BYTES;
+
     /// Decode the `data:` payload of one event into `out`. `true` means the reply
     /// is over and nothing after this event is read.
     fn event(&mut self, data: &str, out: &mut Vec<ModelDelta>) -> Result<bool, ProviderError>;
@@ -267,10 +270,11 @@ impl<D: Decoder> Events<D> {
         self.strip_bom();
         while let Some(end) = event_end(&self.buffer) {
             let event = self.buffer.drain(..end).collect::<Vec<_>>();
-            if event.len() > MAX_EVENT_BYTES {
+            if event.len() > D::MAX_EVENT_BYTES {
                 self.done = true;
                 self.fail(ProviderError::Stream(format!(
-                    "one event is longer than {MAX_EVENT_BYTES} bytes"
+                    "one event is longer than {} bytes",
+                    D::MAX_EVENT_BYTES
                 )));
                 return;
             }
@@ -282,10 +286,11 @@ impl<D: Decoder> Events<D> {
                 return;
             }
         }
-        if self.buffer.len() > MAX_EVENT_BYTES {
+        if self.buffer.len() > D::MAX_EVENT_BYTES {
             self.done = true;
             self.fail(ProviderError::Stream(format!(
-                "one event grew past {MAX_EVENT_BYTES} bytes without ending"
+                "one event grew past {} bytes without ending",
+                D::MAX_EVENT_BYTES
             )));
         }
     }

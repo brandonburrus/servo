@@ -145,23 +145,25 @@ impl<'a> ModelRound<'a> {
     }
 
     /// Mark the replies whose thinking goes back, and answer the digest that says
-    /// what this request's own reply is made from. Only the Messages API ties
-    /// thinking to its conversation.
+    /// what this request's own reply is made from, where the API's rule needs one.
     async fn mark_thinking(
         &self,
         mut request: ModelRequest,
     ) -> Result<(ModelRequest, Option<Sha256Hex>)> {
         request.replay_thinking.clear();
-        if self.session.settings.api != MESSAGES_API {
+        if thinking_rule(&self.session.settings.api).is_none() {
             return Ok((request, None));
         }
         let memory = Arc::clone(&self.session.thinking);
+        let api = self.session.settings.api.clone();
         let provider = self.session.settings.provider.clone();
+        let model = self.session.settings.model.clone();
         let encoder_version = self.session.provider.encoder_version();
         blocking(move || {
             let to = Recipient {
-                api: MESSAGES_API,
+                api: &api,
                 provider: &provider,
+                model: &model,
                 encoder_version,
             };
             let digest = memory
@@ -169,7 +171,7 @@ impl<'a> ModelRound<'a> {
                 .expect("no holder of the memory panics")
                 .mark(&mut request, &to)
                 .map_err(|error| Error::Invalid(format!("the request is not json: {error}")))?;
-            Ok((request, Some(digest)))
+            Ok((request, digest))
         })
         .await
     }
@@ -216,6 +218,8 @@ impl<'a> ModelRound<'a> {
         request.dialect = profile.dialect;
         request.max_output_tokens = profile.max_output_tokens;
         request.cache_ttl = profile.cache_ttl.filter(|_| request.cache_markers);
+        request.cache_key =
+            takes_cache_key(&self.session.settings.api).then(|| self.session.cache_key());
         request
     }
 
@@ -426,9 +430,10 @@ impl<'a> ModelRound<'a> {
             dialect: built.request.dialect,
             max_output_tokens: built.request.max_output_tokens,
             cache_ttl: built.request.cache_ttl,
+            cache_key: built.request.cache_key.clone(),
             thinking_digest: built.thinking_digest.clone(),
         };
-        if built.thinking_digest.is_some() {
+        if thinking_rule(&settings.api).is_some() {
             self.session
                 .thinking
                 .lock()
@@ -460,13 +465,20 @@ impl<'a> ModelRound<'a> {
         let mut redacted_stream = StreamedReply::default();
         let mut tool_slots = ToolCallSlots::default();
         while let Some(delta) = futures::StreamExt::next(stream).await {
-            let delta = match delta {
+            let mut delta = match delta {
                 Ok(delta) => tool_slots.admit(delta),
                 Err(error) => {
                     stream_error = Some(error);
                     break;
                 }
             };
+            // Before anything shows or keeps it: an endpoint can repeat a thought
+            // in the data that goes with it.
+            if let Some(pass) = redaction
+                && thinking_rule(&self.session.settings.api).is_some()
+            {
+                pass.provider_data(&mut delta);
+            }
             // With a redactor active, each field streams through its own
             // holdback buffer: safe prefixes go out as they arrive, while a
             // tail that may still complete a secret stays buffered. A later
@@ -721,11 +733,18 @@ impl Session {
             }
             // The signatures are for what the model said, and this reply no longer
             // says it.
-            if self.settings.api == MESSAGES_API && reply.blocks() != said {
+            if thinking_rule(&self.settings.api).is_some() && reply.blocks() != said {
                 for block in &mut reply.blocks {
-                    if let ReplyBlock::Reasoning { opaque, .. } = block {
-                        *opaque = None;
+                    match block {
+                        ReplyBlock::Text { opaque, .. } if signs_text(&self.settings.api) => {
+                            *opaque = None;
+                        }
+                        ReplyBlock::Reasoning { opaque, .. } => *opaque = None,
+                        _ => {}
                     }
+                }
+                for call in reply.calls.values_mut() {
+                    call.opaque = None;
                 }
             }
         }

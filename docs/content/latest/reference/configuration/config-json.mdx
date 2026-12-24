@@ -142,7 +142,7 @@ and `decision` roles stay where they are.
 
 | Field | User-only | Type | Notes |
 |---|---|---|---|
-| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default) or [`messages`](#the-messages-api), both contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
+| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default), [`messages`](#the-messages-api), or [`responses`](#the-responses-api), all contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
@@ -155,13 +155,13 @@ and `decision` roles stay where they are.
 
 Headers config may not set: `host`, `content-length`, `connection`, and
 `transfer-encoding` for any `api`. A built-in API also refuses the ones it sets
-itself: `authorization`, `content-type`, and `accept` for `chat_completions`, and
-`x-api-key`, `anthropic-version`, `content-type`, and `accept` for `messages`.
+itself: `authorization`, `content-type`, and `accept` for `chat_completions` and `responses`,
+and `x-api-key`, `anthropic-version`, `content-type`, and `accept` for `messages`.
 
 Two providers may share one encoder. No provider definitions are built in; every
 provider is defined in config or by the environment-only default. The `core`
-plugin registers the built-in `chat_completions` and `messages` provider factories;
-other plugins can register more `api` factories. The two built-in providers follow a
+plugin registers the built-in `chat_completions`, `messages`, and `responses` provider
+factories; other plugins can register more `api` factories. The built-in providers follow a
 redirect only when it is a 307 or 308 on the same origin, so your key never reaches a
 host you did not configure.
 
@@ -208,6 +208,57 @@ The same settings apply as for `chat_completions`, with these differences:
 Claude rejects its own earlier thinking when anything before it has changed, such as
 after a compaction or a `/reload` that changes the system prompt. Servo leaves that
 thinking out of later requests and keeps it in the session.
+
+### The Responses API
+
+`"api": "responses"` speaks the OpenAI Responses API, for OpenAI models and for
+endpoints that offer the same API. `base_url` ends before `/responses`:
+
+```jsonc
+{
+  "providers": {
+    "openai": {
+      "api": "responses",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high"] }
+      }
+    }
+  }
+}
+```
+
+Servo sends the whole conversation with every request and always sets
+`"store": false`, so it never asks the endpoint to keep one. The same settings apply
+as for `chat_completions`, with these differences:
+
+- **Thinking** goes back with later requests in the encrypted form it came in, and is
+  shown as a summary. A `reasoning` object in `extra_body` is merged with Servo's
+  `"summary": "auto"`, except for an `effort` in it, which is never sent. Servo warns
+  about one at startup; declare the levels in `capabilities.reasoning.efforts`
+  instead. `"reasoning": { "summary": null }` asks for no summary.
+  `"reasoning": null` sends no reasoning settings at all, effort included, for a model
+  that does not reason.
+- **Switching models** leaves the earlier model's thinking out of requests until you
+  switch back.
+- **Prompt caching** needs no markers, so `"mode": "markers"` and `ttl` are refused.
+  Servo sends the session's ID as `prompt_cache_key`, and a forked or child session
+  sends the key of the session it came from. A `prompt_cache_key` in `extra_body`
+  replaces it, and `null` sends none.
+- **Structured answers**: a `response_format` of `"json_schema"` is strict unless its
+  `strict` is `false`.
+- **Files**: images and PDFs are sent. Audio is refused.
+- `capabilities.system_role` and `capabilities.reasoning.echo` do nothing. Instructions
+  are always sent as `developer` messages.
+
+These are refused in `extra_body` and in request settings:
+
+| Setting | Why |
+|---|---|
+| `"store": true`, `previous_response_id`, `conversation`, `background` | They keep the conversation on the server. |
+| `seed`, `n` | The API does not have them. |
+| `context_management`, `logprobs`, `top_logprobs` | Servo would discard what they add to the reply. |
 
 ### Reasoning effort
 
@@ -271,7 +322,7 @@ can carry one, so `markers` is opt-in on `chat_completions`.
 `"1h"`. Left unset, Anthropic keeps it for five minutes. A write that lasts an hour
 costs more, and the models.dev catalog lists only the five-minute price, so set
 [`caching.write_per_mtok`](#pricing) beside `"ttl": "1h"` or the costs Servo shows
-will be too low. `ttl` is refused on any other `api`.
+will be too low. `ttl` is refused on any other `api`, and `markers` on `responses`.
 
 LiteLLM notes that a marker on a Gemini request takes that prefix out of
 Gemini's own implicit cache, so leave those endpoints on `prefix`. A mode other

@@ -22,10 +22,10 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
     AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext,
-    Manifest, Message, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor,
-    RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
-    RegisteredProvider, Registry, Result, SecretStore, SettingsLayer, StreamRedaction, ToolCall,
-    Warning,
+    Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig,
+    Redactor, RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand,
+    RegisteredHook, RegisteredProvider, Registry, Result, SecretStore, SettingsLayer,
+    StreamRedaction, ToolCall, Warning,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -1677,6 +1677,23 @@ impl RedactionPass {
         }
     }
 
+    /// Drop the provider data on a streamed piece when a secret is in it. It cannot
+    /// be redacted in place, because an endpoint takes back only what it wrote.
+    pub(crate) fn provider_data(&self, delta: &mut ModelDelta) {
+        let opaque = match delta {
+            ModelDelta::Reasoning(thought) => &mut thought.opaque,
+            ModelDelta::Text(text) => &mut text.opaque,
+            ModelDelta::ToolCall { opaque, .. } => opaque,
+            _ => return,
+        };
+        if opaque
+            .as_ref()
+            .is_some_and(|data| self.json_strings(&mut data.value().clone()))
+        {
+            *opaque = None;
+        }
+    }
+
     /// Redact a tool call's name and JSON arguments in place.
     pub(crate) fn tool_call(&self, call: &mut ToolCall) -> bool {
         let name = self.text(&mut call.name);
@@ -2317,8 +2334,8 @@ fn is_enabled(
 ///
 /// It is a plugin like any other except that it cannot be disabled, because a
 /// session without the loop is not a session. It registers the built-in
-/// `chat_completions` and `messages` provider factories, `none` executor, and identity context
-/// policy through the same [`Registry`] path plugins use.
+/// `chat_completions`, `messages`, and `responses` provider factories, `none` executor, and
+/// identity context policy through the same [`Registry`] path plugins use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CorePlugin;
 
@@ -2340,6 +2357,7 @@ impl Plugin for CorePlugin {
         registry.executor(std::sync::Arc::new(crate::exec::LocalExecutorFactory));
         registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
         registry.provider(std::sync::Arc::new(crate::provider::MessagesFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::ResponsesFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));

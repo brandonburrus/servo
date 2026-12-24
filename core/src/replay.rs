@@ -336,7 +336,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         cache_markers,
         max_output_tokens,
         cache_ttl,
-        thinking_digest,
+        cache_key,
         dialect,
         system_prompt_sha256,
         body_sha256,
@@ -416,19 +416,19 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
     request.dialect = *dialect;
     request.max_output_tokens = *max_output_tokens;
     request.cache_ttl = *cache_ttl;
-    if thinking_digest.is_some() {
-        let to = Recipient {
-            api,
-            provider,
-            encoder_version: *encoder_version,
-        };
-        ThinkingMemory::from_events(&events[..position])
-            .mark(&mut request, &to)
-            .map_err(|error| ReplayError::Unencodable {
-                seq,
-                reason: error.to_string(),
-            })?;
-    }
+    request.cache_key.clone_from(cache_key);
+    let to = Recipient {
+        api,
+        provider,
+        model,
+        encoder_version: *encoder_version,
+    };
+    ThinkingMemory::from_events(&events[..position])
+        .mark(&mut request, &to)
+        .map_err(|error| ReplayError::Unencodable {
+            seq,
+            reason: error.to_string(),
+        })?;
     // The one input the recipe does not carry: the endpoint's `extra_body` is
     // merged by the encoder, and the record names the request's own `params` only.
     // An endpoint that set one encodes to bytes this cannot reproduce, which the

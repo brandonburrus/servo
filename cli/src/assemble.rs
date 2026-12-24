@@ -1000,6 +1000,15 @@ impl SessionRefresher for CliRefresher {
     }
 }
 
+/// The setting of its own that a built-in API takes an effort in.
+fn effort_setting(api: &str) -> Option<&'static str> {
+    Some(match api {
+        "messages" => "output_config.effort",
+        "responses" => "reasoning.effort",
+        _ => return None,
+    })
+}
+
 /// An encoder sends an effort only from the session's level, so one a config
 /// still sets in `extra_body` is named rather than silently dropped.
 pub(crate) fn ignored_effort_warnings(
@@ -1009,17 +1018,19 @@ pub(crate) fn ignored_effort_warnings(
         .iter()
         .flat_map(|(name, provider)| {
             let extra = &provider.extra_body;
-            let nested = provider.api == "messages"
-                && extra
-                    .get("output_config")
-                    .and_then(|output| output.get("effort"))
-                    .is_some_and(|effort| !effort.is_null());
-            [
-                (extra.contains_key("reasoning_effort"), "reasoning_effort"),
-                (nested, "output_config.effort"),
-            ]
-            .into_iter()
-            .filter_map(move |(set, key)| set.then_some((name, key)))
+            let everywhere = extra
+                .contains_key("reasoning_effort")
+                .then_some("reasoning_effort");
+            let nested = effort_setting(&provider.api).filter(|setting| {
+                let mut keys = setting.split('.');
+                let outer = keys.next().and_then(|key| extra.get(key));
+                keys.fold(outer, |value, key| value?.get(key))
+                    .is_some_and(|effort| !effort.is_null())
+            });
+            everywhere
+                .into_iter()
+                .chain(nested)
+                .map(move |key| (name, key))
         })
         .map(|(name, key)| {
             Warning::new(

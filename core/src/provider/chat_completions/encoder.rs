@@ -15,6 +15,8 @@ mod v6;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{Error, ModelRequest, Result, WireRequest};
 
+pub(in crate::provider) use strict::make_strict;
+
 pub(crate) const ENCODER_VERSION: u32 = 6;
 pub(crate) const SUPPORTED_ENCODER_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6];
 

@@ -23,6 +23,7 @@ use super::{
     SessionSettings, ToolCall,
 };
 
+mod cache_key;
 mod thinking;
 
 /// A spill that could not be written leaves `output_path` empty while the text
@@ -7914,6 +7915,7 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
             "2026-12-09T10:00:00.000Z",
             CommittedPayload::ModelRequest {
                 cache_ttl: None,
+                cache_key: None,
                 max_output_tokens: None,
                 thinking_digest: None,
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),

@@ -1,11 +1,12 @@
 //! The encoders for the built-in endpoints: the OpenAI-compatible Chat Completions
-//! dialect and the Anthropic Messages API.
+//! dialect, the Anthropic Messages API, and the OpenAI Responses API.
 
 mod chat_completions;
 #[cfg(test)]
 mod golden;
 mod http;
 mod messages;
+mod responses;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use servo_agent_sdk::{
     SecretValue,
 };
 
-use crate::config::{CacheMode, Config, Endpoint, KeySource, MESSAGES_API};
+use crate::config::{CacheMode, Config, Endpoint, KeySource, MESSAGES_API, RESPONSES_API};
 use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
@@ -32,6 +33,10 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             chat_completions::OWN_HEADERS_HINT,
         ),
         MESSAGES_API => (messages::OWN_HEADERS, messages::OWN_HEADERS_HINT),
+        RESPONSES_API => (
+            chat_completions::OWN_HEADERS,
+            chat_completions::OWN_HEADERS_HINT,
+        ),
         _ => (&[], "it belongs to the HTTP connection"),
     }
 }
@@ -49,6 +54,40 @@ pub(crate) fn default_cache_mode(api: &str) -> CacheMode {
 /// Whether `api` refuses a request that states no output limit.
 pub(crate) fn requires_output_limit(api: &str) -> bool {
     api == MESSAGES_API
+}
+
+/// Whether the API takes a key that names the conversation a prompt cache belongs to.
+pub(crate) fn takes_cache_key(api: &str) -> bool {
+    api == RESPONSES_API
+}
+
+/// Which replies' thinking a request may send back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThinkingRule {
+    /// Those that still follow exactly what they were made from.
+    Conversation,
+    /// Those the same model of the same provider entry made.
+    Model,
+    /// Those any model of the same provider entry made.
+    Provider,
+}
+
+/// The rule for thinking on `api`, or `None` for an API whose thinking is neither
+/// signed nor encrypted.
+pub(crate) fn thinking_rule(api: &str) -> Option<ThinkingRule> {
+    match api {
+        MESSAGES_API => Some(ThinkingRule::Conversation),
+        RESPONSES_API | "generate_content" => Some(ThinkingRule::Model),
+        "interactions" => Some(ThinkingRule::Provider),
+        _ => None,
+    }
+}
+
+/// Whether the provider data on a reply's text vouches for its words. On
+/// `responses` it is the message's `phase`, a label that has to go back even when
+/// the words have changed.
+pub(crate) fn signs_text(api: &str) -> bool {
+    api != RESPONSES_API
 }
 
 /// How long the TCP/TLS connection may take to establish.
@@ -163,6 +202,37 @@ impl ProviderFactory for MessagesFactory {
     }
 }
 
+/// The built-in factory for the OpenAI Responses API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResponsesFactory;
+
+impl ProviderFactory for ResponsesFactory {
+    fn api(&self) -> &str {
+        RESPONSES_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
+            key: KeySource::Env("OPENAI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(responses::Responses::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(responses::encoder::ENCODER_VERSION)
+    }
+}
+
 pub(crate) use chat_completions::EncodeError;
 #[cfg(test)]
 pub(crate) use chat_completions::{SUPPORTED_ENCODER_VERSIONS, encode_body_at};
@@ -197,6 +267,11 @@ pub(crate) fn frozen_encoders(api: &str) -> Option<FrozenEncoders> {
             current: messages::encoder::ENCODER_VERSION,
             supported: messages::encoder::SUPPORTED_ENCODER_VERSIONS,
             encode_at: messages::encoder::encode_body_at,
+        }),
+        RESPONSES_API => Some(FrozenEncoders {
+            current: responses::encoder::ENCODER_VERSION,
+            supported: responses::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: responses::encoder::encode_body_at,
         }),
         _ => None,
     }
@@ -405,6 +480,9 @@ impl ConfiguredProviders {
         }
         if endpoint.api == MESSAGES_API {
             messages::refuse_removed_params(&endpoint.extra_body)?;
+        }
+        if endpoint.api == RESPONSES_API {
+            responses::refuse_unsupported(&endpoint.extra_body)?;
         }
         self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();

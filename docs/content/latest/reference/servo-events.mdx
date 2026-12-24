@@ -32,7 +32,7 @@ Servo when the schema is newer.
 | `steer.refused` | Yes | `turn_id`. A steered input was refused by a `user_message` hook before it committed. The surface removes that input from its steering dock; what was typed behind it stays for the session to run |
 | `developer.message` | Yes | `msg_id`, `content` [`ContentPart`], `trigger?`. A harness-authored message the model reads in the developer role, never as user input. It starts a turn but skips user hooks, attachments, mention and skill parsing, steering markers, and title derivation. `trigger` is present when the harness woke the session from a background event: `{"kind":"background_jobs","count":N}` for a settled `job wake`, and the terminal draws that wake as an activation note rather than a user message. Absent for a plain developer message; unknown kinds stay readable |
 | `turn.started` | Yes | `turn_id` |
-| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `cache_ttl?`, `max_output_tokens?`, `thinking_digest?`, `dialect?`, `message_count`, `message_ids_hash`, `context_policy?`, `context_edits?`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
+| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `cache_ttl?`, `cache_key?`, `max_output_tokens?`, `thinking_digest?`, `dialect?`, `message_count`, `message_ids_hash`, `context_policy?`, `context_edits?`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
 | `model.delta` | No | `req_id`, `block?` (the block of the reply the text or reasoning belongs to, when the provider numbers them), and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`), plus `opaque?` when the provider streamed metadata for the chunk |
 | `model.retry` | Yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
 | `model.response` | Yes | `req_id`, `msg_id`, `blocks` [`AssistantBlock`], `reasoning_details?`, `reasoning_field?`, `served?`, `thought_ms?`, `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `reasoning_tokens?`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `reply_sha256?`, `reply_blob?`, `interrupted` |
@@ -215,8 +215,8 @@ encoder (version `6`) writes that canonical effort as `reasoning_effort`,
 overriding `params` and `extra_body` for that key, and removes any configured
 `reasoning_effort` when no canonical effort is set. Replay encodes an older
 `model.request` through the frozen encoder for its recorded version and refuses
-only a version it does not support; `chat_completions` versions 1 through 6 and
-`messages` version 1 are kept. In `chat_completions`, version 5
+only a version it does not support; `chat_completions` versions 1 through 6,
+`messages` version 1, and `responses` version 1 are kept. In `chat_completions`, version 5
 refuses a request with `n` above 1, and version 6 writes a tool result's text
 parts as one flattened string, ignoring its error flag.
 
@@ -261,6 +261,12 @@ therefore sends a reply's thinking back only when everything before that reply s
 has the digest of the request that produced it. If the endpoint refuses the thinking
 anyway, Servo commits `thinking.dropped` and sends the request once more without it.
 No later request sends the thinking it covers.
+
+On `responses`, a reply's encrypted thinking goes back only to the same provider entry
+and model that produced it, and a refusal is recovered from in the same way.
+`cache_key` appears only on requests to this API. It is the ID the endpoint is given to
+find the conversation's prompt cache by: the session's own, or that of the session it was
+forked from or started by.
 
 `model.request` also carries `dialect`, `{system_role, reasoning_echo,
 strict_tools}`, when any member is off its default (`system`, `undeclared`,
