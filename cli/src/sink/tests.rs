@@ -1422,14 +1422,13 @@ fn the_log_ends_with_the_result_of_the_run() {
 #[test]
 fn a_run_with_a_schema_says_no_piece_of_a_reply() {
     let posted = |whole: bool| {
-        let sink = sink(Mode::Jsonl, true).whole_replies(whole);
-        sink.settle();
-        let before = sink.written.load(Ordering::SeqCst);
+        let mut sink = sink(Mode::Jsonl, true).whole_replies(whole);
+        // In the place of the writer, so the test does not wait for its thread.
+        let (jobs, queue) = channel();
+        sink.jobs = jobs;
         sink.write(piece("hel")).expect("written");
-        assert!(sink.settle());
-        // The wait is a job too.
-        sink.written.load(Ordering::SeqCst) - before - 1
+        queue.try_recv().is_ok()
     };
-    assert_eq!(posted(true), 0);
-    assert_eq!(posted(false), 1);
+    assert!(!posted(true));
+    assert!(posted(false));
 }
