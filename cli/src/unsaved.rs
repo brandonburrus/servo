@@ -42,7 +42,7 @@ pub(crate) fn delete(top: &SessionId, overrides: &[ConfigOverride]) {
 
 fn say(lines: &[String]) {
     for line in lines {
-        eprintln!("{}", style::stderr(format_args!("warning: {line}")));
+        eprintln!("{}", style::literal(format_args!("warning: {line}")));
     }
 }
 
@@ -119,11 +119,16 @@ fn deleted(
     }
     said.extend(release(store, &run, overrides));
     for session in run {
+        let id = session.id().clone();
         // What was found so far is said either way: once a log is gone, nothing else
         // knows of a worktree or a ref that stayed.
         if let Err(error) = store.remove(session) {
             said.push(undeleted(&error));
-            break;
+            // One that left the store is over, whatever of it is still being deleted.
+            // One that did not keeps the sessions after it, by which it is judged.
+            if !matches!(store.holder(&id), Err(StoreError::NotFound(_))) {
+                break;
+            }
         }
     }
     Ok(said)
@@ -165,10 +170,9 @@ fn release(store: &SessionStore, run: &[LockedDir], overrides: &[ConfigOverride]
             match event.payload {
                 EventPayload::SessionCreated { cwd, .. } => sources.push(PathBuf::from(cwd)),
                 // An agent that is told more is queued again.
-                EventPayload::AgentQueued { spec, .. } => worktrees.extend(
-                    spec.worktree
-                        .filter(|held| worktrees.iter().all(|other| other.branch != held.branch)),
-                ),
+                EventPayload::AgentQueued { spec, .. } => {
+                    worktrees.extend(spec.worktree.filter(|held| !knows(&worktrees, held)));
+                }
                 _ => {}
             }
         }
@@ -176,6 +180,14 @@ fn release(store: &SessionStore, run: &[LockedDir], overrides: &[ConfigOverride]
     sources.extend(worktrees.iter().map(|held| PathBuf::from(&held.source)));
     let ids: Vec<&str> = run.iter().map(|session| session.id().as_str()).collect();
     agent::release(&worktrees, &sources, &ids, overrides)
+}
+
+/// Whether `held` is one of `worktrees`. Two repositories can each have a branch of one
+/// name.
+fn knows(worktrees: &[AgentWorktree], held: &AgentWorktree) -> bool {
+    worktrees
+        .iter()
+        .any(|other| (&other.source, &other.branch) == (&held.source, &held.branch))
 }
 
 #[cfg(test)]

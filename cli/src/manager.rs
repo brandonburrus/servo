@@ -143,6 +143,8 @@ struct Deferred {
     worktrees: Worktrees,
     /// How the session was opened, which its replacement is too.
     open: OpenOptions,
+    /// Whether it is deleted once it has ended, which its replacement is too.
+    unsaved: bool,
 }
 
 impl Registered {
@@ -706,12 +708,15 @@ impl Manager {
         let (prepared, deferred, notes, warnings) = tokio::task::spawn_blocking(move || {
             // Refused while nothing is stored: the worktree's own config decides
             // for a session made in one, and a worktree refused here is discarded.
-            let arranged = arranged(prepared, worktree, at_once, &asked, |path| {
+            let mut arranged = arranged(prepared, worktree, at_once, &asked, |path| {
                 let next = prepare_in(path)?;
                 accepted(&next, &asked, run_as.as_deref())?;
                 Ok(next)
             })?;
             accepted(&arranged.0, &asked, run_as.as_deref())?;
+            if let Some(deferred) = &mut arranged.1 {
+                deferred.unsaved = unsaved;
+            }
             Ok(arranged)
         })
         .await
@@ -990,7 +995,7 @@ impl Manager {
             }
         };
         let opts = replacement(
-            &deferred.open,
+            &deferred,
             &made.created.path,
             session.model(),
             session.reasoning().effort.as_deref(),
@@ -1491,18 +1496,26 @@ pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
 
 /// The session that takes the place of one moving into the worktree at `path`:
 /// opened the same way, on the model it asks now.
-fn replacement(open: &OpenOptions, path: &Path, model: String, effort: Option<&str>) -> CreateOpts {
-    let mut open = open.clone();
+fn replacement(
+    deferred: &Deferred,
+    path: &Path,
+    model: String,
+    effort: Option<&str>,
+) -> CreateOpts {
+    let mut open = deferred.open.clone();
     // The level the session was opened with is insisted on only while it is the
     // one in force: a model switched since may not declare it. Whatever is in
     // force is carried over once the replacement is open.
     if open.effort.as_ref().map(ReasoningEffort::as_str) != effort {
         open.effort = None;
     }
-    let opts = CreateOpts::none()
+    let mut opts = CreateOpts::none()
         .with_cwd(path)
         .without_worktree()
         .with_open(open);
+    if deferred.unsaved {
+        opts = opts.unsaved();
+    }
     if model.is_empty() {
         opts
     } else {
@@ -1554,6 +1567,7 @@ fn arranged(
                     source: prepared.cwd.clone(),
                     worktrees,
                     open: open.clone(),
+                    unsaved: false,
                 });
                 return Ok((prepared, deferred, Vec::new(), Vec::new()));
             }

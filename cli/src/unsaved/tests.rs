@@ -225,3 +225,46 @@ fn a_mark_that_names_a_saved_session_does_not_give_it_up() {
     assert_eq!(swept(&world.store), Vec::<String>::new());
     assert!(world.there(&saved) && !world.there(&top));
 }
+
+#[test]
+fn a_branch_is_the_same_one_only_in_the_same_repository() {
+    let held = |source: &str, branch: &str| AgentWorktree::new(source, branch, "c0ffee", None);
+    let known = [held("/one", "servo/fix")];
+    assert!(knows(&known, &held("/one", "servo/fix")));
+    assert!(!knows(&known, &held("/two", "servo/fix")));
+    assert!(!knows(&known, &held("/one", "servo/other")));
+}
+
+/// Such a session is over: it is out of the store, and the next start empties what is
+/// left of it. The ones after it go too.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_session_that_left_the_store_does_not_keep_the_others() {
+    let world = World::new();
+    let (top, open) = world.unsaved();
+    let (below, child) = world.below(&top);
+    drop((open, child));
+    let flag = |flag: &str, path: &std::path::Path| {
+        let ran = std::process::Command::new("chflags")
+            .arg(flag)
+            .arg(path)
+            .status();
+        assert!(ran.expect("chflags runs").success());
+    };
+    let locked = |dir: &std::path::Path| dir.join("tmp").join("locked");
+    let dir = world.store.dir(&below).expect("a plain id");
+    std::fs::create_dir_all(dir.join("tmp")).expect("made");
+    std::fs::write(locked(&dir), "").expect("written");
+    flag("uchg", &locked(&dir));
+
+    let said = deleted(&world.store, &top, &[]).expect("said");
+    flag(
+        "nouchg",
+        &locked(&world.home.path().join("deleted").join(below.as_str())),
+    );
+    let [failed] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert!(failed.contains("could not be deleted"), "{failed}");
+    assert!(!world.there(&below) && !world.there(&top));
+}

@@ -327,7 +327,8 @@ from standard input, when the task does not come from there.
   in use: `/worktree` names it there while it is live, and its worktree is not removed under
   it. `--no-session` is refused with `--resume`.
 - **When it ends**, `servo run` deletes the session and those of its agents. If that fails, a
-  warning says so and the exit code stays.
+  warning says so and the exit code stays. A session that left the store but was not deleted
+  whole does not keep the others.
 - **A run cut off by a crash or a second interrupt** is deleted by the next `servo` a person
   starts in a terminal or with `servo run`, before that one opens anything. Whether a run is
   over is judged by the lock of its top session alone, because an agent that has ended holds
@@ -337,8 +338,10 @@ from standard input, when the task does not come from there.
   last, and what Servo wrote is removed there before the scratch files. A command can lock one
   of those, and then only that is left, with a warning. What a crash leaves in that folder goes
   at the next start.
-- **Worktrees and branches stay**, because they are the owner's work. A worktree that an agent
-  still has is named on stderr. The ref to the commit an agent
+- **Work in git stays.** The worktree the run itself is in stays with its branch. An agent's
+  goes as it does at the end of [any session](subagents.md#worktrees): the worktree is removed
+  and a branch with commits is kept. An ignored file, or work that could not be committed,
+  keeps the worktree, which is then named on stderr. The ref to the commit an agent
   [started from](subagents.md#worktrees) goes when a branch, a tag, or a remote's
   branch has that commit. It is kept and named when nothing else does, since the commit then
   has the only copy of changes the owner had not committed.

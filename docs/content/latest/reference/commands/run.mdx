@@ -272,8 +272,10 @@ a session cannot be deleted, stderr has a warning and the next start tries again
 
 These are not deleted:
 
-- a worktree the run or one of its agents worked in, and its branch. stderr names an agent's
-  worktree that is still there;
+- the worktree the run itself worked in, and its branch;
+- the branch of an agent that worked in a worktree, when it has commits. The worktree is
+  removed, as at the end of any session, unless it has an ignored file such as `.env` or
+  work that could not be committed. stderr then names it;
 - the copy of your uncommitted changes that an agent with a worktree started from, when no
   branch, tag, or remote branch has it. stderr names the git ref and how to delete it;
 - [diagnostic logs](/reference/configuration/config-json/#logging) and telemetry you turned on.

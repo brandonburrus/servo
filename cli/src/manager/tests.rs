@@ -915,6 +915,16 @@ fn deferred(source: &Path, root: &Path, auto: bool) -> Deferred {
         )
         .expect("settings"),
         open: OpenOptions::default(),
+        unsaved: false,
+    }
+}
+
+/// The same for a session that was opened with `open`.
+fn deferred_as(open: &OpenOptions, unsaved: bool) -> Deferred {
+    Deferred {
+        open: open.clone(),
+        unsaved,
+        ..deferred(Path::new("/proj"), Path::new("/trees"), true)
     }
 }
 
@@ -1619,6 +1629,7 @@ async fn a_session_that_may_move_remembers_how_it_was_opened() {
         .expect("the registry")
         .expect("deferred");
     assert_opened_alike(&deferred.open, &asked);
+    assert!(!deferred.unsaved);
 }
 
 /// Its replacement is opened the same way, in the worktree, on the model it
@@ -1628,7 +1639,7 @@ fn the_replacement_in_a_worktree_is_opened_like_the_session_it_replaces() {
     let asked = every_option(Arc::default());
 
     let opts = replacement(
-        &asked,
+        &deferred_as(&asked, false),
         Path::new("/trees/proj/fix"),
         "openai/gpt-5".to_owned(),
         Some("high"),
@@ -1637,7 +1648,16 @@ fn the_replacement_in_a_worktree_is_opened_like_the_session_it_replaces() {
     assert_eq!(opts.cwd.as_deref(), Some(Path::new("/trees/proj/fix")));
     assert_eq!(opts.model.as_deref(), Some("openai/gpt-5"));
     assert_eq!(opts.worktree, WorktreeChoice::Off);
+    assert!(!opts.unsaved);
     assert_opened_alike(&opts.open, &asked);
+}
+
+/// One that is not kept is not kept in the worktree either.
+#[test]
+fn the_replacement_of_an_unsaved_session_is_unsaved() {
+    let deferred = deferred_as(&OpenOptions::default(), true);
+    let opts = replacement(&deferred, Path::new("/trees/x"), String::new(), None);
+    assert!(opts.unsaved);
 }
 
 /// A model switched before the first prompt may not take the level the session
@@ -1647,7 +1667,8 @@ fn the_replacement_in_a_worktree_is_opened_like_the_session_it_replaces() {
 fn a_replacement_does_not_insist_on_an_effort_no_longer_in_force() {
     let asked = every_option(Arc::default());
     for in_force in [Some("low"), None] {
-        let opts = replacement(&asked, Path::new("/trees/x"), String::new(), in_force);
+        let deferred = deferred_as(&asked, false);
+        let opts = replacement(&deferred, Path::new("/trees/x"), String::new(), in_force);
         assert_eq!(opts.open.effort, None, "{in_force:?}");
         assert_eq!(opts.model, None, "a session that names no model asks none");
         assert_eq!(opts.open.params, asked.params);

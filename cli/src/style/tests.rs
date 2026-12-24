@@ -104,3 +104,13 @@ fn the_first_adopted_theme_is_kept() {
     adopt(&Theme::dark());
     assert_eq!(theme_of_words(THEME.get()).name(), "light");
 }
+
+/// A backtick is a character of the command, which without it does something else.
+#[test]
+fn what_is_there_to_copy_keeps_its_backticks() {
+    assert_eq!(literal("run git -C 'a`b'"), "run git -C 'a`b'");
+    assert_eq!(
+        literal("a\u{1b}[31mb"),
+        servo_agent_sdk::display_safe("a\u{1b}[31mb")
+    );
+}
