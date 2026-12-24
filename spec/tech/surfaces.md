@@ -78,7 +78,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo doctor [--json \| -d \| --diagnostic]` | Check the install, configuration and its sources, plugins, credentials (`S288`), workspace trust, permissions (the mode, how many entries there are, and a warning when file entries are checked in commands only), terminal capability, Git, and the local log in that fixed order, never reading secret values or the keychain, starting a session, writing state, or making a network request. Human output aligns `<id>  STATUS  <summary>` under `Servo doctor: <status>` and `version: <servo --version line>`, with indented `- <detail>` rows and `hint:` lines; `--json` prints the bounded `schema_version: 1` report (`schema_version`, `version`, `status`, and fixed-order `checks`, each with `id`, `status`, `summary`, `hint`, and `data`) even when a check fails; `-d`/`--diagnostic` prints an ASCII-safe, 32 KiB-bounded plain bundle with home paths normalized to `~`, check data JSON, and a truncation marker past the cap. Statuses are `pass`, `warn`, `fail`, and `skip`; overall status is `fail` if any check fails, else `warn` if any warns, else `pass`; exit `1` only for `fail` and `0` otherwise. Outside a Git repository trust is skipped and Git reports no repository instead of failing. Config and plugin checks use collecting loaders so every problem is reported at once; `-d` and `--json` conflict. Visible in `servo help` and allowed under `SERVO_BASH` |
 | `servo run [-r\|--resume[=ID]] [--effort LEVEL\|--thinking LEVEL] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one a person started in this directory |
 
-These smaller commands are planned (`F170`). The owner accepted them as ideas, and each contract goes to
+These smaller commands are planned (`F170`, `F171`). The owner accepted them as ideas, and each contract goes to
 the owner before it is built:
 
 | Command | Behavior |
@@ -88,6 +88,7 @@ the owner before it is built:
 | `servo mcp enable <name>` / `servo mcp disable <name>` | Turn one server off and on again without deleting its entry |
 | `servo usage --here` | Count only the sessions of this project, which is the repository with all of its worktrees, as in `servo session search --here` |
 | `servo permissions check "<command>"` | Say which entry or mode decides a command and which file it is in, without running it. `/permissions` stays the view of the open session |
+| `servo completions <zsh\|bash\|fish>` | Print a script that completes commands, flags, and what is stored here, such as session IDs (`F171`) |
 
 Commands group by subject rather than by kind: everything about stored sessions is under
 `session`. A sub-command is only ever named in its parent's page, so the index stays one
