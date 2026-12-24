@@ -337,6 +337,11 @@ impl ModelCatalog {
         ModelFacts::agreed(&listings)
     }
 
+    /// Whether it lists no model, as before the first refresh.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.facts.is_empty()
+    }
+
     /// What the catalog says models charge, looked up by the same provider rule as
     /// [`context_window`](Self::context_window), except that a model any provider
     /// lists without a usable price is never priced by agreement.

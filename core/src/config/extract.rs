@@ -1000,7 +1000,8 @@ fn refuse_undeclared_knobs(
 /// A fact the catalog does not state refuses nothing, and a knob the model's
 /// `request_params` names is the person overriding the catalog, which they may.
 /// The one exception is a JSON `response_format` on `interactions`: that API takes
-/// it together with tools on only some models, so one of the two has to say so.
+/// it together with tools on only some models, so one of the two has to say so once
+/// there is a catalog to ask.
 /// The hint names `cache`, the file `catalog` was read from: the catalog is
 /// refreshed only after a config loads, so a wrong fact would otherwise refuse
 /// every load with no way to find where it came from.
@@ -1031,7 +1032,8 @@ pub(super) fn check_request_against_catalog(
                 let unstated = provider.api == INTERACTIONS_API
                     && knob == RequestParam::ResponseFormat
                     && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
-                    && facts.structured_output.is_none();
+                    && facts.structured_output.is_none()
+                    && !catalog.is_empty();
                 if (lacks.is_none() && !unstated) || declared.is_some_and(|set| set.contains(&knob))
                 {
                     continue;

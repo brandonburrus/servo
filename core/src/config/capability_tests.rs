@@ -648,6 +648,28 @@ mod catalog_refusals {
             .expect("another knob is not held to it");
     }
 
+    /// The catalog is fetched only after a config loads, so refusing one here would
+    /// keep it from ever being fetched.
+    #[test]
+    fn interactions_takes_a_json_format_before_there_is_a_catalog() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.json");
+        let value = json!({
+            "model": {"default": "google/gemini.x"},
+            "providers": {"google": {
+                "api": "interactions", "base_url": "https://x.test/v1", "api_key_env": "K",
+                "models": {"gemini.x": {"request": {"response_format": "json_object"}}}
+            }}
+        });
+        std::fs::write(&path, value.to_string()).expect("write");
+        let home = dir.path().join("servo");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "test")
+            .with_env("SERVO_HOME", home.to_str().expect("utf-8"));
+        load(&sources, None).expect("nothing is known yet");
+    }
+
     #[test]
     fn a_knob_the_catalog_has_no_fact_about_is_sent_whatever_it_says_of_tools() {
         let no_tools = catalog_of(&json!({"tool_call": false, "structured_output": false}));
