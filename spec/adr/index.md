@@ -78,3 +78,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0063 | 2026-12-22 |
 | 0065 | [The trust fingerprint leaves out the repository's own linked worktrees](0065-trust-walk-skips-linked-worktrees.md) | Accepted, amends 0043 | 2026-12-23 |
 | 0066 | [Compaction keeps the conversation and asks the summarizer directly](0066-compaction-keeps-the-conversation.md) | Accepted, amends 0019, 0029 | 2026-12-23 |
+| 0076 | [The system prompt states nothing that changes by itself](0076-the-prompt-states-nothing-that-changes-by-itself.md) | Accepted | 2026-12-23 |

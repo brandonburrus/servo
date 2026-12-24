@@ -21,7 +21,7 @@ fn catalog(skills: &[(&str, &str)]) -> Catalog {
 }
 
 fn env() -> PromptEnv {
-    PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17")
+    PromptEnv::new("macos", "aarch64", "/repo")
 }
 
 #[tokio::test]

@@ -869,14 +869,14 @@ pub(crate) fn capture_terminal(env: &BTreeMap<String, String>) -> TerminalFacts 
 }
 
 #[cfg(feature = "tui")]
-fn terminal_size() -> Option<(u16, u16)> {
+pub(crate) fn terminal_size() -> Option<(u16, u16)> {
     crossterm::terminal::size()
         .ok()
         .filter(|(columns, rows)| *columns > 0 && *rows > 0)
 }
 
 #[cfg(not(feature = "tui"))]
-fn terminal_size() -> Option<(u16, u16)> {
+pub(crate) fn terminal_size() -> Option<(u16, u16)> {
     None
 }
 

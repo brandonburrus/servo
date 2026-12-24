@@ -608,8 +608,8 @@ pub trait Frontend: Send + Sync + 'static {
 /// a choice has room for, looked at and left. Nothing on it is logged and nothing on
 /// it reaches the model.
 ///
-/// A frontend builds none of its own; a command builds one with [`Page::text`] or
-/// [`Page::table`]. The struct is `#[non_exhaustive]` so that a field added later does
+/// A frontend builds none of its own; a command builds one with [`Page::text`],
+/// [`Page::parts`], or [`Page::table`]. The struct is `#[non_exhaustive]` so that a field added later does
 /// not stop a frontend from compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -627,6 +627,15 @@ impl Page {
         Self {
             title: title.into(),
             content: PageContent::Text(text.into()),
+        }
+    }
+
+    /// A page of text in parts, drawn one under the other.
+    #[must_use]
+    pub fn parts(title: impl Into<String>, parts: Vec<PagePart>) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Parts(parts),
         }
     }
 
@@ -654,6 +663,9 @@ pub enum PageContent {
     /// Text drawn exactly as given: wrapped to the width, never cut, scrolled. It is
     /// not Markdown, so what a record says is what the person reads.
     Text(String),
+    /// Text in parts, wrapped and scrolled as one, each beginning on a line of its
+    /// own.
+    Parts(Vec<PagePart>),
     /// Rows under column headings. The person moves through the rows and opens one
     /// that has a detail, which is shown as text and closed back to the table.
     Table {
@@ -662,6 +674,26 @@ pub enum PageContent {
         /// One line each, in the order given.
         rows: Vec<PageRow>,
     },
+}
+
+/// One part of a page of [`PageContent::Parts`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PagePart {
+    /// What is being read, drawn exactly as given.
+    Text {
+        text: String,
+        /// What the part is called, drawn at the right of its first line and again
+        /// at the top while it is scrolled through.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        marker: Option<String>,
+    },
+    /// Words about what is being read, drawn dimmed so they are not taken for it.
+    Note { text: String },
+    /// A line across the page.
+    Rule,
 }
 
 /// What opening a [`PageRow`] shows, as text drawn exactly as given.

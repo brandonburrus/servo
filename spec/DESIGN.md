@@ -1134,6 +1134,14 @@ at the size of the band, so the two read as one kind of object.
   command can neither move the cursor, reorder what is being read, nor hide text from
   the reader. The zero-width joiner is the one exception: an emoji sequence is made
   with it.
+- **A page of parts says which part is being read.** Text about the thing read is
+  `DIM`, so the thing itself is the only text in the page's own ink. A rule is one
+  `FAINT` `─` line across the box. A named part carries its marker, such as
+  `[core.base]`, in `DIM` at the right edge of its first row. A first row that
+  leaves no two cells before the marker gives the marker a row of its own above
+  it. While the view starts inside a named part, below its marker, the first row
+  of the box holds the marker alone and the text starts under it, so a long part
+  is still named and no text is ever covered.
 - **It never reaches the model or the log.** A page is looked at and left.
 
 ### `/help` listing

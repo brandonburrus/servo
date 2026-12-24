@@ -10,7 +10,7 @@ fn index(definitions: Vec<Definition>) -> Option<DefinitionIndex> {
 }
 
 fn env() -> PromptEnv {
-    PromptEnv::new("macos", "aarch64", "/repo", "2026-12-23")
+    PromptEnv::new("macos", "aarch64", "/repo")
 }
 
 #[tokio::test]

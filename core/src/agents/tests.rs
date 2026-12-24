@@ -324,7 +324,7 @@ impl World {
             reasoning_effort: None,
         };
         let prompt = futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-23"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,

@@ -157,7 +157,7 @@ pub use executor::{
 #[cfg(feature = "plugin")]
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, NewSession,
-    Page, PageContent, PageDetail, PageRow, PromptAdornment, PromptAdornmentEnv,
+    Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
     PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
     StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
 };
@@ -231,9 +231,9 @@ pub use secrets::{
 #[cfg(feature = "plugin")]
 pub use session::{
     Activity, ApprovalReport, ChildSpec, Delivery, EventStream, HistoryPage, InspectedMessage,
-    Inspection, ModelInfo, Moment, PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd,
-    SessionDriver, SessionHandle, SessionOps, SessionRef, Spawned, StoredRecord, StreamItem,
-    SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom, Watched,
+    Inspection, ModelInfo, Moment, PromptReport, PromptSection, PromptSize, ReasoningInfo,
+    ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef, Spawned,
+    StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom, Watched,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{

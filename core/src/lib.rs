@@ -71,7 +71,7 @@ pub use child::{
     Hosting, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext, commands_from,
     granted_from,
 };
-pub use clock::{rfc3339_millis, today};
+pub use clock::rfc3339_millis;
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Config,
     ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError, ConfigLayerDiagnosis,

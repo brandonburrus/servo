@@ -3279,6 +3279,65 @@
       ],
       "type": "object"
     },
+    "PagePart": {
+      "description": "One part of a page of [`PageContent::Parts`].",
+      "oneOf": [
+        {
+          "description": "What is being read, drawn exactly as given.",
+          "properties": {
+            "marker": {
+              "description": "What the part is called, drawn at the right of its first line and again\nat the top while it is scrolled through.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words about what is being read, drawn dimmed so they are not taken for it.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "note",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line across the page.",
+          "properties": {
+            "type": {
+              "const": "rule",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Phase": {
       "description": "Whether the session is at work.",
       "oneOf": [
@@ -3515,6 +3574,13 @@
           },
           "type": "array"
         },
+        "sections": {
+          "description": "Where each contribution's block stands in [`Self::text`], in the order they\nstand, without the blank lines that join them. Empty when a redaction\nstraddled two blocks, which leaves no range to trust, and for an agent that\nsends its parent's prompt as it was.",
+          "items": {
+            "$ref": "#/$defs/PromptSection"
+          },
+          "type": "array"
+        },
         "system_prompt_warn_limit": {
           "description": "The `budgets.system_prompt_warn_limit` the prompt is measured against.",
           "format": "uint64",
@@ -3561,6 +3627,33 @@
         "base_tokens",
         "base_budget_tokens",
         "system_prompt_warn_limit"
+      ],
+      "type": "object"
+    },
+    "PromptSection": {
+      "description": "Where one contribution's block stands in [`PromptReport::text`].\n\nBuilt with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a\nfield added later does not stop a frontend from compiling.",
+      "properties": {
+        "end": {
+          "description": "The byte after the block's last.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The contribution id, such as `core.base`. One that rendered two blocks is\nnamed by two sections.",
+          "type": "string"
+        },
+        "start": {
+          "description": "The byte of the text the block begins at.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "start",
+        "end"
       ],
       "type": "object"
     },
@@ -4383,6 +4476,25 @@
           "required": [
             "type",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/PagePart"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "parts",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "parts"
           ],
           "type": "object"
         },

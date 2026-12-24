@@ -311,7 +311,7 @@ fn session_named_reasoning(
             reasoning_effort: None,
         },
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,

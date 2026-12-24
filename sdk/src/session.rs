@@ -817,6 +817,35 @@ impl PromptSize {
     }
 }
 
+/// Where one contribution's block stands in [`PromptReport::text`].
+///
+/// Built with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a
+/// field added later does not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PromptSection {
+    /// The contribution id, such as `core.base`. One that rendered two blocks is
+    /// named by two sections.
+    pub id: String,
+    /// The byte of the text the block begins at.
+    pub start: usize,
+    /// The byte after the block's last.
+    pub end: usize,
+}
+
+impl PromptSection {
+    /// The block of `id` that stands from byte `start` up to byte `end`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, start: usize, end: usize) -> Self {
+        Self {
+            id: id.into(),
+            start,
+            end,
+        }
+    }
+}
+
 /// A session's system prompt and what it costs, for [`SessionHandle::system_prompt`].
 ///
 /// The struct is `#[non_exhaustive]` so that a field added later does not stop a
@@ -831,6 +860,12 @@ pub struct PromptReport {
     /// command index the model reads, and `core.base` is the part every session pays.
     /// A secret redacted from the prompt does not change what these measured.
     pub contributions: Vec<PromptSize>,
+    /// Where each contribution's block stands in [`Self::text`], in the order they
+    /// stand, without the blank lines that join them. Empty when a redaction
+    /// straddled two blocks, which leaves no range to trust, and for an agent that
+    /// sends its parent's prompt as it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<PromptSection>,
     /// One entry per tool definition sent beside the prompt. Empty for a session
     /// that was started without tools.
     pub tools: Vec<PromptSize>,

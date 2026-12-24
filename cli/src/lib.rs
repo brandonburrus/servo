@@ -266,7 +266,14 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
     } else {
         // The report already ends with the budget warning, so saying it here too
         // would print it twice on a terminal.
-        printed(|out| out.text(inspect::human(&prompt, &tools)))
+        printed(|out| {
+            out.text(inspect::human(
+                &prompt,
+                &tools,
+                inspect::width(),
+                &style::stdout_ink(),
+            ))
+        })
     }
 }
 

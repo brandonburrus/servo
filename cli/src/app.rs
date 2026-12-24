@@ -18,7 +18,7 @@ use servo_agent_core::{
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
     ProjectConfigPolicy, ProjectContent, Prompt, PromptSetup, RedactionBoundary, Shell,
     ShellSettings, Sources, TrustStore, TuiConfig, load_prompt_config, load_tui_config, render,
-    render_with_blocks, today,
+    render_with_blocks,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
@@ -455,7 +455,7 @@ fn render_for(
 /// What a prompt is filled in with: the machine it renders on, the directory the
 /// session it belongs to runs in, and the commands that session offers.
 fn env_for(cwd: &str, index: &[IndexEntry]) -> PromptEnv {
-    PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd, today())
+    PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd)
         .with_commands(index.iter().map(|entry| entry.name.clone()).collect())
 }
 

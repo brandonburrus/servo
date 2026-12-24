@@ -79,7 +79,7 @@ fn warnings(contributions: &Contributions) -> Vec<&str> {
 }
 
 fn block(contributions: &Contributions) -> Option<String> {
-    let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-23");
+    let env = PromptEnv::new("macos", "aarch64", "/repo");
     let registered = contributions.prompts().first()?;
     futures::FutureExt::now_or_never(registered.item().render(&env))
         .expect("the block waits on nothing")
