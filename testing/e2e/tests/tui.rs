@@ -2328,7 +2328,10 @@ fn a_commands_arguments_are_completed_as_they_are_typed() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
 
-    surface.type_at("/help rese");
+    // `resu` begins `resume`. A line no row begins with would only complete if Tab
+    // landed before its own, empty answer replaced the rows for a shorter one.
+    surface.type_at("/help resu");
+    surface.wait_for("/help resu");
     surface.wait_for("Arguments");
     surface.type_at("\t");
     surface.wait_for("/help resume");
