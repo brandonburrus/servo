@@ -64,6 +64,29 @@ fn a_modified_key_scrolls_or_edits_and_never_answers() {
     );
 }
 
+/// The reader can find nothing left to read between a box being folded in and the frame
+/// that shows it, and what is typed in that gap was typed at whatever was there before.
+#[test]
+fn a_box_the_reader_caught_up_on_before_it_was_drawn_takes_no_key() {
+    let mut app = app();
+    app.apply(started_with("touch /opt/out/a"));
+    app.apply(asked(narrow()));
+    let pick = |app: &App| app.approval.as_ref().expect("a box").pick;
+
+    app.caught_up();
+    drawn(&mut app, 80, 24);
+    pressed(&mut app, KeyCode::Down);
+    assert_eq!(
+        pick(&app),
+        0,
+        "it was not on screen when the reader caught up"
+    );
+
+    app.caught_up();
+    pressed(&mut app, KeyCode::Down);
+    assert_eq!(pick(&app), 1);
+}
+
 #[test]
 fn only_the_choices_that_were_drawn_can_be_taken() {
     let mut app = app();
