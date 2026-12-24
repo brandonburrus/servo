@@ -64,6 +64,7 @@ Its second phase gets a new order. Today the crates are published first and the 
 - **Published files cannot be swapped.** The repository has GitHub's immutable releases turned on,
   which locks the files and the tag when a release is published. The skill refuses to publish while
   the setting is off.
+- **The page of the [web interface](web.md#how-it-is-built)** is planned to be built once, in a job of its own, for all four binaries.
 - **The workflow holds no secret.** Only its last job may write: `contents: write` for the upload,
   and `id-token: write` with `attestations: write` for the attestation. Every action is pinned to a
   commit.

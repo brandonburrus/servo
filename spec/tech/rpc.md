@@ -25,7 +25,7 @@ app  <-- JSON-RPC over stdin and stdout -->  servo rpc  <-- session connection -
 ```
 
 The owner approved the command, its methods, and the form of a block, as below. A change to one goes back to the
-owner before it is built.
+owner before it is built. The additions for the [web interface](web.md#what-the-server-does) are not approved yet.
 
 ## The process
 
@@ -80,10 +80,12 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 | Method | Params | Answer |
 |---|---|---|
-| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`. Each has what `servo session ls --json` gives, and `state`, `line`, `agents`, and `since` when it runs |
+| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`. Each has what `servo session ls --json` gives, and `state`, `line`, `agents`, and `since` when it runs, with `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | Blocks of a stored session, from its log. It starts no host, asks no trust, and runs nothing |
-| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, and `answers?` | `handle`, `id`, `warnings`, or `needs` |
+| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, and `answers?` | `handle`, `id`, `warnings`, or `needs` |
+| `folders.list` | `path?` | The folders inside one, and which are repositories. Without a path, the projects of stored sessions and the home folder. It lists no files. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
+| `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.close` | `handle` | `{}`. Leaves it running, as `/detach` does |
 | `sessions.stop` | `id` | `{}` |
 | `sessions.search` | as `servo session search` | The same results |
@@ -101,6 +103,10 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 - **`as` is `surface` or `preview`**, `surface` when left out. Only a surface counts as somebody
   being there. An app that answers from a notification, or shows a session that the owner is not in
   front of, opens it as a preview, so `session.on_ask_detached` keeps its meaning.
+- **`sessions.present` changes that later**, and says whether the owner has the session in view. A
+  change to `preview` is leaving, as with `/detach`.
+- **`on_lost: "detach"`** makes an app that disappears count as detached, whatever
+  `session.on_disconnect` says.
 
 **`needs` is a question the app has to ask first.** The app shows it and calls `sessions.open` again
 with the reply in `answers`:
@@ -192,6 +198,8 @@ shows the same conversation.
 | `complete` | Finishes an `@` file, a skill, a slash command, and a command's arguments. Files and skills were planned for `F136` |
 | `output.read` | A command's full output, in ranges. The terminal reads the file itself today |
 | `blob.read` | An attached file or an image, to show it |
+| `present` | Whether the client is a surface or a preview, whether the owner has it in view, and what its loss means. The terminal reports its focus with it |
+| `send_id?` in `send` and `steer` | An ID the client made, kept in the log. A second message with it is not sent, and gets the answer of the first |
 | `ui.progress` | What a long slash command such as `/compact` is doing. It is dropped today |
 | `warnings` in the answer to `open` | What startup had to say |
 | `data` for changes, cost, and agents | What `Changes` and `Agents` show. They come with `F125` and `F136`, as [planned](detached-sessions.md#the-connection) |
@@ -204,7 +212,7 @@ A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.a
 
 - **`servo rpc` is the owner.** It can approve commands, read every session, and change config. It
   accepts only what comes over its own input, and opens no port.
-- **An app that lets others in has to guard the door itself**, as the web interface does (`F71`).
+- **An app that lets others in has to guard the door itself**, as the [web interface](web.md) does.
 - **Text is redacted before it leaves a host**, and a key can be set and never read back. A picture
   or a PDF is sent as it is, since redaction never reads a file.
 - **Limits**: 64 sessions open at once, 16 calls waiting for each. Past that a call fails with
@@ -265,4 +273,4 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 
 - **A public, stable API for other people's programs.** The protocol is for Servo's own apps until a
   version says otherwise. Scripts have `servo run` and `servo session send`.
-- **Serving a network port.** That is the web interface (`F71`).
+- **Serving a network port.** That is the [web interface](web.md).

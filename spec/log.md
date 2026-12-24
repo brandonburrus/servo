@@ -71,6 +71,13 @@
   [automations](tech/automations.md) (`F100`, with `S732` to `S734`) and
   [ADR-0083](adr/0083-automations-run-from-a-small-service.md): one file each, started by a time or by a check that the model can
   write, sent to a new session, one that goes on, or wherever a small model decides. Webhooks are parked.
+- Drafted the [web interface](tech/web.md) (`F71`, with `S735` to `S737`) and
+  [ADR-0084](adr/0084-the-web-interface-signs-in-with-a-key.md). `servo web` listens on loopback only, and
+  other devices come through Tailscale or SSH. That settles a contradiction between the roadmap and the command
+  table, which allowed any address behind a flag. A browser is let in with a one-time code and is known by a key
+  from then on, because browsers send a `localhost` cookie to every port, the owner's dev servers included. Changes
+  and agents (`F163`) come in a second release, which the Linux app waits for, and passkeys (`F162`) are planned
+  as the later default. [`servo rpc`](tech/rpc.md) gains `folders.list` and a way to change how a session is open.
 
 ## 2026-12-23
 

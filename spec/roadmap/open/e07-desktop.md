@@ -27,7 +27,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S727** — Show sessions in widgets.
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
   - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
-- [ ] **F160 — Linux app** (M18) (P3) (after `F71`)
+- [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`)
   - [ ] **S730** — Put the web interface in a window of its own on Linux, with notifications, and package it.
 - [ ] **F161 — Windows app** (M21) (P5) (after `F160`, `F41`)
   - [ ] **S731** — Offer the same app on Windows, once Servo runs there.

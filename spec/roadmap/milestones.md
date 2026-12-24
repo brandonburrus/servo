@@ -131,9 +131,10 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Let the model write a check, approve it, and have it start a run.
   - [ ] Answer a run that waits, and reach a day's limit.
 - [ ] **M16 — Web interface.** Use Servo from a browser. **Requires:** `F71`.
-  It needs a design first. It is built on `servo rpc` (`F157`), and the Linux and Windows apps share it. Diff review with accept and reject (`F115`) is assigned here and does not gate the milestone.
+  The design is the [web interface](../tech/web.md). Its tests are the acceptance test. It is built on `servo rpc` (`F157`), and the Linux and Windows apps share it. Changes and agents (`F163`) and passkeys (`F162`) follow and do not gate the milestone. Diff review with accept and reject (`F115`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [ ] Send a turn, inspect the result, and interrupt it from the browser.
+  - [ ] Answer a question from a phone.
   - [ ] Refuse everyone else who can reach the address.
 - [ ] **M17 — Canvases.** Show pages, a browser, and panels beside the conversation. **Requires:** `F68`.
   It needs a design first, for the Mac app and the web interface together.

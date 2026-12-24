@@ -85,7 +85,7 @@ flowchart LR
   CORE --> FS[(~/.servo/sessions)]
 ```
 
-- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned [Mac app](tech/mac-app.md) and web interface through [`servo rpc`](tech/rpc.md).
+- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned [Mac app](tech/mac-app.md) and [web interface](tech/web.md) through [`servo rpc`](tech/rpc.md).
 - **Downstream:** the model endpoint, the local shell, the filesystem, and an optional OTLP collector.
 - **Trust boundaries:**
   - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. A refused command can run once more, with more access or unsandboxed, only on an approval ([executors](tech/executors.md#escalation-on-denial)). Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
