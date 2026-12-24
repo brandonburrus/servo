@@ -347,6 +347,9 @@ fn a_script_that_leads_to_the_input_is_unreadable() {
     symlink("direct", work.join("chained")).expect("a link");
     symlink("/dev", work.join("folder")).expect("a link");
     symlink("/usr", work.join("beside")).expect("a link");
+    // Going up in a target leads on from where the link before it does.
+    symlink("folder/../dev/stdin", work.join("climbing")).expect("a link");
+    symlink("/dev/fd", work.join("descriptors")).expect("a link");
     std::fs::write(work.join("build.sh"), "").expect("a script");
     symlink("build.sh", work.join("other")).expect("a link");
     let around = Surroundings {
@@ -360,6 +363,8 @@ fn a_script_that_leads_to_the_input_is_unreadable() {
         ("./chained", true),
         ("folder/stdin", true),
         ("beside/../dev/stdin", true),
+        ("climbing", true),
+        ("descriptors/../std*", true),
         ("build.sh", false),
         ("other", false),
         ("missing", false),

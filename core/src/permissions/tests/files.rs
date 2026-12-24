@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use servo_agent_sdk::{
-    FileRule, PathGlob, PermissionAccess, PermissionCause, PermissionKind, PermissionVerdict,
+    FileRule, PathGlob, PermissionAccess, PermissionCause, PermissionKind, PermissionMode,
+    PermissionVerdict,
 };
 
 use super::guarding;
@@ -485,6 +486,46 @@ fn a_link_is_the_file_it_leads_to_as_well_as_its_own_name() {
             ("echo x > src/main.rs", &["write src/main.rs"]),
         ],
     );
+}
+
+/// `cd` goes up from a link by its name, but not with `-P` or `set -P`, and
+/// `chdir` never does, so both folders are tried.
+#[cfg(unix)]
+#[test]
+fn going_up_from_a_link_also_leads_where_the_kernel_says() {
+    use std::os::unix::fs::symlink;
+
+    let project = project();
+    let work = project.root.join("work");
+    symlink(work.join("migrations/old"), work.join("into")).expect("a link");
+    let one: &[&str] = &["write migrations/1.sql"];
+    project.check(
+        &[rule("migrations/*.sql", WRITE, ASK)],
+        &[
+            ("cd -P into/.. && rm 1.sql", one),
+            ("set -P; cd into; cd ..; rm 1.sql", one),
+            ("env -C into/.. rm 1.sql", one),
+            ("cd into/.. && rm 1.sql", one),
+        ],
+    );
+}
+
+/// An entry that allows a file says nothing of the one a `..` after a link names.
+#[cfg(unix)]
+#[test]
+fn a_redirect_is_not_settled_by_the_name_a_link_climbs_past() {
+    use std::os::unix::fs::symlink;
+
+    let project = project();
+    symlink(project.root.join("home"), project.root.join("work/out")).expect("a link");
+    let policy = Policy {
+        mode: PermissionMode::Manual,
+        files: vec![rule("x", WRITE, PermissionVerdict::Allow)],
+        ..guarding(&[])
+    };
+    let raised = |line: &str| examine(line, &policy, &project.around()).items.len();
+    assert_eq!(raised("> x"), 0);
+    assert_eq!(raised("> out/../x"), 1);
 }
 
 #[test]

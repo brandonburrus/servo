@@ -7,12 +7,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use brush_parser::ast::{self, SourceLocation as _};
 use brush_parser::{ParserOptions, SourceSpan, Token, parse_tokens, uncached_tokenize_str};
-use servo_agent_sdk::PermissionAccess;
+use servo_agent_sdk::{PermissionAccess, resolve_links};
 
 use super::line::{LineCommand, Places, Reading, Redirect, Span, Text, Word};
 use super::links::plain;
@@ -863,6 +863,20 @@ pub(super) fn moved(places: &Places, to: Option<&str>) -> Places {
             None => to.starts_with('/').then(|| PathBuf::from(to)),
         };
         add_place(&mut moved, place);
+    }
+    // With `-P` or `set -P`, and for what calls `chdir` itself, `..` goes up from
+    // where a link leads. Both folders are tried, after those found by name.
+    if Path::new(to)
+        .components()
+        .any(|part| part == Component::ParentDir)
+    {
+        for place in places.iter().flatten() {
+            let joined = place.join(to);
+            let real = resolve_links(&joined);
+            if real != resolve_links(&plain(&joined)) {
+                add_place(&mut moved, Some(real));
+            }
+        }
     }
     moved
 }

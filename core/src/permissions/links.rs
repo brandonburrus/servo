@@ -48,11 +48,14 @@ pub(super) fn hops(path: &Path) -> Vec<PathBuf> {
     let mut path = path.to_path_buf();
     while hops.len() < MOST {
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            // It ends in `..`, and only following what is before says where that is.
+            hops.push(resolve_links(&path));
             break;
         };
         let folder = resolve_links(folder);
         let real = folder.join(name);
-        let next = std::fs::read_link(&real).map(|target| plain(&folder.join(target)));
+        // A `..` in the target stays until the links before it have been followed.
+        let next = std::fs::read_link(&real).map(|target| folder.join(target));
         hops.push(real);
         match next {
             Ok(target) => path = target,

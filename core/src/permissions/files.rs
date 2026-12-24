@@ -91,15 +91,17 @@ pub(super) fn bare(
         };
         let mut paths: Vec<(String, bool)> = Vec::new();
         for place in &redirect.places {
-            let path = match (redirect.target.known(), place) {
-                (Some(text), Some(place)) => plain(&place.join(text)),
-                (Some(text), None) => plain(Path::new(text)),
+            let named = match (redirect.target.known(), place) {
+                (Some(text), Some(place)) => place.join(text),
+                (Some(text), None) => PathBuf::from(text),
                 (None, _) => {
                     paths.push((format!("{}...", redirect.target.lead()), false));
                     continue;
                 }
             };
-            if !settled(&path) || !settled(&links.follow(&path)) {
+            // Links are followed before `..` is taken out, as the kernel does it.
+            let path = plain(&named);
+            if !settled(&path) || !settled(&links.follow(&named)) {
                 let text = path.display().to_string();
                 let itself = path.is_absolute() && names_itself(&path, &text, around);
                 paths.push((text, itself));
