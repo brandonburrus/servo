@@ -1566,3 +1566,14 @@ fn a_removal_says_what_it_takes_and_forces_only_for_what_is_not_committed() {
         "deletes at least 5000 uncommitted files and 2 commits"
     );
 }
+
+#[tokio::test]
+async fn a_session_left_mid_turn_closes_as_interrupted_without_waiting_for_it() {
+    let here = Path::new("/");
+    let busy = inside(here, |session| session.busy = true);
+    assert_eq!(ended_as(&*busy).await, EndReason::Interrupted);
+    let failed = inside(here, |session| session.ended = Some(TurnReason::Error));
+    assert_eq!(ended_as(&*failed).await, EndReason::Error);
+    let fresh = inside(here, |_| {});
+    assert_eq!(ended_as(&*fresh).await, EndReason::Completed);
+}

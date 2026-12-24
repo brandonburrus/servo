@@ -5065,6 +5065,45 @@ fn the_worktree_servo_was_started_in_can_be_removed() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// What a removal takes is read on a page when it is too long to read around the
+/// list, and the list behind it still starts on keeping the worktree.
+#[test]
+fn a_long_removal_report_opens_on_a_page_before_the_list() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git_in(
+        &repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("/worktree new fix\r");
+    surface.wait_for("Opened a new session in");
+    let worktree = home.join(".servo/worktrees/proj/agents/fix");
+    for number in 0..12 {
+        std::fs::write(worktree.join(format!("note-{number}")), "x").expect("a file");
+    }
+    surface.type_at("/worktree rm agents/fix\r");
+    surface.wait_for("What removing this worktree takes");
+    surface.press_until_gone("\u{1b}", "What removing this worktree takes");
+    surface.wait_for("Remove worktree");
+    surface.press_until_gone("\r", "Remove worktree");
+    surface.wait_for("Nothing was removed");
+    assert!(worktree.join("note-0").exists());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// An automatic worktree that does not come out trusted says which file differs,
 /// as the one `/worktree new` makes does: here the checkout's skill has an edit
 /// that was trusted but never committed.

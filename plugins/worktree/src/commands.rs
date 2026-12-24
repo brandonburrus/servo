@@ -37,6 +37,11 @@ struct Confirmed {
 /// How the session being left ended, read as a surface reads it when it
 /// switches: the turn it last ran, else the one its log already had.
 async fn ended_as(session: &dyn SessionHandle) -> EndReason {
+    // A turn that started during the switch is abandoned by the close. Waiting
+    // for it here could wait on an approval no surface is left to answer.
+    if running(session).await {
+        return EndReason::Interrupted;
+    }
     let reason = match session.wait_idle().await {
         Ok(outcome) => Some(outcome.reason),
         Err(_) => session
@@ -478,7 +483,7 @@ impl WorktreeCommand {
             if let Err(error) = closed {
                 services.warn(&Warning::new(
                     format!("the worktree is kept, because the session being left did not close cleanly: {error}"),
-                    format!("once nothing is using it, run /worktree rm {}", self.shown(&entry.path)),
+                    format!("once nothing is using it, run /worktree rm {}", entry.path.display()),
                 ));
                 return Ok(());
             }
