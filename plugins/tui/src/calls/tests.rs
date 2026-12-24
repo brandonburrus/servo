@@ -2,12 +2,14 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{
     CommittedPayload, ContentPart, Denial, Error, Escalation, FrontendServices, MsgId,
     PermissionCause, PermissionItem, PermissionMode, PermissionVerdict, TurnId, TurnReason,
 };
+use tokio::time::Instant;
 
 use crate::agents::fake::FakeTree;
 use crate::opening::tests::{Desk, settled};
@@ -500,4 +502,240 @@ async fn jobs_are_stopped_without_holding_the_loop() {
         assert_eq!(screen.contains("could not force-stop"), refused, "{screen}");
         assert_eq!(asked(&session, "stop jobs"), 1);
     }
+}
+
+impl Desk {
+    fn busy(&self) -> bool {
+        self.shared.app().status.busy()
+    }
+
+    async fn rests(&self) {
+        self.until("at rest", |desk| !desk.busy()).await;
+    }
+
+    /// End the turn without the event that closes it, which a log that cannot be written
+    /// drops.
+    fn ends_unsaid(&self, reason: TurnReason) {
+        let session = self.host.session();
+        *session.ends.lock().expect("not poisoned") = reason;
+        session.turn.send_replace(false);
+    }
+}
+
+fn note(session: &FakeTree) {
+    session.commit(CommittedPayload::ReasoningChanged {
+        reasoning_effort: None,
+    });
+}
+
+/// The last events of a turn are still collected once it is over, and the person watches
+/// and types meanwhile. However many keep coming, the turn is over after two seconds.
+#[tokio::test(start_paused = true)]
+async fn a_turn_whose_close_never_arrives_settles_in_two_seconds_with_frames_drawn() {
+    let desk = working().await;
+    let began = Instant::now();
+    desk.ends_unsaid(TurnReason::Completed);
+    for letter in "typing away".chars() {
+        let frames = desk.shared.drawn().len();
+        desk.writes(&letter.to_string());
+        note(desk.host.session());
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        assert!(desk.busy(), "over after {:?}", began.elapsed());
+        let drawn = desk.shared.drawn().len() - frames;
+        assert!(drawn >= 2, "{drawn} frames after {:?}", began.elapsed());
+    }
+    assert!(desk.screen().contains("typing away"), "{}", desk.screen());
+
+    while desk.busy() {
+        note(desk.host.session());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let took = began.elapsed();
+    assert!(took >= Duration::from_secs(2), "{took:?}");
+    assert!(took < Duration::from_millis(2100), "{took:?}");
+}
+
+/// The wait is for events that are on their way, and it ends as soon as none are.
+#[tokio::test(start_paused = true)]
+async fn a_turn_settles_at_its_close_or_once_nothing_more_is_said() {
+    let desk = working().await;
+    let began = Instant::now();
+    desk.ends_unsaid(TurnReason::Completed);
+    desk.rests().await;
+    let took = began.elapsed();
+    assert!(took >= Duration::from_millis(250), "{took:?}");
+    assert!(took < Duration::from_millis(350), "{took:?}");
+
+    let desk = working().await;
+    let began = Instant::now();
+    desk.ends_unsaid(TurnReason::Completed);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(desk.busy());
+    desk.host.session().commit(CommittedPayload::TurnFinished {
+        turn_id: TurnId::new("turn"),
+        reason: TurnReason::Completed,
+        stopped_by: None,
+    });
+    desk.rests().await;
+    let took = began.elapsed();
+    assert!(took < Duration::from_millis(150), "{took:?}");
+}
+
+/// The turn is over and nothing on screen says so yet, so a line sent now can neither
+/// steer it nor be sure of going behind it. It waits to hear how the turn went.
+#[tokio::test(start_paused = true)]
+async fn a_line_sent_while_a_turn_settles_goes_only_when_it_went_well() {
+    for (reason, unsaid, sent, draft) in [
+        (TurnReason::Completed, None, vec!["go", "and this"], ""),
+        (TurnReason::Interrupted, None, vec!["go"], "and this"),
+        (TurnReason::Error, None, vec!["go"], "and this"),
+        (
+            TurnReason::Completed,
+            Some("the session is gone"),
+            vec!["go"],
+            "and this",
+        ),
+    ] {
+        let desk = working().await;
+        let session = Arc::clone(desk.host.session());
+        *session.unsaid.lock().expect("not poisoned") = unsaid.map(str::to_owned);
+        desk.ends_unsaid(reason);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        desk.sends("and this");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(took(&session), ["go"], "{reason:?}: it is not settled");
+        assert_eq!(desk.waiting(), 1, "{reason:?}");
+        desk.shows("and this").await;
+
+        settled().await;
+        assert_eq!(took(&session), sent, "{reason:?}");
+        assert_eq!(desk.shared.app().input.text(), draft, "{reason:?}");
+        assert_eq!(desk.waiting(), 0, "{reason:?}");
+    }
+}
+
+/// Leaving does not wait for a turn to settle, and still says how it went.
+#[tokio::test(start_paused = true)]
+async fn leaving_while_a_turn_settles_exits_on_how_it_ended() {
+    for (reason, unsaid, code) in [
+        (TurnReason::Completed, None, 0),
+        (TurnReason::Error, None, 1),
+        (TurnReason::Completed, Some("the session is gone"), 1),
+    ] {
+        let desk = working().await;
+        *desk.host.session().unsaid.lock().expect("not poisoned") = unsaid.map(str::to_owned);
+        desk.ends_unsaid(reason);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let began = Instant::now();
+        desk.sends("/quit");
+        desk.until("gone", |desk| desk.shared.gone()).await;
+        let took = began.elapsed();
+        assert!(took < Duration::from_millis(150), "{took:?}");
+        assert_eq!(desk.ends().await, Ok(code), "{reason:?}");
+    }
+}
+
+/// A session at rest may still have to say how the line that was let go ended. It is given
+/// the time to, and the person goes on typing, behind what waits already.
+#[tokio::test(start_paused = true)]
+async fn hearing_how_a_held_line_ended_does_not_hold_the_loop() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    *session.exits.lock().expect("not poisoned") = None;
+    session.sits_on("mode Manual");
+    desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    desk.asks("mode Manual").await;
+    desk.sends("!make");
+    desk.sends("then this");
+    desk.until("both wait", |desk| desk.waiting() == 2).await;
+    session.finish_turn(TurnReason::Completed);
+    session.answers("mode Manual", Ok(()));
+    desk.asks("!make").await;
+
+    let began = Instant::now();
+    for letter in "typing".chars() {
+        let frames = desk.shared.drawn().len();
+        desk.writes(&letter.to_string());
+        note(&session);
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        assert!(desk.shared.drawn().len() > frames, "{:?}", began.elapsed());
+        assert_eq!(desk.waiting(), 1, "over after {:?}", began.elapsed());
+    }
+    assert_eq!(desk.shared.app().input.text(), "typing");
+
+    // Nothing says that it went well, so nothing goes after it.
+    settled().await;
+    assert_eq!(took(&session), ["go", "!make"]);
+    assert_eq!(desk.waiting(), 0);
+    desk.draft_is("then this\ntyping").await;
+}
+
+const ASKED: &str = "Still running: 1 turn";
+
+/// The session can still be at work when nothing on screen says so, and it is given a
+/// moment to come to rest before the person is asked. They go on typing in that moment.
+#[tokio::test(start_paused = true)]
+async fn asking_to_leave_is_decided_without_holding_the_loop() {
+    let desk = resting().await;
+    let session = Arc::clone(desk.host.session());
+    session.turn.send_replace(true);
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let began = Instant::now();
+    desk.is_live("half").await;
+    let took_ms = began.elapsed();
+    assert!(took_ms < Duration::from_millis(100), "{took_ms:?}");
+    assert!(!desk.screen().contains(ASKED), "{}", desk.screen());
+
+    desk.shows(ASKED).await;
+    let took_ms = began.elapsed();
+    assert!(took_ms >= Duration::from_millis(250), "{took_ms:?}");
+    assert!(took_ms < Duration::from_millis(350), "{took_ms:?}");
+    assert_eq!(desk.shared.app().input.text(), "half");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_that_comes_to_rest_in_time_is_left_without_a_question() {
+    let desk = resting().await;
+    let session = Arc::clone(desk.host.session());
+    session.turn.send_replace(true);
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!desk.shared.gone());
+    session.turn.send_replace(false);
+    desk.until("gone", |desk| desk.shared.gone()).await;
+    assert_eq!(desk.ends().await, Ok(0));
+}
+
+/// A person who asked to leave has nothing more to send, unless they stay after all, and
+/// then it is theirs to send.
+#[tokio::test(start_paused = true)]
+async fn a_line_sent_after_asking_to_leave_comes_back_with_the_question() {
+    let desk = resting().await;
+    let session = Arc::clone(desk.host.session());
+    session.turn.send_replace(true);
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.sends("one more thing");
+    desk.shows(ASKED).await;
+    assert_eq!(desk.shared.app().input.text(), "one more thing");
+    assert_eq!(desk.waiting(), 0);
+    settled().await;
+    assert!(took(&session).is_empty(), "{:?}", took(&session));
+}
+
+/// A command that is still being started is work too, though nothing on screen says so.
+#[tokio::test(start_paused = true)]
+async fn leaving_while_a_command_is_starting_asks_about_it() {
+    let desk = resting().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("!make");
+    desk.sends("!make");
+    desk.asks("!make").await;
+    desk.sends("/quit");
+    desk.shows("Still running: 1 command").await;
+    settled().await;
+    assert!(!desk.shared.gone());
+
+    // Nothing is left to ask about once it could not start.
+    session.answers("!make", Err(Error::Other("there is no shell".to_owned())));
+    desk.until("gone", |desk| desk.shared.gone()).await;
 }

@@ -3042,9 +3042,19 @@ fn attended(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        leaving: None,
         dirty: false,
         arrived: false,
         resized: false,
+    }
+}
+
+/// Answer a person who asked to leave as the loop does, for as long as it takes to.
+async fn decided(attended: &mut Attended<'_>) {
+    attended.answer_leaving();
+    while attended.leaving.is_some() {
+        tokio::time::sleep(TICK).await;
+        attended.answer_leaving();
     }
 }
 
@@ -3092,7 +3102,7 @@ async fn leaving_asks_exactly_when_something_is_going() {
                 false => attended.act(Action::Quit).await.expect("taken"),
             }
             assert!(!attended.shared.app().quit, "the loop answers, not the key");
-            attended.answer_leaving().await;
+            decided(&mut attended).await;
             assert_eq!(asked_about(&attended).as_deref(), said);
         }
     }
@@ -3105,7 +3115,7 @@ async fn a_queued_agent_is_something_to_ask_about() {
         FakeTree::of([agent("1", "late", AgentState::Queued)]);
     let mut attended = attended(&mut session, Signals::none());
     attended.shared.quit();
-    attended.answer_leaving().await;
+    decided(&mut attended).await;
     assert_eq!(
         asked_about(&attended).as_deref(),
         Some("Still running: 1 agent")
@@ -3121,7 +3131,7 @@ async fn a_shell_command_is_named_as_a_command() {
     let mut attended = attended(&mut session, Signals::none());
     attended.shared.app().person = Some(servo_agent_sdk::CallId::new("call"));
     attended.shared.quit();
-    attended.answer_leaving().await;
+    decided(&mut attended).await;
     assert_eq!(
         asked_about(&attended).as_deref(),
         Some("Still running: 1 command")
@@ -3138,7 +3148,7 @@ async fn a_signal_leaves_without_asking() {
     let mut session: Arc<dyn SessionHandle> = tree;
     let mut attended = attended(&mut session, Signals::raised());
     attended.shared.quit();
-    attended.answer_leaving().await;
+    decided(&mut attended).await;
     assert!(attended.shared.app().quit);
     assert!(attended.shared.app().leaving.is_none());
 }
@@ -3151,7 +3161,7 @@ async fn work_that_ends_under_the_question_answers_it() {
     let mut session: Arc<dyn SessionHandle> = tree.clone();
     let mut attended = attended(&mut session, Signals::none());
     attended.shared.quit();
-    attended.answer_leaving().await;
+    decided(&mut attended).await;
     attended.dirty = false;
     attended.tick();
 

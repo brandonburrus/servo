@@ -137,6 +137,7 @@ async fn attended<'a>(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        leaving: None,
         dirty: false,
         arrived: false,
         resized: false,

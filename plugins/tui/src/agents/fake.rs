@@ -165,6 +165,8 @@ pub(crate) struct FakeTree {
     seq: AtomicU64,
     /// How a turn that is over ended.
     pub(crate) ends: Mutex<TurnReason>,
+    /// Why it cannot say how a turn ended, when it cannot.
+    pub(crate) unsaid: Mutex<Option<String>>,
     /// How a command of the person's ends, or none when nothing is said of it at all.
     pub(crate) exits: Mutex<Option<ExecOutcome>>,
     /// Why it takes no prompt, when it does not.
@@ -207,6 +209,7 @@ impl FakeTree {
             watched: Mutex::default(),
             seq: AtomicU64::new(1000),
             ends: Mutex::new(TurnReason::Completed),
+            unsaid: Mutex::default(),
             exits: Mutex::new(Some(ExecOutcome::new(1, "").with_exit_code(Some(0)))),
             refuses: Mutex::default(),
             heard: Arc::default(),
@@ -446,6 +449,9 @@ impl SessionDriver for FakeTree {
 
     async fn wait_idle(&self) -> Result<TurnOutcome> {
         let _ = self.turn.subscribe().wait_for(|running| !running).await;
+        if let Some(why) = &*lock(&self.unsaid) {
+            return Err(Error::Other(why.clone()));
+        }
         Ok(TurnOutcome::new(TurnId::new("turn"), *lock(&self.ends), ""))
     }
 

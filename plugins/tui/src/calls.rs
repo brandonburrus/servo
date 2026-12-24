@@ -141,6 +141,11 @@ impl Calls {
         self.any(session, |kind| matches!(kind, Kind::Mode | Kind::Shell))
     }
 
+    /// Whether `session` is still starting a command for the person's shell.
+    pub(crate) fn start_a_command(&self, session: &Arc<dyn SessionHandle>) -> bool {
+        self.any(session, |kind| kind == Kind::Shell)
+    }
+
     fn any(&self, session: &Arc<dyn SessionHandle>, is: impl Fn(Kind) -> bool) -> bool {
         self.out
             .iter()

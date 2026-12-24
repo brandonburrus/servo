@@ -30,6 +30,7 @@ use servo_agent_sdk::{
     TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
+use tokio::time::Instant;
 
 use crate::app::{Action, App, Block, Compactor, NoteKind};
 use crate::calls::{Calls, Came, Kind, Landed};
@@ -243,6 +244,7 @@ async fn attend(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        leaving: None,
         dirty: true,
         arrived: false,
         resized: false,
@@ -275,6 +277,8 @@ struct Attended<'a> {
     agents: crate::agents::Watch,
     /// What the command on the line is being asked about its arguments.
     offers: Offers,
+    /// The person asked to leave, and the session may be about to come to rest.
+    leaving: Option<Asked>,
     dirty: bool,
     /// Whether a folded event changed something the screen shows since the last
     /// frame. A burst of deltas folds without drawing; the next tick puts one
@@ -286,13 +290,25 @@ struct Attended<'a> {
     resized: bool,
 }
 
+/// A person who asked to leave, before it is known whether there is something to ask them.
+///
+/// A turn's finish is on the stream before the session counts itself idle, and the surface
+/// runs on another thread than the session, so it can fold the finish and be asked to leave
+/// inside that gap. With nothing in flight on screen the session is given until then to
+/// agree. With a turn in flight it is asked once: the person is leaving mid-turn.
+struct Asked {
+    until: Instant,
+    /// That no line waited then: the ones that do now were sent after it.
+    ahead: bool,
+}
+
 impl Attended<'_> {
     /// Draw, and answer whatever comes next, until the surface is left.
     async fn run(&mut self) -> Result<()> {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            self.answer_leaving().await;
+            self.answer_leaving();
             if self.dirty {
                 // Taking the terminal back from a hook that panicked belongs to
                 // the draw rather than to the loop: a command prints and asks on
@@ -305,7 +321,7 @@ impl Attended<'_> {
             if self.shared.app().quit {
                 break;
             }
-            self.follow_turn().await;
+            self.follow_turn();
             // Ahead of the release, which waits for the answer a box was floated for.
             self.reply.follow(&self.shared);
             if self.release().await? {
@@ -317,12 +333,7 @@ impl Attended<'_> {
                 // Folded without a draw: a burst of deltas is one redraw on the
                 // next tick, not one redraw each.
                 item = self.stream.next() => match item {
-                    Some(item) => {
-                        // What the session answered comes before what it did next: a
-                        // steered line is booked before the turn that read it says so.
-                        self.hear_answers();
-                        self.fold(item);
-                    }
+                    Some(item) => self.take_in(item),
                     None => break,
                 },
                 event = self.shared.next_key() => match event {
@@ -389,18 +400,18 @@ impl Attended<'_> {
     /// Send the next line that was held, once it can go, and say whether anything was
     /// done about the lines that wait.
     async fn release(&mut self) -> Result<bool> {
-        if self.at_rest() {
-            self.hear().await;
-        }
         let idle = self.at_rest();
-        let held = self.monitor.calls.hold_lines(self.session);
+        let unsaid = self.is_owed_an_ending(idle);
+        let held = self.leaving.is_some()
+            || self.monitor.settling.is_some()
+            || self.monitor.calls.hold_lines(self.session);
         let action = {
             let mut app = self.shared.app();
             match held {
                 true => app.waiting.bar(),
                 false => app.waiting.unbar(),
             }
-            app.release(idle)
+            if unsaid { None } else { app.release(idle) }
         };
         match action {
             Some(action) => self.act(action).await.map(|()| true),
@@ -416,32 +427,28 @@ impl Attended<'_> {
         !self.shared.app().status.busy()
             && !self.monitor.calls.busy(self.session)
             && self.monitor.watching.is_none()
+            && self.monitor.settling.is_none()
             && !self.reply.is_waiting()
             && self.session.wait_idle().now_or_never().is_some()
     }
 
-    /// Fold what the session has still to say of how the line that was let go ended,
-    /// until it is said or the stream goes quiet. A session is at rest as soon as it has
-    /// committed an ending, and a stream can answer that nothing is ready while it holds
-    /// it, so a line is not judged on what has been read by chance.
-    async fn hear(&mut self) {
-        // Nothing is released while the person is leaving or a permission question is up,
-        // so there is nothing to judge, and a wait on every pass would hold back the keys
-        // that answer the question.
-        let asking = {
+    /// Whether the session may still be about to say how the line that was let go ended.
+    /// A session is at rest as soon as it has committed an ending, and a stream can answer
+    /// that nothing is ready while it holds it, so a line is not judged on what has been
+    /// read by chance.
+    fn is_owed_an_ending(&mut self, idle: bool) -> bool {
+        let owed = {
             let app = self.shared.app();
-            app.leaving.is_some() || !app.permissions.is_empty()
+            // Nothing is released while the person is leaving or a permission question is
+            // up, so there is nothing to judge.
+            idle && app.leaving.is_none() && app.permissions.is_empty() && app.waiting.unsaid()
         };
-        if asking {
-            return;
+        if !owed {
+            self.monitor.hearing = None;
+            return false;
         }
-        let deadline = tokio::time::Instant::now() + SETTLE;
-        while self.shared.app().waiting.unsaid() {
-            let Some(item) = next_before(&mut self.stream, deadline).await else {
-                break;
-            };
-            self.fold(item);
-        }
+        let hearing = &mut self.monitor.hearing;
+        !hearing.get_or_insert_with(Patience::new).over()
     }
 
     /// Ask the command on the line what finishes its arguments.
@@ -461,6 +468,23 @@ impl Attended<'_> {
                 Arc::clone(self.session),
             ))
         });
+    }
+
+    /// Take in what the session said next.
+    fn take_in(&mut self, item: StreamItem) {
+        // What it answered comes before what it did after that: a steered line is booked
+        // before the turn that read it says so.
+        self.hear_answers();
+        let settling = self.monitor.settling.as_ref();
+        let closes = settling.is_some_and(|settling| {
+            let turn = settling.outcome.as_ref().map(|outcome| &outcome.turn_id);
+            closes_turn(&item, turn)
+        });
+        self.fold(item);
+        self.monitor.heard();
+        if closes {
+            self.settle();
+        }
     }
 
     /// Fold one event in without drawing it.
@@ -495,8 +519,8 @@ impl Attended<'_> {
         }
     }
 
-    /// Watch the running turn, and take in how it ended.
-    async fn follow_turn(&mut self) {
+    /// Watch the running turn, and take in how it ended once it has settled.
+    fn follow_turn(&mut self) {
         // A command the person ran is busy and is no turn: the session has
         // no outcome to report for it, so watching for one would end the
         // run as a turn that could not be reported on.
@@ -507,37 +531,31 @@ impl Attended<'_> {
             let app = self.shared.app();
             app.status.busy() && !app.person_running()
         };
-        if turn_running && self.monitor.watching.is_none() {
-            self.monitor.watch(Arc::clone(self.session));
-        }
-        if self.monitor.watching.is_some() {
-            match self.monitor.settled() {
-                Some(Ok(outcome)) => {
-                    // A turn whose closing event has already been folded is
-                    // over: the surface saw it go idle, and draining for the
-                    // quiet gap would hold the frame open for events it
-                    // already has.
-                    if self.shared.app().status.busy() {
-                        absorb(&mut self.stream, &self.shared, Some(&outcome.turn_id)).await;
-                    }
-                    refresh_reasoning(&self.shared, &**self.session);
-                    refresh_branch(&self.shared, &**self.session);
-                    self.refresh_permissions();
-                    self.shared.app().finished(&outcome);
-                    self.dirty = true;
-                }
-                Some(Err(_)) => {
-                    // A turn the session cannot report an outcome for names no
-                    // turn to stop at, so only what has already arrived is read.
-                    absorb(&mut self.stream, &self.shared, None).await;
-                    refresh_reasoning(&self.shared, &**self.session);
-                    refresh_branch(&self.shared, &**self.session);
-                    self.refresh_permissions();
-                    self.shared.app().unreported();
-                    self.dirty = true;
-                }
-                None => {}
+        if self.monitor.settling.is_none() {
+            if turn_running && self.monitor.watching.is_none() {
+                self.monitor.watch(Arc::clone(self.session));
             }
+            if let Some(ended) = self.monitor.settled() {
+                // A turn whose closing event has already been folded is
+                // over: the surface saw it go idle, and there is nothing
+                // left to collect. One the session cannot report an
+                // outcome for names no turn, so whether it said all it
+                // will is not known.
+                let closed = ended.is_ok() && !self.shared.app().status.busy();
+                self.monitor.settling = Some(Settling {
+                    outcome: ended.ok(),
+                    patience: Patience::new(),
+                    ahead: self.shared.app().waiting.is_empty(),
+                });
+                if closed {
+                    self.settle();
+                }
+            }
+        }
+        // Looked at on every pass, and the clock makes one of those at every tick.
+        let settling = self.monitor.settling.as_ref();
+        if settling.is_some_and(|settling| settling.patience.over()) {
+            self.settle();
         }
         // A prompt a locked send left owed is stored on any pass that finds
         // the surface idle, not only the pass that saw a turn end: the flush
@@ -547,6 +565,18 @@ impl Attended<'_> {
         if !self.shared.app().status.busy() {
             self.shared.app().history.flush();
         }
+    }
+
+    /// Take in the outcome of a turn that has said all it will.
+    fn settle(&mut self) {
+        let Some(settling) = self.monitor.settling.take() else {
+            return;
+        };
+        refresh_reasoning(&self.shared, &**self.session);
+        refresh_branch(&self.shared, &**self.session);
+        self.refresh_permissions();
+        settling.show(&mut self.shared.app());
+        self.dirty = true;
     }
 
     /// Ask the session on screen for something, and go on.
@@ -749,24 +779,52 @@ impl Attended<'_> {
     /// otherwise ask them whether to end what is.
     ///
     /// A signal and a terminal that is gone never ask: nobody is there to answer.
-    async fn answer_leaving(&mut self) {
+    fn answer_leaving(&mut self) {
         if self.signals.shutdown_requested() {
             self.shared.app().quit = true;
             return;
         }
-        if !std::mem::take(&mut self.shared.app().leave) {
+        if std::mem::take(&mut self.shared.app().leave) && self.leaving.is_none() {
+            self.leaving = Some(Asked {
+                until: Instant::now() + QUIET,
+                ahead: self.shared.app().waiting.is_empty(),
+            });
+        }
+        let Some(asked) = &self.leaving else {
+            return;
+        };
+        let turn = self.session.wait_idle().now_or_never().is_none();
+        // Looked at on every pass, and the clock makes one of those at every tick.
+        if turn && !self.shared.app().status.busy() && Instant::now() < asked.until {
             return;
         }
+        let ahead = asked.ahead;
+        self.leaving = None;
         refresh_background(&self.shared, &**self.session);
-        let busy = self.shared.app().status.busy();
-        let turn = outcome_on_leaving(&**self.session, busy).await.is_none();
-        let going = going(&self.shared, turn);
+        let going = self.going(turn);
         let mut app = self.shared.app();
         match going.any() {
-            true => app.leaving = Some(Leaving::new(going)),
+            true => {
+                app.leaving = Some(Leaving::new(going));
+                if ahead {
+                    app.give_back(None);
+                }
+            }
             false => app.quit = true,
         }
         self.dirty = true;
+    }
+
+    /// What leaving now would end, `turn` being whether the session is at work.
+    fn going(&self, turn: bool) -> Going {
+        let app = self.shared.app();
+        let command = app.person_running() || self.monitor.calls.start_a_command(self.session);
+        Going {
+            turns: usize::from(turn && !command),
+            commands: usize::from(command),
+            agents: app.live_agents,
+            jobs: app.background_jobs,
+        }
     }
 
     /// Count again what the question about leaving names, and leave once it is
@@ -778,7 +836,7 @@ impl Attended<'_> {
         }
         let turn =
             self.shared.app().status.busy() || self.session.wait_idle().now_or_never().is_none();
-        let going = going(&self.shared, turn);
+        let going = self.going(turn);
         let mut app = self.shared.app();
         app.quit |= !going.any();
         app.quit
@@ -915,6 +973,10 @@ impl Attended<'_> {
         // before it, and a turn that failed must not exit 0.
         for item in drain(&mut self.stream) {
             self.shared.app().apply(item);
+        }
+        // Nor is a turn that has ended still settling once nobody watches it.
+        if let Some(settling) = self.monitor.settling.take() {
+            settling.show(&mut self.shared.app());
         }
 
         // Only a turn still running has an outcome to wait for; waiting on an idle
@@ -1069,6 +1131,10 @@ pub(crate) fn finish(
 #[derive(Default)]
 struct Monitor {
     watching: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send>>>,
+    /// The turn that has ended and may not have said everything yet.
+    settling: Option<Settling>,
+    /// How long the session is still given to say how the line that was let go ended.
+    hearing: Option<Patience>,
     /// What was asked of the session, and of the ones shown before it.
     calls: Calls,
     /// Whose turn it is to ask about the permission mode ([`Attended::next_mode`]).
@@ -1080,7 +1146,20 @@ impl Monitor {
     /// was asked goes on: an answer it is still owed has to reach it.
     fn put_away(&mut self) {
         self.watching = None;
+        self.settling = None;
+        self.hearing = None;
         self.modes = Arc::default();
+    }
+
+    /// The session said something, so it may have more to say.
+    fn heard(&mut self) {
+        let settling = self
+            .settling
+            .as_mut()
+            .map(|settling| &mut settling.patience);
+        for patience in settling.into_iter().chain(&mut self.hearing) {
+            patience.heard();
+        }
     }
 
     /// Start watching `session` for the turn that is running now.
@@ -1126,6 +1205,69 @@ impl Monitor {
             self.watching = None;
         }
         outcome
+    }
+}
+
+/// A turn that has ended, while its last events are still on their way.
+///
+/// The outcome waits for them: a turn that finishes before they are folded leaves a
+/// `TurnStarted` behind the outcome, and taking the outcome in first would have that event
+/// make the surface busy again for a turn that is over.
+///
+/// It is settled by the event that closes the turn, which is written after everything the
+/// turn did: folding only what a stream happens to answer with would leave a
+/// `ToolFinished` behind, and the outcome settles that command as stopped though it
+/// succeeded. A turn whose closing event never arrives, since a latched log write drops
+/// the rest of its events, settles when its [`Patience`] is over.
+struct Settling {
+    /// How it ended, or none when the session could not say.
+    outcome: Option<TurnOutcome>,
+    patience: Patience,
+    /// That no line waited when it ended: the ones that do now were sent after it.
+    ahead: bool,
+}
+
+impl Settling {
+    /// Show how the turn ended. A line sent since goes only when it went well.
+    fn show(self, app: &mut App) {
+        match &self.outcome {
+            Some(outcome) => app.finished(outcome),
+            None => app.unreported(),
+        }
+        let ending = self
+            .outcome
+            .map_or(Ending::Failed, |outcome| Ending::of_turn(outcome.reason));
+        if self.ahead && ending != Ending::Done {
+            app.give_back(None);
+        }
+    }
+}
+
+/// How long a session at rest is still listened to.
+///
+/// One read is not enough to say that it said everything it will: a stream answers that
+/// nothing is ready while its queue is not empty. It is quiet once it has said nothing for
+/// [`QUIET`], and [`SETTLE`] is as long as it is given however much it goes on saying.
+struct Patience {
+    quiet: Instant,
+    until: Instant,
+}
+
+impl Patience {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            quiet: now + QUIET,
+            until: now + SETTLE,
+        }
+    }
+
+    fn heard(&mut self) {
+        self.quiet = Instant::now() + QUIET;
+    }
+
+    fn over(&self) -> bool {
+        Instant::now() >= self.quiet.min(self.until)
     }
 }
 
@@ -1645,7 +1787,7 @@ async fn race<T>(running: impl Future<Output = T>, cancel: impl Future<Output = 
 /// decides what a key does, and nothing here is a turn.
 async fn attending<T>(shared: &Shared, label: &str, work: impl Future<Output = T>) -> T {
     let ticking = async {
-        let began = tokio::time::Instant::now();
+        let began = Instant::now();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -1837,18 +1979,6 @@ pub(crate) fn beside(session: &dyn SessionHandle) -> (usize, usize) {
     (jobs, load.running + load.queued)
 }
 
-/// What leaving now would end, `turn` being whether the session is at work.
-fn going(shared: &Shared, turn: bool) -> Going {
-    let app = shared.app();
-    let command = app.person_running();
-    Going {
-        turns: usize::from(turn && !command),
-        commands: usize::from(command),
-        agents: app.live_agents,
-        jobs: app.background_jobs,
-    }
-}
-
 /// Put `next` up in place of the session the surface was showing, and give back
 /// the stream that continues where its log already got to.
 async fn switch(
@@ -1997,7 +2127,7 @@ fn route(line: &str) -> (String, &str) {
 /// latched log write drops the rest of its events — is bounded by [`SETTLE`], so
 /// the surface still leaves.
 async fn absorb(stream: &mut EventStream, shared: &Shared, turn: Option<&TurnId>) {
-    let deadline = tokio::time::Instant::now() + SETTLE;
+    let deadline = Instant::now() + SETTLE;
     while let Some(item) = next_before(stream, deadline).await {
         let closes = closes_turn(&item, turn);
         shared.app().apply(item);
@@ -2013,11 +2143,8 @@ async fn absorb(stream: &mut EventStream, shared: &Shared, turn: Option<&TurnId>
 /// answers that nothing is ready while its queue is not empty, so the wait is per
 /// read and the turn is only quiet when a read waited [`QUIET`] and got nothing,
 /// or [`SETTLE`] ran out.
-async fn next_before(
-    stream: &mut EventStream,
-    deadline: tokio::time::Instant,
-) -> Option<StreamItem> {
-    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+async fn next_before(stream: &mut EventStream, deadline: Instant) -> Option<StreamItem> {
+    let left = deadline.saturating_duration_since(Instant::now());
     match tokio::time::timeout(left.min(QUIET), stream.next()).await {
         Ok(Some(item)) => Some(item),
         _ => None,
