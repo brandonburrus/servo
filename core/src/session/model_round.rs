@@ -218,6 +218,8 @@ impl<'a> ModelRound<'a> {
         request.dialect = profile.dialect;
         request.max_output_tokens = profile.max_output_tokens;
         request.cache_ttl = profile.cache_ttl.filter(|_| request.cache_markers);
+        request.cache_key =
+            takes_cache_key(&self.session.settings.api).then(|| self.session.cache_key());
         request
     }
 
@@ -428,6 +430,7 @@ impl<'a> ModelRound<'a> {
             dialect: built.request.dialect,
             max_output_tokens: built.request.max_output_tokens,
             cache_ttl: built.request.cache_ttl,
+            cache_key: built.request.cache_key.clone(),
             thinking_digest: built.thinking_digest.clone(),
         };
         if thinking_rule(&settings.api).is_some() {

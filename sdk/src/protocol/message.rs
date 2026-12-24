@@ -890,6 +890,10 @@ pub struct ModelRequest {
     /// means the provider's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtl>,
+    /// Names the conversation whose prompt cache this request belongs to, for an
+    /// API that takes such a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<String>,
     /// The messages, by index, whose signed or encrypted reasoning goes back to
     /// the provider, for an API that has a rule for when that is allowed.
     ///
@@ -924,6 +928,7 @@ impl ModelRequest {
             dialect: Dialect::default(),
             max_output_tokens: None,
             cache_ttl: None,
+            cache_key: None,
             replay_thinking: BTreeSet::new(),
             media,
         }

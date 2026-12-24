@@ -336,6 +336,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         cache_markers,
         max_output_tokens,
         cache_ttl,
+        cache_key,
         dialect,
         system_prompt_sha256,
         body_sha256,
@@ -415,6 +416,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
     request.dialect = *dialect;
     request.max_output_tokens = *max_output_tokens;
     request.cache_ttl = *cache_ttl;
+    request.cache_key.clone_from(cache_key);
     let to = Recipient {
         api,
         provider,

@@ -61,7 +61,7 @@ use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
-use crate::provider::{signs_text, thinking_rule};
+use crate::provider::{signs_text, takes_cache_key, thinking_rule};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
 use crate::steer::Steering;
@@ -537,6 +537,9 @@ struct IdentityState {
     /// `model.changed`. The record's own mutex cannot be this lock: the write
     /// runs under it, and a sink that reads the record would deadlock.
     settling: Mutex<()>,
+    /// The key of another session's prompt cache this one shares, where it was
+    /// forked from that session or started by it.
+    cache_key: Mutex<Option<String>>,
 }
 
 impl Identity {
@@ -553,6 +556,7 @@ impl Identity {
                 record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(false),
                 settling: Mutex::new(()),
+                cache_key: Mutex::default(),
             }),
         }
     }
@@ -568,6 +572,7 @@ impl Identity {
                 record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(true),
                 settling: Mutex::new(()),
+                cache_key: Mutex::default(),
             }),
         }
     }
@@ -578,6 +583,7 @@ impl Identity {
                 record: Mutex::new(records),
                 written: AtomicBool::new(written),
                 settling: Mutex::new(()),
+                cache_key: Mutex::default(),
             }),
         }
     }
@@ -593,6 +599,23 @@ impl Identity {
             .record
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = records;
+    }
+
+    /// The prompt cache this session shares, when it is not its own.
+    pub(crate) fn cache_key(&self) -> Option<String> {
+        self.state
+            .cache_key
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn share_cache(&self, key: Option<String>) {
+        *self
+            .state
+            .cache_key
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = key;
     }
 
     fn mark_written(&self) {
@@ -1033,6 +1056,10 @@ impl Session {
         session.ids = Ids::starting(recovery.last_counter + 1);
         session.last_usage = measured;
         session.transcript = transcript;
+        // A fork's log starts as a copy, so it goes on in the cache it was cut from.
+        session
+            .identity
+            .share_cache(recorded_cache_key(&log.events));
         session.publish_aside();
         session
     }
@@ -2290,6 +2317,13 @@ impl Session {
         self.identity.ensure_created(&self.emitter);
     }
 
+    /// The key this session's requests name their prompt cache by.
+    fn cache_key(&self) -> String {
+        self.identity
+            .cache_key()
+            .unwrap_or_else(|| self.settings.session_id.to_string())
+    }
+
     /// The record that names this session, for a handle that starts children from it.
     #[must_use]
     pub fn identity(&self) -> Identity {
@@ -2306,6 +2340,7 @@ impl Session {
         let own = self.identity.clone();
         let _settling = identity.settling();
         identity.seal(self.identity_records());
+        identity.share_cache(own.cache_key());
         // Everything a commit raised from here on sees is settled: either the
         // record it is about to write says this session, or the handle it reads
         // finds the record already in the log.
@@ -3838,6 +3873,14 @@ fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::
             EventPayload::ModelResponse { usage, .. } if usage.input_tokens > 0 => Some(*usage),
             _ => None,
         })
+}
+
+/// The prompt cache the last request in the log was sent under.
+fn recorded_cache_key(events: &[servo_agent_sdk::Event]) -> Option<String> {
+    events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::ModelRequest { cache_key, .. } => cache_key.clone(),
+        _ => None,
+    })
 }
 
 /// Why a resumed session's first request cannot read the cache its last one wrote.

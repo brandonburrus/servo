@@ -419,6 +419,13 @@
         "body_sha256": {
           "$ref": "#/$defs/Sha256Hex"
         },
+        "cache_key": {
+          "description": "The conversation whose prompt cache the request was sent under: this\nsession's, or that of the session it was forked from or started by.\nRecorded for an API that takes such a key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cache_markers": {
           "description": "Whether the encoder marked the request for the provider's prompt\ncache. Only the fact is recorded: the markers themselves are part of\nthe wire bytes and never of the transcript. Absent means no markers.",
           "type": "boolean"

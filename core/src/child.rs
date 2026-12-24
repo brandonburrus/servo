@@ -1259,6 +1259,10 @@ async fn build_child(lineage: &Lineage, spec: &ChildSpec, depth: u8) -> Result<S
     if spec.model_role == servo_agent_sdk::ModelRole::Summarizer {
         session.omit_response_format();
     }
+    let cache = hosting.identity.cache_key();
+    session
+        .identity()
+        .share_cache(Some(cache.unwrap_or_else(|| hosting.id.to_string())));
     Ok(session)
 }
 

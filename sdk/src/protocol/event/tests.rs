@@ -612,6 +612,7 @@ fn resume_records_an_effort_override_and_model_request_records_effort() {
 
     let request = EventPayload::ModelRequest {
         cache_ttl: None,
+        cache_key: None,
         max_output_tokens: None,
         thinking_digest: None,
         turn_id: TurnId::from("turn_1"),
@@ -1089,6 +1090,7 @@ fn a_reply_without_either_field_serializes_without_them_and_reads_old_logs() {
 fn a_request_records_a_dialect_only_when_it_is_not_the_default() {
     let request = |dialect| EventPayload::ModelRequest {
         cache_ttl: None,
+        cache_key: None,
         max_output_tokens: None,
         thinking_digest: None,
         turn_id: TurnId::from("turn_1"),
@@ -1243,10 +1245,10 @@ fn an_old_warning_without_a_hint_decodes_with_none() {
     );
 }
 
-/// The fields only an API with signed reasoning records are absent from every
+/// The fields only some APIs need are absent from every
 /// other request, so a log that never used one is unchanged.
 #[test]
-fn a_request_records_its_limit_lifetime_and_digest_only_when_set() {
+fn a_request_records_its_limit_lifetime_key_and_digest_only_when_set() {
     let bare = serde_json::json!({
         "type": "model.request", "turn_id": "turn_1", "req_id": "req_1", "attempt": 1,
         "provider": "anthropic", "api": "messages", "encoder_version": 1, "model": "claude",
@@ -1259,6 +1261,7 @@ fn a_request_records_its_limit_lifetime_and_digest_only_when_set() {
     let mut full = bare;
     full["max_output_tokens"] = serde_json::json!(8192);
     full["cache_ttl"] = serde_json::json!("1h");
+    full["cache_key"] = serde_json::json!("ses_1");
     full["thinking_digest"] = serde_json::json!("fed");
     let read: EventPayload = serde_json::from_value(full.clone()).unwrap();
     let EventPayload::ModelRequest { cache_ttl, .. } = &read else {

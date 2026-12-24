@@ -51,6 +51,11 @@ pub(crate) fn requires_output_limit(api: &str) -> bool {
     api == MESSAGES_API
 }
 
+/// Whether the API takes a key that names the conversation a prompt cache belongs to.
+pub(crate) fn takes_cache_key(api: &str) -> bool {
+    api == RESPONSES_API
+}
+
 /// Which replies' thinking a request may send back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ThinkingRule {

@@ -1235,6 +1235,11 @@ event_payload! {
         /// for. Absent means its default.
         @serde(default, skip_serializing_if = "Option::is_none")
         cache_ttl: Option<CacheTtl>,
+        /// The conversation whose prompt cache the request was sent under: this
+        /// session's, or that of the session it was forked from or started by.
+        /// Recorded for an API that takes such a key.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cache_key: Option<String>,
         /// A digest of the conversation as sent: the system prompt, the tools,
         /// every message, and which reasoning went back. A later request sends
         /// this reply's reasoning only where it matches. Recorded for an API that
