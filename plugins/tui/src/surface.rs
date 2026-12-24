@@ -155,6 +155,9 @@ impl Drop for DraftAside<'_> {
 pub(crate) struct Signals {
     watcher: tokio::sync::Mutex<Option<SignalWatcher>>,
     shutdown: AtomicBool,
+    /// Told when a test raises one, which a wait that has begun cannot see otherwise.
+    #[cfg(test)]
+    raised: tokio::sync::Notify,
 }
 
 impl Signals {
@@ -163,6 +166,8 @@ impl Signals {
         Arc::new(Self {
             watcher: tokio::sync::Mutex::new(SignalWatcher::install()),
             shutdown: AtomicBool::new(false),
+            #[cfg(test)]
+            raised: tokio::sync::Notify::new(),
         })
     }
 
@@ -172,6 +177,8 @@ impl Signals {
         Self {
             watcher: tokio::sync::Mutex::new(None),
             shutdown: AtomicBool::new(true),
+            #[cfg(test)]
+            raised: tokio::sync::Notify::new(),
         }
     }
 
@@ -181,6 +188,8 @@ impl Signals {
         Self {
             watcher: tokio::sync::Mutex::new(None),
             shutdown: AtomicBool::new(false),
+            #[cfg(test)]
+            raised: tokio::sync::Notify::new(),
         }
     }
 
@@ -188,6 +197,7 @@ impl Signals {
     #[cfg(test)]
     pub(crate) fn raise(&self) {
         self.shutdown.store(true, Ordering::Release);
+        self.raised.notify_waiters();
     }
 
     /// Whether a termination signal has already asked the surface to leave.
@@ -212,6 +222,9 @@ impl Signals {
             Some(watcher) => {
                 let _ = watcher.recv().await;
             }
+            #[cfg(test)]
+            None => self.raised.notified().await,
+            #[cfg(not(test))]
             None => std::future::pending::<()>().await,
         }
         self.shutdown.store(true, Ordering::Release);

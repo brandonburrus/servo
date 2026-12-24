@@ -6,7 +6,8 @@
 //! it comes to lands in the loop as one more event.
 //!
 //! A call keeps the session it was made of, so an answer to a question can reach no other,
-//! and a switch leaves it to finish: what it comes to is then nobody's to hear.
+//! and a switch leaves it to finish: what it comes to is then nobody's to hear. Only
+//! closing the session is, wherever the surface is by then.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -16,7 +17,10 @@ use std::task::{Context, Poll};
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
-use servo_agent_sdk::{Delivery, PermissionReport, Result, SessionHandle, Warning};
+use servo_agent_sdk::{
+    Delivery, EndReason, Error, PermissionReport, Result, SessionHandle, Sessions, Warning,
+};
+use tokio::time::Instant;
 
 /// What a call is for, which decides what waits for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +33,9 @@ pub(crate) enum Kind {
     Mode,
     /// Starting a command for the person's shell, which a line sent after it comes after.
     Shell,
+    /// Closing the session, which is not on screen any more. Only leaving waits for it, and
+    /// a command that could want what it still holds.
+    Close,
 }
 
 /// What a call came to.
@@ -53,6 +60,8 @@ pub(crate) enum Came {
     Permitted(Result<()>),
     /// An "always" answer was written and given, with what went wrong on the way.
     Saved(Vec<Warning>),
+    /// The session was closed, or not properly.
+    Closed(Result<()>),
     /// What decides the session's commands, and whether changing it went well when that is
     /// what was asked. `ahead` is that no line waited then: the ones that do now were
     /// sent after it.
@@ -73,6 +82,7 @@ pub(crate) struct Landed {
 struct Call {
     session: Arc<dyn SessionHandle>,
     kind: Kind,
+    made: Instant,
     answer: BoxFuture<'static, Came>,
 }
 
@@ -108,6 +118,7 @@ impl Calls {
         let mut call = Call {
             session: Arc::clone(session),
             kind,
+            made: Instant::now(),
             answer: asking(Arc::clone(session)).boxed(),
         };
         let landed = (&mut call).now_or_never();
@@ -115,6 +126,38 @@ impl Calls {
             self.out.push(call);
         }
         landed
+    }
+
+    /// Close `session` as it is found to have ended.
+    ///
+    /// On a task of its own, because its hooks run and its processes stop however long the
+    /// loop is held up by a command.
+    pub(crate) fn close(
+        &mut self,
+        session: Arc<dyn SessionHandle>,
+        sessions: Arc<dyn Sessions>,
+        ended: impl Future<Output = EndReason> + Send + 'static,
+    ) {
+        let closing = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move { sessions.close(session, ended.await).await }
+        });
+        let answer = async {
+            let closed = closing.await;
+            Came::Closed(closed.unwrap_or_else(|died| Err(Error::Other(died.to_string()))))
+        };
+        self.out.push(Call {
+            session,
+            kind: Kind::Close,
+            made: Instant::now(),
+            answer: answer.boxed(),
+        });
+    }
+
+    /// Since when a session is being closed, when one is.
+    pub(crate) fn closing(&self) -> Option<Instant> {
+        let closing = self.out.iter().filter(|call| call.kind == Kind::Close);
+        closing.map(|call| call.made).min()
     }
 
     /// The next call to be answered, or none when none is out.

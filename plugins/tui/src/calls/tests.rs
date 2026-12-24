@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{
-    CommittedPayload, ContentPart, Denial, Error, Escalation, FrontendServices, MsgId,
+    CommittedPayload, ContentPart, Denial, EndReason, Error, Escalation, FrontendServices, MsgId,
     PermissionCause, PermissionItem, PermissionMode, PermissionVerdict, TurnId, TurnReason,
 };
 use tokio::time::Instant;
 
 use crate::agents::fake::FakeTree;
-use crate::opening::tests::{Desk, settled};
+use crate::opening::tests::{Desk, Step, settled};
 
 /// A surface on a session whose first turn, `go`, is running.
 async fn working() -> Desk {
@@ -722,6 +722,20 @@ async fn a_line_sent_after_asking_to_leave_comes_back_with_the_question() {
     assert!(took(&session).is_empty(), "{:?}", took(&session));
 }
 
+/// Nobody is there to answer once the process is told to end.
+#[tokio::test(start_paused = true)]
+async fn a_signal_leaves_at_once_whatever_the_session_is_doing() {
+    let desk = resting().await;
+    desk.host.session().turn.send_replace(true);
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let began = Instant::now();
+    desk.signals.raise();
+    desk.until("gone", |desk| desk.shared.gone()).await;
+    let took = began.elapsed();
+    assert!(took < Duration::from_millis(50), "{took:?}");
+}
+
 /// A command that is still being started is work too, though nothing on screen says so.
 #[tokio::test(start_paused = true)]
 async fn leaving_while_a_command_is_starting_asks_about_it() {
@@ -738,4 +752,127 @@ async fn leaving_while_a_command_is_starting_asks_about_it() {
     // Nothing is left to ask about once it could not start.
     session.answers("!make", Err(Error::Other("there is no shell".to_owned())));
     desk.until("gone", |desk| desk.shared.gone()).await;
+}
+
+impl Desk {
+    /// Have the next session that is closed take until the test says what it comes to.
+    fn closes_slowly(&self) -> Arc<Step<servo_agent_sdk::Result<()>>> {
+        let closes = Arc::new(Step::default());
+        *self.host.closes.lock().expect("not poisoned") = Some(Arc::clone(&closes));
+        closes
+    }
+}
+
+const CLOSING: &str = "Closing the previous session";
+
+/// A session's own hooks run as it closes, and the one that took its place is not made to
+/// wait for them. Leaving is: nothing else will close what is still open.
+#[tokio::test(start_paused = true)]
+async fn closing_the_previous_session_outlives_the_switch_but_not_the_surface() {
+    let desk = resting().await;
+    let closes = desk.closes_slowly();
+    let next = desk.is_put_away().await;
+    desk.is_live("start over").await;
+    desk.shows(CLOSING).await;
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("sent", |_| took(&next) == ["start over"]).await;
+    desk.shows("Thinking").await;
+    assert!(!desk.screen().contains(CLOSING), "{}", desk.screen());
+    next.finish_turn(TurnReason::Completed);
+    desk.shows(CLOSING).await;
+
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.until("gone", |desk| desk.shared.gone()).await;
+    settled().await;
+    assert!(!desk.running.is_finished(), "one is still being closed");
+    let host = Arc::clone(&desk.host);
+    assert_eq!(host.closed(), [EndReason::Completed, EndReason::Completed]);
+    closes.comes_to(Ok(()));
+    assert_eq!(desk.ends().await, Ok(0));
+    assert_eq!(host.closed().len(), 2, "each is closed once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_previous_session_that_cannot_be_closed_is_said_in_the_next() {
+    let desk = resting().await;
+    let closes = desk.closes_slowly();
+    desk.is_put_away().await;
+    desk.shows(CLOSING).await;
+    closes.comes_to(Err(Error::Other("the disk is full".to_owned())));
+    desk.shows("the previous session could not be closed: the disk is full")
+        .await;
+    desk.until("said", |desk| !desk.screen().contains(CLOSING))
+        .await;
+}
+
+/// The person has their shell back when they ask to leave, however long the session takes
+/// to close, and the exit says how it went.
+#[tokio::test(start_paused = true)]
+async fn leaving_restores_the_terminal_before_the_session_is_closed() {
+    for (came, code) in [
+        (Ok(()), 0),
+        (Err(Error::Other("the disk is full".to_owned())), 1),
+    ] {
+        let desk = resting().await;
+        let closes = desk.closes_slowly();
+        desk.sends("/quit");
+        desk.until("gone", |desk| desk.shared.gone()).await;
+        settled().await;
+        assert!(!desk.running.is_finished(), "it is still being closed");
+        closes.comes_to(came);
+        assert_eq!(desk.ends().await, Ok(code));
+    }
+}
+
+/// A command can want what the session put away still holds, its log for one, so it waits
+/// for the close. The one that leaves does not, and neither does a signal.
+#[tokio::test(start_paused = true)]
+async fn a_command_waits_for_the_previous_session_to_be_closed() {
+    let desk = resting().await;
+    let closes = desk.closes_slowly();
+    desk.is_put_away().await;
+    let after = FakeTree::of([]);
+    *desk.host.other.lock().expect("not poisoned") = Some(Arc::clone(&after));
+    desk.host.open.comes_to(Ok(()));
+    desk.sends("/new");
+    desk.shows(CLOSING).await;
+    settled().await;
+    assert_eq!(desk.host.closed().len(), 1, "it has not moved on");
+
+    closes.comes_to(Ok(()));
+    desk.until("moved on", |desk| desk.host.closed().len() == 2)
+        .await;
+    desk.sends("hello");
+    desk.until("sent", |_| took(&after) == ["hello"]).await;
+
+    for by_signal in [false, true] {
+        let desk = resting().await;
+        let closes = desk.closes_slowly();
+        desk.is_put_away().await;
+        if by_signal {
+            desk.sends("/new");
+            desk.shows(CLOSING).await;
+            desk.signals.raise();
+        } else {
+            desk.sends("/quit");
+        }
+        desk.until("gone", |desk| desk.shared.gone()).await;
+        settled().await;
+        assert!(!desk.running.is_finished(), "one is still being closed");
+        closes.comes_to(Ok(()));
+        assert_eq!(desk.ends().await, Ok(if by_signal { 3 } else { 0 }));
+    }
+}
+
+/// A session put away that did not close is said on the way out, and the exit is still
+/// how the one that was left went.
+#[tokio::test(start_paused = true)]
+async fn a_previous_session_that_cannot_be_closed_does_not_change_the_exit() {
+    let desk = resting().await;
+    let closes = desk.closes_slowly();
+    desk.is_put_away().await;
+    desk.sends("/quit");
+    desk.until("gone", |desk| desk.shared.gone()).await;
+    closes.comes_to(Err(Error::Other("the disk is full".to_owned())));
+    assert_eq!(desk.ends().await, Ok(0));
 }

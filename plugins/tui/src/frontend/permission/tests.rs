@@ -436,9 +436,16 @@ async fn a_switch_shows_the_mode_of_the_session_it_opened() {
     let shared = shared(None);
     let mut session: Arc<dyn SessionHandle> = old.clone();
     let caps = Capabilities::of(&host(None));
-    let _stream = switch(&shared, &mut session, next.clone(), Vec::new(), &caps)
-        .await
-        .expect("switched");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        next.clone(),
+        Vec::new(),
+        &caps,
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("switched");
     assert_eq!(session.id(), next.id());
     assert_eq!(
         shared.app().project_mode,

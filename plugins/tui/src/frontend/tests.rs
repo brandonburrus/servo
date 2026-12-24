@@ -1159,16 +1159,18 @@ async fn the_session_a_first_prompt_moved_away_from_is_closed() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
+    let mut monitor = Monitor::default();
     deliver(
         &shared,
         &mut session,
         &caps(&manager),
-        &mut Monitor::default(),
+        &mut monitor,
         "fix it".to_owned(),
     )
     .await
     .expect("the prompt is delivered");
 
+    within(monitor.calls.next()).await.expect("it is closed");
     assert_eq!(manager.closed(), [SessionId::new("original")]);
 }
 
@@ -1188,18 +1190,28 @@ async fn settling_placement_for_a_submitted_turn_moves_the_session_like_a_typed_
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    let settled = settle_placement(&shared, &mut session, &caps(&manager))
-        .await
-        .expect("placement settles");
+    let settled = settle_placement(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("placement settles");
     assert!(matches!(settled, Settled::Moved(_)), "a move is reported");
     assert_eq!(session.id(), replacement.id(), "the replacement is shown");
     assert!(shared.app().placed, "placed is set either way");
 
     // Settled once, a second call (as a second submitted turn would make)
     // does nothing further.
-    let again = settle_placement(&shared, &mut session, &caps(&manager))
-        .await
-        .expect("still settled");
+    let again = settle_placement(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("still settled");
     assert!(matches!(again, Settled::AlreadyPlaced));
 }
 
@@ -1424,6 +1436,7 @@ async fn a_switched_to_sessions_first_prompt_asks_again() {
         next.clone(),
         Vec::new(),
         &caps(&manager),
+        &mut Monitor::default(),
     )
     .await
     .expect("the switch is made");
@@ -1459,6 +1472,7 @@ async fn a_switch_keeps_the_theme_in_force() {
         Taking::named("next"),
         Vec::new(),
         &caps(&manager),
+        &mut Monitor::default(),
     )
     .await
     .expect("the switch is made");
@@ -1964,9 +1978,16 @@ async fn a_switch_reads_the_workspace_from_the_log_it_replays() {
     let logged = Taking::created_in("logged", "/work/logged");
     let next: Arc<dyn SessionHandle> = logged.clone();
 
-    let _stream = switch(&shared, &mut session, next, Vec::new(), &caps(&manager))
-        .await
-        .expect("the switch is made");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        next,
+        Vec::new(),
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("the switch is made");
 
     assert_eq!(shared.app().cwd, "/work/logged");
     assert_eq!(
@@ -1994,9 +2015,16 @@ async fn a_switch_to_a_fresh_session_titles_the_directory_it_works_in() {
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
     let fresh = Taking::working_in("fresh", Some(worktree.clone()));
 
-    let _stream = switch(&shared, &mut session, fresh, Vec::new(), &caps(&manager))
-        .await
-        .expect("the switch is made");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        fresh,
+        Vec::new(),
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("the switch is made");
 
     assert_eq!(shared.app().cwd, worktree.display().to_string());
     assert_eq!(shared.app().branch.as_deref(), Some("servo/fix"));
@@ -2067,9 +2095,17 @@ async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
 
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
     let next = Taking::named("next");
-    let _stream = switch(&shared, &mut session, next, Vec::new(), &caps(&manager))
-        .await
-        .expect("the switch is made");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        next,
+        Vec::new(),
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("the switch is made");
+    shared.draw().expect("the surface draws");
     assert_eq!(
         original_renders.load(std::sync::atomic::Ordering::SeqCst),
         2,
@@ -2083,9 +2119,17 @@ async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
         .expect("the record is not poisoned") = Some(vec![replacement]);
     let mut session: Arc<dyn SessionHandle> = Taking::named("second");
     let last = Taking::named("last");
-    let _stream = switch(&shared, &mut session, last, Vec::new(), &caps(&manager))
-        .await
-        .expect("the switch is made");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        last,
+        Vec::new(),
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("the switch is made");
+    shared.draw().expect("the surface draws");
     assert_eq!(
         original_renders.load(std::sync::atomic::Ordering::SeqCst),
         2,
