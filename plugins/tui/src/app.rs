@@ -880,6 +880,8 @@ pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 pub(crate) struct Standing {
     drawn: bool,
     since: Option<Instant>,
+    /// Whether the surface was told that the box takes keys.
+    told: bool,
 }
 
 impl Standing {
@@ -903,6 +905,12 @@ impl Standing {
     /// Whether the box has also stood long enough to have been read.
     pub(crate) fn settled(&self) -> bool {
         self.since.is_some_and(|at| at.elapsed() >= SETTLE)
+    }
+
+    /// Whether the box has come to take keys since this was last asked: true once, for the
+    /// frame that shows it.
+    fn comes_to_settle(&mut self) -> bool {
+        self.settled() && !std::mem::replace(&mut self.told, true)
     }
 
     /// As if the box had been on screen for long enough to have been read.
@@ -1319,7 +1327,7 @@ pub(crate) struct App {
     /// find nothing to take.
     pub(crate) startup_pick: Option<usize>,
     /// Since when a key can mark or take a startup choice.
-    startup_standing: Standing,
+    pub(crate) startup_standing: Standing,
     /// Whether the surface is done.
     pub(crate) quit: bool,
     /// Whether the person asked to leave, which the loop answers: only the session
@@ -1724,6 +1732,7 @@ impl App {
     /// turn draws again.
     pub(crate) fn spin(&mut self) -> bool {
         let mut changed = self.collect_files();
+        changed |= self.startup.is_some() && self.startup_standing.comes_to_settle();
         // The box turns on its own count: the one below only moves while a turn is
         // running, and an answer is pending just as often with the session idle.
         if let Some(open) = &mut self.aside {

@@ -188,6 +188,8 @@ pub(crate) struct View<'a> {
     pub(crate) approval: Option<&'a Approval>,
     /// Which choice of that question is marked, which is none until the reader marks one.
     pub(crate) startup_pick: Option<usize>,
+    /// Whether that question takes keys yet: its choices are dim until it does.
+    pub(crate) startup_ready: bool,
     /// How many ticks the surface has counted while busy, which is where the
     /// transcript's spinner positions come from.
     pub(crate) ticks: u64,
@@ -339,6 +341,9 @@ impl<'a> From<&'a App> for View<'a> {
                 (None, Some(leaving)) => Some(leaving.pick),
                 (None, None) => app.startup_pick,
             },
+            startup_ready: app.approval.is_some()
+                || leaving.is_some()
+                || app.startup_standing.settled(),
             approving: app.approval.is_some(),
             leaving: leaving.is_some(),
             question,
@@ -835,16 +840,9 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     }
     let keys = control_hints(view)
         .iter()
-        .map(|hint| match hint_piece(palette, hint) {
-            // With no choice marked there is nothing to confirm, so a row with no room
-            // for every key gives this one up before the arrows that mark one.
-            piece if hint.verb == CONFIRM && view.startup_pick.is_none() => {
-                RightPiece::sheds_first(piece)
-            }
-            piece => RightPiece::durable(piece),
-        })
+        .map(|hint| hint_piece(palette, hint))
         .collect();
-    draw_row_inner(frame, area, GAP, left, keys);
+    draw_row(frame, area, GAP, left, keys);
 }
 
 /// A hint as the row draws it: each cap bright, the chord joined with a dim `+`, and
@@ -861,9 +859,6 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
     piece.push(Span::styled(hint.verb.to_owned(), palette.style(Role::Dim)));
     piece
 }
-
-/// What `Enter` does to the startup question.
-const CONFIRM: &str = "Confirm";
 
 /// One control the status row teaches: the keys that do it, and what it does.
 struct Hint {
@@ -956,14 +951,15 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             (
                 approval,
                 KeyAction::PickerCancel,
-                ["Choose", CONFIRM, "Decline"],
+                ["Choose", "Confirm", "Decline"],
             )
         };
         // What grants something can come up under a line being typed, where `j` and `k`
         // are text: only the question about leaving teaches them.
         return [
             moving(keys, previous, next, view.leaving).map(|hint| Hint { verb: mark, ..hint }),
-            hint(choose, take),
+            // With no choice marked there is nothing for the key to take.
+            hint(choose, take).filter(|_| view.startup_pick.is_some()),
             hint(leave, refuse),
         ]
         .into_iter()
@@ -2327,6 +2323,24 @@ fn approval_footer(
     }
 }
 
+/// What has to be pressed to answer a question with no choice marked, from the keys that
+/// mark one and take it.
+fn how_to_choose(keys: &Keymap) -> Option<String> {
+    let named = |action| {
+        keys.first(action).map(|key| match key {
+            key if key.is_plain(KeyCode::Up) => "\u{2191}".to_owned(),
+            key if key.is_plain(KeyCode::Down) => "\u{2193}".to_owned(),
+            key => key.caps().join("+"),
+        })
+    };
+    let take = named(KeyAction::ApprovalChoose)?;
+    let marks: Vec<String> = [KeyAction::ApprovalPrevious, KeyAction::ApprovalNext]
+        .into_iter()
+        .filter_map(named)
+        .collect();
+    (!marks.is_empty()).then(|| format!("Press {} to choose, then {take}", marks.join(" or ")))
+}
+
 /// The lines of a plain startup question, wrapped to the box's inside width.
 fn plain_startup(
     view: &View<'_>,
@@ -2345,15 +2359,30 @@ fn plain_startup(
     for part in wrap(&question.question, inner) {
         lines.push((part, Role::Prose));
     }
+    // The air above the choices, which says how to mark one until one is marked. It takes
+    // the same rows either way, so marking one moves nothing.
     let air = lines.len();
-    lines.push((String::new(), Role::Dim));
+    let how = match view.leaving {
+        true => None,
+        false => how_to_choose(view.keys),
+    };
+    for part in wrap(&how.unwrap_or_default(), inner) {
+        let said = view.startup_pick.is_none().then_some(part);
+        lines.push((said.unwrap_or_default(), Role::Dim));
+    }
+    let air = air..lines.len();
     // Where each choice ends, to say afterwards how many are in view.
     let mut ends = Vec::with_capacity(question.choices.len());
     for (index, choice) in question.choices.iter().enumerate() {
         let selected = view.startup_pick == Some(index);
         let text = format!("{} {choice}", if selected { "›" } else { " " });
+        let tone = match (selected, view.startup_ready) {
+            (true, _) => Role::Accent,
+            (false, true) => Role::Prose,
+            (false, false) => Role::Dim,
+        };
         for part in wrap(&text, inner) {
-            lines.push((part, if selected { Role::Accent } else { Role::Prose }));
+            lines.push((part, tone));
         }
         ends.push(lines.len());
     }
@@ -2374,8 +2403,8 @@ fn plain_startup(
         lines[row].0 = clip(&said, inner);
     }
     if lines.len() > rows {
-        lines.remove(air - over);
-        over += 1;
+        lines.drain(air.start - over..air.end - over);
+        over += air.len();
     }
     // Choices whose rows are all in view, counted from the first.
     let visible = ends.iter().take_while(|end| **end - over <= rows).count();

@@ -3766,7 +3766,7 @@ fn the_trust_question_takes_no_letter_a_person_gave_the_picker() {
 
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
     surface.wait_for("Trust this project and load its config?");
-    surface.wait_for("\u{2191}/\u{2193} Choose  Enter Confirm  Esc Decline");
+    surface.wait_for("Press \u{2191} or \u{2193} to choose, then Enter");
     surface.settle(Duration::from_millis(700));
     surface.type_at("n\r");
     surface.mark_trust();

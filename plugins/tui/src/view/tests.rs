@@ -203,6 +203,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         shown: None,
         approval: None,
         startup_pick: None,
+        startup_ready: true,
         ticks: 0,
         adornment_ticks: 0,
         palette: palette(),
@@ -2940,6 +2941,7 @@ fn the_status_row_names_the_approval_over_the_box_and_answer_waiting_behind_it()
     );
     let mut view = floating(&blocks, &status, &open);
     view.startup = Some(&question);
+    view.startup_pick = Some(0);
     view.approving = true;
 
     let drawn = drawn_at(&view, 80, 24);
@@ -5228,19 +5230,86 @@ fn trusting(pick: Option<usize>) -> App {
     app
 }
 
-/// With nothing marked `Enter` takes nothing, so a row with no room for every key gives
-/// it up before the arrows, which are the way to answer. Once a choice is marked the
-/// row sheds from its front as any other does.
+/// How the box says that an arrow comes before `Enter`.
+const HOW: &str = "Press ↑ or ↓ to choose, then Enter";
+
+/// With nothing marked `Enter` does nothing, so the box says what has to come before it
+/// and the status row does not offer it. With a choice marked the row says so instead.
 #[test]
-fn a_narrow_status_row_keeps_the_startup_key_that_does_something() {
-    for (pick, kept, shed) in [
-        (None, "  ↑/↓ Choose  Esc Decline", "Enter"),
-        (Some(0), "  Enter Confirm  Esc Decline", "↑/↓"),
-    ] {
-        let drawn = drawn_at(&View::from(&trusting(pick)), 50, 24);
+fn the_startup_question_says_how_to_answer_it_at_every_width() {
+    for (width, height) in [(120, 24), (80, 24), (60, 20), (50, 20), (40, 16)] {
+        let drawn = drawn_at(&View::from(&trusting(None)), width, height);
+        assert!(drawn.contains(HOW), "{width}:\n{drawn}");
+        assert!(!drawn.contains("Confirm"), "{width}:\n{drawn}");
         let row = drawn.lines().last().expect("the status row");
-        assert!(row.ends_with(kept) && !row.contains(shed), "{row}");
+        assert!(row.ends_with("  ↑/↓ Choose  Esc Decline"), "{width}: {row}");
+
+        let marked = drawn_at(&View::from(&trusting(Some(0))), width, height);
+        assert!(!marked.contains("Press"), "{width}:\n{marked}");
+        let row = marked.lines().last().expect("the status row");
+        assert!(row.ends_with("  Esc Decline"), "{width}: {row}");
+        // The narrowest has room for one key beside the model.
+        assert_eq!(row.contains("Enter Confirm"), width > 40, "{width}: {row}");
     }
+}
+
+/// The keys it names are the ones the person has, and the first of each as in any other
+/// hint. A key that is not bound is not named.
+#[test]
+fn the_startup_question_names_the_keys_that_were_moved() {
+    for (bindings, said) in [
+        (
+            r#"{ "approval": { "previous": ["ctrl+p", "up"], "next": "ctrl+n" } }"#,
+            "Press Ctrl+P or Ctrl+N to choose, then Enter",
+        ),
+        (
+            r#"{ "approval": { "previous": [] } }"#,
+            "Press ↓ to choose, then Enter",
+        ),
+    ] {
+        let mut app = trusting(None);
+        let (keys, warnings) = crate::keymap_file::from_text(bindings);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        app.keymap = std::sync::Arc::new(keys);
+        let drawn = drawn_at(&View::from(&app), 80, 24);
+        assert!(drawn.contains(said), "{said}:\n{drawn}");
+    }
+    let mut app = trusting(None);
+    let (keys, _) =
+        crate::keymap_file::from_text(r#"{ "approval": { "previous": [], "next": [] } }"#);
+    app.keymap = std::sync::Arc::new(keys);
+    let drawn = drawn_at(&View::from(&app), 80, 24);
+    assert!(!drawn.contains("Press"), "nothing marks a choice:\n{drawn}");
+    assert!(drawn.contains("Decline and quit"), "{drawn}");
+}
+
+/// A terminal too short for the whole box keeps what says how to answer it longer than
+/// what the question is about, and the choices longer than that.
+#[test]
+fn a_short_terminal_keeps_how_to_answer_the_startup_question() {
+    let drawn = drawn_at(&View::from(&trusting(None)), 80, 10);
+    assert!(!drawn.contains("not trusted"), "{drawn}");
+    assert!(drawn.contains(HOW), "{drawn}");
+    let drawn = drawn_at(&View::from(&trusting(None)), 80, 9);
+    assert!(drawn.contains("Decline and quit"), "{drawn}");
+}
+
+/// Until the question takes keys its choices are dim, so an arrow that does nothing is
+/// not one pressed at a list that looked ready for it.
+#[test]
+fn the_startup_choices_are_dim_until_they_can_be_marked() {
+    let mut app = trusting(None);
+    app.palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let tones = |app: &App| {
+        let frame = probe_at(&View::from(app), 80, 24);
+        ["  Trust ", "  Decline and quit"].map(|choice| {
+            let (x, y) = frame.find(choice);
+            frame.hue(x + 2, y)
+        })
+    };
+    assert_eq!(tones(&app), [hue(Role::Dim); 2]);
+    app.read_the_startup_question();
+    assert_eq!(tones(&app), [hue(Role::Prose); 2]);
 }
 
 /// Which row is marked is said with a glyph and not only a colour, in a column the
@@ -5248,12 +5317,13 @@ fn a_narrow_status_row_keeps_the_startup_key_that_does_something() {
 #[test]
 fn marking_a_startup_choice_adds_its_mark_and_moves_nothing() {
     for (width, height) in [(80, 24), (40, 16)] {
-        // Without the status row, which has room for different keys once one is marked.
+        // Without the status row, which has other keys to say once one is marked.
         let boxed = |pick| {
             let drawn = drawn_at(&View::from(&trusting(pick)), width, height);
             drawn.rsplit_once('\n').expect("a status row").0.to_owned()
         };
-        let unmarked = boxed(None);
+        // The row that says how to mark one is clear once one is marked.
+        let unmarked = boxed(None).replace(HOW, &" ".repeat(HOW.chars().count()));
         assert!(!unmarked.contains('›'), "{unmarked}");
         for (pick, choice) in [(0, "Trust"), (1, "Decline and quit")] {
             let mark = format!("› {choice}");
@@ -5280,6 +5350,11 @@ fn the_startup_question_opens_with_no_choice_marked_at_forty_columns() {
 }
 
 #[test]
+fn the_startup_question_opens_with_no_choice_marked_at_sixty_columns() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(None)), 60, 20));
+}
+
+#[test]
 fn a_marked_startup_choice_carries_the_pointer_at_forty_columns() {
     insta::assert_snapshot!(drawn_at(&View::from(&trusting(Some(0))), 40, 16));
 }
@@ -5299,20 +5374,6 @@ fn the_longer_way_to_decline_is_whole_at_forty_columns() {
     ));
     app.startup_pick = Some(1);
     insta::assert_snapshot!(drawn_at(&View::from(&app), 40, 16));
-}
-
-/// Nothing is marked at first, so the row has to say that an arrow comes before
-/// `Enter`.
-#[test]
-fn the_startup_questions_keys_say_how_to_answer_it() {
-    for pick in [None, Some(0)] {
-        let drawn = drawn_at(&View::from(&trusting(pick)), 80, 24);
-        let row = drawn.lines().last().expect("the status row");
-        assert!(
-            row.ends_with("↑/↓ Choose  Enter Confirm  Esc Decline"),
-            "{row}"
-        );
-    }
 }
 
 #[test]

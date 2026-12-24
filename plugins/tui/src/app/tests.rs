@@ -535,6 +535,20 @@ fn at_startup(app: &mut App, code: KeyCode) -> Option<bool> {
     app.answer_startup(&TerminalEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 
+/// Nothing else moves while the question stands, so the frame that shows it taking keys
+/// has to come from its own clock, once.
+#[test]
+fn the_startup_question_is_drawn_again_when_it_comes_to_take_keys() {
+    let mut app = untrusted();
+    assert!(!app.spin(), "it is not on screen");
+    app.settle(crate::view::Settled::default());
+    app.caught_up();
+    assert!(!app.spin(), "it takes no keys yet");
+    app.read_the_startup_question();
+    assert!(app.spin(), "it takes keys now");
+    assert!(!app.spin(), "and is drawn once for it");
+}
+
 #[test]
 fn the_startup_question_opens_with_nothing_marked_for_enter_to_take() {
     let mut app = trusting();
