@@ -25,7 +25,7 @@ app  <-- JSON-RPC over stdin and stdout -->  servo rpc  <-- session connection -
 ```
 
 The owner approved the command, its methods, and the form of a block, as below. A change to one goes back to the
-owner before it is built. The additions for the [web interface](web.md#what-the-server-does) are not approved yet.
+owner before it is built. That includes the additions for the [web interface](web.md#what-the-server-does).
 
 ## The process
 

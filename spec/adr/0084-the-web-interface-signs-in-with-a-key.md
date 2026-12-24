@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0084: The web interface signs in with a key, not a cookie"
 description: servo web listens on loopback only, is reached from elsewhere through Tailscale or SSH, and knows a browser by a signature instead of a cookie, a token, or a proxy's word.
 tags: [spec, adr, web, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
 # ADR-0084: The web interface signs in with a key, not a cookie
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0062](0062-a-session-has-its-own-host.md)

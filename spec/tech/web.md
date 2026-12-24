@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Web interface
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 `servo web` shows Servo in a browser: on this computer, on another one, and on a phone. The first
@@ -24,8 +24,9 @@ most of this design is about that.
 browser  <-- WebSocket -->  servo web  <-- the messages of servo rpc -->  a host for each session
 ```
 
-The owner chose where it can be reached from, how a browser signs in, what the first release holds,
-that all of it is laid out for a phone, push notifications, React, and a look of its own.
+The owner approved the commands, the port, where it can be reached from, how a browser signs in,
+what the first release holds, and the additions to other contracts, as below. A change to one goes
+back to the owner before it is built. How it looks is still open (`S735`).
 
 ## Commands
 
