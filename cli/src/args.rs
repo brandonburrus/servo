@@ -1926,7 +1926,8 @@ Usage: servo secret set <name>
 
 Store a secret in the system keychain, replacing any existing value. The value
 is read from stdin, so it stays out of shell history and the process list; one
-trailing newline is removed and an empty value is rejected.
+trailing newline is removed and an empty value is rejected. A name under `mcp/`
+is refused, because those names hold MCP logins.
 
 Arguments:
   <name>    The logical name, such as `provider/openai`
