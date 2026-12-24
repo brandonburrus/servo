@@ -101,8 +101,8 @@ components:
     marker: "$ in {colors.accent-cyan}"
     command: "{colors.dim}"
     status: "{colors.dim}"
-  note-remark:
-    marker: "~ in {colors.dim}"
+  note-feedback:
+    marker: "✦ in {colors.dim}"
   note-question:
     marker: "? in {colors.accent-cyan}"
   note-compaction:
@@ -190,7 +190,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
 | `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the prompt field's border outside shell mode |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
-| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
+| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt and in the turn it became, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
 | `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt, a file `@path` on a completion row and an `@` in inline code |
@@ -264,8 +264,9 @@ built-in is ignored. The file format and errors are in
 ### Named Rules
 
 **The One Job Rule.** A hue names a small, fixed set of jobs and nothing else.
-Green is your turn, even headings and key caps, never a success. Blue is the send
-control, odd headings and mentions. Cyan is `$`, the spinner, inline code, a typed
+Green is your turn (the `$` of a `!` command among them), even headings, key caps
+and the `✓` of a command that exited 0. Blue is the send
+control, odd headings and mentions. Cyan is the model's `$`, the spinner, inline code, a typed
 slash command and the `/` shortcut, never a command's outcome. Orange is a queued
 send and shell mode. Purple is a held paste.
 
@@ -401,7 +402,8 @@ status row         1       the model, then the keys
 
 There is no elevation: the terminal has one plane, painted by the theme when it
 has a page and the terminal's own when it does not. Depth is two fills over it, the
-turn band, which is the turn's own text rows and nothing else, and the selected row
+turn band, which is the turn's own text rows (a `!` command's line among them) and
+nothing else, and the selected row
 in the completion list, and it is used for exactly those two jobs. The blank rows
 between blocks are page and never band. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
 from indent, which caps at twelve cells.
@@ -417,10 +419,9 @@ is a glyph.
 |---|---|
 | `◆` | your turn — green sent, orange queued, red when it did not run |
 | `▲` | a warning or an error, on its first row: `Warning:` in `WARN` when the surface carried on past a problem, `Error:` in `ALERT` when what was asked did not run |
-| `✦` | the hint under a warning or error: `Hint:` in `DIM`, in the same column as `▲` |
+| `✦` | in `DIM`: the hint under a warning or error, labelled `Hint:` in the same column as `▲`, or a feedback message, with no label |
 | `▰` | a compaction note: a neutral outcome in `DIM`, without a label or hint |
 | `🝔` | reserved for future agent/subagent messages, in a purple tone; not emitted yet |
-| `~` | a remark: the machine saying what it did to itself |
 | `↵` | an activation note: the harness woke itself from a background event |
 | `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
@@ -502,6 +503,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   the band, so the band never reads as a panel and the page keeps its rhythm.
   Exactly one blank row sits between any two blocks, except successive command
   blocks at `description`, and the band contributes none of it.
+- **A real command keeps its accent.** A `/name` the build has, at the head of a
+  command's line, and each skill a line names further along, stay `ACCENT` on the
+  band, as the field drew them. A name nothing answers to, a pasted word, and a
+  line read back from a stored session are plain.
 - **A file is a dim row under the words.** A turn that carried files draws one
   row per file, in the order they were sent, in the body's column: the kind, ` · `,
   then the file name, as `Image · shot.png` and `PDF · spec.pdf`, or a bare `Image`
@@ -625,6 +630,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   with `/<name>` and a space when one does not follow, and a typed mid-prompt
   `/name` that matches a skill, exact or by alias, is drawn `ACCENT` in the
   field.
+- **An argument row is what the command offers.** Past a command's name, once
+  something is typed, the list is headed `╭─ Arguments ─╮` and each row shows the
+  command's label or value in `ACCENT`, the typed words `BOLD` where they occur,
+  and its detail at the right. A label takes up to two thirds of the row. `Tab`
+  takes a row. `Enter` runs the line as typed until a row has been moved to,
+  because what was typed may be what was meant. The list is gone when the command
+  offers nothing and when the line already holds a row whole.
 
 ### The reply's state mark and its thought
 
@@ -724,10 +736,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **One mark, then the body column.** The words wrap at `width - MARK`; the mark
   and label appear once on the first row. Wrapped rows and every hint row continue
   in the body column without repeating `▲`, `✦`, or a label.
-- **A legacy warning without a hint is a remark.** A replayed `session.warning`
-  written before hints were stored has no honest remedy to show, so it draws as a
-  plain `~` note with its original message rather than as a `Warning:` block missing
-  its hint.
+- **A legacy warning without a hint is a feedback message.** A replayed
+  `session.warning` written before hints were stored has no honest remedy to show,
+  so it draws as a `✦` note with its original message rather than as a `Warning:`
+  block missing its hint.
 - **Each mark holds one cell in the default width mode.** `▲` is East Asian
   Ambiguous, so a terminal that widens ambiguous characters draws it two cells
   wide and shifts that row's words one column right; the words stay wrapped to the
@@ -740,16 +752,22 @@ inferred from the words, and the kinds never trade places.
 
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
-| `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped, or a legacy warning with no stored hint. True, and not news. |
+| `✦` | feedback message | `DIM` | The harness talking: what a slash command did or why it did nothing, a session started, a leftover command stopped, or a legacy warning with no stored hint. No label. True, and not news. |
 | `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `▰` | compaction note | `DIM` | A compaction that is running, or an outcome that needs no action: what was compacted, that it was cancelled, or that there was nothing to do. No label and no hint. |
 | `▲` | warning | `▲ Warning:` in `WARN`; `✦ Hint:` in `DIM` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close, a compaction that failed. |
 
 - **Amber is earned.** `WARN` is for the reader to look twice at and for nothing
-  else — information the surface carried on past is `DIM`, not amber. A remark or a
-  compaction outcome that was amber would make the tone a decoration, and the one
-  time it matters would read as another remark.
+  else — information the surface carried on past is `DIM`, not amber. A feedback
+  message or a compaction outcome that was amber would make the tone a decoration, and the one
+  time it matters would read as another one.
+- **A feedback message has one mark.** `✦` sits on the first row only, and
+  wrapped rows continue in the body column.
+- **A command's short answer is a feedback message; its report is output.** A
+  line or two saying what happened goes through `notice` with the `feedback` kind.
+  A table, a listing, a help page, or a report of several parts is printed as the
+  reply's Markdown is.
 - **A note is not a failure.** What stopped what was asked is an `▲ Error:` block
   with a `✦ Hint:`, not a note. A question takes the accent because an unanswered
   one is the most actionable thing on the surface — the turn is blocked on it — so
@@ -847,7 +865,8 @@ inferred from the words, and the kinds never trade places.
 - **A row with no title of its own reads `untitled session`.** That is the store
   saying the session has no first message yet, not a label the surface invents.
 - `/resume` is this box; a command hands over rows and waits, the surface draws
-  and moves it.
+  and moves it. It offers every checkout of the repository, and a row from another
+  checkout starts its detail with that checkout's folder name.
 
 ### Aside box
 
@@ -1105,7 +1124,7 @@ at the size of the band, so the two read as one kind of object.
 ### `/help` listing
 
 - **A table with no header.** One row per command: the name in the first cell,
-  typed exactly as it is typed — arguments included, `` `/resume [session-id]` ``
+  typed exactly as it is typed — arguments included, `` `/resume [title | session-id]` ``
   — and its summary in the second. The name takes the accent and the arguments
   after it take the dim tone, so the column still reads as one clean list of what
   to type while what comes after the name stays visibly optional. The header row is empty on purpose — a command
@@ -1142,7 +1161,8 @@ at the size of the band, so the two read as one kind of object.
 - **`/help` takes a name or a path.** `/help resume` answers for that command
   alone: the spelling it is typed by as a heading, its summary, then the sentences
   a row has no room for — what the arguments do, what it refuses — and the other
-  spellings it answers to. A path reaches a subcommand directly, with or without
+  spellings it answers to. Those sentences are written as one short lead and then
+  a bullet for each fact, never as a paragraph. A path reaches a subcommand directly, with or without
   its slashes (`/help jobs list`, `/help /jobs list`), and each word resolves
   through the command before it, aliases included under that parent. A command
   with subcommands lists them under **Subcommands** after its own details: one
@@ -1261,15 +1281,18 @@ at the size of the band, so the two read as one kind of object.
   closes it. One unit at a time, because a reader who wants one command's output,
   one thought, or one group's detail is not asking to turn the transcript into a
   log.
-- **A command the person ran with `!`** is the same block with the command as its
-  description: `$` in `ACCENT` like every command's (no tone of its own), the
-  command in `PROSE`, no `↳` row because it would say the same thing twice, and
-  the output shown from the start at every level, as an expanded block shows it.
-  It is never folded into a condensed group. Running and settled marks are the
-  model's: `◜` with its clock, then `✓`, `✗` or `■`.
+- **A command the person ran with `!`** is something they said, so its line is
+  drawn as their turn is: `$` in `USER` green, however the command ended, and the
+  turn band over the rows the command takes, the status beside it included. What it
+  printed, and a status that needs a row of its own, sit on the page. It is the
+  same block otherwise, with the command as its description in `PROSE`, no `↳` row
+  because it would say the same thing twice, and the output shown from the start at
+  every level, as an expanded block shows it. It is never folded into a condensed
+  group, and it keeps a blank row above and below at every level. Running and
+  settled marks are the model's: `◜` with its clock, then `✓`, `✗` or `■`.
 - **Level:** `tui.bash_verbosity` = `description`, `command` (default) or `output`;
   `--bash-verbosity LEVEL` overrides it. A failure always shows its output, because the
-  output is the failure. At `description`, successive command blocks sit directly
+  output is the failure. At `description`, successive commands the model ran sit directly
   against one another with no blank row between them: with the command hidden
   they are a list of the model's labels, and the page keeps its blank rows around
   turns, replies, notes, and the calls' neighbours at other levels.
@@ -1300,7 +1323,8 @@ at the size of the band, so the two read as one kind of object.
   Rollup at the group's head in the thought heading's `DIM` italic style behind
   `◌`, with no clock, naming only the Transcript Rollup components there are:
   `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
-  `asked <N> questions`, and `loaded <N> skills`, each component singular at one.
+  `asked <N> questions`, `loaded <N> skills`, and `called <N> MCP tools`, each
+  component singular at one.
   Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
   run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
   jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when
@@ -1309,14 +1333,17 @@ at the size of the band, so the two read as one kind of object.
   carries the reasoning token count, because `Thought for 1.5s, 420 tokens and
   ran 2 commands` would read as three parts where the row names two: the count
   stays on a thought line the group does not fold and on the title row. Commands
-  counts settled successes that did not load a skill, ask a question, or start a
-  background job, background jobs counts successful `job start` invocations
-  attached to those successes, questions counts the `question.requested` events
-  attached to those successes, and skills counts the ones loaded, by slash
-  command or by the model's `skill load`; when no component is drawable no row
-  is drawn. A failed or unclosed `job start` is not counted as a job, and a call
-  that only started jobs is not also counted as a command. Grouping never
-  crosses a visible block, so the transcript keeps its ordering.
+  counts settled successes that did not load a skill, ask a question, start a
+  background job, or call an MCP tool, background jobs counts successful
+  `job start` invocations attached to those successes, questions counts the
+  `question.requested` events attached to those successes, skills counts the ones
+  loaded, by slash command or by the model's `skill load`, and MCP tools counts
+  the successful tool calls of `mcp-<server>` commands attached to those
+  successes; when no component is drawable no row is drawn. A failed or unclosed
+  `job start` is not counted as a job, and listing a server's tools, `--grep`, and
+  `--help` call no tool. A call that only started jobs or called tools is not also
+  counted as a command. Grouping never crosses a visible block, so the transcript
+  keeps its ordering.
 - **Expanding a group:** `Ctrl+O` opens one group at a time to its Transcript
   Rollup followed by every member in normal layout; the members are not individually
   expandable while open, and `Esc` closes the group. A lone running command is
@@ -1492,17 +1519,28 @@ at the size of the band, so the two read as one kind of object.
   `index`, and `---`/`+++` before the first hunk) take `PreProc`, a `@@` hunk line
   `Type`, and a context line `Normal`.
 - **Inline code:** `ACCENT`, except a trailing bracketed placeholder after a
-  space — `` `/resume [session-id]` `` — which takes `DIM`: the name is what you
+  space — `` `/resume [title | session-id]` `` — which takes `DIM`: the name is what you
   type and the placeholder is what it takes, so only the name wears the accent and
   the arguments stop competing with it. Code that merely contains a bracket
   (`` `arr[0]` ``) is still whole. **Links and images:** a link's text is
   underlined and its target follows as ` (url)` in `DIM` when the url is not the
   text; an image shows its alt text and its target the same way, with no `[image]`
-  marker.
+  marker. An `http`, `https`, or `mailto` target is also written as an OSC 8 link
+  around the text and the address, over every row they wrap to, so a terminal that
+  takes one opens it on a click. Any other scheme is drawn and never linked, so a
+  reply cannot put a `file:` or an application's own link behind words of its
+  choosing. Bytes outside printable ASCII are percent-encoded in the escape, and
+  there is no setting to turn linking off.
 - **Footnotes:** a reference is its label in brackets, `[1]`, in `DIM`, and a
   definition is that label in the margin with its text hanging beside it, where
   the reply put it. Definitions that follow one another have no blank row between
   them. A reference with no definition stays as written.
+- **Diagrams:** a closed `mermaid` fence is drawn as a diagram in box characters,
+  in the reply's own tone, at the block's indent and with no outline around it.
+  It stays the source, outlined as any fenced code is, while the fence is still
+  open and whenever the drawing would say less than the source: it does not
+  parse, is of a kind not drawn, does not fit the width, or would drop or cut a
+  label. A node's `click` address is not linked.
 - **Rules:** `─` × 40 in `FAINT`.
 - **Fenced code:** a rounded outline in the field's characters at half its
   weight (`DIM` plus the dim attribute), spanning the available width. The

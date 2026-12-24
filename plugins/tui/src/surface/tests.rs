@@ -538,3 +538,38 @@ async fn a_switched_to_session_has_no_box() {
 
     assert!(shared.app().aside.is_none());
 }
+
+#[test]
+fn a_commands_feedback_is_said_as_a_note_and_not_as_output() {
+    let surface = surface();
+
+    surface.notice(NoticeKind::Feedback, "Nothing was changed");
+    surface.notice(NoticeKind::new("future"), "for another surface");
+
+    assert!(matches!(
+        &surface.app().blocks[..],
+        [Block::Note {
+            kind: crate::app::NoteKind::Feedback,
+            text,
+        }] if text == "Nothing was changed"
+    ));
+}
+
+/// A command waiting on a typed answer is waiting on the person, so the surface
+/// stops saying it is working, and the flag falls however the wait ends.
+#[tokio::test]
+async fn a_typed_question_is_not_reported_as_work() {
+    use futures::FutureExt;
+
+    let shared = surface();
+    shared.app().activity = Some("Running /worktree".to_owned());
+    // Held, so the wait for a key never reads a terminal a test has none of.
+    let _keys = shared.keys.lock().await;
+    {
+        let mut asked = std::pin::pin!(shared.ask("Remove it?"));
+        assert!(asked.as_mut().now_or_never().is_none(), "nothing is typed");
+        assert_eq!(shared.app().activity, None);
+        assert!(shared.asking());
+    }
+    assert!(!shared.asking(), "dropping the wait lowers the flag");
+}

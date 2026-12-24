@@ -1213,3 +1213,125 @@ fn a_streamed_definition_with_no_newline_after_it_still_marks_its_reference() {
     assert_eq!(last, text(&render(reply, 40)));
     assert_eq!(last[0], "Claim.[1]", "{last:?}");
 }
+
+/// The text of a link and the address beside it are both clickable, on every row
+/// they wrap over, and nothing else is.
+#[test]
+fn a_web_links_words_and_address_are_tagged_across_a_wrap() {
+    let lines = render(
+        "See [the long reference manual](https://example.com/manual) today.",
+        20,
+    );
+    let tagged: Vec<String> = lines
+        .iter()
+        .flat_map(|line| &line.spans)
+        .filter(|span| span.style.underline_color.is_some())
+        .map(|span| span.content.trim().to_owned())
+        .filter(|words| !words.is_empty())
+        .collect();
+    let joined = tagged.concat().replace(' ', "");
+    assert_eq!(joined, "thelongreferencemanual(https://example.com/manual)");
+    assert!(lines.len() > 2, "it wrapped: {:?}", text(&lines));
+}
+
+#[test]
+fn a_link_in_a_table_is_tagged_and_a_local_one_is_not() {
+    let tagged = |markdown: &str| {
+        render(markdown, 60)
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.style.underline_color.is_some())
+    };
+    assert!(tagged("| a |\n| - |\n| <https://example.com> |\n"));
+    assert!(tagged("[mail](mailto:a@example.com)"));
+    for plain in [
+        "[file](file:///etc/hosts)",
+        "[rel](docs/a.md)",
+        "https://bare",
+    ] {
+        assert!(!tagged(plain), "{plain}");
+    }
+}
+
+const DIAGRAM: &str = "```mermaid\nflowchart LR\n  A[Owner] --> B[Surface]\n```";
+
+fn is_drawn(lines: &[Line<'static>]) -> bool {
+    let all = text(lines).join("\n");
+    all.contains("Owner") && !all.contains("flowchart")
+}
+
+#[test]
+fn a_mermaid_fence_is_drawn_in_place_of_its_source_wherever_it_sits() {
+    let quoted = DIAGRAM.replace('\n', "\n> ");
+    let listed = DIAGRAM.replace('\n', "\n  ");
+    for reply in [
+        DIAGRAM.to_owned(),
+        format!("Like so:\n{DIAGRAM}\n\nThat is all."),
+        format!("> {quoted}"),
+        format!("- {listed}"),
+        DIAGRAM.replace("```", "~~~"),
+    ] {
+        let lines = render(&reply, 60);
+
+        assert!(is_drawn(&lines), "{reply}\n{:#?}", text(&lines));
+    }
+}
+
+#[test]
+fn a_diagram_that_cannot_be_drawn_keeps_its_outline_and_source() {
+    let reply = "```mermaid\nflowchart TD\n  A[unclosed --> B\n```";
+
+    let rows = text(&render(reply, 60));
+
+    assert!(rows[0].starts_with('╭') && rows[0].contains("mermaid"));
+    assert!(rows.iter().any(|row| row.contains("flowchart TD")));
+}
+
+#[test]
+fn a_fence_still_open_shows_its_source_until_it_closes() {
+    for before in ["", "Like so:\n", "> ", "- "] {
+        let open = format!("{before}```mermaid\n  flowchart LR\n  A[Owner] --> B[Surface]\n");
+        let open = match before {
+            "> " => open.trim_end().replace('\n', "\n> "),
+            "- " => open.trim_end().replace('\n', "\n  "),
+            _ => open,
+        };
+
+        let rows = text(&render(&open, 60)).join("\n");
+
+        assert!(rows.contains("flowchart LR"), "{before:?}\n{rows}");
+    }
+}
+
+#[test]
+fn a_streamed_diagram_is_drawn_when_its_fence_closes() {
+    for before in ["", "Like so:\n"] {
+        let reply = format!("{before}{DIAGRAM}\n");
+        let mut cache = MarkdownCache::default();
+        for (at, _) in reply.char_indices().skip(before.len() + 12) {
+            let so_far = &reply[..at];
+            if so_far.trim_end().ends_with("```") && so_far.matches("```").count() == 2 {
+                break;
+            }
+            let lines = cache.render(so_far, 60, chrome(), Style::new(), 0);
+            assert!(!is_drawn(lines), "drawn early at {so_far:?}");
+        }
+
+        let lines = cache.render(&reply, 60, chrome(), Style::new(), 0);
+
+        assert!(is_drawn(lines), "{:#?}", text(lines));
+    }
+}
+
+#[test]
+fn a_diagram_takes_the_same_rows_with_and_without_its_colours() {
+    let plain = Chrome {
+        unhighlighted: true,
+        ..chrome().monochrome()
+    };
+
+    assert_eq!(
+        text(&super::render(DIAGRAM, 60, plain)),
+        text(&render(DIAGRAM, 60))
+    );
+}

@@ -1769,8 +1769,7 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/reload\r");
-    surface.wait_for("Reloaded");
-    surface.wait_for("The system prompt was re-rendered");
+    surface.wait_for("Reloaded config, plugins, and the system prompt");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin ls\r");
@@ -1790,9 +1789,6 @@ fn reload_and_plugin_work_from_the_surface() {
     assert!(written().contains("\"disabled\""), "{}", written());
 
     surface.type_at("/reload\r");
-    // The plugin's block left the prompt, and a prompt another request did not
-    // send is a prompt the provider's cache has not seen.
-    surface.wait_for("the system prompt changed");
     surface.type_at("/fixture-thing gone\r");
     surface.wait_for("there is no /fixture-thing");
     surface.wait_for(SETTLED);
@@ -1807,8 +1803,8 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.wait_for("the fixture slash command ran: back");
     surface.wait_for(SETTLED);
 
-    // A reload says what a start would have warned about, and what it changed
-    // about how commands are confined, without refusing either.
+    // A reload warns about a setting it ignores and about a change to how
+    // commands are confined, without refusing either.
     std::fs::write(
         &config,
         r#"{"sandbox": {"mode": "fixture_mode"},
@@ -2271,6 +2267,25 @@ fn system_prompt_opens_a_page_the_person_reads_and_closes() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A link in a reply is written as one a terminal can open, and reads as before.
+#[test]
+fn a_link_in_a_reply_is_written_as_a_terminal_link() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("Read [the guide](https://example.com/guide).")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    turn(
+        &mut surface,
+        "where is it",
+        "the guide (https://example.com/guide)",
+    );
+    surface.wait_for_paint(";https://example.com/guide\u{1b}\\t\u{1b}]8;;\u{1b}\\");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// The wheel moves whatever box is up: a page scrolls, and a picker's cursor moves.
 #[test]
 fn the_wheel_moves_a_page_and_a_picker() {
@@ -2302,6 +2317,29 @@ fn the_wheel_moves_a_page_and_a_picker() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Past a command's name the command offers what can follow: `Tab` takes a row,
+/// and `Enter` runs the line as typed.
+#[test]
+fn a_commands_arguments_are_completed_as_they_are_typed() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help rese");
+    surface.wait_for("Arguments");
+    surface.type_at("\t");
+    surface.wait_for("/help resume");
+    surface.wait_until_gone("Arguments");
+    surface.type_at("\r");
+    surface.wait_for("Opens an earlier session of this repository");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "completing asks the model nothing");
 }
 
 /// `/inspect` lists every message the session committed, opens the records behind one
@@ -4383,10 +4421,7 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
     assert!(config.contains("\"added\""), "{config}");
 
     surface.type_at("/reload\r");
-    // The reload report now lists every plugin and slash command, long enough that its
-    // opening lines have scrolled off by the time the screen is read, so the wait is
-    // on a line of the body.
-    surface.wait_for("Enabled plugins:");
+    surface.wait_for("Reloaded config");
     surface.wait_for(SETTLED);
     surface.type_at("/mcp ls\r");
     surface.wait_for("│ added │ stdio │ user  │ ready  │ 13");
@@ -4984,6 +5019,88 @@ fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
     surface.wait_for("neither $VISUAL nor $EDITOR names an editor");
     surface.wait_for("set one, such as EDITOR=vi");
     surface.type_at("\u{3}");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A surface started inside a worktree removes it and carries on from the main
+/// checkout: a command that reads the working directory still works.
+#[test]
+fn the_worktree_servo_was_started_in_can_be_removed() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git_in(
+        &repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("/worktree new fix\r");
+    surface.wait_for("Opened a new session in");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let worktree = home.join(".servo/worktrees/proj/agents/fix");
+    let mut surface = Surface::start_in(&worktree, &home, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/worktree rm agents/fix\r");
+    surface.wait_for("Remove worktree");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Remove worktree");
+    surface.wait_for("deleted branch");
+    assert!(!worktree.exists());
+    surface.type_at("/config\r");
+    surface.wait_for("The user config sets nothing");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// An automatic worktree that does not come out trusted says which file differs,
+/// as the one `/worktree new` makes does: here the checkout's skill has an edit
+/// that was trusted but never committed.
+#[test]
+fn an_automatic_worktree_that_is_not_trusted_says_why() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    let skill = repo.join(".agents/skills/hello");
+    for directory in [&home.join(".servo"), &skill] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{ "worktree": { "auto": true } }"#,
+    )
+    .expect("a user config");
+    let write = |body: &str| {
+        let skill_file = format!("---\nname: hello\ndescription: Say hello.\n---\n{body}\n");
+        std::fs::write(skill.join("SKILL.md"), skill_file).expect("a skill");
+    };
+    write("Say hello.");
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git_in(&repo, &["add", ".agents"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    write("Say hello twice.");
+    let mock = Mock::start(vec![saying("answered in the worktree")]);
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "hello", "answered in the worktree");
+    // One word of the warning, which no wrap can split.
+    surface.wait_for("differs");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

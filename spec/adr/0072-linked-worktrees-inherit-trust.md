@@ -38,6 +38,10 @@ A directory with no matching grant of its own is trusted when all of these hold:
 
 The answer is worked out each time trust is asked about and is never stored, so
 revoking the checkout, or changing a trust file in either place, ends it at once.
+The bytes compared are the ones each digest was made of. A checkout that cannot
+be read lends nothing, and the worktree is asked about on its own. git records no
+main checkout for a repository with a separate git directory, so nothing is
+inherited there.
 `servo trust revoke` in such a worktree says where the trust comes from, because
 it has no grant of its own to remove.
 
@@ -59,6 +63,9 @@ relative `command` or `cwd` is matched as it anchors in the checkout, and runs a
 it anchors in the worktree. Approving a server in such a worktree grants the
 worktree for itself and records the approval there, and it keeps the checkout's
 approvals for as long as it qualifies. Nothing travels back to the checkout.
+The host marks which approvals are inherited, and only those are matched as they
+anchor in the checkout: an approval a worktree was given itself is for what runs
+there.
 
 ## Alternatives Considered
 

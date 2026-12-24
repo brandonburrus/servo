@@ -1052,7 +1052,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             anchor_paths(&mut def, &layer.file);
             let approved = layer.scope == ConfigScope::User
                 || host.approves("mcp", name, &def.definition_sha256())
-                || approved_in_checkout(host, name, written, &layer.file);
+                || approved_in_checkout(host, name, &written, &layer.file);
             let entry = Entry {
                 def,
                 scope: layer.scope,
@@ -1078,40 +1078,21 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
 /// Whether an approval a linked worktree inherits from its main checkout covers
 /// this server. That approval was given with relative paths anchored there, so
 /// the definition is anchored there to match it, and still runs anchored here.
-/// Whether the checkout's approvals reach `host` at all is the host's decision
-/// ([ADR-0072]).
+/// The host says which approvals are inherited and from where ([ADR-0072]).
 ///
 /// [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
-fn approved_in_checkout(
-    host: &HostContext,
-    name: &str,
-    mut written: ServerDef,
-    file: &Path,
-) -> bool {
-    let there = host.project_root().and_then(|root| {
-        let within = file.strip_prefix(root).ok()?;
-        Some(checkout_of(root)?.join(within))
-    });
-    there.is_some_and(|there| {
-        anchor_paths(&mut written, &there);
-        host.approves("mcp", name, &written.definition_sha256())
-    })
-}
-
-/// The main checkout of the repository `root` is a linked worktree of, read from
-/// its `.git` file.
-fn checkout_of(root: &Path) -> Option<PathBuf> {
-    // Only a plain file is read: a fifo here would block the session's start.
-    let read = |path: PathBuf| {
-        std::fs::metadata(&path)
-            .ok()?
-            .is_file()
-            .then(|| std::fs::read_to_string(&path).ok())?
+fn approved_in_checkout(host: &HostContext, name: &str, written: &ServerDef, file: &Path) -> bool {
+    let Some(within) = host
+        .project_root()
+        .and_then(|root| file.strip_prefix(root).ok())
+    else {
+        return false;
     };
-    let pointer = read(root.join(".git"))?;
-    let admin = root.join(pointer.strip_prefix("gitdir:")?.trim());
-    let common = std::fs::canonicalize(admin.join(read(admin.join("commondir"))?.trim())).ok()?;
-    common.parent().map(Path::to_path_buf)
+    host.approves_inherited("mcp", name, |checkout| {
+        let mut there = written.clone();
+        anchor_paths(&mut there, &checkout.join(within));
+        there.definition_sha256()
+    })
 }
 
 fn anchor_paths(def: &mut ServerDef, file: &Path) {

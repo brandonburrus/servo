@@ -205,6 +205,7 @@ fn add_refuses_a_taken_path_or_branch() {
     add(&repo, &root, Some("fix"), "agents").expect("add");
     let refused = add(&repo, &root, Some("fix"), "agents").unwrap_err();
     assert!(refused.problem.contains("already exists"), "{refused}");
+    assert!(is_servo_branch(&repo, "agents/fix").unwrap());
 
     run(&repo, &["branch", "agents/taken"]);
     let refused = add(&repo, &root, Some("taken"), "agents").unwrap_err();
@@ -381,6 +382,21 @@ fn a_deleted_branch_loses_its_mark() {
     remove(&repo, &created.path, false).unwrap();
     assert_eq!(delete_branch(&repo, "agents/fix").unwrap(), None);
     assert!(!is_servo_branch(&repo, "agents/fix").unwrap());
+}
+
+/// git carries a branch's config to a copy and to a new name, so the mark holds
+/// the name it was made for: a branch a person derived from Servo's is theirs.
+#[test]
+fn a_copied_or_renamed_branch_does_not_carry_the_mark() {
+    let (_temp, repo, root) = tree();
+    add(&repo, &root, Some("fix"), "agents").expect("add");
+    run(&repo, &["branch", "-c", "agents/fix", "feature"]);
+    assert!(!is_servo_branch(&repo, "feature").unwrap(), "a copy");
+    assert!(is_servo_branch(&repo, "agents/fix").unwrap());
+
+    let other = add(&repo, &root, Some("other"), "agents").expect("add");
+    run(&other.path, &["branch", "-m", "mine"]);
+    assert!(!is_servo_branch(&repo, "mine").unwrap(), "a rename");
 }
 
 #[test]
@@ -623,4 +639,42 @@ fn switch_refuses_stranded_changes_a_branch_held_elsewhere_and_a_bad_name() {
         refused.problem.contains("not a valid branch name"),
         "{refused}"
     );
+}
+
+#[test]
+fn what_is_not_committed_changes_when_a_file_is_added_or_written() {
+    let (_temp, repo, root) = tree();
+    let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+    assert!(uncommitted(&created.path).unwrap().is_empty());
+
+    fs::write(created.path.join("scratch"), "x").unwrap();
+    let before = uncommitted(&created.path).unwrap();
+    assert_eq!(before, uncommitted(&created.path).unwrap());
+    fs::write(created.path.join("scratch"), "longer").unwrap();
+    assert_ne!(before, uncommitted(&created.path).unwrap());
+
+    let before = uncommitted(&created.path).unwrap();
+    fs::write(created.path.join("another"), "x").unwrap();
+    assert_ne!(before, uncommitted(&created.path).unwrap());
+}
+
+#[test]
+fn a_locked_worktree_is_listed_with_its_reason() {
+    let (_temp, repo, root) = tree();
+    let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+    let locked = |repo: &Path| {
+        let entries = list(repo).unwrap();
+        let entry = entries.iter().find(|entry| !entry.main).unwrap().clone();
+        entry.locked
+    };
+    assert_eq!(locked(&repo), None);
+    let path = created.path.to_string_lossy().into_owned();
+    run(&repo, &["worktree", "lock", &path]);
+    assert_eq!(locked(&repo).as_deref(), Some(""));
+    run(&repo, &["worktree", "unlock", &path]);
+    run(
+        &repo,
+        &["worktree", "lock", "--reason", "on a drive", &path],
+    );
+    assert_eq!(locked(&repo).as_deref(), Some("on a drive"));
 }

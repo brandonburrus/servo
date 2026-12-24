@@ -80,7 +80,8 @@ It refuses, and removes nothing, when the worktree is:
 
 - the main checkout;
 - one Servo did not create, because it is not under `worktree.root`;
-- held by another live session.
+- held by another live session;
+- locked (`git worktree unlock` it first).
 
 Before asking, it prints what removing the worktree would take or leave behind:
 
@@ -91,8 +92,11 @@ Before asking, it prints what removing the worktree would take or leave behind:
 - for a detached HEAD, the commits nothing else reaches, which are lost;
 - the count of ignored files, which git removes with the worktree.
 
-It then asks from a list that starts on **Keep**, so `Enter` alone removes
-nothing. On **Remove** it:
+A report too long to read around the list opens on a page first; close it to get
+the list. It then asks from a list that starts on **Keep**, so `Enter` alone
+removes nothing. If the worktree has uncommitted changes and they are no longer
+the ones you were shown, because a hook or the closing session wrote to it, it
+is kept and you are told to run the command again. On **Remove** it:
 
 1. removes the worktree with `git worktree remove`, adding `--force` only when
    there are uncommitted changes, or when git's status output was cut off and
@@ -107,9 +111,11 @@ nothing. On **Remove** it:
 A session's directory cannot change, so Servo opens a session in the main
 checkout, switches you to it, closes the one you left, and then removes the
 worktree. It is refused while a turn is running, and nothing is removed if the
-new session cannot be opened.
+new session cannot be opened. The worktree is also kept if the session you left
+does not close cleanly, such as when a background job does not stop.
 
-A locked worktree is never removed. Unlock it with `git worktree unlock` first.
+If you started `servo` inside the worktree and set `SERVO_HOME` or
+`SERVO_CONFIG` to a relative path, it is kept too: set an absolute path first.
 
 ## `/worktree auto [on|off]`
 
@@ -117,10 +123,10 @@ Sets [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees
 in your user config. `/worktree auto` and `/worktree auto on` turn it on, and
 `/worktree auto off` turns it off.
 
-It applies to the current session too while you have not sent it a prompt:
-turning it on moves the first prompt into a new worktree, and turning it off
-keeps the session where it is. A session that has already sent a prompt never
-moves.
+It applies to the current session too while you have not sent it a prompt or run
+a `!` command: turning it on moves the first of those into a new worktree, and
+turning it off keeps the session where it is. A session that has had either
+never moves.
 
 A trusted project's `.servo.json` that sets `worktree.auto` wins over your user
 config, so this command cannot override it.

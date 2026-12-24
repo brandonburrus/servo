@@ -97,11 +97,14 @@ pub(crate) struct Manager {
     refreshes: Mutex<Vec<JoinHandle<()>>>,
     /// Whether `Auto` is settled before a session is stored.
     at_once: bool,
-    /// The handles [`Sessions::close`] has ended, so closing one again does
-    /// nothing: a command that removes its own session's worktree closes it
-    /// before the surface showing it does.
-    closed: Mutex<Vec<Weak<dyn SessionHandle>>>,
+    /// The handles [`Sessions::close`] is ending or has ended, so closing one
+    /// again does nothing but wait for the first: a command that removes its own
+    /// session's worktree closes it before the surface showing it does.
+    closed: Mutex<Vec<Closing>>,
 }
+
+/// A handle being closed, with the lock held until its close has finished.
+type Closing = (Weak<dyn SessionHandle>, Arc<tokio::sync::Mutex<()>>);
 
 /// One session this manager opened, and the handle it was opened for.
 ///
@@ -436,7 +439,7 @@ impl Manager {
         .ok_or_else(|| Error::Invalid(format!("session {id} is not one this manager opened")))
     }
 
-    fn closed(&self) -> MutexGuard<'_, Vec<Weak<dyn SessionHandle>>> {
+    fn closed(&self) -> MutexGuard<'_, Vec<Closing>> {
         self.closed
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -448,6 +451,14 @@ impl Manager {
             .lock()
             .map_err(|_| Error::Other("the session registry was poisoned".to_owned()))
     }
+}
+
+/// The error for a `worktree` setting that was written while the session
+/// waiting on it could not read it again, so the person does not write it twice.
+fn saved_only(key: &str, error: &Error) -> Error {
+    Error::Invalid(format!(
+        "{key} was saved, but this session could not read the settings again, so its first prompt follows the old ones: {error}"
+    ))
 }
 
 /// The workspace a frontend named, as the absolute string the store records.
@@ -965,9 +976,11 @@ impl Manager {
                 "set the reasoning effort again in the new worktree session, then retry",
             ));
         }
+        let note = made.lines().join("\n");
+        opened.warnings.extend(made.untrusted);
         Ok(Move::Moved {
             opened: Box::new(opened),
-            note: made.lines().join("\n"),
+            note,
         })
     }
 }
@@ -1035,16 +1048,30 @@ impl Sessions for Manager {
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
-        if self.closed().iter().any(|closed| holds(closed, &session)) {
-            return Ok(());
-        }
-        let registered = self.take(&session)?;
-        {
+        // Decided in one step, so of two calls for a handle one closes it and
+        // the other returns only once that is done.
+        let first = {
             let mut closed = self.closed();
-            closed.retain(|closed| closed.strong_count() > 0);
-            closed.push(Arc::downgrade(&session));
+            closed.retain(|(handle, _)| handle.strong_count() > 0);
+            match closed.iter().find(|(handle, _)| holds(handle, &session)) {
+                Some((_, done)) => Err(Arc::clone(done)),
+                None => {
+                    let registered = self.take(&session)?;
+                    let done = Arc::new(tokio::sync::Mutex::new(()));
+                    // A lock nothing else has seen is free to take.
+                    let held = Arc::clone(&done).try_lock_owned().ok();
+                    closed.push((Arc::downgrade(&session), done));
+                    Ok((registered, held))
+                }
+            }
+        };
+        match first {
+            Err(done) => {
+                drop(done.lock().await);
+                Ok(())
+            }
+            Ok((registered, _held)) => registered.closer.close(reason).await,
         }
-        registered.closer.close(reason).await
     }
 }
 
@@ -1252,7 +1279,8 @@ impl ConfigAdmin for Manager {
         let change = self.write_config(Some(session), |sources, toggle| {
             config::set(sources, key, value, toggle)
         })?;
-        self.resettle(session, &change.key)?;
+        self.resettle(session, &change.key)
+            .map_err(|error| saved_only(&change.key, &error))?;
         Ok(change)
     }
 
@@ -1264,7 +1292,8 @@ impl ConfigAdmin for Manager {
         let change = self.write_config(Some(session), |sources, toggle| {
             config::unset(sources, key, toggle)
         })?;
-        self.resettle(session, &change.key)?;
+        self.resettle(session, &change.key)
+            .map_err(|error| saved_only(&change.key, &error))?;
         Ok(change)
     }
 }
@@ -1288,15 +1317,18 @@ impl WorktreeAdmin for Manager {
         // Read from the worktree being removed, not from the surface's own
         // starting directory: a session a `/resume` switched to may be a
         // different project's, with its own `worktree.root`. One whose project
-        // file was edited is untrusted, so its main checkout is asked instead.
-        let worktrees = self
-            .worktrees(path)
-            .or_else(|fail| {
-                let main = servo_agent_plugin_worktree::git::Checkout::detect(path)
-                    .and_then(|checkout| checkout.main());
-                main.map_or(Err(fail), |main| self.worktrees(&main))
-            })
-            .map_err(failed)?;
+        // file was edited or deleted no longer says where Servo made it, so the
+        // main checkout is asked when the worktree's own settings do not.
+        let own = self.worktrees(path);
+        let worktrees = match own {
+            Ok(own) if own.manages(path) => own,
+            own => servo_agent_plugin_worktree::git::Checkout::detect(path)
+                .and_then(|checkout| checkout.main())
+                .and_then(|main| self.worktrees(&main).ok())
+                .filter(|main| main.manages(path))
+                .map_or(own, Ok)
+                .map_err(failed)?,
+        };
         let (store, _) = sessions::store().map_err(failed)?;
         let live = self.live()?;
         let path = path.to_path_buf();

@@ -830,3 +830,19 @@ fn auto_reports_any_other_failure() {
         .expect_err("the root is a file");
     assert!(fail.to_string().contains("could not create"), "{fail}");
 }
+
+#[test]
+fn a_relative_servo_variable_is_named_and_an_absolute_or_empty_one_is_not() {
+    let with = |home: &str, config: &str| {
+        let (home, config) = (OsString::from(home), OsString::from(config));
+        relative_variable(move |name| match name {
+            "SERVO_HOME" => Some(home.clone()),
+            _ => Some(config.clone()),
+        })
+    };
+    assert_eq!(with("/abs", "/abs/config.json"), None);
+    assert_eq!(with("", ""), None);
+    assert_eq!(with(".servo-home", "/abs/config.json"), Some("SERVO_HOME"));
+    assert_eq!(with("/abs", "config.json"), Some("SERVO_CONFIG"));
+    assert_eq!(relative_variable(|_| None), None);
+}

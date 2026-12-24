@@ -11,6 +11,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
+use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
 use crate::activity::ACTIVITY;
@@ -629,17 +630,17 @@ pub fn add(
         .to_owned();
     let left_changes = !dirty_files(source, false)?.is_empty();
     let target = path.to_string_lossy().into_owned();
-    // Marked before the worktree exists, so a config that cannot be written
-    // leaves nothing behind.
-    git(source, &["config", &marker(&branch), "true"])?;
-    let added = git(
+    git(
         source,
         &[
             "worktree", "add", "--quiet", "-b", &branch, "--", &target, &base,
         ],
-    );
-    if let Err(refusal) = added {
-        let _ = run_git(source, &["config", "--unset", &marker(&branch)]);
+    )?;
+    // Marked only once this call has made the branch, so one that loses a race
+    // for the name never touches the winner's mark.
+    if let Err(refusal) = git(source, &["config", &marker(&branch), &branch]) {
+        let _ = remove(source, &path, false);
+        let _ = delete_branch(source, &branch);
         return Err(refusal);
     }
     Ok(Created {
@@ -667,8 +668,9 @@ fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, Stri
     ))
 }
 
-/// The config key that marks `branch` as one Servo created. git removes it with
-/// the branch.
+/// The config key that marks `branch` as one Servo created, holding the branch's
+/// own name: `git branch -c` and `-m` carry the key to another name, which the
+/// value then no longer matches. git removes it with the branch.
 fn marker(branch: &str) -> String {
     format!("branch.{branch}.servo")
 }
@@ -682,10 +684,8 @@ pub fn is_servo_branch(dir: &Path, branch: &str) -> Result<bool, Refusal> {
     if branch.starts_with(LEGACY_BRANCH_PREFIX) {
         return Ok(true);
     }
-    Ok(
-        run_git(dir, &["config", "--type=bool", "--get", &marker(branch)])?
-            .is_ok_and(|value| value.trim() == "true"),
-    )
+    Ok(run_git(dir, &["config", "--get", &marker(branch)])?
+        .is_ok_and(|value| value.trim_end_matches('\n') == branch))
 }
 
 fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
@@ -714,6 +714,9 @@ pub struct Entry {
     pub main: bool,
     /// Whether it is a bare repository rather than a working tree.
     pub bare: bool,
+    /// Why it is locked, when it is: git refuses to remove it, forced or not.
+    /// Empty when the lock was given no reason.
+    pub locked: Option<String>,
 }
 
 /// Every worktree of the repository `dir` is in, the main checkout first.
@@ -736,6 +739,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
         head: None,
         main: true,
         bare: false,
+        locked: None,
     };
     let mut started = false;
     for field in out.split('\0') {
@@ -748,6 +752,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
                     head: None,
                     main: false,
                     bare: false,
+                    locked: None,
                 };
                 started = false;
             }
@@ -768,6 +773,10 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
             );
         } else if field == "bare" {
             entry.bare = true;
+        } else if field == "locked" {
+            entry.locked = Some(String::new());
+        } else if let Some(reason) = field.strip_prefix("locked ") {
+            entry.locked = Some(reason.to_owned());
         }
     }
     Ok(entries)
@@ -835,6 +844,31 @@ pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
     )?
     .map_err(Refusal::new)?;
     Ok(parse_changes(&output, truncated))
+}
+
+/// One entry git reports as not committed, with the size and modification time
+/// of what it names, or `None` when there is nothing there to read.
+pub type Uncommitted = (String, Option<(u64, SystemTime)>);
+
+/// What the worktree at `path` holds that a forced removal would delete. Equal
+/// answers mean it would delete what was there when the first was taken: a file
+/// added, removed, or written since then changes one.
+///
+/// # Errors
+///
+/// `path` is not a working tree git can read.
+pub fn uncommitted(path: &Path) -> Result<Vec<Uncommitted>, Refusal> {
+    Ok(changes(path)?
+        .dirty
+        .into_iter()
+        .map(|line| {
+            let stamp = line
+                .get(3..)
+                .and_then(|name| fs::symlink_metadata(path.join(name)).ok())
+                .and_then(|metadata| Some((metadata.len(), metadata.modified().ok()?)));
+            (line, stamp)
+        })
+        .collect())
 }
 
 /// Split NUL-terminated porcelain output into ignored and changed entries.

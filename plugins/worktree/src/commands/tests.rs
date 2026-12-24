@@ -3,7 +3,7 @@ use servo_agent_sdk::{
     ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, SessionControl, SessionDriver, SessionOps,
     SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,
 };
-use servo_agent_sdk::{SwitchTo, Switched};
+use servo_agent_sdk::{Page, SwitchTo, Switched, TurnReason, TurnRecord};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::Mutex;
@@ -26,6 +26,13 @@ struct Session {
     busy: bool,
     hook: HookOutcome,
     fired: Arc<Mutex<Vec<HookPayload>>>,
+    /// A file a hook of this session writes when it fires.
+    writes: Option<PathBuf>,
+    /// Whether a turn is running once a hook has fired, as when a background
+    /// job wakes the session while the person decides.
+    wakes: bool,
+    /// How the last turn in its log ended.
+    ended: Option<TurnReason>,
 }
 
 impl Session {
@@ -36,6 +43,9 @@ impl Session {
             busy: false,
             hook: HookOutcome::Continue,
             fired: Arc::new(Mutex::new(Vec::new())),
+            writes: None,
+            wakes: false,
+            ended: None,
         })
     }
 
@@ -46,6 +56,9 @@ impl Session {
             busy: false,
             hook: outcome,
             fired: Arc::new(Mutex::new(Vec::new())),
+            writes: None,
+            wakes: false,
+            ended: None,
         })
     }
 
@@ -71,6 +84,9 @@ impl SessionRef for Session {
 impl SessionOps for Session {
     async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
         self.fired.lock().unwrap().push(payload);
+        if let Some(path) = &self.writes {
+            fs::write(path, "written by a hook").expect("a hook's file");
+        }
         self.hook.clone()
     }
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
@@ -92,13 +108,18 @@ impl SessionDriver for Session {
         Err(Error::Invalid("not here".to_owned()))
     }
     async fn snapshot(&self) -> Result<SessionSnapshot> {
-        Ok(SessionSnapshot::default())
+        let mut snapshot = SessionSnapshot::default();
+        if let Some(reason) = self.ended {
+            let turn = TurnRecord::new(TurnId::from("t1".to_owned()), Some(reason));
+            snapshot.turns.push(turn);
+        }
+        Ok(snapshot)
     }
     async fn interrupt(&self) -> Result<()> {
         Ok(())
     }
     async fn wait_idle(&self) -> Result<TurnOutcome> {
-        if self.busy {
+        if self.busy || (self.wakes && !self.fired.lock().unwrap().is_empty()) {
             std::future::pending::<()>().await;
         }
         Err(Error::Invalid("no turn".to_owned()))
@@ -120,6 +141,7 @@ struct Manager {
     /// The order sessions were opened and closed and worktrees removed in.
     steps: Mutex<Vec<String>>,
     cannot_open: bool,
+    cannot_close: bool,
     /// Each user config key written through a session, and its value.
     written: Mutex<Vec<(String, String)>>,
     cannot_write: bool,
@@ -136,6 +158,7 @@ impl Manager {
             forced: Mutex::new(Vec::new()),
             steps: Mutex::new(Vec::new()),
             cannot_open: false,
+            cannot_close: false,
             written: Mutex::new(Vec::new()),
             cannot_write: false,
         }
@@ -207,6 +230,9 @@ impl Sessions for Manager {
     }
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
         self.step(format!("close {} {}", session.id(), reason.as_str()));
+        if self.cannot_close {
+            return Err(Error::Other("a background job did not stop".to_owned()));
+        }
         Ok(())
     }
     async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -297,6 +323,7 @@ struct Said {
     picks: Mutex<VecDeque<usize>>,
     picked: Mutex<Vec<(String, Vec<PickItem>)>>,
     switched: Mutex<Vec<SessionId>>,
+    paged: Mutex<Vec<String>>,
 }
 
 impl Said {
@@ -307,6 +334,7 @@ impl Said {
             picks: Mutex::new(VecDeque::new()),
             picked: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
+            paged: Mutex::new(Vec::new()),
         }
     }
 
@@ -344,6 +372,10 @@ impl Said {
 impl FrontendServices for Said {
     fn print(&self, markdown: &str) {
         self.printed.lock().unwrap().push(markdown.to_owned());
+    }
+    async fn page(&self, page: Page) -> Result<()> {
+        self.paged.lock().unwrap().push(page.title);
+        Ok(())
     }
     async fn ask(&self, _question: &str) -> Result<String> {
         Err(Error::Invalid(
@@ -1001,11 +1033,137 @@ async fn worktree_remove_of_this_sessions_own_worktree_changes_nothing_when_it_c
         busy: true,
         hook: HookOutcome::Continue,
         fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
     });
     worktree(&root).run("rm fix", &said, busy).await.unwrap();
     assert!(said.text().contains("A turn is running"), "{}", said.text());
     assert!(said.titles().is_empty());
     assert!(created.path.exists());
+}
+
+/// A session in the worktree it removes, with the fields a test needs.
+fn inside(cwd: &Path, set: impl FnOnce(&mut Session)) -> Arc<Session> {
+    let mut session = Session {
+        id: SessionId::new("me"),
+        cwd: Some(cwd.to_path_buf()),
+        busy: false,
+        hook: HookOutcome::Continue,
+        fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
+    };
+    set(&mut session);
+    Arc::new(session)
+}
+
+#[tokio::test]
+async fn worktree_remove_keeps_what_was_written_after_the_person_was_shown() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    fs::write(created.path.join("scratch"), "x").unwrap();
+    let late = created.path.join("late");
+    let said = Said::new(Manager::new(&root)).confirming();
+    let session = inside(&repo, |session| session.writes = Some(late.clone()));
+    worktree(&root).run("rm fix", &said, session).await.unwrap();
+    assert!(
+        said.text().contains("changed after you confirmed"),
+        "{}",
+        said.text()
+    );
+    assert!(said.manager.removed.lock().unwrap().is_empty());
+    assert!(late.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_of_this_sessions_own_worktree_stops_for_a_turn_that_started() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let said = Said::new(Manager::new(&root)).confirming();
+    let session = inside(&created.path, |session| session.wakes = true);
+    worktree(&root).run("rm fix", &said, session).await.unwrap();
+    assert!(said.text().contains("A turn started"), "{}", said.text());
+    assert!(said.manager.steps.lock().unwrap().is_empty());
+    assert!(created.path.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_keeps_the_worktree_when_the_session_left_does_not_close() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let mut manager = Manager::new(&root);
+    manager.cannot_close = true;
+    let said = Said::new(manager).confirming();
+    let session = inside(&created.path, |session| {
+        session.ended = Some(TurnReason::Error);
+    });
+    worktree(&root).run("rm fix", &said, session).await.unwrap();
+    assert!(
+        said.text().contains("the worktree is kept"),
+        "{}",
+        said.text()
+    );
+    assert_eq!(
+        *said.manager.steps.lock().unwrap(),
+        ["open", "close me error"],
+        "closed as its last turn ended, and nothing removed"
+    );
+    assert!(created.path.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_refuses_a_locked_worktree_before_asking_or_leaving() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    run(
+        &repo,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "on a drive",
+            &created.path.to_string_lossy(),
+        ],
+    );
+    let said = Said::new(Manager::new(&root)).confirming();
+    worktree(&root)
+        .run("rm fix", &said, Session::at("me", &created.path))
+        .await
+        .unwrap();
+    let text = said.text();
+    assert!(text.contains("is locked (on a drive)"), "{text}");
+    assert!(said.titles().is_empty());
+    assert!(said.manager.steps.lock().unwrap().is_empty());
+    assert!(created.path.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_opens_a_long_report_on_a_page_before_asking() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let said = Said::new(Manager::new(&root)).picking(0);
+    fs::write(created.path.join("one"), "x").unwrap();
+    worktree(&root)
+        .run("rm fix", &said, Session::at("me", &repo))
+        .await
+        .unwrap();
+    assert!(said.paged.lock().unwrap().is_empty(), "a short one fits");
+
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h", "i"] {
+        fs::write(created.path.join(name), "x").unwrap();
+    }
+    let said = Said::new(Manager::new(&root)).picking(0);
+    worktree(&root)
+        .run("rm fix", &said, Session::at("me", &repo))
+        .await
+        .unwrap();
+    assert_eq!(
+        *said.paged.lock().unwrap(),
+        ["What removing this worktree takes"]
+    );
+    assert_eq!(said.titles(), ["Remove worktree agents/fix?"]);
 }
 
 #[tokio::test]
@@ -1189,6 +1347,9 @@ async fn branch_refuses_while_a_turn_runs() {
         busy: true,
         hook: HookOutcome::Continue,
         fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
     });
     BranchCommand::default()
         .run("feature", &said, busy)
@@ -1238,6 +1399,9 @@ async fn a_session_that_cannot_name_its_directory_uses_the_host_directory() {
         busy: false,
         hook: HookOutcome::Continue,
         fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
     };
     let host = tempfile::tempdir().unwrap();
     let fallback = fs::canonicalize(host.path()).unwrap();
@@ -1258,6 +1422,9 @@ async fn commands_use_the_host_working_directory_for_an_unstarted_session() {
         busy: false,
         hook: HookOutcome::Continue,
         fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
     });
     WorktreeCommand {
         root: Some(root),

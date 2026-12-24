@@ -9,6 +9,7 @@
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -234,6 +235,15 @@ impl Worktrees {
         let standing_in_it = std::env::current_dir()
             .and_then(fs::canonicalize)
             .is_ok_and(|cwd| cwd.starts_with(&path));
+        if standing_in_it && let Some(name) = relative_variable(|name| std::env::var_os(name)) {
+            return Err(Fail::new(
+                format!(
+                    "{name} is a relative path, which would name somewhere else once {} is gone",
+                    path.display()
+                ),
+                format!("set {name} to an absolute path and start servo again"),
+            ));
+        }
         git::remove(&main, &path, force).map_err(refused)?;
         if standing_in_it {
             // The main checkout is there: git just ran in it.
@@ -318,8 +328,7 @@ impl Worktrees {
         let root = self.root()?;
         // Read before anything is created: a trust store that cannot be read
         // fails closed, and it should fail before it leaves a checkout behind.
-        let source_content = ProjectContent::resolve(source).map_err(trust_fail)?;
-        let trusted = self.trust.status(&source_content).map_err(trust_fail)?;
+        self.trust.roots().map_err(trust_fail)?;
         // The plugin is known enabled here: `self.root()` above already refused
         // a disabled one, so the settings this falls back from are never read.
         let prefix = self
@@ -335,8 +344,14 @@ impl Worktrees {
                 return Ok(None);
             };
             // Inheritance covers a worktree of a trusted main checkout without a
-            // grant. A source that is itself a granted worktree does not reach it.
-            if trusted && target.digest() == source_content.digest() {
+            // grant. A source granted for itself does not reach it, and only that
+            // grant is copied: read now, since it may have been revoked while git
+            // ran, and never an inherited decision, which would outlive a revoke
+            // of the checkout it came from.
+            let source = ProjectContent::resolve(source)?;
+            if target.digest() == source.digest()
+                && self.trust.standing(&source)? == Standing::Granted
+            {
                 self.trust.grant(&target)?;
                 return Ok(None);
             }
@@ -398,6 +413,13 @@ impl Worktrees {
         self.root().ok()
     }
 
+    /// Whether `path` is where these settings have Servo create worktrees.
+    pub(crate) fn manages(&self, path: &Path) -> bool {
+        let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.root()
+            .is_ok_and(|root| canonical(path).starts_with(canonical(&root)))
+    }
+
     /// The directory worktrees are created under.
     fn root(&self) -> Result<PathBuf, Fail> {
         let settings = self.settings.as_ref().ok_or_else(disabled)?;
@@ -405,6 +427,15 @@ impl Worktrees {
             .root_dir(self.home.as_deref(), &self.servo_home)
             .map_err(|error| Fail::new(plain(error), "fix worktree.root in the config"))
     }
+}
+
+/// The first of the variables Servo finds its own files by that is set to a
+/// relative path, which means a place under whichever directory the process
+/// stands in.
+fn relative_variable(var: impl Fn(&str) -> Option<OsString>) -> Option<&'static str> {
+    ["SERVO_HOME", "SERVO_CONFIG"].into_iter().find(|name| {
+        var(name).is_some_and(|value| !value.is_empty() && Path::new(&value).is_relative())
+    })
 }
 
 /// The refusal for asking a disabled plugin for a worktree.

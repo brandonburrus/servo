@@ -6,23 +6,25 @@
 
 use servo_agent_sdk::{NewSession, StoredSession, SwitchTo};
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
-    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, ForkOpts, FrontendServices,
-    InspectedMessage, Inspection, ListFilter, NetworkGrant, Page, PagePart, PageRow, PickItem,
-    PluginApply, PluginContributionsListing, PluginListing, PluginToggle, PromptReport,
-    PromptSection, PromptSize, ReasoningInfo, ReloadReport, Result, SessionHandle, SessionMeta,
-    SlashCommand, SlashCommandEntry, ThemeList, TurnReason,
+    Completion, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, ForkOpts,
+    FrontendServices, InspectedMessage, Inspection, ListFilter, NetworkGrant, NoticeKind, Page,
+    PagePart, PageRow, PickItem, PluginApply, PluginContributionsListing, PluginListing,
+    PluginToggle, PromptReport, PromptSection, PromptSize, ReasoningInfo, Result, SessionHandle,
+    SessionMeta, SlashCommand, SlashCommandEntry, ThemeList, TurnReason, Warning,
 };
 
 use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::keymap::{Key, KeyAction};
 use crate::list;
+use crate::resume::{self, Named};
 use crate::view::{MARK, plain_feedback};
 
 /// The commands this surface contributes, in the order `/help` lists them.
@@ -75,14 +77,21 @@ impl SlashCommand for Help {
         "Show this help message, or view the help of a specific command"
     }
 
+    async fn completions(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        help_completions(&services.slash_docs(), args)
+    }
+
     fn details(&self) -> &str {
-        "With no argument it lists every command this build has, with the arguments \
-         each one takes, under **Slash Commands**, then the common shortcuts and \
-         their default keys under **Shortcuts**. With a name it says what that \
-         command does, and a command's other spellings reach it too, so `/help q` \
-         answers for `/help quit`. A command with subcommands lists them, and \
-         `/help <command> <subcommand>` or `/help /<command> <subcommand>` explains \
-         one. For a skill it shows its metadata and reference files."
+        "Lists every command this build has, or explains one.\n\n\
+         - `/help` lists the commands, then the shortcuts and their default keys\n\
+         - `/help <command>` or `/<command> --help` explains one, by any of its spellings\n\
+         - `/help <command> <subcommand>` or `/help /<command> <subcommand>` explains a subcommand\n\
+         - A skill shows its metadata and reference files"
     }
 
     async fn run(
@@ -638,6 +647,34 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
     None
 }
 
+/// The commands and subcommands `/help` can explain that start as `typed` does,
+/// in the order they are registered.
+fn help_completions(docs: &[CommandDoc], typed: &str) -> Vec<Completion> {
+    let typed = typed.trim_start_matches('/').to_lowercase();
+    let (path, last) = typed.rsplit_once(' ').unwrap_or(("", &typed));
+    let starts = |doc: &CommandDoc| {
+        doc.name.starts_with(last) || doc.aliases.iter().any(|alias| alias.starts_with(last))
+    };
+    let mut level = docs;
+    let mut above = String::new();
+    for word in path.split_whitespace() {
+        let Some(doc) = level
+            .iter()
+            .find(|doc| doc.name == word || doc.aliases.iter().any(|alias| alias == word))
+        else {
+            return Vec::new();
+        };
+        level = &doc.subcommands;
+        above.push_str(&doc.name);
+        above.push(' ');
+    }
+    level
+        .iter()
+        .filter(|doc| starts(doc))
+        .map(|doc| Completion::new(format!("{above}{}", doc.name), doc.summary.clone()))
+        .collect()
+}
+
 /// The page `/help <path>` prints in this terminal.
 pub(crate) fn help_page(docs: &[CommandDoc], path: &str) -> String {
     explained_at(docs, path, terminal_width())
@@ -760,11 +797,9 @@ impl SlashCommand for New {
     }
 
     fn details(&self) -> &str {
-        "The session starts in this directory with a log of its own. Nothing is \
-         carried over but the surface: the transcript this one showed stays out of \
-         the new session, and the session it replaces is closed when the switch \
-         finishes. It is kept, and the new screen names it, so `/resume` brings it \
-         back."
+        "Starts a session with a log of its own in this directory.\n\n\
+         - Nothing is carried over: the model starts from an empty conversation\n\
+         - The session you leave is kept and named on the new screen, so `/resume` brings it back"
     }
 
     async fn run(
@@ -789,9 +824,10 @@ impl SlashCommand for New {
             .switch_to(SwitchTo::New(NewSession::default().with_cwd(dir)))
             .await?;
         if let Some(id) = previous {
-            services.print(&format!(
-                "The previous session is {id}; /resume {id} opens it again."
-            ));
+            services.notice(
+                NoticeKind::Feedback,
+                &format!("The previous session is {id}; /resume {id} opens it again."),
+            );
         }
         Ok(())
     }
@@ -815,12 +851,10 @@ impl SlashCommand for Copy {
     }
 
     fn details(&self) -> &str {
-        "Copies what the model said last in its newest turn, as the Markdown it wrote \
-         rather than as it is drawn. With a number it copies the reply that many turns \
-         back, so `/copy 2` is the one before. It uses the machine's own clipboard tool \
-         where the surface runs on the machine the person is at, and asks the terminal \
-         to do it over `ssh` or where there is no tool; a terminal that does not allow \
-         that ignores the request, and nothing says so."
+        "Copies the model's last reply as Markdown.\n\n\
+         - `/copy 2` copies the reply of the turn before, and a higher number goes further back\n\
+         - Uses this machine's clipboard tool, or asks the terminal over `ssh` or without one\n\
+         - A terminal that does not allow that ignores the request without saying so"
     }
 
     async fn run(
@@ -854,20 +888,24 @@ impl SlashCommand for Copy {
         };
         match clipboard::copy(&text).await.map_err(Error::Other)? {
             Copied::Tool(program) => {
-                services.print(&format!(
-                    "Copied the reply, {size} characters, with {program}.{left_out}"
-                ));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("Copied the reply, {size} characters, with {program}.{left_out}"),
+                );
             }
-            Copied::Terminal => services.print(&format!(
-                "Asked the terminal to copy the reply, {size} characters. Nothing says it \
+            Copied::Terminal => services.notice(
+                NoticeKind::Feedback,
+                &format!(
+                    "Asked the terminal to copy the reply, {size} characters. Nothing says it \
                  did: a terminal that does not allow it ignores the request.{left_out}"
-            )),
+                ),
+            ),
         }
         Ok(())
     }
 }
 
-/// `/resume`: a session this directory already ran.
+/// `/resume`: a session this repository already ran.
 struct Resume;
 
 #[async_trait]
@@ -877,32 +915,68 @@ impl SlashCommand for Resume {
     }
 
     fn summary(&self) -> &str {
-        "Open a session this directory already ran"
+        "Open a session already run in this repository"
+    }
+
+    async fn completions(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        let Ok(here) = here() else {
+            return Vec::new();
+        };
+        let Ok(stored) = Stored::of(services, &here, session.id().as_str()).await else {
+            return Vec::new();
+        };
+        resume::offered(&stored.entries, args)
+            .into_iter()
+            .map(|meta| {
+                Completion::new(meta.id.to_string(), stored.detail(meta))
+                    .with_label(pick_label(meta))
+            })
+            .collect()
     }
 
     fn usage(&self) -> &str {
-        "[session-id]"
+        "[title | session-id]"
     }
 
     fn details(&self) -> &str {
-        "With no argument it lists the sessions this directory has run, newest first, \
-         and opens the one picked. With an id it opens that session directly and \
-         shows no list; a prefix of the id is enough while only one session answers \
-         to it. A session another process is writing is reported rather than opened."
+        "Opens an earlier session of this repository, its worktrees included.\n\n\
+         - With no argument, pick from the list, newest first\n\
+         - With words from a title, open the one session they match, or pick among several\n\
+         - With an id, or a prefix only one session has, open it directly\n\
+         - A session runs where it ran before, in its own worktree\n\
+         - Outside a repository, only this directory's sessions are listed\n\
+         - A session another process is writing is reported, not opened"
     }
 
     async fn run(
         &self,
         args: &str,
         services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
+        session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let id = match args.trim() {
-            "" => match choose(services, &here()?).await? {
-                Some(id) => id,
-                None => return Ok(()),
+        let stored = Stored::of(services, &here()?, session.id().as_str()).await?;
+        let line = args.trim();
+        let chosen = match line {
+            "" => stored.pick(services, stored.all()).await?,
+            _ => match resume::named(&stored.entries, line) {
+                Named::Id(id) => Some(id.to_owned()),
+                Named::Several(matched) => stored.pick(services, matched).await?,
+                Named::Nothing => {
+                    services.notice(
+                        NoticeKind::Feedback,
+                        &format!("No session's title matches `{line}`"),
+                    );
+                    stored.pick(services, stored.all()).await?
+                }
             },
-            id => id.to_owned(),
+        };
+        let Some(id) = chosen else {
+            return Ok(());
         };
         match services
             .switch_to(SwitchTo::Stored(StoredSession::new(id)))
@@ -912,7 +986,7 @@ impl SlashCommand for Resume {
             // Another process is writing this session, so this one cannot be
             // shown instead: the person is told which process to go back to.
             Err(error @ Error::Locked(_)) => {
-                services.print(&format!("{error}"));
+                services.notice(NoticeKind::Feedback, &format!("{error}"));
                 Ok(())
             }
             Err(error) => Err(error),
@@ -938,12 +1012,12 @@ impl SlashCommand for Fork {
     }
 
     fn details(&self) -> &str {
-        "With no argument the copy ends on the latest turn that finished; with a number \
-         it ends on that turn, counting from 1 in the order the turns ran. It keeps what \
-         was changed after that turn and before the next message, such as the model or \
-         a compaction, and leaves out the turns after it. This session is not changed, \
-         and `/resume` with its id comes back to it. Refused while a turn is running, \
-         because switching away would interrupt it."
+        "Copies this session up to a finished turn and switches to the copy.\n\n\
+         - With no argument, the copy ends on the latest finished turn\n\
+         - With a number, on that turn, counting from 1\n\
+         - A change made after that turn and before the next message comes along, such as a model switch or a compaction\n\
+         - This session is unchanged, and `/resume` with its id returns to it\n\
+         - Refused while a turn is running"
     }
 
     async fn run(
@@ -957,7 +1031,7 @@ impl SlashCommand for Fork {
             text => match text.parse::<u32>() {
                 Ok(turn) if turn > 0 => Some(turn),
                 _ => {
-                    services.print(
+                    services.notice(NoticeKind::Feedback,
                         "/fork takes a turn counted from 1, or nothing for the latest finished turn",
                     );
                     return Ok(());
@@ -967,7 +1041,10 @@ impl SlashCommand for Fork {
         // Switching to the fork closes this session, and closing it mid-turn
         // would interrupt the turn; the person decides that with Esc.
         if running(&*session).await {
-            services.print("This session is running a turn; interrupt it with Esc, then fork");
+            services.notice(
+                NoticeKind::Feedback,
+                "This session is running a turn; interrupt it with Esc, then fork",
+            );
             return Ok(());
         }
         // A session that has not finished a turn may not be stored yet, and the
@@ -980,7 +1057,10 @@ impl SlashCommand for Fork {
             .iter()
             .any(|turn| turn.reason.is_some());
         if !finished {
-            services.print("This session has no finished turn to fork");
+            services.notice(
+                NoticeKind::Feedback,
+                "This session has no finished turn to fork",
+            );
             return Ok(());
         }
 
@@ -1005,13 +1085,19 @@ impl SlashCommand for Fork {
         let to = SwitchTo::Stored(StoredSession::new(forked.id.to_string()));
         match services.switch_to(to).await {
             Ok(_) => {
-                services.print(&format!("{said}; /resume {source} goes back to the source"));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("{said}; /resume {source} goes back to the source"),
+                );
                 Ok(())
             }
             // The fork is stored whatever happened to the resume, so it is named
             // rather than lost behind the error.
             Err(error) => {
-                services.print(&format!("{said}, but it could not be opened: {error}"));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("{said}, but it could not be opened: {error}"),
+                );
                 Ok(())
             }
         }
@@ -1053,11 +1139,11 @@ impl SlashCommand for Rename {
     }
 
     fn details(&self) -> &str {
-        "The name is what `servo session ls` and `/resume` show for this session in place \
-         of the first line of its first message, and it is kept when the session is \
-         resumed. It is one line, trimmed and cut to 60 characters. Naming it again \
-         replaces the name. It works while a turn is running, and a session that has \
-         not had its first message yet has no log to name."
+        "Names this session for `/resume` and `servo session ls`.\n\n\
+         - Takes the place of the first line of the first message, and survives a resume\n\
+         - One line, trimmed and cut to 60 characters; naming again replaces it\n\
+         - Works while a turn is running\n\
+         - A session with no first message yet has no log to name"
     }
 
     async fn run(
@@ -1068,14 +1154,23 @@ impl SlashCommand for Rename {
     ) -> Result<()> {
         let name = args.trim();
         if name.is_empty() {
-            services.print("/rename takes the name to give this session: /rename <name>");
+            services.notice(
+                NoticeKind::Feedback,
+                "/rename takes the name to give this session: /rename <name>",
+            );
             return Ok(());
         }
         // A name is a record in the log, not a turn, so it is not held back for
         // the running one: a person names a session while it works.
         match session.rename(name).await {
-            Ok(()) => services.print(&format!("The session is now named {name}")),
-            Err(error) => services.print(&format!("The session could not be renamed: {error}")),
+            Ok(()) => services.notice(
+                NoticeKind::Feedback,
+                &format!("The session is now named {name}"),
+            ),
+            Err(error) => services.notice(
+                NoticeKind::Feedback,
+                &format!("The session could not be renamed: {error}"),
+            ),
         }
         Ok(())
     }
@@ -1095,7 +1190,10 @@ impl SlashCommand for Permissions {
     }
 
     fn details(&self) -> &str {
-        "Reports who is asked when the sandbox refuses a command, the headless policy, and every rerun this session was allowed with what it could reach. Each grant covered one run. It is read-only; with `ls` or `list` it reports the same."
+        "Reports who is asked when the sandbox refuses a command.\n\n\
+         - Shows the headless policy and every rerun this session was allowed, with what each could reach\n\
+         - Each grant covered one run\n\
+         - Read-only; `ls` and `list` report the same"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -1113,11 +1211,17 @@ impl SlashCommand for Permissions {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         if !matches!(args.trim(), "" | "ls" | "list") {
-            services.print("/permissions takes nothing, ls, or list. It changes nothing.");
+            services.notice(
+                NoticeKind::Feedback,
+                "/permissions takes nothing, ls, or list. It changes nothing.",
+            );
             return Ok(());
         }
         let Some(report) = session.approval_report() else {
-            services.print("This session has no approval policy to report.");
+            services.notice(
+                NoticeKind::Feedback,
+                "This session has no approval policy to report.",
+            );
             return Ok(());
         };
         let approvals = session.snapshot().await?.approvals;
@@ -1212,7 +1316,11 @@ impl SlashCommand for Sandbox {
     }
 
     fn details(&self) -> &str {
-        "Reports the executor, whether commands are sandboxed, the network policy, the writable and protected paths, and whether hosted plugin commands run outside containment. It is read-only and takes no arguments."
+        "Reports how commands are contained.\n\n\
+         - The executor, whether commands are sandboxed, and the network policy\n\
+         - The writable and protected paths\n\
+         - Whether hosted plugin commands run outside containment\n\
+         - Read-only, with no arguments"
     }
 
     async fn run(
@@ -1222,7 +1330,10 @@ impl SlashCommand for Sandbox {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let Some(posture) = session.sandbox() else {
-            services.print("This session has no sandbox posture to report.");
+            services.notice(
+                NoticeKind::Feedback,
+                "This session has no sandbox posture to report.",
+            );
             return Ok(());
         };
         // The posture is read once, at startup; what was granted since is in
@@ -1288,7 +1399,10 @@ impl SlashCommand for Inspect {
     }
 
     fn details(&self) -> &str {
-        "Opens a table of every message the session has committed: its id, who said it, its estimated size, the record it was written from, and the commands it ran. Opening a message shows every record about it exactly as the log stores it, with nothing cut. It is read-only, takes no arguments, and does not interrupt a running turn."
+        "Opens a table of every message this session has committed.\n\n\
+         - Each row has its id, author, estimated size, source record, and the commands it ran\n\
+         - Opening a message shows every record about it as the log stores it, with nothing cut\n\
+         - Read-only, with no arguments, and a running turn carries on"
     }
 
     async fn run(
@@ -1299,7 +1413,7 @@ impl SlashCommand for Inspect {
     ) -> Result<()> {
         let inspection = session.inspect().await?;
         if inspection.messages.is_empty() {
-            services.print("This session has no messages yet");
+            services.notice(NoticeKind::Feedback, "This session has no messages yet");
             return Ok(());
         }
         services.page(inspection_page(&inspection)).await
@@ -1578,32 +1692,97 @@ fn pick_label(meta: &SessionMeta) -> String {
     }
 }
 
-/// The session `name` names, or the one picked out of a list.
-async fn choose(services: &dyn FrontendServices, here: &std::path::Path) -> Result<Option<String>> {
-    let listed = services.sessions().list(ListFilter::in_dir(here)).await?;
-    // A session the walk had to leave out is named before the list is shown: the
-    // one the person is looking for may be the one that could not be read.
-    say_warnings(services, &listed.warnings);
-    if listed.entries.is_empty() {
-        services.print("There is no session in this directory to resume");
-        return Ok(None);
-    }
-    let items = listed
-        .entries
-        .iter()
-        .map(|meta| {
-            // The title says which session this is and the id says which one it
-            // is to `--resume`; a session that was never titled is still named by
-            // what it is rather than by the id twice.
-            PickItem::new(pick_label(meta))
-                .with_detail(format!("{} · {}", when(&meta.updated_at), meta.model))
-                .with_trailing(meta.id.to_string())
+/// The stored sessions `/resume` chooses among: those of every checkout of the
+/// repository it is typed in, or those of the directory itself outside one.
+struct Stored {
+    entries: Vec<SessionMeta>,
+    warnings: Vec<Warning>,
+    checkouts: Vec<PathBuf>,
+    /// The checkout the line was typed in, which a row does not need to name.
+    here: Option<PathBuf>,
+}
+
+impl Stored {
+    /// `current` is the session on screen, which there is nothing to switch to.
+    async fn of(services: &dyn FrontendServices, here: &Path, current: &str) -> Result<Self> {
+        let checkouts = resume::checkouts(here);
+        let filter = match checkouts.is_empty() {
+            true => ListFilter::in_dir(here),
+            // The manager filters by one directory, so a repository's sessions
+            // are picked out of all of them.
+            false => ListFilter::all().with_limit(usize::MAX),
+        };
+        let listed = services.sessions().list(filter).await?;
+        let mut entries = listed.entries;
+        entries.retain(|meta| meta.id.as_str() != current);
+        if !checkouts.is_empty() {
+            entries.retain(|meta| resume::checkout_of(Path::new(&meta.cwd), &checkouts).is_some());
+        }
+        Ok(Self {
+            entries,
+            warnings: listed.warnings,
+            here: resume::checkout_of(here, &checkouts).cloned(),
+            checkouts,
         })
-        .collect();
-    let Some(at) = services.pick("Resume which session?", items).await? else {
-        return Ok(None);
-    };
-    Ok(listed.entries.get(at).map(|meta| meta.id.to_string()))
+    }
+
+    fn all(&self) -> Vec<&SessionMeta> {
+        self.entries.iter().collect()
+    }
+
+    /// The checkout other than this one that a session ran in, by its name.
+    fn elsewhere(&self, meta: &SessionMeta) -> Option<String> {
+        let ran = resume::checkout_of(Path::new(&meta.cwd), &self.checkouts)?;
+        let name = ran.file_name()?.to_string_lossy();
+        (Some(ran) != self.here.as_ref()).then(|| name.into_owned())
+    }
+
+    /// When a session last moved and its model, after the name of its checkout
+    /// when that is not this one.
+    fn detail(&self, meta: &SessionMeta) -> String {
+        let detail = format!("{} · {}", when(&meta.updated_at), meta.model);
+        match self.elsewhere(meta) {
+            Some(checkout) => format!("{checkout} · {detail}"),
+            None => detail,
+        }
+    }
+
+    /// The id of the row picked out of `sessions`, or `None` when none was.
+    async fn pick(
+        &self,
+        services: &dyn FrontendServices,
+        sessions: Vec<&SessionMeta>,
+    ) -> Result<Option<String>> {
+        // A session the walk had to leave out is named before the list is shown:
+        // the one the person is looking for may be the one that could not be read.
+        say_warnings(services, &self.warnings);
+        if sessions.is_empty() {
+            let place = match self.checkouts.is_empty() {
+                true => "directory",
+                false => "repository",
+            };
+            services.notice(
+                NoticeKind::Feedback,
+                &format!("There is no session in this {place} to resume"),
+            );
+            return Ok(None);
+        }
+        let items = sessions
+            .iter()
+            .map(|meta| {
+                // The title says which session this is and the id says which one
+                // it is to `--resume`; a session that was never titled is still
+                // named by what it is rather than by the id twice.
+                PickItem::new(pick_label(meta))
+                    .with_detail(self.detail(meta))
+                    .with_trailing(meta.id.to_string())
+            })
+            .collect();
+        let Some(at) = services.pick("Resume which session?", items).await? else {
+            return Ok(None);
+        };
+        Ok(sessions.get(at).map(|meta| meta.id.to_string()))
+    }
 }
 
 /// The months a row can say, in the order a calendar has them.
@@ -1710,12 +1889,10 @@ impl SlashCommand for Model {
     }
 
     fn details(&self) -> &str {
-        "With no argument it reports the model this session will ask: the configured \
-         default until the session has run a turn, and the session's own choice after \
-         that. With a name it switches the provider and model the session asks; a \
-         name that does not resolve leaves the session on the model it had. A switch \
-         is applied between turns, so a turn already running has to be interrupted \
-         first."
+        "Shows or switches the provider and model this session asks.\n\n\
+         - With no argument, the configured default until a turn has run, then the session's own choice\n\
+         - With a name, switches; a name that does not resolve changes nothing\n\
+         - Only between turns, so interrupt a running turn first"
     }
 
     async fn run(
@@ -1729,7 +1906,8 @@ impl SlashCommand for Model {
         // command says so instead of hanging: the turn can be interrupted with Esc,
         // and the change then goes through.
         if running(&*session).await {
-            services.print(
+            services.notice(
+                NoticeKind::Feedback,
                 "This session is running a turn; interrupt it with Esc, then change the model",
             );
             return Ok(());
@@ -1742,10 +1920,13 @@ impl SlashCommand for Model {
             // state every surface opens in — still reports the model it would ask.
             "" => {
                 let model = session.model();
-                services.print(&match model.is_empty() {
-                    true => "No model is known for this session".to_owned(),
-                    false => format!("Model is currently set to {model}"),
-                });
+                services.notice(
+                    NoticeKind::Feedback,
+                    &match model.is_empty() {
+                        true => "No model is known for this session".to_owned(),
+                        false => format!("Model is currently set to {model}"),
+                    },
+                );
                 return Ok(());
             }
             name => name.to_owned(),
@@ -1756,11 +1937,15 @@ impl SlashCommand for Model {
         // such as the log refusing `model.changed`, so the error is quoted rather
         // than read as a verdict on what was typed.
         match session.set_model(&wanted).await {
-            Ok(info) => services.print(&format!("The model is now {}", info.model)),
+            Ok(info) => services.notice(
+                NoticeKind::Feedback,
+                &format!("The model is now {}", info.model),
+            ),
             Err(error) => {
-                services.print(&format!(
-                    "The model could not be switched to {wanted}: {error}"
-                ));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("The model could not be switched to {wanted}: {error}"),
+                );
             }
         }
         Ok(())
@@ -1789,13 +1974,11 @@ impl SlashCommand for Effort {
     }
 
     fn details(&self) -> &str {
-        "With no argument it reports the reasoning effort the next turns ask for and \
-         the levels this model supports. With a level it switches the effort and \
-         remembers it for the current provider and model, so switching models and \
-         back restores it; a level this model does not support is refused and leaves \
-         the session unchanged, and a model that declares no levels refuses every \
-         level. A change is applied between turns, so a turn already running has to \
-         be interrupted first."
+        "Shows or sets the reasoning effort.\n\n\
+         - With no argument, the current level and the levels the model supports\n\
+         - With a level, switches, and remembers it for this provider and model\n\
+         - A level the model does not support, or any level on a model that declares none, changes nothing\n\
+         - Only between turns, so interrupt a running turn first"
     }
 
     async fn run(
@@ -1807,24 +1990,28 @@ impl SlashCommand for Effort {
         let info = session.reasoning();
         let level = args.trim();
         if level.is_empty() {
-            services.print(&reasoning_readout(&info));
+            services.notice(NoticeKind::Feedback, &reasoning_readout(&info));
             return Ok(());
         }
         if running(&*session).await {
-            services.print(
+            services.notice(NoticeKind::Feedback,
                 "This session is running a turn; interrupt it with Esc, then change the reasoning effort",
             );
             return Ok(());
         }
         match session.set_reasoning(Some(level)).await {
-            Ok(info) => services.print(&match info.effort.as_deref() {
-                Some(effort) => format!("The reasoning effort is now {effort}"),
-                None => "No reasoning effort is set".to_owned(),
-            }),
+            Ok(info) => services.notice(
+                NoticeKind::Feedback,
+                &match info.effort.as_deref() {
+                    Some(effort) => format!("The reasoning effort is now {effort}"),
+                    None => "No reasoning effort is set".to_owned(),
+                },
+            ),
             Err(error) => {
-                services.print(&format!(
-                    "The reasoning effort could not be set to {level}: {error}"
-                ));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("The reasoning effort could not be set to {level}: {error}"),
+                );
             }
         }
         Ok(())
@@ -1886,12 +2073,11 @@ impl SlashCommand for Keybinds {
     }
 
     fn details(&self) -> &str {
-        "Opens a screen listing every key the terminal answers, with the place it works \
-         in and the action it runs. Typing narrows the list to the keys, contexts, or \
-         actions that match, and a filter after the name starts it narrowed. Enter on a \
-         row waits for the key to give it; a key another action already runs is named \
-         and asked about before it moves. Ctrl+R puts a row back on its own keys. A \
-         change is written to `keybinds.json` and applies at once; Esc closes the screen."
+        "Opens every key the terminal answers, where it works, and what it does.\n\n\
+         - Type to filter by key, context, or action; `/keybinds <filter>` starts filtered\n\
+         - Enter on a row waits for the new key, and asks before taking one another action uses\n\
+         - Ctrl+R puts a row back on its own keys\n\
+         - A change applies at once and is written to `keybinds.json`; Esc closes"
     }
 
     async fn run(
@@ -1934,9 +2120,9 @@ impl SlashCommand for Changelog {
     }
 
     fn details(&self) -> &str {
-        "With no argument it prints the release notes embedded in this build, headed \
-         with the running version. A build without an embedded changelog, or a host \
-         that supplied no build information, says so instead of showing an empty view."
+        "Prints the release notes built into this version.\n\n\
+         - Headed with the running version\n\
+         - A build without a changelog or build information says so"
     }
 
     async fn run(
@@ -1995,11 +2181,11 @@ impl SlashCommand for Reload {
     }
 
     fn details(&self) -> &str {
-        "Re-reads config and plugin registrations, re-renders the system prompt, and \
-         rebuilds the session's hooks, commands, provider, executor, and context policy \
-         for subsequent turns. It is idle-only: a turn or plugin command still running \
-         is refused rather than interrupted. A failed reload leaves the previous prompt, \
-         plugins, hooks, commands, provider, executor, and policy in place."
+        "Reads config and plugins again and rebuilds the session for the next turn.\n\n\
+         - Rebuilds the system prompt, hooks, commands, provider, executor, and context policy\n\
+         - Warns only about weaker containment, ignored settings, or a cleared reasoning effort\n\
+         - Refused while a turn or plugin command is running\n\
+         - A failed reload keeps everything as it was"
     }
 
     async fn run(
@@ -2018,8 +2204,13 @@ impl SlashCommand for Reload {
                 if let Some(surfaces) = services.surfaces() {
                     crate::frontend::install_surfaces(services, surfaces.as_ref(), &session);
                 }
-                services.print(&reloaded_markdown(&report));
-                say_warnings(services, &report.warnings);
+                services.notice(
+                    NoticeKind::Feedback,
+                    "Reloaded config, plugins, and the system prompt",
+                );
+                // The rest of the report's warnings are about the cache and the
+                // plugins, which a reload is expected to touch.
+                say_warnings(services, &report.attention);
                 Ok(())
             }
             Err(error) => Err(Error::Other(format!(
@@ -2028,37 +2219,6 @@ impl SlashCommand for Reload {
             ))),
         }
     }
-}
-
-/// What a successful `/reload` refreshed, without the prompt or any secret.
-fn reloaded_markdown(report: &ReloadReport) -> String {
-    let hash = report.system_prompt_sha256.as_str();
-    let short = hash.get(..12).unwrap_or(hash);
-    let mut text = String::from("**Reloaded**\n\n");
-    let _ = writeln!(
-        text,
-        "The system prompt was re-rendered (sha256:{short}) and plugin contributions, \
-         commands, provider, executor, and context policy were rebuilt for subsequent turns."
-    );
-    if report.plugins.is_empty() {
-        text.push_str("\nEnabled plugins: none.");
-    } else {
-        let plugins = report
-            .plugins
-            .iter()
-            .map(|plugin| format!("{} {}", plugin.id, plugin.version))
-            .collect::<Vec<String>>()
-            .join(", ");
-        let _ = write!(text, "\nEnabled plugins: {plugins}.");
-    }
-    let commands = report
-        .slash_commands
-        .iter()
-        .map(|name| format!("/{name}"))
-        .collect::<Vec<String>>()
-        .join(", ");
-    let _ = write!(text, "\nSlash commands: {commands}.");
-    text
 }
 
 /// `/plugin`: list installed plugins and enable or disable one.
@@ -2079,13 +2239,11 @@ impl SlashCommand for Plugin {
     }
 
     fn details(&self) -> &str {
-        "With no argument, `ls`, or `list` it lists every installed plugin with its state and \
-         every contribution kind. `enable` and `disable` write the user config for the \
-         named plugin and report its rebuilt contributions. A required plugin, the \
-         active frontend plugin, or a plugin providing the selected provider, executor, \
-         or context policy is refused before the file is touched. A change to a plugin's \
-         own contributions arrives after `/reload`; a plugin that owns a frontend takes \
-         effect in the next session."
+        "Lists plugins, or turns one on or off.\n\n\
+         - No argument, `ls`, or `list`: every installed plugin, its state, and what it contributes\n\
+         - `enable` and `disable` write the user config and report the plugin's contributions\n\
+         - Refused for a required plugin, the active frontend, or one providing the selected provider, executor, or context policy\n\
+         - A change applies after `/reload`, or in the next session for a frontend"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -2316,15 +2474,14 @@ impl SlashCommand for Config {
     }
 
     fn details(&self) -> &str {
-        "It reads and writes the user config file only (`~/.servo/config.json`, or \
-         `$SERVO_CONFIG`), never a project `.servo.json`. With no argument, `ls`, or \
-         `list` it lists every key that file sets. `get` prints one key's value. `set` \
-         takes the rest of the line after the key as the value, read as JSON when it \
-         parses and as text otherwise; `unset` removes the key. A write is validated \
-         first and refused without touching the file. It says when the change applies \
-         (after `/reload`, in the next session, or after a restart) and never applies \
-         it to the running session. A key is one word: a quoted key segment holding a \
-         space is split at the space."
+        "Reads and writes the user config file, never a project `.servo.json`.\n\n\
+         - The file is `~/.servo/config.json`, or `$SERVO_CONFIG`\n\
+         - No argument, `ls`, or `list`: every key the file sets\n\
+         - `get <key>` prints one, and `unset <key>` removes it\n\
+         - `set <key> <value...>` takes the rest of the line, as JSON when it parses and as text otherwise\n\
+         - A write is validated first and refused without touching the file\n\
+         - It says when a change applies, and never applies it to the running session\n\
+         - A key is one word: a quoted key segment holding a space is split"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -2371,21 +2528,24 @@ impl SlashCommand for Config {
             ("get", key, "") if !key.is_empty() => {
                 // A string reads as the text it is; anything else as the JSON
                 // `set` would take back.
-                services.print(&match config.config_get(key).await? {
-                    Some(serde_json::Value::String(text)) => format!("{key} is set to {text}"),
-                    Some(value) => format!("{key} is set to {value}"),
-                    None => format!("The user config does not set {key}"),
-                });
+                services.notice(
+                    NoticeKind::Feedback,
+                    &match config.config_get(key).await? {
+                        Some(serde_json::Value::String(text)) => format!("{key} is set to {text}"),
+                        Some(value) => format!("{key} is set to {value}"),
+                        None => format!("The user config does not set {key}"),
+                    },
+                );
             }
             ("set", key, value) if !value.is_empty() => {
                 // For this session, so `<plugin>.disabled` is refused for what
                 // the session is using, as `/plugin` refuses it.
                 let change = config.config_set_for_session(&session, key, value).await?;
-                services.print(&change_markdown(&change, "Set", "already holds that value"));
+                report_change(services, &change, "Set", "already holds that value");
             }
             ("unset", key, "") if !key.is_empty() => {
                 let change = config.config_unset_for_session(&session, key).await?;
-                services.print(&change_markdown(&change, "Removed", "was not set"));
+                report_change(services, &change, "Removed", "was not set");
             }
             _ => {
                 return Err(Error::Invalid(
@@ -2414,6 +2574,20 @@ fn config_markdown(entries: &[ConfigEntry]) -> String {
         );
     }
     text
+}
+
+/// A write that changed nothing is a word; one that did is a report.
+fn report_change(
+    services: &dyn FrontendServices,
+    change: &ConfigChange,
+    verb: &str,
+    unchanged: &str,
+) {
+    let said = change_markdown(change, verb, unchanged);
+    match change.changed {
+        true => services.print(&said),
+        false => services.notice(NoticeKind::Feedback, &said),
+    }
 }
 
 /// What `/config set` or `/config unset` wrote and when it applies, in the
@@ -2471,14 +2645,11 @@ impl SlashCommand for Themes {
     }
 
     fn details(&self) -> &str {
-        "With a name it switches to that theme and saves it as `theme` in the user \
-         config (`~/.servo/config.json`, or `$SERVO_CONFIG`); a name that is not a \
-         theme is refused and nothing changes. With no argument it opens a list of the \
-         built-in themes and the files in the user themes directory \
-         (`~/.servo/themes`, or `$SERVO_HOME/themes`) that restyles the screen as the \
-         cursor moves: Enter keeps and saves the theme under the cursor, and Esc puts \
-         back the one in use and saves nothing. `SERVO_THEME` or `-c theme=` outranks \
-         the saved theme the next time servo starts."
+        "Switches the theme and saves it as `theme` in the user config.\n\n\
+         - With a name, switches at once; an unknown name changes nothing\n\
+         - With no argument, a list that restyles the screen as you move: Enter saves, Esc restores\n\
+         - Themes are the built-in ones and the files in `~/.servo/themes` (or `$SERVO_HOME/themes`)\n\
+         - `SERVO_THEME` or `-c theme=` outranks the saved theme at the next start"
     }
 
     async fn run(
@@ -2496,7 +2667,8 @@ impl SlashCommand for Themes {
         match args.trim() {
             "" => choose_theme(services, &*config, &session, &list).await,
             name => {
-                services.print(
+                services.notice(
+                    NoticeKind::Feedback,
                     &match adopt(services, &*config, &session, &list, name).await {
                         Ok(said) | Err(said) => said,
                     },
@@ -2576,14 +2748,14 @@ async fn choose_theme(
     // by a built-in shares the built-in's name, which would otherwise be adopted.
     if let Some(error) = &entry.error {
         let _ = services.set_theme(original);
-        services.print(&unusable(&entry.name, error));
+        services.notice(NoticeKind::Feedback, &unusable(&entry.name, error));
         return Ok(());
     }
     match adopt(services, config, session, list, &entry.name).await {
-        Ok(said) => services.print(&said),
+        Ok(said) => services.notice(NoticeKind::Feedback, &said),
         Err(said) => {
             let _ = services.set_theme(original);
-            services.print(&said);
+            services.notice(NoticeKind::Feedback, &said);
         }
     }
     Ok(())
@@ -2668,8 +2840,7 @@ impl SlashCommand for Quit {
     }
 
     fn details(&self) -> &str {
-        "The session is closed the way a finished turn closes it, so resuming it later \
-         picks up where this surface left off."
+        "Closes the session, so resuming it later picks up where you left off."
     }
 
     async fn run(

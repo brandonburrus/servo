@@ -336,11 +336,14 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         opened.warnings
     );
 
-    sessions
-        .close(opened.session.clone(), EndReason::Completed)
-        .await
-        .expect("the session this manager opened");
-    // A command that removed its own worktree closed the session already.
+    // A command that removes its own worktree and the surface showing the
+    // session can both close it: neither fails, and one does the closing.
+    let (first, second) = tokio::join!(
+        sessions.close(opened.session.clone(), EndReason::Completed),
+        sessions.close(opened.session.clone(), EndReason::Completed),
+    );
+    first.expect("the session this manager opened");
+    second.expect("closing it at the same time waits");
     sessions
         .close(opened.session.clone(), EndReason::Completed)
         .await
