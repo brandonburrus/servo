@@ -71,16 +71,18 @@ impl McpCommand {
         }
     }
 
-    /// The server's tools, asked for again when their tags decide what may be called.
+    /// The server's tools. When their tags decide what may be called they are asked for
+    /// again, and the connection that listed them is given too.
     async fn tools(
         &self,
         cwd: &Path,
         read_only: bool,
-    ) -> std::result::Result<Arc<Vec<Tool>>, McpError> {
+    ) -> std::result::Result<(Arc<Vec<Tool>>, Option<u64>), McpError> {
         if read_only {
-            self.server.current_tools(cwd).await
+            let (tools, connection) = self.server.current_tools(cwd).await?;
+            Ok((tools, Some(connection)))
         } else {
-            self.server.tools(cwd).await
+            Ok((self.server.tools(cwd).await?, None))
         }
     }
 
@@ -93,7 +95,7 @@ impl McpCommand {
         narrow: render::Narrow<'_>,
     ) -> Outcome {
         match self.tools(cwd, read_only).await {
-            Ok(tools) => Outcome::ok(render::tool_list_matching(
+            Ok((tools, _)) => Outcome::ok(render::tool_list_matching(
                 self.server.name(),
                 self.server.entry().def.transport.kind(),
                 &tools,
@@ -160,7 +162,7 @@ impl McpCommand {
                 format!("run mcp-{} to list the server's tools", self.server.name()),
             ));
         }
-        let tools = match self.tools(cwd, read_only).await {
+        let (tools, checked_on) = match self.tools(cwd, read_only).await {
             Ok(tools) => tools,
             Err(error) => return Outcome::failed(&error),
         };
@@ -186,7 +188,11 @@ impl McpCommand {
             Ok(arguments) => arguments,
             Err(error) => return Outcome::failed(&error),
         };
-        match self.server.call(cwd, name, arguments).await {
+        let called = match checked_on {
+            Some(connection) => self.server.call_checked(connection, name, arguments).await,
+            None => self.server.call(cwd, name, arguments).await,
+        };
+        match called {
             Ok(result) => {
                 let rendered = render::result(&result);
                 Outcome {

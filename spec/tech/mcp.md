@@ -161,7 +161,8 @@ plugin through `Command::help` rather than the static `CommandSpec::help`.
 **Read-only agents.** A command runs outside the sandbox, so in a session with no write
 access to its project ([read-only agents](subagents.md#read-only-agents)) the tool's
 tags decide. Before a call Servo asks the server for its tools again, because a server
-need not say that a tag changed. The tool runs only when it is tagged
+need not say that a tag changed, and calls the tool on the connection that listed it. If that
+one has closed since, nothing is called. The tool runs only when it is tagged
 `readOnlyHint: true` and not `destructiveHint: true`. Any other is refused with exit code
 2, naming the tool and the tag that refused it, or that it has no `readOnlyHint`. The
 listing and `<tool> --help` still work: the listing asks for the tools again too, and puts

@@ -37,7 +37,8 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 - A read-only session (`Invocation::read_only`) may call only a tool its server tags
   `readOnlyHint: true` and not destructive (`read_only_refusal` in `command.rs`). It reads
   the tags through `Server::current_tools`, never the kept list: a server need not
-  announce that a tag changed.
+  announce that a tag changed. It calls through `Server::call_checked`, on the connection
+  that listed the tags and no other: one that was made since may have other tags.
 - `escape.rs` renders all server-originated text for output. Human prose keeps
   newline and tab and spells other controls, DEL/C1, and bidi formatting as
   `\u{...}`; serialized JSON uses `escape_json` (`\uXXXX`) so it stays valid
