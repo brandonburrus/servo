@@ -338,3 +338,15 @@ fn only_what_a_session_was_told_names_it() {
     assert!(!was_told(&quoted, "task a"));
     assert!(was_told(&quoted, "hello"));
 }
+
+#[test]
+fn a_message_in_parts_is_matched_by_its_words() {
+    let parts = json!({"messages": [{"role": "user", "content": [
+        {"type": "text", "text": "say \"hi\"\nand then stop"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+    ]}]});
+    assert!(was_told(&parts, "say \"hi\"\nand then"));
+    for not_said in ["text", "image_url", "base64"] {
+        assert!(!was_told(&parts, not_said), "{not_said}");
+    }
+}

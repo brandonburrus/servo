@@ -190,7 +190,13 @@ fn was_told(request: &Value, text: &str) -> bool {
         .filter_map(|message| message.get("content"))
         .any(|content| match content {
             Value::String(content) => content.contains(text),
-            parts => parts.to_string().contains(text),
+            // The words themselves: the parts as JSON would escape them and hold `type`.
+            parts => parts
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|part| part.get("text").and_then(Value::as_str))
+                .any(|words| words.contains(text)),
         })
 }
 
