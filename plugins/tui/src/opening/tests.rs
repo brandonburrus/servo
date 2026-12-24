@@ -999,6 +999,9 @@ async fn released(lines: &[&str], set_up: impl FnOnce(&FakeTree)) -> Desk {
     for line in lines {
         desk.sends(line);
     }
+    // Or the session opens on some of them, and the rest are typed at it.
+    desk.until("held", |desk| desk.waiting() == lines.len())
+        .await;
     desk.host.goes_on();
     desk.until("released", |desk| !desk.host.took().is_empty())
         .await;
