@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Browser canvas
 
 **Status**: Draft, waiting for the owner, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F164`, `F166`) · **Decisions**: [ADR-0086](../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0087](../adr/0087-commands-may-listen-on-this-computer.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F164`, `F166`) · **Decisions**: [ADR-0086](../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)
 
 The model changes a web page and cannot see what came of it. With this it opens the page, clicks
 through it, reads the errors, and the owner watches, or takes the mouse. It is a [canvas](canvases.md)
@@ -73,26 +73,37 @@ browser hand-over <why>               let the owner do something, and wait
   again. It never clicks something else.
 - **Typing and clicking are real input**, as from a mouse and a keyboard, and not imitated by a
   script.
-- **`console` and `network`** hold the last 500 of each since the page was opened. What a request
-  carried in `Authorization`, `Cookie`, and `Set-Cookie` is left out.
+- **`console` and `network`** hold the last 500 of each since the page was opened, a line for each.
+  `network <id>` shows one: its address, status, headers, and times. What was sent and received is
+  shown for the session's own servers only. `Authorization`, `Cookie`, and `Set-Cookie` are left out
+  everywhere.
 - **What it prints is [redacted](visibility.md)** like all output. A password field is never read out,
   and neither are fields for cards and one-time codes.
 - **A picture needs something new**, because a command can give the model only text today:
   [below](#pictures-for-the-model).
+- **Exit codes**: `0` done, `1` failed, refused, or answered with no, `2` used wrongly.
+- **Only the model's own line can use it.** A script, a job, or a program in the sandbox that runs
+  `browser` is refused, or a package without a network could send something through a site that is
+  allowed. How the two are told apart is in [permissions](permissions.md#how-a-command-is-decided). An
+  address or text in a variable has to be written out for that reason.
+- **Agents do not have it** in the first version.
 
 ### Where it runs
 
 **The Mac app has the browser, and the session does not have to be started there.** When the model
-runs `browser open` in a session that is open in a terminal, the Mac app opens that session too, as
-a preview, and shows the tab in it. The app has to run. If it does not, the command fails at once:
+runs `browser open` in a session that is open in a terminal, the Mac app [opens that
+session](canvases.md#between-a-session-and-a-surface) too, as a preview, and shows the tab in it.
+When no app runs, the command fails at once:
 
 ```
 $ browser open localhost:5173
 Error: the browser is in the Servo app for Mac, which is not running.
-Hint: ask the owner to open it, or use curl.
+Hint: ask the owner to open it.
 ```
 
-Automations and `servo run` can use it under the same condition.
+- **With two apps**, the one that last had the session in view keeps its tabs until it leaves.
+- **Automations and `servo run --detach`** can use it under the same condition. A plain `servo run`
+  cannot, because nothing can connect to it.
 
 ## Which sites
 
@@ -102,7 +113,7 @@ only what happens there.
 
 | Where | What happens |
 |---|---|
-| A server that this session started | Opens |
+| A port that a running job of this session [was allowed to listen on](executors.md#listening-on-this-computer) | Opens |
 | A site that config or an earlier answer allows | Opens |
 | A site that config denies, and always Servo's own port | Refused |
 | Anything else, another port of this computer included | The owner is asked |
@@ -121,32 +132,43 @@ only what happens there.
     Yes, always in this project
 ```
 
-- **It is asked in every permission mode**, `all` and `auto` included. It is a question about a place
-  and not about a command. A rule such as `"browser open github.com": "deny"` works as well, and comes
-  first.
+- **It is asked in every permission mode**, `all` and `auto` included. **Only the owner's answer or
+  the user's own `browser.sites` can allow a site**: no rule about commands, no hook, and no
+  reviewer can. The steps themselves are never asked about, in `manual` either.
 - **`Once` is for this tab, until it leaves the site.** "This session" is in the session's log.
-  "Always" is kept for the project in `~/.servo/browser/`, which no command can read or write.
-- **In config**, `browser.sites` is a map such as `{"*.example.com": "allow", "ads.example": "deny"}`.
-  Only the user's own config can allow. A project can deny.
+  "Always" is kept for the project in
+  [`~/.servo/grants.json`](executors.md#listening-on-this-computer).
+- **In config**, `browser.sites` is a map such as `{"*.example.com": "allow", "ads.example":
+  "deny"}`. A project can deny, and not allow.
 - **A click can lead to another site.** The browser stops before it, asks, and goes on or stays. A
   redirect is the same.
 - **The owner goes anywhere** in a tab without being asked. When the tab ends up at a site that is not
   allowed, the model can neither see nor use it until that is answered.
-- **With nobody there**, what would ask is refused. An automation needs its sites in config.
+- **While nobody is there** it follows
+  [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached). An automation that
+  should not wait needs its sites in config.
 - **A site inside a page**, such as a sign-in in a frame, is left out of what the model reads and can
   click unless it is allowed as well.
 
-**Whose server it is** is looked up each time a connection is made: Servo finds the program that
-listens on the port and looks for the mark that every command of a session has in its environment
-(`SERVO_SESSION_ID`). This was tried on macOS 26.6. It works for a program whose shell is long gone,
-and takes about 60 ms with `lsof`. A command of another session could claim the mark, which gains it a
-visit from this browser and nothing else.
+**Whose server it is** follows from the job that named the port. Each time a connection is made,
+Servo looks whether that job still runs and whether the program that listens there belongs to it. If
+not, it is any other port, and is asked about. Without a sandbox, `--port` is only a statement, and
+is believed.
 
 ### What a page may load
 
-- **A page of the session's own server** reaches its own server and the sites that are allowed.
+**Opening a site and loading from it are two permissions**, because they give away different things.
+One lets the model go there. The other lets a page send there what it holds, without the model.
+
+- **A page of the session's own server** reaches that server and the sites that it may load from.
   Everything else is blocked and listed under the page, with `Allow`, as for [a page the model
   made](canvases.md#sites). The model wrote that page or could have, so it is no better than one.
+  `canvas.sites` settles it in config, and a site that the model may open is not on that list by
+  itself.
+- **When such a page goes to another site by itself**, without a click or a key in the 2 seconds
+  before, the owner is asked, also for a site that may be opened. The address could carry something.
+  A script that waits for a click gets past that, and what it sends goes to a site that the owner
+  allowed.
 - **A page of another site** loads what it likes from the internet, or few sites would work. It
   reaches nothing on this computer or in the local network.
 
@@ -157,15 +179,16 @@ everywhere but on the session's own servers:
 
 | Step | What happens |
 |---|---|
-| Typing into a password, card, or one-time code field | Refused. The model is told to hand over |
+| Any key while a password, card, or one-time code field has the focus | Refused. The model is told to hand over |
+| Copying, cutting, and pasting with keys | Refused everywhere, as the clipboard is the owner's |
 | `eval` | Asked each time, with the whole script |
 | `upload` | Asked each time, with the files. Only files that the model could read itself, everywhere |
 | A download | Asked, with its name, size, and site. It goes to the session's `tmp/downloads`, marked as downloaded, at most 500 MB |
 | Camera, microphone, location, notifications, the clipboard, USB, a certificate | Refused, also for the owner |
 | A dialog of the page | Shown to both. Whoever answers first |
 
-A field counts as one for a password by its type and its `autocomplete`. A site that hides what a
-field is for gets past that.
+A field counts as one for a password by its type and its `autocomplete`, looked at before each key. A
+site that hides what a field is for gets past that.
 
 **This limits, and does not prevent.** On a site where the owner is signed in, a click can buy, send,
 or delete, and no browser can tell which button does. And text on a page can try to lead the model.
@@ -176,7 +199,9 @@ The question about the site is where that is decided, so it says so.
 - **The owner takes over by clicking or typing in the page**, or with the button. Scrolling and moving
   the pointer do not count. The bar says `You have it`, with `Give back`.
 - **Meanwhile the model waits.** A step that it tries says that the owner has the browser. It cannot
-  read or take a picture either, so what the owner does there stays theirs.
+  read or take a picture either, and `console` and `network` record nothing, so a password or a code
+  that the owner sent is not there afterwards. What the page shows when it is given back, the model
+  sees.
 - **It goes back** with `Give back` or with the next message to the session. Nothing else gives it
   back: a pause can be the owner looking for a password.
 - **`browser hand-over "Sign in to GitHub"`** asks for it. The owner gets a card and a notification,
@@ -187,15 +212,18 @@ The question about the site is where that is decided, so it says so.
 
 ## Profiles
 
-**Each project has a browser of its own**: its cookies and sign-ins are shared by the sessions of that
-project, and apart from the owner's browser and from other projects.
+**For other sites, each project has a browser of its own**: its cookies and sign-ins are shared by the
+sessions of that project, and apart from the owner's browser and from other projects.
 
-- **There are two in each**, one for the servers of sessions and one for other sites, since they may
-  [load different things](#what-a-page-may-load). A tab moves between them when it goes from one to
-  the other, as a sign-in through another site does. A form that is sent across, and a popup that
-  talks to the page that opened it, do not survive that. The owner is told when it happens.
-- **They are in `~/.servo/browser/<project>/`**, which no command can read or write. Cookies are
-  encrypted with a key in the keychain.
+**For its own servers, each session has another**, that goes with the session. Every server on this
+computer shares cookies with the others, and what a page once left there can answer for the next
+server on that port. So nothing is carried from one session to the next.
+
+- **A tab moves between the two** when it goes from one to the other, as a sign-in through another
+  site does. A form that is sent across, and a popup that talks to the page that opened it, do not
+  survive that. The owner is told when it happens.
+- **They are in `~/.servo/browser/`**, by the project's root and by session, which no command can
+  read or write. Cookies are encrypted with a key in the keychain.
 - **The settings list each project** with its size, the sites that have cookies, and the sites that
   were allowed. Each can be cleared. Deleting a project's last session offers to.
 - **A session in a worktree** uses its project's.
@@ -217,41 +245,50 @@ model -- bash -- browser plugin -- session connection -- Mac app -- Chromium
   one. The app has a list of the calls that it passes on.
 - **No port is opened for it.** The app talks to Chromium in its own process.
 - **A proxy in `servo rpc` holds the network to the rules.** Chromium sends everything through it,
-  also for this computer, and only Chromium has its password. It looks a name up itself, checks the
-  address, and connects to that same address, so a name cannot change in between.
-- **One proxy is shared by the sessions of a project**, so a site that was allowed for one session can
-  be loaded by a page of another one's server. It still cannot be opened there.
+  and only Chromium has its password. By default Chromium goes around a proxy for this computer, so
+  it is started with `<-loopback>` in its list of exceptions, which takes that away. The proxy looks
+  a name up itself, checks the address, and connects to that same address, so a name cannot change
+  in between.
+- **Each profile has a proxy**: one for each project's other sites, and one for each session's own
+  servers with the sites that its pages may load from. The plugin sends the lists, and again when one
+  changes.
 - **Two checks agree on a site**: the plugin before each step and each change of address, and the
   proxy for each connection.
 - **Direct connections (WebRTC)** are limited to what goes through the proxy.
 
-| Addition | Where |
-|---|---|
-| `browser` among the `canvases` of `hello`. `browser.tab` (open, close, show), `browser.cdp`, `browser.cdp_event`, `browser.control` | [Session connection](protocols.md#session-connection) |
-| `wants` in the rows of `sessions.watch`: a session that needs a client with a browser | [`servo rpc`](rpc.md) |
-| `browser.proxy`: starts one for a profile, and takes its list | `servo rpc` |
-| A question of the kind `site` | [Permission events](permissions.md#records) |
-| Pictures from a command | [Below](#pictures-for-the-model) |
+| New | Holds | Answer |
+|---|---|---|
+| `browser.tab`, from the host | `action` (`open`, `close`, `show`), `tab?`, `profile` (`own` or `web`), `address?` | `tab` |
+| `browser.cdp`, from the host | `tab`, `method`, `params` | What Chromium says |
+| `browser.cdp_event`, from the app | `tab`, `method`, `params` | None |
+| `browser.control`, from both | `tab`, `who` (`owner` or `model`), `why?` | `{}` |
+| `browser.proxy`, of [`servo rpc`](rpc.md) | `project`, `session?`, `profile`, `allow`, `ports` | `address`, `password` |
+| A question of the kind `site` | The site, the whole address, and why it is asked | One of the choices. [`ask_site`](canvases.md#between-a-session-and-a-surface) |
+
+The first four are calls of the [session connection](protocols.md#session-connection). In the sandbox,
+`~/.servo/browser` and `~/.servo/grants.json` can be neither read nor written.
 
 ### Pictures for the model
 
 `CommandIo` gains `picture(media_type, bytes)`. The picture belongs to the `bash` call that the
-command ran in, also from inside a script or a pipe, and is stored as an attached file is.
+command ran in, and is stored as an attached file is.
 
-- **The result of the call gets a second part.** The provider sends it with the result where its
-  [API](provider-apis.md) takes pictures there, and right after the result where it does not.
+- **`tool.finished` gains `parts`**, which holds it by its ID, and the message for the model gets it
+  after the text. The provider sends it with the result where its [API](provider-apis.md) takes
+  pictures there, and right after the result where it does not.
 - **At most 4 for each call**, each made smaller to fit 1,568 pixels. More are refused with a line
   that says so.
 - **A model that cannot see** gets an error that names `browser read`.
-- **It is not only for this**: any plugin's command can use it.
+- **It is not only for this**: any plugin's command can use it, but not in a job, whose result is a
+  file of text.
 
 ## Servers in the sandbox
 
-A dev server has to listen on a port, and the sandbox refuses that today unless the network is `open`.
-With `F166` every command may listen on this computer, and Servo sees to it that it is only this
-computer. The rules are in [executors](executors.md#listening-on-this-computer), and why in
-[ADR-0087](../adr/0087-commands-may-listen-on-this-computer.md). It does not depend on the browser and
-can come sooner.
+A dev server has to listen on a port, and the sandbox refuses that today unless the network is
+`open`. With `F166` the model names the port, `job start --port 5173 -- npm run dev`, and the owner
+is asked once. The rules are in [executors](executors.md#listening-on-this-computer), and why in
+[ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md). It does not depend on
+the browser and can come sooner.
 
 ## Delivering Chromium
 
@@ -269,19 +306,20 @@ can come sooner.
   says how old it is.
 - **Its own sandbox stays on.** Servo never starts Chromium without it.
 
-**A prototype comes first** (`S743`). Reading Chromium's source suggests that its sandbox lets a
-page's process read only what is inside the app itself, so that one kept elsewhere would not start.
-If that is so, **Chromium goes into the app**: the download grows by about 105 MB for each
-processor, there is one download for each, and a fix for Chromium means a new version of the app.
-The owner chose this over a separate program that is drawn into the panel, and over Apple's web
-view.
+**A prototype comes first** (`S743`), and waits for nothing else here. Reading Chromium's source
+suggests that its sandbox lets a page's process read only what is inside the app itself, so that one
+kept elsewhere would not start. If that is so, **Chromium goes into the app**: the download grows by
+about 105 MB for each processor, there is one download for each, and a fix for Chromium means a new
+version of the app. The owner chose this over a separate program that is drawn into the panel, and
+over Apple's web view.
 
 The prototype has to answer:
 
 1. Whether Chromium starts from outside the app, with its sandbox on, in a signed and notarized app.
 2. Whether typing in Japanese, VoiceOver, drag, menus, and scrolling work as in a browser, and what
    a crash of Chromium does to the app.
-3. Whether every request reaches the proxy: sockets, workers, name lookups, and direct connections.
+3. Whether every request reaches the proxy: to this computer, from sockets and workers, name
+   lookups, and direct connections.
 4. Whether a click through CDP counts as a real one, and whether the app can tell the owner's input
    from the model's.
 5. What it takes in memory and on disk.
@@ -296,9 +334,9 @@ The prototype has to answer:
 | Chromium itself crashes | The app may go with it. Sessions go on in their hosts, and the app opens again where it was |
 | A page never finishes loading | A step waits up to 10 seconds, then answers with what is there and says that it still loads |
 | The server is not up yet | `open` tries for 10 seconds on the session's own servers, then says that nothing listens |
-| A server of the session ends and another program takes its port | The next connection asks, since it is not the session's any more |
+| A job ends and another program takes its port | The next connection asks, since it is not the session's any more |
 | The disk is full, or a profile is damaged | The browser says so, and offers to clear that project's |
-| Two sessions of a project use the browser | Each has its own tabs. Sign-ins are shared |
+| Two sessions of a project use the browser | Each has its own tabs. Sign-ins to other sites are shared |
 
 ## Performance targets
 
@@ -325,12 +363,12 @@ part is tested in the app.
 | Journey | A dev server started in the sandbox, opened, a form filled in and sent, an error found in the console, fixed, and seen to be gone |
 | Reading | Frames, shadow DOM, a list of 10,000, a menu, a dialog, a canvas element, another script than Latin; cut and gone on; a stale name; text that tells the model what to do, and that it is marked |
 | Input | Each step on ordinary, covered, disabled, moving, and hidden elements; a page that listens for real input; an editor that is not a field |
-| Sites | Each row, and each answer, in every permission mode; redirects by server, script, form, and meta; a click that opens a window; a name that leads to a private address, and one that changes; another session's server; Servo's own port; `file:` by each way in; a frame of another site; nobody there; the config of a project that allows |
-| Own pages | Every way out of [the frame's test](canvases.md#testing), here through the proxy |
+| Sites | Each row, and each answer, in every permission mode; `browser` from a script, a job, and a line that cannot be read; a rule, a hook, and a reviewer that allow; redirects by server, script, form, and meta; a click that opens a window; a name that leads to a private address, and one that changes; another session's server; Servo's own port; `file:` by each way in; a frame of another site; nobody there; the config of a project that allows |
+| Own pages | A site that may be opened and not loaded from, and the other way round; a page that goes elsewhere by itself; a service worker of an earlier session; every way out of [the frame's test](canvases.md#testing), here through the proxy |
 | The owner's | Each row of the table, on an own server and elsewhere; a password field that changes its type; `eval` with hidden characters; an upload of a guarded file; a download larger than it said |
-| Taking over | During a click, while typing, and while loading; steps, `read`, and `picture` meanwhile; given back by a message; `hand-over` answered with no, and with nobody there; the owner typing in the message field while the model types in the page |
+| Taking over | A sign-in, and nothing of it in `network` afterwards; during a click, while typing, and while loading; steps, `read`, and `picture` meanwhile; given back by a message; `hand-over` answered with no, and with nobody there; the owner typing in the message field while the model types in the page |
 | Profiles | Two projects; two sessions of one; a sign-in that goes to another site and comes back; cleared; a command that reads the folder |
-| Pictures | From a pipe, a script, and a job; the 5th; a model that cannot see; each provider API; after a resume and a fork |
+| Pictures | From a pipe; from a job, refused; the 5th; a model that cannot see; each provider API; after a resume and a fork |
 | Delivery | The first download, broken off, with a wrong signature, and an older one than is there; an update while tabs are open |
 
 ## Decisions
@@ -339,7 +377,7 @@ part is tested in the app.
 |---|---|
 | Embedded Chromium, as a real view | The owner's choice. The page behaves as in a browser, and the model gets all of its tools |
 | Inside the app if it cannot be kept beside it | The owner's choice. It is how such apps are usually made |
-| Own servers open, every other site asks | The owner's choice. An address alone can carry the owner's code away |
+| The session's own servers open, every other site asks | The owner's choice. An address alone can carry the owner's code away |
 | Passwords, files, and scripts stay with the owner | The owner's choice. The rest can be done without asking, or nothing would get done |
 | Two commands, `canvas` and `browser` | The owner's choice. Each can be removed, and rules can name them |
 | Only the steps are shown on the web | The owner's choice |
@@ -347,7 +385,9 @@ part is tested in the app.
 | Text of the page, with short names | It costs a small part of the HTML, and names are what a click needs |
 | The logic is in a plugin and not in the app | One place for the rules, tested without a Mac app, and there for Linux |
 | A proxy in place of Chromium's own hooks | The hooks do not see every socket and worker |
-| A profile for each project | A sign-in lasts, and stays with the work that it is for |
+| A profile for each project, and one for each session's own servers | A sign-in lasts, and stays with the work that it is for. What a server left behind does not |
+| Only the model's own line can use it | A package in the sandbox could otherwise act on the owner's sites |
+| Loading from a site is not opening it | A yes for the model to look something up is not a yes for a page to send things there |
 
 ## Out of scope
 

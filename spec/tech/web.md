@@ -329,7 +329,7 @@ tried on a real one before it is promised.
    `sandbox.read_deny`, since a key can be copied from them. They hold cookies as well, so this is
    worth having before the web interface.
 3. In every network mode the port can be neither listened on nor connected to. That matters in
-   `open`, and in the others once commands [may listen](executors.md#listening-on-this-computer).
+   `open`, and in the others for a job that [may listen](executors.md#listening-on-this-computer).
    The rule is for every address (`*:<port>`), because one for `localhost` was tried and lets
    `::ffff:127.0.0.1` through. It covers the port in the config and those in `~/.servo/web`, read
    for each command. In `allowlist` mode the broker refuses them, also when `localhost` is allowed.

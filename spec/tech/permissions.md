@@ -136,7 +136,8 @@ about the file settles it.
 install` is also checked as `npm install`, because a command says where the one it starts begins
 (`Command::starts`). The ones that only touch the session are row 5: `context`, `skill`,
 `ask-user`, `job` with `list`, `logs`, `wake`, or `kill`, and `agent` with `list`, `transcript`,
-`wake`, or `stop`. So is an MCP tool tagged read-only and not destructive. `job start`,
+`wake`, or `stop`. So is an MCP tool tagged read-only and not destructive. The planned
+[`canvas`](canvases.md) and [`browser`](browser.md) will be too, and ask about sites by themselves. `job start`,
 `agent start`, `agent run`, `agent send`, and every other MCP tool are not. In `manual`, a command
 nothing else settled is asked whether these arguments act (`Command::effect`), and one that does not
 say is treated as acting. An MCP server is asked for its tags then, and only then, and again each
@@ -156,6 +157,18 @@ environment, and the shim sends it back:
 
 A job's token also settles what the line that started the job was allowed. A job the owner refused
 once is not asked for again, because a turn can be interrupted and a job would go on asking.
+
+**Planned: a command that only the model's own line can use** (`F164`, `F166`). `browser`, and `job start`
+with `--port`, reach further than the sandbox that a script runs in, so a script must not be able to use
+them. Such a command says so (`Command::model_only`), and then:
+
+- A line that names it is parsed in every mode, `all` without rules included.
+- When it is invoked, its name and all of its arguments have to be those of a command on the line of the
+  running `bash` call. Anything else is refused, and so is every call from a job.
+- An argument that is only known when the line runs, such as `"$URL"` or `$(cat address)`, cannot be
+  compared, so the command is refused with a hint to write it out.
+
+A script in the same call can at most repeat what the model wrote.
 
 **A token counts as running only from a process its call started.** It travels in the environment,
 which one process can read of another on macOS outside the sandbox

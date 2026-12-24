@@ -488,6 +488,14 @@ person starts from a shell does. The boundary is configuration:
   renames it in can place a `.servo.json` inside it. The `.git` protections share
   the limit. Treat the write protection as defense in depth, not as the boundary.
 
+## Panels of a server
+
+Planned (`F165`): a server can bring pages for its tools ([MCP
+Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)). Today
+the client says nothing about them in its handshake, and reads neither resources nor `_meta`, which this
+needs. How they are shown, and how a call from one is decided, is in
+[canvases](canvases.md#from-an-mcp-server).
+
 ## SDK seams
 
 The plugin uses four additive `servo-agent-sdk` contributions, documented in

@@ -28,13 +28,17 @@ Chromium made for embedding, about 106 MB, and follows Chrome's fixes by days.
 1. **Chromium (CEF), as a real view in the Mac app**, downloaded by the app and signed by the owner's team. If its sandbox
    does not work from there, it goes into the app.
 2. **A session's own servers open freely. Every other site is asked about**, in every permission mode, for once, the
-   session, or the project.
+   session, or the project. A session's own server is a port that it [was allowed to listen
+   on](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md).
 3. **On an allowed site the model reads, clicks, and types.** Password fields, files, and its own scripts stay with the
    owner, who can take over at any time.
 4. **The rules are held twice**: by the plugin before each step, and by a proxy of Servo's that all of Chromium's traffic
    goes through.
-5. **A page of the session's own server loads only from allowed sites**, since the model could have written it.
+5. **A page of the session's own server loads only from sites that were allowed for that**, since the model could have
+   written it. A yes to open a site is not a yes to load from it.
 6. **The logic is in a plugin** that speaks Chromium's developer protocol through the app. The model never sends it.
+7. **Only a command that the model itself wrote can drive it.** What runs inside the sandbox, a package's script for one,
+   is refused, since every command there can reach Servo's own commands.
 
 ## Options Considered
 

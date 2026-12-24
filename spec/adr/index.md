@@ -94,4 +94,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0084 | [The web interface signs in with a key, not a cookie](0084-the-web-interface-signs-in-with-a-key.md) | Accepted | 2026-12-24 |
 | 0085 | [Pages and panels share one locked frame and one set of messages](0085-pages-and-panels-share-one-locked-frame.md) | Proposed | 2026-12-24 |
 | 0086 | [A browser the model drives asks for each site](0086-a-browser-the-model-drives-asks-for-each-site.md) | Proposed | 2026-12-24 |
-| 0087 | [Commands in the sandbox may listen on this computer](0087-commands-may-listen-on-this-computer.md) | Proposed, amends 0015 | 2026-12-24 |
+| 0087 | [A job may listen on a port that the owner allowed](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md) | Proposed, amends 0015 | 2026-12-24 |

@@ -1016,6 +1016,8 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `anthropic`, `openai`, `google` (planned, `F9`) | servo-agent-plugin-anthropic, -openai, -google | The `messages`, `responses`, and `interactions` with `generate_content` APIs ([provider APIs](provider-apis.md)) |
 | `reviewer`, `systemone` (planned, `F124`) | servo-agent-plugin-reviewer, -systemone | The reviewer for the `auto` permission mode, and the API that decision models such as Jev speak ([auto permissions](auto-permissions.md)) |
 | `commands` (planned, `F136`) | servo-agent-plugin-commands | The slash commands that act on a session, moved out of the terminal's crate so a [session host](detached-sessions.md#slash-commands-move) can run them for any surface |
+| `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)) |
+| `browser` (planned, `F164`) | servo-agent-plugin-browser | `browser` command, which drives the Chromium of the Mac app ([browser canvas](browser.md)) |
 | `external` (planned, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command
@@ -1027,6 +1029,9 @@ job logs <id> [--tail N] [--from BYTE] print output; --from supports incremental
 job wake [all | any | <job-id>] [--only agents|commands]   arm a non-blocking wake; prints armed or final status
 job kill <id>                         SIGTERM group, configured grace, then SIGKILL; stops an agent as `agent stop` does
 ```
+
+Planned (`F166`): `job start --port N`, up to 4 times, lets the job listen on that port of this computer once
+the owner allowed it ([executors](executors.md#listening-on-this-computer)).
 
 - The host background service, not the plugin, spawns through the session's selected
   executor after awaiting its prepare hook, with the session environment and

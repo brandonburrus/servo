@@ -37,7 +37,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S741** — Ask the owner about each site a page wants, for that page and session, with entries in config.
   - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a note.
 - [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [spec](../../tech/browser.md))
-  - [ ] **S743** — Show in a prototype that Chromium starts from beside the signed app with its sandbox on, or put it inside.
+  - [ ] **S743** — Show in a prototype that Chromium starts from beside a signed app with its sandbox on, or put it inside. It waits for nothing and can be done now.
   - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab that the owner sees and can take over.
   - [ ] **S744** — Open a session's own servers freely and ask about every other site, held by the plugin and by a proxy, with passwords, files, and scripts left to the owner.
   - [ ] **S745** — Give the model pictures from a command, over every provider API.

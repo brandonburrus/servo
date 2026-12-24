@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0085: Pages and panels share one locked frame and one set of messages"
-description: A page the model writes and a panel from a plugin run in the same closed frame, speak MCP Apps, and can neither reach a site nor say anything to the model without the owner.
+description: A page the model writes and a panel from a plugin run in the same closed frame, speak MCP Apps, reach no site without the owner's yes, and start no turn.
 tags: [spec, adr, desktop, web, plugins, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -28,11 +28,13 @@ has become the standard for pages that come with a tool, and several coding agen
 
 1. **A page is only a page.** One HTML file, with no program behind it, in a frame that reaches nothing.
 2. **Every site is asked about**, for one page at a time.
-3. **What a page says waits at the owner's message field**, marked as the page's. It starts no turn.
+3. **What a page says waits at the owner's message field**, marked as the page's. It starts no turn. The model can read a
+   page by itself, and what it reads is marked as well.
 4. **Panels run in the same frame and speak MCP Apps.** A call to a tool from a panel passes the permission check as if the
    model had made it.
 5. **A plugin's own panel speaks the same messages and a few more**: to its plugin, to events, to data that it keeps, and to
-   sessions. Calls to its own plugin are not asked about. Acting on sessions is approved once for each plugin.
+   sessions. Calls to its own plugin are not asked about. Acting on sessions is approved once for each plugin, and gives
+   it no looser mode than the session that it is in.
 6. **Such a panel runs only scripts that came with the plugin.**
 
 ## Options Considered

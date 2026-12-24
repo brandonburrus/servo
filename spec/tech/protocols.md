@@ -355,6 +355,9 @@ nothing: an empty line, no choice, a closed page. Its asides stop. A `reload` it
 | `-32010` | Not greeted, or another protocol |
 | `-32003`, `-32004`, `-32600` with `data` | The session's own refusal. `data` is its error envelope: `code`, `message`, `hint?`, `retryable`, `status?`. A failure that is not `retryable` is not retried, whatever its class |
 
+Planned calls for canvases (`F68`, `F164`) are listed in [canvases](canvases.md#between-a-session-and-a-surface)
+and the [browser canvas](browser.md#how-it-is-held-to-this). They move here when they are built.
+
 ## External plugin protocol
 
 Under this planned protocol, the host spawns each configured external plugin

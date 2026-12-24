@@ -60,7 +60,7 @@ pub trait ExecChild: Send {
 
 - `(deny default)`, which like every other deny rule carries the spawn's tag (see [escalation on denial](#escalation-on-denial)); process operations, signals targeted at the same sandbox, `sysctl-read`, a fixed `mach-lookup` allowlist, and file reads are allowed, with the exception in the next bullet. The Mach allowlist names only `com.apple.system.logger`, `com.apple.system.notification_center`, `com.apple.cfprefsd.agent`, `com.apple.distributed_notifications@1v3`, `com.apple.bsd.dirhelper`, `com.apple.system.opendirectoryd.libinfo`, and `com.apple.system.opendirectoryd.membership`; there is no broad `mach-lookup` allow, so pasteboard (`pbpaste`/`pbcopy`) and keychain services are refused at the Mach boundary in addition to the protected file paths.
 - A command reads the arguments, environment, and details of only the processes it started ([ADR-0078](../adr/0078-a-command-reads-only-its-own-processes.md)). `sysctl-read` of `kern.procargs*` and `process-info-pidinfo` are denied, and the second is allowed again for `(target same-sandbox)`; the kernel answers for the arguments when either allows, and `(deny default)` covers neither. Each spawn is a sandbox of its own, so a command reads neither Servo's provider keys nor the `SERVO_TOKEN` of a `!` command running beside it, and `launchctl print`, which lists what `launchctl setenv` stored, is refused. `lsof` and other users of `proc_pidinfo` list only the command's own processes, with no error and no rerun question, while `netstat -anv` still names the process behind a port.
-- Protected paths are split by root: the OS user home (nonempty `HOME`, otherwise the account's home directory) contributes `.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to `~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`, `credentials.json`, `trust.json`, `sessions`, `deleted`, `history`, `logs`, and `run` (planned: `web`, for the [web interface](web.md#signing-in)); the resolved user config path (`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected wherever it points. The shared names are SDK constants used by core and plugins. Paths are canonicalized through their longest existing prefix (so an absent protected path is still denied), appended lexically, deduplicated, and denied for read and write.
+- Protected paths are split by root: the OS user home (nonempty `HOME`, otherwise the account's home directory) contributes `.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to `~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`, `credentials.json`, `trust.json`, `sessions`, `deleted`, `history`, `logs`, and `run` (planned: `web`, for the [web interface](web.md#signing-in), and `canvas`, `browser`, and `grants.json`, for [canvases](canvases.md)); the resolved user config path (`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected wherever it points. The shared names are SDK constants used by core and plugins. Paths are canonicalized through their longest existing prefix (so an absent protected path is still denied), appended lexically, deduplicated, and denied for read and write.
 - `sandbox.read_deny` resolves user-configured paths (`~`, `~/...`, or absolute) and the executor adds them to the profile as read denies after the global read allow; the default list covers credential stores (`~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials*`, cloud CLIs under `~/.config`, `~/.docker/config.json`, `~/.git-credentials`, `~/.kube`, `~/.netrc`, `~/.npmrc`, `~/.pgpass`, `~/.pypirc`, `~/.s3cfg`, and similar), and shell histories (planned: the folders of the common browsers, for their [cookies and keys](web.md#security)). An entry that duplicates a host-protected path is removed from `read_deny` because the protection already denies it; configured entries cannot remove a protection. Reads of the session's own directory are allowed, except anything covered by a read deny. The narrowed project value can only append entries.
 - A rule names a path, so what may not be read must not reach another one. No folder above a protected or read-denied path can be cloned (`file-clone`), because the kernel asks about the folder being cloned and not about what it holds. Only those folders are named: refusing every clone breaks `cp -c` of a single file, which does not fall back to a copy. A read-denied path, what is under it, and every folder above it cannot be moved or removed (`file-write-unlink`), as protected paths already could not be, but can still be written in place wherever writes are allowed; a tool that makes a lock or temporary file there cannot remove it again. A hard link to an unreadable file is refused as well. Every symbolic link on the way to a protected or read-denied path is pinned with the folders above it, because the next session follows it again: led elsewhere, it would leave what it leads to now without a rule. A link that leads to nothing yet is followed too. These hold under a grant. Limits that stay: a copy, clone, or link made outside the sandbox has a path of its own and is as readable as any other file there; a symbolic link inside a listed folder is not followed, so what it leads to needs an entry of its own; and the paths are resolved once, when the executor starts, so where a read-denied path does not exist yet and its folder is writable, a command can put a link at that name.
 - The command environment inherited from the session is filtered through `sandbox.env_allow` (exact names or trailing-`*` prefixes) before Servo's own variables are injected, so credentials and arbitrary variables do not reach a confined command unless the user allows them. `TMPDIR` is then set to the session's private `tmp/` directory.
@@ -75,33 +75,59 @@ pub trait ExecChild: Send {
 
 ## Listening on this computer
 
-Planned (`F166`), decided in [ADR-0087](../adr/0087-commands-may-listen-on-this-computer.md), waiting for the owner's
-approval. Today the modes `off` and `allowlist` refuse to let a command listen, so a dev server cannot start in the sandbox.
+Planned (`F166`), decided in [ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md), waiting for the
+owner's approval. Today the modes `off` and `allowlist` refuse to let a command listen, so a dev server cannot start in the
+sandbox.
 
-- **Every sandboxed command may listen** in both modes, through `(allow network-bind (local ip "localhost:*"))` and
-  `(allow network-inbound (local ip "localhost:*"))`. `sandbox.network.listen` is `"local"` by default, and `"off"` keeps
-  today's behavior. A project can only turn it off.
-- **That rule does not keep others out.** On macOS 26.6 a program under it could listen on every address and on the
-  network's own, and was reached there. So while a command of a session runs, Servo looks once a second at what the
-  session's programs listen on. It knows them by their process group, and by `SERVO_SESSION_ID` in their environment when
-  their shell is gone.
-- **A program that listens beyond loopback is ended**, first asked to and after 2 seconds killed. The call's result gets
-  `Stopped: it listened on every address (port 3000), so others on your network could reach it. Start it on 127.0.0.1.` For
-  a job it is the reason the job ended. When the command is a well-known one, the option is named, as
-  `next dev -H 127.0.0.1`.
-- **Connecting to this computer stays refused.** `sandbox.network.local_ports`, a list such as `[3000, 5173]`, allows it for
-  those ports. It is for the user's own config only, and empty by default. A refusal is offered for a rerun as today.
-- **Servo's own port is refused both ways** in every mode and also when it is on that list, by the rules of the
-  [web interface](web.md#security).
-- **In the mode `open`** nothing changes: a command may listen anywhere, and nothing is ended.
-- **Without a sandbox** nothing is checked.
-- `Posture` reports `listen` and `local_ports`, and `servo doctor` names them.
+```
+$ job start --port 5173 -- npm run dev
+
+  Let this job listen on port 5173?
+  npm run dev
+
+    No
+    Yes, once
+    Yes, for this session
+    Yes, always in this project
+```
+
+- **Only a [job](plugin-system.md#job-command) can listen, and only on the ports it names.** `--port` can be given up to 4
+  times. The job's sandbox gets `(allow network-bind (local ip "localhost:<port>"))` and the same for `network-inbound`, and
+  nothing else changes for it. It still reaches no network.
+- **It is asked in every permission mode**, `all` and `auto` included, because it opens the sandbox. A yes for the session or
+  the project is for the port. Ports in `sandbox.network.listen`, a list for the user's own config only, are not asked about.
+  With nobody there, it follows [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached), and a plain
+  `servo run` refuses what is not on the list.
+- **The model's own line has to name it.** A script or a program in the sandbox that runs `job start --port` is refused, also
+  for a port that is allowed, so a package cannot take the port for itself. How the two are told apart is in
+  [permissions](permissions.md#how-a-command-is-decided).
+- **A port that something else listens on is refused**, and so are ports under 1024 and Servo's own (`web.port`, 5470).
+  Without this, a command could answer in the place of a server of the owner's: that was tried, and one on `127.0.0.1` gets
+  the connections of one that listens on every address.
+- **A server that others could reach is ended.** The rule above does not prevent it: on macOS 26.6 a program under it could
+  listen on every address, and was reached at the computer's own. So while the job runs, Servo looks once a second at which
+  address its ports are listened on. When it is not loopback, the job is killed at once, and its reason says `It listened on
+  every address, so others on your network could reach it. Start it on 127.0.0.1`, with the option for a few well-known
+  servers, such as `next dev -H 127.0.0.1`. It is reachable for about a second until then.
+- **A command that is refused for listening** gets a hint with the port from the refusal: `Hint: job start --port 3000 --
+  <command>`.
+- **Connecting to this computer stays refused**, except to the ports in `sandbox.network.connect`, a list for the user's own
+  config only, such as `[3000, 5432]`. In `allowlist` mode the broker lets them through as well, since it is where commands
+  are sent. Servo's own port is refused also when it is listed.
+- **In the mode `open` and without a sandbox** nothing is asked or ended. `--port` then only says which server is the
+  session's, for the [browser](browser.md#which-sites).
+- **An agent's jobs** follow the same rules, and count as the session's.
+- **What was allowed for a project** is kept in `~/.servo/grants.json`, by the project's root, together with the sites of the
+  [browser](browser.md#which-sites). Commands can neither read nor write it. `/permissions` lists it, and
+  `/permissions forget` removes from it.
+- `Posture` reports `listen` and `connect`, and `servo doctor` names them.
 
 | Area | Cases for its tests |
 |---|---|
-| Listening | `127.0.0.1`, `::1`, every address in both forms, the network's address; port 0; Servo's port in each spelling; in a job, a call, and a program that left its shell; each mode; a project that turns it off and one that tries to turn it on |
-| Ending | A server that listens again; one that ignores being asked; one of another session, and the owner's own, which are left alone; the message in a call and in a job |
-| Connecting | A listed port, one that is not, Servo's port on the list, `::ffff:127.0.0.1` |
+| Listening | A named port and another one; `127.0.0.1`, `::1`, every address in both forms, the network's address; Servo's port in each spelling; a port in use, by the owner and by another session; each mode |
+| Asking | Each answer, in every permission mode; a script that names an allowed port; config; a project's config that tries; an agent; nobody there |
+| Ending | At the start and later; a program that left the job's process group; the reason in `job list` and to the model |
+| Connecting | A listed port, one that is not, in `off` and `allowlist`; Servo's port on the list; `::ffff:127.0.0.1` |
 
 ## Escalation on denial
 
