@@ -43,7 +43,8 @@ itself an unlisted variable.
 
 `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and `SERVO_BASH=1` always
 come from the host, never from the caller, so in-process and external commands
-see the same session wiring as `bash`.
+see the same session wiring as `bash`. The one exception is `SERVO_BASH`, left
+off for a process of a command a person ran with `!`.
 
 `Invocation` carries `argv`, `cwd`, `env`, `stdin: Option<Vec<u8>>`,
 `session: Option<Arc<dyn SessionOps>>`, and `cancel: CancellationToken`.

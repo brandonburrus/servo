@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0003](0003-fixed-loop-drivable-sessions.md) · [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md)
+**Amended by**: [ADR-0074](0074-person-commands-and-learned-secrets.md)
 
 ## Context
 

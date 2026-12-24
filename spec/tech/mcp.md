@@ -138,6 +138,7 @@ server's `description`.
 ```text
 mcp-<server>                              list the server's tools
 mcp-<server> --help                       the same list, with usage
+mcp-<server> --all                        list every tool, past the listing cap
 mcp-<server> --grep <pattern>             list the tools whose name or description matches
 mcp-<server> <tool> --help                the tool's description and flags
 mcp-<server> <tool>                       call with no arguments ({})
@@ -148,8 +149,11 @@ mcp-<server> <tool> --<property> <value>  call with top-level scalar properties
 
 **Listing.** One line per tool, sorted by name: the tool name, two spaces, and the
 first line of its description cut to 100 characters. At most 40 tools are printed,
-then the count left out and the `--grep` hint; `--grep` matches a substring of a
-name or description, ignoring case. Above the list, one line
+then the count left out and the `--grep` and `--all` hints; `--all` prints every
+tool, alone or beside `--grep`. `--grep` matches a substring of a name or
+description, ignoring case. When it matches nothing, up to five close names follow
+(Jaro-Winkler similarity of 0.8 or more against a name or one of its words), or,
+when none is close, the `--all` hint. Above the list, one line
 names the server, its transport, and the tool count, and a usage block follows
 `--help`. The listing needs a live connection; `--help` is answered by the
 plugin through `Command::help` rather than the static `CommandSpec::help`.

@@ -296,11 +296,73 @@ fn set_stores_the_trimmed_value_and_prints_only_the_name() {
     );
 }
 
+/// No session captures a test's output.
+fn unannounced(_: &str) -> Result<bool, Fail> {
+    Ok(false)
+}
+
+#[test]
+fn the_session_is_told_before_a_byte_is_printed_and_a_refusal_prints_nothing() {
+    let store = MemoryStore::with("provider/openai", "sk-value");
+
+    let mut out = Vec::new();
+    let mut told = Vec::new();
+    let announce = |name: &str| {
+        told.push(name.to_owned());
+        Ok(true)
+    };
+    assert_eq!(
+        get(&store, "provider/openai", &mut out, announce).unwrap(),
+        0
+    );
+    assert_eq!(told, ["provider/openai"]);
+    assert_eq!(out, b"sk-value");
+
+    let mut out = Vec::new();
+    let refuse = |_: &str| Err(Fail::new("the session cannot", "so nothing is printed"));
+    let fail = get(&store, "provider/openai", &mut out, refuse).unwrap_err();
+    assert!(fail.message().contains("the session cannot"), "{fail}");
+    assert!(out.is_empty(), "{out:?}");
+
+    let mut told = false;
+    let announce = |_: &str| {
+        told = true;
+        Ok(true)
+    };
+    assert_eq!(
+        get(&store, "missing", &mut Vec::new(), announce).unwrap(),
+        1
+    );
+    assert!(!told, "there is nothing to redact");
+}
+
+/// The session read the value it learned by itself, so one replaced in between
+/// would be printed past its redaction.
+#[test]
+fn a_secret_replaced_while_the_session_read_it_is_not_printed() {
+    let store = MemoryStore::with("provider/openai", "sk-value");
+    let mut out = Vec::new();
+    let replace = |name: &str| {
+        store
+            .set(name, &SecretValue::new("sk-rotated"))
+            .expect("stored");
+        Ok(true)
+    };
+
+    let fail = get(&store, "provider/openai", &mut out, replace).unwrap_err();
+
+    assert!(fail.message().contains("it changed"), "{fail}");
+    assert!(out.is_empty(), "{out:?}");
+}
+
 #[test]
 fn get_prints_only_the_value() {
     let store = MemoryStore::with("provider/openai", "sk-value");
     let mut out = Vec::new();
-    assert_eq!(get(&store, "provider/openai", &mut out).unwrap(), 0);
+    assert_eq!(
+        get(&store, "provider/openai", &mut out, unannounced).unwrap(),
+        0
+    );
     assert_eq!(String::from_utf8(out).unwrap(), "sk-value");
 }
 
@@ -308,7 +370,10 @@ fn get_prints_only_the_value() {
 fn a_missing_secret_on_get_exits_one_without_writing_stdout() {
     let store = MemoryStore::default();
     let mut out = Vec::new();
-    assert_eq!(get(&store, "provider/openai", &mut out).unwrap(), 1);
+    assert_eq!(
+        get(&store, "provider/openai", &mut out, unannounced).unwrap(),
+        1
+    );
     assert!(out.is_empty());
 }
 
@@ -336,7 +401,13 @@ fn store_errors_map_to_the_two_line_shape_without_a_value() {
     assert!(fail.message().contains("something broke"), "{fail}");
     assert!(fail.message().contains("keychain"), "{fail}");
 
-    let fail = get(&FailingStore, "provider/openai", &mut Vec::new()).unwrap_err();
+    let fail = get(
+        &FailingStore,
+        "provider/openai",
+        &mut Vec::new(),
+        unannounced,
+    )
+    .unwrap_err();
     assert_eq!(
         fail.message(),
         "the keychain is locked (unlock it and try again)"
@@ -346,7 +417,7 @@ fn store_errors_map_to_the_two_line_shape_without_a_value() {
 #[test]
 fn a_closed_stdout_is_a_clean_error() {
     let store = MemoryStore::with("provider/openai", "sk-value");
-    let fail = get(&store, "provider/openai", &mut BrokenOut).unwrap_err();
+    let fail = get(&store, "provider/openai", &mut BrokenOut, unannounced).unwrap_err();
     assert!(fail.message().contains("could not be written"), "{fail}");
     assert!(fail.message().contains("redirect stdout"), "{fail}");
 }
