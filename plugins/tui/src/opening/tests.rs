@@ -1598,8 +1598,7 @@ async fn a_key_waits_for_the_terminals_answer_and_leaving_does_not_wait_for_ever
     let shared = Shared::detached(App::new(String::new(), History::at(None)), sessions);
     let key = Input::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
     let keys = futures::stream::iter([Ok(key.clone())]).chain(futures::stream::pending());
-    let asked = tokio::spawn(async move { answered.await.unwrap_or(false) });
-    shared.read_with(Keyboard::asked(asked, keys.boxed()));
+    shared.read_with(Keyboard::asked(answered, keys.boxed()));
 
     let early = tokio::time::timeout(Duration::from_secs(1), shared.next_key()).await;
     assert!(early.is_err(), "the terminal has not answered");
@@ -1623,8 +1622,7 @@ async fn keys_typed_before_the_terminal_answered_grant_nothing() {
     let (answer, answered) = oneshot::channel::<bool>();
     let (typed, mut keys) = mpsc::unbounded_channel();
     let keys = futures::stream::poll_fn(move |cx| keys.poll_recv(cx)).boxed();
-    let asked = tokio::spawn(async move { answered.await.unwrap_or(false) });
-    desk.shared.read_with(Keyboard::asked(asked, keys));
+    desk.shared.read_with(Keyboard::asked(answered, keys));
     desk.typed = typed;
     desk.host.startup.comes_to(Ok(question()));
     desk.shows("Trust this project?").await;

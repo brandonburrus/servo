@@ -23,7 +23,7 @@ use crossterm::terminal::{
 };
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use tokio::task::JoinHandle;
+use tokio::sync::oneshot;
 
 /// Whether this process pushed the keyboard flags, so the panic hook knows to pop
 /// them. The hook outlives the screen it was installed for.
@@ -274,7 +274,7 @@ pub(crate) type Events = BoxStream<'static, io::Result<Event>>;
 pub(crate) struct Keyboard {
     /// The terminal being asked how it reports keys, until it has answered or two seconds
     /// have gone by.
-    asked: Option<JoinHandle<bool>>,
+    asked: Option<oneshot::Receiver<bool>>,
     /// Opened on the first read, which has to be after the answer: crossterm reads the
     /// answer through the reader the stream takes, and opening one meanwhile would block.
     /// What is typed while it waits is kept there for the stream.
@@ -290,9 +290,9 @@ impl Keyboard {
         }
     }
 
-    /// A keyboard whose terminal has been asked, and answers when `asked` ends.
+    /// A keyboard whose terminal has been asked, and answers through `asked`.
     #[cfg(test)]
-    pub(crate) fn asked(asked: JoinHandle<bool>, events: Events) -> Self {
+    pub(crate) fn asked(asked: oneshot::Receiver<bool>, events: Events) -> Self {
         Self {
             asked: Some(asked),
             events: Some(events),
@@ -301,10 +301,20 @@ impl Keyboard {
 
     /// Ask the terminal whether it can report keys in full, off the thread that draws:
     /// one that never answers costs two seconds. Not asked once the stream reads.
+    ///
+    /// Not on the runtime's blocking pool either, which is waited for when the process ends:
+    /// whoever leaves such a terminal would be kept until the two seconds are over.
     pub(crate) fn ask(&mut self) {
         if self.events.is_none() {
-            let asked = || supports_keyboard_enhancement().unwrap_or(false);
-            self.asked = Some(tokio::task::spawn_blocking(asked));
+            let (answer, asked) = oneshot::channel();
+            let ask = move || {
+                let _ = answer.send(supports_keyboard_enhancement().unwrap_or(false));
+            };
+            // With no thread to ask on, the answer is dropped, which reads as a no.
+            let _ = std::thread::Builder::new()
+                .name("keyboard".to_owned())
+                .spawn(ask);
+            self.asked = Some(asked);
         }
     }
 

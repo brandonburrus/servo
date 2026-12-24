@@ -631,11 +631,10 @@ async fn keys_that_waited_to_be_read_move_nothing_in_an_approval_or_the_question
     for shared in [approving, leaving] {
         shared.draw().expect("drawn");
         let (answer, answered) = tokio::sync::oneshot::channel::<bool>();
-        let asked = tokio::spawn(async move { answered.await.unwrap_or(false) });
         let keys = [KeyCode::Down, KeyCode::Enter]
             .map(|code| Ok(Input::Key(KeyEvent::new(code, KeyModifiers::NONE))));
         let keys = futures::stream::iter(keys).chain(futures::stream::pending());
-        shared.read_with(Keyboard::asked(asked, keys.boxed()));
+        shared.read_with(Keyboard::asked(answered, keys.boxed()));
         waiting.push((shared, answer));
     }
     tokio::time::sleep(crate::app::SETTLE + Duration::from_millis(100)).await;
