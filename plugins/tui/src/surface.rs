@@ -5,6 +5,17 @@
 //! sessions all come back here. The state a command touches is therefore behind
 //! locks rather than owned by the loop — a command's `await` points are ones the
 //! loop resumes from inside itself, and the two cannot both hold it.
+//!
+//! There is one of these for the whole process, from before the first frame until the
+//! terminal is given back, and a session's [`App`] is put up in it ([`Shared::replace`]).
+//!
+//! # Lock order
+//!
+//! `keys`, then `app`, `screen`, `terminal`, `adornments`, `frames`: whoever holds one
+//! takes only the ones after it. The rest (`commands`, `statuses`, `level`, `switched`,
+//! `submitted`, `parked`) are let go before anything else is taken. `keys` is the only
+//! one held across an `await`, because it is held by whoever waits for a key; the others
+//! are never.
 
 use servo_agent_sdk::{CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched};
 use std::io;
@@ -13,10 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use crossterm::event::{
-    Event as Input, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
-};
-use futures::StreamExt;
+use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::future::BoxFuture;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -37,7 +45,7 @@ use crate::keymap::{KeyAction, Keymap};
 use crate::menu::{Candidate, Kind};
 use crate::pager::{Control, Pager};
 use crate::picker::{self, Picker};
-use crate::terminal::Screen;
+use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
 
 /// The terminal a surface draws on.
@@ -47,9 +55,36 @@ use crate::view::{self, View};
 pub(crate) type Tty = Terminal<CrosstermBackend<Box<dyn io::Write + Send>>>;
 
 /// The terminal on the process's stdout, sized as it is now.
+///
+/// A frame is one write, so what another thread asks the terminal while it is drawn
+/// ([`Shared::ask_terminal`]) cannot land in the middle of an escape.
 pub(crate) fn tty() -> io::Result<Tty> {
-    Terminal::new(CrosstermBackend::new(Box::new(io::stdout())))
+    let stdout = io::BufWriter::with_capacity(FRAME, io::stdout());
+    Terminal::new(CrosstermBackend::new(Box::new(stdout)))
 }
+
+/// A terminal that draws into nothing.
+#[cfg(test)]
+pub(crate) fn nowhere() -> Tty {
+    use ratatui::layout::Rect;
+    use ratatui::{TerminalOptions, Viewport};
+
+    // A fixed viewport is the one size ratatui does not ask the terminal for.
+    Terminal::with_options(
+        CrosstermBackend::new(Box::new(io::sink()) as Box<dyn io::Write + Send>),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+        },
+    )
+    .expect("a fixed viewport needs no terminal")
+}
+
+/// More bytes than a full frame of a large terminal comes to.
+const FRAME: usize = 256 * 1024;
+
+/// How long leaving waits for the terminal to answer what it was asked: far longer than
+/// one takes, and short enough that one which never will does not hold the person up.
+const REPLY: Duration = Duration::from_millis(500);
 
 /// One short line for a plugin status, without control characters.
 fn single_line(label: &str) -> Option<String> {
@@ -83,6 +118,28 @@ impl<'a> Raised<'a> {
 impl Drop for Raised<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
+    }
+}
+
+/// The line the person is writing, out of the way of an answer typed in its place, and
+/// put back however the wait for that ends.
+///
+/// There is one when a line that was held runs a command: they went on writing.
+struct DraftAside<'a> {
+    shared: &'a Shared,
+    draft: crate::input::Input,
+}
+
+impl<'a> DraftAside<'a> {
+    fn of(shared: &'a Shared) -> Self {
+        let draft = std::mem::take(&mut shared.app().input);
+        Self { shared, draft }
+    }
+}
+
+impl Drop for DraftAside<'_> {
+    fn drop(&mut self) {
+        self.shared.app().input = std::mem::take(&mut self.draft);
     }
 }
 
@@ -125,6 +182,12 @@ impl Signals {
         }
     }
 
+    /// Ask the surface to leave, as a termination signal does.
+    #[cfg(test)]
+    pub(crate) fn raise(&self) {
+        self.shutdown.store(true, Ordering::Release);
+    }
+
     /// Whether a termination signal has already asked the surface to leave.
     pub(crate) fn shutdown_requested(&self) -> bool {
         self.shutdown.load(Ordering::Acquire)
@@ -158,19 +221,13 @@ pub(crate) struct Shared {
     app: Mutex<App>,
     screen: Mutex<Screen>,
     terminal: Mutex<Tty>,
-    /// Opened on the first read rather than with the surface: opening it takes
-    /// the controlling terminal, which a test has none of.
-    /// The one stream for the life of the process: see [`Shared::into_terminal`] for
-    /// the key a second one, or a dropped one, loses.
-    keys: tokio::sync::Mutex<Option<EventStream>>,
+    keys: tokio::sync::Mutex<Keyboard>,
     commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Mutex<Vec<Arc<dyn PromptAdornment>>>,
     statuses: Mutex<Vec<Arc<dyn StatusContribution>>>,
-    /// The keys the surface was started with, handed to every app that replaces the
-    /// first so a switch is a different session, not a different keyboard.
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
-    level: CommandLevel,
+    level: Mutex<CommandLevel>,
     host: FrontendHost,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Set while `switch_to` waits for the manager.
@@ -186,6 +243,10 @@ pub(crate) struct Shared {
     frames: Mutex<Frames>,
     /// The process's termination signals, watched once for every wait below.
     signals: Arc<Signals>,
+    /// Every frame drawn, as the text it showed, and a blank one for the terminal given
+    /// back.
+    #[cfg(test)]
+    drawn: Mutex<Vec<String>>,
 }
 
 impl Shared {
@@ -195,7 +256,7 @@ impl Shared {
         app: App,
         screen: Screen,
         terminal: Tty,
-        keys: Option<EventStream>,
+        keys: Option<Events>,
         commands: Vec<Arc<SlashCommandEntry>>,
         adornments: Vec<Arc<dyn PromptAdornment>>,
         host: FrontendHost,
@@ -207,11 +268,11 @@ impl Shared {
             app: Mutex::new(app),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
-            keys: tokio::sync::Mutex::new(keys),
+            keys: tokio::sync::Mutex::new(Keyboard::reading(keys)),
             commands: Mutex::new(commands),
             adornments: Mutex::new(crate::adornments::merged(adornments)),
             statuses: Mutex::new(Vec::new()),
-            level,
+            level: Mutex::new(level),
             host,
             switched: Mutex::new(None),
             opening: AtomicBool::new(false),
@@ -220,6 +281,8 @@ impl Shared {
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
             signals,
+            #[cfg(test)]
+            drawn: Mutex::new(Vec::new()),
         }
     }
 
@@ -287,21 +350,10 @@ impl Shared {
     /// capabilities as well as the session set.
     #[cfg(test)]
     pub(crate) fn detached_with(app: App, host: FrontendHost) -> Self {
-        use ratatui::layout::Rect;
-        use ratatui::{TerminalOptions, Viewport};
-
-        // A fixed viewport is the one size ratatui does not ask the terminal for.
-        let terminal = Terminal::with_options(
-            CrosstermBackend::new(Box::new(io::sink()) as Box<dyn io::Write + Send>),
-            TerminalOptions {
-                viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
-            },
-        )
-        .expect("a fixed viewport needs no terminal");
         Self::new(
             app,
             Screen::untaken(),
-            terminal,
+            nowhere(),
             None,
             Vec::new(),
             Vec::new(),
@@ -315,26 +367,40 @@ impl Shared {
         self.app.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Take back the terminal and its screen so another surface can keep drawing
-    /// on the same alternate screen instead of leaving and re-entering it, and the
-    /// stream of keys with them.
+    /// Ask the terminal how it reports keys, once the first frame is up.
     ///
-    /// The stream goes on with the terminal because it must never be dropped while
-    /// the process still reads keys: dropping one wakes the terminal's reader, and
-    /// a wake nobody was waiting for is still pending when the next stream reads. A
-    /// key that arrived with it shares its batch of events, and the reader gives up
-    /// the batch on the wake, so the key is lost: it sits unread in the terminal
-    /// and nothing ever says it is there.
-    pub(crate) fn into_terminal(self) -> (Screen, Tty, Option<EventStream>) {
-        (
-            self.screen
-                .into_inner()
-                .unwrap_or_else(|poison| poison.into_inner()),
-            self.terminal
-                .into_inner()
-                .unwrap_or_else(|poison| poison.into_inner()),
-            self.keys.into_inner(),
-        )
+    /// Nothing here waits for the answer: whoever reads the next key takes it in first.
+    pub(crate) fn ask_terminal(&self) {
+        // Nothing has read a key yet, so nothing holds them.
+        if let Ok(mut keys) = self.keys.try_lock() {
+            keys.ask();
+        }
+    }
+
+    /// Give the terminal back for good, whatever still holds this surface.
+    ///
+    /// A terminal that was asked something and has not answered would print its answer
+    /// at the shell's prompt, so the answer is waited for, though not for long.
+    pub(crate) async fn give_back(&self) {
+        let answered = async { self.keys.lock().await.answer().await };
+        let _ = tokio::time::timeout(REPLY, answered).await;
+        self.screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .restore();
+        #[cfg(test)]
+        self.drawn
+            .lock()
+            .expect("the record is not poisoned")
+            .push(String::new());
+    }
+
+    /// How much of a command every app from the next one on shows.
+    pub(crate) fn set_level(&self, level: CommandLevel) {
+        *self
+            .level
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = level;
     }
 
     /// Observe the build's plugin statuses, already in display order.
@@ -401,6 +467,8 @@ impl Shared {
                 let mut view = View::from(&*app);
                 view.adornments = &adornments;
                 settled = view::draw(frame, &view);
+                #[cfg(test)]
+                self.record(frame.buffer_mut());
                 // Last, so whatever was drawn over a link has taken its place.
                 crate::links::link(frame.buffer_mut());
             })
@@ -422,20 +490,22 @@ impl Shared {
     /// the command to finish instead of drawing them into a prompt.
     pub(crate) async fn next_key(&self) -> Option<Input> {
         let mut keys = self.keys.lock().await;
-        match keys.get_or_insert_with(EventStream::new).next().await {
-            Some(Ok(event)) => {
-                // The key is in hand here whether the loop reads it or a command
-                // asking a question does, so this is where its wait begins. Only
-                // what was typed counts: a resize, a focus change, a mouse report
-                // and a key going back up are the terminal talking to itself, and
-                // timing them would report a keystroke nobody made.
-                if typed(&event) {
-                    self.frames().input();
-                }
-                Some(event)
-            }
-            Some(Err(_)) | None => None,
+        if let Some(reports_keys) = keys.answer().await {
+            self.screen
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .hear_keyboard(reports_keys);
         }
+        let event = keys.next().await?;
+        // The key is in hand here whether the loop reads it or a command
+        // asking a question does, so this is where its wait begins. Only
+        // what was typed counts: a resize, a focus change, a mouse report
+        // and a key going back up are the terminal talking to itself, and
+        // timing them would report a keystroke nobody made.
+        if typed(&event) {
+            self.frames().input();
+        }
+        Some(event)
     }
 
     /// Put one item of the session's stream into the app, and say whether it
@@ -541,18 +611,21 @@ impl Shared {
     ///
     /// The app that replaces this one is `App::new` again, so it is given the
     /// completion list the way the first one was: a switch is a different
-    /// session, not a different set of commands.
+    /// session, not a different set of commands. It is not a different person either, so
+    /// the line they are writing goes on in it ([`App::take_over`]).
     pub(crate) fn replace(&self, app: App) {
         let commands = self
             .commands
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone();
-        let mut app = adopted(app, &commands, self.level);
-        let mut slot = self.app.lock().unwrap_or_else(|poison| poison.into_inner());
-        // The keys the outgoing app answered from, including any a person moved in
-        // this surface: a switch is a different session, not a different keyboard.
-        app.keymap = Arc::clone(&slot.keymap);
+        let level = *self
+            .level
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut app = adopted(app, &commands, level);
+        let mut slot = self.app();
+        app.take_over(&mut slot);
         *slot = app;
     }
 
@@ -594,28 +667,6 @@ impl Shared {
         String::new()
     }
 
-    /// Wait for the startup question to be answered: `true` takes the first
-    /// choice, `false` declines with Esc or Ctrl-C. Nothing else reaches the
-    /// prompt while it is up.
-    pub(crate) async fn startup(&self) -> Result<Option<bool>> {
-        loop {
-            self.draw()?;
-            let event = tokio::select! {
-                biased;
-                _ = self.signals.shutdown() => return Ok(None),
-                event = tokio::time::timeout(TICK, self.next_key()) => match event {
-                    Ok(Some(event)) => event,
-                    Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                    Err(_) => continue,
-                },
-            };
-            let answer = self.app().answer_startup(&event);
-            if answer.is_some() {
-                return Ok(answer);
-            }
-        }
-    }
-
     /// Open the box on `start` and wait for a row to be taken.
     ///
     /// The box is the app's while it is up, so the frame the loop draws and the
@@ -633,11 +684,7 @@ impl Shared {
             return Ok(None);
         }
         let room = picker::room(self.height());
-        {
-            let mut app = self.app();
-            app.picker = Some(Picker::new(title, items, room).at(start));
-            app.input.clear();
-        }
+        self.app().picker = Some(Picker::new(title, items, room).at(start));
         let chosen = self.choosing(preview).await;
         // The box comes down whatever ended it, and the frame that follows is the
         // surface the person was looking at before they were asked.
@@ -917,11 +964,8 @@ impl FrontendServices for Shared {
         // The command is waiting on the person, so it is not reported as working.
         let _asking = Raised::new(&self.asking);
         self.app().activity = None;
-        {
-            let mut app = self.app();
-            app.question(question.to_owned());
-            app.input.clear();
-        }
+        self.app().question(question.to_owned());
+        let _draft = DraftAside::of(self);
         self.draw()?;
         loop {
             let event = tokio::select! {
@@ -1010,11 +1054,8 @@ impl FrontendServices for Shared {
     /// Nothing is printed first and nothing is logged: a page is something looked at,
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
-        {
-            let mut app = self.app();
-            app.page = Some(Pager::new(page, self.height()));
-            app.input.clear();
-        }
+        let height = self.height();
+        self.app().page = Some(Pager::new(page, height));
         let shown = self.paging().await;
         // The page comes down whatever ended it, and the frame that follows is the
         // surface the person was looking at before they asked.

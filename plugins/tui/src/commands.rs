@@ -2874,6 +2874,15 @@ impl SlashCommand for Quit {
     }
 }
 
+/// Whether `line` is the command that leaves, under any of its names. One that has
+/// arguments is not: `/quit help` asks for its page.
+pub(crate) fn leaves(line: &str) -> bool {
+    line.trim_end().strip_prefix('/').is_some_and(|name| {
+        let name = name.to_lowercase();
+        Quit.name() == name || Quit.aliases().contains(&&*name)
+    })
+}
+
 /// What a session or a listing wanted said before it is shown, as the warnings
 /// they are. They are bare text, so printing them as Markdown would show them in
 /// the plain voice of a command's output instead of the surface's own.

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
+    DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyboardEnhancementFlags,
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
@@ -21,6 +21,9 @@ use crossterm::terminal::{
     Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
     enable_raw_mode, supports_keyboard_enhancement,
 };
+use futures::StreamExt;
+use futures::stream::BoxStream;
+use tokio::task::JoinHandle;
 
 /// Whether this process pushed the keyboard flags, so the panic hook knows to pop
 /// them. The hook outlives the screen it was installed for.
@@ -66,6 +69,9 @@ pub(crate) struct Screen {
     /// The count of panic-hook restores that had happened when the terminal was
     /// last taken, so one that happened since is one to take it back from.
     epoch: u64,
+    /// Whether the terminal has said it can report keys in full. Asked once, so taking
+    /// it back after an editor does not wait for it to answer again.
+    reports_keys: bool,
 }
 
 impl Screen {
@@ -84,6 +90,7 @@ impl Screen {
         let mut screen = Self {
             taken: Taken::Nothing,
             epoch: RESTORED.load(Ordering::SeqCst),
+            reports_keys: false,
         };
         match screen.take() {
             Ok(()) => {
@@ -104,6 +111,7 @@ impl Screen {
         Self {
             taken: Taken::Nothing,
             epoch: RESTORED.load(Ordering::SeqCst),
+            reports_keys: false,
         }
     }
 
@@ -125,7 +133,7 @@ impl Screen {
     }
 
     /// The terminal itself: raw mode, the alternate screen, and the flags a
-    /// shift-enter needs.
+    /// shift-enter needs when the terminal has said it knows them.
     fn mark(&mut self) -> io::Result<()> {
         enable_raw_mode()?;
         self.taken = Taken::Raw;
@@ -149,28 +157,47 @@ impl Screen {
             Print("\x1b[?1000h\x1b[?1006h"),
             Hide
         )?;
-        // Shift-Enter is the line break a prompt is written with, and without
-        // these flags a terminal sends it as a plain Enter: the prompt is sent
-        // instead of the line being continued. A terminal that does not offer
-        // them keeps Ctrl-J, which needs no flags to be told apart.
-        //
-        // The rest are what lets the send control follow a held Ctrl or Option:
-        // a bare modifier is only reported when every key is, and its release only
-        // with event types. Reporting every key sends the keys that type text as
-        // escape codes too, and `REPORT_ALTERNATE_KEYS` is what carries a shifted
-        // character through them (`!` for Shift+1). The terminal's own composed
-        // text (an AltGr character, a dead key) is the part this reader has no
-        // field for, so a terminal that composes text that way types it wrong.
-        if supports_keyboard_enhancement().unwrap_or(false) {
-            let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
-                | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
-                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
-            if execute!(stdout(), PushKeyboardEnhancementFlags(flags)).is_ok() {
-                ENHANCED.store(true, Ordering::Relaxed);
-            }
-        }
+        self.push_keyboard_flags();
         Ok(())
+    }
+
+    /// Take in whether the terminal can report keys in full, and have it do so.
+    ///
+    /// One given back while it was being asked is the shell's, and one a panic gave away
+    /// is until [`Screen::reclaim`] has it again: neither is told anything, and the next
+    /// take is what tells it.
+    pub(crate) fn hear_keyboard(&mut self, reports_keys: bool) {
+        self.reports_keys = reports_keys;
+        if self.taken == Taken::Screen && self.epoch == RESTORED.load(Ordering::SeqCst) {
+            self.push_keyboard_flags();
+        }
+    }
+
+    /// Have the terminal report keys in full, when it can.
+    ///
+    /// Shift-Enter is the line break a prompt is written with, and without
+    /// these flags a terminal sends it as a plain Enter: the prompt is sent
+    /// instead of the line being continued. A terminal that does not offer
+    /// them keeps Ctrl-J, which needs no flags to be told apart.
+    ///
+    /// The rest are what lets the send control follow a held Ctrl or Option:
+    /// a bare modifier is only reported when every key is, and its release only
+    /// with event types. Reporting every key sends the keys that type text as
+    /// escape codes too, and `REPORT_ALTERNATE_KEYS` is what carries a shifted
+    /// character through them (`!` for Shift+1). The terminal's own composed
+    /// text (an AltGr character, a dead key) is the part this reader has no
+    /// field for, so a terminal that composes text that way types it wrong.
+    fn push_keyboard_flags(&self) {
+        if !self.reports_keys || ENHANCED.load(Ordering::Relaxed) {
+            return;
+        }
+        let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+            | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+            | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+            | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
+        if execute!(stdout(), PushKeyboardEnhancementFlags(flags)).is_ok() {
+            ENHANCED.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Take the terminal back after a panic gave it away, answering whether it did.
@@ -207,7 +234,8 @@ impl Screen {
         self.take()
     }
 
-    fn restore(&mut self) {
+    /// Give the terminal back as it was. One that was given back already is left alone.
+    pub(crate) fn restore(&mut self) {
         let taken = std::mem::replace(&mut self.taken, Taken::Nothing);
         if taken == Taken::Nothing {
             return;
@@ -229,6 +257,70 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         self.restore();
+    }
+}
+
+/// What the person types, pastes and scrolls, as the terminal reports it.
+pub(crate) type Events = BoxStream<'static, io::Result<Event>>;
+
+/// The one reader of the terminal, for the life of the process.
+///
+/// The stream is never dropped while the process still reads keys: dropping one wakes the
+/// terminal's reader, and a wake nobody was waiting for is still pending when the next
+/// stream reads. A key that arrived with it shares its batch of events, and the reader
+/// gives up the batch on the wake, so the key is lost: it sits unread in the terminal and
+/// nothing ever says it is there.
+#[derive(Default)]
+pub(crate) struct Keyboard {
+    /// The terminal being asked how it reports keys, until it has answered or two seconds
+    /// have gone by.
+    asked: Option<JoinHandle<bool>>,
+    /// Opened on the first read, which has to be after the answer: crossterm reads the
+    /// answer through the reader the stream takes, and opening one meanwhile would block.
+    /// What is typed while it waits is kept there for the stream.
+    events: Option<Events>,
+}
+
+impl Keyboard {
+    /// A keyboard whose events are `events`.
+    pub(crate) fn reading(events: Option<Events>) -> Self {
+        Self {
+            asked: None,
+            events,
+        }
+    }
+
+    /// A keyboard whose terminal has been asked, and answers when `asked` ends.
+    #[cfg(test)]
+    pub(crate) fn asked(asked: JoinHandle<bool>, events: Events) -> Self {
+        Self {
+            asked: Some(asked),
+            events: Some(events),
+        }
+    }
+
+    /// Ask the terminal whether it can report keys in full, off the thread that draws:
+    /// one that never answers costs two seconds. Not asked once the stream reads.
+    pub(crate) fn ask(&mut self) {
+        if self.events.is_none() {
+            let asked = || supports_keyboard_enhancement().unwrap_or(false);
+            self.asked = Some(tokio::task::spawn_blocking(asked));
+        }
+    }
+
+    /// The answer, given once. A wait that is dropped leaves it to the next one.
+    pub(crate) async fn answer(&mut self) -> Option<bool> {
+        let answer = self.asked.as_mut()?.await;
+        self.asked = None;
+        Some(answer.unwrap_or(false))
+    }
+
+    /// The next event, or `None` once the terminal is gone.
+    pub(crate) async fn next(&mut self) -> Option<Event> {
+        let events = self
+            .events
+            .get_or_insert_with(|| EventStream::new().boxed());
+        events.next().await?.ok()
     }
 }
 

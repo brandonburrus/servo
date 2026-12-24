@@ -34,6 +34,17 @@ impl Draft {
     pub(crate) fn typed_at(&self, at: usize) -> bool {
         !self.pasted.iter().any(|range| range.contains(&at))
     }
+
+    /// This draft, and `next` on a line of its own under it.
+    pub(crate) fn then(mut self, next: Self) -> Self {
+        self.text.push('\n');
+        let from = self.text.len();
+        self.text.push_str(&next.text);
+        let moved = next.pasted.into_iter();
+        self.pasted
+            .extend(moved.map(|range| from + range.start..from + range.end));
+        self
+    }
 }
 
 /// One paste in the field: where it sits in the text, and when it was too large to
@@ -107,6 +118,19 @@ impl Input {
             .map(|range| Paste { range, held: None })
             .collect();
         self.edits = self.edits.wrapping_add(1);
+    }
+
+    /// Put a draft back on lines of its own ahead of what is there, and leave the cursor
+    /// on the same words.
+    pub(crate) fn restore_ahead(&mut self, draft: Draft) {
+        if self.text.is_empty() {
+            self.restore(draft);
+            return;
+        }
+        self.prepend(&format!("{}\n", draft.text));
+        let pastes = draft.pasted.into_iter();
+        self.pastes
+            .splice(0..0, pastes.map(|range| Paste { range, held: None }));
     }
 
     /// Take the prompt out, leaving an empty one: what sending does.

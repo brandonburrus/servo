@@ -12,11 +12,12 @@
 
 use std::fmt;
 use std::future::Future;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -27,8 +28,8 @@ use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
     FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion, StartupStep,
-    StatusContribution, StreamItem, TurnOutcome, Warning,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem,
+    TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 
@@ -36,13 +37,12 @@ use crate::app::{Action, App, Block, Compactor, NoteKind};
 use crate::commands;
 use crate::editor::Edited;
 use crate::history::{self, History};
-use crate::keymap::Keymap;
 use crate::keymap_file;
 use crate::leaving::{Going, Leaving};
 use crate::notice;
 use crate::offers::Offers;
-use crate::surface::{Shared, Signals, Tty, terminal_error, tty};
-use crate::terminal::Screen;
+use crate::opening::{self, Ended, Ready, Taken};
+use crate::surface::{Shared, Signals, terminal_error};
 use crate::trace;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
@@ -56,7 +56,7 @@ pub(crate) const TICK: Duration = Duration::from_millis(33);
 
 /// How long a command or a switch runs before the surface says it is busy: long
 /// enough that one which answers at once does not flash a row.
-const NOTICE: Duration = Duration::from_millis(200);
+pub(crate) const NOTICE: Duration = Duration::from_millis(200);
 
 /// How long the events of a finished turn are still collected before the outcome
 /// settles what the turn did. The stream can answer that nothing is ready while
@@ -108,126 +108,90 @@ impl Frontend for Interactive {
         let _ = self.statuses.set(statuses);
     }
 
-    async fn run(&self, host: FrontendHost, mut start: FrontendStart) -> Result<u8> {
+    async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8> {
+        let signals = Signals::install();
+        // Ahead of everything that is read: until it is, the terminal prints what is
+        // typed on the shell's screen.
+        self.run_on(Taken::take(), host, start, signals).await
+    }
+}
+
+impl Interactive {
+    /// Run the surface on `terminal`, from the first frame until it has given it back.
+    async fn run_on(
+        &self,
+        terminal: io::Result<Taken>,
+        host: FrontendHost,
+        start: FrontendStart,
+        signals: Arc<Signals>,
+    ) -> Result<u8> {
         let caps = Capabilities::of(&host);
-        // Build the syntax set off the UI task while the session opens, so the
-        // first fenced block in a reply does not pay for it on a frame's path.
-        let _warming = tokio::task::spawn_blocking(crate::markdown::warm_syntaxes);
         // Read before anything is drawn: the startup question is answered with these
         // keys too. What is wrong with the file is said once the surface is up.
         let (keymap, key_warnings) = keymap_file::load(history::home().as_deref());
-        let keymap = Arc::new(keymap);
-        let mut refreshed = None;
-        let mut refreshed_adornments = None;
-        let mut refreshed_statuses = None;
-        let mut startup_warnings = Vec::new();
-        let signals = Signals::install();
-        let mut kept_terminal = None;
-        if let Some(control) = caps.control.as_deref() {
-            // It can take seconds, and a signal must not wait for it.
-            let step = tokio::select! {
-                biased;
-                () = signals.shutdown() => return Ok(3),
-                step = control.startup() => step?,
-            };
-            let answer = match step {
-                StartupStep::Ready(answer) => answer,
-                StartupStep::Ask(question) => {
-                    let Some((accept, kept)) = self
-                        .startup(
-                            host.clone(),
-                            &start,
-                            question,
-                            &keymap,
-                            Arc::clone(&signals),
-                        )
-                        .await?
-                    else {
-                        return Ok(3);
-                    };
-                    kept_terminal = Some(kept);
-                    let answer = control.answer_startup(accept).await?;
-                    if signals.shutdown_requested() {
-                        return Ok(3);
-                    }
-                    answer
-                }
-                // It may be something a person has to agree to, so no session is opened.
-                _ => {
-                    return Err(Error::Invalid(
-                        "this surface does not know what the start asks for".to_owned(),
-                    ));
-                }
-            };
-            if !answer.proceed {
-                return Ok(0);
-            }
-            startup_warnings.extend(answer.warnings);
-            if let Some(presentation) = answer.presentation {
-                start.presentation = presentation;
-            }
-            refreshed = answer.commands;
-            refreshed_adornments = answer.prompt_adornments;
-            refreshed_statuses = answer.statuses;
-        }
-        let commands =
-            refreshed.unwrap_or_else(|| self.commands.get().cloned().unwrap_or_default());
-        let prompt_adornments = refreshed_adornments
-            .or_else(|| self.adornments.get().cloned())
-            .unwrap_or_default();
-        let statuses =
-            refreshed_statuses.unwrap_or_else(|| self.statuses.get().cloned().unwrap_or_default());
-        let here = here()?;
-        let Opened {
-            session: opened,
-            mut warnings,
-            ..
-        } = open(&*caps.sessions, &start, &here).await?;
-        // Waiting here lets the warm-up overlap the session open without ever
-        // leaving the first fenced block to build the set on a frame's path.
-        let _ = _warming.await;
-        warnings.extend(startup_warnings);
-        warnings.extend(key_warnings);
-        // A failure once the session is open still gives it back: the manager
-        // holds the closer, so a session returned without one keeps its teardown,
-        // and whatever runs at the end of a session, from happening.
-        let mut kept = opened;
-        match self
-            .attend(
-                host,
-                start,
-                warnings,
-                &mut kept,
-                Handoff {
-                    commands,
-                    prompt_adornments,
-                    statuses,
-                    terminal: kept_terminal,
-                    keymap,
-                },
-                signals,
-            )
-            .await
-        {
-            Ok(code) => Ok(code),
+        let Taken {
+            screen,
+            terminal,
+            keys,
+        } = match terminal {
+            Ok(taken) => taken,
             Err(error) => {
-                // The session that failed is the one being shown, which a `/new` or
-                // `/resume` may have replaced since this began. Keeping the handle
-                // rather than the session it first named is what closes the right
-                // one, and the one a switch closed stays closed.
-                let _ = caps.sessions.close(kept, EndReason::Error).await;
-                Err(error)
+                let error = terminal_error(error);
+                return opening::without_terminal(caps, start, &signals, error).await;
             }
+        };
+        trace::install();
+        let shared = Arc::new(Shared::new(
+            opening::blank(&start, keymap, History::load()),
+            screen,
+            terminal,
+            keys,
+            self.commands.get().cloned().unwrap_or_default(),
+            self.adornments.get().cloned().unwrap_or_default(),
+            host,
+            Arc::clone(&signals),
+        ));
+        shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
+        show(shared, caps, start, key_warnings, signals).await
+    }
+}
+
+/// Open the session on a surface that is up already, and show it until the person leaves.
+pub(crate) async fn show(
+    shared: Arc<Shared>,
+    caps: Capabilities,
+    start: FrontendStart,
+    warnings: Vec<Warning>,
+    signals: Arc<Signals>,
+) -> Result<u8> {
+    let task = start.task.clone();
+    let ready = match opening::begin(&shared, &signals, &caps, start, warnings).await? {
+        Ended::Ready(ready) => ready,
+        Ended::Left(code) => return Ok(code),
+    };
+    // A failure once the session is open still gives it back: the manager
+    // holds the closer, so a session returned without one keeps its teardown,
+    // and whatever runs at the end of a session, from happening.
+    let mut kept = Arc::clone(&ready.session);
+    match attend(shared, *ready, task, &mut kept, caps.clone(), signals).await {
+        Ok(code) => Ok(code),
+        Err(error) => {
+            // The session that failed is the one being shown, which a `/new` or
+            // `/resume` may have replaced since this began. Keeping the handle
+            // rather than the session it first named is what closes the right
+            // one, and the one a switch closed stays closed.
+            let _ = caps.sessions.close(kept, EndReason::Error).await;
+            Err(error)
         }
     }
 }
 
 /// The capabilities a surface reads from its host, taken once per run.
 #[derive(Clone)]
-struct Capabilities {
-    sessions: Arc<dyn Sessions>,
-    control: Option<Arc<dyn SessionControl>>,
-    surfaces: Option<Arc<dyn SessionSurfaces>>,
+pub(crate) struct Capabilities {
+    pub(crate) sessions: Arc<dyn Sessions>,
+    pub(crate) control: Option<Arc<dyn SessionControl>>,
+    pub(crate) surfaces: Option<Arc<dyn SessionSurfaces>>,
 }
 
 impl Capabilities {
@@ -240,201 +204,58 @@ impl Capabilities {
     }
 }
 
-/// A screen and terminal already taken by the startup question, with the stream of
-/// keys that was reading them (see `Shared::into_terminal` for why it is kept).
-struct KeptTerminal {
-    screen: Screen,
-    terminal: Tty,
-    keys: Option<crossterm::event::EventStream>,
-}
-
-/// What the startup question leaves for the session surface.
-struct Handoff {
-    commands: Vec<Arc<SlashCommandEntry>>,
-    prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
-    statuses: Vec<Arc<dyn StatusContribution>>,
-    terminal: Option<KeptTerminal>,
-    keymap: Arc<Keymap>,
-}
-
-/// Prefer what the opened session's host reports over the bootstrap handoff,
-/// keeping the handoff for a host that cannot say.
-fn adopt(
-    handoff: Handoff,
-    surfaces: Option<&dyn SessionSurfaces>,
-    session: &Arc<dyn SessionHandle>,
-) -> Handoff {
-    let Some(surfaces) = surfaces else {
-        return handoff;
-    };
-    let Handoff {
-        commands,
-        prompt_adornments,
-        statuses,
-        terminal,
-        keymap,
-    } = handoff;
-    Handoff {
-        commands: surfaces.slash_commands(session).unwrap_or(commands),
-        prompt_adornments: surfaces
-            .prompt_adornments(session)
-            .unwrap_or(prompt_adornments),
-        statuses: surfaces.statuses(session).unwrap_or(statuses),
-        terminal,
-        keymap,
-    }
-}
-
-impl Interactive {
-    /// Ask the manager's startup question in the prompt slot, before a session
-    /// is opened. `true` takes the first choice; Esc and Ctrl-C decline.
-    async fn startup(
-        &self,
-        host: FrontendHost,
-        start: &FrontendStart,
-        question: StartupQuestion,
-        keymap: &Arc<Keymap>,
-        signals: Arc<Signals>,
-    ) -> Result<Option<(bool, KeptTerminal)>> {
-        trace::install();
-        let screen = Screen::enter().map_err(terminal_error)?;
-        let terminal = tty().map_err(terminal_error)?;
-        let mut app = App::new(start.model.clone().unwrap_or_default(), History::load());
-        app.keymap = Arc::clone(keymap);
-        app.set_theme(start.theme.clone());
-        app.asking(question);
-        let shared = Shared::new(
-            app,
-            screen,
-            terminal,
-            None,
-            Vec::new(),
-            Vec::new(),
-            host,
-            Arc::clone(&signals),
-        );
-        shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
-        let Some(accept) = shared.startup().await? else {
-            return Ok(None);
-        };
-        let (screen, terminal, keys) = shared.into_terminal();
-        Ok(Some((
-            accept,
-            KeptTerminal {
-                screen,
-                terminal,
-                keys,
-            },
-        )))
-    }
-
-    /// Draw, fold, and answer keys until the surface quits.
-    #[allow(clippy::too_many_arguments)]
-    async fn attend(
-        &self,
-        host: FrontendHost,
-        start: FrontendStart,
-        warnings: Vec<Warning>,
-        session: &mut Arc<dyn SessionHandle>,
-        handoff: Handoff,
-        signals: Arc<Signals>,
-    ) -> Result<u8> {
-        let caps = Capabilities::of(&host);
-        // The bootstrap handoff was built before the session opened; the opened
-        // session's own plugins are what its first frame must show.
-        let handoff = adopt(handoff, caps.surfaces.as_deref(), session);
-
-        let model = asked(&**session, start.model.as_deref());
-
-        // The view is rebuilt from the committed events, because the transcript
-        // says what was said but not how each command ended or where its output
-        // went. The replay `subscribe(Some(0))` starts with is already in hand, so
-        // it is drained before the first frame; what follows arrives live.
-        let mut stream = session.subscribe(Some(0)).await?;
-        let mut app = App::new(model, History::load());
-        app.keymap = Arc::clone(&handoff.keymap);
-        app.set_theme(start.theme.clone());
-        let folded = Instant::now();
-        app.replay(drain(&mut stream), &warnings);
-        // The replayed log says where the session runs, which a resume of
-        // another project's session needs: the title belongs to the session,
-        // not to the directory `servo` was typed in.
-        match app.canonical.session().map(|info| info.cwd.clone()) {
-            Some(cwd) => app.opened(&cwd),
-            None => app.rooted(),
-        }
-        app.protected = protected(&**session);
-        app.commands = start.presentation.commands;
-        app.transcript = start.presentation.transcript;
-        app.submit_while_running = start.presentation.submit_while_running;
-        app.effort = session.reasoning().effort;
-        let (jobs, agents) = beside(&**session);
-        app.set_background_jobs(jobs);
-        app.set_live_agents(agents);
-        // A task the command line named is the session's first turn, sent the way a
-        // typed prompt is, so the surface opens on a turn already running rather than
-        // on an empty transcript nobody asked it to wait for. It is sent before the
-        // terminal is taken so the model starts working while it is being set up.
-        let mut monitor = Monitor::default();
-        if let Some(task) = start.task.as_deref() {
+/// Draw, fold, and answer keys until the surface quits.
+async fn attend(
+    shared: Arc<Shared>,
+    ready: Ready,
+    task: Option<String>,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: Capabilities,
+    signals: Arc<Signals>,
+) -> Result<u8> {
+    let stream = ready.show(&shared);
+    // A task the command line named is the session's first turn, sent the way a
+    // typed prompt is, so the surface opens on a turn already running rather than
+    // on an empty transcript nobody asked it to wait for.
+    let mut monitor = Monitor::default();
+    if let Some(task) = task {
+        {
             // Sent without asking where the session belongs, so it is placed: a
             // session that has run a turn must not be moved to a worktree after it.
+            let mut app = shared.app();
             app.placed = true;
-            app.sent(task.to_owned());
-            monitor.send(session, task.to_owned(), task)?;
+            app.sent(task.clone());
         }
-
-        trace::install();
-        let (screen, terminal, keys) = match handoff.terminal {
-            Some(kept) => (kept.screen, kept.terminal, kept.keys),
-            None => {
-                let screen = Screen::enter().map_err(terminal_error)?;
-                let terminal = tty().map_err(terminal_error)?;
-                (screen, terminal, None)
-            }
-        };
-        let shared = Shared::new(
-            app,
-            screen,
-            terminal,
-            keys,
-            handoff.commands,
-            handoff.prompt_adornments,
-            host,
-            Arc::clone(&signals),
-        );
-        shared.set_statuses(handoff.statuses);
-        // The replay was folded before the surface existed, so the first frame
-        // says how long that batch waited for a terminal to draw it in.
-        shared.folded_at(folded);
-        shared.attached();
-
-        let mut attended = Attended {
-            shared,
-            session,
-            caps,
-            signals,
-            stream,
-            monitor,
-            reply: Reply::default(),
-            agents: crate::agents::Watch::default(),
-            offers: Offers::default(),
-            dirty: true,
-            arrived: false,
-            resized: false,
-        };
-        // A failure from here on is a failure of a surface that is up, not of the
-        // start: the session is open and has a log, so this is held until the
-        // session is closed and its id printed rather than returned as a session
-        // that never began, which would drop the only pointer to what the run kept.
-        let failure = attended.run().await.err();
-        attended.leave(failure).await
+        if let Err(error) = monitor.send(session, task.clone(), &task) {
+            shared.give_back().await;
+            return Err(error);
+        }
     }
+    let mut attended = Attended {
+        shared,
+        session,
+        caps,
+        signals,
+        stream,
+        monitor,
+        reply: Reply::default(),
+        agents: crate::agents::Watch::default(),
+        offers: Offers::default(),
+        dirty: true,
+        arrived: false,
+        resized: false,
+    };
+    // A failure from here on is a failure of a surface that is up, not of the
+    // start: the session is open and has a log, so this is held until the
+    // session is closed and its id printed rather than returned as a session
+    // that never began, which would drop the only pointer to what the run kept.
+    let failure = attended.run().await.err();
+    attended.leave(failure).await
 }
 
 /// The surface while it is up: what the loop holds between one event and the next.
 struct Attended<'a> {
-    shared: Shared,
+    shared: Arc<Shared>,
     session: &'a mut Arc<dyn SessionHandle>,
     caps: Capabilities,
     signals: Arc<Signals>,
@@ -483,6 +304,9 @@ impl Attended<'_> {
                 break;
             }
             self.follow_turn().await;
+            if self.release().await? {
+                continue;
+            }
             self.reply.follow(&self.shared);
             self.agents.follow(&self.shared.app(), self.session);
             self.follow_offers();
@@ -557,6 +381,22 @@ impl Attended<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Send the next line that was held, once it can go, and say whether one went.
+    ///
+    /// Idle is what the session says and not only what the screen does: a turn just sent
+    /// is not on the screen yet, and a command for the shell is refused beside one.
+    async fn release(&mut self) -> Result<bool> {
+        let action = {
+            let mut app = self.shared.app();
+            let idle = !app.status.busy() && self.session.wait_idle().now_or_never().is_some();
+            app.release(idle)
+        };
+        match action {
+            Some(action) => self.act(action).await.map(|()| true),
+            None => Ok(false),
+        }
     }
 
     /// Ask the command on the line what finishes its arguments.
@@ -695,7 +535,10 @@ impl Attended<'_> {
                 }
                 self.dirty = true;
             }
-            Action::Edit => self.edit_line().await,
+            Action::Edit => {
+                edit_line(&self.shared).await;
+                self.dirty = true;
+            }
             Action::Shell(command) => self.run_line(command).await?,
             Action::Slash(line) => self.run_slash(line).await?,
             Action::InlineSkills {
@@ -926,23 +769,6 @@ impl Attended<'_> {
         Ok(())
     }
 
-    /// Hand the draft to the editor, and take back what it saved.
-    async fn edit_line(&mut self) {
-        let draft = self.shared.app().input.draft().text;
-        match self.shared.edit(&draft).await {
-            Ok(Edited::Saved(text)) => self.shared.app().edited(text),
-            // The draft is as it was, and the person is told
-            // why, because the editor closing would otherwise
-            // look like the keypress did nothing.
-            Ok(Edited::Failed(why)) => self.shared.app().warning(
-                format!("{why}, so the line is as it was"),
-                "check $VISUAL/$EDITOR exits 0 and can save the draft, then try again",
-            ),
-            Err((problem, hint)) => self.shared.app().report(problem, hint),
-        }
-        self.dirty = true;
-    }
-
     /// Take in what is still owed, close the session, and give the terminal back.
     async fn leave(mut self, failure: Option<Error>) -> Result<u8> {
         // A turn that ended while the loop was busy elsewhere — a command being
@@ -1029,7 +855,7 @@ impl Attended<'_> {
         // The terminal is the user's again before anything is said, because what is
         // said is printed under the surface rather than into it: a diagnostic printed
         // while the alternate screen is up is drawn over and then wiped by the drop.
-        drop(self.shared);
+        self.shared.give_back().await;
         if let Some(error) = &failure {
             eprintln!("{}", notice::error(&palette, error));
         }
@@ -1062,7 +888,7 @@ async fn outcome_on_leaving(
 /// starting, so it is said and counted rather than raised: an error out of here
 /// reads as a surface that never appeared, and drops the resume line that is the
 /// only pointer to what the session did keep.
-fn finish(
+pub(crate) fn finish(
     id: &SessionId,
     committed: bool,
     reason: TurnReason,
@@ -1229,12 +1055,28 @@ impl Reply {
     }
 }
 
+/// Hand the draft to the editor, and take back what it saved.
+pub(crate) async fn edit_line(shared: &Shared) {
+    let draft = shared.app().input.draft().text;
+    match shared.edit(&draft).await {
+        Ok(Edited::Saved(text)) => shared.app().edited(text),
+        // The draft is as it was, and the person is told
+        // why, because the editor closing would otherwise
+        // look like the keypress did nothing.
+        Ok(Edited::Failed(why)) => shared.app().warning(
+            format!("{why}, so the line is as it was"),
+            "check $VISUAL/$EDITOR exits 0 and can save the draft, then try again",
+        ),
+        Err((problem, hint)) => shared.app().report(problem, hint),
+    }
+}
+
 /// What a keypress asks for, with the app let go of before anything is awaited.
 ///
 /// The lock is taken and released inside this call: a guard that outlived it would
 /// be held across the `await` a send or an interrupt does, and the surface would
 /// deadlock itself on the next draw.
-fn pressed(shared: &Shared, key: KeyEvent) -> Action {
+pub(crate) fn pressed(shared: &Shared, key: KeyEvent) -> Action {
     shared.app().key(key)
 }
 
@@ -1836,7 +1678,7 @@ fn refresh_background(shared: &Shared, session: &dyn SessionHandle) -> bool {
 
 /// How many jobs run beside the session and how many agents work below it, the ones
 /// waiting for a slot included.
-fn beside(session: &dyn SessionHandle) -> (usize, usize) {
+pub(crate) fn beside(session: &dyn SessionHandle) -> (usize, usize) {
     let jobs = session
         .background()
         .map_or(0, |background| background.active_ids().len());
@@ -1867,11 +1709,7 @@ async fn switch(
 ) -> Result<EventStream> {
     let model = asked(&*next, None);
     let mut stream = next.subscribe(Some(0)).await?;
-    // Taken off the app being replaced rather than loaded: a prompt typed into
-    // this session and not yet written to the file is recall the person keeps,
-    // and a fresh `History::load()` would drop it.
-    let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
-    let mut app = App::new(model, history);
+    let mut app = App::new(model, History::at(None));
     // The theme is the person's and the process's, not the workspace's: a `/theme`
     // typed in this session is still in force in the one that replaces it.
     app.palette = shared.app().palette.clone();
@@ -1906,6 +1744,14 @@ async fn switch(
         .turns()
         .last()
         .and_then(|turn| turn.reason);
+    {
+        // Read again rather than loaded new, for the app that takes it over: a prompt
+        // typed into this session and not yet written to the file is recall the person
+        // keeps, and a fresh `History::load()` would drop it.
+        let mut shown = shared.app();
+        let history = std::mem::replace(&mut shown.history, History::at(None));
+        shown.history = history.carried();
+    }
     shared.replace(app);
     // Drawn before the old session is closed: closing it runs its `session.end`
     // hooks and stops its children, and all of that happens while a person who
@@ -1936,7 +1782,7 @@ async fn switch(
 
 /// What the session's sandbox keeps from commands, which the surface keeps from
 /// a mention as well.
-fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
+pub(crate) fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
     session
         .sandbox()
         .map(|posture| posture.protected_paths)
@@ -2036,7 +1882,7 @@ fn closes_turn(item: &StreamItem, turn: Option<&TurnId>) -> bool {
 }
 
 /// What a fresh subscription already has in hand.
-fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
+pub(crate) fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
     let mut items = Vec::new();
     while let Some(item) = stream.next().now_or_never().flatten() {
         items.push(item);
@@ -2051,7 +1897,7 @@ fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
 /// model it is about to run with is exactly what a person opening that session
 /// wants to see. A handle that cannot say falls back to the one the command line
 /// named, and to nothing when neither knows.
-fn asked(session: &dyn SessionHandle, named: Option<&str>) -> String {
+pub(crate) fn asked(session: &dyn SessionHandle, named: Option<&str>) -> String {
     let said = session.model();
     match said.is_empty() {
         true => named.unwrap_or_default().to_owned(),
@@ -2127,7 +1973,7 @@ async fn ended_as(session: &dyn SessionHandle, logged: Option<TurnReason>) -> En
 }
 
 /// How a turn ended, as the session it ended is closed.
-fn end_reason(reason: TurnReason) -> EndReason {
+pub(crate) fn end_reason(reason: TurnReason) -> EndReason {
     match reason {
         TurnReason::Completed | TurnReason::Stopped => EndReason::Completed,
         TurnReason::Interrupted => EndReason::Interrupted,
@@ -2142,7 +1988,7 @@ fn end_reason(reason: TurnReason) -> EndReason {
 /// `Stopped` is `0` here and `4` for a budget stop in `servo run`, on purpose: the
 /// person watched the stop note go by in the transcript, and an interactive session
 /// is not a script that needs the code to tell a limit from a clean finish.
-fn exit_code(reason: TurnReason) -> u8 {
+pub(crate) fn exit_code(reason: TurnReason) -> u8 {
     match reason {
         TurnReason::Completed | TurnReason::Stopped => 0,
         TurnReason::Interrupted => 3,
@@ -2152,7 +1998,11 @@ fn exit_code(reason: TurnReason) -> u8 {
 }
 
 /// Open the session the start describes, resuming when it named one.
-async fn open(sessions: &dyn Sessions, start: &FrontendStart, here: &Path) -> Result<Opened> {
+pub(crate) async fn open(
+    sessions: &dyn Sessions,
+    start: &FrontendStart,
+    here: &Path,
+) -> Result<Opened> {
     match &start.resume {
         Some(target) => {
             // The model goes in the resume rather than after it: it is applied
@@ -2187,4 +2037,4 @@ pub(crate) fn here() -> Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

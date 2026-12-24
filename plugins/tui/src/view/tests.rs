@@ -174,7 +174,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         transcript: TranscriptVerbosity::Full,
         turn_start: 0,
         preview: None,
-        queued,
+        queued: queued.iter().map(String::as_str).collect(),
         steering: Vec::new(),
         submit_while_running: SubmitWhileRunning::default(),
         enhanced_keys: true,

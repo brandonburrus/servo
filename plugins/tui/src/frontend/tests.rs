@@ -319,7 +319,7 @@ fn only_escape_and_ctrl_c_cancel_a_command() {
     );
 }
 
-fn entry<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
+pub(crate) fn entry<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
     Arc::new(SlashCommandEntry::ordinary(Arc::new(command)))
 }
 
@@ -1094,7 +1094,7 @@ fn caps(manager: &Arc<Where>) -> Capabilities {
 }
 
 /// A status with a fixed label, so a test can tell whose status won.
-struct Fixed(&'static str);
+pub(crate) struct Fixed(pub(crate) &'static str);
 
 impl StatusContribution for Fixed {
     fn id(&self) -> &'static str {
@@ -1104,75 +1104,6 @@ impl StatusContribution for Fixed {
     fn status(&self) -> Option<String> {
         Some(self.0.to_owned())
     }
-}
-
-fn handed_off(command: &'static str, adornment: &'static str, status: &'static str) -> Handoff {
-    let (adornment, _) = counting(adornment);
-    Handoff {
-        commands: vec![entry(Quiet(command))],
-        prompt_adornments: vec![adornment],
-        statuses: vec![Arc::new(Fixed(status))],
-        terminal: None,
-        keymap: Arc::new(Keymap::default()),
-    }
-}
-
-/// The bootstrap handoff was built before the session opened, so the opened
-/// session's host answers what the first frame shows; a host that cannot say
-/// keeps the handoff.
-#[test]
-fn an_opened_session_replaces_the_handoff_surface_data() {
-    let manager = Where::default();
-    *manager.commands.lock().expect("not poisoned") = Some(vec![entry(Quiet("session"))]);
-    let (session_adornment, _) = counting("session");
-    *manager.adornments.lock().expect("not poisoned") = Some(vec![session_adornment]);
-    *manager.statuses.lock().expect("not poisoned") = Some(vec![Arc::new(Fixed("session"))]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let adopted = adopt(
-        handed_off("bootstrap", "bootstrap", "bootstrap"),
-        Some(&manager),
-        &session,
-    );
-    assert_eq!(
-        adopted
-            .commands
-            .iter()
-            .map(|command| command.name())
-            .collect::<Vec<_>>(),
-        vec!["session"],
-        "the opened session's commands replace the bootstrap ones"
-    );
-    assert_eq!(
-        adopted
-            .prompt_adornments
-            .iter()
-            .map(|adornment| adornment.id())
-            .collect::<Vec<_>>(),
-        vec!["session"],
-        "the opened session's adornments replace the bootstrap ones"
-    );
-    assert_eq!(
-        adopted
-            .statuses
-            .iter()
-            .map(|status| status.id())
-            .collect::<Vec<_>>(),
-        vec!["session"],
-        "the opened session's statuses replace the bootstrap ones"
-    );
-
-    *manager.commands.lock().expect("not poisoned") = None;
-    *manager.adornments.lock().expect("not poisoned") = None;
-    *manager.statuses.lock().expect("not poisoned") = None;
-    let kept = adopt(
-        handed_off("bootstrap", "bootstrap", "bootstrap"),
-        Some(&manager),
-        &session,
-    );
-    assert_eq!(kept.commands[0].name(), "bootstrap");
-    assert_eq!(kept.prompt_adornments[0].id(), "bootstrap");
-    assert_eq!(kept.statuses[0].id(), "bootstrap");
 }
 
 /// The manager's answer that the session was rebuilt as `session`, in a new
@@ -2210,7 +2141,7 @@ async fn a_command_that_moved_the_branch_shows_the_new_one() {
 
 /// A command that does nothing, named for what it is: the surface only has to
 /// keep the registry it was handed.
-struct Quiet(&'static str);
+pub(crate) struct Quiet(pub(crate) &'static str);
 
 #[async_trait]
 impl SlashCommand for Quiet {
@@ -2415,8 +2346,18 @@ fn the_surface_names_itself_and_keeps_the_first_commands_it_was_given() {
 async fn run_on(manager: &Arc<Where>) -> Result<u8> {
     let host = FrontendHost::new(Arc::clone(manager) as Arc<dyn Sessions>)
         .with_control(Arc::clone(manager) as Arc<dyn SessionControl>);
+    let terminal = Taken {
+        screen: crate::terminal::Screen::untaken(),
+        terminal: crate::surface::nowhere(),
+        keys: Some(futures::stream::pending().boxed()),
+    };
     Interactive::default()
-        .run(host, FrontendStart::default())
+        .run_on(
+            Ok(terminal),
+            host,
+            FrontendStart::default(),
+            Arc::new(Signals::none()),
+        )
         .await
 }
 
@@ -2436,6 +2377,16 @@ async fn a_project_that_settles_as_a_stop_ends_the_surface_without_a_session() {
 
     assert_eq!(run_on(&manager).await, Ok(0));
     assert!(manager.created().is_empty(), "no session was opened");
+}
+
+/// A session that opened and cannot be shown is not left open.
+#[tokio::test]
+async fn a_session_whose_log_cannot_be_read_is_closed() {
+    let manager = Arc::new(Where::default());
+
+    assert!(run_on(&manager).await.is_err());
+    assert_eq!(manager.created().len(), 1);
+    assert_eq!(manager.closed(), [Finished::quiet().id()]);
 }
 
 /// A command that keeps its line off the screen, as `/btw` does.
@@ -3081,7 +3032,7 @@ use std::sync::atomic::Ordering;
 fn attended(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<'_> {
     let manager = Arc::new(Where::default());
     Attended {
-        shared: surface(&manager, None),
+        shared: Arc::new(surface(&manager, None)),
         session,
         caps: caps(&manager),
         signals: Arc::new(signals),

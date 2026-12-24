@@ -487,8 +487,15 @@ fn untrusted() -> App {
 fn trusting() -> App {
     let mut app = untrusted();
     app.settle(crate::view::Settled::default());
-    app.startup_drawn = app.startup_drawn.map(|at| at - SETTLE);
+    app.read_the_startup_question();
     app
+}
+
+impl App {
+    /// Let the startup question have been on screen for as long as it takes to be read.
+    pub(crate) fn read_the_startup_question(&mut self) {
+        self.startup_drawn = self.startup_drawn.map(|at| at - SETTLE);
+    }
 }
 
 /// What the startup question makes of a key with nothing held.
@@ -689,6 +696,83 @@ fn a_startup_question_takes_no_answer_until_it_has_stood_on_screen() {
         Some(true),
         "a later frame starts no new wait"
     );
+}
+
+/// What is typed while the question is up is the next prompt's, whichever way it comes:
+/// it is not an answer, and it is still there once there has been one.
+#[test]
+fn what_is_typed_at_the_startup_question_is_in_the_prompt_after_the_answer() {
+    let mut app = trusting();
+    for typed in "fix the jkon".chars() {
+        at_startup(&mut app, KeyCode::Char(typed));
+    }
+    at_startup(&mut app, KeyCode::Backspace);
+    app.answer_startup(&TerminalEvent::Paste(" parser".to_owned()));
+    assert_eq!(app.input.text(), "fix the jko parser");
+    assert!(!app.input.typed_at(11), "a paste is still a paste");
+
+    at_startup(&mut app, KeyCode::Down);
+    assert_eq!(at_startup(&mut app, KeyCode::Enter), Some(true));
+    assert_eq!(app.input.text(), "fix the jko parser");
+}
+
+/// Every key the question claims stays with it, and so does one that would send the line
+/// or leave it: `Enter` at the end of a sentence neither answers nor sends.
+#[test]
+fn a_key_that_types_nothing_changes_no_draft_under_the_startup_question() {
+    let mut app = trusting();
+    app.history.push("earlier").ok();
+    app.input.insert("fix it");
+    let edits = app.input.edits();
+    for (code, held) in [
+        (KeyCode::Enter, KeyModifiers::NONE),
+        (KeyCode::Enter, KeyModifiers::CONTROL),
+        (KeyCode::Enter, KeyModifiers::ALT),
+        (KeyCode::Up, KeyModifiers::NONE),
+        (KeyCode::Down, KeyModifiers::NONE),
+        (KeyCode::PageUp, KeyModifiers::NONE),
+        (KeyCode::PageDown, KeyModifiers::NONE),
+        (KeyCode::Tab, KeyModifiers::NONE),
+        (KeyCode::Char('e'), KeyModifiers::CONTROL),
+    ] {
+        let mut fresh = untrusted();
+        fresh.input.insert("fix it");
+        let key = TerminalEvent::Key(KeyEvent::new(code, held));
+        assert_eq!(fresh.answer_startup(&key), None, "{held:?} {code:?}");
+        assert_eq!(fresh.input.text(), "fix it", "early {held:?} {code:?}");
+        app.startup_pick = None;
+        assert_eq!(app.answer_startup(&key), None, "{held:?} {code:?}");
+        assert_eq!(app.input.edits(), edits, "{held:?} {code:?}");
+    }
+}
+
+/// The one key that breaks a line rather than sending it is typing.
+#[test]
+fn a_line_break_at_the_startup_question_goes_into_the_draft() {
+    let mut app = trusting();
+    at_startup(&mut app, KeyCode::Char('a'));
+    let broken = TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+    assert_eq!(app.answer_startup(&broken), None);
+    at_startup(&mut app, KeyCode::Char('b'));
+    assert_eq!(app.input.text(), "a\nb");
+}
+
+/// The prompt has its place back once there is an answer, and a question asked after it
+/// starts its own wait with nothing marked.
+#[test]
+fn an_answer_takes_the_startup_question_down() {
+    for (answer, accepts) in [(KeyCode::Enter, true), (KeyCode::Esc, false)] {
+        let mut app = trusting();
+        at_startup(&mut app, KeyCode::Down);
+        let question = app.startup.clone().expect("a question");
+        assert_eq!(at_startup(&mut app, answer), Some(accepts));
+        assert_eq!(app.startup, None);
+
+        app.asking(question);
+        app.settle(crate::view::Settled::default());
+        at_startup(&mut app, KeyCode::Down);
+        assert_eq!(at_startup(&mut app, KeyCode::Enter), None, "a new wait");
+    }
 }
 
 /// With no choice to mark there is nothing to accept, and declining still works.
@@ -4238,6 +4322,222 @@ fn workspace_with(files: &[(&str, &str)]) -> (tempfile::TempDir, App) {
     let mut app = app();
     app.opened(&root.path().display().to_string());
     (root, app)
+}
+
+fn over() -> TurnOutcome {
+    TurnOutcome::new(TurnId::new("turn"), TurnReason::Completed, "")
+}
+
+fn skill(name: &str) -> Candidate {
+    Candidate {
+        name: name.to_owned(),
+        summary: String::new(),
+        aliases: Vec::new(),
+        kind: crate::menu::Kind::Skill,
+        label: None,
+    }
+}
+
+/// A surface with no session yet, where each of `lines` was typed and sent.
+fn holding(lines: &[&str]) -> App {
+    let mut app = app();
+    app.waiting.bar();
+    for line in lines {
+        chars(&mut app, line);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None, "{line}");
+    }
+    app
+}
+
+/// The lines the dock shows as waiting.
+fn docked(app: &App) -> Vec<String> {
+    crate::view::View::from(app)
+        .queued
+        .iter()
+        .map(|line| (*line).to_owned())
+        .collect()
+}
+
+/// `Enter` before there is a session keeps the line and gives the prompt back, and what
+/// waits is drawn where a queued turn is.
+#[test]
+fn a_line_sent_before_there_is_a_session_waits_in_the_dock() {
+    let mut app = holding(&["fix it", "then test it"]);
+    assert!(app.input.is_empty());
+    assert_eq!(docked(&app), ["fix it", "then test it"]);
+    assert_eq!(app.release(true), None, "there is nothing to send it to");
+
+    app.waiting.unbar();
+    app.sent("already queued".to_owned());
+    assert_eq!(
+        docked(&app),
+        ["already queued", "fix it", "then test it"],
+        "behind what the session has"
+    );
+    app.finished(&over());
+    assert_eq!(app.release(true), Some(Action::Send("fix it".to_owned())));
+    assert_eq!(
+        app.release(true),
+        Some(Action::Send("then test it".to_owned()))
+    );
+    assert_eq!(app.release(true), None);
+    assert!(docked(&app).is_empty());
+}
+
+/// What a line names is read when it goes and not when it was typed: the workspace and
+/// what the sandbox protects are not known before the session is open. Each line takes
+/// its own files.
+#[test]
+fn each_held_line_takes_its_own_files_from_the_session_it_goes_to() {
+    let (root, ready) =
+        workspace_with(&[("a.txt", "alpha"), ("b.txt", "beta"), ("c.txt", "gamma")]);
+    let mut app = holding(&["read @a.txt", "read @b.txt", "read @c.txt"]);
+    assert!(app.mention_notes.is_empty(), "nothing was looked up");
+
+    app.opened(&ready.workspace.display().to_string());
+    app.protected = vec![root.path().join("c.txt")];
+    app.waiting.unbar();
+    for (line, words) in [("read @a.txt", "alpha"), ("read @b.txt", "beta")] {
+        assert_eq!(app.release(true), Some(Action::Send(line.to_owned())));
+        let wire = app.wire(line);
+        assert!(wire.contains(words), "{wire}");
+    }
+    assert_eq!(
+        app.release(true),
+        Some(Action::Send("read @c.txt".to_owned()))
+    );
+    assert_eq!(app.wire("read @c.txt"), "read @c.txt", "it is protected");
+}
+
+/// A held line is still what it was typed as: a skill is known by the commands of the
+/// session, a pasted slash is text, and a slash that was typed is a command.
+#[test]
+fn a_held_line_is_read_as_the_session_it_goes_to_reads_it() {
+    let mut app = holding(&["use /okf on it", "/model x"]);
+    app.paste("/x");
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+
+    app.candidates = vec![skill("okf")];
+    app.waiting.unbar();
+    assert_eq!(
+        app.release(true),
+        Some(Action::InlineSkills {
+            line: "use /okf on it".to_owned(),
+            skills: vec!["okf".to_owned()],
+            steer: false,
+        })
+    );
+    assert_eq!(
+        app.release(true),
+        Some(Action::Slash("/model x".to_owned()))
+    );
+    assert_eq!(app.release(true), Some(Action::Send("/x".to_owned())));
+}
+
+/// A command runs between turns, so one that was held waits for the turn before it, with
+/// everything sent after it. A line for the model joins the turn the way its key says.
+#[test]
+fn a_held_command_waits_for_the_turn_before_it() {
+    let mut app = holding(&["fix it", "!make", "and this"]);
+    chars(&mut app, "later");
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+    app.waiting.unbar();
+
+    assert_eq!(app.release(true), Some(Action::Send("fix it".to_owned())));
+    app.sent("fix it".to_owned());
+    assert_eq!(app.release(false), None, "the turn is running");
+    app.finished(&over());
+    assert_eq!(app.release(true), Some(Action::Shell("make".to_owned())));
+
+    app.sent("another".to_owned());
+    assert_eq!(
+        app.release(false),
+        Some(Action::Steer("and this".to_owned()))
+    );
+    assert_eq!(
+        app.release(false),
+        Some(Action::Send("later".to_owned())),
+        "the alternate key still does the other thing"
+    );
+}
+
+/// Leaving waits for nothing, however it is spelled, and only when it is a command.
+#[test]
+fn the_command_that_leaves_is_never_held() {
+    for line in ["/quit", "/exit", "/q", "/QUIT "] {
+        let mut app = holding(&["fix it"]);
+        chars(&mut app, line);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::Quit, "{line}");
+        assert_eq!(docked(&app), ["fix it"], "{line}");
+    }
+    let mut app = holding(&[]);
+    app.paste("/quit");
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(docked(&app), ["/quit"], "a paste is text");
+}
+
+/// A command with text behind a placeholder comes back in full when it is sent, held or
+/// not, so nothing unread waits to run.
+#[test]
+fn a_command_with_a_hidden_paste_is_shown_rather_than_held() {
+    let mut app = holding(&["!"]);
+    chars(&mut app, "!");
+    let lines = "echo\n".repeat(12);
+    app.paste(&lines);
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(app.input.text(), format!("!{lines}"));
+    assert_eq!(docked(&app), ["!"], "only the bare one waits");
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(docked(&app).len(), 2, "what was read can wait");
+}
+
+/// What is sent while a line waits goes after it, session or no session.
+#[test]
+fn a_line_sent_behind_a_waiting_one_waits_too() {
+    let mut app = holding(&["!make"]);
+    app.waiting.unbar();
+    app.sent("busy".to_owned());
+    chars(&mut app, "fix it");
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(docked(&app), ["busy", "!make", "fix it"]);
+}
+
+/// A person who has asked to leave is not handed another turn while they decide.
+#[test]
+fn nothing_held_goes_while_the_person_is_leaving() {
+    let mut app = holding(&["fix it"]);
+    app.waiting.unbar();
+    app.leave = true;
+    assert_eq!(app.release(true), None);
+    app.leave = false;
+    app.leaving = Some(Leaving::new(crate::leaving::Going::default()));
+    assert_eq!(app.release(true), None);
+    app.leaving = None;
+    assert_eq!(app.release(true), Some(Action::Send("fix it".to_owned())));
+}
+
+/// A line that could not be sent comes back ahead of the draft, and brings the ones that
+/// were waiting behind it: sending them would send them out of their order.
+#[test]
+fn a_line_that_comes_back_goes_ahead_of_the_draft_with_what_waited_behind_it() {
+    let mut app = holding(&["one", "two"]);
+    app.paste("/x");
+    pressed(&mut app, KeyCode::Enter);
+    chars(&mut app, "draft");
+    key(&mut app, KeyCode::Left);
+    app.waiting.unbar();
+    assert_eq!(app.release(true), Some(Action::Send("one".to_owned())));
+
+    app.unsent("one".to_owned(), "it could not be placed", "press Enter");
+    assert_eq!(app.input.text(), "one\ntwo\n/x\ndraft");
+    assert_eq!(app.release(true), None, "none is left to send");
+    assert!(!app.input.typed_at(8), "a paste is still a paste");
+    chars(&mut app, "s");
+    assert_eq!(
+        app.input.text(),
+        "one\ntwo\n/x\ndrafst",
+        "the cursor is where it was in the draft"
+    );
 }
 
 /// A line that names a file is handed over as typed, and the file follows it to

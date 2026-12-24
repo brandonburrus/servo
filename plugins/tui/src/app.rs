@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
 use crate::files::Index;
+use crate::held::{Held, Line};
 use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -1182,6 +1183,8 @@ pub(crate) struct App {
     pub(crate) placed: bool,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
+    /// The lines sent that could not go yet.
+    pub(crate) waiting: Held,
     /// The Ctrl and Alt keys the terminal says are down right now, which only a
     /// terminal that reports a modifier key on its own ever fills in.
     pub(crate) held: Vec<ModifierKeyCode>,
@@ -1365,6 +1368,7 @@ impl App {
             viewport: 0,
             placed: false,
             submit_while_running: SubmitWhileRunning::default(),
+            waiting: Held::default(),
             held: Vec::new(),
             keymap: Arc::new(Keymap::default()),
             keybinds: None,
@@ -1441,6 +1445,21 @@ impl App {
         self.aside.is_some()
     }
 
+    /// Take over what is the person's rather than the session's from the app this one goes
+    /// up in place of.
+    pub(crate) fn take_over(&mut self, from: &mut Self) {
+        // Including any key they moved in this surface.
+        self.keymap = Arc::clone(&from.keymap);
+        self.history = std::mem::replace(&mut from.history, History::at(None));
+        self.input = std::mem::take(&mut from.input);
+        self.unsent = from.unsent.take();
+        self.closed = from.closed;
+        self.waiting = std::mem::take(&mut from.waiting);
+        self.held = std::mem::take(&mut from.held);
+        self.adornment_ticks = from.adornment_ticks;
+        self.refresh_files();
+    }
+
     /// Put `question` in the prompt slot until it is answered.
     pub(crate) fn asking(&mut self, mut question: StartupQuestion) {
         Conversation::safe(&mut question.detail);
@@ -1469,16 +1488,38 @@ impl App {
     }
 
     /// What the terminal said while the startup question is up, and the answer it gave:
-    /// `true` takes the first choice and `false` declines.
+    /// `true` takes the first choice and `false` declines. An answer takes it down.
     ///
     /// Only a key marks a choice. The wheel does not, as it does not over an approval:
     /// a scroll nobody meant must not change what `Enter` grants.
+    ///
+    /// What is typed is the next prompt's, since the question can come up in the middle
+    /// of one: it goes on into the draft, which is there again after the answer.
     pub(crate) fn answer_startup(&mut self, event: &crossterm::event::Event) -> Option<bool> {
-        let key = event.as_key_event()?;
+        let answer = match event {
+            crossterm::event::Event::Key(key) => self.startup_key(key),
+            crossterm::event::Event::Paste(text) => {
+                self.input.paste(text);
+                None
+            }
+            _ => None,
+        }?;
+        self.startup = None;
+        self.startup_pick = None;
+        self.startup_drawn = None;
+        Some(answer)
+    }
+
+    fn startup_key(&mut self, key: &KeyEvent) -> Option<bool> {
+        self.track_modifiers(key);
         if key.kind == KeyEventKind::Release {
             return None;
         }
-        match self.keymap.startup(&key)? {
+        let Some(action) = self.keymap.startup(key) else {
+            self.write_under_startup(key);
+            return None;
+        };
+        match action {
             // Declining grants nothing, so it need not wait to be meant.
             KeyAction::PickerCancel => return Some(false),
             // Until it has stood long enough to be read, an arrow and an `Enter` are the
@@ -1490,6 +1531,27 @@ impl App {
             _ => {}
         }
         None
+    }
+
+    /// Edit the line under the startup question, and only that: a key that would send the
+    /// line, or act on what the question covers, does nothing.
+    fn write_under_startup(&mut self, key: &KeyEvent) {
+        match self.keymap.focus(key) {
+            None => self.type_key(key),
+            Some(
+                edit @ (KeyAction::Newline
+                | KeyAction::CursorLeft
+                | KeyAction::CursorRight
+                | KeyAction::LineStart
+                | KeyAction::LineEnd
+                | KeyAction::DeleteBackward
+                | KeyAction::DeleteForward
+                | KeyAction::DeleteWord),
+            ) => {
+                self.perform(edit);
+            }
+            Some(_) => {}
+        }
     }
 
     /// Point the title row at the workspace the session actually runs in.
@@ -1761,20 +1823,7 @@ impl App {
     /// runs between turns: the session is working for the model, or waiting for
     /// it, and one command at a time is what it can run, so a line that cannot go
     /// yet stays where it was typed.
-    ///
-    /// A command that has text behind a placeholder in it is not run on the Enter
-    /// that would have sent it: the line comes back with the text in full, so what
-    /// runs is what was read. Text pasted from a page is not always the text the page
-    /// showed, and a command is the one place that matters.
-    fn shell(&mut self, line: String, hides: bool) -> Action {
-        if hides {
-            self.warning(
-                "A pasted block is part of this command, so it is shown in full",
-                "read the command, then press Enter to run it",
-            );
-            self.input.replace(line);
-            return Action::None;
-        }
+    fn shell(&mut self, line: String) -> Action {
         let command = line.strip_prefix('!').unwrap_or(&line).trim();
         if command.is_empty() {
             self.report(
@@ -1849,12 +1898,51 @@ impl App {
     /// `alternate` is the key that does the other thing than the setting says. It
     /// only matters while a turn runs: with nothing running there is no turn to
     /// steer, so both keys start one.
+    ///
+    /// A line that cannot go yet waits. The command that leaves does not: it asks nothing
+    /// of the session.
     fn submit(&mut self, alternate: bool) -> Action {
         if self.input.is_empty() {
             return Action::None;
         }
         let hides = !self.input.held().is_empty();
         let draft = self.input.take_draft();
+        let line = Line { draft, alternate };
+        // A command that has text behind a placeholder in it is not run on the Enter that
+        // would have sent it: the line comes back with the text in full, so what runs is
+        // what was read. Text pasted from a page is not always the text the page showed,
+        // and a command is the one place that matters.
+        if hides && line.runs_a_command() {
+            self.warning(
+                "A pasted block is part of this command, so it is shown in full",
+                "read the command, then press Enter to run it",
+            );
+            self.input.replace(line.draft.text);
+            return Action::None;
+        }
+        if !self.waiting.takes() {
+            return self.read_line(line);
+        }
+        self.history.reset();
+        if line.draft.typed_at(0) && crate::commands::leaves(&line.draft.text) {
+            return Action::Quit;
+        }
+        self.waiting.push(line);
+        Action::None
+    }
+
+    /// What the next line that was held asks for, once it can go. `idle` is whether the
+    /// session is at rest. Nothing goes while the person is leaving.
+    pub(crate) fn release(&mut self, idle: bool) -> Option<Action> {
+        if self.leave || self.leaving.is_some() {
+            return None;
+        }
+        let line = self.waiting.next(idle)?;
+        Some(self.read_line(line))
+    }
+
+    /// Turn a line into what it asks for, as the session it goes to now reads it.
+    fn read_line(&mut self, Line { draft, alternate }: Line) -> Action {
         // A line that opens with a slash is the surface's, not the model's:
         // it runs here, and the session never hears about it. A slash that was
         // pasted is not a command the person typed: a path pasted into the field is
@@ -1864,7 +1952,7 @@ impl App {
             return Action::Slash(draft.text);
         }
         if typed && draft.text.starts_with('!') {
-            return self.shell(draft.text, hides);
+            return self.shell(draft.text);
         }
         // The files the line names are read now, while the person is looking, and
         // follow the line to the session. The line itself stays as typed: it is
@@ -1979,6 +2067,9 @@ impl App {
     /// The failure is printed as [`App::failed`] prints one, but no line on screen
     /// is marked with it: the prompt never became a turn, and the last line that
     /// did run is not the one that failed.
+    ///
+    /// What was waiting behind it comes back with it, or it would be sent ahead of it,
+    /// and all of it goes ahead of what has been typed since.
     pub(crate) fn unsent(
         &mut self,
         line: String,
@@ -1992,7 +2083,15 @@ impl App {
             problem: problem.into(),
             hint: hint.into(),
         });
-        self.input.replace(line);
+        let line = Draft {
+            text: line,
+            pasted: Vec::new(),
+        };
+        let line = match self.waiting.take_back() {
+            Some(waiting) => line.then(waiting),
+            None => line,
+        };
+        self.input.restore_ahead(line);
     }
 
     /// The answer an ask was given, and the walk that recalled it.
@@ -2646,16 +2745,21 @@ impl App {
         }
         match keymap.focus(key) {
             Some(action) => self.perform(action),
-            // What no key claims is typed, unless Ctrl is held: a control
-            // character is never text, and `Ctrl+J` reaching no action is how a
-            // mistyped key cannot hand a half-written line to the model.
-            None => match key.code {
-                KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    self.input.insert(&ch.to_string());
-                    Action::None
-                }
-                _ => Action::None,
-            },
+            None => {
+                self.type_key(key);
+                Action::None
+            }
+        }
+    }
+
+    /// Type a key no binding claims, unless Ctrl is held: a control character is never
+    /// text, and `Ctrl+J` reaching no action is how a mistyped key cannot hand a
+    /// half-written line to the model.
+    fn type_key(&mut self, key: &KeyEvent) {
+        if let KeyCode::Char(ch) = key.code
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            self.input.insert(&ch.to_string());
         }
     }
 

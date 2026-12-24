@@ -602,3 +602,157 @@ async fn a_typed_question_is_not_reported_as_work() {
     }
     assert!(!shared.asking(), "dropping the wait lowers the flag");
 }
+
+impl Shared {
+    /// Keep what a frame showed, before the links are written into it.
+    pub(super) fn record(&self, buffer: &ratatui::buffer::Buffer) {
+        let width = usize::from(buffer.area.width).max(1);
+        let rows = buffer.content.chunks(width).map(|row| {
+            let row: String = row.iter().map(ratatui::buffer::Cell::symbol).collect();
+            row.trim_end().to_owned()
+        });
+        self.drawn
+            .lock()
+            .expect("the record is not poisoned")
+            .push(rows.collect::<Vec<_>>().join("\n"));
+    }
+
+    /// Every frame drawn so far.
+    pub(crate) fn drawn(&self) -> Vec<String> {
+        self.drawn
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    /// Read `keyboard` in place of a terminal's.
+    pub(crate) fn read_with(&self, keyboard: Keyboard) {
+        *self.keys.try_lock().expect("nothing reads yet") = keyboard;
+    }
+
+    /// Whether the terminal was given back and nothing has been drawn since.
+    pub(crate) fn gone(&self) -> bool {
+        self.drawn().last().is_some_and(String::is_empty)
+    }
+
+    /// Whether the next frame is one a prompt goes from at once.
+    pub(crate) fn is_attached(&self) -> bool {
+        self.frames().ready
+    }
+}
+
+/// Keys that arrive one after another, and then none.
+fn typing(codes: &[KeyCode]) -> Keyboard {
+    use futures::StreamExt;
+
+    let keys: Vec<io::Result<Input>> = codes
+        .iter()
+        .map(|code| {
+            Ok(Input::Key(KeyEvent::new(
+                *code,
+                crossterm::event::KeyModifiers::NONE,
+            )))
+        })
+        .collect();
+    let events = futures::stream::iter(keys).chain(futures::stream::pending());
+    Keyboard::reading(Some(events.boxed()))
+}
+
+/// A surface where `text` is being written, with the cursor before its last character.
+fn writing(text: &str) -> Shared {
+    let shared = surface();
+    {
+        let mut app = shared.app();
+        app.input.insert(text);
+        app.input.left();
+    }
+    shared
+}
+
+/// What is being written, with the cursor in it.
+fn written(shared: &Shared) -> String {
+    let app = shared.app();
+    let (before, after) = app.input.text().split_at(app.input.cursor());
+    format!("{before}|{after}")
+}
+
+/// Another session is shown to the same person: the line they are writing, where they are
+/// in it and in the history, and what they sent that has not gone are all still theirs.
+#[test]
+fn another_session_takes_over_what_the_person_was_writing() {
+    let shared = surface();
+    let lines = "a line\n".repeat(20);
+    {
+        let mut app = shared.app();
+        app.history.push("earlier").ok();
+        app.input.insert("fix it");
+        app.input.paste(&lines);
+        app.key(KeyEvent::new(
+            KeyCode::Up,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert_eq!(app.input.text(), "earlier");
+        app.waiting.push(crate::held::Line {
+            draft: crate::input::Draft {
+                text: "held".to_owned(),
+                pasted: Vec::new(),
+            },
+            alternate: false,
+        });
+    }
+
+    shared.replace(App::new("b/model".to_owned(), History::at(None)));
+
+    let mut app = shared.app();
+    assert_eq!(app.model, "b/model");
+    assert_eq!(app.waiting.texts().collect::<Vec<_>>(), ["held"]);
+    assert_eq!(app.input.text(), "earlier");
+    app.key(KeyEvent::new(
+        KeyCode::Down,
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    assert_eq!(
+        app.input.draft().text,
+        format!("fix it{lines}"),
+        "the walk goes on"
+    );
+    assert!(!app.input.typed_at(6), "and knows what was pasted");
+}
+
+/// A project can set how much of a command is shown, which is only known once it is
+/// settled: every app after that shows it.
+#[test]
+fn the_command_level_of_the_project_is_the_next_apps() {
+    let shared = surface();
+    shared.set_level(CommandLevel::Output);
+    shared.replace(App::new("b/model".to_owned(), History::at(None)));
+    assert_eq!(shared.app().commands, CommandLevel::Output);
+}
+
+/// A command that was held runs while the next line is being written, and what it asks is
+/// not an end to that line.
+#[tokio::test]
+async fn a_command_that_asks_something_gives_the_draft_back() {
+    let shared = writing("draft");
+
+    shared.read_with(typing(&[KeyCode::Down, KeyCode::Enter]));
+    let rows = ["one", "two"].map(PickItem::new);
+    let picked = shared.pick("Which", rows.to_vec()).await;
+    assert_eq!(picked, Ok(Some(1)));
+    assert_eq!(written(&shared), "draf|t", "after a picker");
+
+    shared.read_with(typing(&[KeyCode::Char('y'), KeyCode::Enter]));
+    assert_eq!(shared.ask("Sure?").await, Ok("y".to_owned()));
+    assert_eq!(written(&shared), "draf|t", "after an answer");
+
+    shared.read_with(typing(&[KeyCode::Char('y'), KeyCode::Esc]));
+    assert_eq!(shared.ask("Sure?").await, Ok(String::new()));
+    assert_eq!(written(&shared), "draf|t", "after no answer");
+
+    shared.read_with(typing(&[KeyCode::Esc]));
+    shared
+        .page(Page::text("Title", "words"))
+        .await
+        .expect("shown");
+    assert_eq!(written(&shared), "draf|t", "after a page");
+}

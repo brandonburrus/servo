@@ -9,10 +9,10 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, BackgroundProcesses,
-    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, ChildHandle,
-    ChildSpec, CommittedPayload, ContentPart, Error, Event, EventStream, ModelInfo, MsgId, Result,
-    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId,
-    TurnOutcome, TurnReason,
+    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
+    ChildHandle, ChildSpec, CommittedPayload, ContentPart, Error, Event, EventStream, ModelInfo,
+    MsgId, Result, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned,
+    StreamItem, TurnId, TurnOutcome, TurnReason,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -152,6 +152,11 @@ pub(crate) struct FakeTree {
     pub(crate) turn: watch::Sender<bool>,
     /// Why the agents cannot be listed, when they cannot.
     pub(crate) unlisted: Mutex<Option<String>>,
+    /// What it was asked to do, in order: a prompt as it was sent, and a command the
+    /// person ran behind the `!` they typed it with.
+    pub(crate) took: Mutex<Vec<String>>,
+    /// What a subscription replays before it goes quiet.
+    pub(crate) log: Mutex<Vec<Event>>,
 }
 
 impl FakeTree {
@@ -161,6 +166,8 @@ impl FakeTree {
             jobs: Arc::default(),
             turn: watch::Sender::new(false),
             unlisted: Mutex::default(),
+            took: Mutex::default(),
+            log: Mutex::default(),
         };
         for info in agents {
             tree.add(info);
@@ -250,13 +257,31 @@ impl SessionDriver for FakeTree {
         Err(Error::Other("this session takes no tasks".into()))
     }
 
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+    async fn send(&self, input: servo_agent_sdk::Input) -> Result<TurnId> {
+        lock(&self.took).push(input.text);
         self.turn.send_replace(true);
         Ok(TurnId::new("turn"))
     }
 
+    async fn run_shell(&self, command: &str) -> Result<CallId> {
+        if *self.turn.borrow() {
+            return Err(Error::Other("a turn is running".into()));
+        }
+        lock(&self.took).push(format!("!{command}"));
+        Ok(CallId::new("shell"))
+    }
+
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-        Ok(Box::pin(futures::stream::pending()))
+        let replayed = lock(&self.log)
+            .clone()
+            .into_iter()
+            .map(|event| StreamItem::Event {
+                event: Box::new(event),
+                queued_at_unix_us: None,
+            });
+        Ok(Box::pin(
+            futures::stream::iter(replayed).chain(futures::stream::pending()),
+        ))
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {

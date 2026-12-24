@@ -115,8 +115,9 @@ pub(crate) struct View<'a> {
     pub(crate) follow: bool,
     /// The last line the reply being written has streamed, for the status row.
     pub(crate) preview: Option<Cow<'a, str>>,
-    /// The turns sent that have not started, oldest first.
-    pub(crate) queued: &'a [String],
+    /// The turns sent that have not started, oldest first, and the lines after them that
+    /// could not be sent yet.
+    pub(crate) queued: Vec<&'a str>,
     /// The lines steered into the running turn that it has not committed yet,
     /// oldest first.
     pub(crate) steering: Vec<&'a str>,
@@ -281,7 +282,12 @@ impl<'a> From<&'a App> for View<'a> {
             window: app.window,
             follow: app.follow,
             preview: app.preview(),
-            queued: &app.queued,
+            queued: app
+                .queued
+                .iter()
+                .map(String::as_str)
+                .chain(app.waiting.texts())
+                .collect(),
             steering: app.steering.iter().map(|line| line.text.as_str()).collect(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
@@ -414,7 +420,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     } else {
         view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
     };
-    let dock = dock_rows(&view.steering, view.queued) as usize;
+    let dock = dock_rows(&view.steering, &view.queued) as usize;
     // A startup or owner question is the only thing to answer, so it may take the
     // room the transcript would keep: a short terminal still has to show the
     // question and its choices or the answer being typed.
@@ -438,7 +444,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let layout = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(if modal { 0 } else { TRANSCRIPT_FLOOR as u16 }),
-        Constraint::Length(dock_rows(&view.steering, view.queued)),
+        Constraint::Length(dock_rows(&view.steering, &view.queued)),
         Constraint::Length(1),
         Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
@@ -1997,7 +2003,7 @@ pub(crate) const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 const THOUGHT_ROWS: usize = 8;
 
 /// The rows the dock takes: nothing when no line is waiting.
-fn dock_rows<S: AsRef<str>>(steering: &[S], queued: &[String]) -> u16 {
+fn dock_rows<S: AsRef<str>>(steering: &[S], queued: &[S]) -> u16 {
     section_rows(steering) + section_rows(queued)
 }
 
@@ -2022,7 +2028,7 @@ fn section_rows<S>(lines: &[S]) -> u16 {
 /// is why the mark takes the section's tone as well: a green turn docked here would
 /// read as already sent.
 fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let mut drawn = Vec::with_capacity(dock_rows(&view.steering, view.queued) as usize);
+    let mut drawn = Vec::with_capacity(dock_rows(&view.steering, &view.queued) as usize);
     drawn.extend(dock_section(
         "Steering Messages",
         Role::Steer,
@@ -2033,7 +2039,7 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     drawn.extend(dock_section(
         "Queued Messages",
         Role::Queued,
-        view.queued,
+        &view.queued,
         area.width as usize,
         view.palette,
     ));
