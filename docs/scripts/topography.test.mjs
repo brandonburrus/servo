@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTopography } from '../src/lib/topography.ts';
+import { coverOpacity, createFadeNoise, FADE_HEIGHT, FADE_WIDTH } from '../src/lib/topography-fade.ts';
 
 const PATH_PATTERN =
   /^M-?\d+(?:\.\d+)? -?\d+(?:\.\d+)?(?:C(?:-?\d+(?:\.\d+)? ){5}-?\d+(?:\.\d+)?)*Z?$/;
@@ -98,4 +99,29 @@ test('topography is random, fills the frame, and reaches every corner', () => {
   }
 
   assert.ok(fields.size >= 10, 'topography varies across seeds');
+});
+
+test('the noise cover is random per seed and spans the whole fade', () => {
+  const noise = createFadeNoise(seeded(7));
+  assert.equal(noise.length, FADE_WIDTH * FADE_HEIGHT);
+  assert.equal(Math.min(...noise), 0);
+  assert.equal(Math.max(...noise), 1);
+  assert.deepEqual(noise, createFadeNoise(seeded(7)));
+  assert.notDeepEqual(noise, createFadeNoise(seeded(8)));
+});
+
+test('the noise cover is smooth, so it dissolves in patches and not as static', () => {
+  const noise = createFadeNoise(seeded(7));
+  for (let index = 1; index < noise.length; index += 1) {
+    if (index % FADE_WIDTH === 0) continue;
+    assert.ok(Math.abs(noise[index] - noise[index - 1]) < 0.15);
+  }
+});
+
+test('the cover hides everything at the start and nothing at the end', () => {
+  for (const noise of [0, 0.5, 1]) {
+    assert.equal(coverOpacity(noise, 0), 1);
+    assert.equal(coverOpacity(noise, 1), 0);
+  }
+  assert.ok(coverOpacity(0.2, 0.5) < coverOpacity(0.8, 0.5));
 });

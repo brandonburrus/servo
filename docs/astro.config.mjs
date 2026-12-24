@@ -5,6 +5,7 @@ import sitemap from '@astrojs/sitemap';
 import { unified } from '@astrojs/markdown-remark';
 import { astroExpressiveCode, defineEcConfig } from 'astro-expressive-code';
 import { tuiDark, tuiLight, tuiTokenTransformer } from './src/tui-theme.mjs';
+import { lastModified } from './src/lib/last-modified.ts';
 import { remarkVersionLinks, rehypeDocEnhance } from './src/lib/markdown.ts';
 
 const ecConfig = defineEcConfig({
@@ -78,6 +79,8 @@ const ecConfig = defineEcConfig({
   },
 });
 
+const modified = lastModified();
+
 export default defineConfig({
   site: 'https://getservo.dev',
   trailingSlash: 'always',
@@ -117,8 +120,10 @@ export default defineConfig({
         if (page.includes('/404')) return false;
         const { pathname } = new URL(page);
         if (pathname === '/docs/' || pathname === '/reference/') return false;
-        return !/^\/v\/[^/]+\/(docs|reference)\/$/.test(pathname);
+        // Archives are noindex: near-copies of the current pages would compete with them.
+        return !pathname.startsWith('/v/');
       },
+      serialize: (item) => ({ ...item, lastmod: modified.get(new URL(item.url).pathname) }),
     }),
   ],
   markdown: {
