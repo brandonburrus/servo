@@ -1,0 +1,115 @@
+---
+title: TUI
+description: "The terminal built-in plugin: interactive sessions, slash commands, keybinds, and display settings."
+order: 12
+---
+
+`tui` is the interactive terminal frontend. It is the surface you get when you
+run `servo` without a subcommand. The default build enables it; a build compiled
+without the `tui` feature has no interactive frontend, and a linked `tui` plugin
+can be turned off with `tui.disabled`.
+
+## Contributions
+
+- The interactive terminal frontend with a transcript, streaming replies, tool
+  output, and a prompt. Fenced code is highlighted, and a `diff` or `patch`
+  fence shows added lines in green and removed lines in red. A `mermaid` fence
+  is drawn as a diagram, and shown as its source when the terminal is too narrow
+  for every label or the diagram is of a kind that is not drawn. A web or mail link
+  is clickable in a terminal that supports OSC 8 links, with its address shown
+  beside it. A turn that carried files shows one dim row per file
+  under its words, naming the kind and the file name (`Image · shot.png`,
+  `PDF · spec.pdf`); a name too long for the terminal is cut with `…`.
+- Paste handling: a large paste is held behind one `[Pasted N lines]`
+  placeholder and sent whole, and pasted text is never a command, a shell line,
+  or a mention.
+- One completion list for slash commands and skills (after a leading `/`) and
+  for workspace files (after a typed `@`), with its sources named on its top
+  edge. After a command's name and a space it lists what the command offers for
+  its arguments, as `/resume` and `/help` do: `Tab` takes a row, and `Enter`
+  sends the line as typed until you have moved to a row.
+- `@path` mentions: the text of each file you name is read when you send the
+  line and follows it to the model, inside the project folder and outside the
+  sandbox's protected paths.
+- `!command`: a line you type that starts with `!` runs as a shell command
+  through the session's executor between turns, without a model turn, and the
+  model reads it with your next message. Its line is shown like a message of
+  yours, with a green `$`.
+- `Ctrl+E`: write the prompt in `$VISUAL` or `$EDITOR`.
+- Prompt colours: a typed leading `/` command turns cyan, a typed `@` mention
+  turns blue, and a line starting with `!` turns the prompt outline and send
+  arrow orange. A large paste placeholder is purple.
+- The built-in slash commands: `/help`, `/new` (also `/clear`), `/resume`,
+  `/fork`, `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`,
+  `/system-prompt`, `/inspect`, `/effort`, `/keybinds`, `/theme`, `/reload`,
+  `/plugin`, `/config`, and `/quit`.
+- The approval question for rerunning a command the sandbox refused, and the
+  owner question box for the core `ask-user` command. The box is titled
+  `Question` unless the model supplies one with `-t`. It takes either a
+  multiline free-form answer or one-line choices for single-select or
+  multi-select questions, with an optional free-form context field on choices.
+
+  Move choices with `j`/`k` or the arrows, toggle multi-select options with
+  `Space`, and switch focus between choices and context with `Tab`/`Shift+Tab`.
+  `Enter` submits from either focus, `Shift+Enter` inserts a newline in a
+  free-form answer or context, `Esc` declines, and `Ctrl+C` stops the turn and
+  cancels the question.
+
+  While the box is visible, the activity line above it says
+  `Waiting for user input...` and the turn and total duration timers are hidden.
+  An approval or startup question takes precedence and hides the box while
+  keeping the draft, chosen options, and context; replay never reopens a
+  resolved or cancelled question.
+
+- A plugin's live status takes the activity line above the prompt: the first
+  non-empty status in plugin-priority then registration order is drawn as an
+  accent spinner and dim single-line label, ahead of `Waiting for user input...`
+  and the turn's ordinary status.
+
+  The turn and total duration timers are hidden while it is shown, the spinner
+  keeps ticking on an idle surface, and the line clears when no plugin reports a
+  status. The `secrets` plugin contributes `Waiting for OS Keychain...` while an
+  operation waits for the OS keychain to be unlocked or approved.
+
+- Reasoning token counts: when the endpoint reports the tokens the model spent
+  thinking, a settled thought reads `Thought for 1.5s, 420 tokens` and the
+  title row's token counts add `· 420 reasoning` after the output count. An
+  endpoint that
+  reports none leaves both lines unchanged.
+- Warnings from plugins, config, and the prompt budget, shown when the interface
+  opens and until you send your first line to the model. A slash command does
+  not clear them, and `/new` and `/resume` do not repeat them; they say only
+  what is about that session.
+- Plugin-contributed slash commands, collected from every enabled plugin.
+- Keybinding overrides in `~/.servo/keybinds.json`, read at startup and written
+  by the `/keybinds` screen, which applies a change at once. See
+  [Customize keybinds](/reference/configuration/keybinds/#customize-keybinds).
+
+## Settings
+
+The `tui` config block is shared with the `servo run` stream. See
+[config.json](/reference/configuration/config-json/#tui) for full types and
+validation rules.
+
+| Key | Default | Behavior |
+|---|---|---|
+| `bash_verbosity` | `"command"` | How much of a command block appears by default: `description`, `command`, or `output`. Failed commands always show output. `servo run --bash-verbosity LEVEL` overrides this for one run. |
+| `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts, working or succeeded commands, the background jobs those calls started, the questions those calls asked, and loaded skills, and MCP tool calls into one summary row (`Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools`), keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. A successful `job start` counts as a started background job instead of a command; failed or unclosed starts do not count. A successful MCP tool call likewise counts as a called MCP tool instead of a command; listing, `--grep`, and `--help` are not calls. `Ctrl+O` expands one group and `Esc` closes it. |
+| `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
+| `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
+| `disabled` | `false` | Turns off the `tui` plugin. User-only. |
+
+Keys are not a `tui` setting. They live in their own file,
+`~/.servo/keybinds.json`, which the `/keybinds` screen edits; see
+[Keybinds](/reference/configuration/keybinds/#customize-keybinds).
+
+The colours are not a `tui` setting. The top-level `theme` key chooses them, for
+the terminal interface and the `servo run` stream alike; see
+[Themes](/reference/configuration/themes/).
+
+## Related
+
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [Slash commands](/reference/slash-commands/)
+- [Keybinds](/reference/configuration/keybinds/)
+- [Interactive Sessions](/docs/use/steering-and-questions/)
