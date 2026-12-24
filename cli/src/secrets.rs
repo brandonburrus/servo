@@ -34,12 +34,7 @@ pub(crate) fn run(args: SecretArgs, verb: &Verb, overrides: &[ConfigOverride]) -
     let mut stdout = io::stdout().lock();
     match args {
         SecretArgs::Ls { json } => ls(store.as_ref(), json, &mut stdout),
-        SecretArgs::Set { name } => {
-            let (raw, echo) = read_value(&name)?;
-            let code = set(store.as_ref(), &name, raw, &mut stdout);
-            drop(echo);
-            code
-        }
+        SecretArgs::Set { name } => set(store.as_ref(), &name, read_value, &mut stdout),
         SecretArgs::Get { name } => get(store.as_ref(), &name, &mut stdout, tell_session),
         SecretArgs::Rm { name } => rm(store.as_ref(), &name, &mut stdout),
     }
@@ -122,7 +117,32 @@ fn updated_cell(updated_at: Option<&str>, now: jiff::Timestamp) -> String {
     format!("{stamp} ({age})")
 }
 
-fn set(store: &dyn SecretStore, name: &str, raw: String, out: &mut dyn Write) -> Result<u8, Fail> {
+/// `mcp/` holds the MCP plugin's OAuth logins. The plugin writes them through
+/// this same store, so the refusal belongs to `set` here and not to the store.
+/// `get` and `rm` take these names: they inspect and drop a login.
+fn refuse_reserved(name: &str) -> Result<(), Fail> {
+    // The store treats its keychain prefix as optional, so look past it.
+    let logical = name.strip_prefix("servo-agent/").unwrap_or(name);
+    if logical.starts_with("mcp/") {
+        return Err(Fail::new(
+            format!("{logical} is a reserved secret name"),
+            "the mcp/ prefix is reserved for MCP logins; store the value under another name",
+        ));
+    }
+    Ok(())
+}
+
+/// Store what `read` returns for `name`. A reserved name is refused first, so
+/// nobody is asked for a value that cannot be stored. The guard `read` hands
+/// back is held until the write is done.
+fn set<G>(
+    store: &dyn SecretStore,
+    name: &str,
+    read: impl FnOnce(&str) -> Result<(String, G), Fail>,
+    out: &mut dyn Write,
+) -> Result<u8, Fail> {
+    refuse_reserved(name)?;
+    let (raw, _guard) = read(name)?;
     let value = SecretValue::new(trim_value(raw)?);
     store.set(name, &value).map_err(store_error)?;
     writeln!(
