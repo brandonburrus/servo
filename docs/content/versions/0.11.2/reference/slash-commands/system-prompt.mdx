@@ -1,0 +1,60 @@
+---
+title: /system-prompt
+description: "Show the system prompt the model reads and what each part of it costs."
+order: 44
+---
+
+## What the page shows
+
+The page starts with the estimated size of the whole prompt, how much of it is
+the base every session pays, and the `budgets.system_prompt_warn_limit` it is
+measured against. When it is over that limit, the page shows the warning startup
+would give and its hint for resolving it.
+
+Under that are two tables. The first gives the estimated size of each
+contribution to the prompt in the order they render (`core.base` is the base,
+`core.index` is the command index). The second gives the size of each tool
+definition sent beside it. Then comes the prompt itself, exactly as the model
+reads it, command index included.
+
+## Read the page
+
+The text is shown as it is, wrapped to the page and never cut. A character a
+terminal would act on, such as an escape, or that draws as nothing, such as a
+zero-width or tag character, is shown spelled out (`\u{1b}`) rather than sent or
+hidden. The page is not Markdown, and nothing on it is logged or sent to the
+model.
+
+The page holds the screen until you close it. `j`/`k` or the arrow keys scroll a
+line, `PgUp`/`PgDn` a page, `Home` and `End` go to the ends, and `Esc` closes it.
+See [Keybinds](/reference/configuration/keybinds/#page).
+
+## When the prompt changes
+
+The page shows the prompt the next request carries. A
+[`/reload`](/reference/slash-commands/reload/) rebuilds it, and the page shows
+the rebuilt one afterwards. A hook that rewrites a single request's prompt
+changes what that request sent and not what this page shows.
+[`servo session inspect request`](/reference/commands/session/) shows what a
+stored request actually sent.
+
+The page is redacted with the secrets the session knew when the prompt was
+built. One it learns later is redacted from a request as it is sent, and from
+the page the next time the prompt is rebuilt. Sizes are estimates of a quarter
+of a token per byte, not a tokenizer's count. Each contribution's size is as it
+rendered, before secrets were redacted from the whole.
+
+## While a turn runs
+
+`/system-prompt` is read-only, takes no arguments, and works while a turn is
+running. While the page is up, the conversation behind it is not redrawn, and a
+turn that needs an approval waits for you to close it. Without a session open,
+[`servo session inspect --system-prompt`](/reference/commands/session/) renders
+the same report for the current configuration.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [`servo session`](/reference/commands/session/)
+- [`/inspect`](/reference/slash-commands/inspect/)
+- [`/reload`](/reference/slash-commands/reload/)

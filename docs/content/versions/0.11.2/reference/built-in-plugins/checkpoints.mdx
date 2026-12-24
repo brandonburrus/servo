@@ -1,0 +1,153 @@
+---
+title: Checkpoints
+description: "The checkpoints built-in plugin: a restore point for each change a session makes to your git checkout, /undo, and the max_history setting."
+order: 26
+---
+
+`checkpoints` keeps a restore point for every change a session makes to your git
+checkout, so `/undo` can put the files back. Servo records them in a separate
+git repository the session owns, so your own history, branches, index, and
+configuration are never written. The default build links the plugin. Setting
+`checkpoints.disabled: true` in user config removes it.
+
+## Contributions
+
+- The [`/undo`](/reference/slash-commands/undo/) slash command: list the
+  session's restore points, put the files back to how they were before the one
+  you pick, and say what changed.
+- A `tool_after` hook that records what each `bash` call changed, and a
+  `tool_before` hook that records anything changed since the last call, before
+  each call.
+- `turn_start`, `user_message`, and `session_end` hooks that keep each point's
+  label, tell the model about an undo, and reclaim space.
+- The `checkpoints.max_history` setting.
+
+## When a restore point is made
+
+A restore point is one change, not one turn. A turn that makes several changing
+calls leaves several points, each labelled with what the call said it was for. A
+label is the call's description, cut to one line, with anything Servo redacts (a
+stored secret, for one) taken out first. It is never the command, so a command
+that carries a credential does not put it in the list.
+
+| Point | Made when |
+|---|---|
+| A call | A `bash` call finished and the checkout differs from before it. A call that changed nothing records nothing. |
+| Changes since the last checkpoint | Before a call, the checkout differs from the last point. This is what you, a background job, or an interrupted call changed in between. |
+| An undo | `/undo` restored a point, so the undo can itself be undone. |
+
+The first time the plugin looks at a session, it records the checkout as it
+stands. That starting state is what the first point's changes are measured from,
+and it is not a point you can restore.
+
+A call that was interrupted records no point of its own, because its
+`tool_after` hook does not run. What it changed is recorded as changes since the
+last checkpoint when the next call is about to run, or when you run `/undo` and
+there is no point to pick yet.
+
+## Only inside a git checkout
+
+Checkpoints exist only where the session's project root has a `.git` entry. In
+any other directory the plugin warns once for the session, that checkpoints are
+off and that the directory is not a git checkout, and stays off, so `/undo` has
+nothing to offer there.
+
+Which files count is decided the way `git status` decides: files in `.gitignore`
+files, in the repository's `.git/info/exclude`, and in your global excludes file
+(`core.excludesFile`) are ignored. An ignored file is never recorded and `/undo`
+never touches it, so an ignored file the model deleted cannot be brought back.
+
+## What it never touches
+
+- **Your git history.** The restore points live in a repository of their own at
+  `<SERVO_HOME>/sessions/<id>/plugins/checkpoints/` (see
+  [session files](/reference/session-files/)). No ref, index, `HEAD`, stash,
+  reflog, or config of your repository is written, so `git status`, `git log`,
+  and `git stash list` read the same with or without the plugin.
+- **Your git configuration and hooks.** The plugin runs `git` with your global
+  and system configuration turned off, no hooks, and no filters, and your
+  repository's `.gitattributes` is overridden so no line-ending, `$Id$`, or
+  encoding conversion applies. The bytes it records are the bytes on disk, and
+  nothing your repository configures runs.
+- **Ignored files, nested repositories, and submodules.** They are not recorded
+  and not restored. Files matching `checkpoints.exclude` are treated the same
+  way.
+- **Anything outside the checkout.**
+
+To avoid copying your whole repository, the restore-point repository borrows the
+objects your repository already holds and stores only content that is new or
+changed. It reads your repository's object store and never writes to it.
+
+## Child sessions
+
+A child session a plugin starts takes no checkpoints of its own. The call in the
+parent that ran the child is recorded after it finishes, and that point holds
+whatever the child changed in the same checkout. A child whose working directory
+is outside the parent's project is not checkpointed.
+
+## Keeping the history short
+
+The plugin keeps at most `checkpoints.max_history` restore points, 50 by
+default. When a new one is recorded past the cap, the oldest are dropped: they
+leave the `/undo` list at once, and the space only they used is reclaimed when
+the session ends. A session that was killed reclaims it at the end of its next
+run. The oldest point that is kept still restores in full. An undo is a point
+like any other and counts toward the cap.
+
+The cap bounds how many points are kept, not how much space they take. A very
+large file that is not ignored stays on disk, once, until the point that holds
+it is dropped and the session ends.
+
+## Cost and limits
+
+- The first snapshot of a session reads every file the checkout does not ignore,
+  so in a very large checkout it can take a while. Later snapshots are quicker,
+  because git rereads only the files that look changed. The plugin's hooks have
+  30 seconds; raise that with `checkpoints.hook_timeout_s`.
+
+  The checkpoint hooks override the gating-point default to fail open: a hook
+  that runs out of time turns only itself off for the rest of the session and
+  records the plugin's first `plugin.error` event, while other hooks and plugins
+  stay active. Because not every checkpoint hook remains active, `/undo` refuses
+  until the session is resumed or a new one starts.
+- Restore points reuse your repository's objects. If you run `git gc` in your
+  repository and it removes an object a point needs, `/undo` refuses that point
+  and changes nothing.
+- An undo is recorded in the restore-point repository and in the next message
+  the model gets, not as an event in the session log.
+- Under the `macos` executor, sandboxed commands cannot write to the session's
+  `plugins/` directory, so the model's own commands cannot edit the restore
+  points. With `sandbox.mode: "none"` there is no such protection.
+
+## Disabling the plugin
+
+With `checkpoints.disabled: true`, `/undo` is an unknown command and no hook
+runs, so nothing is recorded. Points already recorded in a session's directory
+stay there until the session is removed.
+
+## Settings
+
+```jsonc
+{
+  "checkpoints": { "max_history": 50, "exclude": ["data/", "*.sqlite"] }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_history` | `50` | How many restore points to keep, a whole number from 1 to 1000. A value out of range, or one that is not a whole number, stops startup with an error naming `checkpoints.max_history`. |
+| `exclude` | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores: matching files are neither recorded nor restored, even when your repository tracks them. A `!` rule in a `.gitignore` still wins. Each entry is one non-empty line that does not start with `!` or `#`; anything else stops startup naming `checkpoints.exclude`. |
+
+Any other key stops startup and names it. The host-owned `checkpoints.disabled`
+and `checkpoints.hook_timeout_s` apply. A changed setting applies from the first
+tool call of a session started or resumed after it. A project `.servo.json` may
+set the entry only when the project root is trusted, like any plugin entry.
+
+## Related
+
+- [Checkpoints](/docs/use/checkpoints/) explains the idea and why it exists.
+- [`/undo`](/reference/slash-commands/undo/)
+- [Session files](/reference/session-files/)
+- [Sandbox plugin](/reference/built-in-plugins/sandbox/)
+- [Built-in plugins](/reference/built-in-plugins/)
+- [Configuration](/reference/configuration/config-json/#checkpoints)

@@ -1,0 +1,192 @@
+---
+title: Hooks
+description: "The hooks built-in plugin: user-configured command and HTTP handlers at session lifecycle events, their decisions, and MCP elicitation."
+order: 24
+---
+
+`hooks` runs user-configured command and HTTP handlers at lifecycle events. It
+lets a person observe, veto, or answer requests without writing a Rust plugin.
+The default build links it, and it registers nothing until `hooks.handlers`
+names at least one handler.
+
+## Contributions
+
+- One hook per configured handler in `hooks.handlers`, at its selected event.
+- `hook.completed` for every handler invocation, including no-ops, errors, and
+  timeouts, recorded before its decision takes effect.
+
+The plugin's declared hook timeout is 600 seconds. The user-only
+`hooks.hook_timeout_s` sets the upper bound for every configured handler, and
+`timeout_s` on an entry sets that handler's own timeout from 1 to 600 seconds
+(default 30). A handler's effective timeout is the smaller of the two.
+
+## Settings
+
+```jsonc title="~/.servo/config.json"
+{
+  "hooks": {
+    "handlers": [
+      {
+        "event": "tool_before",
+        "type": "command",
+        "command": "/usr/local/bin/audit-tool",
+        "matcher": "^bash$",
+        "timeout_s": 10
+      },
+      {
+        "event": "permission_request",
+        "type": "http",
+        "url": "https://hooks.example.com/permission",
+        "headers": { "Authorization": { "secret": "hooks-token" } }
+      }
+    ]
+  }
+}
+```
+
+`handlers` is a list. Every key is strict; an unknown key or an invalid entry is
+a configuration error naming the file and key.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `event` | string | One of the 18 configurable event names below. Required. |
+| `type` | `"command"` \| `"http"` | The transport. Required. |
+| `command` | string | An absolute program path, run directly and never through a shell. Required for `command`. |
+| `args` | array of strings | Arguments passed unchanged. Default `[]`. Command only. |
+| `url` | string | An `https` URL or a loopback `http` URL (`localhost`, `127.0.0.1`, `::1`) with no user name or password. Required for `http`. |
+| `headers` | object | Extra request headers. Each value is a literal string or `{ "secret": "<name>" }`, resolved through the secret store under the same name rules as MCP headers. HTTP only. |
+| `matcher` | string | A regular expression matched against the event's subject. Absent matches every subject. |
+| `timeout_s` | integer | Seconds from 1 through 600. Default `30`. |
+
+A project `.servo.json` may set `hooks` only when the project root is
+[trusted](/docs/customize/configuration-and-trust/#trust-a-project). User handlers
+and trusted project handlers are concatenated in that order; an untrusted
+project's whole `hooks` block is skipped and the user handlers still run.
+`hooks.disabled` and `hooks.hook_timeout_s` are user-only, so a project file
+that sets either is refused naming the file and key.
+
+Handler ids are `command#<index>` or `http#<index>`, numbered across the merged
+handler list.
+
+## Events
+
+Eighteen events are configurable. The internal `turn_start`, `model_request`,
+and `model_response` points remain available only to Rust plugins. An
+observation-only event ignores a handler's decision.
+
+| Event | Matcher subject | Handler may |
+|---|---|---|
+| `headless` | Approval policy | Observe. Fires when the session has no owner to ask (`servo run` or a child). |
+| `instructions_loaded` | Source path | Observe. Fires once per loaded instruction source. |
+| `session_start` | Source (`start`, `resume`, `reload`) | Observe. |
+| `session_end` | Reason (`completed`, `interrupted`, `error`) | Observe. |
+| `user_message` | Redacted prompt | Block the prompt. |
+| `turn_end` | Reason | Observe. |
+| `interrupt` | Source | Observe. Fires only when a running turn is interrupted. |
+| `tool_before` | Tool name | Block the call. |
+| `tool_after` | Tool name | Observe. |
+| `pre_compaction` | Trigger (`manual` or `auto`) | Block compaction. |
+| `post_compaction` | Trigger | Observe. |
+| `permission_request` | Kind | Allow once, deny, ask, or defer. |
+| `worktree_create` | Worktree name, or `"auto"` | Block creation. |
+| `worktree_remove` | Worktree path | Block removal. |
+| `pre_model_switch` | Target `<provider>/<model>` | Block the switch. |
+| `post_model_switch` | Target | Observe. |
+| `mcp_elicitation` | MCP server name | Deny the request. |
+| `mcp_elicitation_result` | MCP server name | Observe. |
+
+## Payload and decisions
+
+The payload is one JSON object sent on stdin to a command or as the POST body to
+an HTTP handler. It always carries `hook_event_name`, and may carry
+`session_id`, `cwd`, `root`, `branch`, and fields describing the event such as
+`tool_name`, `tool_input`, `prompt`, `reason`, `trigger`, `target`, `server`,
+`request_id`, `mode`, `message`, and `requested_schema`. The payload passes the
+session's redaction boundary first, so session secrets are not handed to a
+handler.
+
+A command handler exits `0` with optional JSON on stdout. A blank line or
+non-JSON stdout is a no-op. On a block-capable event, exit `2` blocks and uses a
+bounded stderr line as the reason. Any other non-zero exit, spawn failure,
+timeout, or closed stdin is a non-blocking error. stdout and stderr over 1 MiB
+are a non-blocking error.
+
+An HTTP handler gets one POST with only the configured headers, no proxy, and no
+redirects. A 2xx response parses JSON; non-2xx, transport failure, a timeout, or
+an oversized body is a non-blocking error.
+
+A handler's JSON object may carry these decision fields:
+
+| Field | Applies to | Meaning |
+|---|---|---|
+| `decision: "block"` with `reason` | Block-capable events | Prevent the action. The reason reaches the person or model where the seam has room for one. |
+| `hookSpecificOutput.permissionDecision` with `permissionDecisionReason` | `permission_request` | `allow`, `deny`, `ask`, or `defer`. `allow` grants only the offered capability once, never an unsandboxed run; when nothing is offered it falls through. `deny` refuses; `ask` and `defer` fall through to the owner or headless policy. |
+| `hookSpecificOutput.permissionDecision` | `tool_before` | `deny` refuses the call. |
+| `hookSpecificOutput.permissionDecision` | `mcp_elicitation` | `deny` declines the request with source `hook`. |
+| `continue: false` with `stopReason` | Block-capable events | Prevents the action with a reason. |
+
+`additionalContext`, `updatedInput`, `systemMessage`, and unknown fields are
+ignored. A non-object reply or an object with no recognized field is a no-op; an
+invalid value in a recognized field is a handler error. Decisions on
+observation-only events are ignored.
+
+A `permission_request` decision is recorded as an `approval.resolved` with
+`by: "hook"` when it decides the request. Failure at any point falls through and
+never allows the action.
+
+## Ordering and failures
+
+Internal plugin hooks run first, by phase (`Early`, `Normal`, `Late`, `Last`)
+and then by plugin id. Configured handlers then run
+after them in merged config order, each seeing a read-only copy of the event as
+the internal hooks left it. The first blocking decision short-circuits the
+remaining handlers for that event. Handlers for one event run one at a time.
+
+Every invocation records `hook.completed` with `event`, `handler`, `outcome`
+(`continued`, `stopped`, `denied`, `allowed`, `asked`, `error`, or `timeout`),
+`duration_ms`, and a redacted `reason` when there is one. A handler that returns
+an error fails open for that invocation and stays enabled. A timeout or panic
+disables only that handler until `/reload`, where it can run again.
+
+Configured handlers never rewrite a payload. Only Rust hooks can change a tool
+call, model request, prompt, or turn. `SessionCtx::redact` and the session
+context available to plugins behave the same for configured handlers.
+
+Cancelling an operation aborts its in-flight handlers. Terminal events
+(`interrupt`, `turn_end`, `session_end`) run after cancellation with their own
+timeout.
+
+## MCP elicitation
+
+An MCP server may ask the session to fill a form or confirm a URL. The client
+advertises form and URL elicitation, logs `mcp.elicitation.requested`, and
+offers the request to `mcp_elicitation` handlers. A handler that denies declines
+the server's request with source `hook`. Otherwise the owner is asked when one
+is attached; with no owner the request is declined by policy.
+
+Accepted form fields are limited to strings (`minLength`/`maxLength`), numbers
+and integers (`minimum`/`maximum`), booleans, and string enums, with `title`,
+`description`, `propertyOrder`, and `enumNames` /`oneOf` const labels. Invalid
+or unsupported schemas and URL requests that give no URL are declined with a
+reason. URL mode asks the owner to accept or decline; it never opens a browser.
+An invalid owner answer is retried up to three times, then declined.
+
+Every resolution logs `mcp.elicitation.resolved` with `server`, `request_id`,
+`mode`, `action`, `source`, and an optional `reason`, then fires
+`mcp_elicitation_result`. Accepted content is not logged, only the field names.
+Dropping a connection or ending the session cancels a pending request.
+
+## Disabling the plugin
+
+`servo plugin disable hooks` or `"hooks": { "disabled": true }` takes effect
+after `/reload` or in the next session. No configured handlers run and no
+`hook.completed` events are emitted. Rust plugin hooks remain active.
+
+## Related
+
+- [Hooks concept](/docs/customize/hooks/)
+- [Hooks SDK reference](/reference/plugin-sdk/hooks/)
+- [Servo events](/reference/servo-events/)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
+- [MCP](/docs/customize/mcp/)
+- [Built-in plugins](/reference/built-in-plugins/)

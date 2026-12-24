@@ -7,6 +7,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.3] - 2026-12-24
+
+### Added
+
+- Choose what `/compact` summarizes. `/compact messages` summarizes only the
+  work between your messages, and `/compact full` folds everything before the
+  last turn into one summary. The new `compaction.strategy` setting picks what a
+  plain `/compact` does.
+- Turn automatic compaction on or off with `/compact auto [on|off]`, for the
+  project or, with `-g`, for all your projects.
+- Read or search the manual built into Servo with `servo docs`, offline and for
+  the version you run. The agent can read it too.
+- Check `config.json` and `.servo.json` in your editor against the JSON Schema
+  at `https://getservo.dev/config.json`. Servo adds `$schema` to config files it
+  creates.
+- A command you type with `!` is no longer refused the `servo` commands reserved
+  for you. `!servo secret get` pipes a stored secret into another program while
+  your screen, the model, and the session log see `[redacted]`. The sandbox
+  still applies, so on macOS Servo first asks to run that line without it.
+- Name the current session with `servo session rename --current`, from a `!`
+  command or a command the model runs.
+- Turn automatic worktrees on or off with `/worktree auto [on|off]`, and remove
+  the worktree you are in with `/worktree rm`.
+- Complete the arguments of slash commands such as `/resume` and `/help`, and
+  open a session with `/resume` by words from its title.
+- See `mermaid` diagrams drawn, `diff` blocks coloured, footnotes rendered, and
+  links made clickable in the transcript. The mouse wheel now scrolls boxes and
+  pages.
+- Show a slash command's help with `--help` or `-h` right after its name,
+  without running it.
+- List every tool of an MCP server with `mcp-<server> --all`. A `--grep` that
+  matches nothing now suggests close names.
+
+### Changed
+
+- **Breaking:** new worktree branches are named `<prefix>/<name>`, such as
+  `agents/fix-login`, instead of `servo/<name>`, and `worktree.default_prefix`
+  now applies to names you choose too. Update anything that matches `servo/*`.
+- **Breaking:** plugins and applications built against `servo-agent-sdk` 0.11.2
+  need source updates for 0.11.3.
+- **Breaking:** installing 0.11.0, 0.11.1, or 0.11.2 with `cargo install` now
+  needs `--locked`. Without it, the build fails against the 0.11.3 libraries.
+- Compaction now keeps your messages and the model's answers, and summarizes the
+  work between them. It folds in older messages only when that would not free
+  enough. It shows a progress line and reports the context size before and
+  after.
+- Compaction asks the `summarizer` model directly instead of starting a child
+  session. `servo usage` counts those requests at once, but a running session's
+  budget counts them only after a resume or `/reload`.
+- Automatic compaction starts at 90% of the context window by default (was 80%),
+  and the model is warned from 85% (was 90%).
+- A linked worktree of a trusted project is trusted, and has its MCP server
+  approvals, while its `.servo.json` and `SKILL.md` files match the main
+  checkout's. An approved server that runs a script from the repository runs the
+  worktree branch's copy of it.
+- `/worktree rm` and `/undo` ask you to confirm from a list that starts on
+  **Keep**. After you confirm, `/worktree rm` can remove a worktree with
+  uncommitted changes, which deletes them.
+- `/resume` lists sessions from the whole repository, worktrees included, and
+  `/new` starts in the directory your session works in.
+- The transcript shows `!` lines as your own turns, colours command names,
+  counts MCP calls in the condensed view, and mutes short command answers.
+- `/reload` answers with one line, and warns only when commands are confined
+  differently, a setting is ignored, or your reasoning effort was cleared.
+- The system prompt no longer states the date or the shell, so resuming on a
+  later day keeps the provider's prompt cache.
+- `/system-prompt` and `servo session inspect --system-prompt` mark where the
+  prompt starts and ends and name what each block comes from. The `--json`
+  report gains `sections`.
+
+### Fixed
+
+- On macOS, a session in a worktree at the default `worktree.root` can write its
+  files again. The sandbox had denied every write there since 0.11.0.
+- On macOS, a failed command no longer asks to leave the sandbox only because
+  the shell was refused `/dev/tty`.
+- A message sent while a turn runs has its attached files checked when you send
+  it, so a refused file no longer loses the message.
+
+### Security
+
+- On macOS, a sandboxed command can no longer read the arguments or environment
+  of processes it did not start, including Servo's provider keys. `lsof` now
+  lists only the command's own processes, and `launchctl print` is refused.
+- On macOS, a command can no longer move or clone a protected or `read_deny`
+  path to a place where it can be read.
+- With the macOS sandbox, Servo refuses to resume or reload a session whose
+  directory, or a folder above it, was replaced by a symbolic link.
+
 ## [0.11.2] - 2026-12-23
 
 ### Fixed
@@ -821,7 +910,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.11.3...HEAD
+[0.11.3]: https://github.com/brandonburrus/servo/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/brandonburrus/servo/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/brandonburrus/servo/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/brandonburrus/servo/compare/v0.10.0...v0.11.0
