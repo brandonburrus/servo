@@ -50,6 +50,7 @@ const sections = SECTION_ORDER.map((section) => ({
   description={`Archived documentation for Servo ${version}, released ${formatDate(release.released)}.`}
   version={version}
   options={options}
+  noindex={true}
 >
   <div class="standalone glass-reading">
     <ArchiveBanner release={release} latestHref="/docs/" />
