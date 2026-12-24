@@ -123,3 +123,17 @@ fn the_diagnostic_bundle_never_names_the_home_directory() {
     assert!(!bundle.contains(&home), "{bundle}");
     assert!(!bundle.contains("planted-doctor-value"), "{bundle}");
 }
+
+#[test]
+fn a_report_walks_each_checkout_once() {
+    let checkouts = crate::checkouts::Checkouts::trusted();
+    for (cwd, expected) in checkouts.each() {
+        let sources = checkouts.sources(&cwd);
+        let (walks, (output, _)) =
+            checkouts.walks(|| report_on(DoctorArgs::Json, &sources).expect("report"));
+
+        let report: Value = serde_json::from_str(&output).expect("json");
+        assert_eq!(check(&report, "trust")["data"]["trusted"], true, "{output}");
+        assert_eq!(walks, expected, "{}", cwd.display());
+    }
+}

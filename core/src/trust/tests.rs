@@ -1445,6 +1445,184 @@ fn approving_again_saves_the_grant_a_stale_worktree_needs() {
     assert_eq!(checkouts.standing(), Standing::Granted);
 }
 
+/// Where the worktree of `checkouts` stands and the approvals it has, each as
+/// `entry@root`, with the answer of every other way to ask checked against it.
+fn reviewed(checkouts: &Checkouts) -> (Standing, Vec<String>) {
+    let content = content(&checkouts.worktree());
+    let review = checkouts.store.review(content.clone()).expect("a review");
+    assert_eq!(review.content(), &content);
+
+    let trusted = checkouts.store.status(&content).expect("status");
+    assert_eq!(review.is_trusted(), trusted);
+    assert_eq!(
+        review.standing(),
+        &checkouts.store.standing(&content).expect("standing")
+    );
+    assert_eq!(
+        review.approvals(),
+        checkouts.store.approvals(&content).expect("approvals")
+    );
+    let trust = ProjectTrust::resolve(&checkouts.worktree(), &checkouts.store).expect("trust");
+    assert_eq!(trust.is_trusted(), trusted);
+    let why = match review.standing() {
+        Standing::Untrusted(why) => why.as_deref(),
+        _ => None,
+    };
+    assert_eq!(trust.why(), why);
+
+    let approvals = review
+        .approvals()
+        .iter()
+        .map(|approval| {
+            let own = approval.root() == content.root();
+            let given = if own { "worktree" } else { "main" };
+            format!("{}@{given}", approval.entry())
+        })
+        .collect();
+    (review.standing().clone(), approvals)
+}
+
+#[test]
+fn a_review_says_where_a_worktree_stands_and_what_it_has_approved() {
+    let main_edited = |checkouts: &Checkouts| {
+        fs::write(checkouts.main.path().join("SKILL.md"), "edited").expect("skill");
+    };
+    let worktree_edited = |checkouts: &Checkouts| {
+        fs::write(checkouts.worktree().join("SKILL.md"), "edited").expect("skill");
+    };
+    let main = |checkouts: &Checkouts| canonical(checkouts.main.path());
+    let of_main = |checkouts: &Checkouts, rest: &str| {
+        Standing::Untrusted(Some(format!(
+            "it is a worktree of {}{rest}",
+            main(checkouts)
+        )))
+    };
+
+    let never = Checkouts::untrusted();
+    assert_eq!(reviewed(&never), (Standing::Untrusted(None), Vec::new()));
+
+    let inherited = Checkouts::new();
+    approve(&inherited, inherited.main.path(), "server");
+    assert_eq!(
+        reviewed(&inherited),
+        (
+            Standing::Inherited(main(&inherited)),
+            vec!["server@main".to_owned()]
+        )
+    );
+
+    let both = Checkouts::new();
+    approve(&both, both.main.path(), "server");
+    both.grant(&both.worktree());
+    approve(&both, &both.worktree(), "mine");
+    let (standing, mut approvals) = reviewed(&both);
+    approvals.sort();
+    assert_eq!(standing, Standing::Granted);
+    assert_eq!(approvals, ["mine@worktree", "server@main"]);
+
+    // Its own grant holds whatever becomes of the checkout, which then lends nothing.
+    main_edited(&both);
+    assert_eq!(
+        reviewed(&both),
+        (Standing::Granted, vec!["mine@worktree".to_owned()])
+    );
+
+    // A grant for other content is no grant, and an approval goes with it.
+    worktree_edited(&both);
+    assert_eq!(
+        reviewed(&both),
+        (
+            of_main(&both, ", which has changed since it was trusted"),
+            Vec::new()
+        )
+    );
+
+    let differs = Checkouts::new();
+    approve(&differs, differs.main.path(), "server");
+    worktree_edited(&differs);
+    assert_eq!(
+        reviewed(&differs),
+        (
+            of_main(&differs, ", but SKILL.md differs there"),
+            Vec::new()
+        )
+    );
+}
+
+#[test]
+fn a_review_of_a_worktree_of_an_unreadable_checkout_is_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let checkouts = Checkouts::new();
+    approve(&checkouts, checkouts.main.path(), "server");
+    let skill = checkouts.main.path().join("SKILL.md");
+    let mode = |mode| fs::set_permissions(&skill, fs::Permissions::from_mode(mode)).expect("mode");
+
+    mode(0o000);
+    let alone = reviewed(&checkouts);
+    checkouts.grant(&checkouts.worktree());
+    let granted = reviewed(&checkouts);
+    mode(0o644);
+
+    let (Standing::Untrusted(Some(why)), approvals) = alone else {
+        panic!("{alone:?}");
+    };
+    assert!(why.contains("could not be read"), "{why}");
+    assert!(approvals.is_empty());
+    assert_eq!(granted, (Standing::Granted, Vec::new()));
+}
+
+#[test]
+fn a_store_that_cannot_be_read_fails_a_review() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    fs::create_dir_all(store.path().parent().expect("parent")).expect("home");
+    fs::write(store.path(), "{nope").expect("store");
+
+    let error = store
+        .review(content(project.path()))
+        .expect_err("a review of a damaged store");
+
+    assert!(error.problem().contains("is invalid"), "{error}");
+}
+
+/// A worktree with a grant of its own needs the main checkout only for the approvals it
+/// could take from there, and one without needs it for both.
+#[test]
+fn a_review_walks_the_main_checkout_once_at_most() {
+    for (granted, approved, expected) in [
+        (false, false, 1),
+        (false, true, 1),
+        (true, true, 1),
+        (true, false, 0),
+    ] {
+        let checkouts = Checkouts::new();
+        if granted {
+            checkouts.grant(&checkouts.worktree());
+        }
+        if approved {
+            let main = content(checkouts.main.path());
+            checkouts
+                .store
+                .approve(&main, "mcp", "linter", &Sha256Hex::new("a".repeat(64)))
+                .expect("an approval in the main checkout");
+        }
+        let content = content(&checkouts.worktree());
+        let before = project_walks(checkouts.main.path());
+
+        let review = checkouts.store.review(content).expect("a review");
+
+        let case = format!("granted {granted}, approved {approved}");
+        assert_eq!(review.approvals().len(), usize::from(approved), "{case}");
+        assert_eq!(
+            project_walks(checkouts.main.path()) - before,
+            expected,
+            "{case}"
+        );
+    }
+}
+
 /// The recursive walk that the queue replaced, kept as the reference for what a
 /// fingerprint covers: finding anything else asks about every trusted project again, or
 /// misses a file. Also returns how many directories it walked, which it does not limit.

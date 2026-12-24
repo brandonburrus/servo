@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Attachment, Background, Closer, ConfigOverride, DiscardEvents, NewSession, OpenSession,
-    ProjectConfigPolicy, SessionStore, Started, StoredLog, TuiConfig,
+    Attachment, Background, Closer, ConfigOverride, DiscardEvents, LoadedConfig, NewSession,
+    OpenSession, ProjectConfigPolicy, SessionStore, Started, StoredLog, TuiConfig,
 };
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
@@ -1109,12 +1109,10 @@ impl SessionControl for Manager {
             return Ok(StartupAnswer::proceed());
         };
         let decision = question.answer(accept).map_err(failed)?;
-        let (policy, warning) = match decision {
+        let (config, warning) = match decision {
             trust::Decision::Quit => return Ok(StartupAnswer::stop()),
-            trust::Decision::Continue { policy, warning } => (policy, warning),
+            trust::Decision::Continue { loaded, warning } => (*loaded, warning),
         };
-        let config =
-            app::read_at(self.surface_dir().as_deref(), policy, &self.overrides).map_err(failed)?;
         let setup = config.prompt_setup();
         let plugins =
             plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
@@ -1122,7 +1120,7 @@ impl SessionControl for Manager {
         *self
             .policy
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = policy;
+            .unwrap_or_else(|poison| poison.into_inner()) = config.sources().project_config;
         let answer = StartupAnswer::proceed()
             .with_warnings(warning.into_iter().collect())
             .with_commands(Some(plugins::commands(&plugins)))
@@ -1361,9 +1359,15 @@ impl Manager {
     /// provider key: removing a checkout needs no model.
     fn worktrees(&self, dir: &Path) -> std::result::Result<Worktrees, Fail> {
         let sources = app::sources_at(Some(dir), self.policy(), &self.overrides)?;
-        let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
-        let set = plugins::register(&setup.plugins, &setup.pricing, &sources, Load::Listing)
-            .map_err(|error| Fail::new(error.problem(), error.hint()))?;
+        let loaded = LoadedConfig::read(&sources).map_err(app::fail_from)?;
+        let setup = loaded.prompt_setup();
+        let set = plugins::register(
+            &setup.plugins,
+            &setup.pricing,
+            loaded.sources(),
+            Load::Listing,
+        )
+        .map_err(|error| Fail::new(error.problem(), error.hint()))?;
         let enabled = set
             .enabled()
             .any(|manifest| manifest.id == servo_agent_plugin_worktree::ID);

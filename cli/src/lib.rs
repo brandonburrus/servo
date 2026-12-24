@@ -9,6 +9,8 @@ mod args;
 mod assemble;
 mod blocking;
 mod changelog;
+#[cfg(test)]
+mod checkouts;
 mod child;
 mod config;
 mod docs;
@@ -42,7 +44,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
+use servo_agent_core::ConfigOverride;
 use servo_agent_sdk::{
     ConfigAdmin, FrontendHost, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionControl,
     SessionSurfaces, Sessions, WorktreeAdmin,
@@ -342,7 +344,10 @@ fn surface(
     // resuming project A from project B must read A's config and not B's.
     let at = start.resume.as_ref().and_then(manager::settle_leftovers);
     let cwd = at.as_deref().map(Path::new);
-    let inspection = match trust::inspect(cwd, &overrides) {
+    let trust::Inspection {
+        question,
+        loaded: config,
+    } = match trust::inspect(cwd, &overrides) {
         Ok(inspection) => inspection,
         Err(fail) => {
             if let Some(target) = start.resume.as_ref() {
@@ -351,32 +356,9 @@ fn surface(
             return usage(fail);
         }
     };
-    let question = inspection.question;
     // An untrusted project's gated config is ignored until the surface asks and
-    // the answer says otherwise; everything the bootstrap can show is safe.
-    let policy = if question.is_some() {
-        ProjectConfigPolicy::IgnoreUntrusted
-    } else {
-        ProjectConfigPolicy::RequireTrust
-    };
-    // The surface is chosen from the plugins the configuration left on, so a
-    // config that will not load is the config's problem, said as one.
-    let loaded = match inspection.loaded {
-        Some(loaded) => Ok(loaded),
-        None => app::read_at(cwd, policy, &overrides),
-    };
-    let config = match loaded {
-        Ok(loaded) => loaded,
-        Err(fail) => {
-            // A resume settles what a killed servo left running before anything
-            // reads the config, so a config that will not load still must not
-            // leave a command editing the workspace unwatched.
-            if let Some(target) = start.resume.as_ref() {
-                manager::settle_leftovers(target);
-            }
-            return usage(fail);
-        }
-    };
+    // the answer says otherwise.
+    let policy = config.sources().project_config;
     let setup = config.prompt_setup();
     let registered = needs.plugin_set().and_then(|load| {
         plugins::register(&setup.plugins, &setup.pricing, config.sources(), load)

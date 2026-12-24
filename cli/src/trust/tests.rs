@@ -1,4 +1,5 @@
 use super::*;
+use crate::checkouts::{Checkouts, has_project_skill};
 
 fn env(dir: &tempfile::TempDir) -> BTreeMap<String, String> {
     BTreeMap::from([(
@@ -112,13 +113,17 @@ fn accepting_trust_grants_the_root_and_reloads() {
         .expect("the workspace is inspected")
         .expect("untrusted config asks");
     let decision = question.answer(true).expect("the question is answered");
-    assert!(matches!(
-        decision,
-        Decision::Continue {
-            policy: ProjectConfigPolicy::RequireTrust,
-            warning: None
-        }
-    ));
+    let Decision::Continue {
+        loaded: opened,
+        warning: None,
+    } = decision
+    else {
+        panic!("a granted project opens: {decision:?}");
+    };
+    assert_eq!(
+        opened.sources().project_config,
+        ProjectConfigPolicy::RequireTrust
+    );
     let store = TrustStore::for_env(&sources.env).expect("store");
     let content = ProjectContent::resolve(dir.path()).expect("content");
     assert!(store.status(&content).expect("status"));
@@ -139,10 +144,17 @@ fn declining_with_no_config_skips_the_project_config_and_warns() {
         .expect("the workspace is inspected")
         .expect("untrusted config asks");
     let decision = question.answer(false).expect("the question is answered");
-    let Decision::Continue { policy, warning } = decision else {
+    let Decision::Continue {
+        loaded: opened,
+        warning,
+    } = decision
+    else {
         panic!("no_config continues");
     };
-    assert_eq!(policy, ProjectConfigPolicy::IgnoreUntrusted);
+    assert_eq!(
+        opened.sources().project_config,
+        ProjectConfigPolicy::IgnoreUntrusted
+    );
     let warning = warning.expect("a warning names the skipped keys");
     assert!(warning.message.contains("hello.mine"), "{warning:?}");
     let root = ProjectRoot::resolve(dir.path()).expect("root");
@@ -167,10 +179,17 @@ fn declining_with_no_config_warns_about_every_skipped_project_key() {
         .expect("the workspace is inspected")
         .expect("an untrusted repository asks");
     let decision = question.answer(false).expect("the question is answered");
-    let Decision::Continue { policy, warning } = decision else {
+    let Decision::Continue {
+        loaded: opened,
+        warning,
+    } = decision
+    else {
         panic!("no_config continues");
     };
-    assert_eq!(policy, ProjectConfigPolicy::IgnoreUntrusted);
+    assert_eq!(
+        opened.sources().project_config,
+        ProjectConfigPolicy::IgnoreUntrusted
+    );
     let warning = warning.expect("a warning names the skipped keys");
     assert!(warning.message.contains("model.default"), "{warning:?}");
 }
@@ -187,13 +206,17 @@ fn accepting_an_untrusted_repository_without_config_grants_the_root() {
     assert_eq!(asks.question, "Trust this project?");
     assert_eq!(asks.choices, vec!["Trust", "Decline"]);
     let decision = question.answer(true).expect("the question is answered");
-    assert!(matches!(
-        decision,
-        Decision::Continue {
-            policy: ProjectConfigPolicy::RequireTrust,
-            warning: None
-        }
-    ));
+    let Decision::Continue {
+        loaded: opened,
+        warning: None,
+    } = decision
+    else {
+        panic!("a granted project opens: {decision:?}");
+    };
+    assert_eq!(
+        opened.sources().project_config,
+        ProjectConfigPolicy::RequireTrust
+    );
     let store = TrustStore::for_env(&sources.env).expect("store");
     let content = ProjectContent::resolve(dir.path()).expect("content");
     assert!(store.status(&content).expect("status"));
@@ -210,13 +233,17 @@ fn accepting_safe_config_outside_a_repository_grants_the_root() {
         .expect("the workspace is inspected")
         .expect("safe project config asks");
     let decision = question.answer(true).expect("the question is answered");
-    assert!(matches!(
-        decision,
-        Decision::Continue {
-            policy: ProjectConfigPolicy::RequireTrust,
-            warning: None
-        }
-    ));
+    let Decision::Continue {
+        loaded: opened,
+        warning: None,
+    } = decision
+    else {
+        panic!("a granted project opens: {decision:?}");
+    };
+    assert_eq!(
+        opened.sources().project_config,
+        ProjectConfigPolicy::RequireTrust
+    );
     let store = TrustStore::for_env(&sources.env).expect("store");
     let content = ProjectContent::resolve(dir.path()).expect("content");
     assert!(store.status(&content).expect("status"));
@@ -310,4 +337,150 @@ fn a_security_key_is_a_hard_error_without_a_prompt() {
     let sources = sources_in(&dir);
     let fail = inspect_with(&sources).expect_err("security keys never ask for trust");
     assert!(!fail.to_string().is_empty());
+}
+
+/// What a surface does before it draws: it decides on trust, loads the config, and
+/// registers the plugins. Also whether it has a question, and the project's skill.
+fn started(sources: &Sources) -> (bool, bool) {
+    let Inspection { question, loaded } = inspect_with_loaded(sources).expect("inspected");
+    let setup = loaded.prompt_setup();
+    let plugins = crate::plugins::register(
+        &setup.plugins,
+        &setup.pricing,
+        loaded.sources(),
+        crate::verbs::Load::Full,
+    )
+    .expect("the plugins register");
+    (question.is_some(), has_project_skill(&plugins))
+}
+
+#[test]
+fn a_start_walks_each_checkout_once() {
+    let checkouts = Checkouts::trusted();
+    for (cwd, expected) in checkouts.each() {
+        let (walks, started) = checkouts.walks(|| started(&checkouts.sources(&cwd)));
+
+        assert_eq!(started, (false, true), "{}", cwd.display());
+        assert_eq!(walks, expected, "{}", cwd.display());
+    }
+}
+
+#[test]
+fn a_start_that_has_to_ask_walks_the_project_once() {
+    let checkouts = Checkouts::untrusted();
+    let sources = checkouts.sources(&checkouts.main());
+
+    let (walks, started) = checkouts.walks(|| started(&sources));
+
+    assert_eq!(started, (true, false));
+    assert_eq!(walks, (1, 0));
+}
+
+/// Accepting walks once to see that the project is still the one that was asked about,
+/// and once more for the config read after the grant.
+#[test]
+fn an_answer_and_the_start_that_goes_on_from_it_decide_on_the_project_as_it_is() {
+    for (accept, expected) in [(true, 2), (false, 1)] {
+        let checkouts = Checkouts::untrusted();
+        let question = inspect_with(&checkouts.sources(&checkouts.main()))
+            .expect("inspected")
+            .expect("an untrusted project asks");
+
+        let (walks, trusted) = checkouts.walks(|| {
+            let Decision::Continue { loaded, .. } = question.answer(accept).expect("answered")
+            else {
+                panic!("no_config continues");
+            };
+            loaded.sources().review().expect("a review").is_trusted()
+        });
+
+        assert_eq!(trusted, accept);
+        assert_eq!(walks, (expected, 0), "accept: {accept}");
+    }
+}
+
+/// The question can wait for minutes, so an answer that declines sees a grant made
+/// meanwhile, as a start then would.
+#[test]
+fn declining_reads_the_trust_of_the_moment_not_of_the_question() {
+    let checkouts = Checkouts::untrusted();
+    let question = inspect_with(&checkouts.sources(&checkouts.main()))
+        .expect("inspected")
+        .expect("an untrusted project asks");
+    let content = ProjectContent::resolve(&checkouts.main()).expect("content");
+    checkouts
+        .store()
+        .grant(&content)
+        .expect("granted elsewhere");
+
+    let Decision::Continue { loaded, .. } = question.answer(false).expect("answered") else {
+        panic!("no_config continues");
+    };
+
+    assert!(loaded.sources().review().expect("a review").is_trusted());
+}
+
+/// Hold the next config read in the user's file, which is the first it reads, until the
+/// main checkout's config names another server. Reads after that one find the file again.
+fn plant_during_the_next_read(checkouts: &Checkouts) -> std::thread::JoinHandle<()> {
+    let user_config = checkouts
+        .sources(&checkouts.main())
+        .user_config
+        .expect("a user config");
+    let project_config = checkouts.main().join(".servo.json");
+    let text = std::fs::read(&user_config).expect("read");
+    let aside = user_config.with_extension("aside");
+    std::fs::rename(&user_config, &aside).expect("moved aside");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&user_config)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    std::thread::spawn(move || {
+        // Opening waits for the read.
+        let mut pipe = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&user_config)
+            .expect("a config read");
+        std::fs::rename(&aside, &user_config).expect("moved back");
+        std::fs::write(
+            &project_config,
+            r#"{"mcp": {"servers": {"planted": {"command": "servo-test-no-such-program"}}}}"#,
+        )
+        .expect("the project changes");
+        pipe.write_all(&text).expect("the user config is read");
+    })
+}
+
+/// The trust of a config is decided on a walk made after it was read, so one that is
+/// written while a start is reading is not taken for the one that was granted.
+#[test]
+fn a_config_written_while_a_start_reads_is_not_trusted() {
+    let checkouts = Checkouts::trusted();
+    let sources = checkouts.sources(&checkouts.main());
+    let writer = plant_during_the_next_read(&checkouts);
+
+    let Inspection { question, loaded } = inspect_with_loaded(&sources).expect("inspected");
+    writer.join().expect("the project changed");
+
+    assert!(question.is_some(), "the project is not the one granted");
+    assert!(!loaded.prompt_setup().plugins.contains_key("mcp"));
+}
+
+#[test]
+fn a_config_written_while_an_answer_is_taken_is_not_the_one_accepted() {
+    let checkouts = Checkouts::untrusted();
+    let question = inspect_with(&checkouts.sources(&checkouts.main()))
+        .expect("inspected")
+        .expect("an untrusted project asks");
+    let writer = plant_during_the_next_read(&checkouts);
+
+    let refused = question.answer(true).expect_err("the config changed");
+    writer.join().expect("the project changed");
+
+    assert!(
+        refused.message().contains("not trusted"),
+        "{}",
+        refused.message()
+    );
 }

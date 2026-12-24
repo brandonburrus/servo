@@ -251,7 +251,7 @@ pub fn edit_plugin_setting(
         }
         ConfigScope::Project => {
             let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
-            let trust = ProjectTrust::resolve(&sources.cwd, &store).map_err(trust_error)?;
+            let trust = ProjectTrust::from(&*sources.review().map_err(trust_error)?);
             if !trust.is_trusted() {
                 return Err(ConfigError::global(
                     format!(

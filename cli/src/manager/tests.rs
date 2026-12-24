@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use servo_agent_sdk::EventPayload;
 
 use super::*;
+use crate::checkouts::{Checkouts, has_project_skill};
 
 fn tempdir() -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -1862,4 +1863,62 @@ fn a_plugin_toggle_drops_the_startup_load() {
 
     assert!(refused.is_err());
     assert!(sessions.take_startup().is_none());
+}
+
+/// A manager for a surface in the main checkout of `checkouts`, which has to ask.
+fn asking(checkouts: &Checkouts) -> Manager {
+    let question = trust::inspect_with(&checkouts.sources(&checkouts.main()))
+        .expect("inspected")
+        .expect("an untrusted project asks");
+    Manager::with_startup(
+        Some(checkouts.main()),
+        ProjectConfigPolicy::IgnoreUntrusted,
+        Some(question),
+        None,
+        Vec::new(),
+    )
+}
+
+/// The commands an answer hands the surface name the project's skill only when the plugins
+/// were registered for a trusted project.
+#[tokio::test]
+async fn an_answer_takes_effect_in_the_same_start() {
+    for (accept, walks) in [(true, 2), (false, 1)] {
+        let checkouts = Checkouts::untrusted();
+        let manager = asking(&checkouts);
+        let before = checkouts.walked();
+
+        let answer = manager.answer_startup(accept).await.expect("answered");
+
+        let commands = answer
+            .commands
+            .expect("the commands of the plugins left on");
+        assert!(answer.proceed);
+        assert_eq!(
+            commands
+                .iter()
+                .any(|command| command.name() == "from-project"),
+            accept
+        );
+        assert_eq!(checkouts.walked().0 - before.0, walks, "accept: {accept}");
+        let startup = manager
+            .take_startup()
+            .expect("what the first session opens with");
+        assert!(has_project_skill(&startup.plugins) == accept);
+        assert_eq!(startup.config.skipped().is_empty(), accept);
+    }
+}
+
+#[tokio::test]
+async fn an_answer_about_a_project_that_has_changed_is_refused() {
+    let checkouts = Checkouts::untrusted();
+    let manager = asking(&checkouts);
+
+    checkouts.edit_skill();
+    let refused = manager.answer_startup(true).await.expect_err("changed");
+
+    assert!(refused.to_string().contains("changed"), "{refused}");
+    assert!(checkouts.store().roots().expect("roots").is_empty());
+    assert!(manager.take_startup().is_none());
+    assert_eq!(manager.policy(), ProjectConfigPolicy::IgnoreUntrusted);
 }

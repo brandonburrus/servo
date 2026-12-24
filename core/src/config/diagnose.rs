@@ -14,10 +14,9 @@ use servo_agent_sdk::ConfigScope;
 use super::files::{self, Origins};
 use super::model::ResolvedModel;
 use super::{
-    ConfigError, KeySource, OVERRIDE_SOURCE, ProjectConfigPolicy, ProjectRoot, ProjectTrust,
-    ProjectTrustGate, ProviderConfig, Sources, TrustStore, collect_leaf_keys, env_model, extract,
-    model, narrow_project_bash, narrow_project_sandbox, overridden_keys, override_layer,
-    trust_error,
+    ConfigError, KeySource, OVERRIDE_SOURCE, ProjectConfigPolicy, ProjectTrustGate, ProviderConfig,
+    Sources, collect_leaf_keys, env_model, extract, model, narrow_project_bash,
+    narrow_project_sandbox, overridden_keys, override_layer, trust_error,
 };
 
 /// What became of one candidate configuration source.
@@ -176,15 +175,8 @@ pub fn diagnose(sources: &Sources) -> ConfigDiagnosis {
         && (!gated_keys.is_empty()
             || sources.project_config == ProjectConfigPolicy::IgnoreUntrusted)
     {
-        let trust = ProjectRoot::resolve(&sources.cwd)
-            .map_err(trust_error)
-            .and_then(|root| {
-                let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
-                let trust = ProjectTrust::resolve(&sources.cwd, &store).map_err(trust_error)?;
-                Ok((root, trust))
-            });
-        match trust {
-            Ok((_root, trust)) if trust.is_trusted() => {
+        match sources.review().map_err(trust_error) {
+            Ok(review) if review.is_trusted() => {
                 let mut kept = Vec::new();
                 for (index, layer) in project_layers {
                     match super::schema::check_trusted_project(
@@ -201,7 +193,8 @@ pub fn diagnose(sources: &Sources) -> ConfigDiagnosis {
                 }
                 project_layers = kept;
             }
-            Ok((root, _)) => {
+            Ok(review) => {
+                let root = review.content().root().clone();
                 let ignore_all = sources.project_config == ProjectConfigPolicy::IgnoreUntrusted;
                 if ignore_all {
                     let mut keys = Vec::new();

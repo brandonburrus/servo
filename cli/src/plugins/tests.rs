@@ -623,3 +623,20 @@ fn statuses_are_ordered_by_plugin_priority_then_load_order() {
     let ids: Vec<&str> = statuses.iter().map(|status| status.id()).collect();
     assert_eq!(ids, ["urgent", "first", "last"]);
 }
+
+/// A toggle lists, checks what it would leave, writes, and lists again: one command, and
+/// one decision about the project it is run in.
+#[test]
+fn checking_and_repeating_a_toggle_walk_no_more_than_its_listing() {
+    let checkouts = crate::checkouts::Checkouts::trusted();
+    for (cwd, expected) in checkouts.each() {
+        let sources = checkouts.sources(&cwd);
+        let (walks, ()) = checkouts.walks(|| {
+            let sources = sources.reviewed();
+            validate_candidate(&sources, "tui", false).expect("tui can be turned off");
+            load_validated(&sources, false).expect("the set loads again");
+        });
+
+        assert_eq!(walks, expected, "{}", cwd.display());
+    }
+}

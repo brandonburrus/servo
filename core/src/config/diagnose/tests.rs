@@ -3,6 +3,7 @@ use std::fs;
 use serde_json::json;
 
 use super::*;
+use crate::trust::{ProjectTrust, TrustStore};
 
 fn sources(dir: &Path) -> Sources {
     Sources::new(dir)

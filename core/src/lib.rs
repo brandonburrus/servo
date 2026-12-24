@@ -144,7 +144,9 @@ pub use telemetry::{
 };
 pub use title::NameRefusal;
 pub use tree::{Seat, Tree, Used};
+#[cfg(any(test, feature = "testing"))]
+pub use trust::project_walks;
 pub use trust::{
     ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, Standing, TRUST_FILE,
-    TRUST_VERSION, TrustError, TrustStore,
+    TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };

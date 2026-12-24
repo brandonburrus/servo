@@ -20,6 +20,8 @@ default = ["otlp"]
 otlp = ["dep:opentelemetry-http", "dep:opentelemetry-otlp"]
 # Exposes small pure entry points for the out-of-workspace fuzz crate only.
 fuzz = []
+# Counts the walks of each project, for the workspace's own tests only.
+testing = []
 
 [dependencies]
 async-trait.workspace = true

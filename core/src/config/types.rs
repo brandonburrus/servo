@@ -1229,6 +1229,8 @@ pub struct Sources {
     /// The `-c key=value` overrides, applied above the environment and below the
     /// dedicated flags, in the order given.
     pub overrides: Vec<Override>,
+    /// The trust review one operation shares (see [`Sources::reviewed`]).
+    pub(super) held: Option<Arc<Held>>,
 }
 
 /// One `-c key=value` from the command line: a value for this invocation only.
@@ -1283,6 +1285,7 @@ impl Sources {
             env: BTreeMap::new(),
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            held: None,
         }
     }
 
@@ -1304,6 +1307,7 @@ impl Sources {
             env,
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            held: None,
         })
     }
 
@@ -1346,6 +1350,82 @@ impl Sources {
         self.overrides.extend_from_slice(items);
         self
     }
+
+    /// What the trust store says of the project `cwd` is in: the review these sources
+    /// hold, or else one made now.
+    ///
+    /// `cwd` and `env` can be changed after a review was held, so a held one answers only
+    /// for the root and the store it was made from.
+    pub fn review(&self) -> Result<Arc<TrustReview>, TrustError> {
+        self.current()?.outcome.clone()
+    }
+
+    /// These sources holding their [`review`](Self::review), so everything decided from
+    /// them, and from what is loaded from them, comes from one walk of the project.
+    ///
+    /// Hold one for a single start, reload, or command. A later decision has to see the
+    /// project as it then is, so sources kept for one hold none. A review that failed is
+    /// held as the failure it is, and refuses each time it is asked for.
+    ///
+    /// A config read from these is trusted as the project was before the read. Where what
+    /// it says will be acted on, use [`LoadedConfig::read_reviewed`].
+    #[must_use]
+    pub fn reviewed(mut self) -> Self {
+        self.hold_review();
+        self
+    }
+
+    pub(super) fn hold_review(&mut self) {
+        // A directory that is gone has no project to hold anything about.
+        self.held = self.current().ok();
+    }
+
+    fn current(&self) -> Result<Arc<Held>, TrustError> {
+        let root = ProjectRoot::resolve(&self.cwd)?;
+        let store = TrustStore::for_env(&self.env);
+        let path = store_path(&store);
+        if let Some(held) = &self.held
+            && held.root == root
+            && held.store == path
+        {
+            return Ok(Arc::clone(held));
+        }
+        Ok(Arc::new(match ProjectContent::of(root.clone()) {
+            Ok(content) => Held::of(store, content),
+            Err(error) => Held {
+                root,
+                store: path,
+                outcome: Err(error),
+            },
+        }))
+    }
+}
+
+/// How a review came out, with what it is an answer about.
+#[derive(Debug)]
+pub(super) struct Held {
+    root: ProjectRoot,
+    /// `None` when the environment names no home, which fails every review.
+    store: Option<PathBuf>,
+    outcome: Result<Arc<TrustReview>, TrustError>,
+}
+
+impl Held {
+    fn of(store: Result<TrustStore, TrustError>, content: ProjectContent) -> Self {
+        let root = content.root().clone();
+        Self {
+            store: store_path(&store),
+            outcome: store
+                .and_then(|store| store.review(content))
+                .map(Arc::new)
+                .map_err(|error| error.of_project(root.clone())),
+            root,
+        }
+    }
+}
+
+fn store_path(store: &Result<TrustStore, TrustError>) -> Option<PathBuf> {
+    store.as_ref().ok().map(|store| store.path().to_path_buf())
 }
 
 /// A provider in use whose key is read from the secret store.

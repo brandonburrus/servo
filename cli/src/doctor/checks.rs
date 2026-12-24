@@ -15,8 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use servo_agent_core::{
     ConfigDiagnosis, ConfigError, ConfigLayerState, KeySource, LocalLog, PluginDiagnosis,
-    PluginError, ProjectContent, ProjectRoot, ProjectTrustGate, RoleDiagnosis, Sources, TrustError,
-    TrustStore, in_repository,
+    PluginError, ProjectTrustGate, RoleDiagnosis, Sources, TrustStore, in_repository,
 };
 #[cfg(test)]
 use servo_agent_core::{
@@ -735,40 +734,23 @@ pub(crate) fn trust_probe(sources: &Sources) -> TrustProbe {
     if !in_repository(&sources.cwd) {
         return TrustProbe::Outside;
     }
-    let content = match ProjectContent::resolve(&sources.cwd) {
-        Ok(content) => content,
-        Err(error) => {
-            return TrustProbe::Failed {
-                root: None,
-                store: None,
-                problem: error.problem().to_owned(),
-                hint: error.hint().to_owned(),
+    let store = TrustStore::for_env(&sources.env).map(|store| store.path().to_path_buf());
+    let (error, store) = match (sources.review(), store) {
+        (Ok(review), Ok(store)) => {
+            return TrustProbe::Resolved {
+                root: review.content().root().as_path().to_path_buf(),
+                store,
+                trusted: review.is_trusted(),
             };
         }
+        (Err(error), store) => (error, store.ok()),
+        (Ok(_), Err(error)) => (error, None),
     };
-    let root = content.root();
-    let store = match TrustStore::for_env(&sources.env) {
-        Ok(store) => store,
-        Err(error) => return trust_store_failure(Some(root), None, &error),
-    };
-    match store.status(&content) {
-        Ok(trusted) => TrustProbe::Resolved {
-            root: root.as_path().to_path_buf(),
-            store: store.path().to_path_buf(),
-            trusted,
-        },
-        Err(error) => trust_store_failure(Some(root), Some(store.path()), &error),
-    }
-}
-
-fn trust_store_failure(
-    root: Option<&ProjectRoot>,
-    store: Option<&Path>,
-    error: &TrustError,
-) -> TrustProbe {
+    // A project that could not be read was never looked up, so no store is named for it.
+    let root = error.project().map(|root| root.as_path().to_path_buf());
     TrustProbe::Failed {
-        root: root.map(|root| root.as_path().to_path_buf()),
-        store: store.map(Path::to_path_buf),
+        store: store.filter(|_| root.is_some()),
+        root,
         problem: error.problem().to_owned(),
         hint: error.hint().to_owned(),
     }

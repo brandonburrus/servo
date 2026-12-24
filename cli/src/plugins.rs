@@ -348,14 +348,7 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
 /// `servo plugin enable|disable` refuses it, without printing anything.
 pub(crate) fn toggle(name: &str, enabled: bool) -> Result<PluginToggle, Fail> {
     let sources = crate::app::sources_for(verbs::PLUGIN_ADMIN, &[])?;
-    let setup = servo_agent_core::load_prompt_config(&sources).map_err(crate::app::fail_from)?;
-    let set = register(
-        &setup.plugins,
-        &setup.pricing,
-        &sources,
-        verbs::PLUGIN_ADMIN.plugin_set()?,
-    )
-    .map_err(crate::app::fail_plugin)?;
+    let (sources, setup, set) = crate::app::load_from(&sources, verbs::PLUGIN_ADMIN.plugin_set()?)?;
     let runtime = admin::runtime_view_parts(
         setup.runtime.default_provider_api().as_deref(),
         Some(setup.runtime.sandbox_mode()),

@@ -276,8 +276,9 @@ pub(super) fn collect_leaf_keys(value: &Value, prefix: &str, keys: &mut Vec<Stri
 ///
 /// Project plugin/built-in keys are gated by the trust store. Security-owned
 /// keys and external plugin fields have already been refused by the schema, so
-/// this layer only decides whether the remaining gated keys may load.
-pub(super) fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
+/// this layer only decides whether the remaining gated keys may load. The review that
+/// decides it stays in `sources`, for what is decided next from the same read.
+pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> {
     let mut merged = Value::Object(Map::new());
     let mut origins = Origins::new();
 
@@ -310,9 +311,9 @@ pub(super) fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
     let mut skipped = Vec::new();
     let ignore_all = sources.project_config == ProjectConfigPolicy::IgnoreUntrusted;
     if !project_layers.is_empty() && (ignore_all || !gated_keys.is_empty()) {
-        let root = ProjectRoot::resolve(&sources.cwd).map_err(trust_error)?;
-        let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
-        let trust = ProjectTrust::resolve(&sources.cwd, &store).map_err(trust_error)?;
+        sources.hold_review();
+        let trust = ProjectTrust::from(&*sources.review().map_err(trust_error)?);
+        let root = trust.root().clone();
         if trust.is_trusted() {
             for layer in &project_layers {
                 schema::check_trusted_project(&layer.value, &layer.path, &layer.gated)?;

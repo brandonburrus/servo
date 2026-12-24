@@ -23,6 +23,12 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::{PROJECT_FILE, Sha256Hex};
 use sha2::{Digest as _, Sha256};
 
+#[cfg(any(test, feature = "testing"))]
+mod walks;
+
+#[cfg(any(test, feature = "testing"))]
+pub use walks::project_walks;
+
 /// The trust store filename under Servo's home directory.
 pub use servo_agent_sdk::TRUST_FILE;
 
@@ -45,6 +51,7 @@ const MAX_PLUGIN_ID_LEN: usize = 64;
 pub struct TrustError {
     problem: String,
     hint: String,
+    project: Option<ProjectRoot>,
 }
 
 impl TrustError {
@@ -52,7 +59,15 @@ impl TrustError {
         Self {
             problem: problem.into(),
             hint: hint.into(),
+            project: None,
         }
+    }
+
+    /// This failure to read what the store says of the project at `root`, whose content
+    /// was read.
+    pub(crate) fn of_project(mut self, root: ProjectRoot) -> Self {
+        self.project = Some(root);
+        self
     }
 
     pub fn problem(&self) -> &str {
@@ -61,6 +76,12 @@ impl TrustError {
 
     pub fn hint(&self) -> &str {
         &self.hint
+    }
+
+    /// The project whose content could be read, when a review failed only at the store.
+    /// It is known to exist and is not trusted, which is not the same as no project.
+    pub fn project(&self) -> Option<&ProjectRoot> {
+        self.project.as_ref()
     }
 }
 
@@ -183,7 +204,13 @@ impl ProjectContent {
     /// Resolve the project root containing `cwd` and fingerprint every
     /// `.servo.json`, `SKILL.md`, and agent definition in that project.
     pub fn resolve(cwd: &Path) -> Result<Self, TrustError> {
-        let root = ProjectRoot::resolve(cwd)?;
+        Self::of(ProjectRoot::resolve(cwd)?)
+    }
+
+    /// [`resolve`](Self::resolve) for a root that already is.
+    pub(crate) fn of(root: ProjectRoot) -> Result<Self, TrustError> {
+        #[cfg(any(test, feature = "testing"))]
+        walks::record(root.as_path());
         let (digest, files) = project_digest(root.as_path(), project_files(root.as_path())?)?;
         Ok(Self {
             root,
@@ -365,6 +392,44 @@ pub enum Standing {
     /// Not trusted. The reason is set for a worktree of a checkout the person
     /// granted, which they would expect to carry over.
     Untrusted(Option<String>),
+}
+
+impl Standing {
+    /// Whether the project is trusted, by its own grant or an inherited one.
+    pub fn is_trusted(&self) -> bool {
+        !matches!(self, Self::Untrusted(_))
+    }
+}
+
+/// One look at a project's trust: the content it was walked to, where the trust store
+/// has it stand, and what is approved there.
+///
+/// It is as old as that walk, so it decides for one start, reload, or command and is not
+/// kept for a later one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustReview {
+    content: ProjectContent,
+    standing: Standing,
+    approvals: Vec<ProjectApproval>,
+}
+
+impl TrustReview {
+    pub fn content(&self) -> &ProjectContent {
+        &self.content
+    }
+
+    pub fn standing(&self) -> &Standing {
+        &self.standing
+    }
+
+    /// What [`TrustStore::approvals`] gives for this content.
+    pub fn approvals(&self) -> &[ProjectApproval] {
+        &self.approvals
+    }
+
+    pub fn is_trusted(&self) -> bool {
+        self.standing.is_trusted()
+    }
 }
 
 /// Whether the walk leaves out the directory at `path`, whose canonical form is
@@ -580,6 +645,58 @@ impl StoreState {
             .is_some_and(|digest| digest == content.digest.as_str())
     }
 
+    /// Where `content` stands. `inheritance` is what [`Self::inheritance`] gives, asked
+    /// for only without a grant of its own, because it walks the main checkout.
+    fn standing(
+        &self,
+        content: &ProjectContent,
+        inheritance: impl FnOnce() -> Standing,
+    ) -> Standing {
+        if self.granted(content) {
+            Standing::Granted
+        } else {
+            inheritance()
+        }
+    }
+
+    /// Where `content` stands and what is approved for it, from one walk of the main
+    /// checkout for both, or none when neither needs one: a grant of its own says where it
+    /// stands, and when nothing is approved for another root there is nothing to inherit.
+    fn review(self, content: ProjectContent) -> TrustReview {
+        let root = &content.root.0;
+        let granted = self.granted(&content);
+        let inheritance = if granted && self.approvals.keys().all(|(other, _, _)| other == root) {
+            Standing::Untrusted(None)
+        } else {
+            self.inheritance(&content)
+        };
+        let own = granted.then(|| content.root.clone());
+        let checkout = match &inheritance {
+            Standing::Inherited(checkout) => Some(checkout.clone()),
+            _ => None,
+        };
+        let roots: Vec<ProjectRoot> = own.into_iter().chain(checkout).collect();
+        let standing = self.standing(&content, || inheritance);
+        let approvals = self
+            .approvals
+            .into_iter()
+            .filter_map(|((root, plugin, entry), definition)| {
+                let root = roots.iter().find(|given| given.as_path() == root)?;
+                Some(ProjectApproval {
+                    root: root.clone(),
+                    plugin,
+                    entry,
+                    definition_sha256: Sha256Hex::new(definition),
+                })
+            })
+            .collect();
+        TrustReview {
+            content,
+            standing,
+            approvals,
+        }
+    }
+
     /// Whether `content` takes the trust of its repository's main checkout,
     /// whatever its own root was granted: `Inherited`, or `Untrusted` with why.
     fn inheritance(&self, content: &ProjectContent) -> Standing {
@@ -648,12 +765,19 @@ impl TrustStore {
         &self.path
     }
 
+    /// Everything the store says of `content`, from one read of it and at most one walk
+    /// of the main checkout. A store that cannot be read is an error, as for
+    /// [`status`](Self::status).
+    pub fn review(&self, content: ProjectContent) -> Result<TrustReview, TrustError> {
+        Ok(self.read_state()?.review(content))
+    }
+
     /// Whether this exact project content is trusted, by its own grant or an
     /// inherited one. A missing store trusts nothing; a malformed or unreadable
     /// store is an error, so callers fail closed. A version 1 store is read
     /// without error but grants no trust.
     pub fn status(&self, content: &ProjectContent) -> Result<bool, TrustError> {
-        Ok(!matches!(self.standing(content)?, Standing::Untrusted(_)))
+        Ok(self.standing(content)?.is_trusted())
     }
 
     /// Where `content` stands, with what decided it.
@@ -662,10 +786,7 @@ impl TrustStore {
     /// changing the main checkout ends it at once.
     pub fn standing(&self, content: &ProjectContent) -> Result<Standing, TrustError> {
         let state = self.read_state()?;
-        if state.granted(content) {
-            return Ok(Standing::Granted);
-        }
-        Ok(state.inheritance(content))
+        Ok(state.standing(content, || state.inheritance(content)))
     }
 
     pub fn roots(&self) -> Result<Vec<ProjectRoot>, TrustError> {
@@ -777,26 +898,7 @@ impl TrustStore {
     /// definition, not the files it runs, so a script it names runs as the
     /// worktree's branch has it.
     pub fn approvals(&self, content: &ProjectContent) -> Result<Vec<ProjectApproval>, TrustError> {
-        let state = self.read_state()?;
-        let own = state.granted(content).then(|| content.root.clone());
-        let checkout = match state.inheritance(content) {
-            Standing::Inherited(checkout) => Some(checkout),
-            _ => None,
-        };
-        let roots: Vec<ProjectRoot> = own.into_iter().chain(checkout).collect();
-        Ok(state
-            .approvals
-            .into_iter()
-            .filter_map(|((root, plugin, entry), definition)| {
-                let root = roots.iter().find(|given| given.as_path() == root)?;
-                Some(ProjectApproval {
-                    root: root.clone(),
-                    plugin,
-                    entry,
-                    definition_sha256: Sha256Hex::new(definition),
-                })
-            })
-            .collect())
+        Ok(self.review(content.clone())?.approvals)
     }
 
     fn read_state(&self) -> Result<StoreState, TrustError> {
@@ -1164,16 +1266,7 @@ pub struct ProjectTrust {
 
 impl ProjectTrust {
     pub fn resolve(cwd: &Path, store: &TrustStore) -> Result<Self, TrustError> {
-        let content = ProjectContent::resolve(cwd)?;
-        let (trusted, why) = match store.standing(&content)? {
-            Standing::Untrusted(why) => (false, why),
-            Standing::Granted | Standing::Inherited(_) => (true, None),
-        };
-        Ok(Self {
-            content,
-            trusted,
-            why,
-        })
+        Ok(Self::from(&store.review(ProjectContent::resolve(cwd)?)?))
     }
 
     pub fn new(content: ProjectContent, trusted: bool) -> Self {
@@ -1216,6 +1309,19 @@ impl ProjectTrust {
                 self.root()
             ),
         ))
+    }
+}
+
+impl From<&TrustReview> for ProjectTrust {
+    fn from(review: &TrustReview) -> Self {
+        Self {
+            content: review.content.clone(),
+            trusted: review.is_trusted(),
+            why: match &review.standing {
+                Standing::Untrusted(why) => why.clone(),
+                Standing::Granted | Standing::Inherited(_) => None,
+            },
+        }
     }
 }
 

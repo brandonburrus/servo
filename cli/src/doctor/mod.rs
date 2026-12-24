@@ -30,6 +30,7 @@ pub(crate) fn run(mode: DoctorArgs, verb: &Verb, overrides: &[ConfigOverride]) -
 /// The report over sources that are already read, rendered as `mode` asks, with
 /// the exit code it calls for.
 fn report_on(mode: DoctorArgs, sources: &Sources) -> Result<(String, u8), Fail> {
+    let sources = &sources.clone().reviewed();
     let config = diagnose_config(sources);
     let plugin_diagnosis = config.settings.as_ref().map(|settings| {
         crate::blocking::block_on(diagnose_plugins(
