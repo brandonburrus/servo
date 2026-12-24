@@ -34,6 +34,7 @@ mod theme;
 mod types;
 mod write;
 
+pub(crate) use error::path_name;
 pub(crate) use extract::PLUGIN_LAYERS_KEY;
 pub(crate) use schema::{CORE_ROOTS, is_reserved_root};
 

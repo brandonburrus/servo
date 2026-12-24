@@ -147,15 +147,31 @@ fn lies_under(path: &[String], key: &[&str; 2]) -> bool {
 
 /// `key` as a name: each of its parts up to the first character no identifier has.
 fn name_of(key: &str) -> String {
-    let in_a_name = |c: char| c.is_ascii_alphanumeric() || "_-/:@$".contains(c);
-    let parts: Vec<String> = key
-        .split('.')
-        .map(|part| match part.find(|c| !in_a_name(c)) {
-            Some(end) => format!("{}\u{2026}", &part[..end]),
-            None => part.to_owned(),
-        })
+    let parts: Vec<String> = key.split('.').map(|part| cut(part, "_-/:@$")).collect();
+    capped(parts.join("."))
+}
+
+/// `path`, a file of a repository's own, as names: each of its parts as far as a name
+/// goes, so that nothing a repository calls a folder reads as words said to a person.
+pub(crate) fn path_name(path: &str) -> String {
+    let parts: Vec<String> = path
+        .split('/')
+        .map(|part| capped(cut(part, "._-:@$")))
         .collect();
-    let name = parts.join(".");
+    parts.join("/")
+}
+
+/// `part` up to the first character that is no letter, digit, or one of `others`.
+fn cut(part: &str, others: &str) -> String {
+    let in_a_name = |c: char| c.is_ascii_alphanumeric() || others.contains(c);
+    match part.find(|c| !in_a_name(c)) {
+        Some(end) => format!("{}\u{2026}", &part[..end]),
+        None => part.to_owned(),
+    }
+}
+
+/// `name`, no longer than one name may be.
+fn capped(name: String) -> String {
     if name.chars().count() <= NAME_CHARS {
         return name;
     }

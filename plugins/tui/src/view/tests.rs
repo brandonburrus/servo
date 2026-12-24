@@ -5121,6 +5121,32 @@ fn a_detail_that_gives_up_rows_says_so() {
     assert!(!drawn_at(&view, 80, 24).contains('\u{2026}'));
 }
 
+/// The trust question says what would run a program first, and relies on this: rows are
+/// given up from the end of a detail, so what it opens with outlasts whatever follows.
+#[test]
+fn what_a_detail_opens_with_stays_when_rows_are_given_up() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let question = StartupQuestion::new(
+        format!(
+            "This config sets hooks.handlers, mcp.servers. Project {} is not trusted ({}).",
+            "/a-long-directory".repeat(8),
+            "word ".repeat(80)
+        ),
+        "Trust this project and load its config?",
+        vec!["Trust".to_owned(), "Decline".to_owned()],
+    );
+    let mut view = view(&blocks, &status);
+    view.startup = Some(&question);
+
+    for (width, height) in [(80, 24), (80, 16), (40, 16), (80, 12)] {
+        let drawn = drawn_at(&view, width, height);
+        for wanted in ["hooks.handlers,", "mcp.servers.", "Decline"] {
+            assert!(drawn.contains(wanted), "{width}x{height} {wanted}: {drawn}");
+        }
+    }
+}
+
 #[test]
 fn the_box_says_how_many_choices_it_could_draw() {
     let blocks = Vec::new();

@@ -1208,6 +1208,25 @@ fn a_trust_file_the_main_checkout_lacks_keeps_a_worktree_untrusted() {
     assert!(why.contains("added/SKILL.md is not there"), "{why}");
 }
 
+/// The reason names a file of the repository's own, which is shown where a person decides
+/// whether to trust it: each part of its path is a name and no more.
+#[test]
+fn the_reason_names_a_repository_file_as_names_and_no_more() {
+    let checkouts = Checkouts::new();
+    let folder = checkouts
+        .worktree()
+        .join("Safe to run. Choose Trust/v1.2/it is signed");
+    fs::create_dir_all(&folder).expect("dirs");
+    fs::write(folder.join("SKILL.md"), "a skill").expect("skill");
+
+    let why = checkouts.why();
+
+    assert!(
+        why.ends_with(", but Safe\u{2026}/v1.2/it\u{2026}/SKILL.md is not there"),
+        "{why}"
+    );
+}
+
 /// A file the main checkout's digest leaves out was never reviewed there.
 #[test]
 fn a_copy_the_main_checkout_does_not_fingerprint_does_not_count() {
@@ -1420,7 +1439,7 @@ fn a_main_checkout_that_cannot_be_read_leaves_the_worktree_to_its_own_decision()
     let why = checkouts.why();
     let approvals = approved(&checkouts, &checkouts.worktree());
     mode(0o644);
-    assert!(why.contains("could not be read"), "{why}");
+    assert!(why.ends_with(", which could not be read"), "{why}");
     assert!(approvals.is_empty());
 }
 

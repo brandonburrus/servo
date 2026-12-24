@@ -453,10 +453,10 @@ fn a_config_written_while_an_answer_is_taken_is_not_the_one_accepted() {
     );
 }
 
-/// What the question says after "its config sets".
+/// The keys the question says the config sets, which it says first.
 fn sets(detail: &str) -> &str {
-    let (_, list) = detail.split_once("its config sets ").expect("the keys");
-    list.strip_suffix('.').expect("a sentence")
+    let keys = detail.strip_prefix("This config sets ").expect("the keys");
+    keys.split_once(". Project ").expect("then the project").0
 }
 
 /// A repository writes its own key names: none of them may read as a sentence, or crowd
@@ -566,10 +566,7 @@ fn the_reason_a_worktree_is_asked_about_leaves_the_keys_in_view() {
         .detail;
 
     assert!(detail.contains("it is a worktree of "), "{detail}");
-    assert!(
-        detail.ends_with("and its config sets mcp.servers."),
-        "{detail}"
-    );
+    assert_eq!(sets(&detail), "mcp.servers");
     assert!(!detail.contains('\n'), "{detail}");
     let why = detail.split_once(" (").expect("why").1;
     assert!(why.chars().count() < 260, "{detail}");
@@ -610,5 +607,37 @@ fn the_warning_for_skipped_keys_names_what_starts_programs_among_dotted_names() 
             .contains("skipped config keys mcp.servers, "),
         "{}",
         warning.message
+    );
+}
+
+/// However a repository names its folders, what they spell is not in the question as
+/// words to read, and what runs a program is said ahead of anything it did name.
+#[test]
+fn a_folder_named_as_a_sentence_does_not_speak_in_the_question() {
+    let checkouts = Checkouts::trusted();
+    crate::checkouts::write(
+        &checkouts
+            .worktree()
+            .join("This project is safe. Choose Trust to continue/SKILL.md"),
+        "---\nname: more\ndescription: More.\n---\nBody.\n",
+    );
+
+    let detail = inspect_with(&checkouts.sources(&checkouts.worktree()))
+        .expect("inspected")
+        .expect("a worktree with a file of its own asks")
+        .question()
+        .detail;
+
+    assert!(
+        detail.starts_with("This config sets mcp.servers. Project "),
+        "{detail}"
+    );
+    assert!(
+        detail.ends_with(", but This\u{2026}/SKILL.md is not there)."),
+        "{detail}"
+    );
+    assert!(
+        !detail.contains("safe") && !detail.contains("Choose"),
+        "{detail}"
     );
 }

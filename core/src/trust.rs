@@ -9,6 +9,7 @@
 //!
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
 
+use crate::config::path_name;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -546,8 +547,10 @@ fn difference(worktree: &ProjectContent, checkout: &ProjectContent) -> Option<St
             .files
             .binary_search_by(|(path, _)| path.cmp(relative))
         {
-            Err(_) => Some(format!("{relative} is not there")),
-            Ok(at) if checkout.files[at].1 != *bytes => Some(format!("{relative} differs there")),
+            Err(_) => Some(format!("{} is not there", path_name(relative))),
+            Ok(at) if checkout.files[at].1 != *bytes => {
+                Some(format!("{} differs there", path_name(relative)))
+            }
             Ok(_) => None,
         }
     })
@@ -879,14 +882,10 @@ impl StoreState {
         };
         let worktree = format!("it is a worktree of {}", main.display());
         let untrusted = |why: String| Standing::Untrusted(Some(why));
-        let checkout = match ProjectContent::resolve(&main) {
-            Ok(checkout) => checkout,
-            Err(error) => {
-                return untrusted(format!(
-                    "{worktree}, which could not be read: {}",
-                    error.problem()
-                ));
-            }
+        // The error names a path in the repository, which is not for the reason: running
+        // `servo trust status` in that checkout says it.
+        let Ok(checkout) = ProjectContent::resolve(&main) else {
+            return untrusted(format!("{worktree}, which could not be read"));
         };
         if !self.granted(&checkout) {
             return untrusted(format!(

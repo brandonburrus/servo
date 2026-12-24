@@ -146,7 +146,9 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                     sources: sources.clone(),
                     content: review.content().clone(),
                     ask: StartupQuestion::new(
-                        format!("Project {root} is not trusted{why}, and its config sets {keys}."),
+                        // The keys come first: the box cuts from the end, and the reason
+                        // can run long with what the repository called its files.
+                        format!("This config sets {keys}. Project {root} is not trusted{why}."),
                         "Trust this project and load its config?",
                         vec!["Trust".to_owned(), "Decline".to_owned()],
                     ),
@@ -268,7 +270,6 @@ fn run_with(
 const WHY_CHARS: usize = 200;
 
 /// `why` as the question carries it: on one line, and cut in the middle when it is long.
-/// It names a file of the repository's own, and what follows it has to stay in view.
 fn briefly(why: &str) -> String {
     let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
     let count = why.chars().count();
