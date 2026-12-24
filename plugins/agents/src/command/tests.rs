@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
@@ -67,12 +68,17 @@ fn it_is_offered_to_a_read_only_session_and_says_what_the_spec_asks_of_it() {
     let spec = command.spec();
     assert_eq!(spec.name, "agent");
     assert!(spec.summary_words() <= 60);
+    assert!(
+        spec.summary
+            .contains("(prefer `agent wake` over using `sleep`)")
+    );
     let help = spec.help.split_whitespace().collect::<Vec<_>>().join(" ");
     for fact in [
         "usage: agent start [options] \"<task>\"",
         "Jobs and agents that an agent leaves running stop when it ends",
         "works in the directory of this session and can change the same files",
-        "with `agent list` in a loop, keeps its place, so to wait, end the turn or use `agent run`",
+        "with `agent list` in a loop, keeps its place, so to wait, end the turn after `agent wake` or use `agent run`",
+        "Prefer `agent wake` over `sleep`",
         "--max-cost <usd>",
         "4 when a limit ended it",
     ] {
@@ -429,6 +435,63 @@ async fn stop_takes_several_ids_and_leaves_an_ended_agent_as_it_is() {
 }
 
 #[tokio::test]
+async fn wake_says_which_agents_have_to_end_before_a_turn_starts() {
+    let agent = |id: &str, state| AgentInfo::new(id, "work", "t", state);
+    let wakes = Arc::new(Mutex::new(Vec::new()));
+    let session = Arc::new(Stage {
+        agents: vec![
+            agent("1", AgentState::Running),
+            agent("1.1", AgentState::Running),
+            agent("2", AgentState::Queued),
+            agent("3", AgentState::Finished),
+        ],
+        wakes: Some(Arc::clone(&wakes)),
+        ..Stage::default()
+    });
+    let all = BackgroundWake::AllOf(BackgroundKind::Agent);
+    let both = "wake armed for agent 1, agent 2\n";
+    for (argv, selector, said) in [
+        (vec!["wake"], all.clone(), both),
+        (vec!["wake", "all"], all, both),
+        (
+            vec!["wake", "any"],
+            BackgroundWake::AnyOf(BackgroundKind::Agent),
+            both,
+        ),
+        (
+            vec!["wake", "2"],
+            BackgroundWake::Job("2".to_owned()),
+            "wake armed for agent 2\n",
+        ),
+        (
+            vec!["wake", "3"],
+            BackgroundWake::Job("3".to_owned()),
+            "agent 3 is finished\n",
+        ),
+    ] {
+        let ran = ran(&argv, &session).await;
+        assert_eq!((ran.code, ran.out.as_str()), (0, said), "{argv:?}");
+        assert_eq!(wakes.lock().unwrap().pop(), Some(selector), "{argv:?}");
+    }
+    for (id, said) in [
+        ("9", "no agent is called 9"),
+        ("1.1", "agent 1.1 reports to agent 1"),
+    ] {
+        let refused = ran(&["wake", id], &session).await;
+        assert_eq!(refused.code, 2);
+        assert!(refused.err.contains(said), "{}", refused.err);
+        assert!(wakes.lock().unwrap().is_empty());
+    }
+    let idle = Arc::new(Stage {
+        wakes: Some(wakes),
+        ..Stage::default()
+    });
+    assert_eq!(ran(&["wake"], &idle).await.out, "no agents are running\n");
+    let alone = ran(&["wake"], &family()).await;
+    assert_eq!(alone.code, 1, "{}", alone.err);
+}
+
+#[tokio::test]
 async fn one_unknown_id_stops_nothing() {
     let session = fake();
     ran(&["start", "t"], &session).await;
@@ -497,6 +560,11 @@ async fn a_call_that_cannot_be_read_prints_the_usage_and_exits_2() {
             vec!["send", "1", "a", "b"],
             "agent send takes an id and a message",
         ),
+        (
+            vec!["wake", "1", "2"],
+            "agent wake takes all, any, or one id",
+        ),
+        (vec!["wake", "--all"], "unknown option --all"),
         (vec!["stop"], "stop needs the id of an agent"),
         (vec!["stop", "--all"], "unknown option --all"),
         (vec!["transcript"], "agent transcript needs the id"),

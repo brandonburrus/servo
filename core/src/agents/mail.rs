@@ -6,6 +6,7 @@
 //! running, because an answer nobody reads is wasted work. A note does not, and
 //! neither does an answer that is only being told again after a restart.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -59,6 +60,24 @@ struct Held {
     notes: Vec<String>,
     reports: Vec<Report>,
     doorbell: Option<Arc<dyn Doorbell>>,
+    /// The agents that have to end before an answer starts a turn.
+    until: BTreeSet<String>,
+}
+
+impl Held {
+    /// Whether an answer is here that is worth a turn, whatever else is waited for.
+    fn has_answer(&self) -> bool {
+        self.reports.iter().any(|report| report.wakes)
+    }
+
+    /// Whether the end of agent `id` starts a turn: `wakes` says it would by itself,
+    /// and one that others were waiting for starts the turn that reads theirs.
+    fn rings_for(&self, id: &str, wakes: bool) -> bool {
+        match self.until.is_empty() {
+            true => wakes,
+            false => self.until.iter().all(|other| other == id) && (wakes || self.has_answer()),
+        }
+    }
 }
 
 /// Everything that was waiting, taken at once so that it arrives as one message.
@@ -107,16 +126,49 @@ impl Mail {
 
     /// Put a report in the box.
     pub(crate) fn post(&self, report: Report) -> Posted {
-        let doorbell = if report.wakes {
-            self.held().doorbell.clone()
-        } else {
-            None
+        let (id, wakes) = (report.agent.id.clone(), report.wakes);
+        self.end(&id, wakes, Some(report))
+    }
+
+    /// Agent `id` ended and nobody is owed a word about it, so whoever waits for it
+    /// waits no longer.
+    pub(crate) fn over(&self, id: &str) -> Posted {
+        self.end(id, false, None)
+    }
+
+    fn end(&self, id: &str, wakes: bool, report: Option<Report>) -> Posted {
+        let put = |held: &mut Held, report: Option<Report>| {
+            held.until.remove(id);
+            held.reports.extend(report);
+        };
+        let doorbell = {
+            let mut held = self.held();
+            if !held.rings_for(id, wakes) {
+                // In the same step, so that the one that does ring leaves none behind.
+                put(&mut held, report);
+                return Posted(None);
+            }
+            held.doorbell.clone()
         };
         // Outside the lock: the count is the session's own, and it looks in here
         // while it holds it.
-        let held = doorbell.filter(|doorbell| doorbell.hold());
-        self.held().reports.push(report);
-        Posted(held)
+        let counted = doorbell.filter(|doorbell| doorbell.hold());
+        put(&mut self.held(), report);
+        Posted(counted)
+    }
+
+    /// Have answers start no turn before the agents `ids` have ended, so that they
+    /// arrive together. None at all has each one start its own again.
+    pub(crate) fn wait_for(&self, ids: impl IntoIterator<Item = String>) {
+        let doorbell = {
+            let mut held = self.held();
+            let waited = !held.until.is_empty();
+            held.until = ids.into_iter().collect();
+            (waited && held.until.is_empty() && held.has_answer())
+                .then(|| held.doorbell.clone())
+                .flatten()
+        };
+        drop(Posted(doorbell.filter(|doorbell| doorbell.hold())));
     }
 
     /// Leave a line for the next time the session asks the model.
@@ -134,7 +186,8 @@ impl Mail {
 
     /// Whether an answer is waiting that is worth a turn of its own.
     pub(crate) fn waiting(&self) -> bool {
-        self.held().reports.iter().any(|report| report.wakes)
+        let held = self.held();
+        held.until.is_empty() && held.has_answer()
     }
 
     /// Everything in the box, or `None` when it is empty.

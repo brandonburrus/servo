@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::future::join_all;
 use servo_agent_sdk::{
-    AgentInfo, AgentSent, AgentState, ChildHandle, Command, CommandIo, CommandSpec, Error,
-    Invocation, Result, SessionOps,
+    AgentInfo, AgentSent, AgentState, BackgroundEntryState, BackgroundKind, BackgroundWake,
+    ChildHandle, Command, CommandIo, CommandSpec, Error, Invocation, Result, SessionOps,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -14,14 +14,17 @@ use crate::render;
 use crate::start::{Agents, Options};
 use crate::transcript::{self, View};
 
-/// Neutral on purpose: it says what the command does and never when to use it.
-const SUMMARY: &str = "Start, follow, redirect, and stop agents: other sessions that each work \
-     on one task in a conversation of their own and report their answer back to this one.";
+/// Neutral on purpose: it says what the command does and never when to use it. How to
+/// wait is the exception, because a session that sleeps for an agent pays for the sleep.
+const SUMMARY: &str = "Start, follow, redirect, wake on, and stop agents: other sessions that \
+     each work on one task in a conversation of their own and report their answer back to this \
+     one (prefer `agent wake` over using `sleep`).";
 
 const USAGE: &str = "usage: agent start [options] \"<task>\"
        agent run   [options] \"<task>\"
        agent list  [--all] [--json]
        agent send  <id> \"<message>\"
+       agent wake  [all | any | <id>]
        agent stop  <id>...
        agent transcript <id> [--tail N] [--full]";
 
@@ -35,6 +38,13 @@ session by itself when the agent ends: at the next model request if a turn is
 running, otherwise as a new turn. `agent run` waits for the agent and prints the
 answer instead, and the shell's timeout does not run while it waits. The task is one
 argument, or standard input when there is no argument.
+
+Prefer `agent wake` over `sleep` when you have to wait for an agent. It does not block:
+it says which agents have to end before an answer starts a new turn, and you end this
+turn to wait. With no selector or `all`, that is every agent now queued or working, so
+their answers arrive together. With an id it is that one, and with `any` each answer
+starts a turn of its own, as without a wake. A turn that is still running reads every
+answer that is there. An agent that has already ended has its state printed instead.
 
 Options of start and run:
   --agent <name>            use an agent definition
@@ -58,7 +68,7 @@ anything; one that needs a decision ends with the question.
 A limited number of agents work at once and the others wait in a queue. A session that
 is inside `agent run`, or whose turn has ended while its agents work, takes no place.
 One that polls, with `agent list` in a loop, keeps its place, so to wait, end the turn
-or use `agent run`.
+after `agent wake` or use `agent run`.
 
 `agent list` shows this session's agents, and with --all the ones below them too.
 Agent 3's own agent 1 is called 3.1. `agent send` reaches a running agent at its next
@@ -178,6 +188,11 @@ impl AgentCommand {
             Request::Send { id, message } => {
                 let sent = send(session, &id, &message).await?;
                 say(io.stdout(), &format!("{sent}\n")).await;
+                Ok(0)
+            }
+            Request::Wake { selector } => {
+                let armed = wake(session, selector).await?;
+                say(io.stdout(), &format!("{armed}\n")).await;
                 Ok(0)
             }
             Request::Stop { ids } => {
@@ -324,6 +339,41 @@ pub(crate) async fn send(session: &dyn SessionOps, id: &str, message: &str) -> R
     })
 }
 
+/// Say which agents have to end before an answer starts a turn, and name them.
+async fn wake(session: &dyn SessionOps, selector: BackgroundWake) -> Result<String> {
+    if let BackgroundWake::Job(id) = &selector {
+        find(session, id).await?;
+        if let Some((starter, _)) = id.rsplit_once('.') {
+            return Err(Error::Invalid(format!(
+                "agent {id} reports to agent {starter}, which started it; wake on an agent of \
+                 this session"
+            )));
+        }
+    }
+    let background = session
+        .background()
+        .ok_or_else(|| Error::Other("this session has no host that could wake it".to_owned()))?;
+    let entries = background.wake_entries(selector).await?;
+    let mut ended = None;
+    let mut armed = Vec::new();
+    for entry in entries {
+        match entry.state {
+            BackgroundEntryState::Agent(state) if state.is_live() => {
+                armed.push(format!("agent {}", entry.id));
+            }
+            BackgroundEntryState::Agent(state) => {
+                ended = Some(format!("agent {} is {state}", entry.id));
+            }
+            _ => {}
+        }
+    }
+    Ok(match ended {
+        _ if !armed.is_empty() => format!("wake armed for {}", armed.join(", ")),
+        Some(ended) => ended,
+        None => "no agents are running".to_owned(),
+    })
+}
+
 /// Stop the agents `ids` name and everything they started, and say how each stands.
 /// Nothing is stopped when one of them is unknown.
 pub(crate) async fn stop(session: &dyn SessionOps, ids: &[String]) -> Result<String> {
@@ -359,6 +409,9 @@ enum Request {
         id: String,
         message: String,
     },
+    Wake {
+        selector: BackgroundWake,
+    },
     Stop {
         ids: Vec<String>,
     },
@@ -389,6 +442,17 @@ fn parse(argv: &[String]) -> std::result::Result<Request, String> {
             }),
             _ => Err("agent send takes an id and a message in quotes".to_owned()),
         },
+        "wake" => match rest {
+            [] => Ok(BackgroundWake::AllOf(BackgroundKind::Agent)),
+            [selector] => match selector.as_str() {
+                "all" => Ok(BackgroundWake::AllOf(BackgroundKind::Agent)),
+                "any" => Ok(BackgroundWake::AnyOf(BackgroundKind::Agent)),
+                option if option.starts_with('-') => Err(format!("unknown option {option}")),
+                id => Ok(BackgroundWake::Job(id.to_owned())),
+            },
+            _ => Err("agent wake takes all, any, or one id".to_owned()),
+        }
+        .map(|selector| Request::Wake { selector }),
         "stop" => Ok(Request::Stop {
             ids: parse_ids(rest)?,
         }),

@@ -272,6 +272,18 @@ impl AgentTable {
             .collect()
     }
 
+    /// Have the answers of this session's agents start no turn before the agents `ids`
+    /// have ended. With none, each answer starts its own again.
+    pub(crate) fn wake_on(&self, ids: &[String]) {
+        self.mail().wait_for(ids.iter().cloned());
+        // One that ended just before this was written down is not waited for.
+        for id in ids {
+            if self.watch(id).is_none_or(|state| !state.borrow().is_live()) {
+                drop(self.mail().over(id));
+            }
+        }
+    }
+
     /// The state of agent `id`, to wait on.
     pub(crate) fn watch(&self, id: &str) -> Option<watch::Receiver<AgentState>> {
         let agent = self.get(id.parse().ok()?)?;
@@ -1064,7 +1076,10 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     });
     // Counted before the agent stops being live, so the session never looks as if
     // it had neither an agent to wait for nor an answer to read.
-    let posted = report.map(|report| place.agents.mail().post(report));
+    let posted = match report {
+        Some(report) => place.agents.mail().post(report),
+        None => place.agents.mail().over(&agent.number.to_string()),
+    };
     {
         let mut cell = agent.cell();
         cell.state = ending.state;
@@ -1078,9 +1093,11 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     }
     agent.seat.stands(ending.state);
     agent.changed.send_replace(ending.state);
-    match posted {
-        Some(posted) => drop(posted),
-        None => place.agents.mail().stir(),
+    drop(posted);
+    // A wake may have been asked for since the answer was put there.
+    drop(place.agents.mail().over(&agent.number.to_string()));
+    if reported {
+        place.agents.mail().stir();
     }
 }
 

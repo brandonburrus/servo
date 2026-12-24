@@ -1,6 +1,6 @@
 //! What the tests of more than one module share.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -8,9 +8,10 @@ use std::task::{Context, Poll};
 use async_trait::async_trait;
 use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
-    AgentInfo, AgentOutcome, AgentSent, ChildHandle, ChildSpec, Error, Event, EventStream,
-    HostContext, PluginConfig, Result, SessionId, SessionOps, SessionRef, Sha256Hex, Spawned,
-    SpendLimits,
+    AgentInfo, AgentOutcome, AgentSent, BackgroundEntry, BackgroundProcesses, BackgroundStatus,
+    BackgroundUnverified, BackgroundWake, BackgroundWakeListener, ChildHandle, ChildSpec, Error,
+    Event, EventStream, HostContext, PluginConfig, Result, SessionId, SessionOps, SessionRef,
+    Sha256Hex, Spawned, SpendLimits,
 };
 use tokio::io::AsyncWrite;
 
@@ -103,6 +104,67 @@ pub(crate) struct Stage {
     pub(crate) fails: Option<Error>,
     /// What is said about each agent that starts.
     pub(crate) notes: Vec<String>,
+    /// What was asked to be woken on, by the session's own service when it has one.
+    pub(crate) wakes: Option<Arc<Mutex<Vec<BackgroundWake>>>>,
+}
+
+/// The service of a [`Stage`]: it holds its agents and nothing else.
+struct Service(Stage);
+
+#[async_trait]
+impl BackgroundProcesses for Service {
+    async fn start(&self, _: &str, _: &[String], _: &Path) -> Result<BackgroundStatus> {
+        unreachable!("an agent is no process")
+    }
+
+    async fn status(&self, _: &str) -> Option<BackgroundStatus> {
+        None
+    }
+
+    async fn wait(&self, _: &str, _: Option<std::time::Duration>) -> Result<BackgroundStatus> {
+        unreachable!("an agent is no process")
+    }
+
+    async fn wake(&self, selector: BackgroundWake) -> Result<()> {
+        let wakes = self.0.wakes.as_ref().expect("it has a service");
+        wakes.lock().unwrap().push(selector);
+        Ok(())
+    }
+
+    async fn wake_entries(&self, selector: BackgroundWake) -> Result<Vec<BackgroundEntry>> {
+        self.wake(selector.clone()).await?;
+        let agents = self.0.agents.iter().filter(|info| match &selector {
+            BackgroundWake::Job(id) => info.id == *id,
+            _ => !info.id.contains('.') && info.state.is_live(),
+        });
+        Ok(agents
+            .map(|info| BackgroundEntry::agent(&info.id, &info.label, info.state, 0, None))
+            .collect())
+    }
+
+    fn set_wake_listener(&self, _: Option<BackgroundWakeListener>) {}
+
+    async fn kill(&self, _: &str) -> Result<BackgroundStatus> {
+        unreachable!("an agent is no process")
+    }
+
+    async fn retry_reap(&self, _: &str) -> Result<BackgroundStatus> {
+        unreachable!("an agent is no process")
+    }
+
+    fn active_ids(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn unverified(&self) -> Vec<BackgroundUnverified> {
+        Vec::new()
+    }
+
+    async fn stop_all(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn set_log_cap(&self, _: u64) {}
 }
 
 impl SessionRef for Stage {
@@ -112,6 +174,11 @@ impl SessionRef for Stage {
 
     fn depth(&self) -> u8 {
         0
+    }
+
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.wakes.as_ref()?;
+        Some(Arc::new(Service(self.clone())))
     }
 
     fn redact_text(&self, text: &str) -> String {

@@ -291,6 +291,9 @@ pub trait BackgroundProcesses: Send + Sync {
 
     /// Arm a non-blocking wake for the running jobs `selector` names.
     ///
+    /// An agent's answer starts a turn by itself, so a selection of nothing but agents
+    /// sends no event: it decides which of them have to end before an answer does.
+    ///
     /// Returns once the watch is armed. When the selected jobs settle, the
     /// listener installed with [`set_wake_listener`](Self::set_wake_listener)
     /// is called with their statuses. A job selector that is unknown or

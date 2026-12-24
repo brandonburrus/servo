@@ -118,3 +118,64 @@ fn only_notes_make_no_answers() {
     assert_eq!(delivery.notice("t"), "The owner started agent 4 (docs).");
     assert_eq!(delivery.answers("t"), None);
 }
+
+fn counts(bell: &Bell) -> (usize, usize) {
+    let read = |count: &AtomicUsize| count.load(Ordering::SeqCst);
+    (read(&bell.held), read(&bell.rung))
+}
+
+#[test]
+fn answers_that_are_waited_for_together_start_one_turn_when_the_last_is_in() {
+    let (mail, bell) = with_bell(Bell::default());
+    mail.wait_for(["1".to_owned(), "2".to_owned()]);
+    drop(mail.post(report("2", "second")));
+    drop(mail.post(report("3", "nobody waits for this one")));
+    assert_eq!(counts(&bell), (0, 0));
+    assert!(!mail.waiting(), "nothing to take a turn for yet");
+
+    let posted = mail.post(report("1", "first"));
+    assert_eq!(counts(&bell), (1, 0));
+    assert!(mail.waiting());
+    drop(posted);
+    assert_eq!(counts(&bell), (1, 1));
+    assert_eq!(mail.take().expect("all three").reports.len(), 3);
+
+    drop(mail.post(report("4", "the wait is over")));
+    assert_eq!(counts(&bell), (2, 2));
+}
+
+/// One the session stopped itself reports nothing, and one the owner stopped starts no
+/// turn. Neither may leave the others unread.
+#[test]
+fn an_agent_that_ends_without_an_answer_is_not_waited_for_any_longer() {
+    for quiet in [false, true] {
+        let (mail, bell) = with_bell(Bell::default());
+        mail.wait_for(["1".to_owned(), "2".to_owned()]);
+        drop(mail.post(report("1", "first")));
+        drop(match quiet {
+            false => mail.over("2"),
+            true => mail.post(Report {
+                wakes: false,
+                ..report("2", "")
+            }),
+        });
+        assert_eq!(counts(&bell), (1, 1), "quiet {quiet}");
+        // Saying it twice rings once.
+        drop(mail.over("2"));
+        assert_eq!(counts(&bell), (1, 1), "quiet {quiet}");
+    }
+    let (mail, bell) = with_bell(Bell::default());
+    mail.wait_for(["1".to_owned()]);
+    drop(mail.over("1"));
+    assert_eq!(counts(&bell), (0, 0), "there is nothing to read");
+}
+
+#[test]
+fn asking_for_each_answer_again_lets_out_the_ones_held() {
+    let (mail, bell) = with_bell(Bell::default());
+    mail.wait_for(["1".to_owned(), "2".to_owned()]);
+    drop(mail.post(report("1", "first")));
+    mail.wait_for([]);
+    assert_eq!(counts(&bell), (1, 1));
+    assert!(mail.waiting());
+}

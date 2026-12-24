@@ -6,12 +6,12 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    AgentWorktree, BackgroundProcesses, CommandFilter, Contributions, EventPayload, FinishReason,
-    Input, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
-    PriceTable, Pricing, PromptEnv, Provider, RegisteredHook, SessionCtx, SessionEndAnswer,
-    SessionEndHook, SessionEndInput, SessionHandle, SessionOps, SpendLimits, TextDelta,
-    TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer, UserMessageHook,
-    UserMessageInput, WakeTrigger, WireRequest,
+    AgentWorktree, BackgroundKind, BackgroundProcesses, BackgroundWake, CommandFilter,
+    Contributions, EventPayload, FinishReason, Input, ModelDelta, ModelRequest, ModelRequestAnswer,
+    ModelRequestHook, ModelRequestInput, PriceTable, Pricing, PromptEnv, Provider, RegisteredHook,
+    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionOps,
+    SpendLimits, TextDelta, TurnStartAnswer, TurnStartHook, TurnStartInput, Usage,
+    UserMessageAnswer, UserMessageHook, UserMessageInput, WakeTrigger, WireRequest,
 };
 use tokio::sync::Semaphore;
 
@@ -467,6 +467,7 @@ struct Top {
     model: Arc<dyn SessionOps>,
     id: SessionId,
     tree: Tree,
+    agents: AgentTable,
 }
 
 impl Top {
@@ -483,6 +484,7 @@ impl Top {
         let history = world.events(&id);
         let place = Place::default();
         let tree = place.tree.clone();
+        let agents = place.agents.clone();
         let (mut session, fanout) = world.session(id.clone(), 0, None, place.clone());
         let host: Arc<dyn ChildHost> = Arc::new(Host(Arc::clone(&world)));
         let hosting = Hosting::new(id.clone(), 0, world.cwd())
@@ -515,7 +517,28 @@ impl Top {
             model,
             id,
             tree,
+            agents,
         }
+    }
+
+    /// Ask for a wake as a command of the session does, and say what was selected.
+    async fn wake(&self, on: BackgroundWake) -> Vec<(String, bool)> {
+        let background = Background::new(
+            Arc::new(LocalExecutor::new()),
+            Vec::new(),
+            Duration::from_millis(50),
+            &self.world.cwd(),
+        );
+        background.set_agents(self.agents.clone());
+        background.set_wake_listener(Some(Arc::new(|event| {
+            panic!("an answer needs no wake beside it: {event:?}")
+        })));
+        let entries = background.wake_entries(on).await.expect("armed");
+        assert!(!background.has_pending_wake());
+        entries
+            .into_iter()
+            .map(|entry| (entry.id.clone(), entry.is_running()))
+            .collect()
     }
 
     /// Let the session and everything below it send `requests`, at a dollar for a
@@ -648,6 +671,55 @@ async fn two_agents_work_at_once_and_an_idle_session_reads_both_answers() {
     );
     assert_eq!(trigger, Some(WakeTrigger::Agents { count: 1 }));
     assert!(!steered, "it opened a turn");
+}
+
+/// Asked for all of them, the session reads the answers in one turn. Without that, each
+/// one starts its own.
+#[tokio::test]
+async fn a_wake_on_all_agents_reads_their_answers_in_one_turn() {
+    let top = Top::new().await;
+    let one = top.start("hold:a").await;
+    let two = top.start("hold:b").await;
+    in_state(&one, AgentState::Running).await;
+    in_state(&two, AgentState::Running).await;
+    let all = BackgroundWake::AllOf(BackgroundKind::Agent);
+    let selected = top.wake(all.clone()).await;
+    assert_eq!(selected, [("1".to_owned(), true), ("2".to_owned(), true)]);
+
+    top.world.open("a");
+    in_state(&one, AgentState::Finished).await;
+    top.session.wait_idle().await.expect_err("no turn ran");
+    assert_eq!(top.notices(), [], "it waits for the other");
+
+    top.world.open("b");
+    let told = top.told(2).await;
+    assert_eq!([&*told[0].id, &*told[1].id], ["1", "2"]);
+    top.session.wait_idle().await.expect("idle");
+    let triggers: Vec<_> = top.notices().into_iter().map(|notice| notice.1).collect();
+    assert_eq!(triggers, [Some(WakeTrigger::Agents { count: 2 })]);
+    assert_eq!(top.wake(all).await, []);
+}
+
+#[tokio::test]
+async fn a_wake_on_one_agent_waits_for_that_one_even_when_the_session_stops_it() {
+    let top = Top::new().await;
+    let one = top.start("hold:a").await;
+    let two = top.start("hold:b").await;
+    in_state(&one, AgentState::Running).await;
+    in_state(&two, AgentState::Running).await;
+    let on = |id: &str| BackgroundWake::Job(id.to_owned());
+    assert_eq!(top.wake(on("2")).await, [("2".to_owned(), true)]);
+    top.world.open("a");
+    in_state(&one, AgentState::Finished).await;
+    top.session.wait_idle().await.expect_err("no turn ran");
+
+    // Its own stop is not told back, and lets the answer that waited through.
+    two.stop().await.expect("stopped");
+    assert_eq!(top.told(1).await[0].id, "1");
+    // One that has ended is not waited for, or nothing would start a turn again.
+    assert_eq!(top.wake(on("2")).await, [("2".to_owned(), false)]);
+    top.start("said").await;
+    top.told(2).await;
 }
 
 #[tokio::test]

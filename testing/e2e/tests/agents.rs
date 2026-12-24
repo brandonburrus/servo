@@ -691,8 +691,7 @@ fn a_wake_for_commands_does_not_wait_for_agents() {
 
 #[test]
 fn a_wake_for_agents_does_not_wait_for_commands() {
-    // The job outlives the run. The answer and the wake may be read in one turn or in
-    // two, so there is a reply to spare.
+    // The job outlives the run. The agent's answer is what wakes the session.
     let mock = Mock::start(vec![
         runs(
             "job start --name server -- sleep 300\n\
@@ -701,7 +700,6 @@ fn a_wake_for_agents_does_not_wait_for_commands() {
              job wake all --only agents",
         ),
         says("waiting"),
-        says("noted"),
         says("noted"),
         to("a short task", after(3, says("that was quick"))),
     ]);
@@ -715,7 +713,40 @@ fn a_wake_for_agents_does_not_wait_for_commands() {
         ["1", "no agents are running", "2", "wake armed for agent 2",]
     );
     let said = told(&last, "developer").join("\n");
-    assert!(said.contains("\n- agent 2: finished\n"), "{said}");
+    assert!(said.contains("agent 2 (helper) finished"), "{said}");
+    assert!(!said.contains("asked to wake on"), "{said}");
+}
+
+#[test]
+fn a_wake_on_all_agents_reads_their_answers_in_one_turn() {
+    // The first answer is there a second before the other, and starts no turn by itself.
+    let mock = Mock::start(vec![
+        runs(
+            "agent start --name first 'a short task'\n\
+             agent start --name second 'a long task'\n\
+             agent wake",
+        ),
+        says("waiting"),
+        says("noted"),
+        to("a short task", says("that was quick")),
+        to("a long task", runs("sleep 1")),
+        to("a long task", says("that was not")),
+    ]);
+    servo(&mock, &["run", "greet me"]);
+
+    let last = last_of_the_parent(&mock);
+    let result = tool_result(&last);
+    let lines: Vec<&str> = result.lines().skip(1).collect();
+    assert_eq!(lines, ["1", "2", "wake armed for agent 1, agent 2"]);
+    let notices: Vec<String> = told(&last, "developer")
+        .into_iter()
+        .filter(|said| said.contains("ended:"))
+        .collect();
+    let [both] = &notices[..] else {
+        panic!("{notices:?}");
+    };
+    assert!(both.contains("agent 1 (first) finished"), "{both}");
+    assert!(both.contains("agent 2 (second) finished"), "{both}");
 }
 
 #[test]

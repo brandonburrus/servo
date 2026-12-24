@@ -723,6 +723,17 @@ impl Target {
     }
 }
 
+/// The ids of `targets` when every one is an agent.
+fn only_agents(targets: &[Target]) -> Option<Vec<String>> {
+    targets
+        .iter()
+        .map(|target| match target {
+            Target::Agent(id, _) => Some(id.clone()),
+            Target::Command(..) => None,
+        })
+        .collect()
+}
+
 fn wake_event(settled: Vec<SettledTarget>) -> BackgroundWakeEvent {
     let mut jobs = Vec::new();
     let mut agents = Vec::new();
@@ -743,6 +754,12 @@ enum WakePlan {
     Watched {
         wait_all: bool,
         targets: Vec<Target>,
+        report: Vec<BackgroundEntry>,
+    },
+    /// Only agents, whose answers start a turn by themselves. The ones in `until` have
+    /// to end before any does.
+    Answers {
+        until: Vec<String>,
         report: Vec<BackgroundEntry>,
     },
     Nothing {
@@ -798,6 +815,12 @@ impl Background {
         if targets.is_empty() {
             return Ok(WakePlan::Nothing { report });
         }
+        if let Some(until) = only_agents(&targets) {
+            return Ok(WakePlan::Answers {
+                until: if wait_all { until } else { Vec::new() },
+                report,
+            });
+        }
         Ok(WakePlan::Watched {
             wait_all,
             targets,
@@ -816,9 +839,21 @@ impl Background {
                 "background job {id} is unverified and cannot be woken on: {reason}"
             )));
         }
+        if entry.kind == BackgroundKind::Agent {
+            // Nothing is left to wait for when it has ended: its answer is on its way.
+            let running = entry.is_running();
+            return Ok(match running {
+                true => WakePlan::Answers {
+                    until: vec![id.to_owned()],
+                    report: vec![entry],
+                },
+                false => WakePlan::Nothing {
+                    report: vec![entry],
+                },
+            });
+        }
         if !entry.is_running() {
             let deliver = match &entry.state {
-                BackgroundEntryState::Agent(state) => SettledTarget::Agent(id.to_owned(), *state),
                 BackgroundEntryState::Command(status) => {
                     SettledTarget::Command(id.to_owned(), status.clone())
                 }
@@ -877,6 +912,10 @@ impl Background {
                 state.tasks.retain(|task| !task.is_finished());
                 let handle = tokio::spawn(dispatch_wake(wait_all, targets, Arc::clone(&self.wake)));
                 state.tasks.push(handle);
+                Ok(report)
+            }
+            WakePlan::Answers { until, report } => {
+                self.agents().wake_on(&until);
                 Ok(report)
             }
             WakePlan::Nothing { report } => Ok(report),
