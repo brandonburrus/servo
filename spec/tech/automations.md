@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Automations
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F100`) · **Decisions**: [ADR-0083](../adr/0083-automations-run-from-a-small-service.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 An automation starts work without the owner: every morning, when CI breaks, or when a script the
@@ -18,6 +18,9 @@ may do, what it may spend, and how the owner finds out.
 
 Every run is an ordinary [detached session](detached-sessions.md). It can be opened, answered, and
 stopped from any surface, and is in every list.
+
+The owner approved the file and its keys, the triggers, where a run goes, the limits, and the commands, as below. A change
+to one goes back to the owner before it is built.
 
 ## The file
 

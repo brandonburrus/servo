@@ -90,4 +90,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0080 | [A session directory that became a link is refused under the sandbox](0080-a-directory-that-became-a-link-is-refused.md) | Accepted, amends 0015, 0079 | 2026-12-23 |
 | 0081 | [Release binaries are built in CI and updates are checked by checksum](0081-release-binaries-built-in-ci.md) | Accepted, amends 0014, amended by 0082 | 2026-12-24 |
 | 0082 | [The Mac app is native, and every app reaches Servo through servo rpc](0082-native-mac-app-over-servo-rpc.md) | Accepted, amends 0005, 0050, 0081 | 2026-12-24 |
-| 0083 | [Automations run from a small service that holds no session](0083-automations-run-from-a-small-service.md) | Proposed | 2026-12-24 |
+| 0083 | [Automations run from a small service that holds no session](0083-automations-run-from-a-small-service.md) | Accepted | 2026-12-24 |

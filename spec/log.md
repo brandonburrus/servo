@@ -67,7 +67,7 @@
   `M19`), workflows (`M17` to `M20`), and platforms (`M18` to `M21`). `F69` is folded into `F66`. `/usage` (`S330`) has a design.
 - Chose embedded Chromium (CEF) for the browser canvas (`F68`), downloaded by the app and signed by the release
   workflow, by owner decision. The [open questions](product/open-questions.md) say what a prototype has to show.
-- The owner approved the [Mac app](tech/mac-app.md), [`servo rpc`](tech/rpc.md), and `/usage`. Drafted
+- The owner approved the [Mac app](tech/mac-app.md), [`servo rpc`](tech/rpc.md), and `/usage`, and
   [automations](tech/automations.md) (`F100`, with `S732` to `S734`) and
   [ADR-0083](adr/0083-automations-run-from-a-small-service.md): one file each, started by a time or by a check that the model can
   write, sent to a new session, one that goes on, or wherever a small model decides. Webhooks are parked.

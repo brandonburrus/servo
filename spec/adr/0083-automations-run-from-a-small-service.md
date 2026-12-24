@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0083: Automations run from a small service that holds no session"
 description: Times and checks are watched by one small program that launchd or systemd starts only while an automation is on, each run is an ordinary detached session, and what was approved is bound to its content.
 tags: [spec, adr, automation, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
 # ADR-0083: Automations run from a small service that holds no session
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
