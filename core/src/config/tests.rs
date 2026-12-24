@@ -6499,6 +6499,15 @@ fn a_messages_provider_may_set_a_beta_and_not_the_headers_servo_sends() {
 }
 
 #[test]
+fn a_responses_provider_may_not_set_the_headers_servo_sends() {
+    for header in ["authorization", "content-type", "accept"] {
+        let error = provider_with_header("responses", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    provider_with_header("responses", "openai-project").expect("a header of the person's own");
+}
+
+#[test]
 fn a_generate_content_provider_may_not_set_the_headers_servo_sends() {
     for header in ["x-goog-api-key", "content-type", "accept"] {
         let error = provider_with_header("generate_content", header).expect_err(header);
@@ -6525,7 +6534,14 @@ fn an_interactions_provider_may_pin_a_revision_and_not_set_the_headers_servo_sen
 /// encodes the request.
 #[test]
 fn a_framing_header_is_refused_for_every_api() {
-    for api in ["house", "messages", "generate_content", "chat_completions"] {
+    for api in [
+        "house",
+        "chat_completions",
+        "messages",
+        "responses",
+        "generate_content",
+        "interactions",
+    ] {
         for header in ["connection", "content-length", "host", "transfer-encoding"] {
             let error = provider_with_header(api, header).expect_err(header);
             assert_eq!(

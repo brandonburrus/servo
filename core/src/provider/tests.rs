@@ -828,6 +828,34 @@ fn data_google_stored_is_refused_before_the_first_request() {
 }
 
 #[test]
+fn what_interactions_would_store_is_refused_before_the_first_request() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let resolve = |extra: &str| {
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"model": {{"default": "google/gemini"}}, "providers": {{"google": {{
+                    "api": "interactions", "base_url": "http://h.test/v1", "api_key_env": "K",
+                    "extra_body": {extra}}}}}}}"#
+            ),
+        )
+        .expect("write the config");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "k");
+        let config = load(&sources, None).expect("loads");
+        ConfiguredProviders::new(config, sources.env, None)
+            .with_factories([Arc::new(super::InteractionsFactory) as Arc<dyn ProviderFactory>])
+            .resolve("google/gemini")
+            .map(|(provider, _, _)| provider.id().to_owned())
+    };
+    assert_eq!(resolve("{}").expect("resolves"), "interactions");
+    let error = resolve(r#"{"store": true}"#).expect_err("refused");
+    assert!(error.to_string().contains("store"), "{error}");
+}
+
+#[test]
 fn a_parameter_the_messages_api_lacks_is_refused_before_the_first_request() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let resolve = |extra: &str| {

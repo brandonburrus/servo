@@ -100,7 +100,12 @@ async fn a_session_names_its_own_cache_and_a_fork_goes_on_in_its_sources() {
 
 #[tokio::test]
 async fn an_api_without_the_key_is_sent_none_and_records_none() {
-    for api in ["chat_completions", "messages"] {
+    for api in [
+        "chat_completions",
+        "messages",
+        "generate_content",
+        "interactions",
+    ] {
         let provider = Arc::new(Keyed::default());
         let (mut session, log) = opened("ses_1", api, Vec::new(), &provider);
         say(&mut session).await;
