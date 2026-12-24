@@ -2332,6 +2332,12 @@ async fn sandbox_exec_allows_only_the_dispatcher_unix_socket() {
         while std::time::Instant::now() < deadline {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    // macOS hands an accepted socket the listener's nonblocking
+                    // flag, so a read before the request arrives would fail.
+                    stream.set_nonblocking(false).expect("a blocking stream");
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .expect("timeout");
                     let mut request = [0_u8; 4];
                     stream.read_exact(&mut request).expect("read request");
                     assert_eq!(&request, b"ping");
@@ -2445,6 +2451,11 @@ async fn sandbox_exec_routes_allowlisted_egress_through_the_broker_and_audits_de
             match upstream.accept() {
                 Ok((mut connection, _)) => {
                     accepted_thread.fetch_add(1, Ordering::SeqCst);
+                    // As in the broker: macOS hands an accepted socket the
+                    // listener's nonblocking flag, which a read timeout ignores.
+                    connection
+                        .set_nonblocking(false)
+                        .expect("a blocking stream");
                     connection
                         .set_read_timeout(Some(Duration::from_secs(2)))
                         .expect("timeout");
