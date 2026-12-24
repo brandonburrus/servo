@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::config::{
-    ModelCatalog, ProjectConfigPolicy, load, load_prompt_config, load_sandbox_config,
+    ModelCatalog, ProjectConfigPolicy, load, load_prompt_config_report, load_sandbox_config,
     load_tui_config,
 };
 
@@ -57,7 +57,7 @@ fn every_view_says_what_its_own_loader_says() {
     assert_eq!(config.bash, alone.bash);
     assert_eq!(
         loaded.prompt_setup(),
-        load_prompt_config(&sources).expect("loads")
+        load_prompt_config_report(&sources).expect("loads").0
     );
     assert_eq!(
         loaded.sandbox_setup().sandbox,

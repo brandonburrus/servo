@@ -126,7 +126,7 @@ pub(super) const ENV_OVERRIDES: &[&str] = &[
 
 /// Validate `settings` as the whole user file at `source`, on its own.
 ///
-/// It is checked as `load_prompt_config` checks a config, without resolving a
+/// It is checked as [`LoadedConfig::read`] checks a config, without resolving a
 /// model or reading a key, and without the project files: a broken `.servo.json`
 /// must not stop the person from fixing their own file. What it returns is what
 /// the plugins are then checked against.

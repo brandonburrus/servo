@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use servo_agent_sdk::{PermissionAccess, PermissionMode, PermissionModeSource, PermissionVerdict};
 
 use crate::config::{
-    ConfigEdit, ConfigError, ConfigLayerState, Override, PermissionsConfig, ProjectConfigPolicy,
-    Sources, check_user_settings, diagnose, key_text, load, load_prompt_config, load_tui_config,
+    ConfigEdit, ConfigError, ConfigLayerState, LoadedConfig, Override, PermissionsConfig,
+    ProjectConfigPolicy, Sources, check_user_settings, diagnose, key_text, load, load_tui_config,
     load_with_report, locate_key, parse_key, parse_value, read_user_config, set_user_key_if,
     unset_user_key_if,
 };
@@ -714,7 +714,7 @@ fn every_loader_refuses_an_unreadable_entry_alike() {
 
         assert_eq!(load_tui_config(&checkout.sources).unwrap_err(), error);
         assert_eq!(
-            load_prompt_config(&checkout.sources)
+            LoadedConfig::read(&checkout.sources)
                 .map(|_| ())
                 .unwrap_err(),
             error

@@ -536,7 +536,9 @@ fn listing_works_without_selection_validation_but_set_rejects_it() {
         )
         .expect("write");
     let sources = Sources::new(dir.path()).with_user_config(&path);
-    let setup = servo_agent_core::load_prompt_config(&sources).expect("structural config loads");
+    let setup = servo_agent_core::LoadedConfig::read(&sources)
+        .expect("structural config loads")
+        .prompt_setup();
     let set = register(&setup.plugins, &setup.pricing, &sources, Load::Listing)
         .expect("listing needs no runtime validation");
     assert!(

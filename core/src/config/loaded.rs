@@ -304,6 +304,10 @@ impl LoadedConfig {
     }
 
     /// Everything that needs no model or credential.
+    ///
+    /// `servo session inspect --system-prompt` has to answer on a machine that has not been
+    /// pointed at an endpoint yet: the prompt is the same whichever model serves it, and
+    /// asking for its size should not cost an API key.
     #[must_use]
     pub fn prompt_setup(&self) -> PromptSetup {
         let env = &self.sources.env;

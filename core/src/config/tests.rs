@@ -579,7 +579,7 @@ fn a_project_cannot_set_a_price_even_when_trusted() {
 #[test]
 fn the_prompt_setup_carries_the_same_table_the_config_builds() {
     let (_dir, sources) = ready();
-    let unpriced = load_prompt_config(&sources).expect("loads");
+    let unpriced = LoadedConfig::read(&sources).expect("loads").prompt_setup();
     assert!(unpriced.pricing.is_empty());
 
     let dir = tree(&[(
@@ -598,7 +598,7 @@ fn the_prompt_setup_carries_the_same_table_the_config_builds() {
     let sources = Sources::new(dir.path())
         .with_user_config(dir.path().join("home/config.json"))
         .with_env("K", "sk-test");
-    let setup = load_prompt_config(&sources).expect("loads");
+    let setup = LoadedConfig::read(&sources).expect("loads").prompt_setup();
     let (reported, _) = load_prompt_config_report(&sources).expect("loads");
     let config = load(&sources, None).expect("loads");
     assert!(!setup.pricing.is_empty());
@@ -1238,7 +1238,7 @@ fn the_prompt_setup_and_the_config_price_identically_with_the_catalog_in_the_hom
         );
 
     let config = load(&sources, None).expect("loads");
-    let setup = load_prompt_config(&sources).expect("loads");
+    let setup = LoadedConfig::read(&sources).expect("loads").prompt_setup();
     let (reported, _) = load_prompt_config_report(&sources).expect("loads");
 
     assert_eq!(setup.pricing, config.price_table());
@@ -1260,7 +1260,7 @@ fn the_prompt_setup_and_the_config_price_identically_with_the_catalog_in_the_hom
 #[test]
 fn a_servo_home_with_no_cache_leaves_the_prompt_setup_to_the_config() {
     let (_dir, sources) = ready();
-    let setup = load_prompt_config(&sources).expect("loads");
+    let setup = LoadedConfig::read(&sources).expect("loads").prompt_setup();
     assert!(setup.pricing.is_empty(), "no stated price, no cache");
 
     let dir = tree(&[
@@ -1268,7 +1268,9 @@ fn a_servo_home_with_no_cache_leaves_the_prompt_setup_to_the_config() {
         ("servo/cache/models-dev.json", "{ not json"),
     ]);
     let sources = project_sources(&dir);
-    let corrupt = load_prompt_config(&sources).expect("a corrupt cache is no cache");
+    let corrupt = LoadedConfig::read(&sources)
+        .expect("a corrupt cache is no cache")
+        .prompt_setup();
     assert!(corrupt.pricing.is_empty());
 }
 
@@ -1839,7 +1841,9 @@ fn endpoint_credentials_reach_sensitive_and_credential_redaction_but_plain_urls_
             .iter()
             .any(|value| value == "https://plain.example/v1")
     );
-    let setup = load_prompt_config(&sources).expect("prompt setup loads");
+    let setup = LoadedConfig::read(&sources)
+        .expect("prompt setup loads")
+        .prompt_setup();
     for expected in [
         full_url,
         "gateway-url-password",
@@ -2033,8 +2037,9 @@ fn a_prompt_config_loads_without_a_model() {
     )]);
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     assert_eq!(
-        load_prompt_config(&sources)
+        LoadedConfig::read(&sources)
             .expect("loads")
+            .prompt_setup()
             .budgets
             .system_prompt_warn_limit,
         3000
@@ -2049,7 +2054,7 @@ fn a_prompt_config_still_rejects_the_other_keys() {
     )]);
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     assert_eq!(
-        load_prompt_config(&sources).expect_err("rejects").problem(),
+        LoadedConfig::read(&sources).expect_err("rejects").problem(),
         "bash.max_timeout_s is 0, which would kill every command immediately"
     );
 }
@@ -3018,7 +3023,7 @@ fn the_servo_variables_yield_to_an_override_of_the_same_key() {
         load(&sources, Some("openai/flag")).unwrap().model.id,
         "flag"
     );
-    let setup = load_prompt_config(&sources).unwrap();
+    let setup = LoadedConfig::read(&sources).unwrap().prompt_setup();
     assert_eq!(setup.runtime.default_provider.as_deref(), Some("openai"));
 }
 
@@ -5184,7 +5189,10 @@ fn selection(json: &str, env: &[(&str, &str)]) -> RuntimeSelection {
     for (name, value) in env {
         sources = sources.with_env(name, value);
     }
-    load_prompt_config(&sources).expect("loads").runtime
+    LoadedConfig::read(&sources)
+        .expect("loads")
+        .prompt_setup()
+        .runtime
 }
 
 fn stored(provider: &str, secret: &str) -> Option<StoredKey> {
@@ -5701,7 +5709,9 @@ fn the_prompt_and_sandbox_loads_carry_the_layers_too() {
         ),
     ];
 
-    let prompt = load_prompt_config(&sources).expect("prompt config loads");
+    let prompt = LoadedConfig::read(&sources)
+        .expect("prompt config loads")
+        .prompt_setup();
     assert_eq!(layers_of(&prompt.plugins, "hello"), expected);
     let sandbox = load_sandbox_config(&sources).expect("sandbox config loads");
     assert_eq!(layers_of(&sandbox.plugins, "hello"), expected);

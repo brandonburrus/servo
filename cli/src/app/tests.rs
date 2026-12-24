@@ -9,7 +9,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::checkouts::{Checkouts, has_project_skill};
-use servo_agent_core::{ProjectContent, TrustStore, load_prompt_config, resolve_key};
+use servo_agent_core::{ProjectContent, TrustStore, resolve_key};
 
 fn prepare_from(
     sources: Sources,
@@ -374,7 +374,7 @@ fn every_plugin_set_a_session_or_an_administration_path_builds_is_handed_the_pri
     plugins::install("servo", vec![Arc::new(PriceSpy(Arc::clone(&seen)))]);
     let dir = tree(&[("home/config.json", PRICED_CONFIG)]);
     let sources = sources_in(dir.path(), ".");
-    let setup = load_prompt_config(&sources).expect("loads");
+    let setup = LoadedConfig::read(&sources).expect("loads").prompt_setup();
 
     prepare_from(sources.clone(), Some("openai/gpt-5"), None).expect("a session start");
     plugins::register(&setup.plugins, &setup.pricing, &sources, Load::Listing).expect("a listing");

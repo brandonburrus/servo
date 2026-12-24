@@ -775,6 +775,7 @@ pub struct GuardedFile {
 
 /// How a load treats trust-gated project config for an untrusted root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProjectConfigPolicy {
     /// Refuse with a typed trust error.
     #[default]

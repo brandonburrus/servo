@@ -168,16 +168,6 @@ pub fn load_sandbox_config(sources: &Sources) -> Result<SandboxSetup, ConfigErro
     Ok(LoadedConfig::read(sources)?.sandbox_setup())
 }
 
-/// Read and validate every non-model setting without resolving a model.
-///
-/// `servo session inspect --system-prompt` has to answer on a machine that has not been
-/// pointed at an endpoint yet: the prompt is the same whichever model serves it,
-/// and asking for its size should not cost an API key. Every other domain is still
-/// validated, so a config that would fail a session fails inspection too.
-pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError> {
-    load_prompt_config_report(sources).map(|(setup, _)| setup)
-}
-
 /// Whether `cwd` sits inside a repository, identified by a `.git` entry at it
 /// or an ancestor.
 pub fn in_repository(cwd: &Path) -> bool {
@@ -190,7 +180,7 @@ pub fn project_config_files(cwd: &Path) -> Vec<PathBuf> {
     files::project_files(cwd)
 }
 
-/// [`load_prompt_config`], also returning any skipped trust-gated project config.
+/// [`LoadedConfig::prompt_setup`] and any skipped trust-gated project config.
 pub fn load_prompt_config_report(
     sources: &Sources,
 ) -> Result<(PromptSetup, Vec<ProjectTrustGate>), ConfigError> {
