@@ -328,6 +328,37 @@ impl Surface {
         }
     }
 
+    /// Mark `Trust`, the first choice of the question asked before a session.
+    ///
+    /// The question ignores an arrow until it has been on screen for a moment, so the
+    /// arrow is pressed again until the choice is marked. Each press is given longer than
+    /// that to have worked, or the next would move the mark on.
+    fn mark_trust(&mut self) {
+        let marked = "\u{203a} Trust";
+        let deadline = Instant::now() + PATIENCE;
+        while !self.screen.text().contains(marked) {
+            assert!(
+                Instant::now() < deadline,
+                "the surface never marked `Trust`; it showed:\n{}",
+                self.screen.text()
+            );
+            self.type_at("\u{1b}[B");
+            let pressed = Instant::now();
+            while pressed.elapsed() < Duration::from_millis(700)
+                && !self.screen.text().contains(marked)
+            {
+                self.settle(Duration::from_millis(20));
+            }
+        }
+    }
+
+    /// Say that the project is trusted, at the question asked before a session.
+    fn trust_the_project(&mut self) {
+        self.wait_for("Trust this project");
+        self.mark_trust();
+        self.type_at("\r");
+    }
+
     /// Take `Stop` in the question before leaving, and say what the surface exited with.
     ///
     /// It ignores an `Enter` that comes soon after the question or another `Enter`, so
@@ -885,8 +916,7 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
         to("dig here", stays("digger")),
     ]);
     let mut surface = over(&workspace, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     surface.type_at("/agents start --name lead lead the way\r");
     surface.wait_for("Started agent 1 (lead)");
@@ -2507,8 +2537,7 @@ fn a_command_line_override_holds_once_the_trust_question_is_answered() {
 
     let mut surface = Surface::start_in(&project, &home, &["-c", "btw.disabled=true"], &mock);
     surface.wait_for("Trust this project and load its config?");
-    surface.wait_for("Esc Decline");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     surface.type_at("/btw anything\r");
     surface.wait_for("there is no /btw");
@@ -3222,7 +3251,7 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
         "the prompt inbox is replaced, not shown beside the question: {}",
         surface.screen.text()
     );
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -3267,8 +3296,7 @@ fn a_tui_prompt_asks_trust_for_an_untrusted_repository_with_safe_config() {
     let mock = Mock::start(Vec::new());
 
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -3301,7 +3329,7 @@ fn trusting_a_project_does_not_leave_the_alternate_screen() {
     );
     let switches = surface.screen.alternate_switches();
     assert!(switches > 0, "the alternate screen was entered");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     assert!(
         surface.screen.alternate(),
@@ -3330,8 +3358,7 @@ fn a_tui_prompt_asks_trust_for_an_untrusted_repository_without_config() {
     let mock = Mock::start(Vec::new());
 
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -3360,11 +3387,47 @@ fn a_tui_prompt_can_decline_trust_and_quit() {
     );
 }
 
-/// The question asked before a session opens is answered with the keys the file
-/// gave it. On the default keys `n` moves nothing and Enter trusts the project, so
-/// declining with `n` then Enter can only be the file's doing.
+/// The question can come up in the middle of a line. What is typed then grants nothing,
+/// however long the question has stood, and the question stays for a person to answer.
 #[test]
-fn the_trust_question_is_answered_with_the_keys_a_person_gave_the_picker() {
+fn a_line_typed_at_the_trust_question_grants_nothing() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("fix the json parser\r");
+    surface.settle(Duration::from_millis(700));
+    surface.type_at("fix the json parser\r");
+    // Keys are read in order, so a mark on the first choice says that the line before
+    // the arrow was read, and that it had marked nothing.
+    surface.mark_trust();
+    assert!(
+        surface.screen.text().contains("Trust this project"),
+        "the question is still up:\n{}",
+        surface.screen.text()
+    );
+    assert!(
+        !home.join(".servo/trust.json").exists(),
+        "a typed line must not write the trust store"
+    );
+
+    surface.type_at("\u{1b}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(!home.join(".servo/trust.json").exists());
+    assert_eq!(mock.received(), 0, "the line was sent to nobody");
+}
+
+/// A picker can be moved with letters a person gave it, and this question cannot: they
+/// are what a line is typed with. The arrows still answer it.
+#[test]
+fn the_trust_question_takes_no_letter_a_person_gave_the_picker() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let home = scratch.path().join("home");
     let project = scratch.path().join("project");
@@ -3378,15 +3441,19 @@ fn the_trust_question_is_answered_with_the_keys_a_person_gave_the_picker() {
 
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
     surface.wait_for("Trust this project and load its config?");
-    surface.wait_for("n+p Move");
-    // `n` moves the pick off the first choice, which is the one Enter would trust
-    // the project with.
+    surface.wait_for("\u{2191}/\u{2193} Choose  Enter Confirm  Esc Decline");
+    surface.settle(Duration::from_millis(700));
     surface.type_at("n\r");
-    assert_eq!(surface.wait_for_exit(), 0);
+    surface.mark_trust();
     assert!(
         !home.join(".servo/trust.json").exists(),
-        "the second choice declines, so nothing may be trusted"
+        "`n` marked nothing for Enter to take"
     );
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    assert!(home.join(".servo/trust.json").exists());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
 }
 
 /// `trust.deny_behavior = "no_config"` starts the surface with the gated keys
@@ -4853,8 +4920,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
 
     // Opened and left without a prompt: the repository is trusted, nothing else.
     let mut surface = Surface::start_in(&repo, &home, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -5685,8 +5751,7 @@ fn the_worktree_servo_was_started_in_can_be_removed() {
     let mock = Mock::start(Vec::new());
 
     let mut surface = Surface::start_in(&repo, &home, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     surface.type_at("/worktree new fix\r");
     surface.wait_for("Opened a new session in");
@@ -5727,8 +5792,7 @@ fn a_long_removal_report_opens_on_a_page_before_the_list() {
     let mock = Mock::start(Vec::new());
 
     let mut surface = Surface::start_in(&repo, &home, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     surface.type_at("/worktree new fix\r");
     surface.wait_for("Opened a new session in");
@@ -5777,8 +5841,7 @@ fn an_automatic_worktree_that_is_not_trusted_says_why() {
     let mock = Mock::start(vec![saying("answered in the worktree")]);
 
     let mut surface = Surface::start_in(&repo, &home, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     turn(&mut surface, "hello", "answered in the worktree");
     // One word of the warning, which no wrap can split.
@@ -5821,8 +5884,7 @@ fn a_command_before_the_first_prompt_runs_in_the_worktree_the_prompt_goes_to() {
     )]);
 
     let mut surface = Surface::start_in(&repo, &home, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     surface.type_at("!pwd\r");
     surface.wait_for("\u{2713}");
@@ -6438,8 +6500,7 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
         asserting("noted", body("the person ran /undo", None)),
     ]);
     let mut surface = Surface::start_in(&repo, &home, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     turn(&mut surface, "edit the readme", "the readme is edited");
     assert_eq!(
@@ -6543,8 +6604,7 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
         saying("second done"),
     ]);
     let mut surface = Surface::start_in(&repo, &home, &[], &mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
     turn(&mut surface, "edit the readme", "first done");
     // The person edits a file while the surface is idle.

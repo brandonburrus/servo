@@ -1,0 +1,20 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: "drawn_at(&View::from(&trusting(Some(0))), 40, 16)"
+---
+~/src/servo ⤷ main
+
+
+
+
+
+╭──────────────────────────────────────╮
+│ Project /Users/ada/src/servo is not  │
+│ trusted.                             │
+│ Trust this project?                  │
+│                                      │
+│ › Trust                              │
+│   Decline                            │
+╰──────────────────────────────────────╯
+
+claude-sonnet-5              Esc Decline

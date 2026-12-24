@@ -199,7 +199,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         leaving: false,
         shown: None,
         approval: None,
-        startup_pick: 0,
+        startup_pick: None,
         ticks: 0,
         adornment_ticks: 0,
         palette: palette(),
@@ -5042,7 +5042,7 @@ fn the_startup_question_replaces_the_prompt_field() {
     );
     let mut view = view(&blocks, &status);
     view.startup = Some(&question);
-    view.startup_pick = 1;
+    view.startup_pick = Some(1);
     let drawn = drawn_at(&view, 80, 24);
     assert!(
         drawn.contains("Project `/tmp/x` is not trusted."),
@@ -5056,7 +5056,7 @@ fn the_startup_question_replaces_the_prompt_field() {
         !drawn.contains("Shift+Enter"),
         "the prompt's hints are gone: {drawn}"
     );
-    assert!(drawn.contains("Enter Choose"), "{drawn}");
+    assert!(drawn.contains("Enter Confirm"), "{drawn}");
     assert!(drawn.contains("Esc Decline"), "{drawn}");
 }
 
@@ -5076,6 +5076,7 @@ fn a_long_detail_gives_up_rows_before_the_question_and_choices_do() {
     let mut view = view(&blocks, &status);
     view.startup = Some(&question);
     view.approving = true;
+    view.startup_pick = Some(0);
     let drawn = drawn_at(&view, 80, 24);
     assert!(drawn.contains("Run the whole command again?"), "{drawn}");
     for choice in ["› Deny", "Allow once", "Unsandboxed"] {
@@ -5142,24 +5143,95 @@ fn a_short_terminal_still_shows_the_startup_question() {
     view.startup = Some(&question);
     let drawn = drawn_at(&view, 64, 12);
     assert!(drawn.contains("Trust this project?"), "{drawn}");
-    assert!(drawn.contains("› Trust"), "{drawn}");
-    assert!(drawn.contains("Decline"), "{drawn}");
+    assert!(drawn.contains("  Trust"), "{drawn}");
+    assert!(drawn.contains("  Decline"), "{drawn}");
+}
+
+/// The surface with the project trust question up, and `pick` marked.
+fn trusting(pick: Option<usize>) -> App {
+    let mut app = App::new(
+        "claude-sonnet-5".to_owned(),
+        crate::history::History::at(None),
+    );
+    app.cwd = "~/src/servo".to_owned();
+    app.branch = Some("main".to_owned());
+    app.asking(StartupQuestion::new(
+        "Project /Users/ada/src/servo is not trusted.",
+        "Trust this project?",
+        vec!["Trust".to_owned(), "Decline".to_owned()],
+    ));
+    app.startup_pick = pick;
+    app
+}
+
+/// With nothing marked `Enter` takes nothing, so a row with no room for every key gives
+/// it up before the arrows, which are the way to answer. Once a choice is marked the
+/// row sheds from its front as any other does.
+#[test]
+fn a_narrow_status_row_keeps_the_startup_key_that_does_something() {
+    for (pick, kept, shed) in [
+        (None, "  ↑/↓ Choose  Esc Decline", "Enter"),
+        (Some(0), "  Enter Confirm  Esc Decline", "↑/↓"),
+    ] {
+        let drawn = drawn_at(&View::from(&trusting(pick)), 50, 24);
+        let row = drawn.lines().last().expect("the status row");
+        assert!(row.ends_with(kept) && !row.contains(shed), "{row}");
+    }
+}
+
+/// Which row is marked is said with a glyph and not only a colour, in a column the
+/// question keeps clear until then, so nothing moves under the reader's eye.
+#[test]
+fn marking_a_startup_choice_adds_its_mark_and_moves_nothing() {
+    for (width, height) in [(80, 24), (40, 16)] {
+        // Without the status row, which has room for different keys once one is marked.
+        let boxed = |pick| {
+            let drawn = drawn_at(&View::from(&trusting(pick)), width, height);
+            drawn.rsplit_once('\n').expect("a status row").0.to_owned()
+        };
+        let unmarked = boxed(None);
+        assert!(!unmarked.contains('›'), "{unmarked}");
+        for (pick, choice) in [(0, "Trust"), (1, "Decline")] {
+            let mark = format!("› {choice}");
+            let marked = boxed(Some(pick));
+            assert!(marked.contains(&mark), "{marked}");
+            assert_eq!(marked.replace(&mark, &format!("  {choice}")), unmarked);
+        }
+    }
 }
 
 #[test]
-fn the_startup_question_marks_the_first_choice_when_not_moved() {
-    let blocks = Vec::new();
-    let status = Status::Idle;
-    let question = StartupQuestion::new(
-        "Project `/tmp/x` is not trusted.",
-        "Trust this project?",
-        vec!["Trust".to_owned(), "Decline".to_owned()],
-    );
-    let mut view = view(&blocks, &status);
-    view.startup = Some(&question);
-    let drawn = drawn_at(&view, 80, 24);
-    assert!(drawn.contains("› Trust"), "{drawn}");
-    assert!(drawn.contains("  Decline"), "{drawn}");
+fn the_startup_question_opens_with_no_choice_marked() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(None)), 80, 24));
+}
+
+#[test]
+fn a_marked_startup_choice_carries_the_pointer() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(Some(0))), 80, 24));
+}
+
+#[test]
+fn the_startup_question_opens_with_no_choice_marked_at_forty_columns() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(None)), 40, 16));
+}
+
+#[test]
+fn a_marked_startup_choice_carries_the_pointer_at_forty_columns() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(Some(0))), 40, 16));
+}
+
+/// Nothing is marked at first, so the row has to say that an arrow comes before
+/// `Enter`.
+#[test]
+fn the_startup_questions_keys_say_how_to_answer_it() {
+    for pick in [None, Some(0)] {
+        let drawn = drawn_at(&View::from(&trusting(pick)), 80, 24);
+        let row = drawn.lines().last().expect("the status row");
+        assert!(
+            row.ends_with("↑/↓ Choose  Enter Confirm  Esc Decline"),
+            "{row}"
+        );
+    }
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use crossterm::event::Event as TerminalEvent;
 use servo_agent_sdk::{
     BlobRef, Capabilities, CommittedPayload, Denial, ErrorKind, Event, FinishReason, MsgId, ReqId,
     SessionId, Sha256Hex, StoppedBy, TurnId,
@@ -471,39 +472,234 @@ fn an_answered_request_closes_its_box_as_a_replay_would() {
     assert!(app.approval.is_none());
 }
 
-#[test]
-fn the_startup_question_starts_on_the_first_choice() {
+/// The project trust question, asked but not drawn yet.
+fn untrusted() -> App {
     let mut app = app();
-    assert_eq!(app.startup_choice(), None);
     app.asking(StartupQuestion::new(
         "Project `/tmp/x` is not trusted.",
         "Trust this project?",
         vec!["Trust".to_owned(), "Decline".to_owned()],
     ));
-    assert_eq!(app.startup_choice(), Some(true));
-    app.startup_move(false);
-    assert_eq!(
-        app.startup_choice(),
-        Some(false),
-        "moving up from the first choice wraps to the last"
-    );
-    app.startup_move(true);
-    assert_eq!(
-        app.startup_choice(),
-        Some(true),
-        "moving down from the last choice wraps to the first"
-    );
-    app.startup_move(true);
-    assert_eq!(app.startup_choice(), Some(false));
+    app
+}
+
+/// The project trust question, on screen long enough to be answered.
+fn trusting() -> App {
+    let mut app = untrusted();
+    app.settle(crate::view::Settled::default());
+    app.startup_drawn = app.startup_drawn.map(|at| at - SETTLE);
+    app
+}
+
+/// What the startup question makes of a key with nothing held.
+fn at_startup(app: &mut App, code: KeyCode) -> Option<bool> {
+    app.answer_startup(&TerminalEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 
 #[test]
-fn a_startup_question_without_choices_keeps_its_choice() {
-    let mut app = app();
-    app.asking(StartupQuestion::new("detail", "question", Vec::new()));
-    app.startup_move(true);
-    app.startup_move(false);
-    assert_eq!(app.startup_choice(), Some(true));
+fn the_startup_question_opens_with_nothing_marked_for_enter_to_take() {
+    let mut app = trusting();
+    assert_eq!(at_startup(&mut app, KeyCode::Enter), None);
+}
+
+#[test]
+fn the_first_arrow_marks_the_choice_at_the_end_it_comes_from() {
+    for (arrow, accepts) in [(KeyCode::Down, true), (KeyCode::Up, false)] {
+        let mut app = trusting();
+        assert_eq!(at_startup(&mut app, arrow), None);
+        assert_eq!(at_startup(&mut app, KeyCode::Enter), Some(accepts));
+    }
+}
+
+#[test]
+fn the_arrows_wrap_at_either_end_of_the_startup_choices() {
+    for (arrows, accepts) in [
+        ([KeyCode::Down, KeyCode::Down], false),
+        ([KeyCode::Down, KeyCode::Up], false),
+        ([KeyCode::Up, KeyCode::Down], true),
+        ([KeyCode::Up, KeyCode::Up], true),
+    ] {
+        let mut app = trusting();
+        for arrow in arrows {
+            at_startup(&mut app, arrow);
+        }
+        assert_eq!(
+            at_startup(&mut app, KeyCode::Enter),
+            Some(accepts),
+            "{arrows:?}"
+        );
+    }
+}
+
+/// The question can come up in the middle of a line, so what a line is typed with
+/// neither marks a choice nor takes or moves a marked one: no letter, space or digit, in
+/// either case, and no pasted text.
+#[test]
+fn typing_at_the_startup_question_marks_and_takes_nothing() {
+    let typed = ('a'..='z')
+        .chain('A'..='Z')
+        .chain('0'..='9')
+        .chain(" .,/!@é日".chars());
+    for typed in typed {
+        for held in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+            let key = TerminalEvent::Key(KeyEvent::new(KeyCode::Char(typed), held));
+            let mut app = trusting();
+            assert_eq!(app.answer_startup(&key), None, "{typed:?} {held:?}");
+            assert_eq!(app.startup_pick, None, "{typed:?} {held:?}");
+            at_startup(&mut app, KeyCode::Down);
+            assert_eq!(app.answer_startup(&key), None, "{typed:?} {held:?}");
+            assert_eq!(app.startup_pick, Some(0), "{typed:?} {held:?}");
+        }
+    }
+    let mut app = trusting();
+    let pasted = TerminalEvent::Paste("j \r\nk".to_owned());
+    assert_eq!(app.answer_startup(&pasted), None);
+    assert_eq!(at_startup(&mut app, KeyCode::Enter), None);
+}
+
+/// A key held with a modifier is one the prompt has a use for: `Shift+Enter` writes a
+/// new line, and some terminals send that as `Ctrl+J`.
+#[test]
+fn a_modified_key_neither_marks_nor_takes_a_startup_choice() {
+    for held in [
+        KeyModifiers::SHIFT,
+        KeyModifiers::CONTROL,
+        KeyModifiers::ALT,
+    ] {
+        for code in [KeyCode::Down, KeyCode::Char('j'), KeyCode::Char(' ')] {
+            let mut app = trusting();
+            app.answer_startup(&TerminalEvent::Key(KeyEvent::new(code, held)));
+            assert_eq!(
+                at_startup(&mut app, KeyCode::Enter),
+                None,
+                "{held:?} {code:?}"
+            );
+        }
+        let mut app = trusting();
+        at_startup(&mut app, KeyCode::Down);
+        let enter = TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, held));
+        assert_eq!(app.answer_startup(&enter), None, "{held:?} Enter");
+    }
+}
+
+#[test]
+fn no_keybinding_lets_a_typed_character_answer_the_startup_question() {
+    let (keymap, _) = crate::keymap_file::from_text(
+        r#"{
+            "picker": { "next": ["n", "j"], "previous": "p", "choose": "y" },
+            "approval": { "next": "n", "previous": "p", "choose": "y" }
+        }"#,
+    );
+    let keymap = Arc::new(keymap);
+    let rebound = || {
+        let mut app = trusting();
+        app.keymap = Arc::clone(&keymap);
+        app
+    };
+    for typed in "njpky ".chars() {
+        let mut app = rebound();
+        assert_eq!(at_startup(&mut app, KeyCode::Char(typed)), None);
+        assert_eq!(at_startup(&mut app, KeyCode::Enter), None, "{typed:?}");
+    }
+
+    let mut app = rebound();
+    at_startup(&mut app, KeyCode::Down);
+    assert_eq!(
+        at_startup(&mut app, KeyCode::Enter),
+        Some(true),
+        "a picker given only letters does not take the arrows from the question"
+    );
+}
+
+#[test]
+fn the_wheel_marks_no_startup_choice() {
+    for kind in [MouseEventKind::ScrollDown, MouseEventKind::ScrollUp] {
+        let mut app = trusting();
+        let notch = TerminalEvent::Mouse(MouseEvent {
+            kind,
+            column: 1,
+            row: 18,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.answer_startup(&notch), None);
+        assert_eq!(at_startup(&mut app, KeyCode::Enter), None, "{kind:?}");
+    }
+}
+
+/// A terminal that reports every key says when one goes back up, which is no second
+/// press of it.
+#[test]
+fn a_key_let_go_neither_marks_nor_takes_a_startup_choice() {
+    let released = |code| {
+        let mut key = KeyEvent::new(code, KeyModifiers::NONE);
+        key.kind = KeyEventKind::Release;
+        TerminalEvent::Key(key)
+    };
+    let mut app = trusting();
+    assert_eq!(app.answer_startup(&released(KeyCode::Down)), None);
+    assert_eq!(at_startup(&mut app, KeyCode::Enter), None);
+    at_startup(&mut app, KeyCode::Down);
+    assert_eq!(app.answer_startup(&released(KeyCode::Enter)), None);
+}
+
+/// Refusing needs no care: it works from the start and with any choice marked.
+#[test]
+fn escape_and_ctrl_c_decline_the_startup_question() {
+    let escape = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+    let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    for key in [escape, interrupt] {
+        let mut app = untrusted();
+        assert_eq!(
+            app.answer_startup(&TerminalEvent::Key(key)),
+            Some(false),
+            "{key:?}"
+        );
+        let mut app = trusting();
+        at_startup(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.answer_startup(&TerminalEvent::Key(key)),
+            Some(false),
+            "{key:?} over a marked choice"
+        );
+    }
+}
+
+/// An arrow and an `Enter` meant for what was on screen before the question must not
+/// answer it, so it takes neither until it has been there long enough to be read.
+#[test]
+fn a_startup_question_takes_no_answer_until_it_has_stood_on_screen() {
+    let mut app = untrusted();
+    let answer = |app: &mut App| {
+        at_startup(app, KeyCode::Down);
+        at_startup(app, KeyCode::Enter)
+    };
+    assert_eq!(answer(&mut app), None, "no frame has shown it");
+    app.settle(crate::view::Settled::default());
+    assert_eq!(answer(&mut app), None, "it has only just been drawn");
+
+    app.startup_drawn = app.startup_drawn.map(|at| at - SETTLE);
+    assert_eq!(
+        at_startup(&mut app, KeyCode::Enter),
+        None,
+        "the early arrow marked nothing"
+    );
+    app.settle(crate::view::Settled::default());
+    assert_eq!(
+        answer(&mut app),
+        Some(true),
+        "a later frame starts no new wait"
+    );
+}
+
+/// With no choice to mark there is nothing to accept, and declining still works.
+#[test]
+fn a_startup_question_without_choices_can_only_be_declined() {
+    let mut app = trusting();
+    app.startup = Some(StartupQuestion::new("detail", "question", Vec::new()));
+    for code in [KeyCode::Down, KeyCode::Up, KeyCode::Enter] {
+        assert_eq!(at_startup(&mut app, code), None, "{code:?}");
+    }
+    assert_eq!(at_startup(&mut app, KeyCode::Esc), Some(false));
 }
 
 #[test]
@@ -7848,21 +8044,6 @@ fn the_wheel_over_the_question_about_leaving_moves_its_row() {
     assert_eq!((pick(&app), app.scroll), (1, 10));
     assert!(notched(&mut app, true, 3));
     assert_eq!((pick(&app), app.scroll), (1, 12), "the transcript is above");
-}
-
-#[test]
-fn the_startup_wheel_stops_at_either_choice() {
-    let mut app = app();
-    app.asking(StartupQuestion::new(
-        "Trust?",
-        "It runs code.",
-        vec!["Yes".to_owned(), "No".to_owned()],
-    ));
-    app.startup_wheel(false);
-    assert_eq!(app.startup_choice(), Some(true));
-    app.startup_wheel(true);
-    app.startup_wheel(true);
-    assert_eq!(app.startup_choice(), Some(false));
 }
 
 #[test]

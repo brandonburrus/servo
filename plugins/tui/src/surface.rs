@@ -609,29 +609,9 @@ impl Shared {
                     Err(_) => continue,
                 },
             };
-            match event {
-                Input::Key(key) => {
-                    if key.kind == KeyEventKind::Release {
-                        continue;
-                    }
-                    let action = self.app().keymap.picker(&key);
-                    match action {
-                        Some(KeyAction::PickerCancel) => return Ok(Some(false)),
-                        Some(KeyAction::PickerChoose) => {
-                            return Ok(Some(self.app().startup_choice().unwrap_or(false)));
-                        }
-                        Some(KeyAction::PickerNext) => self.app().startup_move(true),
-                        Some(KeyAction::PickerPrevious) => self.app().startup_move(false),
-                        _ => {}
-                    }
-                }
-                Input::Mouse(mouse) => {
-                    if let Some(down) = notch(&mouse) {
-                        self.app().startup_wheel(down);
-                    }
-                }
-                Input::Resize(_, _) => {}
-                Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
+            let answer = self.app().answer_startup(&event);
+            if answer.is_some() {
+                return Ok(answer);
             }
         }
     }

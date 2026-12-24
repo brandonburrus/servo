@@ -177,8 +177,8 @@ pub(crate) struct View<'a> {
     /// The approval request, when the startup question is one: its whole command
     /// is drawn and scrolls before every choice is offered.
     pub(crate) approval: Option<&'a Approval>,
-    /// Which startup choice the reader is on.
-    pub(crate) startup_pick: usize,
+    /// Which choice of that question is marked, which is none until the reader marks one.
+    pub(crate) startup_pick: Option<usize>,
     /// How many ticks the surface has counted while busy, which is where the
     /// transcript's spinner positions come from.
     pub(crate) ticks: u64,
@@ -309,8 +309,8 @@ impl<'a> From<&'a App> for View<'a> {
                 .or_else(|| app.approval.as_ref().map(|approval| &approval.question))
                 .or_else(|| leaving.map(|leaving| &leaving.question)),
             startup_pick: match (&app.approval, leaving) {
-                (Some(approval), _) => approval.pick,
-                (None, Some(leaving)) => leaving.pick,
+                (Some(approval), _) => Some(approval.pick),
+                (None, Some(leaving)) => Some(leaving.pick),
                 (None, None) => app.startup_pick,
             },
             approving: app.approval.is_some(),
@@ -795,11 +795,18 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             palette.style(Role::Dim),
         )]);
     }
-    let keys: Vec<Piece> = control_hints(view)
+    let keys = control_hints(view)
         .iter()
-        .map(|hint| hint_piece(palette, hint))
+        .map(|hint| match hint_piece(palette, hint) {
+            // With no choice marked there is nothing to confirm, so a row with no room
+            // for every key gives this one up before the arrows that mark one.
+            piece if hint.verb == CONFIRM && view.startup_pick.is_none() => {
+                RightPiece::sheds_first(piece)
+            }
+            piece => RightPiece::durable(piece),
+        })
         .collect();
-    draw_row(frame, area, GAP, left, keys);
+    draw_row_inner(frame, area, GAP, left, keys);
 }
 
 /// A hint as the row draws it: each cap bright, the chord joined with a dim `+`, and
@@ -816,6 +823,9 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
     piece.push(Span::styled(hint.verb.to_owned(), palette.style(Role::Dim)));
     piece
 }
+
+/// What `Enter` does to the startup question.
+const CONFIRM: &str = "Confirm";
 
 /// One control the status row teaches: the keys that do it, and what it does.
 struct Hint {
@@ -834,9 +844,9 @@ struct Hint {
 /// instead, closed with `Esc` alone — a picker holds the whole surface and is
 /// moved through with `j`/`k` and closed with `Esc`, a floated answer is closed with
 /// `Esc` and has its scroll keys on its own top edge, a page does the same and says
-/// whether `Esc` closes it or only leaves the row it opened, a startup question takes
-/// `j`/`k` to move and `Enter`/`Esc` to choose or decline, and the field — the focus
-/// nearly all of the time — takes `Shift+Enter` for a new line and `Ctrl+O` for a
+/// whether `Esc` closes it or only leaves the row it opened, a startup question takes the
+/// arrows to choose and `Enter`/`Esc` to confirm or decline, and the field, the focus
+/// nearly all of the time, takes `Shift+Enter` for a new line and `Ctrl+O` for a
 /// command's output. `Ctrl+Enter` joins them only while a turn is running, because
 /// that is the one time it changes what the next line does, and it names the one
 /// thing `Enter` does not. A verb starts with a capital, like every other word the
@@ -883,29 +893,39 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         })
     };
     if view.startup.is_some() {
-        let decline = if view.leaving { "Cancel" } else { "Decline" };
-        let (previous, next, choose, leave, refuse) = if view.approving {
+        let approval = (
+            KeyAction::ApprovalPrevious,
+            KeyAction::ApprovalNext,
+            KeyAction::ApprovalChoose,
+        );
+        let ((previous, next, choose), leave, [mark, take, refuse]) = if view.approving {
             (
-                KeyAction::ApprovalPrevious,
-                KeyAction::ApprovalNext,
-                KeyAction::ApprovalChoose,
+                approval,
                 KeyAction::ApprovalDeny,
-                "Deny",
+                ["Move", "Choose", "Deny"],
+            )
+        } else if view.leaving {
+            (
+                (
+                    KeyAction::PickerPrevious,
+                    KeyAction::PickerNext,
+                    KeyAction::PickerChoose,
+                ),
+                KeyAction::PickerCancel,
+                ["Move", "Choose", "Cancel"],
             )
         } else {
             (
-                KeyAction::PickerPrevious,
-                KeyAction::PickerNext,
-                KeyAction::PickerChoose,
+                approval,
                 KeyAction::PickerCancel,
-                decline,
+                ["Choose", CONFIRM, "Decline"],
             )
         };
-        // Only the question the surface asks of a person who might type a line is
-        // answered by arrows alone: `j` and `k` are text in an approval request.
+        // What grants something can come up under a line being typed, where `j` and `k`
+        // are text: only the question about leaving teaches them.
         return [
-            moving(keys, previous, next, !view.approving),
-            hint(choose, "Choose"),
+            moving(keys, previous, next, view.leaving).map(|hint| Hint { verb: mark, ..hint }),
+            hint(choose, take),
             hint(leave, refuse),
         ]
         .into_iter()
@@ -2247,7 +2267,7 @@ fn approval_footer(
             }
             continue;
         }
-        let selected = index == view.startup_pick;
+        let selected = view.startup_pick == Some(index);
         let text = format!("{} {choice}", if selected { "›" } else { " " });
         for part in wrap(&text, inner) {
             lines.push((part, if selected { Role::Accent } else { Role::Prose }));
@@ -2285,7 +2305,7 @@ fn plain_startup(
     // Where each choice ends, to say afterwards how many are in view.
     let mut ends = Vec::with_capacity(question.choices.len());
     for (index, choice) in question.choices.iter().enumerate() {
-        let selected = index == view.startup_pick;
+        let selected = view.startup_pick == Some(index);
         let text = format!("{} {choice}", if selected { "›" } else { " " });
         for part in wrap(&text, inner) {
             lines.push((part, if selected { Role::Accent } else { Role::Prose }));

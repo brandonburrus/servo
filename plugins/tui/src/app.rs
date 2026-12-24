@@ -1242,8 +1242,12 @@ pub(crate) struct App {
     pub(crate) page: Option<crate::pager::Pager>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
-    /// Which startup choice the reader is on.
-    pub(crate) startup_pick: usize,
+    /// Which startup choice is marked. None is until an arrow marks one: the question
+    /// can come up under a line being typed, and an `Enter` meant for that line must
+    /// find nothing to take.
+    pub(crate) startup_pick: Option<usize>,
+    /// When a frame first showed the startup question.
+    startup_drawn: Option<Instant>,
     /// Whether the surface is done.
     pub(crate) quit: bool,
     /// Whether the person asked to leave, which the loop answers: only the session
@@ -1381,7 +1385,8 @@ impl App {
             aside: None,
             page: None,
             startup: None,
-            startup_pick: 0,
+            startup_pick: None,
+            startup_drawn: None,
             quit: false,
             leave: false,
             leaving: None,
@@ -1444,40 +1449,47 @@ impl App {
             Conversation::safe(choice);
         }
         self.startup = Some(question);
-        self.startup_pick = 0;
+        self.startup_pick = None;
+        self.startup_drawn = None;
     }
 
-    /// Move the startup choice, wrapping at either end.
-    pub(crate) fn startup_move(&mut self, down: bool) {
-        let Some(question) = &self.startup else {
+    /// Mark the startup choice below, or the one above, wrapping at either end: with none
+    /// marked, the first going down and the last going up.
+    fn mark_startup(&mut self, down: bool) {
+        let choices = self.startup.as_ref().map(|question| &question.choices);
+        let Some(last) = choices.and_then(|choices| choices.len().checked_sub(1)) else {
             return;
         };
-        let count = question.choices.len();
-        if count == 0 {
-            return;
+        self.startup_pick = Some(match (self.startup_pick, down) {
+            (Some(pick), true) if pick < last => pick + 1,
+            (_, true) => 0,
+            (Some(pick), false) if pick > 0 => pick - 1,
+            (_, false) => last,
+        });
+    }
+
+    /// What the terminal said while the startup question is up, and the answer it gave:
+    /// `true` takes the first choice and `false` declines.
+    ///
+    /// Only a key marks a choice. The wheel does not, as it does not over an approval:
+    /// a scroll nobody meant must not change what `Enter` grants.
+    pub(crate) fn answer_startup(&mut self, event: &crossterm::event::Event) -> Option<bool> {
+        let key = event.as_key_event()?;
+        if key.kind == KeyEventKind::Release {
+            return None;
         }
-        self.startup_pick = if down {
-            (self.startup_pick + 1) % count
-        } else {
-            (self.startup_pick + count - 1) % count
-        };
-    }
-
-    /// Move the startup choice one notch of the wheel, stopping at either end.
-    pub(crate) fn startup_wheel(&mut self, down: bool) {
-        let last = self
-            .startup
-            .as_ref()
-            .map_or(0, |question| question.choices.len().saturating_sub(1));
-        self.startup_pick = match down {
-            true => (self.startup_pick + 1).min(last),
-            false => self.startup_pick.saturating_sub(1),
-        };
-    }
-
-    /// The choice the reader picked, the first being acceptance.
-    pub(crate) fn startup_choice(&self) -> Option<bool> {
-        self.startup.as_ref().map(|_| self.startup_pick == 0)
+        match self.keymap.startup(&key)? {
+            // Declining grants nothing, so it need not wait to be meant.
+            KeyAction::PickerCancel => return Some(false),
+            // Until it has stood long enough to be read, an arrow and an `Enter` are the
+            // ones meant for what was on screen before it.
+            _ if self.startup_drawn.is_none_or(|at| at.elapsed() < SETTLE) => {}
+            KeyAction::ApprovalChoose => return self.startup_pick.map(|pick| pick == 0),
+            KeyAction::ApprovalNext => self.mark_startup(true),
+            KeyAction::ApprovalPrevious => self.mark_startup(false),
+            _ => {}
+        }
+        None
     }
 
     /// Point the title row at the workspace the session actually runs in.
@@ -1643,6 +1655,9 @@ impl App {
         self.force_stop_shown = self.force_stop && settled.force_stop_shown;
         if let Some(screen) = &mut self.agents {
             screen.settle();
+        }
+        if self.startup.is_some() {
+            self.startup_drawn.get_or_insert_with(Instant::now);
         }
         self.answer_top = settled.answer_top;
         self.dirty = self.blocks.len();
