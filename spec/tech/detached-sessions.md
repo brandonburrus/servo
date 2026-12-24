@@ -240,7 +240,8 @@ the model as an [agent's answer](subagents.md#results) does: in its own message 
 delimiters with a random token, with the name. In `auto` it is never evidence that the owner asked
 for anything, and hooks are told that it is not the owner's. A name has at most 40 letters, digits,
 and `-_./#:`. `servo run` takes `--from` as well, so a trigger can start a session with outside text.
-Automations will use this for every trigger.
+[Automations](automations.md#where-a-run-goes) use this for every trigger. For them, sending also takes limits and whether to wait or refuse, which hold for the
+turns that message starts.
 
 ## The connection
 

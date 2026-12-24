@@ -47,13 +47,15 @@ If the failure is a flaky test, say so and change nothing.
 | `goes_to` | `new`, `continue`, or `dispatch` ([below](#where-a-run-goes)) | `new` |
 | `worktree` | Whether a new session gets one | `false` |
 | `when_asked` | `wait` or `refuse`, for what is not allowed yet | `wait` |
-| `wait_for` | How long a question waits before it is refused | `24h` |
+| `wait_for` | How long a question waits before it is refused, also while a surface is attached | `24h` |
 | `model`, `effort`, `agent`, `permissions` | As the flags of `servo run` | The owner's config |
 | `limits` | See [limits](#limits) | See there |
 | `missed` | `once` or `skip`, for a time at which the machine was off or asleep | `once` |
 | `tell` | `always`, `problems`, or `never`. A question always tells | `problems` |
 
 - **Only this folder counts.** A project cannot bring an automation, trusted or not.
+- **A project's instructions still apply** in a run, as in any session in `cwd`: its `AGENTS.md`,
+  skills, config, and hooks, as they are at that time. The page that turns an automation on says so.
 - **An unknown key or a bad value** turns the automation off and says why. The others go on.
 
 ## What starts it
@@ -65,7 +67,7 @@ If the failure is a flaky test, say so and change nothing.
 | `github: {...}` | When a check fails (`ci_failed`), a review is asked for (`review_requested`), an issue or pull request gets a label (`labeled`), or a comment is written (`commented`) |
 | `git: { branch: main }` | When a branch in `cwd` has new commits |
 | `files: { paths: ["docs/**"] }` | When matching files change, once they have been still for 10 seconds |
-| `session: { ends: true }` | When a session of the owner's in `cwd` finishes. One that an automation started never counts |
+| `session: { ends: true }` | When a session of the owner's in `cwd` has ended: its [host](detached-sessions.md#when-a-host-ends) is gone. A pause between two turns is not an end |
 
 **All but the times are checks**: something that is asked again and again and answers with items.
 Four come with Servo, and `check` runs a script. `every` sets how often, 5 minutes unless it says
@@ -80,27 +82,48 @@ write it.
 {"id": "order-4182", "title": "Price fell below 40", "text": "The price of X is 38.90.", "url": "https://..."}
 ```
 
-- **It prints one JSON object on each line**, at most 20 for one check and 16 KiB each. `id` is what
-  makes an item new. Servo remembers the last 1,000.
+- **It prints one JSON object on each line**, of at most 16 KiB. `id` is what makes an item new.
+  Servo remembers the last 1,000. The first 20 new ones of a check are taken, and the rest are new
+  again at the next one.
 - **What the first check finds is remembered and starts nothing**, so turning one on does not start
-  twenty runs. `servo automation run` starts one by hand.
-- **It has 60 seconds**, a folder of its own for notes (`SERVO_AUTOMATION_STATE`), and no way to
-  call the model.
-- **It runs in the sandbox** and writes only to that folder. It has no network and no secrets unless
-  the automation names them with `hosts: [api.example.com]` and `secrets: [shop-token]`. A secret
-  arrives as a variable of the same name in capitals. Both are shown when the owner approves the
-  file.
+  twenty runs. Turning it on again counts as a first check when it was off for more than a day.
+  `servo automation run` starts one by hand.
+- **It has 60 seconds**, and a folder of its own for notes (`SERVO_AUTOMATION_STATE`), which is also
+  its working folder.
+- **It has a sandbox made for it**, stricter than a session's. It writes only to its notes. It reads
+  the system, its own file, and what the automation names with `reads: [~/data/prices.csv]`, and
+  nothing else in the owner's home or the project. So it cannot import code that something else can
+  change.
+- **Its interpreter is fixed when it is approved**: the program that `#!` leads to, by its whole
+  path. `env` is resolved then. One inside a project or another folder that commands can write is
+  refused.
+- **It has no network and no secrets** unless the automation names them: `hosts: [api.example.com]`,
+  which means port 443, and `secrets: [shop-token]`, each as a variable of the same name in
+  capitals. The owner's own denied hosts still win. A script with a host can send that host anything
+  it can read, and the page says so.
+- **Of the owner's environment it gets** `PATH`, `HOME`, `LANG`, and `TZ`, and no more.
 - **After 5 failures in a row** the automation is turned off, and the owner is told with the
   script's last line of error.
 
 ### GitHub
 
 It asks with the login of the owner's `gh`, and does not work without one. Servo's own code does it,
-outside the sandbox, and only reads.
+outside the sandbox, and only reads. The `gh` it uses is found when the automation is turned on, and
+has to be in a folder that commands cannot write.
 
-**Only people who can write to the repository count**, unless the automation says `by: anyone`. On a
-public repository anyone can write a comment, and what they write is what the model then reads. `by:
-anyone` is refused where there is no sandbox.
+**Only text by people who can write to the repository counts**, unless the automation says `by:
+anyone`. That is asked of whoever wrote each text and not of whoever caused the event. When a member
+labels a stranger's issue, the run learns the number, the label, and who set it, and that the title
+and text were left out because of who wrote them. `by: anyone` is refused where there is no sandbox.
+
+### What never starts a run
+
+- **What an automation did itself.** Servo cannot see each comment or push a run makes, so it goes
+  by who and when. Passed over are events on GitHub by the owner's own login while a run of any
+  automation was going, or within a minute of its end; commits that a branch gained, and files that
+  changed, in that time and folder; and the end of a session that an automation started or last
+  wrote to. The log names each one it passed over, since now and then it is something the owner did.
+- **What was there already** when the automation was turned on.
 
 ## Where a run goes
 
@@ -116,25 +139,42 @@ characters of its last answer. It answers with one of those numbers, `new`, or `
 
 - **It can do nothing else.** It has no commands, sees no other session, and its answer has to be
   one of those. Anything else counts as `new`.
-- **The model** is `model.decision`, else `model.summarizer`. It costs well under a cent and counts
-  toward the automation's day.
+- **The model** is `model.decision`, else `model.summarizer`. It costs well under a cent, counts
+  toward the automation's day, and is asked at most 100 times in one.
 - **`none`** starts nothing, and is in the automation's log with the reason.
-- An item for a session that is working waits there for its turn.
+
+**What an earlier run was allowed does not carry over.** A turn that an item starts ignores what the
+owner answered with `this session` in an earlier one, in a session that goes on as well as in one
+that dispatch chose. When `session: <id>` names one of the owner's, the stricter of its mode and the
+automation's holds for that turn. A hostile item could otherwise ask to go where a push was allowed
+last week.
 
 **The item is never the owner speaking.** The task in the file is the owner's, since they approved
 it. The item arrives marked as coming from somewhere else, as
 [`--from`](detached-sessions.md#sending-from-a-script) does, and so does the last run's answer.
 
+**An item for a session that is busy waits** for the turn to end. One for a session that waits for
+the owner waits with it, for as long as `wait_for`, and then goes to a new session. Its limits and
+its `when_asked` go with each message, which `servo session send` gains for this.
+
 ## When nobody is there
 
-- **A run has the owner's own rules, mode, and sandbox**, and nothing more. The file can only make
-  them stricter.
+- **A run has the owner's own rules, mode, and sandbox.** `permissions` in the file can only make
+  the mode stricter.
 - **`when_asked: wait`** stops the run at the question and tells the owner. It goes on when they
   answer, from any surface. After `wait_for` the answer is no, and the run goes on with that.
 - **`when_asked: refuse`** answers no at once. The model is told that nobody is there, and may find
   another way.
 - **Nothing is approved by itself**, in either.
-- **A run can start agents**, inside its limits. It cannot make, change, or start an automation.
+- **A run can start agents and jobs**, inside its limits, and they end with it. It cannot make,
+  change, or start an automation.
+
+### When a run ends
+
+A run ends when its session has [finished](detached-sessions.md#what-counts-as-running), or at a
+limit, a failure, or a stop. **Then everything it started ends too**, agents and jobs included, so
+nothing goes on spending. Its limits also hold for any later turn in that session that the owner did
+not start.
 
 ### Limits
 
@@ -146,32 +186,47 @@ it. The item arrives marked as coming from somewhere else, as
 | `time` | 1 hour, without the time it waits for the owner | The run stops |
 | `automations.day_cost` in config | 25 USD for all of them in a day | The same as `day_cost`, for all |
 
+- **A run sets its whole `cost` aside** from the day when it starts, and gives back what it did not
+  use at its end. So a day costs no more than its limit, but for what the requests in flight use. A
+  run that waits keeps its share.
 - **One run at a time** for each automation. Others wait in line, at most 10, and the oldest goes
   when an eleventh comes, which its log says. A run that waits for the owner does not hold up the
-  line, and at most 5 can wait like that.
-- **A model with no known price** needs `tokens` in place of `cost`, or the automation is refused.
+  line. At most 5 can wait like that, and until one ends no other starts.
+- **A model with no known price** needs `tokens` and `day_tokens` in place of the two costs, or the
+  automation is refused.
 - **They cannot be left out**, only changed.
 
 ## Making one
 
 **In a conversation.** The owner asks for it, and the model writes the file and any script in the
-session's own temporary folder, tries the script there, and calls `automation propose <file>`. The
-owner then sees one page:
+session's own temporary folder, tries the script there, and calls `automation propose <file>`.
+**Servo reads both once, and everything after that uses this copy**: the page, the digest, and what
+is saved. The model can change its own files and change nothing. A link, or a script named with a
+path, is refused.
+
+The owner then sees one page:
 
 - when it runs, in words, with the next three times
-- the task and the script, whole
-- what the script may reach, and which secrets it is given
+- the task and the script, whole, with long lines wrapped and hidden characters spelled out
+- **every setting**, with those that differ from the default first: the folder, what it may reach
+  and read, which secrets it is given, `by: anyone`, the agent it runs as, a session it goes on in,
+  whether it waits, and whether it tells
+- that the project's instructions and hooks apply as they are at the time
 - what it may cost at most in a day
+- what is different, when there is one with that name
 - `Save and turn on`, `Save`, or `No`, with `No` selected. The first two work only after the end of
   the page has been shown
 
 Only a session with an owner there can propose one, and never an agent or a run of an automation.
+**Without a sandbox, a script that the model wrote cannot be proposed.** The owner can still add one
+by hand.
 
 **By hand.** Any editor works, or `servo automation add <name>`, which opens one on a template.
 
-**What was approved is what runs.** Turning one on records a digest of the file and its script. When
-either changes, by whoever, it stops, and its state says `changed`. `servo automation enable` shows
-what is different and asks again.
+**What was approved is what runs.** Turning one on records a digest of the file, its script, the
+interpreter, and the definition that `agent` names. The service reads the script, checks it, and
+runs that copy. When any of them changes, by whoever, the automation stops, and its state says
+`changed`. `servo automation enable` shows the same page with what is different, and asks again.
 
 ## Commands
 
@@ -201,12 +256,14 @@ Mac, and a systemd user unit on Linux.
 - **It is installed when the first automation is turned on**, after a line that says so, and removed
   when the last is turned off.
 - **It holds nothing that would be lost.** A run is a session with its own host, started as `servo
-  run --detach` does. When the service stops, they go on, and only new runs wait. It has no provider
-  key. A dispatch question is asked by a process of its own that then ends.
+  run --detach` does. When the service stops, they go on, and only new runs wait. The line is on
+  disk. An item counts as seen only once it is in the log of a session, or was turned away.
 - **After sleep or a restart** it looks at what was missed. Each automation with `missed: once` runs
-  once, however many times passed.
+  once, however many times passed. A run that a restart cut off is reported, and is not repeated.
 - **It has the owner's environment**, read from their login shell when it starts, as the [Mac
-  app](mac-app.md#carrying-servo) does.
+  app](mac-app.md#carrying-servo) does, for the sessions it starts. A provider key in it is used by
+  those and never by the service or a check. A dispatch question is asked by a process of its own
+  that then ends.
 - **One at a time.** A lock makes a second one end. `servo doctor` says whether it runs.
 - **After an update of Servo** it starts again by itself, once no check is running.
 
@@ -216,22 +273,26 @@ Mac, and a systemd user unit on Linux.
   name and the item's `id`. Lists show the name.
 - **Each automation has a log**, `~/.servo/automations/log/<name>.jsonl`: every item, where it went
   and why, the session, how it ended, and what it cost. It keeps the last 1,000 lines.
-- **`state.json`** in the same folder has the digests, the items seen, and the day's totals.
+- **`state.json`** in the same folder has the digests, the line, the items seen, what runs caused,
+  and the day's totals. Only one process writes it, under a lock. When it is missing or cannot be
+  read, every automation is off until the owner turns it on again.
 
 ## Security
 
-- **The model cannot make one alone.** The Servo home is closed to commands by the `macos` sandbox,
-  and `automation propose` asks the owner. Without a sandbox, as on Linux today, a command can write
-  to that folder, though not turn anything on without also forging the digest in `state.json`. The
-  docs say so.
-- **What a stranger wrote is the main danger**: a comment, a web page a script read, a commit
+- **The model cannot make one alone.** The `macos` sandbox closes Servo's home and the folders of
+  launchd to commands, also when the workspace holds them, and `automation propose` asks the owner.
+- **Without a sandbox, as on Linux until `F39`, that is not so.** A command there can write these
+  files, turn an automation on, or install a service of its own, as it can do anything else that the
+  owner can. What is left is that the owner sees each run in the lists. The docs say this before
+  they say how to turn one on there.
+- **What a stranger wrote is the main danger**: a comment, a web page that a script read, a commit
   message. It is marked, the sandbox and the owner's rules hold, only people who can write count by
-  default, and the day has a limit.
-- **On Linux** a script and a run have no sandbox until `F39`. `by: anyone`, `hosts`, and `secrets`
-  are refused there until then.
+  default, nothing allowed earlier carries over, and the day has a limit.
 - **An answer carried from run to run** could carry a stranger's instructions with it. It is marked
-  in the same way, and `continue` keeps everything, which the docs name as the reason to prefer
-  `new` for anything a stranger can reach.
+  in the same way. `continue` keeps everything, which the docs name as the reason to prefer `new`
+  for anything a stranger can reach.
+- **Running as the owner on GitHub**: a run that comments or pushes does so with the owner's login.
+  The docs say to add an `ask` rule for `gh` and `git push` where that should not happen unseen.
 
 ## Failure modes
 
@@ -244,6 +305,9 @@ Mac, and a systemd user unit on Linux.
 | The clock changes | A time that is skipped runs once. One that comes twice runs the first time |
 | The service cannot be installed | `enable` fails and says why. `run` still works |
 | The disk is nearly full | No run starts |
+| A run's host crashes | The run is `failed` in the log, and its share of the day is given back but for what was spent |
+| The session to go on in was deleted, or is held by another process | A new one is made, and the log says why |
+| The model that dispatch needs is not there | The item goes to a new session |
 
 ## Performance targets
 
@@ -262,13 +326,13 @@ clock that the test moves.
 |---|---|
 | File | Each key; a bad one; changed by hand while on; two automations with one script |
 | Times | Each form; a day the clock changes; asleep over one time and over many, with `once` and `skip` |
-| Checks | New, seen, and first items; 21 items; a line that is not JSON; a timeout; 5 failures; a script that writes elsewhere, uses the network, and reads a secret, allowed and not |
-| Ready-made | Each event of GitHub, from someone who can write and someone who cannot; `gh` logged out; a branch, files, and a session that ends; a session of an automation starts nothing |
-| Where it goes | Each `goes_to`; dispatch to a session, to a new one, to none, and with an answer that is not allowed; an item that tells the dispatcher what to do; a session that is working |
+| Checks | New, seen, and first items; 21 items; a script that imports a file of the project, reads the owner's home, and has a changed interpreter; a line that is not JSON; a timeout; 5 failures; a script that writes elsewhere, uses the network, and reads a secret, allowed and not |
+| Ready-made | Each event of GitHub, from someone who can write and someone who cannot; a stranger's issue that a member labels; a run that comments, pushes to the branch it watches, and changes the files it watches; a session that pauses and one that ends; `gh` logged out; a branch, files, and a session that ends; a session of an automation starts nothing |
+| Where it goes | Each `goes_to`; dispatch to a session, to a new one, to none, and with an answer that is not allowed; an item that tells the dispatcher what to do; a session that is working, and one that waits for the owner; a session where the owner allowed something before; a session of the owner's with a looser mode |
 | Nobody there | `wait` answered later, from the terminal and from a notification; `wait` that runs out; `refuse`; an agent that asks |
-| Limits | Each one; the eleventh in line; five that wait; a model with no price |
-| Making one | Proposed and approved, saved, and refused; from an agent, from a run, and headless; a script that changed after approval |
-| Service | Installed and removed; killed during a run and during a check; a restart; a second one; an update |
+| Limits | Each one; a day that five waiting runs and one more would pass; an agent and a job that outlive the run; a turn after the run that nobody asked for; the eleventh in line; the sixth that waits; the 101st dispatch; a model with no price |
+| Making one | Proposed and approved, saved, and refused; files that change while the page is open; a link; hidden characters; every setting on the page; a changed agent definition; without a sandbox; from an agent, from a run, and headless; a script that changed after approval |
+| Service | Items in line through an update and a restart; a `state.json` that is missing, broken, or written twice; installed and removed; killed during a run and during a check; a restart; a second one; an update |
 
 ## Decisions
 
@@ -280,6 +344,9 @@ clock that the test moves.
 | No webhook yet | The owner's choice. Nothing listens for a call from outside |
 | Files, not entries in config | A task is text, and one file can be read, shared, and kept in version control |
 | Never from a project | A repository must not start work, or spend money, on the owner's machine |
+| Nothing allowed earlier holds for a new item | What the owner allowed was for what they saw |
+| A check reads almost nothing | It runs again and again with nobody there, and code it could import could be changed later |
+| A run takes its agents and jobs with it | Its limits would otherwise end before its spending |
 | Changed means off | What runs without the owner has to be what the owner saw |
 | Limits have defaults and cannot be left out | Nobody watches |
 | One service, only when needed | Checks need something that waits. [ADR-0083](../adr/0083-automations-run-from-a-small-service.md) |
