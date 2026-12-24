@@ -1,4 +1,4 @@
-use servo_agent_sdk::{ContextEdit, ContextInfo};
+use servo_agent_sdk::{ContextEdit, ContextInfo, SummarizerRequest};
 
 use super::*;
 use crate::compact::Outcome;
@@ -34,26 +34,82 @@ async fn each_stretch_of_work_is_replaced_and_what_was_said_stays() {
     );
 }
 
-/// The message the work followed is what makes the work make sense, so it is read
-/// too, marked as not to be summarized; the answer after it is not.
+/// What the summarizer is told around the work, and the work itself.
+fn parts(request: &SummarizerRequest) -> (&str, &str) {
+    request
+        .input
+        .split_once("The work to summarize:")
+        .expect("two parts")
+}
+
+/// The message the work followed is what makes the work make sense, and the reply
+/// after it is what the summary stands beside, so both are read, marked as not to
+/// be summarized, and neither is replaced.
 #[tokio::test]
-async fn the_summarizer_reads_the_work_and_the_message_it_followed() {
+async fn the_summarizer_reads_the_work_and_the_messages_around_it() {
     let session = Fake::new(working_conversation(), answers("done"));
 
     messages(&*session).await.expect("compacts");
 
     let asked = session.asked.lock().unwrap();
-    let input = &asked[0].input;
-    let (context, work) = input
-        .split_once("The work to summarize:")
-        .expect("two parts");
-    assert!(context.contains("for context only") && context.contains("[msg_1]"));
+    let (context, work) = parts(&asked[0]);
+    let (before, after) = context.split_once("The reply").expect("the reply is told");
+    assert!(before.contains("for context only") && before.contains("[msg_1]"));
+    assert!(after.contains("for context only") && after.contains("[msg_4]"));
     assert!(work.contains("[msg_2]") && work.contains("[msg_3]"));
-    assert!(
-        !input.contains("[msg_4]"),
-        "the answer stays, so it is not read"
-    );
+    assert!(!work.contains("[msg_1]") && !work.contains("[msg_4]"));
     assert!(asked[0].instructions.contains("one stretch"));
+    let edits = session.edits.lock().unwrap();
+    assert_eq!(edits[0].msg_ids, ids(&["msg_2", "msg_3"]));
+}
+
+/// A turn that was steered or cut short has no reply, and one the model is no longer
+/// shown is not beside the summary.
+#[tokio::test]
+async fn work_with_no_reply_beside_it_is_summarized_without_one() {
+    let turn = |answer| {
+        conversation().with_entries(vec![
+            entry("msg_1", "user", 10),
+            call("msg_2", 5_000),
+            answer,
+            entry("msg_4", "user", 10),
+        ])
+    };
+    let dropped = turn(entry("msg_3", "assistant", 10))
+        .with_edits(vec![ContextEdit::drop_messages(ids(&["msg_3"]))]);
+
+    for info in [turn(call("msg_3", 5_000)), dropped] {
+        let session = Fake::new(info, answers("done"));
+        messages(&*session).await.expect("compacts");
+
+        let asked = session.asked.lock().unwrap();
+        let (context, _) = parts(&asked[0]);
+        assert!(context.contains("[msg_1]"), "{context}");
+        assert!(!context.contains("The reply"), "{context}");
+    }
+}
+
+#[tokio::test]
+async fn work_split_by_a_pin_is_read_with_the_reply_on_both_sides() {
+    let info = conversation()
+        .with_entries(vec![
+            entry("msg_1", "user", 10),
+            call("msg_2", 5_000),
+            call("msg_3", 5_000),
+            call("msg_4", 5_000),
+            entry("msg_5", "assistant", 10),
+            entry("msg_6", "user", 10),
+        ])
+        .with_edits(vec![ContextEdit::pin(ids(&["msg_3"]))]);
+    let session = Fake::new(info, answers("done"));
+
+    messages(&*session).await.expect("compacts");
+
+    let asked = session.asked.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    for request in asked.iter() {
+        assert!(parts(request).0.contains("[msg_5]"), "{}", request.input);
+    }
 }
 
 #[test]
@@ -225,5 +281,32 @@ async fn work_larger_than_the_summarizers_window_is_cut_in_the_middle() {
         assert!(asked.input.len() <= 8_192, "{}", asked.input.len());
         assert!(asked.input.contains("left out to fit"));
         assert!(asked.input.starts_with("The message the work followed"));
+    }
+}
+
+/// The messages around the work are held to their own share, so long ones leave room
+/// for it and cutting the work never takes them or a heading with it.
+#[tokio::test]
+async fn long_messages_around_the_work_leave_room_for_it() {
+    let info = conversation()
+        .with_entries(vec![
+            entry("msg_1", "user", 30_000),
+            call("msg_2", 30_000),
+            entry("msg_3", "assistant", 30_000),
+            entry("msg_4", "user", 10),
+        ])
+        .with_summarizer_limit(Some(4_096));
+    let session = Fake::new(info, answers("done"));
+
+    messages(&*session).await.expect("compacts");
+
+    let asked = session.asked.lock().unwrap();
+    let input = &asked[0].input;
+    assert!(input.len() <= 8_192, "{}", input.len());
+    let (context, work) = parts(&asked[0]);
+    assert!(work.len() > 8_192 / 3, "{}", work.len());
+    for (part, id) in [(context, "msg_1"), (context, "msg_3"), (work, "msg_2")] {
+        assert!(part.contains(&format!("[{id}]")), "{input}");
+        assert!(part.contains(&format!("end of {id}")), "{input}");
     }
 }

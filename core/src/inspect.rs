@@ -82,12 +82,22 @@ fn damage(damaged: &[usize]) -> Option<String> {
 /// and the records of its calls are not attributed to anyone.
 pub(crate) fn inspect(events: &[Event]) -> Inspection {
     let snapshot = fold(events.iter().cloned());
+    // The endpoint that was last asked says how much of the reasoning is sent back.
+    let echo = events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.payload {
+            EventPayload::ModelRequest { dialect, .. } => Some(dialect.reasoning_echo),
+            _ => None,
+        })
+        .unwrap_or_default();
     let held: HashMap<MsgId, (&'static str, usize)> = sized(
         snapshot
             .messages
             .iter()
             .enumerate()
             .map(|(at, message)| (snapshot.ids.get(at).and_then(Option::as_ref), message)),
+        echo,
     )
     .into_iter()
     .map(|size| (size.id, (size.role, size.bytes)))

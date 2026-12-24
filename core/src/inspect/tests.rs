@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, BlobRef, ContentPart, ContextOp, FinishReason, ReqId, ToolCall,
-    TurnId, TurnReason, Usage,
+    ApprovalBy, ApprovalDecision, BlobRef, ContentPart, ContextOp, Dialect, FinishReason,
+    ReasoningEcho, ReqId, ToolCall, TurnId, TurnReason, Usage,
 };
 
 use super::*;
@@ -391,6 +391,7 @@ fn a_messages_size_is_the_size_context_reports() {
             .iter()
             .enumerate()
             .map(|(at, message)| (snapshot.ids[at].as_ref(), message)),
+        ReasoningEcho::default(),
     );
     let inspection = inspect(&events);
     assert_eq!(inspection.messages.len(), expected.len());
@@ -402,6 +403,52 @@ fn a_messages_size_is_the_size_context_reports() {
         inspection.messages[1].bytes,
         "checking".len() + call("call_1").arguments_raw.len() + tool_result
     );
+}
+
+/// Reasoning is part of a message's size only where it is sent back, which the last
+/// request says: a session that moved to an endpoint that takes none stops paying it.
+#[test]
+fn reasoning_is_counted_as_the_last_request_sent_it() {
+    let thinking = |msg_id: &str| {
+        let mut reply = response(msg_id, "done", Vec::new(), false);
+        if let CommittedPayload::ModelResponse { blocks, .. } = &mut reply {
+            blocks.insert(0, AssistantBlock::reasoning("look first", None));
+        }
+        reply
+    };
+    let asking = |echo| CommittedPayload::ModelRequest {
+        turn_id: TurnId::from("turn_1"),
+        req_id: ReqId::from("req_1"),
+        attempt: 1,
+        provider: "test".to_owned(),
+        api: "chat_completions".to_owned(),
+        encoder_version: 6,
+        model: "test".to_owned(),
+        message_ids: Vec::new(),
+        message_count: 1,
+        message_ids_hash: 0,
+        context_policy: None,
+        context_edits: 0,
+        messages_blob: None,
+        tools_blob: None,
+        params: serde_json::Map::new(),
+        reasoning_effort: None,
+        system_prompt_sha256: crate::hash::sha256_hex(b""),
+        body_sha256: crate::hash::sha256_hex(b""),
+        body_len: 0,
+        cache_markers: false,
+        dialect: Dialect::default().with_reasoning_echo(echo),
+    };
+    let mut events = vec![
+        committed(1, user("msg_1", "go")),
+        committed(2, asking(ReasoningEcho::ReasoningContent)),
+        committed(3, thinking("msg_2")),
+    ];
+    let size = |events: &[Event]| inspect(events).messages[1].bytes;
+
+    assert_eq!(size(&events), "look first".len() + "done".len());
+    events.push(committed(4, asking(ReasoningEcho::None)));
+    assert_eq!(size(&events), "done".len());
 }
 
 fn log_of(events: &[Event]) -> String {

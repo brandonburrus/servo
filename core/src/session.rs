@@ -1629,13 +1629,15 @@ impl Session {
     }
 
     /// The messages an edit can name. A tool result has no id of its own, so its
-    /// size is counted into the assistant message that made the call.
+    /// size is counted into the assistant message that made the call. Reasoning is
+    /// counted as the current model's endpoint is sent it.
     fn context_entries(&self) -> Vec<ContextEntry> {
         let sizes = crate::fold::sized(
             self.transcript
                 .entries()
                 .iter()
                 .map(|TranscriptEntry { id, message, .. }| (id.as_ref(), message)),
+            self.settings.reasoning.dialect.reasoning_echo,
         );
         sizes
             .into_iter()

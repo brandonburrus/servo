@@ -17,7 +17,7 @@ Each row is one message:
 |---|---|
 | Message | The id an edit of the context names it by. |
 | Role | `user`, `developer`, or `assistant`. A tool result is counted into the assistant message that made the call, and a finished `!` shell command folds into a `user` message. |
-| Tokens | The estimated size of the message, with the results of its calls. It is the size [`context`](/reference/built-in-plugins/context/) reports, in tokens instead of bytes. |
+| Tokens | The estimated size of the message, with the results of its calls and any reasoning sent back to the model with it. It is the size [`context`](/reference/built-in-plugins/context/) reports, in tokens instead of bytes. |
 | Record | The log record the message was written from: its place in the log and its type. |
 | Commands | What the message ran: `-` for nothing, the command for one, and the count then the first for several. |
 

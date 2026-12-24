@@ -12164,6 +12164,30 @@ async fn a_message_that_made_a_call_is_sized_with_its_result_and_the_result_has_
     assert_eq!(entries[2].bytes, "done".len());
 }
 
+/// What the model thought goes back with its message where the endpoint takes it, so
+/// it fills the window and an edit of the message removes it. Compaction and
+/// `context` read this size, and would otherwise report most of a session as kept.
+#[tokio::test]
+async fn a_message_is_sized_with_its_reasoning_where_that_is_sent_back() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let mut reply = vec![Ok(ModelDelta::Reasoning(ReasoningDelta::new("look first")))];
+    reply.extend(saying("done", FinishReason::STOP));
+    let mut session = session_with(&cwd, &keeps, Plays::new([reply]));
+    session
+        .send("do it", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+
+    assert_eq!(
+        session.context_entries()[1].bytes,
+        "look first".len() + "done".len()
+    );
+    session.settings.reasoning.dialect = servo_agent_sdk::Dialect::default()
+        .with_reasoning_echo(servo_agent_sdk::ReasoningEcho::None);
+    assert_eq!(session.context_entries()[1].bytes, "done".len());
+}
+
 /// A reply that says `text` and reports `input_tokens` for its request.
 fn saying_with_usage(text: &str, input_tokens: u64) -> Vec<super::Result<ModelDelta>> {
     vec![

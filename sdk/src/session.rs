@@ -445,8 +445,8 @@ pub trait SessionOps: SessionRef {
     /// role, and for an assistant message the calls it made and their results.
     ///
     /// This is what a plugin that summarizes context reads, since `context` reports
-    /// sizes and not content. Long results are shortened. A handle that cannot say
-    /// answers with an error.
+    /// sizes and not content. A long text, call, or result keeps its start and its
+    /// end and loses its middle. A handle that cannot say answers with an error.
     async fn context_text(&self, _ids: &[crate::protocol::MsgId]) -> Result<String> {
         Err(crate::Error::Invalid(
             "this session handle cannot read its context".to_owned(),
