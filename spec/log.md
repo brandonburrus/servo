@@ -6,6 +6,13 @@
   now also says which settings it refuses, what `prompt_cache_key` costs on newer models, and that a
   fork keeps its source's key. `S24` also takes the thinking rule for every API from `S554`, which
   keeps only the notice.
+- Core speaks Google's Generate Content API (`generate_content`, `S529`).
+  [Provider APIs](tech/provider-apis.md#generate_content) now also gives its URL and key header, the
+  settings it refuses, the form of structured answers, and how the other endings are read. That form
+  follows the host, and `model.request.dialect.google_response_format` records it. Google
+  reports a wrong key as a 400, which Servo shows as a 401.
+- A 402 whose envelope says `insufficient_quota` is an exhausted quota, as a 429 already was
+  ([providers](tech/providers.md)).
 
 ## 2026-12-23
 

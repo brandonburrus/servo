@@ -446,6 +446,49 @@ fn a_request_recorded_with_a_dialect_replays_and_verifies() {
     assert_eq!(body["messages"][0]["role"], "developer");
 }
 
+/// The log holds no URL, so the form of a structured answer that the URL decided
+/// has to come from the record. The older form is the one a record leaves out.
+#[test]
+fn both_forms_of_a_structured_answer_replay_from_the_record() {
+    let format = serde_json::json!({"response_format": {
+        "type": "json_schema",
+        "json_schema": {"name": "a", "schema": {"type": "object"}}
+    }});
+    for (newer, field) in [(false, "responseJsonSchema"), (true, "responseFormat")] {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let recipe = Recipe {
+            api: "generate_content".to_owned(),
+            encoder_version: 1,
+            params: format.as_object().cloned().expect("an object"),
+            dialect: servo_agent_sdk::Dialect::default().with_google_response_format(newer),
+            ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
+        };
+        let mut request = ModelRequest::new(
+            recipe.prompt.clone(),
+            recipe.messages.clone(),
+            recipe.tools.clone(),
+            recipe.params.clone(),
+            None,
+            false,
+            servo_agent_sdk::Media::default(),
+        );
+        request.dialect = recipe.dialect;
+        let encoders = crate::provider::frozen_encoders("generate_content").expect("built in");
+        let wire = (encoders.encode_at)(1, MODEL, &Map::new(), &request)
+            .unwrap_or_else(|_| panic!("the request encodes"));
+        let seq = seeded.emitter.next_seq();
+        seeded.record_at(seq, recipe, None, None, &wire.body);
+
+        let log = String::from_utf8(seeded.log_bytes()).expect("text");
+        assert_eq!(log.contains("google_response_format"), newer);
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
+        assert!(!body["generationConfig"][field].is_null(), "{body}");
+    }
+}
+
 /// The echo shape is part of the dialect too: a reply's stored
 /// `reasoning_details` go back verbatim under `reasoning_details` and the text
 /// does not, and the replay rebuilds that from the record alone.

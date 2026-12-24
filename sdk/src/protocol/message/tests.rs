@@ -624,6 +624,24 @@ fn the_default_dialect_is_what_the_encoder_always_sent() {
         }
         .is_default()
     );
+    assert!(
+        !Dialect::default()
+            .with_google_response_format(true)
+            .is_default()
+    );
+}
+
+#[test]
+fn googles_response_format_is_written_only_when_it_is_used() {
+    let older = Dialect::default().with_strict_tools(true);
+    let json = serde_json::to_value(older).unwrap();
+    assert_eq!(json.get("google_response_format"), None);
+    assert_eq!(serde_json::from_value::<Dialect>(json).unwrap(), older);
+
+    let newer = older.with_google_response_format(true);
+    let json = serde_json::to_value(newer).unwrap();
+    assert_eq!(json["google_response_format"], true);
+    assert_eq!(serde_json::from_value::<Dialect>(json).unwrap(), newer);
 }
 
 #[test]
@@ -632,6 +650,7 @@ fn a_dialect_uses_snake_case_names_and_fills_in_what_is_missing() {
         system_role: SystemRole::Developer,
         reasoning_echo: ReasoningEcho::ReasoningDetails,
         strict_tools: true,
+        google_response_format: false,
     };
     let json = serde_json::to_value(dialect).unwrap();
     assert_eq!(

@@ -3,7 +3,9 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use serde_json::{Map, json};
-use servo_agent_core::{ChatCompletionsFactory, MessagesFactory, ResponsesFactory};
+use servo_agent_core::{
+    ChatCompletionsFactory, GenerateContentFactory, MessagesFactory, ResponsesFactory,
+};
 use servo_agent_sdk::{
     AssistantBlock, CallId, ContentPart, Media, Message, ModelRequest, ProviderEndpoint,
     ProviderFactory, ProviderOpaque, ReasoningBlock, ToolCall,
@@ -58,8 +60,12 @@ fn conversation(api: &str) -> Vec<Message> {
 
 fn encode(c: &mut Criterion) {
     let mut group = c.benchmark_group("encode");
-    let factories: [&dyn ProviderFactory; 3] =
-        [&ChatCompletionsFactory, &MessagesFactory, &ResponsesFactory];
+    let factories: [&dyn ProviderFactory; 4] = [
+        &ChatCompletionsFactory,
+        &MessagesFactory,
+        &ResponsesFactory,
+        &GenerateContentFactory,
+    ];
     for factory in factories {
         let mut request = ModelRequest::new(
             "You are Servo.".to_owned(),

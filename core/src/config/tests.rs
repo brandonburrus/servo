@@ -744,44 +744,39 @@ fn a_messages_endpoint_is_marked_unless_the_config_says_otherwise() {
 /// marked, so it is an error wherever it is said.
 #[test]
 fn an_api_without_markers_refuses_the_mode() {
-    let load_with = |provider: serde_json::Value, model: serde_json::Value| {
-        let home = tempfile::tempdir().expect("a temp dir");
-        let path = home.path().join("config.json");
-        let mut openai = json!({"api": "responses", "base_url": "https://x.test/v1",
-            "api_key_env": "K", "models": {"gpt-5": model}});
-        openai["caching"] = provider;
-        let config = json!({"model": {"default": "openai/gpt-5"}, "providers": {"openai": openai}});
-        std::fs::write(&path, config.to_string()).expect("written");
-        load(&Sources::new(home.path()).with_user_config(path), None)
-            .map(|config| caching_mode(&config))
-    };
-    let markers = json!({"mode": "markers"});
-    for (provider, model, key) in [
-        (markers.clone(), json!({}), "providers.openai.caching.mode"),
-        (
-            json!({}),
-            json!({"caching": markers}),
-            "providers.openai.models.gpt-5.caching.mode",
-        ),
-        (
-            json!({"ttl": "1h"}),
-            json!({}),
-            "providers.openai.caching.ttl",
-        ),
-    ] {
-        let error = load_with(provider, model).expect_err("refused").to_string();
-        assert!(
-            error.contains(key) && error.contains("responses"),
-            "{error}"
-        );
+    for api in ["responses", "generate_content"] {
+        let load = |provider: serde_json::Value, model: serde_json::Value| {
+            let mut endpoint = json!({"api": api, "base_url": "https://x.test/v1",
+                "api_key_env": "K", "models": {"m": model}});
+            endpoint["caching"] = provider;
+            config_from(json!({
+                "model": {"default": "own/m"}, "providers": {"own": endpoint}
+            }))
+        };
+        let markers = json!({"mode": "markers"});
+        for (provider, model, key) in [
+            (markers.clone(), json!({}), "providers.own.caching.mode"),
+            (
+                json!({}),
+                json!({"caching": markers}),
+                "providers.own.models.m.caching.mode",
+            ),
+            (json!({"ttl": "1h"}), json!({}), "providers.own.caching.ttl"),
+        ] {
+            let error = load(provider, model).expect_err("refused");
+            assert!(error.problem().contains(key), "{error}");
+            assert!(error.problem().contains(&format!("api {api}")), "{error}");
+            assert!(error.hint().starts_with("remove it"), "{}", error.hint());
+        }
+        for (caching, mode) in [
+            (json!({}), CacheMode::Prefix),
+            (json!({"mode": "prefix"}), CacheMode::Prefix),
+            (json!({"mode": "none"}), CacheMode::None),
+        ] {
+            let config = load(caching, json!({})).expect("loads");
+            assert_eq!(caching_mode(&config), mode, "{api}");
+        }
     }
-    let mode = |mode: &str| load_with(json!({"mode": mode}), json!({})).expect("loads");
-    assert_eq!(mode("prefix"), CacheMode::Prefix);
-    assert_eq!(mode("none"), CacheMode::None);
-    assert_eq!(
-        load_with(json!({}), json!({})).expect("loads"),
-        CacheMode::Prefix
-    );
 }
 
 fn cache_ttl(provider: serde_json::Value, model: serde_json::Value) -> Option<CacheTtl> {
@@ -6503,11 +6498,22 @@ fn a_messages_provider_may_set_a_beta_and_not_the_headers_servo_sends() {
     }
 }
 
+#[test]
+fn a_generate_content_provider_may_not_set_the_headers_servo_sends() {
+    for header in ["x-goog-api-key", "content-type", "accept"] {
+        let error = provider_with_header("generate_content", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    for header in ["authorization", "x-goog-user-project"] {
+        provider_with_header("generate_content", header).expect(header);
+    }
+}
+
 /// A header that frames the connection belongs to the transport, whoever
 /// encodes the request.
 #[test]
 fn a_framing_header_is_refused_for_every_api() {
-    for api in ["house", "messages", "chat_completions"] {
+    for api in ["house", "messages", "generate_content", "chat_completions"] {
         for header in ["connection", "content-length", "host", "transfer-encoding"] {
             let error = provider_with_header(api, header).expect_err(header);
             assert_eq!(

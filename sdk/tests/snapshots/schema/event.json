@@ -2036,9 +2036,13 @@
       ]
     },
     "Dialect": {
-      "description": "The places an OpenAI-compatible endpoint's wire format varies, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
+      "description": "The places the wire format of one API varies between endpoints, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
       "type": "object",
       "properties": {
+        "google_response_format": {
+          "description": "Whether a structured answer is asked for with the `responseFormat` of\nGoogle's own Generate Content API, and not the older `responseJsonSchema`.",
+          "type": "boolean"
+        },
         "reasoning_echo": {
           "$ref": "#/$defs/ReasoningEcho",
           "default": "undeclared"

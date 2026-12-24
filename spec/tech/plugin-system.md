@@ -959,7 +959,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 
 | Plugin id | Crate | Contributes |
 |---|---|---|
-| `core` (not disableable) | servo-agent-core | `chat_completions`, `messages`, and `responses` providers, `LocalExecutorFactory` (`none` executor), `core.base` + `core.index` prompt, identity context view, `ask-user` command (owner-only; absent from headless and child sessions) |
+| `core` (not disableable) | servo-agent-core | `chat_completions`, `messages`, `responses`, and `generate_content` providers, `LocalExecutorFactory` (`none` executor), `core.base` + `core.index` prompt, identity context view, `ask-user` command (owner-only; absent from headless and child sessions) |
 | `tui` | servo-agent-tui | `tui` frontend (owner-capable, with the model question box), TUI slash commands, built-in `background-jobs` prompt adornment |
 | `jobs` | servo-agent-plugin-jobs | `job` command, `/jobs`, `SessionStart`/`SessionEnd` bookkeeping, per-job metadata under `plugins/jobs/`; core owns the supervised process, guard, and log |
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks, `keychain` live status |

@@ -24,12 +24,12 @@ use super::models_dev::ModelCatalog;
 use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
-    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities, ModelProfile, OtlpConfig,
-    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities,
-    ProviderConfig, REASONING_CAPABILITIES_HINT, RESPONSES_API, ReasoningCapabilities,
-    RequestKnobs, RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig,
-    TrustConfig, TrustDenyBehavior, TuiConfig,
+    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint,
+    GENERATE_CONTENT_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities,
+    ModelProfile, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESPONSES_API,
+    ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat, SandboxConfig,
+    SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -210,11 +210,11 @@ fn extract_caching(
             "a string",
         ));
     };
-    if api == RESPONSES_API && text == CacheMode::Markers.as_str() {
+    if matches!(api, RESPONSES_API | GENERATE_CONTENT_API) && text == CacheMode::Markers.as_str() {
         return Err(located(
             origins,
             &mode_path,
-            format!("{owner}.caching.mode is markers, but api {api} caches without them"),
+            format!("{owner}.caching.mode is markers, but api {api} has no cache markers"),
             "remove it, or use one of: prefix, none".to_owned(),
         ));
     }

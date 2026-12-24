@@ -80,12 +80,14 @@ arm, which is the place to report a kind of part the dialect has no form for.
 `ModelRequest.dialect` carries the choices the model's `capabilities` and `request`
 settings make for the encoder: `system_role` (`system` or `developer`),
 `reasoning_echo` (`undeclared`, `reasoning_content`, `reasoning`,
-`reasoning_details`, or `none`), and `strict_tools`. `undeclared` sends back only the
+`reasoning_details`, or `none`), and `strict_tools`. It also carries
+`google_response_format`, which the host sets for the built-in `generate_content` API
+on a Google host. `undeclared` sends back only the
 assistant reasoning whose `reasoning_field` is unset, under `reasoning_content`; the
 others send every thought in the shape they name. Its default is the original behavior and it is recorded
 on `model.request` when it is not, so an encoder reads the request and never your
 config. The request knobs of a model's `request` object other than `strict_tools`
-arrive in `ModelRequest.params` under their wire names. A request on the summarizer
+arrive in `ModelRequest.params` under their `chat_completions` names. A request on the summarizer
 role (the compaction child's, and the session title's) carries
 `"response_format": null` there: send no format for it, including one your endpoint
 configuration would add. An assistant message can carry
@@ -100,7 +102,7 @@ Four more fields hold what the host decided for the encoder:
 - `cache_key` names the conversation whose prompt cache the request belongs to. The
   host fills it only for the built-in `responses` API.
 - `replay_thinking` lists the indexes in `messages` of the replies whose signed or
-  encrypted thinking may go back. The host fills it only for those two APIs.
+  encrypted thinking may go back. The host fills it only for `messages`, `responses`, and `generate_content`.
 
 Text and reasoning arrive as `ModelDelta::Text(TextDelta)` and
 `ModelDelta::Reasoning(ReasoningDelta)`, built with `new(text)`. An endpoint that
@@ -160,7 +162,8 @@ command it starts and owns their signals.
 Providers are plugin contributions: a plugin registers a `ProviderFactory` under
 an `api` id, and the core refuses duplicate ids. `core` registers
 `ChatCompletionsFactory` for `chat_completions`, `MessagesFactory` for `messages`, and
-`ResponsesFactory` for `responses`; an enabled plugin can register another dialect. The host validates every configured `providers.<name>.api`
+`ResponsesFactory` for `responses`, and `GenerateContentFactory` for `generate_content`;
+an enabled plugin can register another dialect. The host validates every configured `providers.<name>.api`
 against the enabled registrations after plugin load, even when that provider is
 not selected.
 

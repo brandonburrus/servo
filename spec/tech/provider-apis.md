@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Provider APIs
-description: "The built-in messages and responses encoders and the planned interactions and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back."
+description: "The built-in messages, responses, and generate_content encoders and the planned interactions encoder: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back."
 tags: [spec, tech, providers]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,10 +9,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Provider APIs
 
-**Status**: Approved by the owner on 2026-12-22. `messages` and `responses` are built, the others are not · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. `messages`, `responses`, and `generate_content` are built, `interactions` is not · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F9`) · **Decisions**: [ADR-0063](../adr/0063-provider-apis-and-thinking.md), [ADR-0066](../adr/0066-provider-apis-are-built-into-core.md)
 
-Core speaks `chat_completions`, `messages`, and `responses`. Two more APIs will be built into it behind the same
+Core speaks `chat_completions`, `messages`, `responses`, and `generate_content`. One more API will be
+built into it behind the same
 [`Provider` trait](providers.md), so a model can be used with its maker's own thinking,
 caching, and file support. A plugin can still add another.
 
@@ -183,18 +184,51 @@ dropping signatures there would fail the next request. Both keep all of their th
 
 ## `generate_content`
 
-- **System prompt**: `systemInstruction`. Developer messages as above.
-- **Thinking**: `generationConfig.thinkingConfig` with `thinkingLevel` and `includeThoughts`.
-- **Signatures**: `thoughtSignature` goes back on the exact part it came on. The first call of
+- **Request**: `POST {base_url}/models/{model}:streamGenerateContent?alt=sse`, or `:generateContent`
+  for a whole reply. The body names neither the model nor the choice to stream. Google's base
+  URL is `https://generativelanguage.googleapis.com/v1beta`, which a provider entry has to name. The key goes in `x-goog-api-key` and
+  never in the URL, which Google's samples also show.
+- **System prompt**: `systemInstruction`. Developer messages are marked user text, as on `messages`.
+- **Thinking**: `generationConfig.thinkingConfig` with `includeThoughts`, and `thinkingLevel` when an
+  effort is set. A configured `thinkingConfig` is merged with it, except its `thinkingLevel`, which only
+  the effort sets, and `null` sends none. Gemini 2.5
+  takes a `thinkingBudget` and refuses a level, which only `extra_body` can say.
+- **Signatures**: `thoughtSignature` goes back on the exact part it came on. In a stream that part
+  can be an empty text at the very end, so a signed part is a block of its own. The first call of
   each step in the current turn must have one. Where there is none to send, such as after a
   backup switch in the middle of a turn, it gets `skip_thought_signature_validator`, the
-  placeholder that Google documents for calls its model did not make.
+  placeholder that Google documents for calls its model did not make. A turn starts at the last
+  user message with no result in it: Google does not say how it counts one that has both.
 - **Tool**: every `functionCall` of a reply, then every `functionResponse`, in the same order.
-  Mixing them is an error on Google's side.
-- **Files**: `inlineData` parts, audio included.
-- **Endings**: `MAX_TOKENS` is cut off. `SAFETY`, `RECITATION`, `BLOCKLIST`,
-  `PROHIBITED_CONTENT`, `SPII`, and a blocked prompt are refusals.
-  `MISSING_THOUGHT_SIGNATURE` and `MALFORMED_FUNCTION_CALL` are errors.
+  Mixing them is an error on Google's side. A result is `{"output": ...}`, or `{"error": ...}` for a
+  failed call. IDs that repeat and arguments that are not an object are handled as on `messages`. A
+  call that comes without an ID gets one.
+- **Request settings**: `tool_choice` and `strict_tools` choose the function calling mode, where
+  strict is `VALIDATED`. `parallel_tool_calls: false` is refused, since the API has no such setting.
+  So are `cachedContent` and `continuationToken`, which need data stored at Google, and a
+  `candidateCount` above 1.
+- **Output limit**: `maxOutputTokens`, sent only when configured. Google's default is the model's own.
+- **Caching**: automatic, with nothing to send. `caching.mode: markers` is refused.
+- **Files**: `inlineData` parts, audio included. A file in a result goes inside its
+  `functionResponse`.
+- **Structured answers**: on Google's own hosts, `generationConfig.responseFormat.text` with `mimeType`
+  and `schema`, the form Google's guide teaches. On any other host, the older `responseMimeType` with
+  `responseJsonSchema`, which a gateway is likelier to know. Google's hosts are `googleapis.com` and
+  its subdomains. The log holds no URL, so the choice is made before encoding and recorded in
+  `dialect.google_response_format`.
+- **Usage**: `promptTokenCount` is the whole prompt. Output is `candidatesTokenCount` plus
+  `thoughtsTokenCount`. Google reports no cache writes.
+- **Endings**: `MAX_TOKENS` is cut off, and so is `CONTINUATION`, an answer above 65,536 tokens that
+  Google would continue in another request. `SAFETY`, `RECITATION`, `BLOCKLIST`,
+  `PROHIBITED_CONTENT`, `SPII`, and a blocked prompt are refusals. `MALFORMED_FUNCTION_CALL`,
+  `MALFORMED_RESPONSE`, and `UNEXPECTED_TOOL_CALL` are errors that are retried only while nothing of
+  the reply has been shown, thinking included.
+  `MISSING_THOUGHT_SIGNATURE` and `TOO_MANY_TOOL_CALLS` are errors that cannot. Any other keeps its
+  name.
+- **Errors**: Google answers an unknown key with a 400 and the reason `API_KEY_INVALID`. It is
+  reported as a 401, which is what the advice about a key goes by. 402 is no credit. Google
+  lists a context that is too long only as one cause of a 500, which is its code for any failure of
+  its own, so Servo cannot tell the two apart and retries it.
 
 ## Contract changes
 
