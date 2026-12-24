@@ -609,13 +609,29 @@ impl SharedContext {
     }
 }
 
-/// `text`, cut to [`READ_LIMIT`] characters with a note of how much went.
+/// `text`, held to [`READ_LIMIT`] characters by leaving out its middle, with a note
+/// of how much went.
+///
+/// Both ends stay: a file or a script says what it is at its start, and a command
+/// says how it went at its end.
 fn shortened(text: &str) -> String {
-    if text.chars().count() <= READ_LIMIT {
+    let count = text.chars().count();
+    if count <= READ_LIMIT {
         return text.to_owned();
     }
-    let kept: String = text.chars().take(READ_LIMIT).collect();
-    format!("{kept}[... {} more bytes]", text.len() - kept.len())
+    let byte_of = |nth| {
+        text.char_indices()
+            .nth(nth)
+            .map_or(text.len(), |(at, _)| at)
+    };
+    let kept = READ_LIMIT / 2;
+    let (head, tail) = (byte_of(kept), byte_of(count - kept));
+    format!(
+        "{}\n[... {} bytes left out ...]\n{}",
+        &text[..head],
+        tail - head,
+        &text[tail..]
+    )
 }
 
 /// The background service slot shared by a session's handles and its children.

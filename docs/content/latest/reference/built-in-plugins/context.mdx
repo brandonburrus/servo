@@ -94,7 +94,8 @@ model change that followed that reply, it reports none until the next reply
 lands. A reply that reports no usage leaves the last reading in place. A tool
 result has no id of its own: it is addressed through the assistant message that
 made the call, and
-that message's size includes its results.
+that message's size includes its results. It also includes the model's reasoning
+when the model's endpoint is sent it back with each request.
 
 ### Editing
 
