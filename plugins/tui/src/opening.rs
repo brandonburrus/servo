@@ -461,6 +461,9 @@ async fn read(
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
     app.effort = session.reasoning().effort;
+    if let Ok(report) = session.permissions().await {
+        app.permitted(&report);
+    }
     let (jobs, agents) = beside(&*session);
     app.set_background_jobs(jobs);
     app.set_live_agents(agents);

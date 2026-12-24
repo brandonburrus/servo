@@ -474,3 +474,152 @@ fn a_session_a_log_names_is_unread_until_it_is_restored() {
     tree.found(&old, &agent, requests(4));
     assert_eq!(tree.unread(&top), [older]);
 }
+
+/// A dollar, in the unit a cost is kept in.
+const DOLLAR: u128 = 1_000_000_000_000;
+
+fn stored(requests: u64, bills: Vec<Bill>) -> History {
+    History { requests, bills }
+}
+
+/// What the top session and an old agent had used is in their logs, and the agent's is
+/// read after the run began.
+#[test]
+fn what_was_used_before_the_run_counts_for_the_config_and_not_for_the_run() {
+    let (tree, top, agent, _) = line();
+    let old = session("old");
+    tree.restore(&top, stored(4, vec![bill("m", 40, 0)]));
+    tree.found(&old, &top, FREE);
+    tree.limit_run(&top, SpendCap::new(Some(2), Some(20), None));
+    ask(&tree, &top, bill("m", 5, 5));
+    tree.restore(&old, stored(3, vec![bill("m", 30, 0)]));
+
+    assert_eq!(said(tree.limit_reached(&top)), "nothing");
+    assert_eq!(tree.used(&top).requests, 8, "all of it is still told");
+    ask(&tree, &agent, bill("m", 1, 0));
+    assert_eq!(
+        said(tree.limit_reached(&top)),
+        "2 of 2 requests, the limit on this run"
+    );
+
+    tree.limit_run(&top, FREE);
+    tree.configure(&top, requests(9), PriceTable::new());
+    assert_eq!(said(tree.limit_reached(&top)), "9 of 9 requests");
+}
+
+#[test]
+fn what_agents_spend_counts_for_the_run_and_stops_each_of_them_in_its_words() {
+    let (tree, top, agent, below) = line();
+    tree.limit_run(&top, SpendCap::new(None, None, Some(DOLLAR)));
+    tree.configure(&top, FREE, priced("m", 1.0));
+    ask(&tree, &agent, bill("m", 600_000, 0));
+    ask(&tree, &below, bill("m", 0, 400_000));
+
+    for id in [&top, &agent, &below] {
+        assert_eq!(
+            said(tree.reserve(id, None)),
+            "$1.00 of $1.00, the limit on this run"
+        );
+    }
+    let reached = tree.limit_reached(&below).expect("the run's");
+    assert_eq!(reached.above, Some(top));
+}
+
+/// A request that waits for its reply, and one that is about to be sent, are the run's
+/// own, and what the log held is not in the way of either.
+#[test]
+fn a_predicted_request_has_to_fit_what_the_run_has_left() {
+    let (tree, top, agent, below) = line();
+    tree.restore(&top, stored(9, vec![bill("m", 5_000, 0)]));
+    tree.limit_run(&top, tokens(100));
+    let next = |tokens| Some(Spend::new(1, tokens, 0));
+
+    let request = tree.request(&agent);
+    assert_eq!(tree.reserve(&agent, next(60)), None);
+    request.sent();
+    assert_eq!(
+        said(tree.reserve(&below, next(41))),
+        "the next request would bring tokens to about 101 of 100, the limit on this run"
+    );
+    assert_eq!(tree.reserve(&below, next(40)), None, "it just fits");
+}
+
+#[test]
+fn a_reserved_request_takes_room_in_the_run_until_it_is_given_back() {
+    let (tree, top, agent, below) = line();
+    tree.limit_run(&top, requests(1));
+
+    let request = tree.request(&agent);
+    assert_eq!(tree.reserve(&agent, None), None);
+    assert_eq!(
+        said(tree.reserve(&below, None)),
+        "1 of 1 requests, the limit on this run"
+    );
+    drop(request);
+    assert_eq!(tree.reserve(&below, None), None);
+}
+
+/// Prices can come with a reload, after both a log and a live reply were counted.
+#[test]
+fn new_prices_apply_to_the_run_only_for_what_it_spent() {
+    let (tree, top, agent, _) = line();
+    tree.restore(&top, stored(1, vec![bill("m", 1_000_000, 0)]));
+    tree.restore(&agent, stored(1, vec![bill("m", 1_000_000, 0)]));
+    ask(&tree, &agent, bill("m", 500_000, 0));
+    tree.limit_run(&top, SpendCap::new(None, None, Some(2 * DOLLAR)));
+
+    tree.configure(&top, FREE, priced("m", 2.0));
+    assert_eq!(tree.used(&top).cost_micros, Some(5_000_000));
+    assert_eq!(said(tree.limit_reached(&top)), "nothing", "it spent $1");
+    assert_eq!(
+        said(tree.reserve(&agent, Some(Spend::new(1, 0, DOLLAR + 1)))),
+        "the next request would bring cost to about $2.00 of $2.00, the limit on this run"
+    );
+
+    tree.configure(&top, FREE, priced("m", 4.0));
+    assert_eq!(
+        said(tree.limit_reached(&top)),
+        "$2.00 of $2.00, the limit on this run"
+    );
+    let used = tree.used(&top);
+    assert_eq!((used.requests, used.tokens), (3, 2_500_000));
+}
+
+#[test]
+fn with_a_limit_on_the_run_and_one_in_the_config_the_lower_one_stops_it() {
+    for (run, config, said_so) in [
+        (2, 9, "2 of 2 requests, the limit on this run"),
+        (9, 2, "2 of 2 requests"),
+        (2, 2, "2 of 2 requests, the limit on this run"),
+    ] {
+        let tree = Tree::new();
+        let top = session("top");
+        tree.configure(&top, requests(config), PriceTable::new());
+        tree.limit_run(&top, requests(run));
+        ask(&tree, &top, bill("m", 1, 1));
+        ask(&tree, &top, bill("m", 1, 1));
+        assert_eq!(said(tree.reserve(&top, None)), said_so);
+    }
+}
+
+#[test]
+fn the_limit_on_the_run_is_listed_first_for_the_session_it_is_on() {
+    let (tree, top, agent, _) = line();
+    tree.join(&top, None, requests(3));
+    tree.configure(&top, requests(2), PriceTable::new());
+    tree.configure(&agent, requests(5), PriceTable::new());
+    tree.limit_run(&top, requests(1));
+
+    let above = Some(top.clone());
+    assert_eq!(
+        tree.limits(&agent),
+        [
+            SpendLimit::new(None, false, requests(5)),
+            SpendLimit::for_run(above.clone(), requests(1)),
+            SpendLimit::new(above.clone(), true, requests(3)),
+            SpendLimit::new(above, false, requests(2)),
+        ]
+    );
+    tree.limit_run(&top, FREE);
+    assert!(tree.limits(&agent).iter().all(|limit| !limit.run));
+}

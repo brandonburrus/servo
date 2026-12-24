@@ -87,7 +87,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M7 | Subagents | delivered | none |
 | M8 | Permissions | open | `F38` |
 | M9 | Detached sessions | open | `F136`, `F139` |
-| M10 | Agent visibility | open | `F91`, `F125` |
+| M10 | Agent visibility | open | `F125` |
 | M11 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
 | M12 | Session management | open | `F8`, `F23`, `F26`, `F34`, `F93`, `F128`, `F135` |
 | M13 | Hardening and release | open | `F61`, `F62`, `F64`, `F75`, `F76`, `F129` |
@@ -108,7 +108,6 @@ Every open feature, by priority, with deferred ones last:
 | [F38](roadmap/open/e04-execution.md) | Command permissions | P1 | M8 | `F36`, `F37` |
 | [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38` |
 | [F139](roadmap/open/e03-tui.md) | Sessions screen | P1 | M9 | `F136` |
-| [F91](roadmap/open/e02-cli.md) | Headless run contract extensions | P1 | M10 | `F18` |
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54` |
 | [F9](roadmap/open/e01-core.md) | Alternate providers | P2 | M11 | `S129` |
 | [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M11 | `S40`, `F87`, `F92` |
@@ -169,7 +168,7 @@ Each count links to the file that holds those features:
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
 | E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [25](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [6](roadmap/open/e02-cli.md) | [12](roadmap/delivered/e02-cli.md) |
+| E2 | CLI | [5](roadmap/open/e02-cli.md) | [13](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [8](roadmap/open/e03-tui.md) | [16](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |

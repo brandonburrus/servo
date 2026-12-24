@@ -12,9 +12,9 @@ use servo_agent_sdk::AgentState;
 use servo_agent_sdk::display_safe;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
-    EventPayload, InvocationId, NetworkGrant, NoticeKind, QuestionId, QuestionReply, ReapOutcome,
-    ReportedAgent, StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
-    WakeTrigger, Warning,
+    EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
+    QuestionId, QuestionReply, ReapOutcome, ReportedAgent, StartupQuestion, ToolCallDelta,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
@@ -842,6 +842,10 @@ pub(crate) enum Action {
     Resolve(ApprovalId, ApprovalDecision),
     /// Answer or decline the owner question on screen.
     ResolveQuestion(QuestionId, QuestionReply),
+    /// Answer the permission question on screen.
+    ResolvePermission(PermissionId, PermissionAnswer),
+    /// Move this session to the next permission mode.
+    CyclePermissions,
     /// Stop every background job the session has running.
     ForceStop,
     /// Do what the `/agents` screen asks of an agent.
@@ -919,10 +923,14 @@ pub(crate) fn plain(text: &str) -> String {
         .join(" ")
 }
 
-/// [`plain`], cut in the middle when it is longer than `most`: both ends of a
-/// path say more than either one.
+/// [`plain`], cut in the middle when it is longer than `most`.
 fn elided(text: &str, most: usize) -> String {
-    let text = plain(text);
+    cut(plain(text), most)
+}
+
+/// `text`, cut in the middle when it is longer than `most`: both ends of a path say
+/// more than either one.
+fn cut(text: String, most: usize) -> String {
     let count = text.chars().count();
     if count <= most {
         return text;
@@ -1014,8 +1022,14 @@ impl Approval {
             choices.push(format!("Allow once: {}", allowed.join(" and ")));
             decisions.push(ApprovalDecision::AllowOnce);
         }
-        choices.push("Run once without the sandbox".to_owned());
-        decisions.push(ApprovalDecision::AllowUnsandboxed);
+        // A run with no sandbox would get around the rule that denied the file.
+        let held = if detail.guarded {
+            ". A deny rule covers part of it, so it stays in the sandbox"
+        } else {
+            choices.push("Run once without the sandbox".to_owned());
+            decisions.push(ApprovalDecision::AllowUnsandboxed);
+            ""
+        };
         // Nothing refused and no status is a command asked about before it has run.
         let (title, question) = if detail.denials.is_empty() && detail.exit_code.is_none() {
             (
@@ -1024,7 +1038,7 @@ impl Approval {
             )
         } else {
             (
-                format!("The sandbox refused: {}", denied.join(", ")),
+                format!("The sandbox refused: {}{held}", denied.join(", ")),
                 "Run the whole command again? What it already did will happen twice.",
             )
         };
@@ -1061,6 +1075,12 @@ impl Approval {
 
     pub(crate) fn viewed(&self) -> bool {
         self.viewed.get()
+    }
+
+    /// Whether the last choice leaves the sandbox, which is the one held back
+    /// until the command has been read.
+    pub(crate) fn offers_unsandboxed(&self) -> bool {
+        self.decisions.last() == Some(&ApprovalDecision::AllowUnsandboxed)
     }
 
     pub(crate) fn scroll_by(&self, delta: isize) {
@@ -1716,8 +1736,11 @@ impl App {
         }
         if !self.status.busy() {
             // A plugin's live status, or the surface's own wait, spins on an idle
-            // surface too.
-            if self.plugin_status.is_some() || self.activity.is_some() {
+            // surface too, and so does the wait for permission a job asks for.
+            if self.plugin_status.is_some()
+                || self.activity.is_some()
+                || !self.permissions.is_empty()
+            {
                 self.ticks = self.ticks.wrapping_add(1);
                 changed = true;
             }
@@ -1772,10 +1795,12 @@ impl App {
             screen.settle();
         }
         // A box another covers is off the screen, and stands anew once it is back.
-        if (self.startup.is_some() || self.approval.is_some())
-            && let Some(leaving) = &mut self.leaving
-        {
+        let covered = self.startup.is_some() || self.approval.is_some();
+        if covered && let Some(leaving) = &mut self.leaving {
             leaving.standing = Standing::default();
+        }
+        if covered || self.leaving.is_some() {
+            self.stand_permission();
         }
         if let Some(standing) = self.standing() {
             standing.drawn();
@@ -1793,8 +1818,10 @@ impl App {
             self.approval
                 .as_mut()
                 .map(|approval| &mut approval.standing)
-        } else {
+        } else if self.leaving.is_some() {
             self.leaving.as_mut().map(|leaving| &mut leaving.standing)
+        } else {
+            self.permissions.front_mut().map(|ask| &mut ask.standing)
         }
     }
 
@@ -1853,7 +1880,10 @@ impl App {
             return false;
         };
         // A question goes over the `/agents` screen and gives the place back.
-        let asked = self.approval.is_some() || self.leaving.is_some() || self.question.is_some();
+        let asked = self.approval.is_some()
+            || self.leaving.is_some()
+            || !self.permissions.is_empty()
+            || self.question.is_some();
         if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
             return screen.wheel(event);
         }
@@ -1869,8 +1899,8 @@ impl App {
     ///
     /// A box in the field's place takes it only over its own rows, since the
     /// transcript above is what a person reads to answer it. The wheel never moves
-    /// an approval's choice: a scroll nobody meant must not change what `Enter`
-    /// grants.
+    /// the choice of an approval or a permission question: a scroll nobody meant
+    /// must not change what `Enter` grants.
     fn wheel_box(&mut self, row: u16, down: bool) -> Option<bool> {
         let over_answer = self.answer_top.is_some_and(|top| row >= top);
         if let Some(approval) = &self.approval {
@@ -1884,6 +1914,9 @@ impl App {
         if let Some(leaving) = &mut self.leaving {
             return over_answer.then(|| leaving.wheel(down));
         }
+        if let Some(ask) = self.permissions.front() {
+            return over_answer.then(|| ask.wheel(down, WHEEL)).flatten();
+        }
         if let Some(question) = &mut self.question {
             return over_answer.then(|| question.wheel(down)).flatten();
         }
@@ -1894,12 +1927,30 @@ impl App {
 
     /// Fold one stream item in.
     pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
+        let covered = self.approval.is_some();
         let changed = self.conversation.apply(item);
+        if covered && self.approval.is_none() {
+            self.stand_leaving();
+        }
+        // A job can ask while the pop-up that stops jobs is up. Left behind the box,
+        // it would take the next `Enter` as its own.
+        if !self.permissions.is_empty() {
+            self.force_stop = false;
+            self.force_stop_shown = false;
+        }
         if let Some((work, ending)) = self.conversation.ended.take() {
             self.ended(work, ending);
         }
         changed
     }
+
+    /// Start the wait of the question about leaving, once nothing covers it.
+    fn stand_leaving(&mut self) {
+        if let Some(leaving) = &mut self.leaving {
+            leaving.uncovered();
+        }
+    }
+
     /// What a line that opens with `!` asks for: its words, run as a command.
     ///
     /// Only a `!` that was typed counts, and a space before it makes the line the
@@ -1962,7 +2013,9 @@ impl App {
         if self.approval.is_some() || self.leaving.is_some() {
             return;
         }
-        if let Some(question) = &mut self.question {
+        if !self.permissions.is_empty() {
+            self.permission_paste(text);
+        } else if let Some(question) = &mut self.question {
             if question.is_choice() {
                 if question.context_focused {
                     question.context.paste(text);
@@ -2022,10 +2075,11 @@ impl App {
     }
 
     /// What the next line that was held asks for, once it can go. `idle` is whether the
-    /// session is at rest. Nothing goes while the person is leaving, and nothing at all
-    /// once the line ahead has ended without saying it went well: they all come back.
+    /// session is at rest. Nothing goes while the person is leaving or a permission
+    /// question is up, which a job can raise on an idle session, and nothing at all once
+    /// the line ahead has ended without saying it went well: they all come back.
     pub(crate) fn release(&mut self, idle: bool) -> Option<Action> {
-        if self.leave || self.leaving.is_some() {
+        if self.leave || self.leaving.is_some() || !self.permissions.is_empty() {
             return None;
         }
         if self.waiting.stalled(idle) {
@@ -2393,7 +2447,11 @@ impl App {
         }
         self.mark(from);
         // A request nobody will answer, its resolution never having reached us.
-        self.approval = None;
+        if self.approval.take().is_some() {
+            self.stand_leaving();
+            self.stand_permission();
+        }
+        self.drop_call_permissions();
         self.clear_questions();
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has
@@ -2458,9 +2516,11 @@ impl App {
         }
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
-        // Approval takes precedence over a question, and a question over a floated
-        // answer: whichever modal is on top is the one that answers, and what it
-        // does not take is dropped rather than passed to the view behind it.
+        // Approval takes precedence over the question about leaving, that over a
+        // permission question, that over an owner question (see [`permission`]), and a
+        // question over the `/agents` screen or a floated answer: whichever modal is on
+        // top is the one that answers, and what it does not take is dropped rather than
+        // passed to the view behind it.
         if let Some(approval) = &self.approval {
             let scrolls_box = match keymap.approval(&key) {
                 Some(KeyAction::ApprovalPageUp | KeyAction::ApprovalPageDown) => {
@@ -2484,9 +2544,15 @@ impl App {
             match leaving.key(&keymap, &key) {
                 Answer::Stay => {}
                 Answer::Stop => self.quit = true,
-                Answer::Cancel => self.leaving = None,
+                Answer::Cancel => {
+                    self.leaving = None;
+                    self.stand_permission();
+                }
             }
             return Action::None;
+        }
+        if !self.permissions.is_empty() {
+            return self.permission_key(&keymap, &key);
         }
         if self.question.is_some() {
             return self.question_key(&keymap, &key);
@@ -2780,6 +2846,7 @@ impl App {
         };
         let id = approval.id.clone();
         self.approval = None;
+        self.stand_leaving();
         self.show_next_question();
         Action::Resolve(id, decision)
     }
@@ -2986,6 +3053,7 @@ impl App {
             // The editor is the key `End` is not: the end of a line has `End`, and
             // writing a long prompt somewhere with room is what this key is for.
             KeyAction::Edit => return self.edit(),
+            KeyAction::CyclePermissions => return Action::CyclePermissions,
             KeyAction::Interrupt => return self.interrupt(),
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),
             KeyAction::Cancel if self.background_jobs > 0 => {
@@ -3421,6 +3489,7 @@ fn holds_through_approval(action: KeyAction) -> bool {
 }
 
 mod conversation;
+pub(crate) mod permission;
 
 #[cfg(test)]
 mod tests;

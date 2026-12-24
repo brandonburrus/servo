@@ -17,6 +17,7 @@
 //!   wire change: stored `body_sha256` hashes stop verifying.
 
 mod agent;
+mod answer;
 mod approval;
 #[cfg(feature = "plugin")]
 pub mod connection;
@@ -26,6 +27,7 @@ mod event;
 mod hook;
 mod log;
 mod message;
+mod permission;
 mod pick;
 mod plugin_host;
 mod prompt;
@@ -38,6 +40,7 @@ mod tool;
 mod transcript;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
+pub use answer::{AnswerError, AnswerResult};
 pub use approval::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,
     ESCALATION_KIND, Escalation, Grant, NetworkGrant,
@@ -62,6 +65,11 @@ pub use message::{
     AssistantBlock, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply,
     ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho, ReasoningEffort,
     ReasoningField, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall, Usage, WireRequest,
+};
+pub use permission::{
+    COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess, PermissionCause, PermissionDecision,
+    PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionPattern,
+    PermissionVerdict,
 };
 pub use pick::PickItem;
 pub use plugin_host::{

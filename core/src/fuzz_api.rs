@@ -4,6 +4,8 @@
 //! calls the same parser or encoder the product uses; nothing here duplicates
 //! the logic under test.
 
+pub use crate::permissions::LineCheck;
+
 /// Feed one chunk to the Chat Completions SSE parser.
 ///
 /// Returns the complete event boundary the parser finds, if any, and the data

@@ -12,7 +12,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    ApprovalId, CallId, Event, EventPayload, QuestionId, QueuedInput, TransientPayload,
+    ApprovalId, CallId, Event, EventPayload, PermissionId, QuestionId, QueuedInput,
+    TransientPayload,
 };
 use tokio::time::Instant;
 
@@ -39,6 +40,7 @@ pub(super) struct Live {
 enum Request {
     Approval(ApprovalId),
     Question(QuestionId),
+    Permission(PermissionId),
 }
 
 struct Output {
@@ -73,11 +75,18 @@ impl Live {
             EventPayload::QuestionRequested { question_id, .. } => self
                 .waiting
                 .push((Request::Question(question_id.clone()), Arc::clone(event))),
+            EventPayload::PermissionRequested { permission_id, .. } => self.waiting.push((
+                Request::Permission(permission_id.clone()),
+                Arc::clone(event),
+            )),
             EventPayload::ApprovalResolved { approval_id, .. } => {
                 self.answered(&Request::Approval(approval_id.clone()));
             }
             EventPayload::QuestionResolved { question_id, .. } => {
                 self.answered(&Request::Question(question_id.clone()));
+            }
+            EventPayload::PermissionResolved { permission_id, .. } => {
+                self.answered(&Request::Permission(permission_id.clone()));
             }
             _ => {}
         }

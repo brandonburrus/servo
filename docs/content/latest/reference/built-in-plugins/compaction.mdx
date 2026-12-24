@@ -77,7 +77,8 @@ made no tool call, because that is the answer you read.
 - Work an earlier compaction summarized keeps its summary and is not read again.
 - A summary that is no shorter than the work it would replace is discarded.
 - Up to four summaries are requested at once. Each request carries the message
-  the work followed, for context.
+  the work followed and the reply that ended it, for context. The summarizer is
+  told to record what the reply leaves out.
 - If some stretches cannot be summarized, the others still are, and the report
   says how many stayed.
 
@@ -123,6 +124,8 @@ the conversation text cannot be run through it.
   answered. A limit does not stop a compaction, only the requests after it.
 - The model is shown each summary as a user message that starts
   `[summary of earlier context]`.
+- A message, tool call, or result longer than 4,000 characters is cut to its
+  first and last 2,000, so the summarizer sees how a long command ended.
 - The input is held to two bytes for each token of the summarizer's window, and
   never less than 8 KiB. Text too large on its own has its middle left out. With
   an unknown window, the summarizer is given everything.

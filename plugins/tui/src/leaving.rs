@@ -68,7 +68,8 @@ pub(crate) struct Leaving {
     pub(crate) shown: Cell<usize>,
     /// Since when a key can mark or take one.
     pub(crate) standing: Standing,
-    /// When `Enter` was last pressed: at first, the one that sent `/quit`.
+    /// When `Enter` was last pressed: at first, the one that sent `/quit`. Coming out
+    /// from behind another box counts as one, since it may have closed that box.
     entered: Instant,
 }
 
@@ -96,6 +97,11 @@ impl Leaving {
         let changed = self.question.question != said;
         self.question.question = said;
         changed
+    }
+
+    /// The box that covered this one is gone.
+    pub(crate) fn uncovered(&mut self) {
+        self.entered = Instant::now();
     }
 
     /// Move to the choice below, or the one above, and say whether that moved.

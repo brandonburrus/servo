@@ -58,7 +58,10 @@ impl World {
             &self.root(),
             label,
             "ses_1",
-            scratch.path(),
+            Scratch {
+                dir: scratch.path(),
+                unread: &|_| false,
+            },
             Sandboxes {
                 files: &sandboxed,
                 refs: &sandboxed,
@@ -620,6 +623,128 @@ fn what_an_agent_started_from_outlives_its_branch() {
 }
 
 #[test]
+fn a_deleted_session_lets_go_of_what_a_branch_a_tag_or_a_remote_has() {
+    for holder in ["branch", "tag", "remote"] {
+        let world = World::new();
+        world.write("draft", "not committed\n");
+        let held = world.start("parser");
+        let holding = match holder {
+            "branch" => format!("refs/heads/{}", held.branch),
+            "tag" => "refs/tags/drafts".to_owned(),
+            _ => "refs/remotes/origin/drafts".to_owned(),
+        };
+        // The agent's own branch is one that has the commit, until it is deleted.
+        if holder != "branch" {
+            run(&world.repo, &["update-ref", &holding, &held.start]);
+            run(&world.repo, &["branch", "-D", &held.branch]);
+        }
+        let kept = let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers");
+        assert_eq!(kept, []);
+        assert_eq!(world.kept(), "", "{holder}");
+        assert_eq!(
+            run(&world.repo, &["rev-parse", &holding]).trim(),
+            held.start
+        );
+    }
+}
+
+#[test]
+fn a_deleted_session_keeps_the_only_copy_and_names_it() {
+    let world = World::new();
+    world.write("draft", "the only copy\n");
+    let held = world.start("parser");
+    world.write("draft", "more of it\n");
+    let committed = world.start("lexer");
+    run(&world.repo, &["branch", "-D", &held.branch]);
+    let kept = let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers");
+    assert_eq!(
+        kept,
+        [Kept {
+            reference: "refs/servo/agents/ses_1/parser".to_owned(),
+            only_copy: true,
+        }]
+    );
+    assert_eq!(world.kept().lines().count(), 1, "{}", world.kept());
+    assert!(world.has_branch(&committed.branch));
+}
+
+#[test]
+fn the_command_that_deletes_a_kept_ref_deletes_it_and_does_nothing_else() {
+    let world = World::new();
+    world.write("draft", "the only copy\n");
+    let held = world.start("parser");
+    run(&world.repo, &["branch", "-D", &held.branch]);
+    let odd = "refs/servo/agents/ses_1/a;touch${IFS}'ran'";
+    run(&world.repo, &["update-ref", odd, &held.start]);
+    for kept in let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers") {
+        sandboxed(&format!(
+            "cd {} && {}",
+            quoted(&world.repo.to_string_lossy()),
+            kept.deletion()
+        ))
+        .expect("deleted");
+    }
+    assert_eq!(world.kept(), "");
+    assert!(!world.repo.join("ran").exists());
+}
+
+/// `git update-ref` follows such a link unless it is told not to.
+#[test]
+fn a_ref_that_is_a_link_goes_without_what_it_leads_to() {
+    let world = World::new();
+    run(&world.repo, &["update-ref", "refs/stash", "HEAD"]);
+    for (name, target) in [("a", "refs/heads/main"), ("b", "refs/stash")] {
+        let link = format!("refs/servo/agents/ses_1/{name}");
+        run(&world.repo, &["symbolic-ref", &link, target]);
+    }
+    let kept = let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers");
+    assert_eq!(kept, []);
+    assert_eq!(world.kept(), "");
+    for target in ["refs/heads/main", "refs/stash"] {
+        run(&world.repo, &["rev-parse", "--verify", target]);
+    }
+
+    let link = "refs/servo/agents/ses_1/a";
+    run(&world.repo, &["symbolic-ref", link, "refs/stash"]);
+    let kept = Kept {
+        reference: link.to_owned(),
+        only_copy: true,
+    };
+    let repo = quoted(&world.repo.to_string_lossy());
+    sandboxed(&format!("cd {repo} && {}", kept.deletion())).expect("deleted");
+    assert_eq!(world.kept(), "");
+    run(&world.repo, &["rev-parse", "--verify", "refs/stash"]);
+}
+
+#[test]
+fn more_refs_than_agents_leave_are_not_gone_through() {
+    let world = World::new();
+    let head = run(&world.repo, &["rev-parse", "HEAD"]);
+    let packed: String = (0..=MOST_KEPT)
+        .map(|n| format!("{} refs/servo/agents/ses_1/{n:04}\n", head.trim()))
+        .collect();
+    fs::write(world.repo.join(".git/packed-refs"), packed).expect("written");
+    let refusal = let_go(&world.repo, &["ses_1"], &sandboxed).expect_err("too many");
+    assert!(
+        refusal.problem.contains("more than 500 refs are under"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_deleted_session_leaves_the_refs_of_others_and_says_what_git_would_not_delete() {
+    let world = World::new();
+    world.start("parser");
+    let let_go = |sessions: &[&str], refs| let_go(&world.repo, sessions, refs);
+    // Not one whose id only starts the same.
+    assert_eq!(let_go(&["ses_", "ses_2"], &sandboxed), Ok(Vec::new()));
+    assert_eq!(world.kept().lines().count(), 1);
+    let kept = let_go(&["ses_1"], &broken).expect("git answers");
+    assert!(matches!(&kept[..], [kept] if !kept.only_copy), "{kept:?}");
+    assert!(super::let_go(&world.base, &["ses_1"], &sandboxed).is_err());
+}
+
+#[test]
 fn an_agent_is_not_started_where_there_is_nothing_whole_to_start_from() {
     let world = World::new();
     let refused = |source: &Path| {
@@ -671,7 +796,10 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
         &world.root(),
         Some("parser"),
         "ses_1",
-        &world.base,
+        Scratch {
+            dir: &world.base,
+            unread: &|_| false,
+        },
         Sandboxes {
             files: &broken,
             refs: &sandboxed,
@@ -692,7 +820,10 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
         &world.root(),
         Some("parser"),
         "not..a ref",
-        scratch.path(),
+        Scratch {
+            dir: scratch.path(),
+            unread: &|_| false,
+        },
         Sandboxes {
             files: &sandboxed,
             refs: &sandboxed,
@@ -719,7 +850,10 @@ fn a_link_among_the_refs_is_only_ever_followed_in_the_sandbox() {
         &world.root(),
         Some("parser"),
         "ses_1",
-        scratch.path(),
+        Scratch {
+            dir: scratch.path(),
+            unread: &|_| false,
+        },
         Sandboxes {
             files: &sandboxed,
             refs: &broken,
@@ -1167,6 +1301,100 @@ fn files_the_sandbox_protects_are_written_before_it_runs() {
     tree.settle(&path).expect("settled");
     assert_eq!(read(&path, "plain"), "p\n");
     assert_eq!(run(&path, &["status", "--porcelain"]), "");
+}
+
+/// Git reads a file again that is as new as the index, so one nobody may read has to be
+/// left as the index has it.
+#[test]
+fn an_unchanged_file_nobody_may_read_is_copied_as_git_has_it() {
+    let world = World::new();
+    // A mode stands for what a sandbox refuses, and must not look like a change.
+    run(&world.repo, &["config", "core.fileMode", "false"]);
+    run(&world.repo, &["config", "core.trustctime", "false"]);
+    commit(&world.repo, "secrets/kept", "k\n", "kept");
+    commit(&world.repo, "secrets/gone", "g\n", "gone");
+    let kept = world.repo.join("secrets/kept");
+    // The index is as old as the file, so this does not depend on the clock.
+    let then = fs::metadata(&kept)
+        .and_then(|file| file.modified())
+        .expect("dated");
+    fs::File::open(world.repo.join(".git/index"))
+        .and_then(|index| index.set_modified(then))
+        .expect("dated");
+    let mode = |mode| fs::set_permissions(&kept, fs::Permissions::from_mode(mode)).expect("mode");
+    mode(0o000);
+    fs::remove_file(world.repo.join("secrets/gone")).expect("rm");
+    world.write("draft", "d\n");
+    let unread = |file: &Path| file.starts_with(world.repo.join("secrets"));
+    let start = || {
+        let scratch = tempfile::tempdir().expect("scratch");
+        start(
+            &world.repo,
+            &world.root(),
+            Some("parser"),
+            "ses_1",
+            Scratch {
+                dir: scratch.path(),
+                unread: &unread,
+            },
+            Sandboxes {
+                files: &sandboxed,
+                refs: &sandboxed,
+            },
+        )
+    };
+
+    let branch = start().expect("started").worktree.branch;
+    let of = |name: &str| run(&world.repo, &["show", &format!("{branch}:{name}")]);
+    assert_eq!(of("secrets/kept"), "k\n");
+    assert_eq!(of("draft"), "d\n");
+    let listed = run(
+        &world.repo,
+        &["ls-tree", "--name-only", &branch, "secrets/"],
+    );
+    assert_eq!(listed, "secrets/kept\n", "what was removed stays removed");
+
+    mode(0o600);
+    fs::write(&kept, "changed\n").expect("write");
+    mode(0o000);
+    let refusal = start().expect_err("it cannot be read");
+    assert!(refusal.problem.contains("secrets/kept"), "{refusal:?}");
+}
+
+/// Git takes a file it cannot read for a changed one, when the file is as new as the
+/// index.
+#[test]
+fn a_file_nobody_may_read_does_not_look_changed_once_the_index_is_steady() {
+    let world = World::new();
+    commit(&world.repo, "secret", "s\n", "secret");
+    commit(&world.repo, "plain", "p\n", "plain");
+    let held = world.start("parser");
+    let tree = world.tree(&held);
+    let path = tree.attach(&sandboxed).expect("attached");
+    tree.fill(&path, &sandboxed).expect("filled");
+
+    let ran = std::cell::Cell::new(0);
+    let counted = |line: &str| {
+        ran.set(ran.get() + 1);
+        sandboxed(line)
+    };
+    tree.steady(&path, &|_| false, &counted)
+        .expect("nothing to do");
+    assert_eq!(ran.get(), 0);
+    tree.steady(&path, &|file| file.ends_with("secret"), &counted)
+        .expect("steady");
+    assert_eq!(ran.get(), 1);
+
+    // What a sandbox refuses leaves the file as it is, and a mode does not.
+    run(&path, &["config", "core.fileMode", "false"]);
+    run(&path, &["config", "core.trustctime", "false"]);
+    let secret = path.join("secret");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).expect("mode");
+    put(&path, "work", "w\n");
+    run(&path, &["add", "--all"]);
+    assert_eq!(run(&path, &["diff", "--cached", "--name-only"]), "work\n");
+    tree.steady(&path, &|_| true, &|_| Err("no".to_owned()))
+        .expect_err("refused");
 }
 
 /// A branch is a thing a command can move, so what it leads to may be made to look like

@@ -43,8 +43,8 @@ pub(crate) enum Context {
     Completion,
     /// A box a command offers rows in, and the question asked before leaving.
     Picker,
-    /// The request to run a refused command again, and the question asked before a
-    /// session.
+    /// The request to run a refused command again, the question whether a line may
+    /// run, and the question asked before a session.
     Approval,
     /// The answer floated over the transcript, which a command asked a question
     /// of the model to put there.
@@ -170,6 +170,7 @@ actions! {
     DeleteForward, Prompt, "delete_forward", "Delete forward", ["delete"], false;
     DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w"], false;
     Edit, Prompt, "edit", "Edit in editor", ["ctrl+e"], false;
+    CyclePermissions, Prompt, "cycle_permissions", "Next permission mode", ["ctrl+p"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;
     ToggleOutput, Transcript, "toggle_output", "Expand output", ["ctrl+o"], false;

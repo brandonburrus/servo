@@ -12,16 +12,16 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Attachment, Background, Closer, ConfigOverride, DiscardEvents, LoadedConfig, NewSession,
-    OpenSession, ProjectConfigPolicy, SessionStore, Sources, Started, StoredLog, TuiConfig,
+    Background, Closer, ConfigOverride, DiscardEvents, LoadedConfig, NewSession, OpenSession,
+    ProjectConfigPolicy, SessionStore, Sources, Started, StoreError, StoredLog, TuiConfig,
 };
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
-    HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin,
-    PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo,
-    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions,
-    SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution, ThemeAdmin, WorktreeAdmin,
-    WorktreeChoice, WorktreeRemoved,
+    HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode,
+    PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
+    Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep,
+    StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -29,7 +29,7 @@ use tokio::task::{AbortHandle, JoinHandle};
 use crate::agent::RunAs;
 use crate::app;
 use crate::args::{Fail, Resume};
-use crate::assemble::{self, Built, Installed, Opening, Request};
+use crate::assemble::{self, Built, Installed, Opening, Request, StartPermissions};
 use crate::child::check_limits_kept;
 use crate::config;
 use crate::logging::LoggingCell;
@@ -38,11 +38,13 @@ use crate::run;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::trust;
+use crate::unsaved;
 use crate::verbs::Load;
 use crate::worktree::{Placement, Worktrees};
 
 use crate::version::VERSION as SERVO_VERSION;
 
+mod facts;
 mod owner;
 
 pub(crate) use owner::{Assembled, Move, Unopened};
@@ -97,6 +99,9 @@ struct Inner {
     /// The one pass over what a killed servo left running, once made, and what it found:
     /// where the session being brought back is stored.
     leftovers: OnceLock<Option<String>>,
+    /// The one deletion of the runs that were not to be saved that a surface makes, once
+    /// made, and what there is to say about it.
+    swept: OnceLock<Vec<String>>,
     /// What the surface this manager is for was started with, when it is for one.
     launch: Option<Launch>,
     /// The one run of startup there is, from when it was asked for.
@@ -117,6 +122,9 @@ struct Inner {
     announced: Mutex<BTreeSet<String>>,
     /// The catalog refreshes the sessions started, for an owner that ends.
     refreshes: Mutex<Vec<JoinHandle<()>>>,
+    /// What the command line says about permission, for the first session opened:
+    /// a flag is about the session it was typed for.
+    start_permissions: Mutex<StartPermissions>,
     /// The handles [`Sessions::close`] is ending or has ended, so closing one
     /// again does nothing but wait for the first: a command that removes its own
     /// session's worktree closes it before the surface showing it does.
@@ -166,6 +174,8 @@ struct Deferred {
     worktrees: Worktrees,
     /// How the session was opened, which its replacement is too.
     open: OpenOptions,
+    /// Whether it is deleted once it has ended, which its replacement is too.
+    unsaved: bool,
 }
 
 impl Registered {
@@ -208,6 +218,15 @@ fn listing(listed: servo_agent_core::Listed, limit: usize) -> Listing {
     Listing::default()
         .with_entries(entries)
         .with_warnings(warnings)
+        .with_unsaved(listed.unsaved)
+}
+
+/// What a session that is about to be made is.
+pub(crate) struct Fresh {
+    /// Where it works.
+    pub(crate) worktree: WorktreeChoice,
+    /// Whether it is deleted once it has ended.
+    pub(crate) unsaved: bool,
 }
 
 /// What an opener settled before the session itself is built.
@@ -287,12 +306,14 @@ impl Manager {
                 startup_load: Mutex::new(None),
                 cwd: OnceLock::new(),
                 leftovers: OnceLock::new(),
+                swept: OnceLock::new(),
                 launch,
                 settling: Mutex::new(None),
                 unsettled: Mutex::new(None),
                 overrides,
                 announced: Mutex::new(BTreeSet::new()),
                 refreshes: Mutex::new(Vec::new()),
+                start_permissions: Mutex::default(),
             }),
         }
     }
@@ -312,6 +333,26 @@ impl Manager {
         finished(what, tokio::task::spawn_blocking(move || work(&manager))).await
     }
 
+    /// The same manager, opening its first session under `permissions`.
+    pub(crate) fn permitting(self, permissions: StartPermissions) -> Self {
+        *self
+            .inner
+            .start_permissions
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = permissions;
+        self
+    }
+
+    fn start_permissions(&self) -> StartPermissions {
+        std::mem::take(
+            &mut *self
+                .inner
+                .start_permissions
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()),
+        )
+    }
+
     /// The directory the surface reads its settings from, unless that was a
     /// worktree since removed.
     fn surface_dir(&self) -> Option<PathBuf> {
@@ -320,6 +361,9 @@ impl Manager {
 
     /// Settle what [`SessionControl::startup`] is asked for, keeping why it could not be.
     fn settle(&self) -> Result<StartupStep> {
+        // Ahead of everything, as for every start, and here and not before the frontend:
+        // one a crash cut short can take stopping processes and waiting for git.
+        self.sweep_once();
         // A resume settles what a killed servo left running before anything that can
         // fail: a config that will not load must not end the command with those
         // processes still writing to the workspace. The resume itself is what commits
@@ -346,6 +390,13 @@ impl Manager {
                 .unwrap_or_else(|poison| poison.into_inner()) = Some(fail);
             error
         })
+    }
+
+    /// Delete the runs that are over and were not to be saved, and give back what there is
+    /// to say about it, which waits until the terminal is the person's again. A caller
+    /// that finds the deletion under way waits for it.
+    pub(crate) fn sweep_once(&self) -> &[String] {
+        self.inner.swept.get_or_init(unsaved::sweep_unsaid)
     }
 
     /// Stop what a killed servo left running in the session this surface brings back, and
@@ -491,8 +542,7 @@ impl Manager {
         // A new session was checked before it was stored; a resumed one is
         // checked here, before anything is written to its log.
         if resuming {
-            accepted(&prepared, &open.attachments, self.run_as.as_deref())
-                .map_err(Unopened::Refused)?;
+            accepted(&prepared, &open, self.run_as.as_deref()).map_err(Unopened::Refused)?;
         }
         let plugin_warnings = prepared.plugins.warnings().to_vec();
         let built = assemble::build(Request {
@@ -507,6 +557,8 @@ impl Manager {
             unsettled,
             descendants,
             params: open.params,
+            output_schema: open.output_schema,
+            limits: open.limits,
             effort: open.effort,
             // A surface renders what it subscribes to; the log is written either
             // way, so nothing is forwarded unless the caller asked for it.
@@ -518,6 +570,7 @@ impl Manager {
             logging: self.inner.logging.clone(),
             policy: self.policy(),
             run_as: self.run_as.clone(),
+            permissions: self.start_permissions(),
         })
         .await
         .map_err(Unopened::Failed)?;
@@ -854,7 +907,7 @@ impl Manager {
         &self,
         opening: Opening,
         prepared: app::Prepared,
-        worktree: WorktreeChoice,
+        new: Fresh,
         open: OpenOptions,
         prepare_in: impl FnOnce(&str) -> std::result::Result<app::Prepared, Fail> + Send + 'static,
     ) -> std::result::Result<Assembled, Unopened> {
@@ -866,20 +919,23 @@ impl Manager {
             unsettled,
             ..
         } = opening;
+        let Fresh { worktree, unsaved } = new;
         // git runs on the blocking pool, off the thread driving the sessions.
-        let attachments = open.attachments.clone();
         let asked = open.clone();
         let at_once = self.at_once;
         let run_as = self.run_as.clone();
         let (prepared, deferred, notes, warnings) = tokio::task::spawn_blocking(move || {
             // Refused while nothing is stored: the worktree's own config decides
             // for a session made in one, and a worktree refused here is discarded.
-            let arranged = arranged(prepared, worktree, at_once, &asked, |path| {
+            let mut arranged = arranged(prepared, worktree, at_once, &asked, |path| {
                 let next = prepare_in(path)?;
-                accepted(&next, &attachments, run_as.as_deref())?;
+                accepted(&next, &asked, run_as.as_deref())?;
                 Ok(next)
             })?;
-            accepted(&arranged.0, &attachments, run_as.as_deref())?;
+            accepted(&arranged.0, &asked, run_as.as_deref())?;
+            if let Some(deferred) = &mut arranged.1 {
+                deferred.unsaved = unsaved;
+            }
             Ok(arranged)
         })
         .await
@@ -897,13 +953,18 @@ impl Manager {
             let api = prepared.config.endpoint.api.clone();
             let creator = store.clone();
             tokio::task::spawn_blocking(move || {
-                creator.create(NewSession {
+                let new = NewSession {
                     cwd: workspace,
                     model: model_id,
                     provider,
                     api,
                     servo_version: SERVO_VERSION.to_owned(),
-                })
+                };
+                if unsaved {
+                    creator.create_unsaved(new)
+                } else {
+                    creator.create(new)
+                }
             })
             .await
             .map_err(|error| {
@@ -1017,6 +1078,7 @@ impl Manager {
             cwd: asked,
             model,
             worktree,
+            unsaved,
             open,
             ..
         } = opts;
@@ -1024,6 +1086,8 @@ impl Manager {
         let policy = self.policy();
         let prepare_model = model.clone();
         let again = self.inner.overrides.clone();
+        let overrides = again.clone();
+        let asks = open.clone();
         let manager = self.clone();
         // The store's opening, the config load, the key resolution, and the
         // session's directory are all filesystem work; a current-thread runtime
@@ -1048,6 +1112,12 @@ impl Manager {
                 policy,
                 &manager.inner.overrides,
             )
+            .and_then(|prepared| {
+                facts::informed(prepared, &asks, || {
+                    let (model, cwd) = (prepare_model.as_deref(), here.as_deref());
+                    assemble::prepare_with_policy(model, cwd, policy, &overrides)
+                })
+            })
             .map_err(Unopened::Failed)?;
             Ok::<_, Unopened>((opening, prepared))
         })
@@ -1057,7 +1127,8 @@ impl Manager {
                 "the session could not be opened: {error}"
             )))
         })??;
-        self.create_prepared(opening, prepared, worktree, open, move |path| {
+        let new = Fresh { worktree, unsaved };
+        self.create_prepared(opening, prepared, new, open, move |path| {
             assemble::prepare_with_policy(model.as_deref(), Some(path), policy, &again)
         })
         .await
@@ -1075,19 +1146,24 @@ impl Manager {
         let policy = self.policy();
         let overrides = self.inner.overrides.clone();
         let startup = self.take_startup();
+        let asks = open.clone();
         self.resume_opened(opening, open, said, move |stored| {
             // The stored provider is what the session resumes on, and a provider
             // that has since been removed or lost its key would fail here: the
             // override is read into the spec so the replacement is chosen before
             // setup.
             let spec = assemble::spec(model.as_deref(), Some(stored));
-            assemble::prepare_opening(
+            let cwd = stored.meta().cwd;
+            let prepared = assemble::prepare_opening(
                 startup,
                 spec.as_deref(),
-                Some(&stored.meta().cwd),
+                Some(&cwd),
                 policy,
                 &overrides,
-            )
+            )?;
+            facts::informed(prepared, &asks, || {
+                assemble::prepare_with_policy(spec.as_deref(), Some(&cwd), policy, &overrides)
+            })
         })
         .await
     }
@@ -1140,7 +1216,7 @@ impl Manager {
             }
         };
         let opts = replacement(
-            &deferred.open,
+            &deferred,
             &made.created.path,
             session.model(),
             session.reasoning().effort.as_deref(),
@@ -1168,6 +1244,19 @@ impl Manager {
             opened.warnings.push(Warning::new(
                 format!("the reasoning effort {effort} was not carried into the worktree: {error}"),
                 "set the reasoning effort again in the new worktree session, then retry",
+            ));
+        }
+        // The mode the owner chose is this session's and in no config, so the
+        // replacement would otherwise run what the owner asked to see first.
+        if let Some(mode) = chosen_mode(session).await
+            && let Err(error) = opened.session.set_permission_mode(mode).await
+        {
+            opened.warnings.push(Warning::new(
+                format!(
+                    "permission mode {} was not saved in the worktree's session: {error}",
+                    mode.as_str()
+                ),
+                "check it with /permissions before the next message",
             ));
         }
         let note = made.lines().join("\n");
@@ -1332,9 +1421,11 @@ impl SessionControl for Manager {
         let id = id.clone();
         tokio::task::spawn_blocking(move || {
             let (store, _) = sessions::store().map_err(failed)?;
-            store
-                .holder(&id)
-                .map_err(|error| failed(sessions::fail(error)))
+            match store.holder(&id) {
+                // A run that is not saved can end between a listing and this.
+                Err(StoreError::NotFound(_)) => Ok(None),
+                held => held.map_err(|error| failed(sessions::fail(error))),
+            }
         })
         .await
         .map_err(|error| Error::Other(format!("the holder lookup did not finish: {error}")))?
@@ -1671,7 +1762,8 @@ impl Manager {
 }
 
 /// The session working in `path` or below it, with the process that holds it:
-/// one this manager has open, or a stored one whose lock a process holds.
+/// one this manager has open, or a stored one whose lock a process holds. A run that
+/// is not saved works in its directory like any other, so its sessions count too.
 fn holder_of(
     store: &SessionStore,
     live: &[(SessionId, PathBuf)],
@@ -1683,12 +1775,15 @@ fn holder_of(
         return Ok(Some((id.clone(), std::process::id())));
     }
     let listed = store.list(None).map_err(sessions::fail)?;
-    for meta in &listed.entries {
+    for meta in listed.entries.iter().chain(&listed.unsaved) {
         if !Path::new(&meta.cwd).starts_with(path) {
             continue;
         }
-        if let Some(pid) = store.holder(&meta.id).map_err(sessions::fail)? {
-            return Ok(Some((meta.id.clone(), pid)));
+        match store.holder(&meta.id) {
+            Ok(Some(pid)) => return Ok(Some((meta.id.clone(), pid))),
+            // One that was removed since it was listed holds nothing.
+            Ok(None) | Err(StoreError::NotFound(_)) => {}
+            Err(error) => return Err(sessions::fail(error)),
         }
     }
     Ok(None)
@@ -1704,18 +1799,26 @@ pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
 
 /// The session that takes the place of one moving into the worktree at `path`:
 /// opened the same way, on the model it asks now.
-fn replacement(open: &OpenOptions, path: &Path, model: String, effort: Option<&str>) -> CreateOpts {
-    let mut open = open.clone();
+fn replacement(
+    deferred: &Deferred,
+    path: &Path,
+    model: String,
+    effort: Option<&str>,
+) -> CreateOpts {
+    let mut open = deferred.open.clone();
     // The level the session was opened with is insisted on only while it is the
     // one in force: a model switched since may not declare it. Whatever is in
     // force is carried over once the replacement is open.
     if open.effort.as_ref().map(ReasoningEffort::as_str) != effort {
         open.effort = None;
     }
-    let opts = CreateOpts::none()
+    let mut opts = CreateOpts::none()
         .with_cwd(path)
         .without_worktree()
         .with_open(open);
+    if deferred.unsaved {
+        opts = opts.unsaved();
+    }
     if model.is_empty() {
         opts
     } else {
@@ -1723,19 +1826,20 @@ fn replacement(open: &OpenOptions, path: &Path, model: String, effort: Option<&s
     }
 }
 
-/// Refuse a file of a kind the prepared model is declared not to take, and a
-/// definition this config cannot hold a run to.
+/// Refuse a file of a kind the prepared model is declared not to take, a flag it is not
+/// known to be able to keep, and a definition this config cannot hold a run to.
 fn accepted(
     prepared: &app::Prepared,
-    attachments: &[Attachment],
+    open: &OpenOptions,
     run_as: Option<&ChildSpec>,
 ) -> std::result::Result<(), Fail> {
     run::check_declared_parts(
         &prepared.config.reasoning_profile(&prepared.config.model),
         &prepared.config.model.provider,
         &prepared.config.model.id,
-        attachments,
+        &open.attachments,
     )?;
+    facts::check(prepared, open)?;
     let Some(spec) = run_as else {
         return Ok(());
     };
@@ -1766,6 +1870,7 @@ fn arranged(
                     source: prepared.cwd.clone(),
                     worktrees,
                     open: open.clone(),
+                    unsaved: false,
                 });
                 return Ok((prepared, deferred, Vec::new(), Vec::new()));
             }
@@ -1795,6 +1900,12 @@ fn arranged(
             Err(error)
         }
     }
+}
+
+/// The mode the owner chose for a session, apart from what its config says.
+async fn chosen_mode(session: &Arc<dyn SessionHandle>) -> Option<PermissionMode> {
+    let report = session.permissions().await.ok()?;
+    (report.mode_source == PermissionModeSource::Session).then_some(report.mode)
 }
 
 /// The reasoning override a session carries into its replacement, if it had one.
@@ -1840,4 +1951,4 @@ fn failed(fail: Fail) -> Error {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

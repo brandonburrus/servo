@@ -4,6 +4,7 @@
 //! test build link additional plugins without shipping them in the published CLI.
 
 mod agent;
+mod answer;
 mod app;
 mod args;
 mod assemble;
@@ -23,6 +24,7 @@ mod mcp;
 mod out;
 mod plan;
 mod plugins;
+mod refused;
 mod relay;
 mod run;
 mod sandbox;
@@ -35,6 +37,7 @@ mod style;
 mod table;
 mod telemetry;
 mod trust;
+mod unsaved;
 mod usage;
 mod verbs;
 mod version;
@@ -49,8 +52,8 @@ use servo_agent_sdk::{
     ResumeTarget, SessionControl, SessionSurfaces, Sessions, WorktreeAdmin,
 };
 
-use args::{Command, Fail, InspectArgs, PluginArgs, SandboxArgs, SessionArgs};
-use verbs::{Load, Needs};
+use args::{Access, Command, Fail, InspectArgs, PluginArgs, RunArgs, SandboxArgs, SessionArgs};
+use verbs::{Load, Needs, Verb};
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
 ///
@@ -76,7 +79,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         return as_command(&name, &argv);
     }
     let raw_args: Vec<std::ffi::OsString> = args.collect();
-    let access = args::Access::from_env();
+    let access = Access::from_env();
     // Refuse a denied verb path from the raw command line, before parsing can
     // answer with help or usage that names hidden sub-commands.
     if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
@@ -114,13 +117,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Run(run_args) => match runtime(needs) {
-            Ok(runtime) => match runtime.block_on(run::run(run_args, access, verb, overrides)) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            },
-            Err(fail) => usage(fail),
-        },
+        Command::Run(run_args) => run_task(run_args, needs, access, verb, overrides),
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
             inspect_prompt(json, needs, &overrides)
         }
@@ -136,13 +133,16 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Tui => surface(
+        Command::Tui { permissions } => surface(
             "tui",
             started(None),
-            "the terminal frontend is not in this build",
-            "use servo run <task> for a headless run",
+            Fail::new(
+                "the terminal frontend is not in this build",
+                "use servo run <task> for a headless run",
+            ),
             needs,
             overrides,
+            permissions,
         ),
         Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
             Ok(code) => ExitCode::from(code),
@@ -161,10 +161,13 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Command::Session(SessionArgs::Resume { id }) => surface(
             "tui",
             started(Some(ResumeTarget::from_arg(id.as_deref()))),
-            "session resume needs the terminal frontend",
-            "use servo run --resume to continue a session headlessly",
+            Fail::new(
+                "session resume needs the terminal frontend",
+                "use servo run --resume to continue a session headlessly",
+            ),
             needs,
             overrides,
+            None,
         ),
         Command::Secret(secret_args) => match secrets::run(secret_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
@@ -220,6 +223,40 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+    }
+}
+
+/// Run one task, and leave nothing of a session that was not to be saved.
+fn run_task(
+    args: RunArgs,
+    needs: Needs,
+    access: Access,
+    verb: &Verb,
+    overrides: Vec<ConfigOverride>,
+) -> ExitCode {
+    // Not for the model: what a sweep stops and deletes is not part of its task.
+    if access == Access::Human {
+        unsaved::sweep();
+    }
+    let runtime = match runtime(needs) {
+        Ok(runtime) => runtime,
+        Err(fail) => return usage(fail),
+    };
+    let mut left = None;
+    let ran = runtime.block_on(run::run(args, access, verb, overrides.clone(), &mut left));
+    // Whatever still held the session goes with the tasks of the runtime.
+    drop(runtime);
+    if let Some(top) = left {
+        // Deleting can wait for git. The next start finishes one that is cut short.
+        let signals = self::runtime(needs);
+        if let Ok(signals) = &signals {
+            signals.spawn(run::exit_on_signal());
+        }
+        unsaved::delete(&top, &overrides);
+    }
+    match ran {
+        Ok(code) => ExitCode::from(code),
+        Err(fail) => usage(fail),
     }
 }
 
@@ -328,8 +365,7 @@ fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
 /// again for what the project adds to them.
 fn frontend_for(
     id: &str,
-    problem: &str,
-    hint: &str,
+    absent: Fail,
     needs: Needs,
     overrides: &[ConfigOverride],
 ) -> Result<(plugins::Surface, TuiConfig), Fail> {
@@ -355,13 +391,13 @@ fn frontend_for(
                 format!("the {id} frontend is off: the {plugin} plugin is disabled"),
                 app::enable_hint(&plugin),
             ),
-            None => Fail::new(problem, hint),
+            None => absent,
         }
     })?;
     Ok((chosen, config.tui()))
 }
 
-/// Run the frontend the build has under `id`, or say what is missing instead.
+/// Run the frontend the build has under `id`, or say what is `absent` instead.
 ///
 /// Which surface to start is a contribution like any other: the build decides it by
 /// which plugin registered a frontend under that id, so a build that links the
@@ -369,16 +405,17 @@ fn frontend_for(
 fn surface(
     id: &str,
     mut start: FrontendStart,
-    problem: &str,
-    hint: &str,
+    absent: Fail,
     needs: Needs,
     overrides: Vec<ConfigOverride>,
+    permissions: Option<servo_agent_sdk::PermissionMode>,
 ) -> ExitCode {
-    let found = frontend_for(id, problem, hint, needs, &overrides)
+    let found = frontend_for(id, absent, needs, &overrides)
         .and_then(|(chosen, tui)| Ok((chosen, tui, runtime(needs)?)));
     let (chosen, tui, runtime) = match found {
         Ok(found) => found,
         Err(fail) => {
+            unsaved::sweep();
             // The start that would have stopped what a killed servo left running is not
             // coming, and it must not go on writing to the workspace once this has ended.
             if let Some(target) = start.resume.as_ref() {
@@ -397,13 +434,19 @@ fn surface(
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
     chosen.frontend.install_statuses(chosen.statuses);
-    let manager = Arc::new(manager::Manager::for_surface(
-        manager::Launch {
-            frontend: chosen.id,
-            resume: start.resume.clone(),
-        },
-        overrides,
-    ));
+    let manager = Arc::new(
+        manager::Manager::for_surface(
+            manager::Launch {
+                frontend: chosen.id,
+                resume: start.resume.clone(),
+            },
+            overrides,
+        )
+        .permitting(assemble::StartPermissions {
+            mode: permissions,
+            ..assemble::StartPermissions::default()
+        }),
+    );
     match attend(runtime, &manager, chosen.frontend.as_ref(), start) {
         Ok(code) => ExitCode::from(code),
         Err(error) => match manager.unsettled_by(&error) {
@@ -413,11 +456,13 @@ fn surface(
     }
 }
 
-/// Sees to what a killed servo left running as it goes, which a panic does not skip.
+/// Sees to what a killed servo left running, and to the runs that were not to be saved, as
+/// it goes, which a panic does not skip.
 struct Leftovers<'a>(&'a manager::Manager);
 
 impl Drop for Leftovers<'_> {
     fn drop(&mut self) {
+        unsaved::say(self.0.sweep_once());
         self.0.settle_leftovers_once();
     }
 }

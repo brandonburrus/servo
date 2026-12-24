@@ -626,8 +626,17 @@ impl Prepared {
         emitter: Option<&Emitter>,
     ) -> Result<Shell, Fail> {
         let boundary = self.redaction();
-        let executor =
-            self.create_executor_with_redaction(workspace, session, emitter, &boundary, false)?;
+        let executor = self.create_executor_with_redaction(
+            workspace,
+            session,
+            emitter,
+            &boundary,
+            HeldTo {
+                file_rules: servo_agent_core::Permissions::new(&self.config.permissions)
+                    .current_file_rules(),
+                read_only: false,
+            },
+        )?;
         Ok(self.shell_over(executor, workspace, session, extra_env))
     }
 
@@ -694,11 +703,12 @@ impl Prepared {
         session: Option<&servo_agent_core::OpenSession>,
         emitter: Option<&Emitter>,
         boundary: &servo_agent_core::RedactionBoundary,
-        read_only: bool,
+        held: HeldTo,
     ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
         let context = self
             .executor_context_with_redaction(workspace, session, emitter, boundary)
-            .with_read_only(read_only);
+            .with_file_rules(held.file_rules)
+            .with_read_only(held.read_only);
         create_executor(&self.plugins, &self.config.sandbox.mode, &context)
     }
 
@@ -767,6 +777,14 @@ impl Prepared {
         .with_audit(audit)
         .with_redactor(Some(redactor))
     }
+}
+
+/// What a session's commands are held to beyond the sandbox settings.
+pub(crate) struct HeldTo {
+    /// The files the owner's entries guard.
+    pub(crate) file_rules: Vec<servo_agent_sdk::FileRule>,
+    /// Whether they may write nothing in the project.
+    pub(crate) read_only: bool,
 }
 
 /// The executor `plugins` registered for `mode`, checked for availability.

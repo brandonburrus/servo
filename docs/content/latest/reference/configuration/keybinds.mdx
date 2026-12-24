@@ -6,8 +6,9 @@ order: 40
 
 The terminal interface uses different keys depending on what has focus: the
 prompt, the transcript, the command completion list, a picker, a page, the
-approval question, the owner question, the answer box, the force-stop question,
-or the list of agents. This page lists every built-in binding. To change one, run
+approval question, the permission question, the owner question, the answer box,
+the force-stop question, or the list of agents. This page lists every built-in
+binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
 [Customize keybinds](#customize-keybinds).
 
@@ -24,6 +25,7 @@ or the list of agents. This page lists every built-in binding. To change one, ru
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
+| `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all` or `manual`. Works while a turn runs and applies from its next command. The status row names the mode unless it is `all`. |
 | Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
@@ -55,8 +57,9 @@ it moves the box instead:
 - A page, such as `/system-prompt`, a picker, and the `/keybinds` and `/agents`
   screens take the wheel wherever the pointer is.
 - A side answer takes it while there is more of the answer to show.
-- A question or approval box takes it over its own rows. Above the box, the
-  wheel still scrolls the transcript. It never changes an approval's choice.
+- A question, approval, or permission box takes it over its own rows. Above the
+  box, the wheel still scrolls the transcript. It never changes the choice in an
+  approval or permission question.
 
 Servo has no click or drag actions. While it holds the mouse, most terminals still let you select
 text with `Shift` held (`Option` on some macOS terminals); `/copy` copies the
@@ -123,9 +126,10 @@ When a refused command asks to run again, the question takes the prompt's place.
 | `Enter` | Choose the selected row. `Deny` is selected first. Ignored for the first half second the question is up. |
 | `Esc` | Deny. |
 | `Ctrl+C` | Interrupt the running turn, which denies the request. |
+| `PageUp` / `PageDown` | Scroll the command when it does not fit the box, otherwise the transcript by a full page. |
 | `Shift+Up` / `Shift+Down`, `Ctrl+U` / `Ctrl+D` | Scroll the transcript by half a page. |
 | `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | Scroll the transcript by one row. |
-| `PageUp` / `PageDown`, `Ctrl+B` / `Ctrl+F` | Scroll the transcript by a full page. |
+| `Ctrl+B` / `Ctrl+F` | Scroll the transcript by a full page. |
 | `Ctrl+Home` / `Ctrl+End` | Jump to the top of the transcript, or follow the newest output again. |
 | `Ctrl+O` | Open or close the newest expandable command output, reasoning, or reply in view. |
 | `Home` / `End`, `Ctrl+A` | Move the cursor in the prompt draft, which is not on screen while the question is up. |
@@ -135,6 +139,28 @@ transcript instead of moving the selection, and a key held with `Shift`, `Ctrl`,
 or `Alt` never chooses a row. `Esc` denies however it is held. Letters and
 `Space` never answer the question, and every other key does nothing while it is
 up.
+
+## Permission question
+
+When a command needs your permission, the
+[question](/docs/use/sandbox-and-permissions/#answer-a-permission-question) takes
+the prompt's place. It uses the `approval` keys, and adds fields to type in.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move through the answers, or between globs when there are several to settle on. |
+| `Enter` | Take the selected answer. After `This session` or `Always`, accept the glob, and move to the next one while there is one. Ignored for the first half second a question or its globs are up. |
+| `Tab` | Move between the answers and the reason for a refusal, or from the globs back to the answers. |
+| `Esc` | Answer no, without a reason. |
+| `Ctrl+C` | Stop the running turn, which refuses the command. When a background job asks and no turn runs, answer no. |
+| `PageUp` / `PageDown` | Scroll the command and what raised the question. Until its end has been on screen, only `No` can be chosen. |
+| Characters, paste, `Backspace`, `Delete`, `Ctrl+W`, <Kbd>←</Kbd> / <Kbd>→</Kbd>, `Home` / `End` | Edit the reason or a glob. Each is one line. |
+
+While the answers have the keyboard, the transcript keys above still scroll it
+and every other key does nothing. Several questions wait in order, oldest first.
+An approval question and the
+[question before leaving](#question-before-leaving) come ahead of them, and they
+come ahead of an owner question.
 
 ## Owner question
 
@@ -174,7 +200,7 @@ single-select; and `j+k Move`, `Space Toggle`, `Tab Context`, `Enter Submit`,
 and `Esc Decline` for multi-select. Focused context shows `Shift+Enter Newline`,
 `Tab Choices`, `Enter Submit`, and `Esc Decline`.
 
-An approval or startup question takes precedence and hides this box without
+An approval, permission, or startup question takes precedence and hides this box without
 discarding the draft, chosen options, or context. The turn and total duration
 timers are hidden while the question box is visible. Replay never reopens a
 resolved or cancelled question.
@@ -292,9 +318,9 @@ in that order:
 | Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`, `question`, `force_stop`, or `agents`. |
 | Action | What the action does, in the accent colour when its keys differ from the defaults. A **Fixed** action says so at the right edge and cannot be changed. |
 
-Once you type, the search line counts the rows that match (`6 of 56`). When the
+Once you type, the search line counts the rows that match (`6 of 57`). When the
 list is longer than the box, the bottom edge says which rows are showing, for
-example rows 1 to 17 of 56. The status row teaches the keys that apply at each
+example rows 1 to 17 of 57. The status row teaches the keys that apply at each
 step.
 
 | Key | Does |
@@ -477,6 +503,7 @@ changed: naming it in the file is a warning.
 | `delete_forward` | `delete` | | Delete the character at the cursor. |
 | `delete_word` | `ctrl+w` | | Delete the word before the cursor. |
 | `edit` | `ctrl+e` | | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) between turns. |
+| `cycle_permissions` | `ctrl+p` | | Move this session to the next permission mode. |
 | `interrupt` | `ctrl+c` | Fixed | Interrupt a running turn; when idle, clear the draft, or exit on an empty prompt. |
 | `cancel` | `esc` | Fixed | Interrupt a running turn, or collapse expanded output when idle. |
 
@@ -517,10 +544,14 @@ session opens.
 
 #### `approval`
 
+These keys answer both the approval question and the permission question.
+
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
 | `previous` | `up` | | Move the selection up one row. |
 | `next` | `down` | | Move the selection down one row. |
+| `page_up` | `pageup` | | Scroll what is asked about up by a page. |
+| `page_down` | `pagedown` | | Scroll what is asked about down by a page. |
 | `choose` | `enter` | Fixed | Choose the selected row. |
 | `deny` | `esc` | Fixed | Deny. |
 

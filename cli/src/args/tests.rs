@@ -6,7 +6,7 @@ fn parse_args(args: &[&str]) -> Result<Command, Fail> {
 
 #[test]
 fn no_arguments_is_the_interactive_session() {
-    assert_eq!(parse_args(&[]).unwrap(), Command::Tui);
+    assert_eq!(parse_args(&[]).unwrap(), Command::Tui { permissions: None });
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn overrides_come_before_the_command_in_order() {
         .collect();
     assert_eq!(keys, vec!["a=1".to_owned(), "b.c=\"two\"".to_owned()]);
     let bare = invoke(&["-c", "tui.bash_verbosity=output"]).unwrap();
-    assert_eq!(bare.command, Command::Tui);
+    assert_eq!(bare.command, Command::Tui { permissions: None });
     assert_eq!(bare.overrides.len(), 1);
     let glued = invoke(&["-ctui.bash_verbosity=output", "session"]).unwrap();
     assert_eq!(glued.overrides.len(), 1);
@@ -853,6 +853,51 @@ fn every_trust_help_topic_is_reachable() {
 }
 
 #[test]
+fn permissions_names_a_mode_for_a_session_or_a_run() {
+    use servo_agent_sdk::PermissionMode;
+    assert_eq!(
+        parse_args(&["--permissions", "manual"]).unwrap(),
+        Command::Tui {
+            permissions: Some(PermissionMode::Manual)
+        }
+    );
+    let Command::Run(args) = parse_args(&["run", "x", "--permissions=all"]).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(args.permissions, Some(PermissionMode::All));
+
+    for bad in [
+        &["--permissions", "auto"][..],
+        &["--permissions"][..],
+        &["run", "--permissions", "none", "x"][..],
+        // Before a command it would name no session, and saying nothing would
+        // leave someone believing it had been set.
+        &["--permissions", "manual", "run", "x"][..],
+        &["--permissions", "manual", "doctor"][..],
+    ] {
+        assert!(parse_args(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn on_ask_ends_the_run_only_when_it_is_told_to_fail() {
+    let ends = |flags: &[&str]| {
+        let mut line = vec!["run", "x"];
+        line.extend(flags);
+        match parse_args(&line) {
+            Ok(Command::Run(args)) => Ok(args.end_on_ask),
+            Ok(other) => panic!("not a run: {other:?}"),
+            Err(fail) => Err(fail),
+        }
+    };
+    assert!(!ends(&[]).unwrap());
+    assert!(!ends(&["--on-ask", "refuse"]).unwrap());
+    assert!(ends(&["--on-ask", "fail"]).unwrap());
+    assert!(ends(&["--on-ask", "ask"]).is_err());
+    assert!(ends(&["--on-ask"]).is_err());
+}
+
+#[test]
 fn approve_takes_a_policy_and_nothing_else() {
     let Command::Run(args) = parse_args(&["run", "--approve", "always", "x"]).unwrap() else {
         panic!("a run");
@@ -922,8 +967,13 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             effort: None,
             resume: None,
             approve: None,
+            permissions: None,
+            end_on_ask: false,
             worktree: WorktreeChoice::Auto,
             attach: Vec::new(),
+            output_schema: None,
+            limits: SpendLimits::default(),
+            no_session: false,
         })
     );
 }
@@ -1450,6 +1500,7 @@ fn run_help_names_every_exit_code_a_run_can_give() {
         "2 on a usage or config problem",
         "3 when interrupted",
         "4 when a budget limit stopped the turn",
+        "6 when the answer does not fit --output-schema",
     ] {
         assert!(
             exits.contains(code),
@@ -2365,4 +2416,106 @@ fn the_mcp_help_pages_read_as_written() {
         pages.push_str(&format!("=== {name} ===\n{}\n", help(topic, access)));
     }
     insta::assert_snapshot!(pages);
+}
+
+#[test]
+fn an_output_schema_comes_from_a_file_or_from_stdin() {
+    let source = |argv: &[&str]| run_of(argv).output_schema;
+    let file = Some(SchemaSource::File(PathBuf::from("s.json")));
+    assert_eq!(source(&["run", "--output-schema", "s.json", "do it"]), file);
+    assert_eq!(source(&["run", "do it", "--output-schema=s.json"]), file);
+    assert_eq!(
+        source(&["run", "--output-schema", "-", "do it"]),
+        Some(SchemaSource::Stdin)
+    );
+    assert_eq!(source(&["run", "do it"]), None);
+}
+
+#[test]
+fn an_output_schema_is_refused_twice_without_a_file_or_beside_a_task_on_stdin() {
+    let refusal = |argv: &[&str]| parse_args(argv).unwrap_err().to_string();
+    assert_eq!(
+        refusal(&["run", "--output-schema", "a", "--output-schema", "b", "x"]),
+        "an answer is held to one schema"
+    );
+    assert_eq!(
+        refusal(&["run", "x", "--output-schema"]),
+        "--output-schema takes a file"
+    );
+    assert_eq!(
+        refusal(&["run", "--output-schema", "-", "-"]),
+        "the task and the schema cannot both come from stdin"
+    );
+}
+
+#[test]
+fn a_run_is_saved_unless_it_is_told_not_to_be() {
+    assert!(!run_of(&["run", "do it"]).no_session);
+    assert!(run_of(&["run", "--no-session", "do it"]).no_session);
+    for argv in [
+        ["run", "--no-session", "-r", "go on"],
+        ["run", "--resume=01ABC", "--no-session", "go on"],
+    ] {
+        assert_eq!(
+            parse_args(&argv).unwrap_err().to_string(),
+            "--no-session cannot be used with --resume"
+        );
+    }
+}
+
+#[test]
+fn a_run_takes_one_limit_of_each_kind() {
+    let limits = run_of(&[
+        "run",
+        "--max-requests",
+        "20",
+        "--max-tokens=5000",
+        "--max-cost",
+        "0.50",
+        "do it",
+    ])
+    .limits;
+    let wanted = SpendLimits::default()
+        .with_requests(Some(20))
+        .with_tokens(Some(5000))
+        .with_cost_micros(Some(500_000));
+    assert_eq!(limits, wanted);
+    assert!(run_of(&["run", "do it"]).limits.is_empty());
+}
+
+#[test]
+fn a_limit_that_is_none_or_given_twice_is_refused() {
+    let refusal = |argv: &[&str]| parse_args(argv).unwrap_err().to_string();
+    for (flag, values, what) in [
+        (
+            "--max-requests",
+            ["0", "1.5", "-1", "many"],
+            "a whole number of at least 1",
+        ),
+        (
+            "--max-tokens",
+            ["0", "1.5", "-1", "many"],
+            "a whole number of at least 1",
+        ),
+        (
+            "--max-cost",
+            ["0", "-1", "NaN", "$5"],
+            "an amount of US dollars above 0",
+        ),
+    ] {
+        for value in values {
+            assert_eq!(
+                refusal(&["run", &format!("{flag}={value}"), "x"]),
+                format!("{flag} is {value}, which is not {what}")
+            );
+        }
+        assert_eq!(
+            refusal(&["run", "x", flag]),
+            format!("{flag} takes an amount")
+        );
+        assert_eq!(
+            refusal(&["run", flag, "1", flag, "2", "x"]),
+            "a run has one limit of each kind"
+        );
+    }
 }

@@ -13,11 +13,14 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-use servo_agent_e2e::common::agents::{Workspace, runs, to, told};
+use servo_agent_e2e::common::agents::{self, Workspace, runs, to, told};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
 use servo_agent_e2e::common::screen::Screen;
+
+#[path = "tui/permissions.rs"]
+mod permissions;
 
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up". The session may
@@ -1835,7 +1838,8 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     surface.wait_for("Search by key, action, or context");
     surface.wait_for("Enter Rebind");
     surface.type_at("new line");
-    // The count once it is all typed: the field's row and the question's.
+    // The count once it is all typed, with the space so that the count of the whole
+    // list does not end with it: the field's row and the question's.
     surface.wait_for(" 2 of ");
     assert!(
         !surface.screen.text().contains("Cursor left"),
@@ -2471,10 +2475,10 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
 
     // A command is not the first line: the warning is still there to be read
     // after one, which is what a person looking into it would type. The command
-    // answers in one line so the warning stays on a 24-row screen until it is
+    // answers in a few lines so the warning stays on a 24-row screen until it is
     // cleared.
     surface.type_at("/permissions nope\r");
-    surface.wait_for("takes nothing, ls, or list");
+    surface.wait_for("does not take nope");
     assert!(
         surface.screen.text().contains("share a name"),
         "a command does not clear it:\n{}",
@@ -4665,14 +4669,17 @@ fn two_working_turns() -> Vec<Reply> {
     ]
 }
 
-/// The summarizer's request for the work of the first turn: the message it followed
-/// and the command's output, and nothing of what came after.
+/// The summarizer's request for the work of the first turn: the message it followed,
+/// the reply it ended with, and the command's output, and nothing of the next turn.
 fn summarizes_the_first_turn() -> Reply {
     asserting(
         "the work on alpha",
         Assert {
             tools: Some(false),
-            ..body("(?s)first question.*alpha-1", Some("first answer|beta-"))
+            ..body(
+                "(?s)first question.*first answer.*The work to summarize.*alpha-1",
+                Some("second question|beta-"),
+            )
         },
     )
 }
@@ -6392,6 +6399,41 @@ fn the_worktree_servo_was_started_in_can_be_removed() {
     surface.wait_for("The user config sets nothing");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The person is told that the worktree is in use and stays in their session, although
+/// no list shows the run that uses it.
+#[test]
+fn a_worktree_an_unsaved_run_works_in_is_not_removed_and_not_left() {
+    let workspace = Workspace::repo();
+    let mock = Mock::start(vec![runs("echo made > made; exec sleep 60")]);
+    let args = ["run", "--no-session", "--worktree=parser", "make it"];
+    let run = workspace.spawn(&mock, &args);
+    let worktree = workspace.worktree("parser");
+    agents::wait_until("the run is in its command", || {
+        worktree.join("made").exists()
+    });
+
+    let mut surface =
+        Surface::start_env("servo", &worktree, &workspace.home, &[], &mock, |command| {
+            command.env("SERVO_HOME", &workspace.home);
+            command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+        });
+    surface.trust_the_project();
+    surface.wait_for(SETTLED);
+    surface.type_at("/worktree ls\r");
+    // The number alone: the table wraps the cell around it.
+    surface.wait_for(&format!("{})", run.pid()));
+    surface.type_at("/worktree rm agents/parser\r");
+    surface.wait_for("so it is not removed");
+    assert!(worktree.exists());
+
+    // Still the session that works in the worktree.
+    surface.type_at("/worktree\r");
+    surface.wait_for("Also open in this checkout");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    run.kill();
 }
 
 /// What a removal takes is read on a page when it is too long to read around the

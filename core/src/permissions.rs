@@ -1,0 +1,51 @@
+//! Deciding whether a line may run, before any of it does.
+//!
+//! [`examine`] is the whole decision and touches no session: it reads the line,
+//! finds every command and file in it, and holds each against a [`Policy`].
+//! Reading it (`reader`, `walk`, `word`, `runs`, `builtins`) says only what the
+//! line would run, and calls it unreadable where bash could run something else.
+//! [`Permissions`] is what a session and everything it started share: the policy
+//! as it stands, which the owner can change while a turn runs. Asking the owner,
+//! recording the answer, and refusing are the session's
+//! (`core/src/session/permission.rs`). The contract is `spec/tech/permissions.md`.
+
+mod builtins;
+mod disk;
+mod entries;
+mod examine;
+mod files;
+mod find;
+#[cfg(feature = "fuzz")]
+mod fuzz;
+mod git;
+mod inherit;
+mod line;
+mod links;
+mod old_bash;
+mod options;
+mod policy;
+mod read_only;
+mod reader;
+mod refused;
+mod runs;
+mod state;
+mod suggest;
+mod tools;
+mod walk;
+mod word;
+
+#[cfg(test)]
+pub(crate) use examine::Unsettled;
+pub(crate) use examine::{Examined, Surroundings, examine, examine_command};
+#[cfg(feature = "fuzz")]
+pub use fuzz::LineCheck;
+pub(crate) use git::hardened_git_env;
+pub use inherit::Inherited;
+pub(crate) use inherit::METHOD_INHERIT;
+pub(crate) use policy::{Allowed, Policy};
+pub(crate) use refused::{Refused, sort as sort_refused};
+pub use state::Permissions;
+pub(crate) use state::Remembered;
+
+#[cfg(test)]
+mod tests;

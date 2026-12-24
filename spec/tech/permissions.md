@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Permissions
-description: "The planned permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents."
+description: "The permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents."
 tags: [spec, tech, permissions, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Permissions
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Built, except [questions from agents](#questions-from-agents) (`S516`) and allowing an untagged MCP tool by name for a read-only agent (`S590`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F38`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0018](../adr/0018-sandbox-escalation-in-the-tool-path.md), [ADR-0015](../adr/0015-macos-containment-policy-and-egress.md)
 
 Permissions decide whether a command the model wrote may run, before it runs. The owner
@@ -49,13 +49,18 @@ one goes back to the owner before it is built.
   an agent in its own worktree is covered by the same rules, and `~/` at the home directory. Matching
   ignores case where the file system does, and both the written path and the file it leads to
   through links are matched.
-- **A trusted project may only restrict.** It can add `ask` and `deny` to either map, choose
+- **A project may only restrict.** It can add `ask` and `deny` to either map, choose
   `manual`, or turn `read_only_commands` off. Anything looser is a config error naming the
-  file and key.
+  file and key. Its restrictions apply whether or not the project is trusted, because they can
+  only tighten, as with `sandbox`. The one exception is a project the owner declined to trust under
+  `trust.deny_behavior: "no_config"`, whose config is not read at all. Its entries stand beside the owner's and never replace one.
 - An invalid glob or value stops the start, naming the key. `/reload` applies changes from
   the next command.
 
 ## How a command is decided
+
+With the mode `all` and no `ask`, `deny`, or file entry, nothing can be refused or asked about, so
+the line is not read at all and a session that sets no permissions runs as it would without this.
 
 The check runs on every `bash` call, after `tool_before` hooks, which may rewrite the
 command, and before anything starts. The line is parsed into a syntax tree and each simple
@@ -75,6 +80,12 @@ nothing about the file being removed. For a command, the first row that applies 
 | 6 | The mode is `all` | Run |
 | 7 | The mode is `manual` | Ask |
 
+**A path in front of a name counts against a command, never for it.** `ask` and `deny` look at the
+last part, so `/bin/rm` is `rm`. An `allow` or an answer covers a command written with a path only
+when it is the file `PATH` would find for that name, or when the glob writes the path itself.
+Otherwise a script at `./x/cargo` would pass as `cargo`. A line that changes `PATH` is a limit
+[ADR-0054](../adr/0054-command-permissions.md) accepts.
+
 For a file, only rows 1 to 4 apply, with file rules and file answers. A file no rule matches
 raises no question of its own.
 
@@ -83,15 +94,32 @@ line, and several questions become one question about the line. Nothing runs unt
 is settled.
 
 **A line that cannot be read** is asked about in `manual`, and in `all` when any `ask` or
-`deny` exists. It can be answered only with no or once, since no glob describes it. Beyond
-what the ADR lists, these make a line unreadable:
+`deny` exists. It can be answered only with no or once, since no glob describes it. The parts
+that could be made out are still decided, so a `deny` on one of them refuses the line, and the
+question names the others. Beyond what the ADR lists, these make a line unreadable:
 
 - **Arithmetic on a variable** that the line did not set from a number itself. Bash
   evaluates the value as code: `x='a[$(cmd)]'; echo $((x))` runs `cmd`. The same holds for
-  array subscripts, `[[ ... -eq ... ]]`, and `-v` in `test`, `[[`, and `printf`.
+  array subscripts, `[[ ... -eq ... ]]`, `-v` in `test`, `[[`, and `printf`, and an unquoted
+  unknown word in `[`, which can turn into one of these. Bash evaluates what `OPTIND`, `RANDOM`,
+  `SECONDS`, and a few more are given in the same way, so those take only a number.
 - **A shell reading its script from standard input**, such as `curl ... | bash`. A literal
-  here-document or here-string is parsed instead.
-- A function or `alias` that takes the name of a command the line then uses.
+  here-document or here-string is parsed instead. `/dev/stdin` is that input by every spelling, so
+  a script whose path is not fully known counts too.
+- **Anything that changes how the rest is read**: an alias definition, `shopt -s extglob` and
+  `nullglob`, `set -o posix`, and `bash -i`.
+- **`$'...'` in text for `sh`**, which is a smaller shell on some systems and ends that string
+  elsewhere. The rest of such text is read as both shells would.
+- **A Servo command that starts another**, with an unknown word that could move where it begins, such
+  as `job start $X -- npm install`.
+- **Text for another shell**, such as `zsh -c`, `ksh -c`, or `fish -c`.
+- A function that takes the name of a builtin, a Servo command, or a program on `PATH` that the
+  line then uses.
+- More than eight `case` commands inside one another, which the parser takes exponentially longer
+  on.
+- **On macOS, a substitution its `bash` 3.2 would read differently** from a current one. The common
+  case is an apostrophe in a here-document inside `"$(...)"`. Servo does not look at which `bash` a
+  line will meet, so a newer one from Homebrew gets these questions too.
 
 `trap` with literal text is parsed like `eval`. Running a file, as `source venv/bin/activate`
 or `bash build.sh` do, is an ordinary command: a rule can name it, and what the file does is
@@ -100,12 +128,20 @@ not seen.
 A refused command never starts. The model is told what was refused, which rule or answer
 did it, and the owner's reason if there is one.
 
+**In `manual`, a file opened with no command is a question of its own**, as writing or reading that
+file: `> notes.txt` empties one, and nothing else on the line stands for it. An entry or an answer
+about the file settles it.
+
 **Servo commands** take part like any other, by their name and arguments. `job start -- npm
-install` is also checked as `npm install`. The ones that only touch the session, such as
-`context`, `skill`, `ask-user`, `agent list`, and `job logs`, are row 5. So is an MCP tool
-tagged read-only and not destructive. `agent start`, `job start`, and every other MCP tool
-are not. A command says which of its verbs act when it registers, and one that does not say
-is treated as acting.
+install` is also checked as `npm install`, because a command says where the one it starts begins
+(`Command::starts`). The ones that only touch the session are row 5: `context`, `skill`,
+`ask-user`, `job` with `list`, `logs`, `wake`, or `kill`, and `agent` with `list`, `transcript`,
+`wake`, or `stop`. So is an MCP tool tagged read-only and not destructive. `job start`,
+`agent start`, `agent run`, `agent send`, and every other MCP tool are not. In `manual`, a command
+nothing else settled is asked whether these arguments act (`Command::effect`), and one that does not
+say is treated as acting. An MCP server is asked for its tags then, and only then, and again each
+time, since they can change. It cannot
+answer for a file its output goes to, so `context usage > notes.txt` is asked about.
 
 **A Servo command is checked again when it is invoked**, because a script can call one where
 no parser sees it. Each `bash` call, job, and `!` command gets its own token in its
@@ -114,9 +150,21 @@ environment, and the shim sends it back:
 - A token of a running call that already settled this command: it runs.
 - A token of a running call that did not: it is decided now. A question pauses the shell's
   timeout, as `ask-user` does.
-- A token of a call that has ended, or none: it is decided by the rules and the mode, and
+- A token of a call that has ended: it is decided by the rules and the mode, and
   refused if it would need a question. A loop left in the background cannot use the approval
   of a later call.
+
+A job's token also settles what the line that started the job was allowed. A job the owner refused
+once is not asked for again, because a turn can be interrupted and a job would go on asking.
+
+**A token counts as running only from a process its call started.** It travels in the environment,
+which one process can read of another on macOS outside the sandbox
+([ADR-0078](../adr/0078-a-command-reads-only-its-own-processes.md)), so a loop an earlier call left behind could pick up
+the token of a command the owner typed. Servo follows the parents of whoever connects, and one that
+does not lead to the call's own shell is treated as a call that has ended.
+
+**`servo` with its `SERVO_` variables changed** is refused while permissions are in use: a line
+that sets, exports, or removes one before running `servo` would hide the session from it.
 
 ## The read-only list
 
@@ -132,6 +180,9 @@ question. `/permissions` prints it, and `read_only_commands: false` turns it off
   directories, and every other writable path. `./bin/cat` is not `cat`.
 - **No assignment on the line.** `PATH=./x ls` and `GIT_EXTERNAL_DIFF=./x git diff` run
   something else.
+- **`git` counts only on a line that only reads.** The settings below apply to the whole `bash`
+  call, and on `git status && git commit` they would skip the commit's own hooks. So `git` is an
+  ordinary command unless every command on the line is on the list or only touches the session.
 - **`git` must not run a program the model can change.** Git runs programs its configuration
   names, so its entries count only where the sandbox protects every file that configuration
   is read from, included ones too. That alone is not enough, since a protected
@@ -142,10 +193,15 @@ question. `/permissions` prints it, and `read_only_commands: false` turns it off
   - A command that would run an external diff, a text conversion, a filter, or a signature check
     named there is an ordinary one. Filters are not just turned off, because that would show
     wrong differences. Git LFS's own filter entries are allowed, when `git-lfs` is the real
-    tool.
+    tool or is not installed, since nothing would run then.
+  - A repository with submodules, a partial clone, one that names a hook command, and one whose
+    configuration or included files a command can write are asked about. So is a folder inside a
+    `.git`, which git takes for a repository of its own.
 - **Operands count too.** `uniq in out` writes its second operand, so `uniq` takes one.
 - **Any output redirection** other than to `/dev/null` or another descriptor takes a command
-  off the list. So does an unknown word where an option could stand.
+  off the list. So does an unknown word where an option could stand. `echo`, `test`, `true`, and
+  `false` have no option that matters, so they take any word. `printf` needs a format that is known
+  and has no `%n`.
 - **Rules come first.** An `ask` or `deny` on a command or a file still applies.
 
 The list: `cd`, `pwd`, `ls`, `cat`, `head`, `tail`, `wc`, `stat`, `file`, `du`, `df`, `echo`,
@@ -153,7 +209,7 @@ The list: `cd`, `pwd`, `ls`, `cat`, `head`, `tail`, `wc`, `stat`, `file`, `du`, 
 `type`, `date`, `uname`, `whoami`, `grep`, `rg`, `find`, `sort`, `uniq`, `cut`, `tr`, `diff`,
 `cmp`, `comm`, `jq`, and `git` with `status`, `diff`, `log`, `show`, `blame`, `rev-parse`,
 and `ls-files`. `sed`, `awk`, `xargs`, and `env` are left out because their arguments are
-programs.
+programs, and `[` because an unquoted word in it can be read as code.
 
 ## File rules
 
@@ -171,29 +227,50 @@ A file rule is enforced twice, because each way misses something.
   `||`, both places are tried.
 - **Globs are expanded against the disk**, so `rm migrations/*` matches. So does removing or
   moving a folder that holds a guarded path, such as `rm -rf migrations`.
+- **A search has limits.** More than 20 guarded matches of one glob are one question about their
+  folder. A folder with more than 10,000 files is not searched to the end, and is asked about even
+  for a `deny`, since nobody knows that it holds a guarded one.
+- **A path in a function or a `trap` is read from where it is written**, and not from where the shell
+  stands when it runs.
 - A path built from a variable is left to the sandbox, so `rm "$f"` does not raise a question
   each time.
 
 **While it runs**, the `macos` sandbox blocks the same paths, whatever program touches them:
 
 - Each `ask` and `deny` becomes a deny rule in the profile, by pattern, so files made later
-  are covered.
+  are covered. They come last in the profile, after its two allows inside protected places (the
+  session's own directory and its scratch), because the later rule wins.
 - **Renaming is blocked too.** A rule about a path does nothing once the file has another
-  name. Matched files cannot be moved, removed, or hard-linked, and neither can a named folder
-  leading to them. For a glob with a fixed start, such as `db/**/*.sql`, no folder below
+  name. Matched files cannot be moved, removed, hard-linked, or swapped with another, and neither
+  can a named folder leading to them. Such a folder cannot be cloned either, which would copy what is
+  in it in one step, and no symbolic link can be put where a missing one would be. For a glob with a fixed start, such as `db/**/*.sql`, no folder below
   `db` can be moved out.
 - **A glob that starts with `**` holds in every place the command can write**, not only the
-  project. Otherwise moving `certs` to the temporary directory would free the keys in it. All
-  three gaps were reproduced on 2026-12-22, and these rules closed them.
+  project. Otherwise moving `certs` to the temporary directory would free the keys in it. Each gap was
+  reproduced and closed, except hard links, which the rules on a file's contents already stop.
+- **A `read` rule blocks what a file holds**, its extended attributes included, and not its name, size,
+  or dates. Listing a folder looks at every file in it, and `git status` at every file it tracks.
+- **A folder made elsewhere and moved into place is not stopped** when the glob does not name the
+  folder itself, as with one moved into `db/` under `db/**/*.sql`.
+- **A relative glob holds in every checkout in play:** the one the command runs in, the session's, and
+  for an agent the one its owner works in. An agent in a worktree of its own can still name your files.
+- **A link on the way to a guarded path stays where it is**, as the folders do. One that leads to
+  nothing yet is followed too, since what is put there later is what the path names.
+- **A file guarded both ways needs both allowed** to be removed or moved, because a `read` rule blocks
+  that too.
 - **A stopped `ask` path raises a question** that can offer it, whether or not the command
-  failed, since `rm x || true` hides the failure. It uses the queue and the box in this spec,
-  so an agent's reaches the owner, and `--approve` never answers it. The whole command runs
+  failed, since `rm x || true` hides the failure. Reading the refusals costs about 10 ms, and a
+  command that succeeded is read only when an `ask` file entry exists. It uses the queue and the box in this spec,
+  and `--approve` never answers it. In an agent nobody is asked and the path stays refused. The whole command runs
   again, so anything it already did happens twice, and the question says so.
 - **A `deny` path is never offered.** When a refusal includes one, the sandbox's own question
   does not offer to run without the sandbox either. When every refusal is one, no question is
   raised.
 - When the owner approves a path before the run, that run is given the path, so the sandbox
-  does not ask again. A job started by the line is given it too.
+  does not ask again. A job started by the line is given it too. An approved path is left out of
+  its own `ask` rule and never added as an allow, so approval cannot widen the sandbox.
+- **A job stopped at an `ask` path** sees the error any refused file gives, and what it prints is in
+  its log. No question is raised, because a job is not run a second time.
 - **A read-only agent** gains nothing from an approved path. Its sandbox keeps the project
   unwritable.
 
@@ -206,8 +283,8 @@ remove either.
 ## Asking the owner
 
 The question takes the prompt field's place, in the box sandbox reruns use. It shows the
-whole line with the part that raised it marked, the rule or mode behind it, and the agent if
-one asked. `No` is selected first.
+whole line with the part that raised it marked and the rule or mode behind it. `No` is selected
+first.
 
 | Answer | Effect |
 |---|---|
@@ -235,9 +312,8 @@ are written to its log and are in force again whenever it is resumed.
 
 - An answer is recorded as the glob or path and the time. Folding the log gives the current
   set, as it does for the model and the effort level.
-- **It covers the session's agents**, at every depth, including ones already running. An
-  answer to an agent's question is recorded in the top session's log, so it is shared by all
-  of them and survives with it.
+- **It covers the session's agents**, at every depth, including ones already running, so it is
+  shared by all of them. They keep no answers of their own.
 - **A `deny` always wins over it**, including one added after the answer was given.
 - **A fork and a new session start with none.** They are different sessions. A fork copies its
   source's log, so reading stops at the point where it was made. It keeps the source's mode,
@@ -272,19 +348,27 @@ reruns.
 `servo run` has nobody to ask, so a command that needs an answer is refused.
 
 - The model is told that nobody can approve it, and may find another way.
-- At the end, stderr lists each refused command and its rule, and `--json` carries the same
-  list. The exit code stays the turn's.
+- At the end, stderr lists each refused command and its rule. In `--json` the list is the
+  `permission.requested` and `permission.resolved` events. The exit code stays the turn's.
 - **`--on-ask fail`** ends the run at the first one instead, with exit code `5`. It is a stop of the
   new kind `permission`, since `servo run` picks its code by a stop's kind
   ([ADR-0051](../adr/0051-stop-kind-and-plugin-cli-verbs.md)). The default is `--on-ask refuse`.
 - `--approve` is unchanged. It answers sandbox reruns and nothing here.
 
 **A nested `servo run` gets no more than its parent.** One started from a `bash` call takes
-the calling session's mode, rules, and answers from its dispatcher. From there, a looser
-`--permissions`, resuming another session, and changing a `permissions` key with
-`servo config` are refused. A line that runs `servo` with a `SERVO_` variable changed or
-removed is refused too. A script can still remove the variable where no parser sees it, which
-is the limit `SERVO_BASH` has today.
+the calling session's mode, rules, and answers from its dispatcher. It adds only what narrows: its
+own `ask` and `deny` entries, and a project's or a flag's stricter mode. A looser `--permissions`
+is refused, and `servo config` is refused from any `bash` call. It may resume another session,
+which then runs under the caller's permissions: the answers in that session's own log are left out,
+and of the two modes the stricter holds. A relative file entry of the caller holds in the checkout
+the nested run works in and in the caller's own.
+
+`SERVO_PERMISSIONS` in a command's environment says that its session has permissions to hand on. A
+nested run that finds it and cannot reach the session refuses to start. A script can still remove
+the variable where no parser sees it, which is the limit `SERVO_BASH` has today.
+
+Under the `macos` sandbox a nested run does not start at all, whatever its permissions, because the
+sandbox keeps the user config and the Servo home from every command.
 
 ## The owner's own commands
 
@@ -293,8 +377,24 @@ today, and its token marks it as the owner's.
 
 ## Questions from agents
 
-A child never prompts by itself. Its question goes to the surface that has its top session
-open, labelled with the agent.
+An agent follows the mode, the entries, and the session answers of the session that started it:
+
+- **Live, and at every depth.** A change holds from the agent's next command, and so it does for one
+  that is continued after a restart.
+- **Nothing of its own loosens them**, neither its definition nor the config of the directory it
+  works in, which can be a worktree of its own.
+- **What would ask is refused**, and the agent is told that nobody can approve it. With
+  `--on-ask fail` the whole run ends there, before any session of it asks a model again.
+- **The git commands Servo runs for its worktree are held to the file entries too.** They would
+  otherwise put a file the model may not read into a commit, which `git show` prints. The start is
+  refused in place of that. One that did not change, by its time and size, is not read and stays as
+  git has it. Only the new checkout is written whole, guarded files included.
+  When it holds one the agent may not read, the start takes a second longer: git reads a file as new as
+  its index again, and would then count it as changed and commit nothing.
+
+**Not built** (`S516`): asking the owner instead. The agent still never prompts by itself. Its
+question goes to the surface that has its top session open, labelled with the agent, and the answer
+is recorded in the top session's log.
 
 - **It waits for a good moment.** The status row says at once how many agents are waiting. The
   box opens when the prompt field is empty and no other box is up. With text in the field,
@@ -313,14 +413,15 @@ open, labelled with the agent.
 The `permission_request` hook runs for a command question as it does for a sandbox rerun,
 with a new kind and the parsed commands. It can answer `deny`, `allow` once, or leave it to
 the owner. It runs only when the result is `ask`, so it cannot override a `deny`. `allow`
-counts only from a handler in the user's config, because a project may not loosen anything.
+counts only from a handler in the user's config, because a project may not loosen anything. From
+a project's handler it leaves the question to the owner.
 A hook that fails leaves the question to the owner.
 
 ## Records
 
 | Event | Holds |
 |---|---|
-| `permission.requested` | The line, each parsed command, the rule or mode behind each question, and the files |
+| `permission.requested` | The line, each command and file that raised the question with the rule or mode behind it, why a line could not be read, and whether it already ran once |
 | `permission.resolved` | The answer, who gave it, and the owner's reason |
 | `permission.remembered`, `permission.forgotten` | A glob or path, in the top session's log |
 | `permission.mode_changed` | The mode the owner chose |
@@ -353,17 +454,22 @@ one ends, and whenever the thread cannot be made, every line is unreadable.
 
 | Addition | Purpose |
 |---|---|
-| Permission types | Mode, decision, answer, and the reason for a decision |
-| `SessionDriver` | Read the state, set the mode, forget an answer, and answer a question with a scope and a glob |
-| `Command` | Which verbs act, and which only touch the session |
-| Executor context and `Grant` | File rules, and a grant for one of their paths |
+| Permission types | Mode, verdict, item, answer, and the reason for a decision |
+| `CommandGlob`, `PathGlob` | One matcher for the check, the box, and the sandbox, so they cannot disagree |
+| `SessionDriver` | Read the state, set the mode, forget an answer, and answer a question with a scope and its globs |
+| `Command::starts`, `Command::effect` | The command one starts, and whether these arguments only touch the session |
+| `ExecutorContext::file_rules`, `SpawnSpec::files` | File rules, and which of them a run is let past. A grant would end the process group with its shell, so an allowed file would stop every server a command leaves running |
+| `BackgroundProcesses::start_for`, `Invocation::call_id` | The call that started a job, so the job is given what the call was |
+| `Escalation::guarded` | Whether a refused file is one a `deny` guards, so a surface does not offer to run without the sandbox |
+| `ExecChild::process_id` | The process a call started, to tell whether a connection came from it. An executor that cannot say leaves the token as the only proof |
 
 Each is additive. The new events are separate from the approval events for that reason.
 
 ## Security
 
 - **This is a guardrail in front of the sandbox.** A script the model wrote, `make`, or a
-  changed `PATH` runs programs no rule sees. File rules still hold for those on macOS.
+  changed `PATH` runs programs no rule sees, and so does a program that starts another and is not one
+  the ADR lists, such as `ssh` or `caffeinate`. File rules still hold for those that run here on macOS.
 - **Without a sandbox, a determined model can get around all of it.** It can write a script
   that edits its own session log or the user config. `none` is the default off macOS.
   `/permissions` says which case applies.
@@ -378,9 +484,13 @@ Each is additive. The new events are separate from the approval events for that 
 
 | Metric | Target | Measured by |
 |---|---|---|
-| Deciding a line of up to 1 KiB with 200 entries | p99 at most 1 ms | Criterion bench |
+| Deciding a line of up to 1 KiB with 200 command entries | p99 at most 1 ms | Criterion bench |
 | Deciding a 64 KiB line | At most 100 ms, or unreadable | Criterion bench |
 | Fifty file rules in the sandbox profile | At most 5 ms added to starting a command | Executor bench |
+
+Measured on 2026-12-23: 0.53 ms for the first and 0.95 ms for it in `manual`, 39 ms for the second.
+File entries cost more, because each is a regular expression: 20 of them beside 180 command entries
+stay within the first target, and 200 of them take 4.5 ms.
 
 ## Testing
 
@@ -393,15 +503,17 @@ for `F38`.
 | Read-only list | Every entry with an accepted option and with a refused one; a redirection; an unknown word; an assignment; a program of the same name in the project; `git` with and without a sandbox, with each kind of helper as a script in the project, with an included configuration file there, and with Git LFS; a rule that overrides it; turned off |
 | Files | Reading and writing, before the run and from a script; rename, hard link, symbolic link, and a folder moved out; `dir` and `cd`; `rm x \|\| true`; a file made later; an answer about a command does not settle a file; an approved path is not asked about twice; a `deny` path is never offered; no sandbox |
 | Answers | Each answer; an edited glob; "always" writes the config and keeps its comments; "always" left out when it should be |
-| Memory | An answer and a mode survive a resume and a crash; a later `deny` wins; a fork has none; `forget`; an agent's answer is shared |
+| Memory | An answer and a mode survive a resume and a crash; a later `deny` wins; a fork has none; `forget`; an answer holds in the session's agents |
 | Modes | Config, flag, command, and key; an agent already running; a project's stricter mode |
 | Headless | Refused and listed; `--on-ask fail`; a nested run takes the parent's mode and rules; each loosening is refused |
-| Agents | Two waiting questions; typing is not interrupted; one answer settles both; stop while waiting; two levels deep |
+| Agents | Entries, the mode, and answers hold two levels deep, after a restart, and in a worktree with a config of its own; what would ask is refused. With `S516`: two waiting questions; typing is not interrupted; one answer settles both; stop while waiting |
 | Hooks | Deny, allow, failure, no effect on `deny`, and `allow` from a project handler ignored |
 | Owner's commands | `!` is not asked about or stopped by a file rule; a background loop cannot use its token |
 | Parser | A corpus of real commands; deep nesting, open and hidden, never ends the process |
 
-The parser gets a fuzz target that compares the commands it finds with what `bash` runs.
+The parser gets a fuzz target that only looks for a crash, and a test that generates lines from a
+grammar of harmless commands and compares what `bash` runs with what the parser found. Arbitrary
+input is never given to a real `bash`.
 
 ## Decisions
 

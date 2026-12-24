@@ -4,16 +4,20 @@
 //! The git work is the `worktree` plugin's library, which says what has to run in the
 //! sandbox and what does not.
 
+use std::cell::OnceCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{
-    AgentWork, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell, ShellCall,
-    ShellSettings, Standing,
+    AgentWork, ConfigOverride, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot,
+    SandboxConfig, Shell, ShellCall, ShellSettings, Standing, load_sandbox_config,
 };
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
-    AgentWorktree, AuditSink, Capabilities, Grant, NetworkDenial, SESSION_TMP_DIR, SessionId,
+    AgentWorktree, AuditSink, Capabilities, Error, FileAccess, FileRule, Grant, NetworkDenial,
+    PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict, SESSION_TMP_DIR,
+    SessionId,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -52,6 +56,8 @@ struct Ground {
     worktrees: Worktrees,
     plugins: PluginSet,
     sandbox: SandboxConfig,
+    /// What the owner guards from the session these are made for.
+    permissions: Arc<Permissions>,
     paths: SandboxPaths,
     /// What a command may inherit, without the keys the config names.
     env: Vec<(String, String)>,
@@ -61,6 +67,7 @@ struct Ground {
 struct Confined {
     shell: Shell,
     grant: Grant,
+    files: FileAccess,
     tmp: PathBuf,
     /// Holds `tmp`.
     _scratch: tempfile::TempDir,
@@ -75,14 +82,11 @@ impl AuditSink for Unheard {
 
 impl Confined {
     fn run(&self, command: &str) -> Result<String, String> {
-        let call = ShellCall {
-            call_id: "agent-worktree",
-            command,
-            dir: None,
-            // As long as a command may take at all.
-            timeout_s: Some(u64::MAX),
-            grant: Some(&self.grant),
-        };
+        let mut call = ShellCall::new("agent-worktree", command);
+        // As long as a command may take at all.
+        call.timeout_s = Some(u64::MAX);
+        call.grant = Some(&self.grant);
+        call.files = Some(&self.files);
         let outcome = block_on(self.shell.run(call, &CancellationToken::new()))
             .map_err(|error| error.to_string())?;
         if outcome.stopped.is_some() {
@@ -120,10 +124,64 @@ impl Drop for Unclaimed {
 }
 
 impl Ground {
+    /// What working on a worktree of the checkout at `source` takes, in the sandbox and
+    /// under the permissions of a session, or for work on refs alone, which guards no
+    /// files, in the sandbox the config there asks for.
+    fn of(
+        source: &Path,
+        overrides: &[ConfigOverride],
+        bounds: Option<(SandboxConfig, Arc<Permissions>)>,
+    ) -> Result<Self, Fail> {
+        // Read the same way whenever it is, so a project whose files changed since it
+        // was trusted does not keep an agent from ending.
+        let (sources, setup, plugins) = app::load_at(
+            Some(source),
+            ProjectConfigPolicy::IgnoreUntrusted,
+            Load::Listing,
+            overrides,
+        )?;
+        let paths = SandboxPaths::of(&sources)?;
+        let enabled = plugins
+            .enabled()
+            .any(|manifest| manifest.id == servo_agent_plugin_worktree::ID);
+        let worktrees = Worktrees::read(
+            &setup.plugins,
+            enabled,
+            &sources.env,
+            paths.servo_home.clone(),
+        )?;
+        let (sandbox, permissions) = match bounds {
+            Some(bounds) => bounds,
+            None => {
+                let setup = load_sandbox_config(&sources).map_err(app::fail_from)?;
+                (setup.sandbox, Arc::default())
+            }
+        };
+        Ok(Self {
+            worktrees,
+            plugins,
+            sandbox,
+            permissions,
+            paths,
+            env: sources
+                .env
+                .into_iter()
+                .filter(|(_, value)| !setup.sensitive_values.contains(value))
+                .collect(),
+        })
+    }
+
     /// A shell whose commands can write what those of a session in `workspace` can, and
     /// what is at or below each of `more`. Without a workspace they can write only that
-    /// and temporary files.
-    fn confined(&self, workspace: Option<&Path>, more: &[PathBuf]) -> Result<Confined, Fail> {
+    /// and temporary files. `files` is what the owner's entries guard from them, and an
+    /// entry that would ask is not asked about `own`, which git itself has to write.
+    fn confined(
+        &self,
+        workspace: Option<&Path>,
+        more: &[PathBuf],
+        files: Vec<FileRule>,
+        own: &[PathBuf],
+    ) -> Result<Confined, Fail> {
         let failed = |error: std::io::Error| {
             Fail::new(
                 format!("no temporary directory could be made for git: {error}"),
@@ -146,7 +204,8 @@ impl Ground {
         };
         let context = sandbox::context(&self.sandbox, &paths)
             .with_session_dir(Some(dir))
-            .with_audit(Some(Arc::new(Unheard)));
+            .with_audit(Some(Arc::new(Unheard)))
+            .with_file_rules(files);
         let executor = app::create_executor(&self.plugins, &self.sandbox.mode, &context)?;
         let mut settings = ShellSettings::new(workspace);
         settings.env_allow.clone_from(&self.sandbox.env_allow);
@@ -162,6 +221,17 @@ impl Ground {
             // A granted command takes what it left running with it when it ends, which
             // is wanted here even when nothing more is granted.
             grant: Grant::Capabilities(Capabilities::new(write.collect(), None)),
+            files: FileAccess::enforced(
+                own.iter()
+                    .map(|path| {
+                        FileRule::new(
+                            PathGlob::literal(path),
+                            PermissionAccess::Write,
+                            PermissionVerdict::Allow,
+                        )
+                    })
+                    .collect(),
+            ),
             tmp,
             _scratch: scratch,
         })
@@ -175,7 +245,8 @@ impl Ground {
             .iter()
             .flat_map(|shared| REFS.map(|name| shared.join(name)))
             .collect();
-        self.confined(None, &refs)
+        // None of what git runs for a ref is the project's.
+        self.confined(None, &refs, Vec::new(), &[])
     }
 
     /// Take back what a start made.
@@ -203,14 +274,24 @@ impl Ground {
             .iter()
             .map(|checkout| checkout.common_dir.join("objects"))
             .collect();
-        let confined = self.confined(Some(parent_cwd), &objects)?;
+        // Recording a file the model may not read would put it in a commit, where it can.
+        let files = self
+            .permissions
+            .agent_file_rules(parent_cwd)
+            .map_err(unguarded)?;
+        let confined = self.confined(Some(parent_cwd), &objects, files, &objects)?;
         let refs = self.refs(source)?;
+        let unread = self.unread(parent_cwd)?;
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
         let started = agent::start(
             source,
             &root,
             label,
             session.as_str(),
-            &confined.tmp,
+            agent::Scratch {
+                dir: &confined.tmp,
+                unread: &unread,
+            },
             agent::Sandboxes {
                 files: &|line| confined.run(line),
                 refs: &|line| refs.run(line),
@@ -271,10 +352,20 @@ impl Ground {
         let refs = self.refs(Path::new(&held.source))?;
         let path = tree.attach(&|line| refs.run(line)).map_err(refused)?;
         let ready = self
-            .confined(Some(&path), &[])
+            .permissions
+            .file_rules_around_new_checkout(Path::new(&held.source))
+            .map_err(unguarded)
+            .and_then(|files| {
+                let mut own = git_files(&path, &held.branch);
+                own.push(path.clone());
+                self.confined(Some(&path), &[], files, &own)
+            })
             .and_then(|confined| {
-                tree.fill(&path, &|line| confined.run(line))
-                    .map_err(refused)
+                let run = |line: &str| confined.run(line);
+                tree.fill(&path, &run).map_err(refused)?;
+                let unread = self.unread(&path)?;
+                let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+                tree.steady(&path, &unread, &run).map_err(refused)
             })
             .and_then(|()| self.worktrees.settle_trust(Path::new(&held.source), &path))
             .and_then(|_| tree.settle(&path).map_err(refused));
@@ -284,6 +375,24 @@ impl Ground {
             return Err(fail);
         }
         Ok((path, true))
+    }
+
+    /// The files the owner's entries keep an agent that works at `path` from reading.
+    fn unread(&self, path: &Path) -> Result<Vec<PathMatcher>, Fail> {
+        let places = PathPlaces::new(path, self.paths.user_home.as_deref(), &[]);
+        self.permissions
+            .agent_file_rules(path)
+            .and_then(|rules| {
+                rules
+                    .iter()
+                    .filter(|rule| {
+                        rule.access == PermissionAccess::Read
+                            && rule.verdict != PermissionVerdict::Allow
+                    })
+                    .map(|rule| rule.pattern.resolve(&places))
+                    .collect()
+            })
+            .map_err(unguarded)
     }
 
     /// Commit what an agent left, say what it is, and remove what is no longer needed.
@@ -300,7 +409,10 @@ impl Ground {
             let trusted = path
                 .as_deref()
                 .and_then(|path| ProjectRoot::resolve(path).ok());
-            let confined = path.as_deref().map(|path| self.confined(Some(path), &[]));
+            let confined = path.as_deref().map(|path| {
+                let files = self.permissions.agent_file_rules(path).map_err(unguarded)?;
+                self.confined(Some(path), &[], files, &git_files(path, &held.branch))
+            });
             let refs = self.refs(Path::new(&held.source));
             let left = tree.end(
                 agent::Sandboxes {
@@ -335,6 +447,95 @@ impl Ground {
     }
 }
 
+/// Say what git still has of the agents of `sessions`, which are being deleted: the
+/// worktrees of `held`, which stay, and the refs in the repositories `sources` are in
+/// that could not go.
+pub(crate) fn release(
+    held: &[AgentWorktree],
+    sources: &[PathBuf],
+    sessions: &[&str],
+    overrides: &[ConfigOverride],
+) -> Vec<String> {
+    let mut said = Vec::new();
+    for held in held {
+        let root = Ground::of(Path::new(&held.source), overrides, None)
+            .and_then(|ground| ground.worktrees.root())
+            .ok();
+        let tree = agent::Tree::find(held, root.as_deref()).ok().flatten();
+        if let Some(path) = tree.as_ref().and_then(agent::Tree::path) {
+            said.push(format!(
+                "an agent's worktree stays at {}, for branch {}",
+                path.display(),
+                held.branch
+            ));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for source in sources {
+        let Some(checkout) = Checkout::detect(source) else {
+            continue;
+        };
+        if !seen.insert(checkout.common_dir) {
+            continue;
+        }
+        // Only a repository that has something to delete needs a sandbox.
+        let refs = OnceCell::new();
+        let sandbox = |line: &str| {
+            let refs = refs.get_or_init(|| {
+                Ground::of(source, overrides, None).and_then(|ground| ground.refs(source))
+            });
+            ran(refs, line)
+        };
+        let source = source.display();
+        match agent::let_go(&checkout.root, sessions, &sandbox) {
+            Ok(kept) => said.extend(kept.into_iter().map(|kept| {
+                if kept.only_copy {
+                    format!(
+                        "{} stays in {source}, because nothing else has the uncommitted \
+                         changes an agent started from; {} deletes it",
+                        kept.reference,
+                        kept.deletion()
+                    )
+                } else {
+                    format!("{} could not be deleted from {source}", kept.reference)
+                }
+            })),
+            Err(refusal) => said.push(format!(
+                "what agents started from stays in {source}: {}",
+                refused(refusal)
+            )),
+        }
+    }
+    said
+}
+
+/// Where git keeps what it writes about the checkout of `branch` at `path`. The
+/// repository's filters run as it does, so no other branch is among these.
+fn git_files(path: &Path, branch: &str) -> Vec<PathBuf> {
+    let Some(checkout) = Checkout::detect(path) else {
+        return Vec::new();
+    };
+    [
+        "objects".to_owned(),
+        format!("refs/heads/{branch}"),
+        format!("refs/heads/{branch}.lock"),
+        format!("logs/refs/heads/{branch}"),
+        // Where a repository keeps its branches in tables, one holds them all.
+        "reftable".to_owned(),
+    ]
+    .into_iter()
+    .map(|name| checkout.common_dir.join(name))
+    .chain([checkout.git_dir])
+    .collect()
+}
+
+fn unguarded(error: Error) -> Fail {
+    Fail::new(
+        format!("a permissions.files entry could not be kept for an agent's worktree: {error}"),
+        "change the entry, or the name of the folder the entry is about",
+    )
+}
+
 fn gone(source: &str) -> Fail {
     Fail::new(
         format!("{source}, the checkout this agent works on, is gone"),
@@ -345,35 +546,8 @@ fn gone(source: &str) -> Fail {
 impl ChildSessions {
     /// What working on a worktree of the checkout at `source` takes.
     fn ground(&self, source: &Path) -> Result<Ground, Fail> {
-        // Read the same way whenever it is, so a project whose files changed since it
-        // was trusted does not keep an agent from ending.
-        let (sources, setup, plugins) = app::load_at(
-            Some(source),
-            ProjectConfigPolicy::IgnoreUntrusted,
-            Load::Listing,
-            &self.overrides,
-        )?;
-        let paths = SandboxPaths::of(&sources)?;
-        let enabled = plugins
-            .enabled()
-            .any(|manifest| manifest.id == servo_agent_plugin_worktree::ID);
-        let worktrees = Worktrees::read(
-            &setup.plugins,
-            enabled,
-            &sources.env,
-            paths.servo_home.clone(),
-        )?;
-        Ok(Ground {
-            worktrees,
-            plugins,
-            sandbox: self.run_sandbox(),
-            paths,
-            env: sources
-                .env
-                .into_iter()
-                .filter(|(_, value)| !setup.sensitive_values.contains(value))
-                .collect(),
-        })
+        let bounds = (self.run_sandbox(), Arc::clone(&self.permissions));
+        Ground::of(source, &self.overrides, Some(bounds))
     }
 
     /// Make what an agent with a worktree of its own starts from.

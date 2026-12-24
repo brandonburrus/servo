@@ -1,16 +1,20 @@
 ---
 import { ClientRouter } from 'astro:transitions';
 import '../styles/global.css';
+import geist from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url';
+import geistMono from '@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import TopographyBackdrop from '../components/TopographyBackdrop.astro';
 import SearchDialog from '../components/SearchDialog.astro';
 import { manifest } from '../lib/site';
 import type { VersionOption } from '../lib/nav';
-import type { NavGroup } from '../lib/versioning';
+import type { Crumb, NavGroup } from '../lib/versioning';
 
 interface Props {
   title: string;
+  /** The page this one sits under; tells apart pages that share a title, such as Hooks. */
+  parentTitle?: string;
   description: string;
   version?: string;
   options?: VersionOption[];
@@ -18,6 +22,8 @@ interface Props {
   navGroups?: NavGroup[];
   activeSlug?: string;
   noindex?: boolean;
+  /** The path to this page below the home page, for search results. */
+  crumbs?: Crumb[];
   pagefind?: boolean;
   canonicalPath?: string;
   backdrop?: boolean;
@@ -27,6 +33,7 @@ interface Props {
 
 const {
   title,
+  parentTitle,
   description,
   version = manifest.current,
   options,
@@ -34,6 +41,7 @@ const {
   navGroups,
   activeSlug,
   noindex = false,
+  crumbs = [],
   pagefind = true,
   canonicalPath,
   backdrop = true,
@@ -45,7 +53,21 @@ const site = Astro.site ?? new URL('https://getservo.dev');
 const path = canonicalPath ?? Astro.url.pathname;
 const normalizedPath = path.endsWith('/') || path.includes('.') ? path : `${path}/`;
 const canonical = new URL(normalizedPath, site).toString();
-const pageTitle = title === 'Servo' ? 'Servo: Agentic AI harness designed for simplicity, transparency, and extensibility.' : `${title} | Servo docs`;
+// Says "AI coding agent" because "Servo" alone is Mozilla's browser engine to a search engine.
+const pageTitle =
+  title === 'Servo'
+    ? 'Servo: AI coding agent for your terminal'
+    : [title, parentTitle, 'Servo AI coding agent'].filter(Boolean).join(' | ');
+const breadcrumbList = {
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [{ name: 'Servo', href: '/' }, ...crumbs].map(({ name, href }, index) => ({
+    '@type': 'ListItem',
+    position: index + 1,
+    name,
+    item: new URL(href, site).toString(),
+  })),
+};
 const ogImage = new URL('/og/default.png', site).toString();
 ---
 
@@ -58,6 +80,9 @@ const ogImage = new URL('/og/default.png', site).toString();
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
     {noindex && <meta name="robots" content="noindex" />}
+    {[geist, geistMono].map((href) => (
+      <link rel="preload" href={href} as="font" type="font/woff2" crossorigin />
+    ))}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/favicon-180.png" />
     <meta name="theme-color" content="#dfe5ee" media="(prefers-color-scheme: light)" />
@@ -70,8 +95,15 @@ const ogImage = new URL('/og/default.png', site).toString();
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Servo documentation for a personal coding agent harness" />
+    <meta property="og:image:alt" content="Servo, an agentic AI harness, beside a terminal session that finds and runs a project's todo tests" />
     <meta name="twitter:card" content="summary_large_image" />
+    {crumbs.length > 0 && (
+      <script
+        is:inline
+        type="application/ld+json"
+        set:html={JSON.stringify(breadcrumbList).replaceAll('<', '\\u003c')}
+      />
+    )}
     <script is:inline>
       try {
         var savedTheme = localStorage.getItem('servo-theme');

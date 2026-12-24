@@ -16,9 +16,9 @@ use std::time::{Duration, UNIX_EPOCH};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses,
-    BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeEvent,
-    BackgroundWakeListener, Error, ExecChild, Executor, ExitStatus, ProcessSignal, Reaped,
-    RedactionStream, Result, Signal, SpawnSpec,
+    BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeEvent, BackgroundWakeListener, CallId, Error, ExecChild, Executor, ExitStatus,
+    FileAccess, ProcessSignal, Reaped, RedactionStream, Result, Signal, SpawnSpec,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -142,8 +142,25 @@ fn describe_exit(verb: &str, exit: &ExitStatus) -> String {
     }
 }
 
+/// What one job runs with beyond the session's own environment.
+#[derive(Default)]
+pub(crate) struct JobPass {
+    pub(crate) files: FileAccess,
+    /// Variables it gets in place of the session's of the same name.
+    pub(crate) env: Vec<(String, String)>,
+    /// Names the job to the session, until it is dropped.
+    pub(crate) pass: Option<crate::dispatch::Pass>,
+}
+
+/// Gives each job its pass, for a session that holds jobs to its permissions.
+pub(crate) trait Passes: Send + Sync {
+    /// The pass for a job `origin` started, or that no running call did.
+    fn issue(&self, origin: Option<&CallId>) -> JobPass;
+}
+
 /// The session-scoped background process service.
 pub struct Background {
+    passes: RwLock<Option<Arc<dyn Passes>>>,
     jobs_dir: PathBuf,
     guard_dir: PathBuf,
     config: RwLock<BackgroundConfig>,
@@ -177,6 +194,7 @@ impl Background {
         let jobs_dir = session_dir.join("jobs");
         let guard_dir = jobs_dir.join("run");
         Arc::new(Self {
+            passes: RwLock::default(),
             jobs_dir,
             guard_dir,
             config: RwLock::new(BackgroundConfig {
@@ -191,6 +209,11 @@ impl Background {
             wake: Arc::new(Mutex::new(WakeState::default())),
             agents: Mutex::default(),
         })
+    }
+
+    /// Give every job started from here on a pass from `passes`.
+    pub(crate) fn set_passes(&self, passes: Arc<dyn Passes>) {
+        *self.passes.write().unwrap_or_else(|e| e.into_inner()) = Some(passes);
     }
 
     /// Hold `agents` beside the processes.
@@ -591,12 +614,17 @@ impl Background {
 
     async fn start_inner(
         &self,
-        id: &str,
-        argv: &[String],
-        cwd: &Path,
+        job: &BackgroundStart,
         guard_path: PathBuf,
         log_path: PathBuf,
     ) -> Result<BackgroundStatus> {
+        let BackgroundStart {
+            id,
+            argv,
+            cwd,
+            origin,
+            ..
+        } = job;
         if !cwd.is_dir() {
             return Err(Error::Invalid(format!(
                 "working directory {} does not exist",
@@ -605,8 +633,25 @@ impl Background {
         }
         self.ensure_dirs()
             .map_err(|error| Error::Process(format!("could not create jobs directory: {error}")))?;
-        let (executor, env, _) = self.config();
+        let (executor, mut env, _) = self.config();
+        let passes = self
+            .passes
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let JobPass {
+            files,
+            env: own,
+            pass,
+        } = passes
+            .map(|passes| passes.issue(origin.as_ref()))
+            .unwrap_or_default();
+        env.retain(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name));
+        env.extend(own);
         executor.prepare().await;
+        if let Some(pass) = &pass {
+            pass.root.starting();
+        }
 
         let mut reserve = OpenOptions::new();
         reserve.write(true).create_new(true);
@@ -625,9 +670,10 @@ impl Background {
         drop(reserved);
 
         let mut child = match executor.spawn(
-            SpawnSpec::new(argv[0].clone(), cwd.to_path_buf())
+            SpawnSpec::new(argv[0].clone(), cwd.clone())
                 .with_args(argv[1..].to_vec())
-                .with_env(env),
+                .with_env(env)
+                .with_files(files),
         ) {
             Ok(child) => child,
             Err(error) => {
@@ -649,6 +695,9 @@ impl Background {
                     )))
                 }
             };
+        }
+        if let Some(pass) = &pass {
+            pass.root.started(child.process_id());
         }
         let log_file = match create_private_file(&log_path) {
             Ok(file) => file,
@@ -689,9 +738,14 @@ impl Background {
             status: sender.clone(),
         };
         let redaction = self.log_redaction();
-        tokio::spawn(supervise(
-            child, output, log, redaction, guard_path, executor, signal, sender,
-        ));
+        tokio::spawn(async move {
+            // The job speaks for itself for as long as it runs.
+            let _pass = pass;
+            supervise(
+                child, output, log, redaction, guard_path, executor, signal, sender,
+            )
+            .await;
+        });
         Ok(status)
     }
 }
@@ -992,6 +1046,12 @@ async fn dispatch_wake(wait_all: bool, targets: Vec<Target>, wake: Arc<Mutex<Wak
 #[async_trait]
 impl BackgroundProcesses for Background {
     async fn start(&self, id: &str, argv: &[String], cwd: &Path) -> Result<BackgroundStatus> {
+        self.start_for(&BackgroundStart::new(id, argv.to_vec(), cwd))
+            .await
+    }
+
+    async fn start_for(&self, job: &BackgroundStart) -> Result<BackgroundStatus> {
+        let BackgroundStart { id, argv, .. } = job;
         if !safe_id(id) {
             return Err(Error::Invalid(format!(
                 "background job id {id} is not a safe single path component"
@@ -1025,7 +1085,7 @@ impl BackgroundProcesses for Background {
             background: self,
             id: id.to_owned(),
         };
-        self.start_inner(id, argv, cwd, guard_path, log_path).await
+        self.start_inner(job, guard_path, log_path).await
     }
 
     async fn status(&self, id: &str) -> Option<BackgroundStatus> {

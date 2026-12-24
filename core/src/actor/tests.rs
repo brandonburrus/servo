@@ -59,6 +59,7 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -149,6 +150,7 @@ fn a_close_left_in_the_mailbox_is_a_close_the_turn_holds() {
     calls
         .send(Call::End {
             reason: EndReason::Completed,
+            answer: None,
             reply,
         })
         .expect("the mailbox is open");
@@ -252,6 +254,7 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
     let driven = Driven {
         queue: Queue::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -280,6 +283,7 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
     let driven = Driven {
         queue: Queue::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted)),
         calls,
         fanout: Some(Fanout::new(
@@ -644,6 +648,7 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
         )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
     };
@@ -677,6 +682,7 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
         )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
     };
@@ -725,6 +731,7 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
         )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     assert!(
@@ -785,6 +792,7 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
             idle
         }),
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     let refused = driven.system_prompt().await.expect_err("nothing published");
@@ -834,6 +842,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
         )),
         idle: Arc::new(idle),
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     let inspection = driven
@@ -885,6 +894,7 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
         )),
         idle,
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     driven.rename("  a name ").await.expect("a rename");
@@ -911,6 +921,7 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -939,6 +950,7 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -967,6 +979,7 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -995,6 +1008,7 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -2129,6 +2143,70 @@ mod through_a_driver {
             .expect("the session closes");
     }
 
+    /// Warns as the session ends, which is as late as a plugin can write an event.
+    struct LastWords;
+
+    #[async_trait]
+    impl servo_agent_sdk::SessionEndHook for LastWords {
+        async fn call(
+            &self,
+            _: servo_agent_sdk::SessionEndInput,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+            ctx.warn("one more thing", "nothing to do");
+            Ok(servo_agent_sdk::SessionEndAnswer::Continue)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_checked_answer_is_the_last_event_of_the_session() {
+        let last_words = servo_agent_sdk::RegisteredHook::session_end("late", Arc::new(LastWords));
+        for answer in [
+            Some(servo_agent_sdk::protocol::AnswerResult::fits(
+                serde_json::json!({"ok": true}),
+            )),
+            None,
+        ] {
+            let driven = driven_with_hooks(
+                Scripted::new([Reply::Answers]),
+                Arc::new(Ended::default()),
+                // One of its own, or what the log keeps would hold every event twice.
+                Some(Arc::new(Kept::default())),
+                crate::config::ReasoningProfile::default(),
+                vec![last_words.clone()],
+            );
+            driven
+                .session
+                .send(Input::new("hello"))
+                .await
+                .expect("queued");
+            driven.session.wait_idle().await.expect("the turn ends");
+            driven
+                .closer
+                .close_with(EndReason::Completed, answer.clone())
+                .await
+                .expect("the session closes");
+            let events = driven.keeps.events();
+            let results: Vec<usize> = events
+                .iter()
+                .enumerate()
+                .filter(|(_, event)| matches!(event.payload, EventPayload::RunResult { .. }))
+                .map(|(at, _)| at)
+                .collect();
+            match answer {
+                Some(_) => assert_eq!(results, [events.len() - 1]),
+                None => assert!(results.is_empty(), "a session without one has none"),
+            }
+            assert!(
+                events.iter().any(|event| matches!(
+                    &event.payload,
+                    EventPayload::Warning { message, .. } if message == "one more thing"
+                )),
+                "the hook had its say"
+            );
+        }
+    }
+
     /// A turn that failed or finished has no plugin behind it, so a frontend
     /// that exits differently for one plugin's stop is never misled by another
     /// ending.
@@ -2710,6 +2788,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(

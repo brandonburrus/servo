@@ -563,6 +563,61 @@ fn resuming() -> Option<ResumeTarget> {
     Some(ResumeTarget::Id(LEFTOVER.to_owned()))
 }
 
+/// A stored session of a run that was not to be saved and is over, as a crash leaves one.
+fn unsaved_run(root: &Path, id: &str) -> PathBuf {
+    store_session(root, id, root.join("project").to_str().expect("utf8"));
+    let session = root.join("home/.servo/sessions").join(id);
+    let mark = session.join(servo_agent_sdk::UNSAVED_FILE);
+    fs::write(mark, format!("{id}\n")).expect("the mark");
+    session
+}
+
+/// Deleting one can stop processes and wait for git, so it is not done on the way to the
+/// first frame but as the start is settled, whether or not that works out.
+#[test]
+fn settling_the_start_deletes_the_runs_that_were_not_saved() {
+    in_throwaway_home(
+        "manager::tests::off_loop::settling_the_start_deletes_the_runs_that_were_not_saved",
+        &[],
+        |root| {
+            let over = unsaved_run(root, "20261219-100000-beef");
+            let going = unsaved_run(root, "20261219-100000-cafe");
+            let (store, _) = sessions::store().expect("the store");
+            let held = store
+                .lock_only(&SessionId::from("20261219-100000-cafe".to_owned()))
+                .expect("its lock");
+            fs::write(root.join("home/.servo/config.json"), "{not json").expect("a config");
+            let manager = for_surface(None);
+            assert!(over.exists(), "nothing is done before the surface asks");
+
+            let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+            assert!(runtime.block_on(manager.startup()).is_err(), "a bad config");
+
+            assert!(!over.exists());
+            assert!(going.exists(), "a run that is still going is left alone");
+            drop(held);
+        },
+    );
+}
+
+/// The next start finishes a deletion that is cut short, but the processes a crashed run
+/// left are stopped by this one, so it is not ended with that still to do.
+#[test]
+fn a_surface_left_before_the_host_was_asked_still_deletes_an_unsaved_run() {
+    in_throwaway_home(
+        "manager::tests::off_loop::a_surface_left_before_the_host_was_asked_still_deletes_an_unsaved_run",
+        &[],
+        |root| {
+            let session = unsaved_run(root, "20261219-100000-beef");
+            let frontend = Left::once(None, || Ok(0));
+
+            assert_eq!(attended(None, &frontend), Ok(0));
+
+            assert!(!session.exists());
+        },
+    );
+}
+
 /// The surface can be left before the host has been asked for anything, by a person or by
 /// a terminal that will not draw, and the processes a killed servo left must not go on
 /// writing to the workspace once this one has ended.

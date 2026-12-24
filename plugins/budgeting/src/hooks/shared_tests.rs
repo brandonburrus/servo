@@ -142,6 +142,13 @@ fn given(cap: SpendCap) -> SpendLimit {
     SpendLimit::new(None, true, cap)
 }
 
+/// The limit on this run, as the session it is of has it.
+fn run(cap: SpendCap) -> SpendLimit {
+    SpendLimit::for_run(None, cap)
+}
+
+const DOLLAR: SpendCap = SpendCap::new(None, None, Some(1_000_000_000_000));
+
 fn requests(limit: u64) -> SpendCap {
     SpendCap::new(Some(limit), None, None)
 }
@@ -302,4 +309,118 @@ async fn with_no_limit_anywhere_the_gates_stop_nothing() {
     assert_eq!(rig.start_turn("turn_1").await, TurnStartAnswer::Continue);
     assert_eq!(rig.ask(1_000).await, ModelRequestAnswer::unchanged());
     assert_eq!(rig.reserved(), [None]);
+}
+
+/// Nothing in a config holds it and there may be no session to resume, so the hint is
+/// the option of the kind that was reached.
+#[tokio::test]
+async fn a_limit_on_the_run_says_which_option_to_raise() {
+    for (cap, used, reason, hint) in [
+        (
+            requests(3),
+            Spend::new(3, 0, 0),
+            "budget reached: 3 of 3 requests, the limit on this run",
+            "run it again with a higher --max-requests, or without it",
+        ),
+        (
+            SpendCap::new(None, Some(50), None),
+            Spend::new(1, 60, 0),
+            "budget reached: 60 of 50 tokens, the limit on this run",
+            "run it again with a higher --max-tokens, or without it",
+        ),
+        (
+            DOLLAR,
+            Spend::new(1, 0, 1_000_000_000_000),
+            "budget reached: $1.00 of $1.00, the limit on this run",
+            "run it again with a higher --max-cost, or without it",
+        ),
+    ] {
+        let above = SpendLimit::for_run(Some(SessionId::from("sess_top")), cap);
+        for limit in [run(cap), above] {
+            let rig = Rig::new(Limits::default(), vec![limit], true);
+            assert_eq!(rig.start_turn("turn_1").await, TurnStartAnswer::Continue);
+            *rig.account.used.lock().unwrap() = used;
+            assert_eq!(rig.ask(1).await, stopped_request(reason, hint));
+            assert_eq!(
+                rig.start_turn("turn_2").await,
+                stop_turn(reason.to_owned(), hint)
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_request_that_would_pass_the_runs_limit_names_the_option_too() {
+    let cap = SpendCap::new(Some(9), Some(100), None);
+    let rig = Rig::new(Limits::default(), vec![run(cap)], false);
+    assert_eq!(
+        rig.ask(101).await,
+        stopped_request(
+            "budget reached: the next request would bring tokens to about 101 of 100, the limit \
+             on this run",
+            "run it again with a higher --max-tokens, or without it"
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_cost_limit_on_the_run_needs_a_price_and_says_so_by_its_option() {
+    let price = "set a price for the model under providers.<id>.models.<model>.pricing, or run it \
+                 again without --max-cost";
+    let reason = "budget cannot be checked: openai/gpt-5 has no known price for --max-cost";
+    let rig = Rig::new(Limits::default(), vec![run(DOLLAR)], false);
+    assert_eq!(rig.ask(1).await, stopped_request(reason, price));
+    assert_eq!(
+        rig.start_turn("turn_1").await,
+        stop_turn(reason.to_owned(), price)
+    );
+    assert!(rig.reserved().is_empty());
+
+    let rig = Rig::new(Limits::default(), vec![run(DOLLAR)], true);
+    assert_eq!(rig.ask(1).await, ModelRequestAnswer::unchanged());
+}
+
+/// The first cost limit is the one named, whatever kinds there are.
+#[tokio::test]
+async fn with_several_cost_limits_the_missing_price_is_told_for_the_first() {
+    let rig = Rig::new(Limits::default(), vec![above(DOLLAR), run(DOLLAR)], false);
+    assert_eq!(
+        rig.ask(1).await,
+        stopped_request(
+            "budget cannot be checked: openai/gpt-5 has no known price for budgeting.limits.cost",
+            PRICE
+        )
+    );
+    let limits = vec![run(requests(9)), run(DOLLAR), above(DOLLAR)];
+    let rig = Rig::new(Limits::default(), limits, false);
+    let TurnStartAnswer::Stop { reason, .. } = rig.start_turn("turn_1").await else {
+        panic!("there is no price");
+    };
+    assert!(reason.ends_with("for --max-cost"), "{reason}");
+}
+
+/// It names limits that are set, and nothing in the config is when only the run has
+/// one.
+#[tokio::test]
+async fn a_reply_with_no_usage_names_the_options_when_only_the_run_is_limited() {
+    let tokens = SpendCap::new(None, Some(9), None);
+    let options = "openai/gpt-5 reported no token usage, so --max-tokens and --max-cost cannot \
+                   count its replies; turns and requests are still enforced";
+    let config = "openai/gpt-5 reported no token usage, so budgeting.limits.tokens and \
+                  budgeting.limits.cost cannot count its replies; turns and requests are still \
+                  enforced";
+    for (limits, said) in [
+        (vec![run(tokens)], Some(options)),
+        (vec![run(tokens), above(requests(9))], Some(options)),
+        (vec![run(tokens), above(tokens)], Some(config)),
+        (vec![run(requests(9))], None),
+    ] {
+        let rig = Rig::new(Limits::default(), limits, false);
+        rig.answer(Usage::default()).await;
+        let warnings = rig.warnings.lock().unwrap();
+        assert_eq!(warnings.len(), usize::from(said.is_some()));
+        for (warning, said) in warnings.iter().zip(said) {
+            assert!(warning.ends_with(said), "{warning}");
+        }
+    }
 }

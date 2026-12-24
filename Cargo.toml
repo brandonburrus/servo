@@ -28,7 +28,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.11.3"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.94"
 authors = ["Brandon Burrus"]
@@ -38,26 +38,26 @@ readme = "README.md"
 publish = false
 
 [workspace.dependencies]
-servo-agent = { path = "cli", version = "0.11.3" }
-servo-agent-core = { path = "core", version = "0.11.3", default-features = false }
-servo-agent-sdk = { path = "sdk", version = "0.11.3" }
-servo-agent-testkit = { path = "testing/testkit", version = "0.11.3" }
-servo-agent-tui = { path = "plugins/tui", version = "0.11.3" }
-servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.11.3" }
-servo-agent-plugin-agents = { path = "plugins/agents", version = "0.11.3" }
-servo-agent-plugin-btw = { path = "plugins/btw", version = "0.11.3" }
-servo-agent-plugin-budgeting = { path = "plugins/budgeting", version = "0.11.3" }
-servo-agent-plugin-checkpoints = { path = "plugins/checkpoints", version = "0.11.3" }
-servo-agent-plugin-compaction = { path = "plugins/compaction", version = "0.11.3" }
-servo-agent-plugin-context = { path = "plugins/context", version = "0.11.3" }
-servo-agent-plugin-context-files = { path = "plugins/context-files", version = "0.11.3" }
-servo-agent-plugin-hooks = { path = "plugins/hooks", version = "0.11.3" }
-servo-agent-plugin-jobs = { path = "plugins/jobs", version = "0.11.3" }
-servo-agent-plugin-mcp = { path = "plugins/mcp", version = "0.11.3" }
-servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.11.3" }
-servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.11.3" }
-servo-agent-plugin-skills = { path = "plugins/skills", version = "0.11.3" }
-servo-agent-plugin-worktree = { path = "plugins/worktree", version = "0.11.3" }
+servo-agent = { path = "cli", version = "0.12.0" }
+servo-agent-core = { path = "core", version = "0.12.0", default-features = false }
+servo-agent-sdk = { path = "sdk", version = "0.12.0" }
+servo-agent-testkit = { path = "testing/testkit", version = "0.12.0" }
+servo-agent-tui = { path = "plugins/tui", version = "0.12.0" }
+servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.12.0" }
+servo-agent-plugin-agents = { path = "plugins/agents", version = "0.12.0" }
+servo-agent-plugin-btw = { path = "plugins/btw", version = "0.12.0" }
+servo-agent-plugin-budgeting = { path = "plugins/budgeting", version = "0.12.0" }
+servo-agent-plugin-checkpoints = { path = "plugins/checkpoints", version = "0.12.0" }
+servo-agent-plugin-compaction = { path = "plugins/compaction", version = "0.12.0" }
+servo-agent-plugin-context = { path = "plugins/context", version = "0.12.0" }
+servo-agent-plugin-context-files = { path = "plugins/context-files", version = "0.12.0" }
+servo-agent-plugin-hooks = { path = "plugins/hooks", version = "0.12.0" }
+servo-agent-plugin-jobs = { path = "plugins/jobs", version = "0.12.0" }
+servo-agent-plugin-mcp = { path = "plugins/mcp", version = "0.12.0" }
+servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.12.0" }
+servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.12.0" }
+servo-agent-plugin-skills = { path = "plugins/skills", version = "0.12.0" }
+servo-agent-plugin-worktree = { path = "plugins/worktree", version = "0.12.0" }
 
 # Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/ROADMAP.md).
@@ -79,10 +79,17 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 windows-native-keyring-store = "1"
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 axum = "0.8"
+# Reads a `bash` line into a syntax tree for the permission check, which decides
+# every command in it before any of it runs. Only read with: the line itself is
+# still run by `bash`. Pinned exactly, because a change in how it reads a line is
+# a change in what the check sees.
+brush-parser = "=0.5.0"
 # `command.output` carries arbitrary bytes, so each chunk is base64 and no output
 # the model asked for can break the JSON line it travels on.
 base64 = "0.23"
-# Checks sample configs against the published config schema, in tests only.
+# Checks the answer of `servo run --output-schema`, and sample configs against the
+# published config schema in tests. The full drafts are supported, so a schema that
+# a provider takes is one this can check.
 boon = "0.6"
 # The terminal frontend's own crates. `crossterm` is the terminal, `ratatui` is
 # the drawing, and the two are versioned together: `ratatui`'s backend and the

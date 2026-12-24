@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Subagents
 
-**Status**: Built, except for command permissions and approval questions, which come with `F38` · **Owner**: @brandonburrus
+**Status**: Built. Still open under `F38`: sending an agent's permission question to the owner (`S516`), and allowing an untagged MCP tool by name for a read-only agent (`S590`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F54`) · **Decisions**: [ADR-0056](../adr/0056-subagents-are-background-jobs.md), [ADR-0036](../adr/0036-session-owned-background-jobs.md), [ADR-0028](../adr/0028-worktree-plugin.md), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md)
 
 A session can start other sessions to work for it. Each one, an **agent**, has its own
@@ -127,6 +127,9 @@ failure. `agent run` also exits `1` when its agent failed or someone else stoppe
   session that sleeps holds its turn open for nothing.
 - **An ID reaches only the caller's own agents** and those below them. Any other ID is
   unknown.
+- **In the permission mode `manual`**, `list`, `transcript`, `wake`, and `stop` only touch the
+  session and run without a question. `start`, `run`, and `send` ask, as any command that acts does
+  ([permissions](permissions.md#how-a-command-is-decided)).
 - `servo` verbs and these commands do not overlap: `agent` exists only inside a session.
 
 ### States
@@ -180,13 +183,16 @@ locked, and `agent send` says so.
   gains one its parent lacks.
 - **`agent` is left out** for a fresh child at the depth limit, so it is not offered a
   command that would be refused.
-- **Permissions will be inherited.** Once `F38` ships, the parent's mode, its command and file
-  rules, and what the owner allowed for the session ([permissions](permissions.md)) apply to
-  every agent below it. A definition cannot loosen them.
-- **It never prompts the owner.** It has no `ask-user`, and a sandbox refusal is answered by
-  the headless policy. An agent that needs an answer ends its turn with the question, and
-  the parent replies with `agent send`. Command permissions (`F38`) later send approval
-  questions to the owner's surface.
+- **Permissions are inherited, and stay the parent's.** The mode, the command and file entries,
+  and what the owner allowed for the session ([permissions](permissions.md)) hold for every agent
+  below it, at every depth. They are read live, so a change reaches a running agent from its next
+  command, and one that is continued after a restart follows them as they are then. Neither a
+  definition nor the config of the directory an agent works in, its own worktree included, can
+  loosen them.
+- **It never prompts the owner.** It has no `ask-user`, a sandbox refusal is answered by
+  the headless policy, and a command that would ask for permission is refused. An agent that needs
+  an answer ends its turn with the question, and the parent replies with `agent send`. `S516` later
+  sends its permission questions to the owner's surface.
 
 ## Results
 
@@ -247,7 +253,7 @@ model needs the command because the sandbox hides session files from it.
   records it, so it also holds for agents that are continued after a restart.
 - **An agent that is waiting on its own agents holds no slot.** That is one inside `agent run`, or
   one whose turn has ended while its agents work. One waiting for the owner to answer a
-  [permission question](permissions.md#questions-from-agents) holds none either. It takes a slot
+  [permission question](permissions.md#questions-from-agents) will hold none either, once `S516` sends them. It takes a slot
   back, ahead of the queue, before its next model request. Without this, eight agents each waiting
   on a child would block forever. An agent that polls with `agent list` in a loop is not waiting
   and keeps its slot, so `agent --help` says to end the turn or use `agent run`.
@@ -307,7 +313,8 @@ a missing object, because what fetches it can be a program that the project name
 when it records files or writes them. Without them, files would be recorded or written wrong. A
 filter can be a script in the project that the model has changed, so recording the parent's
 changes, filling the worktree, and the last commit run in the session's sandbox, and can write no
-more than a command of the agent could.
+more than a command of the agent could. The owner's [file entries](permissions.md#questions-from-agents)
+hold for them as well.
 
 **It starts from what the owner has now.** If the parent's checkout has uncommitted
 changes, Servo records them as one commit on the agent's branch and starts there. It
@@ -394,7 +401,7 @@ the tool's current tags before it calls:
 |---|---|
 | `readOnlyHint: false`, or `destructiveHint: true` | Refused, always |
 | `readOnlyHint: true`, and not tagged destructive | Runs |
-| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. Allowing one by name comes with command permissions (`S590`) |
+| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. No `allow` entry changes that yet: allowing one by name is `S590` |
 
 - A refusal exits `2` and names the tool and the tag. Listing and `--help` still work, and
   the list marks the tools that cannot be called.
@@ -463,7 +470,7 @@ standard exists, so Servo translates what it can:
 
 Tool lists are not translated. They name another harness's tools, and Servo has one. What an
 agent may run comes from `read_only` when the file sets it, and from the owner's command
-permissions, which it will inherit once `F38` ships. The owner decided that an unused field is
+permissions, which it inherits. The owner decided that an unused field is
 no news: most files in these folders were written for another tool and have some.
 
 **In the prompt**, the `agent` line is followed by each definition's name and description,
@@ -554,8 +561,8 @@ Each is additive. A plugin built against today's contract still compiles.
 ## Security
 
 - **An agent never has more access than its parent**: commands, directory trust, sandbox,
-  redaction, read-only, and depth all come from the parent and can only get narrower, as command
-  permissions (`F38`) will.
+  redaction, read-only, depth, and command permissions all come from the parent and can only get
+  narrower.
 - **Agent output is untrusted** (see [Results](#results)). The residual risk is a parent
   model that follows a report anyway; its own sandbox still applies.
 - **Definitions are instructions.** A project's are read only when it is trusted, and trust
@@ -608,7 +615,7 @@ test for `F54`.
 | Definitions | Precedence, untrusted project, a bad file, each translated field, unused fields reported |
 | Recovery | Kill Servo with one queued, one running with uncommitted work, and one undelivered; resume; each result arrives once; continue each; a continued agent keeps its depth and restrictions |
 | Owner | Start, message, and stop from `/agents`; the parent is told; quitting asks |
-| Permissions | Once `F38` ships, a parent's `deny` and `ask` apply two levels down |
+| Permissions | A parent's `deny` and `ask` apply two levels down, and what would ask is refused; an agent that is continued after a restart, and one whose worktree has a config of its own, are held to them too |
 | Security | An answer that copies the delimiter format stays inside its block and out of the developer message; no wider command, trust, or directory |
 
 Unit tests cover the queue, the slot rule, field translation, and budget sums. Core and the
@@ -624,7 +631,7 @@ new crate stay above their coverage floors.
 | Neutral prompt | The model decides when an agent is worth it |
 | The parent merges | Changes are reviewed before they land |
 | Read-only is enforced by the sandbox | `bash` is the only tool, so a tool list enforces nothing |
-| Other tools' tool lists are not translated | They name tools Servo does not have. The owner's command permissions (`F38`) will apply instead |
+| Other tools' tool lists are not translated | They name tools Servo does not have. The owner's command permissions apply instead |
 
 ## Out of scope
 
@@ -635,5 +642,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-Approval questions from agents come with `F38`. Notifications, `/cost`, and `/diff` come
+Permission questions from agents come with `S516`. Notifications, `/cost`, and `/diff` come
 with `F125`.

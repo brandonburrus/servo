@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
 **Date**: 2026-12-23
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0030](0030-person-run-shell-commands.md)
-**Amended by**: [ADR-0078](0078-a-command-reads-only-its-own-processes.md)
+**Amended by**: [ADR-0054](0054-command-permissions.md) · [ADR-0078](0078-a-command-reads-only-its-own-processes.md)
 
 ## Context
 
@@ -30,12 +30,12 @@ the log and the model as written.
 ## Decision
 
 **A person's command runs without the marker.** Its environment has no
-`SERVO_BASH`, and so neither do the processes it starts. While it runs, its
-`SERVO_TOKEN` is the session token followed by a part minted for that command.
-The session token authorizes; the minted part is how the session tells the
+`SERVO_BASH`, and so neither do the processes it starts. Its `SERVO_TOKEN` is
+minted for that command, as each `bash` call's and job's is
+([ADR-0054](0054-command-permissions.md)), which is how the session tells the
 person's command from anything the model left running. The dispatcher marks every
-invocation except one that presents the running command's part and does not ask
-to be marked. A job a person's command starts keeps the marker: its log is for
+invocation except one that presents the running command's token, comes from a
+process that command started, and does not ask to be marked. A job a person's command starts keeps the marker: its log is for
 `job logs`, which the model reads.
 
 **Printing a secret names it first.** Inside a session (`SERVO_SOCKET` and
@@ -52,7 +52,7 @@ the session has, and prints nothing if it changed in between.
 **Only a running `!` command names a secret.** A learned value is one that output
 is checked against, so a model that could make the session learn any secret could
 test guesses at it: a right guess comes back redacted. The session refuses
-`secret.resolved` without the running command's part.
+`secret.resolved` without the running command's token.
 
 **A line that reads a secret is asked about before it runs.** A sandbox keeps the
 command from the store, and in a pipeline the refused read is not the line's
@@ -81,7 +81,7 @@ a session holds its own lock and cannot be renamed from outside while it runs.
 - **Document a form that takes the value first** (`v=$(servo secret get x) && …`)
   instead of asking ahead. Rejected by the owner: a plain pipe would still hand a
   program nothing.
-- **Let any holder of the session token name a secret.** Rejected: it is the
+- **Let any command of the session name a secret.** Rejected: it is the
   guessing oracle above.
 - **A field on `ShellCall`.** Rejected: it breaks core's API. The session derives a
   shell without the marker instead.
@@ -104,10 +104,10 @@ a session holds its own lock and cannot be renamed from outside while it runs.
   file is not recognized after a resume.
 - A process that outlives its session still carries `SERVO_SOCKET`, so
   `servo secret get` in it prints nothing until the variable is unset.
-- The minted part is in the environment of the person's running processes. A
+- The token is in the environment of the person's running processes. A
   sandboxed command cannot read it there ([ADR-0078](0078-a-command-reads-only-its-own-processes.md)). One
-  with no sandbox can, and could pass as the person while the command runs.
-  `SERVO_BASH` stays a guardrail and not containment.
+  with no sandbox can, but the token counts only from a process the person's
+  command started. `SERVO_BASH` stays a guardrail and not containment.
 - A process that drops `SERVO_SOCKET` prints without telling anyone.
 - A long output is shown as its two ends; a value that straddles a cut can show in
   part, as any known value can today.

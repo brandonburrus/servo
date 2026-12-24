@@ -1,0 +1,15 @@
+---
+source: plugins/tui/src/view/permission/tests.rs
+expression: boxed(&screen)
+---
+╭─ Run this command? ──────────────────────────────────────────────────────────╮
+│ Command: cd x && git push origin main                                        │
+│                                                                              │
+│ Asked by the entry "git push" in /work/.servo.json                           │
+│                                                                              │
+│ › No                                                                         │
+│   Once                                                                       │
+│   This session                                                               │
+│                                                                              │
+│ Tab to give the model a reason.                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯

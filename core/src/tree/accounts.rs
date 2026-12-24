@@ -3,6 +3,13 @@
 //! A session's own use is kept once, on its own account, and what a session is
 //! accountable for is added up from there: its own and that of everything below it.
 //! There is no second total to fall out of step.
+//!
+//! What this process spent is kept apart from what a log says was used before, because
+//! a limit on one run covers only the first. Which of the two something is was known
+//! when it was counted: a session's log is counted once, at the latest as the session is
+//! opened here and so before it can spend anything here. A total noted when the run
+//! began would not tell them apart, since the logs of old agents are read later than
+//! that.
 
 use std::collections::HashMap;
 
@@ -22,6 +29,8 @@ pub(super) struct Accounts(HashMap<SessionId, Account>);
 struct Account {
     /// The session that started this one.
     parent: Option<SessionId>,
+    /// What this process may spend on it.
+    run: SpendCap,
     /// What it was started with.
     given: SpendCap,
     /// What its config sets.
@@ -29,20 +38,45 @@ struct Account {
     /// What its config says models charge. A session nobody opened here has none,
     /// and what it used is priced by the ones above it.
     prices: PriceTable,
-    /// What its requests came to, at the prices in force.
-    spent: Spend,
-    /// Whether some of that has no known price.
+    /// What its log held when this process met it.
+    stored: Share,
+    /// What it used in this process.
+    live: Share,
+    /// Whether some of either has no known price.
     unpriced: bool,
-    /// What each reply used: the price of one depends on its size, so other prices
-    /// cannot be applied to a sum.
-    bills: Vec<Bill>,
     /// Its request that has no reply yet, as its estimated input. It is one request
-    /// until it is sent, and none after, because `spent` has it then.
+    /// until it is sent, and none after, because `live` has it then.
     open: Option<Spend>,
-    /// Whether what its log held when this process met it is in `spent`.
+    /// Whether what its log held when this process met it is in `stored`.
     counted: bool,
     /// Whether a log named it and nothing has read its own.
     unread: bool,
+}
+
+impl Account {
+    fn share(&mut self, origin: Origin) -> &mut Share {
+        match origin {
+            Origin::Stored => &mut self.stored,
+            Origin::Live => &mut self.live,
+        }
+    }
+}
+
+/// Part of what a session used.
+#[derive(Debug, Default)]
+struct Share {
+    /// What its requests came to, at the prices in force.
+    spent: Spend,
+    /// What each reply used: the price of one depends on its size, so other prices
+    /// cannot be applied to a sum.
+    bills: Vec<Bill>,
+}
+
+/// Which share of an account something belongs to.
+#[derive(Clone, Copy, Debug)]
+enum Origin {
+    Stored,
+    Live,
 }
 
 /// What one reply used, and the model that wrote it.
@@ -64,6 +98,8 @@ pub(crate) struct History {
 pub(super) struct Total {
     /// Of requests that were sent.
     pub(super) spent: Spend,
+    /// The part of `spent` that this process sent.
+    live: Spend,
     pub(super) unpriced: bool,
     /// Of requests with no reply yet: the ones reserved and not sent, and the
     /// estimated input of all of them.
@@ -71,15 +107,20 @@ pub(super) struct Total {
 }
 
 impl Total {
-    /// What a limit is judged against: a reserved request is a used one.
-    fn held(&self) -> Spend {
-        let mut held = self.spent;
+    /// What `limit` covers of the requests that were sent.
+    fn covered(&self, limit: &SpendLimit) -> Spend {
+        if limit.run { self.live } else { self.spent }
+    }
+
+    /// What `limit` is judged against: a reserved request is a used one.
+    fn held(&self, limit: &SpendLimit) -> Spend {
+        let mut held = self.covered(limit);
         held += Spend::new(self.open.requests, 0, 0);
         held
     }
 
-    fn with_open(&self) -> Spend {
-        let mut all = self.spent;
+    fn with_open(&self, limit: &SpendLimit) -> Spend {
+        let mut all = self.covered(limit);
         all += self.open;
         all
     }
@@ -109,6 +150,11 @@ impl Accounts {
         account.unread = !account.counted;
     }
 
+    /// Limit what is spent live on `session` and everything below it.
+    pub(super) fn limit_run(&mut self, session: &SessionId, cap: SpendCap) {
+        self.account(session).run = cap;
+    }
+
     /// Set what `session`'s config limits it to and what it says models charge.
     pub(super) fn configure(&mut self, session: &SessionId, cap: SpendCap, prices: PriceTable) {
         let account = self.account(session);
@@ -121,11 +167,13 @@ impl Accounts {
             .cloned()
             .collect();
         for id in below {
-            let account = self.account(&id);
-            account.spent = Spend::new(account.spent.requests, 0, 0);
-            account.unpriced = false;
-            for bill in std::mem::take(&mut account.bills) {
-                self.charge(&id, bill);
+            self.account(&id).unpriced = false;
+            for origin in [Origin::Stored, Origin::Live] {
+                let share = self.account(&id).share(origin);
+                share.spent = Spend::new(share.spent.requests, 0, 0);
+                for bill in std::mem::take(&mut share.bills) {
+                    self.charge(&id, bill, origin);
+                }
             }
         }
     }
@@ -137,9 +185,9 @@ impl Accounts {
         if std::mem::replace(&mut account.counted, true) {
             return;
         }
-        account.spent += Spend::new(history.requests, 0, 0);
+        account.stored.spent += Spend::new(history.requests, 0, 0);
         for bill in history.bills {
-            self.charge(session, bill);
+            self.charge(session, bill, Origin::Stored);
         }
     }
 
@@ -163,7 +211,7 @@ impl Accounts {
             let next = next?;
             self.limits(session).iter().find_map(|limit| {
                 let on = limit.above.as_ref().unwrap_or(session);
-                limit.exceeded(self.total(on).with_open(), next)
+                limit.exceeded(self.total(on).with_open(limit), next)
             })
         });
         if refused.is_none() {
@@ -176,7 +224,7 @@ impl Accounts {
     /// `session`'s request is on its way, whether or not anything reserved it.
     pub(super) fn sent(&mut self, session: &SessionId) {
         let account = self.account(session);
-        account.spent += Spend::new(1, 0, 0);
+        account.live.spent += Spend::new(1, 0, 0);
         if let Some(open) = &mut account.open {
             open.requests = 0;
         }
@@ -185,14 +233,14 @@ impl Accounts {
     /// Add what a reply used, and take its request off the ones that wait for one.
     pub(super) fn answered(&mut self, session: &SessionId, bill: Bill) {
         self.close(session);
-        self.charge(session, bill);
+        self.charge(session, bill, Origin::Live);
     }
 
     /// Count a request made beside `session`'s conversation, which is answered already.
     /// The one its conversation may be waiting on stays as it is.
     pub(super) fn beside(&mut self, session: &SessionId, bill: Bill) {
-        self.account(session).spent += Spend::new(1, 0, 0);
-        self.charge(session, bill);
+        self.account(session).live.spent += Spend::new(1, 0, 0);
+        self.charge(session, bill, Origin::Live);
     }
 
     /// `session` waits for no reply. A request that was not sent is not counted.
@@ -201,15 +249,18 @@ impl Accounts {
     }
 
     /// Every limit on `session`, its own first and then those of each session above
-    /// it.
+    /// it. The one on this run comes first for each, then what it was started with.
     pub(super) fn limits(&self, session: &SessionId) -> Vec<SpendLimit> {
         self.up(session)
             .flat_map(|(id, account)| {
                 let above = (id != session).then_some(id);
-                [(true, account.given), (false, account.configured)]
-                    .into_iter()
-                    .filter(|(_, cap)| !cap.is_empty())
-                    .map(move |(given, cap)| SpendLimit::new(above.cloned(), given, cap))
+                [
+                    SpendLimit::for_run(above.cloned(), account.run),
+                    SpendLimit::new(above.cloned(), true, account.given),
+                    SpendLimit::new(above.cloned(), false, account.configured),
+                ]
+                .into_iter()
+                .filter(|limit| !limit.cap.is_empty())
             })
             .collect()
     }
@@ -218,7 +269,7 @@ impl Accounts {
     pub(super) fn reached(&self, session: &SessionId) -> Option<LimitReached> {
         self.limits(session).iter().find_map(|limit| {
             let on = limit.above.as_ref().unwrap_or(session);
-            limit.reached(self.total(on).held())
+            limit.reached(self.total(on).held(limit))
         })
     }
 
@@ -228,7 +279,9 @@ impl Accounts {
             // Up from each session rather than down from this one: a chain is as
             // long as the tree is deep, which is a handful.
             if self.is_below(id, top) {
-                total.spent += account.spent;
+                total.spent += account.stored.spent;
+                total.spent += account.live.spent;
+                total.live += account.live.spent;
                 total.unpriced |= account.unpriced;
                 total.open += account.open.unwrap_or_default();
             }
@@ -236,7 +289,7 @@ impl Accounts {
         total
     }
 
-    fn charge(&mut self, session: &SessionId, bill: Bill) {
+    fn charge(&mut self, session: &SessionId, bill: Bill, origin: Origin) {
         let Usage {
             input_tokens,
             output_tokens,
@@ -250,9 +303,10 @@ impl Accounts {
         let price = self.price(session, &bill.model);
         let cost = price.as_ref().map_or(0, |price| price.cost_of(bill.usage));
         let account = self.account(session);
-        account.spent += Spend::new(0, input_tokens.saturating_add(output_tokens), cost);
         account.unpriced |= price.is_none();
-        account.bills.push(bill);
+        let share = account.share(origin);
+        share.spent += Spend::new(0, input_tokens.saturating_add(output_tokens), cost);
+        share.bills.push(bill);
     }
 
     /// What `model` charges `session`: what its own config says, else what that of

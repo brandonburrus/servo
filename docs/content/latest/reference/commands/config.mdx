@@ -29,6 +29,7 @@ servo config set tui.bash_verbosity output
 servo config set bash.default_timeout_s 300
 servo config set theme dark-high-contrast
 servo config set bash.env_strip '["AWS_PROFILE","GH_TOKEN"]'
+servo config set 'permissions.commands."git push"' ask
 servo config get tui.bash_verbosity
 servo config unset tui.bash_verbosity
 EDITOR="code --wait" servo config edit
@@ -171,12 +172,14 @@ is a core key (`model`, `providers`, `bash`, and the rest in
 [config.json](/reference/configuration/config-json/#top-level-keys)) or the id
 of an installed plugin. A key may name a whole block, such as `bash`.
 
-A segment that itself holds a dot, such as a model id, is written as a JSON
-string or in brackets. Both forms name the same key:
+A segment that itself holds a dot, such as a model id, or a space, such as a
+permission entry, is written as a JSON string or in brackets. Both forms name the
+same key:
 
 ```sh
 servo config get 'providers.openai.models."gpt-4.1".context_window'
 servo config get 'providers.openai.models[gpt-4.1].context_window'
+servo config get 'permissions.commands."git push"'
 ```
 
 Single-quote the quoted form so the shell keeps the double quotes. Quote the
@@ -233,7 +236,7 @@ servo -c model.default=openai/gpt-5-mini
   runs in-process and `/reload`. It is never written to a file, and the commands
   a session runs do not inherit it.
 - It sits above the environment and below the dedicated flags (`-m`/`--model`,
-  `--bash-verbosity`, `--effort` /`--thinking`, `--approve`). A `-c` of a key
+  `--bash-verbosity`, `--effort` /`--thinking`, `--approve`, `--permissions`). A `-c` of a key
   beats the environment variable for that key: `-c model.default=...` beats
   `SERVO_MODEL`, `-c logging.level=...` beats `SERVO_LOG_LEVEL`, and
   `-c providers.<name>.base_url=...` beats `SERVO_BASE_URL` for the resolved

@@ -12,13 +12,14 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
-    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Place, ProjectConfigPolicy, Prompt,
-    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
-    Shell, StoredLog,
+    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Permissions, Place,
+    ProjectConfigPolicy, Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
+    SessionSettings, SharedContext, Shell, StoredLog,
 };
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
-    ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId, SessionOps, Warning,
+    ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, FileRule, Provider,
+    ReasoningEffort, ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId,
+    SessionOps, Warning,
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
@@ -40,6 +41,8 @@ pub(crate) enum Role {
         owner: bool,
         /// The definition the whole run follows, when it was started as one.
         run_as: Option<RunAs>,
+        /// Whether the run was given limits of its own.
+        limited: bool,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -78,7 +81,14 @@ impl Role {
 
     /// Whether it can be held to limits its own config does not have.
     pub(crate) fn held(&self) -> bool {
-        !matches!(self, Self::Top { run_as: None, .. })
+        !matches!(
+            self,
+            Self::Top {
+                run_as: None,
+                limited: false,
+                ..
+            }
+        )
     }
 
     pub(crate) fn keeps(&self, name: &str) -> bool {
@@ -102,6 +112,7 @@ impl Role {
             Self::Top {
                 owner,
                 run_as: None,
+                ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
                 run_as: Some(run_as),
@@ -180,8 +191,35 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) children: Children,
     pub(crate) policy: ProjectConfigPolicy,
     pub(crate) headless: HeadlessPolicy,
+    pub(crate) permissions: SharedPermissions,
     pub(crate) sandbox: RunSandbox,
     pub(crate) place: Place,
+}
+
+/// What decides a session's commands, and whether it is the session's own.
+#[derive(Clone)]
+pub(crate) struct SharedPermissions {
+    pub(crate) held: Arc<Permissions>,
+    /// Set for the session a surface has open. One it started is handed its
+    /// parent's, and neither records in them nor reloads them.
+    pub(crate) own: bool,
+}
+
+impl SharedPermissions {
+    /// The files the sandbox of a session that works in `workspace` guards.
+    fn file_rules(&self, workspace: &str) -> Result<Vec<FileRule>, Fail> {
+        if self.own {
+            return Ok(self.held.current_file_rules());
+        }
+        self.held
+            .agent_file_rules(Path::new(workspace))
+            .map_err(|error| {
+                Fail::new(
+                    format!("a permissions.files entry could not be kept for an agent: {error}"),
+                    "change the entry, or the name of the folder this session works in",
+                )
+            })
+    }
 }
 
 /// The settings, prompt, commands and handles one session is built from.
@@ -198,6 +236,7 @@ pub(crate) struct SessionPlan {
     pub(crate) policy: ProjectConfigPolicy,
     overrides: Vec<ConfigOverride>,
     pub(crate) headless: HeadlessPolicy,
+    permissions: SharedPermissions,
     sandbox: RunSandbox,
     place: Place,
     pub(crate) prompt: Prompt,
@@ -239,6 +278,7 @@ impl SessionPlan {
             children,
             policy,
             headless,
+            permissions,
             sandbox,
             place,
         } = input;
@@ -284,7 +324,10 @@ impl SessionPlan {
             Some(open.as_ref()),
             Some(&emitter),
             &redaction,
-            place.read_only,
+            app::HeldTo {
+                file_rules: permissions.file_rules(&workspace)?,
+                read_only: place.read_only,
+            },
         )?;
         let commands = role.commands(
             prepared.hosted_commands(
@@ -383,7 +426,9 @@ impl SessionPlan {
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             session_dir: Some(open.dir().to_path_buf()),
         };
-        let auto_title = prepared.config.session.auto_title;
+        // No list ever shows a session that is not saved, so a title is a request for
+        // nobody.
+        let auto_title = prepared.config.session.auto_title && !open.is_unsaved();
         let context_policy = prepared.plugins.context_policy();
         let installed = Arc::new(Mutex::new(Installed::of(prepared)));
         Ok(Self {
@@ -399,6 +444,7 @@ impl SessionPlan {
             policy,
             overrides: prepared.overrides.clone(),
             headless,
+            permissions,
             sandbox,
             place,
             prompt,
@@ -485,9 +531,16 @@ impl SessionPlan {
             asks: self.asks,
             approve: self.approve,
             headless: Arc::clone(&self.headless),
+            permissions: self.permissions.clone(),
             sandbox: Arc::clone(&self.sandbox),
             read_only: self.place.read_only,
         }));
+        let permissions = Arc::clone(&self.permissions.held);
+        if self.permissions.own {
+            session.set_permissions(permissions);
+        } else {
+            session.inherit_permissions(permissions);
+        }
         if matches!(self.role, Role::Child { .. }) {
             self.identity.ensure_created(&self.emitter);
         }
@@ -521,6 +574,7 @@ pub(crate) struct WireInput<'a> {
     pub(crate) asks: bool,
     pub(crate) approve: Option<ApprovalPolicy>,
     pub(crate) headless: &'a HeadlessPolicy,
+    pub(crate) permissions: &'a SharedPermissions,
     pub(crate) read_only: bool,
 }
 
@@ -537,17 +591,29 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         asks,
         approve,
         headless,
+        permissions,
         read_only,
     } = input;
     let providers = prepared.providers();
     let redaction = providers.redaction();
+    let configured = &prepared.config.permissions;
+    let file_rules = if permissions.own {
+        permissions.held.file_rules(configured)
+    } else {
+        permissions
+            .file_rules(workspace)
+            .map_err(|fail| Error::Other(fail.message()))?
+    };
     let executor = prepared
         .create_executor_with_redaction(
             Path::new(workspace),
             Some(open),
             Some(emitter),
             &redaction,
-            read_only,
+            app::HeldTo {
+                file_rules,
+                read_only,
+            },
         )
         .map_err(|fail| Error::Other(fail.message()))?;
     let commands = role.commands(
@@ -618,9 +684,9 @@ fn names_of(commands: &[RegisteredCommand]) -> Vec<String> {
         .collect()
 }
 
-/// The session's socket. There is one even with no command to host, because
-/// `servo` run inside the session asks it to rename the session and to learn a
-/// secret before printing it.
+/// The session's socket, with the folder its shims go in. There is one even with no
+/// command to host, because `servo` run inside the session asks it what a nested run
+/// may do, to rename the session, and to learn a secret before printing it.
 fn build_dispatcher(
     socket: &Socket,
     session: Option<SessionId>,

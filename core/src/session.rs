@@ -9,7 +9,7 @@ use servo_agent_sdk::{ReasoningDelta, TextBlock, TextDelta};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
@@ -17,19 +17,19 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
-    ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, HookPayload, IdentityContextPolicy, ModelRequestInput, ModelResponseInput,
-    NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
-    SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput, ToolBeforeInput,
-    TurnStartInput, UserMessageInput,
+    AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
+    EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput,
+    ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
+    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput,
+    ToolBeforeInput, TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
     EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
-    OutputAnnotation, PluginRef, PromptReport, PromptSize, ProviderOpaque, ReapOutcome,
-    ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex,
-    StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque,
+    ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
+    Sha256Hex, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
+    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -37,16 +37,24 @@ mod elicit;
 mod escalation;
 mod model_round;
 mod owner;
+mod permission;
 mod person_shell;
 mod phase;
 mod reasoning;
 mod turn_state;
 
 pub(crate) use escalation::Approvals;
+use escalation::Watch;
 use model_round::ModelRound;
 pub(crate) use owner::OwnerRequests;
+pub(crate) use permission::Gate;
+#[cfg(test)]
+pub(crate) use permission::JobPasses;
+use permission::{Asked, Permitted, Settled};
+pub(crate) use permission::{Checkpoint, Refusal, checkout_of};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+pub use turn_state::LastReply;
 use turn_state::TurnState;
 
 use crate::Attachment;
@@ -59,10 +67,11 @@ use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
+use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
-use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
+use crate::shell::{CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
 use crate::steer::Steering;
@@ -313,6 +322,9 @@ pub struct SessionRefresh {
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
+    /// The rules the reloaded config sets. `None` for a session that follows its
+    /// parent's.
+    pub permissions: Option<crate::config::PermissionsConfig>,
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
     pub warnings: Vec<Warning>,
@@ -592,7 +604,7 @@ impl Identity {
     /// The session rewrites this when something it describes changes before the
     /// record is written, so the handle it shares with a command sees the same
     /// answer the session would have written itself.
-    fn seal(&self, records: Vec<CommittedPayload>) {
+    pub(crate) fn seal(&self, records: Vec<CommittedPayload>) {
         *self
             .state
             .record
@@ -715,6 +727,11 @@ pub struct Session {
     /// Who answers when a refused command asks to run again or the model asks
     /// a question.
     approvals: Arc<Approvals>,
+    /// What decides whether a command may run, shared with every session this one
+    /// starts and with the handle the owner changes it through.
+    permissions: Arc<Permissions>,
+    /// What the log this session was opened from says the owner chose for it.
+    remembered: Remembered,
     /// Timeout clocks of the model calls currently running, shared with the
     /// dispatcher so a question can pause one.
     call_clocks: Arc<CallClocks>,
@@ -874,6 +891,7 @@ impl Session {
                 .insert(key, session.settings.api.clone(), effort.clone());
         }
         session.install_elicitation();
+        session.set_permissions(Arc::default());
         session.publish_aside();
         session
     }
@@ -893,6 +911,8 @@ impl Session {
         Self {
             hooks: chain_for(&settings, emitter.clone()),
             approvals: Arc::default(),
+            permissions: Arc::default(),
+            remembered: Remembered::default(),
             call_clocks: Arc::default(),
             owner_questions: false,
             redaction: RedactionBoundary::default(),
@@ -1045,6 +1065,8 @@ impl Session {
         session.last_usage = measured.map(|(usage, _)| usage);
         session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
+        session.remembered = Remembered::from_events(&log.events);
+        session.set_permissions(Arc::default());
         session.publish_aside();
         session
     }
@@ -1468,6 +1490,11 @@ impl Session {
         self.turn.last_reply_refused
     }
 
+    /// What the model said last in the last turn, when it said anything.
+    pub(crate) fn last_reply(&self) -> Option<LastReply> {
+        self.turn.last_reply.clone()
+    }
+
     /// Hand the hooks the handle a command running in this session is given, so a
     /// hook can start a child or edit the context as a command can.
     pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionOps>) {
@@ -1608,13 +1635,15 @@ impl Session {
     }
 
     /// The messages an edit can name. A tool result has no id of its own, so its
-    /// size is counted into the assistant message that made the call.
+    /// size is counted into the assistant message that made the call. Reasoning is
+    /// counted as the current model's endpoint is sent it.
     fn context_entries(&self) -> Vec<ContextEntry> {
         let sizes = crate::fold::sized(
             self.transcript
                 .entries()
                 .iter()
                 .map(|TranscriptEntry { id, message, .. }| (id.as_ref(), message)),
+            self.settings.reasoning.dialect.reasoning_echo,
         );
         sizes
             .into_iter()
@@ -1739,6 +1768,68 @@ impl Session {
     /// asked and every request is refused.
     pub fn set_approvals(&mut self, report: ApprovalReport) {
         self.approvals.set_report(report);
+    }
+
+    /// Decide this session's commands by `permissions` from now on.
+    ///
+    /// The session it belongs to takes up what its own log remembers, and records
+    /// what the owner chooses from here on. A session started by another is handed
+    /// the one its parent has and must call [`Session::inherit_permissions`]
+    /// instead.
+    pub fn set_permissions(&mut self, permissions: Arc<Permissions>) {
+        permissions.record_in(
+            self.emitter.clone(),
+            self.identity.clone(),
+            self.redaction.clone(),
+        );
+        permissions.restore(self.remembered.clone());
+        let workspace = &self.shell.settings().workspace_root;
+        permissions.work_in(permission::checkout_of(workspace, workspace));
+        self.permissions = permissions;
+        self.install_checkpoint();
+    }
+
+    /// Decide this session's commands by what the session that started it has,
+    /// answers included. Nothing its own log says is taken up.
+    pub fn inherit_permissions(&mut self, permissions: Arc<Permissions>) {
+        self.permissions = permissions;
+        self.install_checkpoint();
+    }
+
+    pub(crate) fn permissions(&self) -> Arc<Permissions> {
+        Arc::clone(&self.permissions)
+    }
+
+    /// Hold what a script invokes, and what a job is given, to the same
+    /// permissions as a line. Again on a reload, because all of it can change.
+    fn install_checkpoint(&self) {
+        let Some(dispatcher) = &self.settings.dispatcher else {
+            return;
+        };
+        let checkpoint = Checkpoint {
+            gate: self.gate(),
+            around: self.surroundings(None),
+            clocks: Arc::clone(&self.call_clocks),
+        };
+        dispatcher.install_checkpoint(checkpoint);
+        if let Some(background) = self.shell.background() {
+            background.set_passes(Arc::new(permission::JobPasses {
+                permissions: Arc::clone(&self.permissions),
+                dispatcher: Arc::downgrade(dispatcher),
+            }));
+        }
+    }
+
+    /// What settles whether a line of this session may run.
+    fn gate(&self) -> Gate {
+        Gate {
+            permissions: Arc::clone(&self.permissions),
+            owner: Arc::clone(&self.approvals),
+            emitter: self.emitter.clone(),
+            redaction: self.redaction.clone(),
+            hooks: self.hooks.clone(),
+            ids: self.ids.clone(),
+        }
     }
 
     /// Say that a person is attached to this session and can answer model
@@ -1999,6 +2090,9 @@ impl Session {
         if let Some(report) = refresh.approval {
             self.approvals.set_report(report);
         }
+        if let Some(permissions) = &refresh.permissions {
+            self.permissions.configure(permissions);
+        }
         if withdrawn {
             self.remember_reasoning(&None);
         }
@@ -2020,6 +2114,7 @@ impl Session {
         } else if let Some(dispatcher) = &fresh {
             self.open_dispatcher(dispatcher);
         }
+        self.install_checkpoint();
         let cleared = chosen.filter(|_| withdrawn);
         self.warn_of_reload(&mut report, cleared, confinement, &cache_causes);
         drop(settling);
@@ -2369,6 +2464,7 @@ impl Session {
     /// record through the handle.
     fn ensure_created(&self) {
         self.identity.ensure_created(&self.emitter);
+        self.permissions.settle();
     }
 
     /// The record that names this session, for a handle that starts children from it.
@@ -2549,6 +2645,16 @@ impl Session {
     /// any one caller, so a frontend that ends a session by driving one turn and a
     /// driver that ends a child both leave the same record behind.
     pub async fn end(&mut self, reason: EndReason) -> Result<()> {
+        self.end_with(reason, None).await
+    }
+
+    /// [`end`](Self::end), with the checked answer of the run that ends with the session
+    /// as its last event.
+    pub async fn end_with(
+        &mut self,
+        reason: EndReason,
+        answer: Option<AnswerResult>,
+    ) -> Result<()> {
         // Only an announced session is finished for good: one that is closed
         // before its first turn can still be used afterwards, and its single
         // `session.start`/`session.end` pair must not be spent on a close that
@@ -2617,8 +2723,10 @@ impl Session {
             .await;
         // The session is over, so the writer must not outlive it: a handle on the
         // emitter that a plugin kept would otherwise hold the log's lock, and the
-        // session could not be resumed in this process.
-        self.emitter.release();
+        // session could not be resumed in this process. The result goes in with it,
+        // after every step above, since each of them can still write an event.
+        self.emitter
+            .release_after(answer.map(|result| CommittedPayload::RunResult { result }));
         forget_adopted_background(&self.settings.session_id);
         match (stopped, swept) {
             (Err(first), Err(second)) => Err(Error::Other(format!("{first}; {second}"))),
@@ -3156,6 +3264,12 @@ impl Session {
             }
             self.deliver_mail(true).await;
 
+            // With `--on-ask fail`, an agent can be what met the question nobody
+            // answers, and between two calls only this says so.
+            if let Some(refusal) = self.permissions.unanswered() {
+                return Ok(self.finish_stopped(&turn_id, &stopped_for(refusal)).await);
+            }
+
             // A provider that could not be prepared fails the first round, with no
             // request sent: the input is in the log, and the turn says why.
             if let Some(Err(error)) = preparation.take() {
@@ -3388,7 +3502,10 @@ impl Session {
             if cancel.is_cancelled() || self.emitter.failure().is_some() {
                 break;
             }
-            self.run_call(call, cancel).await;
+            if let Some(verdict) = self.run_call(call, cancel).await {
+                self.answer_unrun_calls(&calls, false);
+                return Ok(Some(self.finish_stopped(turn_id, &verdict).await));
+            }
         }
         if cancel.is_cancelled() {
             self.answer_unrun_calls(&calls, false);
@@ -3553,8 +3670,9 @@ impl Session {
         params
     }
     /// Run one `bash` call and commit its record. A call whose arguments will not
-    /// parse still gets exactly one result: the parse failure, verbatim.
-    async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) {
+    /// parse still gets exactly one result: the parse failure, verbatim. Answers
+    /// what ends the turn here, when the call does.
+    async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) -> Option<Verdict> {
         // A command this call runs reads the context from here, and the reply that
         // made the call is in the transcript by now.
         self.sync_context();
@@ -3563,7 +3681,7 @@ impl Session {
             Err(note) => {
                 let note = self.scrubbed(note);
                 self.finish_tool(unrun_finished(call.call_id.clone(), note));
-                return;
+                return None;
             }
         };
 
@@ -3572,21 +3690,49 @@ impl Session {
         // with nothing, so a hook that rewrites this one is ignored.
         let call_id = call.call_id.clone();
         let call = BashCall::new(args, call_id.clone());
-        let Some(call) = self.before_tool(call, &call_id, cancel).await else {
-            return;
-        };
+        let call = self.before_tool(call, &call_id, cancel).await?;
         let args = call.args;
+        // After the hooks, because one of them may have rewritten the command, and
+        // before anything of it starts.
+        let permitted = match self.permit(&call_id, &args, cancel).await {
+            Settled::Runs(permitted) => permitted,
+            Settled::Refused(refusal) => return self.refuse(call_id, refusal),
+            // Answered as interrupted, the way a call the loop skipped is.
+            Settled::Cancelled => return None,
+        };
         if !self.start_tool(&call_id, &args, cancel) {
-            return;
+            return None;
         }
 
         // A plugin command invoked from inside this call is recorded against it.
         // The scope clears on every way out of the call, including the ones that
         // never reach an exit code.
+        let Permitted {
+            approved,
+            commands,
+            hardened_git,
+        } = permitted;
+        let policy = self.permissions.policy();
+        let files = permission::file_access(&policy, &approved);
+        let held = approved.clone();
         let clock = self.call_clocks.register(&call_id);
-        let _scope = self.settings.dispatcher.as_ref().map(|dispatcher| {
-            CallScope::for_model(Arc::clone(dispatcher), &call_id, cancel, clock.shared())
+        let scope = self.settings.dispatcher.as_ref().map(|dispatcher| {
+            CallScope::for_model(
+                dispatcher,
+                &call_id,
+                cancel,
+                clock.shared(),
+                commands,
+                approved,
+            )
         });
+        let mut env = permission::command_env(
+            &self.permissions,
+            scope.as_ref().map(CallScope::env).unwrap_or_default(),
+        );
+        if hardened_git {
+            env.extend(hardened_git_env());
+        }
         let _cleanup = QuestionCleanup {
             owner: Arc::clone(&self.approvals),
             call_id: call_id.clone(),
@@ -3599,14 +3745,26 @@ impl Session {
         let pass = self.redaction.pass();
         let tap = RedactingTap::tool(&self.emitter, call_id.clone(), pass.clone());
         let call = ShellCall {
-            call_id: call_id.as_str(),
-            command: &args.command,
             dir: args.dir.as_deref(),
             timeout_s: args.timeout,
-            grant: None,
+            files: Some(&files),
+            watch_files: policy.asks_about_files(),
+            env: &env,
+            root: scope.as_ref().map(CallScope::root),
+            ..ShellCall::new(call_id.as_str(), &args.command)
         };
         let (outcome, note) = self
-            .run_escalating(call, cancel, &tap, pass.as_ref(), clock.clock())
+            .run_escalating(
+                call,
+                &held,
+                pass.as_ref(),
+                Watch {
+                    shell: &self.shell,
+                    cancel,
+                    live: &tap,
+                    clock: Some(clock.clock()),
+                },
+            )
             .await;
         tap.finish();
 
@@ -3615,6 +3773,76 @@ impl Session {
             Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
         };
         self.finish_tool(payload);
+        // A command inside the call can be the one nobody could answer for.
+        self.permissions.unanswered().map(stopped_for)
+    }
+
+    /// Hold a line against the owner's permissions, and ask when they say to.
+    async fn permit(
+        &self,
+        call_id: &CallId,
+        args: &BashArgs,
+        cancel: &CancellationToken,
+    ) -> Settled {
+        let gate = self.gate();
+        let around = self.surroundings(args.dir.as_deref());
+        let Some(examined) = gate.examine(&args.command, around, cancel).await else {
+            return Settled::Runs(Permitted::default());
+        };
+        gate.settle(
+            Asked {
+                line: &args.command,
+                call_id: Some(call_id),
+                examined,
+                rerun: false,
+            },
+            cancel,
+        )
+        .await
+    }
+
+    /// What a line run in `dir` can reach and call.
+    fn surroundings(&self, dir: Option<&str>) -> Surroundings {
+        let settings = self.shell.settings();
+        // A directory that is not there fails the call when it starts, whatever
+        // is decided here.
+        let dir =
+            servo_agent_sdk::resolve_dir(&settings.workspace_root, dir, settings.home.as_deref());
+        let posture = self.shell.posture();
+        let mut writable = posture.writable_paths;
+        writable.extend(settings.temp_dir.clone());
+        Surroundings {
+            checkout: permission::checkout_of(&dir, &settings.workspace_root),
+            workspace: permission::checkout_of(&settings.workspace_root, &settings.workspace_root),
+            owners: self.permissions.checkout().map(Path::to_path_buf),
+            dir,
+            home: settings.home.clone(),
+            writable,
+            path: self
+                .shell
+                .path()
+                .map(Into::into)
+                .or_else(|| std::env::var_os("PATH")),
+            confined: posture.sandboxed,
+            hosted: self
+                .settings
+                .dispatcher
+                .as_ref()
+                .map(|dispatcher| Arc::new(dispatcher.hosted()))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Record a call the owner's permissions refused, and say whether the run
+    /// ends for it.
+    fn refuse(&mut self, call_id: CallId, refusal: Refusal) -> Option<Verdict> {
+        self.permissions.note_unanswered(refusal.clone());
+        self.finish_tool(CommittedPayload::ToolVetoed {
+            call_id,
+            plugin: PERMISSIONS_ID.to_owned(),
+            reason: refusal.reason,
+        });
+        self.permissions.unanswered().map(stopped_for)
     }
 
     /// The arguments of a call that may run, or what the model is told instead.
@@ -3723,24 +3951,22 @@ impl Session {
     async fn run_escalating(
         &self,
         call: ShellCall<'_>,
-        cancel: &CancellationToken,
-        tap: &RedactingTap<'_>,
+        approved: &[FileRule],
         pass: Option<&RedactionPass>,
-        clock: &CallClock,
+        watch: Watch<'_>,
     ) -> (std::result::Result<Outcome, ShellError>, Option<String>) {
-        let outcome = self
+        let outcome = watch
             .shell
-            .run_with_clock_and_redaction(call, cancel, Some(tap), pass, Some(clock))
+            .run_with_clock_and_redaction(call, watch.cancel, Some(watch.live), pass, watch.clock)
             .await;
         if let Ok(refused) = &outcome
             && !refused.denials.is_empty()
-            && !cancel.is_cancelled()
+            && !watch.cancel.is_cancelled()
+            && let Some(answered) = self
+                .answer_refusals(call, approved, refused.clone(), watch)
+                .await
         {
-            let refused = refused.clone();
-            let escalated = self
-                .escalate(&self.shell, call, refused, cancel, tap, Some(clock))
-                .await;
-            return (escalated.outcome, Some(escalated.note));
+            return (answered.outcome, Some(answered.note));
         }
         (outcome, None)
     }
@@ -5046,8 +5272,18 @@ enum Round {
     Stopped(Verdict),
 }
 
-/// A sink failure that has to reach the person running the turn.
-///
+/// What ends a run for a question nobody could answer.
+fn stopped_for(refusal: Refusal) -> Verdict {
+    Verdict::Stop {
+        plugin: PERMISSIONS_ID.to_owned(),
+        reason: refusal.reason,
+        kind: Some(StopKind::new(StopKind::PERMISSION)),
+        hint: Some(
+            "change the entry or mode that asked for it, or run without --on-ask fail".to_owned(),
+        ),
+    }
+}
+
 /// Who ended the turn, when a plugin did.
 fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
     match verdict {
@@ -5070,6 +5306,8 @@ fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
     }
 }
 
+/// A sink failure that has to reach the person running the turn.
+///
 /// The turn is not closed: the log cannot take a `turn.finished` it would trust
 /// either, so the session stops mid-turn and recovery finishes it the next time
 /// the session is opened.

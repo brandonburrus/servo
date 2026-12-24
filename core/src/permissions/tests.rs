@@ -1,0 +1,110 @@
+//! What a line comes to, driven through [`examine`] the way a session does.
+
+mod deciding;
+#[cfg(unix)]
+mod differential;
+mod evasions;
+mod everyday;
+mod files;
+#[cfg(unix)]
+mod git;
+#[cfg(unix)]
+mod read_only;
+mod reading;
+mod sharing;
+mod wrappers;
+
+use std::path::PathBuf;
+
+use servo_agent_sdk::{CommandGlob, PermissionVerdict};
+
+use super::{Examined, Policy, Surroundings, examine};
+use crate::config::CommandRule;
+
+fn entry(glob: &str, verdict: PermissionVerdict) -> CommandRule {
+    CommandRule {
+        glob: CommandGlob::parse(glob).expect("a glob"),
+        verdict,
+        source: Some("config.json".to_owned()),
+    }
+}
+
+/// A policy with these entries, in the mode that runs everything else.
+fn guarding(entries: &[(&str, PermissionVerdict)]) -> Policy {
+    Policy {
+        commands: entries
+            .iter()
+            .map(|(glob, verdict)| entry(glob, *verdict))
+            .collect(),
+        ..Policy::default()
+    }
+}
+
+fn around() -> Surroundings {
+    Surroundings {
+        dir: PathBuf::from("/work/app"),
+        checkout: PathBuf::from("/work/app"),
+        home: Some(PathBuf::from("/home/me")),
+        path: Some("/usr/bin:/bin".into()),
+        ..Surroundings::default()
+    }
+}
+
+/// The commands a line holds, each as its words, with `?` for one that is known
+/// only when it runs. Or why nobody can say.
+fn commands(line: &str) -> Result<Vec<String>, String> {
+    let policy = guarding(&[("never-run", PermissionVerdict::Ask)]);
+    let mut examined = examine(line, &policy, &around());
+    match examined.unreadable.take() {
+        Some(why) => Err(why),
+        None => {
+            let mut found = commands_in(&examined);
+            found.sort();
+            Ok(found)
+        }
+    }
+}
+
+fn commands_in(examined: &Examined) -> Vec<String> {
+    examined
+        .commands
+        .iter()
+        .map(|words| spelled(words))
+        .collect()
+}
+
+fn spelled(words: &[Option<String>]) -> String {
+    let words: Vec<&str> = words
+        .iter()
+        .map(|word| word.as_deref().unwrap_or("?"))
+        .collect();
+    words.join(" ")
+}
+
+/// Hold each line to the commands it runs, and say every one that differs.
+fn check_commands(cases: &[(&str, &[&str])]) {
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(line, expected)| {
+            let mut expected: Vec<String> = expected.iter().map(|&it| it.to_owned()).collect();
+            expected.sort();
+            let found = commands(line);
+            (found.as_ref() != Ok(&expected))
+                .then(|| format!("{line:?}\n  found {found:?}\n  wanted {expected:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Hold each line to being one nobody can read.
+fn check_unreadable(lines: &[&str]) {
+    let read: Vec<String> = lines
+        .iter()
+        .filter_map(|line| {
+            commands(line)
+                .ok()
+                .map(|found| format!("{line:?} was read as {found:?}"))
+        })
+        .collect();
+    assert!(read.is_empty(), "{}", read.join("\n"));
+}

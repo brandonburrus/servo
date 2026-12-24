@@ -63,7 +63,8 @@ Lists every worktree of the repository, one row each, with:
 
 - its path and branch;
 - whether Servo created it, meaning it sits under `worktree.root`;
-- the live session holding it, with that session's process id;
+- the live session holding it, with that session's process id. A run with
+  `--no-session` counts too;
 - how many files are dirty (modified or untracked; ignored files do not count)
   and how many commits are unmerged.
 

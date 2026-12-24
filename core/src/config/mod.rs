@@ -28,6 +28,7 @@ mod loaded;
 mod model;
 mod models_dev;
 mod narrow;
+mod permissions;
 mod request;
 mod schema;
 mod theme;
@@ -46,7 +47,8 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandLevel, Dialect, EndpointSecrets, HostPort, NetworkMode, NetworkPolicy,
+    CacheRates, CommandGlob, CommandLevel, Dialect, EndpointSecrets, FileRule, HostPort,
+    NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
     PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
     SystemRole, TranscriptVerbosity, redacted_url,
 };

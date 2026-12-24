@@ -1,5 +1,6 @@
 //! What a project file may do to a user setting: narrow it, never widen it.
 
+use super::permissions::Block;
 use super::*;
 
 /// A project file may only lower the bash limits it shares with the user's
@@ -42,6 +43,64 @@ pub(super) fn narrow_project_bash(
                 ),
             ));
         }
+    }
+    Ok(())
+}
+
+/// A project may add to what is refused or asked about, and nothing it says may
+/// let a command run that would not run without it. That holds before the project
+/// is trusted too, because it can only cost the person a question.
+pub(super) fn narrow_project_permissions(
+    layer: &Value,
+    base: &Value,
+    source: &Path,
+) -> Result<(), ConfigError> {
+    let project = Block::of(layer, source);
+    // A value the person's own file got wrong is reported against that file, when
+    // the settings are read.
+    let effective = base
+        .pointer("/permissions/mode")
+        .and_then(Value::as_str)
+        .and_then(PermissionMode::parse)
+        .unwrap_or_default();
+    if let Some(mode) = project.mode()?
+        && mode < effective
+    {
+        return Err(ConfigError::file(
+            source,
+            format!(
+                "sets permissions.mode to {}, which is looser than {}",
+                mode.as_str(),
+                effective.as_str()
+            ),
+            "remove permissions.mode from this project file, or set it in ~/.servo/config.json",
+        ));
+    }
+    let listed = base
+        .pointer("/permissions/read_only_commands")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if project.read_only_commands()? == Some(true) && !listed {
+        return Err(ConfigError::file(
+            source,
+            "sets permissions.read_only_commands to true, which turns on a list that is off",
+            "remove permissions.read_only_commands from this project file, or set it in \
+             ~/.servo/config.json",
+        ));
+    }
+    let commands = project.commands()?.into_iter();
+    let files = project.files()?.into_iter();
+    let allowed = commands
+        .map(|(key, rule)| (key, rule.verdict))
+        .chain(files.map(|(key, file)| (key, file.rule.verdict)))
+        .find(|(_, verdict)| *verdict == PermissionVerdict::Allow);
+    if let Some((key, _)) = allowed {
+        let key = keys::display(&key);
+        return Err(ConfigError::file(
+            source,
+            format!("sets {key} to allow, which only user config may do"),
+            format!("remove it, or set {key} in ~/.servo/config.json"),
+        ));
     }
     Ok(())
 }

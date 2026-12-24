@@ -70,3 +70,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S700** — Publish a JSON Schema of `config.json` and `.servo.json` at getservo.dev/config.json, written from core's key tree, with a test that fails when the committed file drifts and `task docs:config` to rewrite it.
   - [x] **S701** — Let each plugin describe its config block with `Plugin::config_schema`, derived for the built-ins from the types that read their settings, with no `schemars` in a release binary.
   - [x] **S702** — Start a config file Servo creates with the `$schema` line, so an editor checks it from the first edit.
+- [x] **F91 — Headless run contract extensions** (M10) (P1) (after `F18`) ([spec](../../tech/visibility.md#headless-runs), [runner](../../../cli/src/run.rs), [answer](../../../cli/src/answer.rs), [unsaved runs](../../../cli/src/unsaved.rs), [E2E](../../../testing/e2e/tests/headless/main.rs))
+  - [x] **S290** — Limit what one `servo run` spends, agents included, with `--max-requests`, `--max-tokens`, and `--max-cost`, exiting `4`, and refused without the `budgeting` plugin (after `F12`).
+  - [x] **S291** — `servo run --no-session` runs without keeping a session, cleans up after a crash, and refuses to combine with `--resume`.
+  - [x] **S292** — Return an answer that fits `--output-schema` on models whose provider enforces it, refusing others before anything is sent, and exit `6` when the answer does not fit.

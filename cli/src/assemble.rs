@@ -16,14 +16,16 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     ChildHost, Children, Config, ConfigOverride, CurrentSession, Descendant, DiscardEvents,
-    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, KeySource, LockedDir, OpenSession,
-    PermissionsConfig, Place, ProviderConfig, REASONING_CAPABILITIES_HINT, ResumeFindings, Session,
-    SessionRefresh, SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
-    StoredLog, TuiConfig, turn_left_open,
+    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, Inherited, KeySource, LockedDir,
+    OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
+    REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
+    turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ChildSpec, Error, ReasoningEffort, SessionId, Warning,
+    ApprovalPolicy, ApprovalReport, ChildSpec, Error, PermissionMode, ReasoningEffort, SessionId,
+    SpendLimits, Warning,
 };
 use servo_agent_sdk::{
     PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
@@ -37,6 +39,7 @@ use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
 use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
+use crate::plan::SharedPermissions;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 
@@ -595,6 +598,10 @@ pub(crate) struct Request {
     pub(crate) descendants: Vec<DescendantOpen>,
     /// What the request carries besides the prompt, such as a streamed reply.
     pub(crate) params: Map<String, Value>,
+    /// The JSON Schema this session's answers have to fit.
+    pub(crate) output_schema: Option<Map<String, Value>>,
+    /// What this run may spend, whatever the session had used before.
+    pub(crate) limits: SpendLimits,
     /// The explicit effort override a flag or surface asked for.
     pub(crate) effort: Option<ReasoningEffort>,
     /// Where the committed events also go. The log is written either way.
@@ -613,6 +620,46 @@ pub(crate) struct Request {
     pub(crate) policy: ProjectConfigPolicy,
     /// The definition a whole run follows.
     pub(crate) run_as: Option<Arc<ChildSpec>>,
+    /// What the command line, and the session that started this process, say about
+    /// permission.
+    pub(crate) permissions: StartPermissions,
+}
+
+/// What was said about permission before a session was opened, over its config.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StartPermissions {
+    /// `--permissions`.
+    pub(crate) mode: Option<PermissionMode>,
+    /// `--on-ask fail`.
+    pub(crate) end_on_ask: bool,
+    /// Whether a command of another session started this run, which may then
+    /// loosen nothing, whether or not that session has permissions to hand on.
+    pub(crate) nested: bool,
+    /// What the calling session allows, when it has any.
+    pub(crate) parent: Option<Inherited>,
+}
+
+impl StartPermissions {
+    /// What decides the session's commands, before its log has been read.
+    fn hold(&self, config: &PermissionsConfig, workspace: &Path) -> Result<Arc<Permissions>, Fail> {
+        let permissions = match &self.parent {
+            Some(parent) => {
+                Permissions::under(parent.clone(), config, workspace).map_err(|error| {
+                    Fail::new(
+                        format!(
+                            "the permissions of the calling session could not be read: {error}"
+                        ),
+                        "run the command again from the session, with the same servo",
+                    )
+                })?
+            }
+            None => Permissions::new(config),
+        };
+        if self.end_on_ask {
+            permissions.end_run_on_ask();
+        }
+        Ok(Arc::new(permissions))
+    }
 }
 
 /// The wiring an open session runs on, as of its build or its last reload.
@@ -710,6 +757,10 @@ pub(crate) struct Built {
     pub(crate) refresh: Option<tokio::task::JoinHandle<()>>,
 }
 
+/// The name the request gives the output schema. The wire format needs one, and it means
+/// nothing to anything else.
+const SCHEMA_NAME: &str = "answer";
+
 /// How long a finished run waits for the catalog refresh it started: the fetch's
 /// own bound, so a run never waits on it longer than the fetch itself may take.
 const REFRESH_GRACE: Duration = Duration::from_secs(10);
@@ -748,7 +799,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         rewrite,
         unsettled,
         descendants,
-        params,
+        mut params,
+        output_schema,
+        limits,
         effort,
         forward,
         telemetry: telemetry_cell,
@@ -758,7 +811,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         approve,
         policy,
         run_as,
+        permissions: start,
     } = request;
+    let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
     let sandbox: RunSandbox = Arc::new(Mutex::new(prepared.config.sandbox.clone()));
@@ -814,6 +869,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         None => crate::plan::Role::Top {
             owner: owner_questions,
             run_as: run_as_role,
+            limited: !limits.is_empty(),
         },
     };
 
@@ -824,10 +880,11 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         ..Place::default()
     };
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
-    if let Some(limits) = given.or(run_as.map(|spec| spec.limits)) {
-        child::check_limits_kept(&prepared.plugins, !limits.is_empty())?;
-        place.tree.join(&open.meta().id, None, limits.into());
+    if let Some(given) = given.or(run_as.map(|spec| spec.limits)) {
+        child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
+        place.tree.join(&open.meta().id, None, given.into());
     }
+    place.tree.limit_run(&open.meta().id, limits.into());
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
@@ -858,8 +915,18 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         prepared.policy,
         prepared.overrides.clone(),
         Arc::clone(&headless),
+        Arc::clone(&permissions),
         Arc::clone(&sandbox),
     );
+    // After the children have theirs: only this session answers in the schema.
+    if let Some(schema) = output_schema {
+        let format = ResponseFormat::JsonSchema {
+            name: SCHEMA_NAME.to_owned(),
+            schema,
+            strict: Some(true),
+        };
+        params.insert("response_format".to_owned(), format.wire());
+    }
     let plan = crate::plan::SessionPlan::build(crate::plan::PlanInput {
         open: Arc::clone(&open),
         prepared: &prepared,
@@ -879,6 +946,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         children: children.clone(),
         policy,
         headless: Arc::clone(&headless),
+        permissions: SharedPermissions {
+            held: Arc::clone(&permissions),
+            own: true,
+        },
         sandbox,
         place,
     })?;
@@ -905,6 +976,20 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     } else {
         plan.start()
     };
+    // After the log has said what the session was in, because the flag is newer.
+    if let Some(mode) = start.mode {
+        let chosen = if start.nested {
+            permissions.choose_stricter(mode)
+        } else {
+            permissions.choose(mode)
+        };
+        chosen.map_err(|error| {
+            Fail::new(
+                format!("--permissions {} was refused: {error}", mode.as_str()),
+                "drop the flag, or check that the session directory is writable",
+            )
+        })?;
+    }
     fanout.restore_history(log.events);
     // A failure leaves the cache as it was, and what it lacks unknown. The turn never
     // waits for it; a run that ends first does (see `settle_refresh`).
@@ -973,6 +1058,7 @@ pub(crate) struct CliRefresher {
     pub(crate) approve: Option<ApprovalPolicy>,
     /// Read by the children this run starts.
     pub(crate) headless: HeadlessPolicy,
+    pub(crate) permissions: SharedPermissions,
     /// Read by the agents this run starts.
     pub(crate) sandbox: RunSandbox,
     pub(crate) read_only: bool,
@@ -1019,6 +1105,7 @@ impl SessionRefresher for CliRefresher {
             asks: self.asks,
             approve: self.approve,
             headless: &self.headless,
+            permissions: &self.permissions,
             read_only: self.read_only,
         })?;
         let refreshed = Installed::of(&prepared);
@@ -1070,6 +1157,10 @@ impl SessionRefresher for CliRefresher {
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
             approval: Some(wired.approval),
+            permissions: self
+                .permissions
+                .own
+                .then(|| prepared.config.permissions.clone()),
             warnings: wired.warnings,
             ignored: ignored_effort_warnings(&prepared.config.providers),
             on_commit: Some(on_commit),
@@ -1179,13 +1270,31 @@ pub(crate) fn hook_timeouts(
 /// for it: its `context_window`, its `pricing`, and the capabilities the catalog
 /// has facts about (the reasoning echo, the input parts, and any request knob a
 /// fact could refuse). What is stated wins and settles that part; the rest is
-/// still the catalog's to supply. Cache rates alone do not price a model. The
-/// fetch is skipped while the cache is fresh and has prices and facts (one an
+/// still the catalog's to supply. Cache rates alone do not price a model. What it
+/// fetches is read by the next session: this one never waits for it.
+pub(crate) fn models_dev_refresh(
+    prepared: &app::Prepared,
+    now: std::time::SystemTime,
+) -> Option<(String, PathBuf)> {
+    // Only what the config states is settled: a window, a price, or a fact the
+    // cache supplies is the very thing a refresh keeps current.
+    let model = &prepared.config.model;
+    let configured = prepared.config.configured_context_window(model).is_some()
+        && prepared.config.configured_pricing(model)
+        && prepared.config.configured_capabilities(model);
+    if configured {
+        return None;
+    }
+    due_catalog(prepared, now)
+}
+
+/// The catalog to fetch and the cache file to write, when the cache is due for it.
+///
+/// The fetch is skipped while the cache is fresh and has prices and facts (one an
 /// older build wrote lacks them), within a day of the last attempt (a failed one
 /// included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
-/// build's tests, when it is unset. What it fetches is read by the next session:
-/// this one never waits for it.
-pub(crate) fn models_dev_refresh(
+/// build's tests, when it is unset.
+pub(crate) fn due_catalog(
     prepared: &app::Prepared,
     now: std::time::SystemTime,
 ) -> Option<(String, PathBuf)> {
@@ -1195,18 +1304,12 @@ pub(crate) fn models_dev_refresh(
         None if cfg!(test) => return None,
         None => servo_agent_core::MODELS_DEV_URL.to_owned(),
     };
-    // Only what the config states is settled: a window, a price, or a fact the
-    // cache supplies is the very thing a refresh keeps current.
-    let model = &prepared.config.model;
-    let configured = prepared.config.configured_context_window(model).is_some()
-        && prepared.config.configured_pricing(model)
-        && prepared.config.configured_capabilities(model);
     let path = servo_agent_core::ModelCatalog::cache_path(prepared.home.as_deref()?);
     let due = prepared
         .config
         .catalog
         .refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
-    (!configured && due).then_some((url, path))
+    due.then_some((url, path))
 }
 
 /// Each plugin's hook timeout: what its manifest declares, then what the config

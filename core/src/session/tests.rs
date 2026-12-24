@@ -42,11 +42,8 @@ async fn a_truncated_output_that_was_not_saved_is_still_truncated() {
     let outcome = shell
         .run(
             super::ShellCall {
-                call_id: "call_test",
-                command: "for i in $(seq 1 100); do echo line $i; done",
-                dir: None,
                 timeout_s: Some(30),
-                grant: None,
+                ..super::ShellCall::new("call_test", "for i in $(seq 1 100); do echo line $i; done")
             },
             &CancellationToken::new(),
         )
@@ -2827,11 +2824,8 @@ async fn a_command_hands_its_output_to_a_frontend_without_recording_it() {
     )
     .run_with(
         super::ShellCall {
-            call_id: "call_live",
-            command: "printf 'a\\nb\\n'",
-            dir: None,
             timeout_s: Some(30),
-            grant: None,
+            ..super::ShellCall::new("call_live", "printf 'a\\nb\\n'")
         },
         &CancellationToken::new(),
         Some(&tap),
@@ -8157,7 +8151,7 @@ fn streaming_test_redaction() -> crate::plugins::RedactionBoundary {
     crate::plugins::RedactionBoundary::new(Some(Arc::new(StreamingTestRedactor)), None)
 }
 
-fn test_redaction() -> crate::plugins::RedactionBoundary {
+pub(super) fn test_redaction() -> crate::plugins::RedactionBoundary {
     crate::plugins::RedactionBoundary::new(Some(Arc::new(TestRedactor)), None)
 }
 
@@ -9933,6 +9927,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         dispatcher: None,
         slash_commands: Vec::new(),
         approval: None,
+        permissions: None,
         warnings: Vec::new(),
         ignored: Vec::new(),
         on_commit: None,
@@ -9985,6 +9980,53 @@ fn knowing_a_key(cwd: &Path, prompt: &'static str) -> (Session, Keeps) {
         Ok(fresh)
     })));
     (session, keeps)
+}
+
+/// A reload brings the entries the config holds now, and leaves what the owner
+/// chose for this session as it was.
+#[tokio::test]
+async fn a_reload_takes_up_the_permissions_the_config_holds_now() {
+    use crate::config::{CommandRule, PermissionsConfig};
+    use servo_agent_sdk::{CommandGlob, PermissionMode, PermissionPattern, PermissionVerdict};
+
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(DiscardEvents)),
+    );
+    let permissions = Arc::new(crate::permissions::Permissions::default());
+    session.set_permissions(Arc::clone(&permissions));
+    permissions
+        .remember(&[PermissionPattern::command("npm install")])
+        .expect("an answer");
+    permissions.choose(PermissionMode::Manual).expect("a mode");
+    let at = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&at, reload_prompt("after"));
+        fresh.permissions = Some(PermissionsConfig {
+            commands: vec![CommandRule {
+                glob: CommandGlob::parse("git push").expect("a glob"),
+                verdict: PermissionVerdict::Ask,
+                source: None,
+            }],
+            ..PermissionsConfig::default()
+        });
+        Ok(fresh)
+    })));
+
+    session.reload().await.expect("the reload succeeds");
+
+    let report = permissions.report(false);
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.entries[0].pattern.pattern, "git push");
+    assert_eq!(report.answers.len(), 1);
+    assert_eq!(report.mode, PermissionMode::Manual);
 }
 
 #[tokio::test]
@@ -12120,6 +12162,30 @@ async fn a_message_that_made_a_call_is_sized_with_its_result_and_the_result_has_
         "the call and its result"
     );
     assert_eq!(entries[2].bytes, "done".len());
+}
+
+/// What the model thought goes back with its message where the endpoint takes it, so
+/// it fills the window and an edit of the message removes it. Compaction and
+/// `context` read this size, and would otherwise report most of a session as kept.
+#[tokio::test]
+async fn a_message_is_sized_with_its_reasoning_where_that_is_sent_back() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let mut reply = vec![Ok(ModelDelta::Reasoning(ReasoningDelta::new("look first")))];
+    reply.extend(saying("done", FinishReason::STOP));
+    let mut session = session_with(&cwd, &keeps, Plays::new([reply]));
+    session
+        .send("do it", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+
+    assert_eq!(
+        session.context_entries()[1].bytes,
+        "look first".len() + "done".len()
+    );
+    session.settings.reasoning.dialect = servo_agent_sdk::Dialect::default()
+        .with_reasoning_echo(servo_agent_sdk::ReasoningEcho::None);
+    assert_eq!(session.context_entries()[1].bytes, "done".len());
 }
 
 /// A reply that says `text` and reports `input_tokens` for its request.

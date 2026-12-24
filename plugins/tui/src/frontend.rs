@@ -246,6 +246,7 @@ async fn attend(
         dirty: true,
         arrived: false,
         resized: false,
+        saving: permission::Saving::default(),
     };
     // A failure from here on is a failure of a surface that is up, not of the
     // start: the session is open and has a log, so this is held until the
@@ -284,6 +285,8 @@ struct Attended<'a> {
     /// a window drag. Deferring it to the same tick coalesces the burst into one
     /// layout instead of laying the whole transcript out per step.
     resized: bool,
+    /// The "always" answers being written to config, each on a task of its own.
+    saving: permission::Saving,
 }
 
 impl Attended<'_> {
@@ -317,7 +320,7 @@ impl Attended<'_> {
                 // Folded without a draw: a burst of deltas is one redraw on the
                 // next tick, not one redraw each.
                 item = self.stream.next() => match item {
-                    Some(item) => self.fold(item),
+                    Some(item) => self.fold(item).await,
                     None => break,
                 },
                 event = self.shared.next_key() => match event {
@@ -359,6 +362,7 @@ impl Attended<'_> {
                     self.shared.app().offered = offered;
                     self.dirty = true;
                 }
+                Some(saved) = self.saving.join_next() => self.saved(saved),
                 // A turn that could not start, heard here because waiting for it
                 // where it was sent would hold the frame and the keys for as long
                 // as an OS keychain prompt stays up.
@@ -417,9 +421,14 @@ impl Attended<'_> {
     /// committed an ending, and a stream can answer that nothing is ready while it holds
     /// it, so a line is not judged on what has been read by chance.
     async fn hear(&mut self) {
-        // Nothing is released while the person is leaving, so there is nothing to judge,
-        // and a wait on every pass would hold back the keys that answer the question.
-        if self.shared.app().leaving.is_some() {
+        // Nothing is released while the person is leaving or a permission question is up,
+        // so there is nothing to judge, and a wait on every pass would hold back the keys
+        // that answer the question.
+        let asking = {
+            let app = self.shared.app();
+            app.leaving.is_some() || !app.permissions.is_empty()
+        };
+        if asking {
             return;
         }
         let deadline = tokio::time::Instant::now() + SETTLE;
@@ -427,7 +436,7 @@ impl Attended<'_> {
             let Some(item) = next_before(&mut self.stream, deadline).await else {
                 break;
             };
-            self.fold(item);
+            self.fold(item).await;
         }
     }
 
@@ -451,13 +460,17 @@ impl Attended<'_> {
     }
 
     /// Fold one event in without drawing it.
-    fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
+    async fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
         let refresh = touches_reasoning(&item);
+        let mode = permission::touches_mode(&item);
         let changed = self.shared.fold(item);
         if refresh {
             refresh_reasoning(&self.shared, &**self.session);
         }
-        self.arrived |= changed || refresh;
+        if mode {
+            permission::refresh(&self.shared, &**self.session).await;
+        }
+        self.arrived |= changed || refresh || mode;
     }
 
     /// Move the clocks, and draw when something on screen changed.
@@ -505,6 +518,7 @@ impl Attended<'_> {
                     }
                     refresh_reasoning(&self.shared, &**self.session);
                     refresh_branch(&self.shared, &**self.session);
+                    permission::refresh(&self.shared, &**self.session).await;
                     self.shared.app().finished(&outcome);
                     self.dirty = true;
                 }
@@ -514,6 +528,7 @@ impl Attended<'_> {
                     absorb(&mut self.stream, &self.shared, None).await;
                     refresh_reasoning(&self.shared, &**self.session);
                     refresh_branch(&self.shared, &**self.session);
+                    permission::refresh(&self.shared, &**self.session).await;
                     self.shared.app().unreported();
                     self.dirty = true;
                 }
@@ -613,6 +628,14 @@ impl Attended<'_> {
                         "the question is no longer pending; answer the prompt that is on screen",
                     );
                 }
+                self.dirty = true;
+            }
+            Action::ResolvePermission(id, answer) => {
+                self.answer_permission(id, answer).await;
+                self.dirty = true;
+            }
+            Action::CyclePermissions => {
+                permission::cycle(&self.shared, &**self.session).await;
                 self.dirty = true;
             }
             Action::ForceStop => {
@@ -1493,6 +1516,7 @@ async fn slash(
     }
     refresh_reasoning(shared, &**session);
     refresh_branch(shared, &**session);
+    permission::refresh(shared, &**session).await;
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
     // it unless it is taken off here and put up again in the new one.
@@ -1794,6 +1818,9 @@ async fn switch(
     app.protected = protected(&*next);
     apply_presentation(&mut app, caps.surfaces.as_deref(), cwd.as_deref());
     app.effort = next.reasoning().effort;
+    if let Ok(report) = next.permissions().await {
+        app.permitted(&report);
+    }
     let (jobs, agents) = beside(&*next);
     app.set_background_jobs(jobs);
     app.set_live_agents(agents);
@@ -2101,6 +2128,8 @@ pub(crate) fn here() -> Result<PathBuf> {
     std::env::current_dir()
         .map_err(|error| Error::Other(format!("the working directory is unreadable: {error}")))
 }
+
+mod permission;
 
 #[cfg(test)]
 pub(crate) mod tests;

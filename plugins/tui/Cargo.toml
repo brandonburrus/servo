@@ -38,7 +38,7 @@ vt-mermaid.workspace = true
 nix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-servo-agent-sdk = { workspace = true, features = ["host"] }
+servo-agent-sdk = { workspace = true, features = ["host", "testing"] }
 insta.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

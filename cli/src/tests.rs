@@ -590,7 +590,46 @@ fn terminal_frontend(
     let needs = super::args::parse_invocation([])
         .expect("servo alone")
         .needs();
-    super::frontend_for("tui", "no frontend", "link one", needs, &overrides)
+    super::frontend_for(
+        "tui",
+        Fail::new("no frontend", "link one"),
+        needs,
+        &overrides,
+    )
+}
+
+/// Every start of a surface deletes what a crashed run that was not to be saved left, one
+/// that ends before any frontend is up included.
+#[test]
+fn a_start_with_no_frontend_still_deletes_a_run_that_was_not_saved() {
+    in_throwaway_home(
+        "tests::a_start_with_no_frontend_still_deletes_a_run_that_was_not_saved",
+        &[],
+        |root| {
+            let id = "20261219-100000-beef";
+            store_session(root, id, root.to_str().expect("utf8"));
+            let session = root.join("home/.servo/sessions").join(id);
+            std::fs::write(
+                session.join(servo_agent_sdk::UNSAVED_FILE),
+                format!("{id}\n"),
+            )
+            .expect("the mark");
+            let needs = super::args::parse_invocation([])
+                .expect("servo alone")
+                .needs();
+
+            super::surface(
+                "nothing",
+                super::started(None),
+                Fail::new("no frontend", "link one"),
+                needs,
+                Vec::new(),
+                None,
+            );
+
+            assert!(!session.exists());
+        },
+    );
 }
 
 /// A frontend is on screen before anyone knows what the project holds, however large it

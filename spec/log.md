@@ -1,7 +1,30 @@
 # Log
 
+## 2026-12-24
+
+- The full gate runs only in CI. `task verify:changed` answers a build or gate input with the audits
+  and invariants instead of `task verify` ([quality](tech/quality.md#testing-strategy)).
+- `servo run --no-session` keeps no session of the run or its agents, also after a crash
+  (`S291`), which completes the headless flags (`F91`). Servo deletes a session by moving it to
+  `<servo home>/deleted/` first ([visibility](tech/visibility.md#runs-that-are-not-saved)).
+- `servo run` takes `--max-requests`, `--max-tokens`, and `--max-cost`, which cover what that run
+  spends and nothing from before it (`S290`,
+  [visibility](tech/visibility.md#limits)).
+- `servo run --output-schema` returns an answer that fits a JSON Schema, or exits `6` (`S292`).
+  The new `run.result` event ends the log and `--json`, with its sequence and time like every
+  committed event ([visibility](tech/visibility.md#structured-answers)).
+
 ## 2026-12-23
 
+- Shipped command permissions (`F38`), all but questions from an agent (`S516`) and allowing an untagged
+  MCP tool by name for a read-only agent (`S590`). An agent follows the permissions of the session that
+  started it, and what would ask is refused in it. [ADR-0054](adr/0054-command-permissions.md) is
+  accepted. Building it settled what the design left open, now in
+  [permissions](tech/permissions.md): what else makes a line unreadable, which repositories take
+  `git` off the read-only list, that a token counts only from a process its call started, and that a
+  nested run is held to its caller's guarded files in both checkouts. Each call, job, and `!` command
+  has a token of its own, which replaces the part [ADR-0074](adr/0074-person-commands-and-learned-secrets.md)
+  added to the session's token. The event log moves to schema 6.
 - Agents in use (`F54`). `agent wake` says which agents to wait for, and a wake on agents holds
   their answers instead of starting a second turn. A definition's `skills` are read before the
   agent starts. A file in an agents folder that is no definition, and a field Servo does not have,

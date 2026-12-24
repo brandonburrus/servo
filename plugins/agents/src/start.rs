@@ -10,7 +10,6 @@ use servo_agent_sdk::{
 
 use crate::catalog::{Catalog, discover};
 use crate::definition::Definition;
-use crate::limits;
 use crate::settings::Settings;
 
 /// The options of a start, as they were typed.
@@ -65,13 +64,16 @@ impl Options {
                     ReasoningEffort::parse(value()?).map_err(|error| error.message().to_owned())?;
                 once(&mut self.effort, name, effort)
             }
-            "--max-requests" => once(&mut self.limits.requests, name, count(name, &value()?)?),
-            "--max-tokens" => once(&mut self.limits.tokens, name, count(name, &value()?)?),
+            "--max-requests" => {
+                let requests = SpendLimits::parse_count(name, &value()?)?;
+                once(&mut self.limits.requests, name, requests)
+            }
+            "--max-tokens" => {
+                let tokens = SpendLimits::parse_count(name, &value()?)?;
+                once(&mut self.limits.tokens, name, tokens)
+            }
             "--max-cost" => {
-                let value = value()?;
-                let micros = value.parse().ok().and_then(limits::micros).ok_or_else(|| {
-                    format!("{name} is {value}, which is not an amount of US dollars above 0")
-                })?;
+                let micros = SpendLimits::parse_cost(name, &value()?)?;
                 once(&mut self.limits.cost_micros, name, micros)
             }
             _ => Err(format!("unknown option {name}")),
@@ -107,14 +109,6 @@ fn label(name: String) -> Result<String, String> {
         return Err("--name cannot contain control characters".to_owned());
     }
     Ok(name)
-}
-
-fn count(name: &str, value: &str) -> Result<u64, String> {
-    value
-        .parse()
-        .ok()
-        .filter(|count| *count >= 1)
-        .ok_or_else(|| format!("{name} is {value}, which is not a whole number of at least 1"))
 }
 
 /// What a session can start agents from: its settings, and the definitions found

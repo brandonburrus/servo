@@ -504,6 +504,7 @@ fn executor_with_broker() -> MacosExecutor {
             policy: network,
             broker_port: Some(port),
         },
+        files: FileRules::default(),
         broker: Some(broker),
         read_only: false,
         home: None,
@@ -1391,7 +1392,7 @@ fn host_git(dir: &Path, args: &[&str]) {
 /// A directory under the home directory, so outside every writable root,
 /// that is removed even when the test fails.
 #[cfg(target_os = "macos")]
-fn home_scratch(name: &str) -> tempfile::TempDir {
+pub(crate) fn home_scratch(name: &str) -> tempfile::TempDir {
     let home = std::env::var_os("HOME").expect("HOME");
     tempfile::Builder::new()
         .prefix(&format!(".servo-macos-{name}-"))
@@ -1407,7 +1408,7 @@ fn executor_in(root: &Path, workspace: &Path) -> Arc<dyn Executor> {
 }
 
 #[cfg(target_os = "macos")]
-fn context_in(root: &Path, workspace: &Path) -> ExecutorContext {
+pub(crate) fn context_in(root: &Path, workspace: &Path) -> ExecutorContext {
     ExecutorContext::new(
         workspace.to_path_buf(),
         Some(root.join("home")),
@@ -1459,7 +1460,7 @@ async fn a_directory_swapped_for_a_link_is_refused() {
 /// A repository at `main` with one commit, and a linked worktree at each of
 /// `worktrees`, relative to it.
 #[cfg(target_os = "macos")]
-fn repository(root: &Path, worktrees: &[&str]) -> PathBuf {
+pub(crate) fn repository(root: &Path, worktrees: &[&str]) -> PathBuf {
     let main = root.join("main");
     std::fs::create_dir_all(&main).expect("dir");
     host_git(&main, &["init", "-q", "-b", "main"]);
@@ -1472,7 +1473,11 @@ fn repository(root: &Path, worktrees: &[&str]) -> PathBuf {
 }
 
 #[cfg(target_os = "macos")]
-async fn shell(executor: &Arc<dyn Executor>, cwd: &Path, command: &str) -> (bool, String) {
+pub(crate) async fn shell(
+    executor: &Arc<dyn Executor>,
+    cwd: &Path,
+    command: &str,
+) -> (bool, String) {
     let (status, output) = run(executor, cwd, "/bin/sh", &["-c", command], git_env()).await;
     (status.success(), output)
 }
@@ -1605,7 +1610,7 @@ fn a_git_file_the_repository_does_not_point_back_at_opens_nothing() {
 /// A repository, and two worktrees of it where `worktree.root` puts them by
 /// default: inside the Servo home of [`executor_in`].
 #[cfg(target_os = "macos")]
-fn servo_home_worktrees(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+pub(crate) fn servo_home_worktrees(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let main = repository(
         root,
         &[
@@ -2733,6 +2738,7 @@ fn layout_separates_user_home_from_servo_home() {
         &home.join(".gnupg"),
         &home.join("Library/Keychains"),
         &servo_home.join("sessions"),
+        &servo_home.join("deleted"),
     ] {
         std::fs::create_dir_all(dir).expect("dir");
     }
@@ -2762,6 +2768,7 @@ fn layout_separates_user_home_from_servo_home() {
         "secrets.json",
         "credentials.json",
         "sessions",
+        "deleted",
     ] {
         assert!(
             layout
@@ -2803,6 +2810,7 @@ fn layout_separates_user_home_from_servo_home() {
         "dropped.tmp",
         "reaped",
         "reaped.tmp",
+        "unsaved",
     ] {
         let path = canonical(&session).join(name);
         assert!(

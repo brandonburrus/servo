@@ -1,0 +1,2 @@
+# Every branch adds entries at the top of the log, so keep both sides of a merge.
+spec/log.md merge=union

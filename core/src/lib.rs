@@ -35,6 +35,7 @@ mod id;
 mod inspect;
 mod logging;
 mod observation;
+mod permissions;
 mod plugins;
 mod prompt;
 mod provider;
@@ -73,20 +74,21 @@ pub use child::{
 };
 pub use clock::rfc3339_millis;
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Config,
-    ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError, ConfigLayerDiagnosis,
-    ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LoadedConfig,
-    LogLevel, LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL,
-    MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog, ModelFacts, ModelProfile, ModelRoles,
-    OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
-    ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
-    ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile,
-    RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection,
-    SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice,
-    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
-    edit_plugin_setting, in_repository, list_themes, load, load_prompt_config,
-    load_prompt_config_report, load_sandbox_config, load_theme, load_tui_config, load_with,
-    load_with_report, project_config_files, refresh_models_dev, set_plugin_disabled,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CommandRule,
+    Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
+    ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
+    GuardedFile, KeySource, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
+    MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
+    ModelFacts, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part,
+    PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities,
+    ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
+    ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis,
+    RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
+    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
+    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
+    load_prompt_config, load_prompt_config_report, load_sandbox_config, load_theme,
+    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
+    set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
@@ -107,6 +109,7 @@ pub use id::new_session_id;
 pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
+pub use permissions::{Inherited, Permissions};
 pub use plugins::{
     CorePlugin, Installed, PluginDiagnosis, PluginDiagnosisEntry, PluginError, PluginSet,
     PluginSettings, RedactionBoundary, SUMMARY_MAX_WORDS, diagnose_plugins, plugin_config,
@@ -128,8 +131,8 @@ pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    BlobStore, Identity, Ids, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION, Session,
-    SessionRefresh, SessionRefresher, SessionSettings, Turn,
+    BlobStore, Identity, Ids, LastReply, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION,
+    Session, SessionRefresh, SessionRefresher, SessionSettings, Turn,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,
@@ -137,7 +140,7 @@ pub use shell::{
 };
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, LockedDir, META_FILE,
-    NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionStore, Skipped, StoreError,
+    NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionStore, Skipped, StoreError, UnsavedRun,
 };
 pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,

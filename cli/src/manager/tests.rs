@@ -130,6 +130,7 @@ fn a_listing_names_the_session_it_could_not_read() {
             id: id.clone(),
             error: servo_agent_core::StoreError::NotInitialized(id.clone()),
         }],
+        unsaved: Vec::new(),
     };
     let listing = listing(listed, LIST_LIMIT);
     assert!(
@@ -173,6 +174,7 @@ fn a_listing_stops_at_the_limit_in_the_order_the_store_returned() {
             meta("01JR0000000000000000000OLD", "2026-12-09T10:00:00.000Z"),
         ],
         skipped: Vec::new(),
+        unsaved: Vec::new(),
     };
 
     let limited = listing(listed, 2);
@@ -197,6 +199,7 @@ fn a_listing_stops_at_the_limit_in_the_order_the_store_returned() {
                 meta("01JR0000000000000000000OLD", "2026-12-09T10:00:00.000Z"),
             ],
             skipped: Vec::new(),
+            unsaved: Vec::new(),
         },
         LIST_LIMIT,
     );
@@ -221,6 +224,7 @@ fn a_listing_shows_a_child_that_a_resume_of_the_latest_passes_over() {
             meta("01JR000000000000000000PARENT", "2026-12-09T11:00:00.000Z"),
         ],
         skipped: Vec::new(),
+        unsaved: Vec::new(),
     };
 
     let limited = listing(listed, 1);
@@ -230,6 +234,34 @@ fn a_listing_shows_a_child_that_a_resume_of_the_latest_passes_over() {
         .map(|meta| meta.id.as_str())
         .collect();
     assert_eq!(named, vec!["01JR0000000000000000000CHILD"]);
+}
+
+/// A caller that asks whether a directory is in use needs all of them.
+#[test]
+fn a_listing_keeps_unsaved_sessions_apart_and_does_not_limit_them() {
+    let listed = servo_agent_core::Listed {
+        entries: vec![meta(
+            "01JR00000000000000000SAVED",
+            "2026-12-09T11:00:00.000Z",
+        )],
+        skipped: Vec::new(),
+        unsaved: vec![
+            meta("01JR000000000000000000UNSA", "2026-12-09T13:00:00.000Z"),
+            meta("01JR000000000000000000UNSB", "2026-12-09T12:00:00.000Z"),
+        ],
+    };
+
+    let listing = listing(listed, 1);
+    let ids = |of: &[servo_agent_sdk::SessionMeta]| {
+        of.iter()
+            .map(|meta| meta.id.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&listing.entries), ["01JR00000000000000000SAVED"]);
+    assert_eq!(
+        ids(&listing.unsaved),
+        ["01JR000000000000000000UNSA", "01JR000000000000000000UNSB"]
+    );
 }
 
 /// `canonicalize` succeeds for a regular file, and a session recorded under
@@ -495,6 +527,13 @@ async fn the_holder_of_an_id_that_names_no_session_is_an_error() {
     assert!(!error.to_string().is_empty());
 }
 
+/// A run that is not saved can end, and be deleted, after a caller listed it.
+#[tokio::test]
+async fn nobody_holds_a_session_that_is_no_longer_stored() {
+    let gone = SessionId::from("01JR000000000000000000GONE".to_owned());
+    assert_eq!(manager().holder(&gone).await.expect("an answer"), None);
+}
+
 /// A stored session working in `cwd`, open in this process until the
 /// returned guards are dropped.
 fn stored_in(
@@ -505,11 +544,19 @@ fn stored_in(
     Arc<OpenSession>,
     Arc<dyn servo_agent_core::EventSink>,
 ) {
-    let open = Arc::new(
-        store
-            .create(crate::assemble::tests::new_session(cwd))
-            .expect("a session"),
-    );
+    let open = store.create(crate::assemble::tests::new_session(cwd));
+    published(open.expect("a session"))
+}
+
+/// `open` once its first event is in its log.
+fn published(
+    open: OpenSession,
+) -> (
+    SessionId,
+    Arc<OpenSession>,
+    Arc<dyn servo_agent_core::EventSink>,
+) {
+    let open = Arc::new(open);
     let events = open.sink(Arc::new(DiscardEvents));
     // The first committed event writes the index a listing reads.
     events
@@ -539,6 +586,32 @@ fn a_stored_session_open_in_the_worktree_holds_it() {
     assert_eq!(
         holder_of(&store, &[], Path::new("/trees/proj/fix")).expect("probed"),
         Some((id, std::process::id()))
+    );
+}
+
+/// No list shows a run that is not saved, and it works in its worktree like any
+/// other: removing that worktree would take the ground from under it.
+#[test]
+fn a_session_of_a_run_that_is_not_saved_holds_the_worktree_it_works_in() {
+    let temp = tempfile::tempdir().expect("temp");
+    let store = SessionStore::new(temp.path().join("store"));
+    let new = crate::assemble::tests::new_session("/trees/proj/fix");
+    let (id, open, events) = published(store.create_unsaved(new).expect("a session"));
+
+    assert_eq!(
+        holder_of(&store, &[], Path::new("/trees/proj/fix")).expect("probed"),
+        Some((id, std::process::id()))
+    );
+    assert_eq!(
+        holder_of(&store, &[], Path::new("/trees/proj/other")).expect("probed"),
+        None
+    );
+
+    drop((open, events));
+    assert_eq!(
+        holder_of(&store, &[], Path::new("/trees/proj/fix")).expect("probed"),
+        None,
+        "one a crash left behind holds nothing"
     );
 }
 
@@ -725,6 +798,14 @@ fn the_models_default_is_not_carried_as_an_override() {
     assert_eq!(carried_effort(&reasoning(None), &reasoning(None)), None);
 }
 
+/// A session that is kept, where `worktree` says.
+pub(crate) fn fresh(worktree: WorktreeChoice) -> Fresh {
+    Fresh {
+        worktree,
+        unsaved: false,
+    }
+}
+
 /// A manager with nothing open, on no directory of its own.
 fn manager() -> Manager {
     Manager::with_policy(ProjectConfigPolicy::RequireTrust)
@@ -793,6 +874,16 @@ fn deferred(source: &Path, root: &Path, auto: bool) -> Deferred {
         )
         .expect("settings"),
         open: OpenOptions::default(),
+        unsaved: false,
+    }
+}
+
+/// The same for a session that was opened with `open`.
+fn deferred_as(open: &OpenOptions, unsaved: bool) -> Deferred {
+    Deferred {
+        open: open.clone(),
+        unsaved,
+        ..deferred(Path::new("/proj"), Path::new("/trees"), true)
     }
 }
 
@@ -1010,7 +1101,7 @@ async fn a_manager_placing_at_once_stores_only_the_session_in_the_worktree() {
         .create_prepared(
             opening_in(store.clone(), &repo, None),
             prepared,
-            WorktreeChoice::Auto,
+            fresh(WorktreeChoice::Auto),
             OpenOptions::headless(),
             move |path| Ok(prepared_at(Path::new(path))),
         )
@@ -1186,7 +1277,7 @@ async fn a_new_session_is_opened_as_its_options_say() {
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), &dir, None),
             prepared_with(&dir, &config),
-            WorktreeChoice::Off,
+            fresh(WorktreeChoice::Off),
             open,
             |_| panic!("nothing is prepared again"),
         )
@@ -1228,7 +1319,7 @@ async fn a_session_opened_without_options_asks_a_person() {
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), &dir, None),
             prepared_with(&dir, LEVELS),
-            WorktreeChoice::Off,
+            fresh(WorktreeChoice::Off),
             OpenOptions::default(),
             |_| panic!("nothing is prepared again"),
         )
@@ -1251,7 +1342,7 @@ async fn a_new_session_refuses_an_effort_its_model_does_not_declare() {
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), &dir, None),
             prepared(&dir),
-            WorktreeChoice::Off,
+            fresh(WorktreeChoice::Off),
             OpenOptions::interactive().with_effort(high()),
             |_| panic!("nothing is prepared again"),
         )
@@ -1339,7 +1430,7 @@ async fn an_attachment_the_model_does_not_take_is_refused_before_a_session_is_st
             .create_prepared(
                 opening_in(SessionStore::new(dir.join("store")), &dir, None),
                 prepared_with(&dir, &without_pdf()),
-                WorktreeChoice::Off,
+                fresh(WorktreeChoice::Off),
                 open,
                 |_| panic!("nothing is prepared again"),
             )
@@ -1365,7 +1456,7 @@ async fn an_attachment_the_model_takes_opens_the_session() {
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), &dir, None),
             prepared_with(&dir, &without_pdf()),
-            WorktreeChoice::Off,
+            fresh(WorktreeChoice::Off),
             file("shot.png", b"\x89PNG\r\n\x1a\n"),
             |_| panic!("nothing is prepared again"),
         )
@@ -1391,7 +1482,7 @@ async fn a_worktree_made_for_a_refused_attachment_is_discarded() {
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), &repo, None),
             prepared_in(&config, &repo),
-            WorktreeChoice::New(Some("fix".to_owned())),
+            fresh(WorktreeChoice::New(Some("fix".to_owned()))),
             pdf(),
             move |path| {
                 let mut prepared = prepared_with(&there, &without_pdf());
@@ -1485,7 +1576,7 @@ async fn a_session_that_may_move_remembers_how_it_was_opened() {
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), &dir, None),
             prepared_with(&dir, &auto),
-            WorktreeChoice::Auto,
+            fresh(WorktreeChoice::Auto),
             asked.clone(),
             |_| panic!("nothing is prepared again"),
         )
@@ -1497,6 +1588,7 @@ async fn a_session_that_may_move_remembers_how_it_was_opened() {
         .expect("the registry")
         .expect("deferred");
     assert_opened_alike(&deferred.open, &asked);
+    assert!(!deferred.unsaved);
 }
 
 /// Its replacement is opened the same way, in the worktree, on the model it
@@ -1506,7 +1598,7 @@ fn the_replacement_in_a_worktree_is_opened_like_the_session_it_replaces() {
     let asked = every_option(Arc::default());
 
     let opts = replacement(
-        &asked,
+        &deferred_as(&asked, false),
         Path::new("/trees/proj/fix"),
         "openai/gpt-5".to_owned(),
         Some("high"),
@@ -1515,7 +1607,16 @@ fn the_replacement_in_a_worktree_is_opened_like_the_session_it_replaces() {
     assert_eq!(opts.cwd.as_deref(), Some(Path::new("/trees/proj/fix")));
     assert_eq!(opts.model.as_deref(), Some("openai/gpt-5"));
     assert_eq!(opts.worktree, WorktreeChoice::Off);
+    assert!(!opts.unsaved);
     assert_opened_alike(&opts.open, &asked);
+}
+
+/// One that is not kept is not kept in the worktree either.
+#[test]
+fn the_replacement_of_an_unsaved_session_is_unsaved() {
+    let deferred = deferred_as(&OpenOptions::default(), true);
+    let opts = replacement(&deferred, Path::new("/trees/x"), String::new(), None);
+    assert!(opts.unsaved);
 }
 
 /// A model switched before the first prompt may not take the level the session
@@ -1525,7 +1626,8 @@ fn the_replacement_in_a_worktree_is_opened_like_the_session_it_replaces() {
 fn a_replacement_does_not_insist_on_an_effort_no_longer_in_force() {
     let asked = every_option(Arc::default());
     for in_force in [Some("low"), None] {
-        let opts = replacement(&asked, Path::new("/trees/x"), String::new(), in_force);
+        let deferred = deferred_as(&asked, false);
+        let opts = replacement(&deferred, Path::new("/trees/x"), String::new(), in_force);
         assert_eq!(opts.open.effort, None, "{in_force:?}");
         assert_eq!(opts.model, None, "a session that names no model asks none");
         assert_eq!(opts.open.params, asked.params);
@@ -1563,7 +1665,7 @@ async fn opened_session(sessions: &Manager, dir: &Path) -> Arc<dyn SessionHandle
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), dir, None),
             crate::assemble::tests::prepared(dir),
-            WorktreeChoice::Off,
+            fresh(WorktreeChoice::Off),
             OpenOptions::headless(),
             |_| panic!("nothing is prepared again"),
         )
@@ -1582,7 +1684,7 @@ async fn a_refused_session_keeps_its_hint_apart_for_the_command_line() {
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), &dir, None),
             crate::assemble::tests::prepared_with(&dir, &without_pdf()),
-            WorktreeChoice::Off,
+            fresh(WorktreeChoice::Off),
             pdf(),
             |_| panic!("nothing is prepared again"),
         )
@@ -1682,11 +1784,11 @@ async fn an_owner_ends_its_session_once_and_hears_how() {
     let sessions = manager();
     let session = opened_session(&sessions, &dir).await;
 
-    let (stopping, unwritten) = sessions.end(&session, EndReason::Completed).await;
+    let (stopping, unwritten) = sessions.end(&session, EndReason::Completed, None).await;
     assert_eq!(stopping, None);
     assert!(unwritten.is_none(), "{unwritten:?}");
 
-    let (stopping, _) = sessions.end(&session, EndReason::Completed).await;
+    let (stopping, _) = sessions.end(&session, EndReason::Completed, None).await;
     let stopping = stopping.expect("nothing left to close");
     assert!(
         stopping.to_string().contains("not one this manager opened"),
