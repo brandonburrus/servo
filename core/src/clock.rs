@@ -1,6 +1,6 @@
-//! The two clock readings servo needs: a log timestamp and today's date.
+//! The clock reading servo needs: a log timestamp.
 //!
-//! Both come from `jiff` rather than from arithmetic on `SystemTime`, because a
+//! It comes from `jiff` rather than from arithmetic on `SystemTime`, because a
 //! calendar is not something to hand-roll: leap days, leap seconds, and the
 //! difference between a date and an instant are exactly where a hand-written
 //! formatter stops being right.
@@ -17,6 +17,23 @@ use std::time::SystemTime;
 pub fn rfc3339_millis(time: SystemTime) -> String {
     let instant = jiff::Timestamp::try_from(time).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
     format!("{}", instant.strftime("%Y-%m-%dT%H:%M:%S%.3fZ"))
+}
+
+/// The instant a log timestamp names, in milliseconds since the Unix epoch.
+#[must_use]
+pub(crate) fn millis_of(ts: &str) -> Option<u64> {
+    let instant: jiff::Timestamp = ts.parse().ok()?;
+    u64::try_from(instant.as_millisecond()).ok()
+}
+
+/// Now, in milliseconds since the Unix epoch.
+#[must_use]
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 /// The current instant, stamped the way the log stores it.
@@ -45,15 +62,6 @@ pub(crate) fn next_local_midnight() -> String {
             |midnight| midnight.timestamp(),
         );
     format!("{}", next.strftime("%Y-%m-%dT%H:%M:%S%.3fZ"))
-}
-
-/// Today's date in the local zone, as the prompt states it: `2026-12-09`.
-///
-/// The model is told the date so it can reason about "today" in a task; the
-/// person running servo reads it in their own zone, not in UTC.
-#[must_use]
-pub fn today() -> String {
-    format!("{}", jiff::ZonedDateTime::now().strftime("%Y-%m-%d"))
 }
 
 #[cfg(test)]

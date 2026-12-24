@@ -14,22 +14,25 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundProcesses, ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo,
-    ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef, Spawned,
-    TurnOutcome,
+    AgentInfo, AgentLoad, BackgroundProcesses, ChildHandle, ChildSpec, CommandFilter, EndReason,
+    Error, EventStream, ModelInfo, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps,
+    SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome,
 };
 use servo_agent_sdk::{
-    ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit, ContextInfo, Message, MsgId,
-    PromptReport, SessionId, SessionSnapshot, TranscriptEntry, TurnId, TurnReason,
+    AgentWorktree, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit, ContextInfo, Event,
+    Message, MsgId, PromptReport, SessionId, SessionSnapshot, TranscriptEntry, TurnId, TurnReason,
 };
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::Emitter;
+use crate::agents::{AgentTable, AgentWork};
+use crate::events::{Emitter, Fanout};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, Session};
+use crate::side_request::{Summarizer, ask_summarizer};
 use crate::title::chosen_title;
+use crate::tree::{History, Seat, Tree};
 
 /// What a host needs to know to build a session for a plugin.
 #[derive(Debug)]
@@ -53,6 +56,55 @@ pub struct ChildRequest<'a> {
     pub parent_redaction: &'a RedactionBoundary,
     /// What the plugin asked for.
     pub spec: &'a ChildSpec,
+    /// Where it sits among the sessions it is started below, for its [`Hosting`].
+    pub place: Place,
+}
+
+/// Where a session sits: the tree it is part of, its slot there, and its own agents.
+#[derive(Clone, Debug, Default)]
+pub struct Place {
+    /// The scheduler every session of the tree shares.
+    pub tree: Tree,
+    /// Its place in that tree when it is an agent. A session nobody queued has none
+    /// and never waits for a slot.
+    pub seat: Option<Seat>,
+    /// The agents it starts, and its mail.
+    pub agents: AgentTable,
+    /// Whether it has no write access to its project.
+    pub read_only: bool,
+    /// The depth it was itself held to when it was started. `None` for a top session.
+    pub max_depth: Option<u8>,
+}
+
+/// An agent's session to open, for the first time or again.
+#[derive(Debug)]
+pub struct AgentOpen<'a> {
+    pub child: ChildRequest<'a>,
+    /// What the log of the session that started it says it may do.
+    pub recorded: &'a ChildSpawnSpec,
+    /// Its session, when it has one to go on with.
+    pub session: Option<&'a SessionId>,
+}
+
+/// An agent's session, ready to be driven.
+#[derive(Debug)]
+pub struct OpenedAgent {
+    pub session: Session,
+    /// What its events go through, holding what its log already had.
+    pub fanout: Arc<Fanout>,
+    /// Lines it reads before its first request, for what its prompt could not say.
+    pub notes: Vec<String>,
+}
+
+/// What had to exist before an agent could be queued.
+#[derive(Clone, Debug, Default)]
+pub struct AgentSetup {
+    /// The worktree it will work in, whose branch and starting commit exist.
+    pub worktree: Option<AgentWorktree>,
+    /// Whether nothing will hold it to read-only, which the owner allowed.
+    pub unenforced: bool,
+    /// Lines for whoever started it.
+    pub notes: Vec<String>,
 }
 
 /// Builds the session a plugin asked for.
@@ -70,6 +122,41 @@ pub trait ChildHost: Send + Sync {
     /// so that a host which hosts commands can hand the child's commands a host
     /// of their own, which is how a grandchild is built.
     async fn build(self: Arc<Self>, request: ChildRequest<'_>) -> Result<Session>;
+
+    /// Check that an agent can be started as `request` asks, and make what has to
+    /// show the files as they are now. Failing leaves nothing behind.
+    async fn prepare_agent(&self, _request: &ChildRequest<'_>) -> Result<AgentSetup> {
+        Err(Error::Invalid("this host starts no agents".to_owned()))
+    }
+
+    /// Take back what [`prepare_agent`](Self::prepare_agent) made for an agent that
+    /// was not started after all.
+    async fn forget_agent(&self, _spec: &ChildSpawnSpec) {}
+
+    /// Open an agent's session: a new one, or the one it had, held to what was
+    /// recorded when it was started.
+    async fn open_agent(self: Arc<Self>, _open: AgentOpen<'_>) -> Result<OpenedAgent> {
+        Err(Error::Invalid("this host starts no agents".to_owned()))
+    }
+
+    /// Whether the agent in `session` can be opened again now, and why not.
+    async fn can_continue(&self, _session: &SessionId, _spec: &ChildSpawnSpec) -> Result<()> {
+        Ok(())
+    }
+
+    /// Commit what an agent that ended left in its worktree, and say what it is.
+    async fn close_agent(&self, _spec: &ChildSpawnSpec) -> AgentWork {
+        AgentWork::default()
+    }
+
+    /// Take down the worktree of an agent whose parent's session is ending. Its
+    /// branch stays.
+    async fn retire_agent(&self, _spec: &ChildSpawnSpec) {}
+
+    /// The events a session has in the store.
+    fn stored(&self, _session: &SessionId) -> Result<Vec<Event>> {
+        Ok(Vec::new())
+    }
 }
 
 /// A child's driver, and the token that cuts short the turn it is running.
@@ -226,7 +313,7 @@ impl Children {
 
     /// Watch a driver until it ends, so a child a driver started while shutting
     /// down is waited for too.
-    fn started(&self, driver: JoinHandle<Option<Error>>, interrupt: CancellationToken) {
+    pub(crate) fn started(&self, driver: JoinHandle<Option<Error>>, interrupt: CancellationToken) {
         self.started
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -235,7 +322,7 @@ impl Children {
 
     /// Begin building a child. A shutdown that started first is a refusal, and one
     /// that starts after this returns waits for the driver it registers.
-    fn begin_build(&self) -> Result<Building> {
+    pub(crate) fn begin_build(&self) -> Result<Building> {
         self.building.fetch_add(1, Ordering::SeqCst);
         let building = Building {
             children: self.clone(),
@@ -248,13 +335,13 @@ impl Children {
         Ok(building)
     }
 
-    fn is_stopping(&self) -> bool {
+    pub(crate) fn is_stopping(&self) -> bool {
         *self.stopping.borrow()
     }
 }
 
 /// A child being built, which a shutdown waits for.
-struct Building {
+pub(crate) struct Building {
     children: Children,
 }
 
@@ -349,6 +436,8 @@ struct Published {
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
     transcript: Mutex<Vec<TranscriptEntry>>,
+    /// Who answers the session's side requests now, for a handle that asks one.
+    summarizer: Mutex<Option<Summarizer>>,
 }
 
 /// The most characters of one message's text, call arguments, or result a reader of
@@ -393,6 +482,23 @@ impl SharedContext {
             .info
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = info;
+    }
+
+    /// Publish who answers the session's side requests, or that nobody does.
+    pub(crate) fn set_summarizer(&self, summarizer: Option<Summarizer>) {
+        *self
+            .0
+            .summarizer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = summarizer;
+    }
+
+    fn summarizer(&self) -> Option<Summarizer> {
+        self.0
+            .summarizer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Bring the published transcript up to `transcript`: append what is new, or
@@ -454,7 +560,10 @@ impl SharedContext {
                         let _ = writeln!(text, "result: {}", shortened(&message.text()));
                     }
                 }
-                Message::User { .. } | Message::Developer { .. } | Message::Assistant { .. } => {
+                Message::User { .. }
+                | Message::Developer { .. }
+                | Message::Report { .. }
+                | Message::Assistant { .. } => {
                     let Some(id) = id else {
                         reading = false;
                         continue;
@@ -473,6 +582,9 @@ impl SharedContext {
                         Message::Developer { .. } => {
                             let _ =
                                 writeln!(text, "[{id} developer]\n{}", shortened(&message.text()));
+                        }
+                        Message::Report { .. } => {
+                            let _ = writeln!(text, "[{id} report]\n{}", shortened(&message.text()));
                         }
                         Message::Assistant { .. } => {
                             let _ =
@@ -497,13 +609,29 @@ impl SharedContext {
     }
 }
 
-/// `text`, cut to [`READ_LIMIT`] characters with a note of how much went.
+/// `text`, held to [`READ_LIMIT`] characters by leaving out its middle, with a note
+/// of how much went.
+///
+/// Both ends stay: a file or a script says what it is at its start, and a command
+/// says how it went at its end.
 fn shortened(text: &str) -> String {
-    if text.chars().count() <= READ_LIMIT {
+    let count = text.chars().count();
+    if count <= READ_LIMIT {
         return text.to_owned();
     }
-    let kept: String = text.chars().take(READ_LIMIT).collect();
-    format!("{kept}[... {} more bytes]", text.len() - kept.len())
+    let byte_of = |nth| {
+        text.char_indices()
+            .nth(nth)
+            .map_or(text.len(), |(at, _)| at)
+    };
+    let kept = READ_LIMIT / 2;
+    let (head, tail) = (byte_of(kept), byte_of(count - kept));
+    format!(
+        "{}\n[... {} bytes left out ...]\n{}",
+        &text[..head],
+        tail - head,
+        &text[tail..]
+    )
 }
 
 /// The background service slot shared by a session's handles and its children.
@@ -613,16 +741,65 @@ pub struct Hosting {
     background: BackgroundSlot,
     /// The session's reentrant hook runner, installed once the session exists.
     hooks: HookService,
+    /// Where it sits in its tree, and the agents it started.
+    place: Place,
+}
+
+/// Who a handle acts for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    /// The model, through a command.
+    Model,
+    /// The owner, through a surface.
+    Owner,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
 /// it commits to.
-struct Lineage {
-    hosting: Hosting,
-    host: Arc<dyn ChildHost>,
-    emitter: Emitter,
+#[derive(Clone)]
+pub(crate) struct Lineage {
+    pub(crate) hosting: Hosting,
+    pub(crate) host: Arc<dyn ChildHost>,
+    pub(crate) emitter: Emitter,
     /// The children of the whole process, which this session's are part of.
-    children: Children,
+    pub(crate) children: Children,
+    pub(crate) by: By,
+}
+
+/// What a session lends a child while it is being built.
+pub(crate) struct Lent {
+    commands: Vec<String>,
+    model: String,
+    pub(crate) redaction: RedactionBoundary,
+}
+
+impl Lineage {
+    pub(crate) fn lend(&self) -> Lent {
+        Lent {
+            commands: self.hosting.commands(),
+            model: self.hosting.model.get(),
+            redaction: self.hosting.redaction(),
+        }
+    }
+
+    pub(crate) fn request<'a>(
+        &'a self,
+        lent: &'a Lent,
+        spec: &'a ChildSpec,
+        depth: u8,
+        place: Place,
+    ) -> ChildRequest<'a> {
+        ChildRequest {
+            parent: self.hosting.id.clone(),
+            parent_cwd: &self.hosting.cwd,
+            depth,
+            parent_commands: &lent.commands,
+            parent_model: &lent.model,
+            parent_redaction: &lent.redaction,
+            spec,
+            place,
+        }
+    }
 }
 
 /// The session a command is running inside.
@@ -648,14 +825,57 @@ impl CurrentSession {
         emitter: Emitter,
         children: Children,
     ) -> Arc<dyn SessionOps> {
+        Self::acting(By::Model, hosting, host, emitter, children)
+    }
+
+    /// The handle to drive `hosting`'s session through on a surface: the same one,
+    /// acting for the owner. A session is told what the owner did to its agents.
+    #[must_use]
+    pub fn surface(
+        hosting: Hosting,
+        host: Arc<dyn ChildHost>,
+        emitter: Emitter,
+        children: Children,
+    ) -> Arc<dyn SessionOps> {
+        Self::acting(By::Owner, hosting, host, emitter, children)
+    }
+
+    fn acting(
+        by: By,
+        hosting: Hosting,
+        host: Arc<dyn ChildHost>,
+        emitter: Emitter,
+        children: Children,
+    ) -> Arc<dyn SessionOps> {
         Arc::new(Self {
             lineage: Lineage {
                 hosting,
                 host,
                 emitter,
                 children,
+                by,
             },
         })
+    }
+
+    /// Take over the agents the log of a resumed session names, before its first
+    /// turn: the ones a crash cut off are ended, and answers that were not delivered
+    /// wait for that turn.
+    pub async fn resume_agents(
+        hosting: Hosting,
+        host: Arc<dyn ChildHost>,
+        emitter: Emitter,
+        children: Children,
+        events: &[Event],
+    ) {
+        let lineage = Lineage {
+            hosting,
+            host,
+            emitter,
+            children,
+            by: By::Model,
+        };
+        crate::agents::resume(&lineage, events).await;
     }
 }
 
@@ -703,7 +923,27 @@ impl Hosting {
             faults: crate::HookFaults::default(),
             background: BackgroundSlot::default(),
             hooks: HookService::default(),
+            place: Place::default(),
         }
+    }
+
+    /// The same session, sitting at `place`, which the session itself is given with
+    /// `Session::join` so both name one tree and one set of agents.
+    #[must_use]
+    pub fn with_place(mut self, place: Place) -> Self {
+        self.place = place;
+        self
+    }
+
+    /// Where the session sits.
+    #[must_use]
+    pub fn place(&self) -> &Place {
+        &self.place
+    }
+
+    /// The record that names the session.
+    pub(crate) fn identity(&self) -> &Identity {
+        &self.identity
     }
 
     /// Install the background process service the session's shell owns.
@@ -973,6 +1213,29 @@ impl SessionOps for CurrentSession {
         spawn_child(&self.lineage, spec).await
     }
 
+    async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
+        let agent = crate::agents::start(&self.lineage, spec).await?;
+        Ok(Arc::new(agent))
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        Ok(crate::agents::list(&self.lineage).await)
+    }
+
+    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        Ok(crate::agents::find(&self.lineage, id)
+            .await
+            .map(|agent| Arc::new(agent) as Arc<dyn ChildHandle>))
+    }
+
+    fn agent_load(&self) -> AgentLoad {
+        self.lineage.hosting.place.tree.load()
+    }
+
+    fn read_only(&self) -> bool {
+        self.lineage.hosting.place.read_only
+    }
+
     // Reading and editing the context are not driving the session: a command
     // reads what the session published and commits an edit to the log, and the
     // next request is the one that carries it. Neither waits for the turn.
@@ -1013,6 +1276,24 @@ impl SessionOps for CurrentSession {
             ))),
             None => Ok(()),
         }
+    }
+
+    async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {
+        let hosting = &self.lineage.hosting;
+        let summarizer = hosting.context.summarizer().ok_or_else(|| {
+            Error::Invalid("this session has no summarizer model to ask".to_owned())
+        })?;
+        // What the request uses is recorded, and a log opens with the session's own
+        // record.
+        hosting.identity.ensure_created(&self.lineage.emitter);
+        ask_summarizer(
+            &summarizer,
+            &hosting.redaction(),
+            &self.lineage.emitter,
+            |bill| hosting.place().tree.beside(&hosting.id, bill),
+            request,
+        )
+        .await
     }
 
     // A name is a record in the log, like an edit, so it is committed from here
@@ -1138,6 +1419,29 @@ impl SessionOps for ChildSession {
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         spawn_child(&self.lineage, spec).await
     }
+
+    async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
+        let agent = crate::agents::start(&self.lineage, spec).await?;
+        Ok(Arc::new(agent))
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        Ok(crate::agents::list(&self.lineage).await)
+    }
+
+    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        Ok(crate::agents::find(&self.lineage, id)
+            .await
+            .map(|agent| Arc::new(agent) as Arc<dyn ChildHandle>))
+    }
+
+    fn agent_load(&self) -> AgentLoad {
+        self.lineage.hosting.place.tree.load()
+    }
+
+    fn read_only(&self) -> bool {
+        self.lineage.hosting.place.read_only
+    }
 }
 
 #[async_trait]
@@ -1221,7 +1525,7 @@ impl Drop for CancelOnDrop {
 }
 
 /// The depth a child of `hosting` runs at, refusing one past either limit.
-fn child_depth(hosting: &Hosting, spec: &ChildSpec) -> Result<u8> {
+pub(crate) fn child_depth(hosting: &Hosting, spec: &ChildSpec) -> Result<u8> {
     // `depth` is one byte, so the deepest session is at 255 and it may not start
     // another: a saturating count would let the limit be passed in silence.
     let Some(depth) = hosting.depth.checked_add(1) else {
@@ -1240,25 +1544,21 @@ fn child_depth(hosting: &Hosting, spec: &ChildSpec) -> Result<u8> {
 }
 
 /// Ask the host for the child's session, built from what its parent holds.
-async fn build_child(lineage: &Lineage, spec: &ChildSpec, depth: u8) -> Result<Session> {
-    let hosting = &lineage.hosting;
-    let parent_commands = hosting.commands();
-    let parent_redaction = hosting.redaction();
+async fn build_child(
+    lineage: &Lineage,
+    spec: &ChildSpec,
+    depth: u8,
+    place: Place,
+) -> Result<Session> {
+    let lent = lineage.lend();
     let mut session = Arc::clone(&lineage.host)
-        .build(ChildRequest {
-            parent: hosting.id.clone(),
-            parent_cwd: &hosting.cwd,
-            depth,
-            parent_commands: &parent_commands,
-            parent_model: &hosting.model.get(),
-            parent_redaction: &parent_redaction,
-            spec,
-        })
+        .build(lineage.request(&lent, spec, depth, place))
         .await?;
     // Here rather than in each host, so no composition root can forget it.
     if spec.model_role == servo_agent_sdk::ModelRole::Summarizer {
         session.omit_response_format();
     }
+    let hosting = &lineage.hosting;
     let cache = hosting.identity.cache_key();
     session
         .identity()
@@ -1268,11 +1568,11 @@ async fn build_child(lineage: &Lineage, spec: &ChildSpec, depth: u8) -> Result<S
 
 /// Record the link from the parent to a built child. A child that cannot be
 /// linked, or that arrives as the process is leaving, is ended and not run.
-async fn link_child(
+pub(crate) async fn link_child(
     lineage: &Lineage,
     session: &mut Session,
-    spec: &ChildSpec,
-    commands: &[String],
+    spec: ChildSpawnSpec,
+    agent_id: Option<String>,
 ) -> Result<()> {
     let id = session.id().clone();
     // The parent's log is the only place the link to this child exists. A child
@@ -1281,7 +1581,8 @@ async fn link_child(
     lineage.emitter.commit(CommittedPayload::ChildSpawned {
         child_id: id.clone(),
         kind: ChildKind::Child,
-        spec: spec_json(spec, commands, &lineage.hosting.redaction()),
+        spec,
+        agent_id,
     });
     if let Some(error) = lineage.emitter.failure() {
         let _ = session.end(EndReason::Interrupted).await;
@@ -1301,7 +1602,7 @@ async fn link_child(
 }
 
 /// What the child's handle is hosted with: what the child itself resolved.
-fn child_hosting(session: &Session, depth: u8, commands: Vec<String>) -> Hosting {
+pub(crate) fn child_hosting(session: &Session, depth: u8, commands: Vec<String>) -> Hosting {
     // The child resolves its own directory, so its own children default to that
     // one rather than to this session's. Its commands and model are its own too:
     // a grandchild inherits what this child ended up with, not what it asked for.
@@ -1327,6 +1628,7 @@ fn child_hosting(session: &Session, depth: u8, commands: Vec<String>) -> Hosting
             background.map(|service| service as Arc<dyn BackgroundProcesses>),
         ),
         hooks: HookService::default(),
+        place: session.place().clone(),
     }
     .with_hook_runner(session.hook_runner())
 }
@@ -1336,6 +1638,22 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A process on its way out does not start children: `Children::shutdown` ends
     // them, and this one would be driven after it had returned.
     let building = lineage.children.begin_build()?;
+    // What only an agent is given is refused rather than dropped: the log would say
+    // that this one is held to it.
+    if spec.fork || spec.worktree || spec.read_only || spec.effort.is_some() {
+        return Err(Error::Invalid(
+            "only an agent can be a copy, have a worktree, be read-only, or have an effort of \
+             its own; start one with start_child"
+                .to_owned(),
+        ));
+    }
+    if spec.instructions.is_some() || !spec.skills.is_empty() {
+        return Err(Error::Invalid(
+            "only an agent takes instructions or skills beside the base prompt; start one with \
+             start_child, or give the child a system_prompt"
+                .to_owned(),
+        ));
+    }
     let depth = child_depth(&lineage.hosting, &spec)?;
 
     // A session that has never been used still has to be named before anything is
@@ -1352,9 +1670,25 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         )));
     }
 
-    let mut session = build_child(lineage, &spec, depth).await?;
+    // It runs inside a turn of this session, so it asks the model on this session's
+    // slot and takes none of its own.
+    let above = lineage.hosting.place();
+    let place = Place {
+        tree: above.tree.clone(),
+        seat: None,
+        agents: AgentTable::default(),
+        read_only: above.read_only,
+        max_depth: above.max_depth,
+    };
+    let mut session = build_child(lineage, &spec, depth, place).await?;
+    above
+        .tree
+        .join(session.id(), Some(&lineage.hosting.id), spec.limits.into());
+    // It is new, so no log holds anything it used before now.
+    above.tree.restore(session.id(), History::default());
     let commands = session.commands().to_vec();
-    link_child(lineage, &mut session, &spec, &commands).await?;
+    let recorded = spec_json(&spec, Some(&commands), &lineage.hosting.redaction());
+    link_child(lineage, &mut session, recorded, None).await?;
 
     // Cloned so the host keeps its own reference: the child's handle needs one too.
     let host = lineage.host.clone();
@@ -1367,6 +1701,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         host: host.clone(),
         emitter: emitter.clone(),
         children: lineage.children.clone(),
+        by: By::Model,
     };
     let hosted = CurrentSession::handle(hosting, host, emitter, lineage.children.clone());
     // A shutdown cancels this, so the turn the child is running -- the opening one
@@ -1457,7 +1792,7 @@ pub(crate) fn answer_since(entries: &[TranscriptEntry], before: usize) -> Option
     let asked = entries.get(before..)?.iter().rposition(|entry| {
         matches!(
             entry.message,
-            Message::User { .. } | Message::Developer { .. }
+            Message::User { .. } | Message::Developer { .. } | Message::Report { .. }
         )
     })?;
     entries[before + asked + 1..]
@@ -1476,13 +1811,15 @@ pub(crate) fn answer_since(entries: &[TranscriptEntry], before: usize) -> Option
 /// what a spawner hosts depends on its own workspace config. A resume that read
 /// only the filter would apply it to a config that may load more, so the grant is
 /// written down where the child can read it back.
-fn spec_json(
+///
+/// `None` is an agent that has not been opened yet, so nothing was granted.
+pub(crate) fn spec_json(
     spec: &ChildSpec,
-    granted: &[String],
+    granted: Option<&[String]>,
     redaction: &RedactionBoundary,
 ) -> ChildSpawnSpec {
-    let mut logged =
-        ChildSpawnSpec::new(redaction.redact_text(&spec.task)).with_granted(granted.to_vec());
+    let mut logged = ChildSpawnSpec::new(redaction.redact_text(&spec.task));
+    logged.granted = granted.map(<[String]>::to_vec);
     logged.commands = spec.commands.clone();
     logged.cwd = spec.cwd.as_ref().map(|cwd| cwd.display().to_string());
     logged.model = spec.model.clone();
@@ -1495,7 +1832,44 @@ fn spec_json(
         .as_deref()
         .map(|prompt| redaction.redact_text(prompt));
     logged.max_depth = spec.max_depth;
+    logged.instructions = spec
+        .instructions
+        .as_deref()
+        .map(|instructions| redaction.redact_text(instructions));
+    logged.skills = spec
+        .skills
+        .iter()
+        .map(|name| redaction.redact_text(name))
+        .collect();
+    logged.effort.clone_from(&spec.effort);
+    logged.definition.clone_from(&spec.definition);
+    logged.fork = spec.fork;
+    logged.read_only = spec.read_only;
+    logged.limits = spec.limits;
     logged
+}
+
+/// What an agent is opened with: `task`, and otherwise what was recorded when it was
+/// started.
+pub(crate) fn spec_from(recorded: &ChildSpawnSpec, task: String) -> ChildSpec {
+    let mut spec = ChildSpec::new(task)
+        .with_commands(recorded.commands.clone())
+        .with_max_depth(recorded.max_depth)
+        .with_instructions(recorded.instructions.clone())
+        .with_skills(recorded.skills.clone())
+        .with_effort(recorded.effort.clone())
+        .with_definition(recorded.definition.clone())
+        .with_fork(recorded.fork)
+        .with_worktree(recorded.worktree.is_some())
+        .with_read_only(recorded.read_only)
+        .with_allow_unenforced_read_only(recorded.unenforced)
+        .with_limits(recorded.limits);
+    spec.system_prompt.clone_from(&recorded.system_prompt);
+    spec.model.clone_from(&recorded.model);
+    spec.model_role = recorded.model_role.unwrap_or_default();
+    spec.no_tools = recorded.no_tools;
+    spec.cwd = recorded.cwd.as_ref().map(PathBuf::from);
+    spec
 }
 
 /// The commands a spawn actually gave the child, if the log records them.

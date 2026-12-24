@@ -1,0 +1,19 @@
+//! The session connection: how a surface in another process drives a session.
+//!
+//! Protocol: `spec/tech/protocols.md#session-connection`. Its messages are typed in
+//! [`servo_agent_sdk::protocol::connection`]. [`Server`] serves one session to any
+//! number of clients, and [`Client`] is a surface's end. Both work over any stream, and
+//! [`Listener`] and [`Client::connect`] put them on a private Unix socket.
+//!
+//! Nothing here decides when a session runs apart from its surface: a host does, and
+//! this is what it serves.
+
+mod client;
+mod link;
+mod server;
+mod services;
+mod state;
+mod wire;
+
+pub use client::{Answering, Client, Connected, FromHost, HostSaid};
+pub use server::{Left, Listener, Server, socket_path};

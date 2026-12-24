@@ -1,0 +1,1470 @@
+//! The agents a session started: child sessions that work beside it and report back.
+//!
+//! An agent is a job of the session that started it. It has a number there, it is
+//! stopped when that session ends, and its answer arrives by itself. Each time one is
+//! started or continued, a task of its own takes it from the queue to its ending:
+//! it waits for a slot, opens the agent's session, gives it its task, waits until it
+//! has nothing left to do, closes it, and writes the ending in the log of the session
+//! that started it. Between two such stretches an agent is a record and holds nothing
+//! open.
+//!
+//! That log is the only account of a session's agents. What is kept here is the same
+//! account in memory, and a resume fills it in again from there.
+
+mod mail;
+mod record;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use async_trait::async_trait;
+use servo_agent_sdk::{
+    AgentInfo, AgentOutcome, AgentSent, AgentState, BackgroundEntry, ChildHandle, ChildSpawnSpec,
+    ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, ReportedAgent, Result,
+    SessionId, SpendCap, StopKind, TurnId, TurnReason, format_usd, read_only_mark,
+};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
+pub(crate) use mail::{Doorbell, Mail, Report};
+use record::{Owed, Recorded};
+
+use crate::actor::{Settled, Started};
+use crate::background::Background;
+use crate::child::{
+    AgentOpen, By, ChildHost, CurrentSession, Lineage, Place, child_depth, child_hosting,
+    link_child, spec_from, spec_json,
+};
+use crate::clock::now_ms;
+use crate::events::Fanout;
+use crate::spending::{count, count_limited, count_unread, stored_events};
+use crate::tree::{Seat, Tree, Turnstile, Used};
+
+/// What an agent is called when neither the caller nor a definition named it.
+const DEFAULT_LABEL: &str = "agent";
+
+/// Why an agent was told to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// The session that started it asked.
+    Parent,
+    /// The owner asked.
+    Owner,
+    /// A session further up asked.
+    Ancestor,
+    /// The session that started it ended first.
+    ParentEnded,
+    /// Servo is going away.
+    Exiting,
+}
+
+impl Stop {
+    fn state(self) -> AgentState {
+        match self {
+            Self::Exiting => AgentState::Interrupted,
+            _ => AgentState::Stopped,
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Parent => "stopped by the session that started it",
+            Self::Owner => "stopped by the owner",
+            Self::Ancestor => "stopped by a session above the one that started it",
+            Self::ParentEnded => "stopped because the session that started it ended",
+            Self::Exiting => "Servo exited while it worked",
+        }
+    }
+}
+
+/// The agents one session started, and its mail.
+///
+/// Shared by the session, every handle on it, and its background service, so the
+/// numbers it gives out and the agents it lists are the same ones wherever they are
+/// asked for.
+#[derive(Clone, Default)]
+pub struct AgentTable(Arc<Table>);
+
+#[derive(Default)]
+struct Table {
+    agents: Mutex<BTreeMap<u64, Arc<Agent>>>,
+    /// The highest number given out, to an agent or to a process.
+    highest: AtomicU64,
+    mail: Mail,
+    /// What opens and closes these agents, known once there is one.
+    host: OnceLock<Arc<dyn ChildHost>>,
+}
+
+impl fmt::Debug for AgentTable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentTable")
+            .field("agents", &self.all().len())
+            .field("mail", &self.0.mail)
+            .finish()
+    }
+}
+
+/// One agent.
+struct Agent {
+    number: u64,
+    label: String,
+    started_at_ms: u64,
+    seat: Seat,
+    cell: Mutex<Cell>,
+    /// The state again, for whoever waits on it.
+    changed: watch::Sender<AgentState>,
+}
+
+/// What changes about an agent.
+struct Cell {
+    state: AgentState,
+    reason: Option<String>,
+    /// What it was last told to do.
+    task: String,
+    /// What it may do, as the log records it.
+    spec: ChildSpawnSpec,
+    session: Option<SessionId>,
+    model: Option<String>,
+    /// Told while it had no open session.
+    waiting: Vec<String>,
+    /// Its session, while it works.
+    open: Option<Arc<Open>>,
+    /// The agents it started itself, once anyone needed them.
+    below: Option<AgentTable>,
+    /// This process has had its session open. Until then `below` is only what its log
+    /// says, with nothing in it settled or told.
+    opened: bool,
+    /// The caller that started it takes the answer.
+    awaited: bool,
+    stop: CancellationToken,
+    stopped: Option<Stop>,
+    answer: Option<String>,
+    turn: Option<TurnId>,
+    /// What the host said about the work once it ended.
+    notes: Vec<String>,
+    /// The files it changed in its worktree.
+    files: Vec<String>,
+    /// Its worktree was seen to when the session that started it ended.
+    retired: bool,
+    ended_at_ms: Option<u64>,
+}
+
+/// An agent's session while it works.
+struct Open {
+    started: Started,
+    lineage: Lineage,
+    fanout: Arc<Fanout>,
+    background: Option<Arc<Background>>,
+}
+
+impl Open {
+    /// End the session's intake if it has nothing left to do or to read since the turn
+    /// `judged` ended.
+    fn end_if_quiet(&self, judged: Option<&TurnId>) -> bool {
+        // Asked before the intake is locked. A wake that fires locks the two the other
+        // way round, and one that has fired has counted its turn by the time it is no
+        // longer pending.
+        let woken = self
+            .background
+            .as_ref()
+            .is_some_and(|background| background.has_pending_wake());
+        let agents = &self.lineage.hosting.place().agents;
+        // An answer in its mail counted a turn before it was put there. One that is left
+        // when no turn is counted is one a hook would not have it read.
+        !woken && self.started.end_if_quiet(judged, || agents.live() == 0)
+    }
+}
+
+/// What a message to an agent meets.
+enum Reached {
+    Queued,
+    Open(Arc<Open>),
+    /// Its session is closed or closing, and its ending is not written yet.
+    Closing,
+    Ended,
+}
+
+/// How one stretch of an agent's work ended.
+struct Ending {
+    state: AgentState,
+    reason: Option<String>,
+    answer: Option<String>,
+    turn: Option<TurnId>,
+}
+
+impl Ending {
+    fn new(state: AgentState, reason: Option<String>) -> Self {
+        Self {
+            state,
+            reason,
+            answer: None,
+            turn: None,
+        }
+    }
+
+    /// The same ending, with what the last turn left.
+    fn after(mut self, settled: &Settled) -> Self {
+        if let Some(last) = &settled.last {
+            self.turn = Some(last.turn_id.clone());
+            self.answer = Some(last.text.clone()).filter(|text| !text.trim().is_empty());
+        }
+        self
+    }
+}
+
+impl AgentTable {
+    /// The session's mail.
+    pub(crate) fn mail(&self) -> &Mail {
+        &self.0.mail
+    }
+
+    /// A number nothing in this session has had, above `floor`.
+    pub(crate) fn next_number(&self, floor: u64) -> Result<u64> {
+        self.saw(floor);
+        self.0
+            .highest
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |highest| {
+                highest.checked_add(1)
+            })
+            .map(|highest| highest + 1)
+            .map_err(|_| Error::Other("this session has no job ids left".to_owned()))
+    }
+
+    /// Keep `number` from being given out again.
+    pub(crate) fn saw(&self, number: u64) {
+        self.0.highest.fetch_max(number, Ordering::SeqCst);
+    }
+
+    /// How many are queued or working.
+    #[must_use]
+    pub fn live(&self) -> usize {
+        self.all()
+            .iter()
+            .filter(|agent| agent.changed.borrow().is_live())
+            .count()
+    }
+
+    /// Whether an answer waits that the session has not read.
+    #[must_use]
+    pub fn has_unread(&self) -> bool {
+        self.mail().waiting()
+    }
+
+    /// The agents as the background service lists them.
+    pub(crate) fn entries(&self) -> Vec<BackgroundEntry> {
+        self.all()
+            .iter()
+            .map(|agent| {
+                let cell = agent.cell();
+                BackgroundEntry::agent(
+                    agent.number.to_string(),
+                    agent.label.clone(),
+                    cell.state,
+                    agent.started_at_ms,
+                    cell.ended_at_ms,
+                )
+                .with_note(
+                    read_only_mark(cell.spec.read_only, !cell.spec.unenforced).map(str::to_owned),
+                )
+            })
+            .collect()
+    }
+
+    /// Have the answers of this session's agents start no turn before the agents `ids`
+    /// have ended. With none, each answer starts its own again.
+    pub(crate) fn wake_on(&self, ids: &[String]) {
+        self.mail().wait_for(ids.iter().cloned());
+        // One that ended just before this was written down is not waited for.
+        for id in ids {
+            if self.watch(id).is_none_or(|state| !state.borrow().is_live()) {
+                drop(self.mail().over(id));
+            }
+        }
+    }
+
+    /// The state of agent `id`, to wait on.
+    pub(crate) fn watch(&self, id: &str) -> Option<watch::Receiver<AgentState>> {
+        let agent = self.get(id.parse().ok()?)?;
+        Some(agent.changed.subscribe())
+    }
+
+    /// Stop every agent, wait until they have ended, and take down what they leave
+    /// for a session that goes on.
+    pub(crate) async fn stop_all(&self, why: Stop) {
+        let agents = self.all();
+        for agent in &agents {
+            agent.ask_to_stop(why);
+        }
+        for agent in &agents {
+            agent.ended().await;
+        }
+        let Some(host) = self.0.host.get() else {
+            return;
+        };
+        for agent in &agents {
+            let spec = {
+                let mut cell = agent.cell();
+                // A driver and its session both end what the session started.
+                let done = std::mem::replace(&mut cell.retired, true);
+                (!done && cell.spec.worktree.is_some()).then(|| cell.spec.clone())
+            };
+            if let Some(spec) = spec {
+                host.retire_agent(&spec).await;
+            }
+        }
+    }
+
+    fn all(&self) -> Vec<Arc<Agent>> {
+        self.agents().values().cloned().collect()
+    }
+
+    fn get(&self, number: u64) -> Option<Arc<Agent>> {
+        self.agents().get(&number).cloned()
+    }
+
+    fn insert(&self, agent: Arc<Agent>) {
+        self.saw(agent.number);
+        self.agents().insert(agent.number, agent);
+    }
+
+    fn agents(&self) -> MutexGuard<'_, BTreeMap<u64, Arc<Agent>>> {
+        self.0.agents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The agents a stored log names, as it leaves them. Nothing is written: this is
+    /// for looking at a session that is not open.
+    fn stored(tree: &Tree, events: &[Event]) -> Self {
+        let table = Self::default();
+        for recorded in record::recorded(events).into_values() {
+            table.insert(Arc::new(Agent::stored(tree, recorded)));
+        }
+        table
+    }
+}
+
+impl Agent {
+    fn new(
+        number: u64,
+        label: String,
+        seat: Seat,
+        task: String,
+        spec: ChildSpawnSpec,
+        awaited: bool,
+    ) -> Self {
+        let (changed, _) = watch::channel(AgentState::Queued);
+        seat.stands(AgentState::Queued);
+        Self {
+            number,
+            label,
+            started_at_ms: now_ms(),
+            seat,
+            cell: Mutex::new(Cell {
+                state: AgentState::Queued,
+                reason: None,
+                task,
+                spec,
+                session: None,
+                model: None,
+                waiting: Vec::new(),
+                open: None,
+                below: None,
+                opened: false,
+                awaited,
+                stop: CancellationToken::new(),
+                stopped: None,
+                answer: None,
+                turn: None,
+                notes: Vec::new(),
+                files: Vec::new(),
+                retired: false,
+                ended_at_ms: None,
+            }),
+            changed,
+        }
+    }
+
+    fn stored(tree: &Tree, recorded: Recorded) -> Self {
+        let state = recorded.state.unwrap_or(AgentState::Interrupted);
+        let retired = recorded.unmade();
+        let (changed, _) = watch::channel(state);
+        Self {
+            number: recorded.number,
+            label: recorded.label,
+            started_at_ms: recorded.started_at_ms,
+            seat: tree.seat(),
+            cell: Mutex::new(Cell {
+                state,
+                reason: None,
+                task: recorded.spec.task.clone(),
+                spec: recorded.spec,
+                session: recorded.session,
+                model: None,
+                waiting: Vec::new(),
+                open: None,
+                below: None,
+                opened: false,
+                awaited: false,
+                stop: CancellationToken::new(),
+                stopped: None,
+                answer: None,
+                turn: recorded.turn,
+                notes: Vec::new(),
+                files: Vec::new(),
+                retired,
+                ended_at_ms: recorded.ended_at_ms,
+            }),
+            changed,
+        }
+    }
+
+    fn cell(&self) -> MutexGuard<'_, Cell> {
+        self.cell.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn state(&self) -> AgentState {
+        *self.changed.borrow()
+    }
+
+    /// Where a message to it goes now. One that is waiting for a slot keeps it for
+    /// when it starts.
+    fn take_message(&self, message: &str) -> Reached {
+        let mut cell = self.cell();
+        match (cell.state, &cell.open) {
+            // It is on its way out, and what it is told now it would not read.
+            (AgentState::Queued | AgentState::Running, _) if cell.stop.is_cancelled() => {
+                Reached::Closing
+            }
+            (AgentState::Queued, _) => {
+                cell.waiting.push(message.to_owned());
+                Reached::Queued
+            }
+            (AgentState::Running, Some(open)) => Reached::Open(Arc::clone(open)),
+            (AgentState::Running, None) => Reached::Closing,
+            _ => Reached::Ended,
+        }
+    }
+
+    /// Ask a live agent to stop. The first to ask is who it was stopped by.
+    fn ask_to_stop(&self, why: Stop) {
+        let mut cell = self.cell();
+        if cell.state.is_live() {
+            cell.stopped.get_or_insert(why);
+            cell.stop.cancel();
+        }
+    }
+
+    /// Wait until it is neither queued nor working.
+    async fn ended(&self) {
+        let mut changed = self.changed.subscribe();
+        // The sender is this agent, so the channel cannot close while it waits.
+        let _ = changed.wait_for(|state| !state.is_live()).await;
+    }
+
+    /// The agents this one started, read from its log when it is not open.
+    async fn below(&self, host: &Arc<dyn ChildHost>, tree: &Tree) -> AgentTable {
+        let session = {
+            let cell = self.cell();
+            if let Some(below) = &cell.below {
+                return below.clone();
+            }
+            cell.session.clone()
+        };
+        let Some(session) = session else {
+            return AgentTable::default();
+        };
+        // One that cannot be read is tried again the next time, and what it used stays
+        // to be counted, so no limit is judged without it.
+        let Ok(events) = stored_events(host, &session).await else {
+            return AgentTable::default();
+        };
+        count(tree, host, &session, &events);
+        let below = AgentTable::stored(tree, &events);
+        self.cell().below.get_or_insert(below).clone()
+    }
+
+    async fn describe(
+        &self,
+        host: &Arc<dyn ChildHost>,
+        tree: &Tree,
+        id: String,
+        depth: u8,
+    ) -> AgentInfo {
+        // Its own log, and those below it, are read once if this process has not
+        // seen it work: what it used is counted from there.
+        self.below(host, tree).await;
+        let (info, open) = {
+            let cell = self.cell();
+            let info = AgentInfo::new(id, self.label.clone(), cell.task.clone(), cell.state)
+                .with_reason(cell.reason.clone())
+                .with_definition(
+                    cell.spec
+                        .definition
+                        .as_ref()
+                        .map(|definition| definition.name.clone()),
+                )
+                .with_session_id(cell.session.clone())
+                .with_depth(depth)
+                .with_model(cell.model.clone().or_else(|| cell.spec.model.clone()))
+                .with_effort(cell.spec.effort.clone())
+                .with_limits(cell.spec.limits)
+                .with_started_at_ms(self.started_at_ms)
+                .with_ended_at_ms(cell.ended_at_ms)
+                .with_read_only(cell.spec.read_only)
+                .with_enforced(!cell.spec.unenforced)
+                .with_branch(
+                    cell.spec
+                        .worktree
+                        .as_ref()
+                        .map(|worktree| worktree.branch.clone()),
+                );
+            (info, cell.open.clone())
+        };
+        if let Some(session) = &info.session_id {
+            // One that cannot be read leaves the figures low, which is all a listing
+            // can do about it.
+            let _ = count_unread(tree, session).await;
+        }
+        let used = used_by(tree, info.session_id.as_ref());
+        with_use(info, used).with_activity(open.and_then(|open| open.fanout.activity()))
+    }
+}
+
+/// What an agent and everything below it used, which is nothing before it has a
+/// session.
+fn used_by(tree: &Tree, session: Option<&SessionId>) -> Used {
+    session
+        .map(|session| tree.used(session))
+        .unwrap_or_default()
+}
+
+fn with_use(info: AgentInfo, used: Used) -> AgentInfo {
+    info.with_requests(used.requests)
+        .with_tokens(used.tokens)
+        .with_cost_micros(used.cost_micros)
+}
+
+/// Start an agent below `lineage`'s session.
+pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<AgentHandle> {
+    // Held until the agent is in the log, so a shutdown that begins now waits for it.
+    let building = lineage.children.begin_build()?;
+    let hosting = &lineage.hosting;
+    let place = hosting.place();
+    // The settings it was read from are those of this session's directory, which can
+    // say less than what this session was itself started under.
+    if let Some(most) = place.max_depth {
+        spec.max_depth = spec.max_depth.min(most);
+    }
+    let depth = child_depth(hosting, &spec)?;
+    if spec.task.trim().is_empty() {
+        return Err(Error::Invalid("an agent needs a task".to_owned()));
+    }
+    if !hosting.identity().ensure_created(&lineage.emitter) {
+        return Err(Error::Invalid(format!(
+            "session {} is still opening and cannot be named yet: no agent was started",
+            hosting.id()
+        )));
+    }
+    let max_running = spec.max_running.filter(|_| hosting.depth() == 0);
+    if let Some(slots) = max_running {
+        place.tree.set_slots(slots);
+    }
+    // What a read-only session starts is read-only, whatever it asked for.
+    spec.read_only |= place.read_only;
+    let lent = lineage.lend();
+    // Enough of its place to see the limits above it.
+    let in_tree = Place {
+        tree: place.tree.clone(),
+        ..Place::default()
+    };
+    let setup = lineage
+        .host
+        .prepare_agent(&lineage.request(&lent, &spec, depth, in_tree))
+        .await?;
+
+    let number = match hosting.background() {
+        Some(background) => background
+            .next_id(0)
+            .await?
+            .parse()
+            .map_err(|error| Error::Other(format!("the agent has no number: {error}")))?,
+        None => place.agents.next_number(0)?,
+    };
+    let label = spec.label.clone().unwrap_or_else(|| {
+        spec.definition.as_ref().map_or_else(
+            || DEFAULT_LABEL.to_owned(),
+            |definition| definition.name.clone(),
+        )
+    });
+    let label = lent.redaction.redact_text(&label);
+    let mut recorded = spec_json(&spec, None, &lent.redaction);
+    recorded.worktree = setup.worktree.clone();
+    recorded.unenforced = setup.unenforced;
+    recorded.max_running = max_running;
+    lineage.emitter.commit(CommittedPayload::AgentQueued {
+        id: number.to_string(),
+        label: label.clone(),
+        spec: recorded.clone(),
+    });
+    if let Some(error) = lineage.emitter.failure() {
+        lineage.host.forget_agent(&recorded).await;
+        return Err(Error::Other(format!(
+            "the agent was not started: the session log could not be written: {error}"
+        )));
+    }
+    let _ = place.agents.0.host.set(Arc::clone(&lineage.host));
+    let agent = Arc::new(Agent::new(
+        number,
+        label,
+        place.tree.seat(),
+        spec.task.clone(),
+        recorded,
+        spec.awaited,
+    ));
+    place.agents.insert(Arc::clone(&agent));
+    drop(building);
+    if lineage.by == By::Owner {
+        place.agents.mail().note(format!(
+            "The owner started agent {number} ({}): {}",
+            agent.label, spec.task
+        ));
+    }
+    put_to_work(lineage, &agent);
+    Ok(AgentHandle {
+        parent: Some(lineage.clone()),
+        host: Arc::clone(&lineage.host),
+        tree: place.tree.clone(),
+        agent,
+        id: number.to_string(),
+        depth,
+        above: false,
+        by: lineage.by,
+        start_notes: setup.notes,
+    })
+}
+
+/// Take over the agents a resumed session's log names: end the ones a crash cut off,
+/// and leave every answer that was never delivered for the owner's next turn.
+/// Nothing starts again by itself.
+pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
+    let place = lineage.hosting.place();
+    count(&place.tree, &lineage.host, lineage.hosting.id(), events);
+    let recorded = record::recorded(events);
+    if recorded.is_empty() {
+        return;
+    }
+    // Nothing else says it before the next agent is started, and one that is only
+    // continued takes a slot too.
+    if lineage.hosting.depth() == 0
+        && let Some(slots) = recorded
+            .values()
+            .rev()
+            .find_map(|stored| stored.spec.max_running)
+    {
+        place.tree.set_slots(slots);
+    }
+    let _ = place.agents.0.host.set(Arc::clone(&lineage.host));
+    for mut stored in recorded.into_values() {
+        let cut_off = stored.state.is_none();
+        let latest = cut_off || stored.owed.last().is_some_and(|owed| !owed.continued);
+        let (number, label) = (stored.number, stored.label.clone());
+        let mut facts = Vec::new();
+        let mut files = Vec::new();
+        if cut_off && let Some(session) = &stored.session {
+            retire_below(&lineage.host, session).await;
+        }
+        // Closed already when it ended and nobody was told: closing it again changes
+        // nothing and says what is there.
+        if latest && stored.spec.worktree.is_some() && !stored.unmade() {
+            let work = lineage.host.close_agent(&stored.spec).await;
+            facts = work.facts;
+            files = work.files;
+        }
+        let session = stored.session.clone();
+        // What cannot be read has no words to tell, and is told as that.
+        let said = match &session {
+            Some(session) if cut_off || !stored.owed.is_empty() => {
+                stored_events(&lineage.host, session)
+                    .await
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        if cut_off {
+            let turn = record::turn_since(&said, stored.turn.as_ref());
+            stored.state = Some(AgentState::Interrupted);
+            lineage.emitter.commit(CommittedPayload::AgentEnded {
+                id: number.to_string(),
+                state: AgentState::Interrupted,
+                child_id: session.clone(),
+                turn: turn.clone(),
+                reported: false,
+            });
+            stored.owed.push(Owed {
+                state: AgentState::Interrupted,
+                turn: turn.clone(),
+                after: std::mem::replace(&mut stored.turn, turn),
+                continued: false,
+            });
+        }
+        let owed = std::mem::take(&mut stored.owed);
+        let agent = Arc::new(Agent::stored(&place.tree, stored));
+        place.agents.insert(Arc::clone(&agent));
+        if owed.is_empty() {
+            continue;
+        }
+        let info = agent
+            .describe(&lineage.host, &place.tree, number.to_string(), 0)
+            .await;
+        facts.insert(0, headline(&info, &label));
+        for owed in owed {
+            let answer = record::words_for(&said, &owed);
+            let (facts, reason, files) = if owed.continued {
+                (
+                    vec![continued(number, &label, owed.state)],
+                    None,
+                    Vec::new(),
+                )
+            } else {
+                agent.cell().answer.clone_from(&answer);
+                let reason = cut_off.then(|| Stop::Exiting.reason());
+                (
+                    std::mem::take(&mut facts),
+                    reason,
+                    std::mem::take(&mut files),
+                )
+            };
+            drop(place.agents.mail().post(Report {
+                agent: ReportedAgent::new(number.to_string(), session.clone(), owed.turn),
+                facts,
+                words: words(reason, answer.as_deref(), &files),
+                wakes: false,
+            }));
+        }
+    }
+}
+
+/// Take down the worktrees of what an agent that a crash cut off had started. They
+/// ended with it, and nobody else would look at them until it is continued. Before its
+/// own, because theirs were made from it.
+fn retire_below<'a>(
+    host: &'a Arc<dyn ChildHost>,
+    session: &'a SessionId,
+) -> futures::future::BoxFuture<'a, ()> {
+    Box::pin(async move {
+        // What cannot be read is left as it is, and is settled if it is continued.
+        let events = stored_events(host, session).await.unwrap_or_default();
+        for below in record::recorded(&events).into_values() {
+            if below.state.is_none()
+                && let Some(session) = &below.session
+            {
+                retire_below(host, session).await;
+            }
+            if below.spec.worktree.is_some() && !below.unmade() {
+                host.retire_agent(&below.spec).await;
+            }
+        }
+    })
+}
+
+/// Run one stretch of an agent's work on the session's own runtime.
+fn put_to_work(lineage: &Lineage, agent: &Arc<Agent>) {
+    let (lineage, agent) = (lineage.clone(), Arc::clone(agent));
+    let children = lineage.children.clone();
+    children.spawn_driver(async move {
+        // An agent whose task died is one its parent would wait for without end.
+        let ending =
+            futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(work(&lineage, &agent)))
+                .await
+                .unwrap_or_else(|_| {
+                    Ending::new(
+                        AgentState::Failed,
+                        Some("the agent panicked; this is a servo bug".to_owned()),
+                    )
+                });
+        finish(&lineage, &agent, ending).await;
+    });
+}
+
+/// From the queue to the last turn.
+async fn work(lineage: &Lineage, agent: &Arc<Agent>) -> Ending {
+    let stop = agent.cell().stop.clone();
+    tokio::select! {
+        biased;
+        () = stop.cancelled() => return stopped(agent),
+        () = agent.seat.take(Turnstile::Starting) => {}
+    }
+    let open = match open(lineage, agent).await {
+        Ok(open) => open,
+        Err(_) if lineage.children.is_stopping() => {
+            agent.ask_to_stop(Stop::Exiting);
+            return stopped(agent);
+        }
+        Err(error) => return Ending::new(AgentState::Failed, Some(error.to_string())),
+    };
+    // Taken in one step with the session becoming reachable: a message sent now
+    // either joins the task or reaches the session, and is not left in between.
+    let first = {
+        let mut cell = agent.cell();
+        cell.open = Some(Arc::clone(&open));
+        cell.state = AgentState::Running;
+        let mut words = vec![cell.task.clone()];
+        words.append(&mut cell.waiting);
+        words.join("\n\n")
+    };
+    agent.seat.stands(AgentState::Running);
+    agent.changed.send_replace(AgentState::Running);
+
+    let ending = match open.started.tell(&first).await {
+        Ok(true) => follow(lineage, agent, &open, &stop).await,
+        Ok(false) => ended_early(lineage, agent),
+        Err(error) => Ending::new(AgentState::Failed, Some(error.to_string())),
+    };
+    let reason = match ending.state {
+        AgentState::Finished => EndReason::Completed,
+        AgentState::Stopped | AgentState::Interrupted => EndReason::Interrupted,
+        _ => EndReason::Error,
+    };
+    // Its jobs and its own agents end with it, and its log is let go of, before
+    // anyone is told: a message can then open it again.
+    let _ = open.started.closer.close(reason).await;
+    agent.cell().open = None;
+    ending
+}
+
+/// Follow a working agent until it has nothing left to do or something ends it.
+async fn follow(
+    lineage: &Lineage,
+    agent: &Arc<Agent>,
+    open: &Arc<Open>,
+    stop: &CancellationToken,
+) -> Ending {
+    loop {
+        let settled = tokio::select! {
+            biased;
+            () = stop.cancelled() => return stopped(agent),
+            settled = open.started.settled() => settled,
+        };
+        if settled.ended {
+            return ended_early(lineage, agent).after(&settled);
+        }
+        if let Some(ending) = verdict(&settled) {
+            return ending.after(&settled);
+        }
+        let place = open.lineage.hosting.place();
+        // The turn is over and went well. What is left is to find that nothing else
+        // is coming, in the one step that also keeps anything else from coming.
+        let judged = settled.last.as_ref().map(|last| &last.turn_id);
+        let look = || {
+            if open.end_if_quiet(judged) {
+                return Some(true);
+            }
+            // Another turn runs, or ran while nobody looked: it is judged first.
+            if open.started.busy() || open.started.last_turn().as_ref() != judged {
+                return Some(false);
+            }
+            // Its own agents need slots to move, so it does not sit on one.
+            if place.agents.live() > 0 {
+                agent.seat.release();
+            }
+            None
+        };
+        let quiet = tokio::select! {
+            biased;
+            () = stop.cancelled() => return stopped(agent),
+            quiet = open.started.until(look) => quiet,
+        };
+        if quiet {
+            return Ending::new(AgentState::Finished, None).after(&settled);
+        }
+    }
+}
+
+/// How a turn that ended ends the agent, or `None` when it may go on.
+fn verdict(settled: &Settled) -> Option<Ending> {
+    let last = settled.last.as_ref()?;
+    match last.reason {
+        TurnReason::Completed => None,
+        TurnReason::Interrupted => Some(Ending::new(
+            AgentState::Stopped,
+            Some("its turn was interrupted".to_owned()),
+        )),
+        TurnReason::Stopped => {
+            let by = last.stopped_by.as_ref();
+            let reason = by.map(|by| by.reason.clone());
+            match by.and_then(|by| by.kind.as_ref()).map(StopKind::as_str) {
+                Some(StopKind::LIMIT) => Some(Ending::new(AgentState::Limited, reason)),
+                Some(StopKind::HOOK_FAULT) => Some(Ending::new(AgentState::Failed, reason)),
+                // A plugin that ended the turn on purpose ended it well.
+                _ => None,
+            }
+        }
+        _ => Some(Ending::new(
+            AgentState::Failed,
+            Some(
+                settled
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "its turn failed".to_owned()),
+            ),
+        )),
+    }
+}
+
+fn stopped(agent: &Agent) -> Ending {
+    let why = agent.cell().stopped.unwrap_or(Stop::Parent);
+    Ending::new(why.state(), Some(why.reason().to_owned()))
+}
+
+/// The session ended without being asked to by this module.
+fn ended_early(lineage: &Lineage, agent: &Agent) -> Ending {
+    if lineage.children.is_stopping() {
+        agent.ask_to_stop(Stop::Exiting);
+        return stopped(agent);
+    }
+    Ending::new(
+        AgentState::Failed,
+        Some("its session ended unexpectedly".to_owned()),
+    )
+}
+
+/// Open the agent's session and start driving it.
+async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
+    let building = lineage.children.begin_build()?;
+    let parent = lineage.hosting.place();
+    let depth = lineage.hosting.depth().saturating_add(1);
+    let (task, recorded, stored, below) = {
+        let cell = agent.cell();
+        (
+            cell.task.clone(),
+            cell.spec.clone(),
+            cell.session.clone(),
+            cell.below.clone().filter(|_| cell.opened),
+        )
+    };
+    // One whose log this process has not taken over has endings of its own to settle.
+    let unsettled = stored.is_some() && below.is_none();
+    let place = Place {
+        tree: parent.tree.clone(),
+        seat: Some(agent.seat.clone()),
+        agents: below.unwrap_or_default(),
+        read_only: recorded.read_only,
+        max_depth: Some(recorded.max_depth),
+    };
+    let spec = spec_from(&recorded, task);
+    let lent = lineage.lend();
+    let opened = Arc::clone(&lineage.host)
+        .open_agent(AgentOpen {
+            child: lineage.request(&lent, &spec, depth, place.clone()),
+            recorded: &recorded,
+            session: stored.as_ref(),
+        })
+        .await?;
+    let mut session = opened.session;
+    let commands = session.commands();
+    if stored.is_none() {
+        let mut linked = recorded.clone();
+        linked.granted = Some(commands.clone());
+        link_child(
+            lineage,
+            &mut session,
+            linked,
+            Some(agent.number.to_string()),
+        )
+        .await?;
+    }
+    parent.tree.join(
+        session.id(),
+        Some(lineage.hosting.id()),
+        SpendCap::from(recorded.limits),
+    );
+    let history = opened.fanout.committed();
+    count(&parent.tree, &lineage.host, session.id(), &history);
+    {
+        let mut cell = agent.cell();
+        cell.session = Some(session.id().clone());
+        cell.model = Some(session.model_selector());
+        cell.below = Some(place.agents.clone());
+        cell.opened = true;
+        if cell.spec.granted.is_none() {
+            cell.spec.granted = Some(commands.clone());
+        }
+    }
+    let hosting = child_hosting(&session, depth, commands).with_place(place.clone());
+    let emitter = session.emitter().clone();
+    let background = session.background();
+    let below = Lineage {
+        hosting: hosting.clone(),
+        host: Arc::clone(&lineage.host),
+        emitter: emitter.clone(),
+        children: lineage.children.clone(),
+        by: By::Model,
+    };
+    if unsettled {
+        Box::pin(resume(&below, &history)).await;
+    }
+    for note in opened.notes {
+        place.agents.mail().note(note);
+    }
+    let hosted = CurrentSession::handle(
+        hosting,
+        Arc::clone(&lineage.host),
+        emitter,
+        lineage.children.clone(),
+    );
+    let interrupt = CancellationToken::new();
+    let (started, task) = crate::actor::launch(
+        session,
+        hosted,
+        lineage.children.clone(),
+        Some(Arc::clone(&opened.fanout)),
+        false,
+        Some(interrupt.clone()),
+    );
+    lineage.children.started(task, interrupt);
+    drop(building);
+    Ok(Arc::new(Open {
+        started,
+        lineage: below,
+        fanout: opened.fanout,
+        background,
+    }))
+}
+
+/// Write the ending down, and leave the answer for whoever is owed it.
+async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
+    let hosting = &lineage.hosting;
+    let place = hosting.place();
+    // Nothing below asks the model, so the slot is somebody else's already.
+    agent.seat.release();
+    let (spec, session, stopped, awaited) = {
+        let mut cell = agent.cell();
+        cell.open = None;
+        (
+            cell.spec.clone(),
+            cell.session.clone(),
+            cell.stopped,
+            cell.awaited,
+        )
+    };
+    let work = if spec.worktree.is_some() {
+        lineage.host.close_agent(&spec).await
+    } else {
+        AgentWork::default()
+    };
+    // One that finished before the stop reached it has an answer nobody has heard.
+    let reported =
+        awaited || (stopped == Some(Stop::Parent) && ending.state == AgentState::Stopped);
+    let id = agent.number.to_string();
+    lineage.emitter.commit(CommittedPayload::AgentEnded {
+        id: id.clone(),
+        state: ending.state,
+        child_id: session.clone(),
+        turn: ending.turn.clone(),
+        reported,
+    });
+    let report = (!reported).then(|| {
+        let info = AgentInfo::new(id.clone(), agent.label.clone(), "", ending.state)
+            .with_reason(ending.reason.clone());
+        let info = with_use(info, used_by(&place.tree, session.as_ref()));
+        let mut facts = vec![headline(&info, &agent.label)];
+        facts.extend(work.facts.iter().cloned());
+        Report {
+            agent: ReportedAgent::new(id, session.clone(), ending.turn.clone()),
+            facts,
+            words: words(
+                ending.reason.as_deref(),
+                ending.answer.as_deref(),
+                &work.files,
+            ),
+            // The owner who stopped one is at the session already. An agent that is
+            // waiting for this one has nobody else to tell it.
+            wakes: match stopped {
+                Some(Stop::Owner) => hosting.depth() > 0,
+                Some(Stop::ParentEnded | Stop::Exiting) => false,
+                _ => true,
+            },
+        }
+    });
+    // Counted before the agent stops being live, so the session never looks as if
+    // it had neither an agent to wait for nor an answer to read.
+    let posted = match report {
+        Some(report) => place.agents.mail().post(report),
+        None => place.agents.mail().over(&agent.number.to_string()),
+    };
+    {
+        let mut cell = agent.cell();
+        cell.state = ending.state;
+        cell.reason = ending.reason;
+        cell.answer = ending.answer;
+        cell.turn = ending.turn;
+        cell.ended_at_ms = Some(now_ms());
+        cell.notes = work.facts;
+        cell.files = work.files;
+        cell.awaited = false;
+    }
+    agent.seat.stands(ending.state);
+    agent.changed.send_replace(ending.state);
+    drop(posted);
+    // A wake may have been asked for since the answer was put there.
+    drop(place.agents.mail().over(&agent.number.to_string()));
+    if reported {
+        place.agents.mail().stir();
+    }
+}
+
+/// `label` as a name in Servo's own message. A model chose it, so it may not be a
+/// sentence there.
+fn name(label: &str) -> String {
+    const LONGEST: usize = 40;
+    let mut name = String::new();
+    for letter in label.chars().take(LONGEST) {
+        if letter.is_alphanumeric() || matches!(letter, '_' | '.') {
+            name.push(letter);
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    name
+}
+
+/// How an ending is put after the agent's name.
+fn how(state: AgentState) -> &'static str {
+    match state {
+        AgentState::Finished => "finished",
+        AgentState::Failed => "failed",
+        AgentState::Limited => "was stopped by a limit",
+        AgentState::Interrupted => "was cut off when Servo exited",
+        _ => "was stopped",
+    }
+}
+
+/// What Servo says about an ending that others followed. What it had used by then is
+/// not written down, so it is left out.
+fn continued(number: u64, label: &str, state: AgentState) -> String {
+    format!(
+        "agent {number} ({}) {} before it was given more to do",
+        name(label),
+        how(state)
+    )
+}
+
+/// What Servo says about an ending, in facts it knows itself.
+fn headline(info: &AgentInfo, label: &str) -> String {
+    let plural = |count: u64, one: &str| {
+        if count == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{count} {one}s")
+        }
+    };
+    // Less than this prints as nothing, which says no more than leaving it out.
+    let cost = info
+        .cost_micros
+        .filter(|micros| *micros >= 50)
+        .map_or_else(String::new, |micros| {
+            format!(", costing {}", format_usd(micros as f64 / 1_000_000.0))
+        });
+    format!(
+        "agent {} ({}) {} after {} and {}{cost}",
+        info.id,
+        name(label),
+        how(info.state),
+        plural(info.requests, "request"),
+        plural(info.tokens, "token"),
+    )
+}
+
+/// What is not Servo's to vouch for: why it failed, what it said, and the names of
+/// the files it changed.
+fn words(reason: Option<&str>, answer: Option<&str>, files: &[String]) -> String {
+    let mut parts = Vec::new();
+    if let Some(reason) = reason {
+        parts.push(format!("Why it ended: {reason}"));
+    }
+    match answer {
+        Some(answer) => parts.push(answer.to_owned()),
+        None => parts.push("It gave no answer.".to_owned()),
+    }
+    if !files.is_empty() {
+        parts.push(format!("Files changed:\n{}", files.join("\n")));
+    }
+    parts.join("\n\n")
+}
+
+/// What an agent left behind in its worktree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentWork {
+    /// Lines Servo vouches for: the branch, how much changed, and the command that
+    /// takes the work.
+    pub facts: Vec<String>,
+    /// The files it changed. A command named them, so they are not vouched for.
+    pub files: Vec<String>,
+}
+
+/// Every agent below `lineage`'s session, each one's own right after it.
+pub(crate) async fn list(lineage: &Lineage) -> Vec<AgentInfo> {
+    let place = lineage.hosting.place();
+    let mut out = Vec::new();
+    list_below(
+        &lineage.host,
+        &place.tree,
+        &place.agents,
+        "",
+        lineage.hosting.depth(),
+        &mut out,
+    )
+    .await;
+    out
+}
+
+fn list_below<'a>(
+    host: &'a Arc<dyn ChildHost>,
+    tree: &'a Tree,
+    table: &'a AgentTable,
+    prefix: &'a str,
+    depth: u8,
+    out: &'a mut Vec<AgentInfo>,
+) -> futures::future::BoxFuture<'a, ()> {
+    Box::pin(async move {
+        for agent in table.all() {
+            let id = format!("{prefix}{}", agent.number);
+            let depth = depth.saturating_add(1);
+            out.push(agent.describe(host, tree, id.clone(), depth).await);
+            let below = agent.below(host, tree).await;
+            list_below(host, tree, &below, &format!("{id}."), depth, out).await;
+        }
+    })
+}
+
+/// The agent `lineage`'s session calls `id`: its own by number, and one further down
+/// by the numbers on the way to it.
+pub(crate) async fn find(lineage: &Lineage, id: &str) -> Option<AgentHandle> {
+    let place = lineage.hosting.place();
+    let mut parent = Some(lineage.clone());
+    let mut table = place.agents.clone();
+    let mut depth = lineage.hosting.depth();
+    let mut steps = id.split('.').peekable();
+    let mut above = false;
+    while let Some(step) = steps.next() {
+        let agent = table.get(step.parse().ok()?)?;
+        depth = depth.saturating_add(1);
+        if steps.peek().is_none() {
+            return Some(AgentHandle {
+                parent,
+                host: Arc::clone(&lineage.host),
+                tree: place.tree.clone(),
+                agent,
+                id: id.to_owned(),
+                depth,
+                above,
+                by: lineage.by,
+                start_notes: Vec::new(),
+            });
+        }
+        table = agent.below(&lineage.host, &place.tree).await;
+        parent = agent.cell().open.as_ref().map(|open| open.lineage.clone());
+        above = true;
+    }
+    None
+}
+
+/// One agent, as `by` can reach it.
+pub(crate) struct AgentHandle {
+    /// The session that started it, when that one is open.
+    parent: Option<Lineage>,
+    host: Arc<dyn ChildHost>,
+    tree: Tree,
+    agent: Arc<Agent>,
+    id: String,
+    depth: u8,
+    /// Whether the caller is further up than the session that started it.
+    above: bool,
+    by: By,
+    start_notes: Vec<String>,
+}
+
+impl AgentHandle {
+    fn stop_by(&self) -> Stop {
+        match (self.by, self.above) {
+            (By::Owner, _) => Stop::Owner,
+            (By::Model, true) => Stop::Ancestor,
+            (By::Model, false) => Stop::Parent,
+        }
+    }
+
+    /// Tell the session that started the agent what someone else said to it.
+    fn note_message(&self, message: &str) {
+        let by = self.stop_by();
+        if by == Stop::Parent {
+            return;
+        }
+        let agent = format!("agent {} ({})", self.agent.number, name(&self.agent.label));
+        // Only the owner's words may arrive as Servo's own message.
+        let note = match by {
+            Stop::Owner => format!("The owner told {agent}: {message}"),
+            _ => format!("A session above you sent {agent} a message."),
+        };
+        if let Some(parent) = &self.parent {
+            parent.hosting.place().agents.mail().note(note);
+        }
+    }
+
+    /// Put an agent that has ended back to work. `false` when someone else did first.
+    async fn continue_with(&self, message: &str) -> Result<bool> {
+        let agent = &self.agent;
+        let Some(parent) = &self.parent else {
+            return Err(Error::Invalid(format!(
+                "agent {} works for an agent that has ended; continue that one first",
+                self.id
+            )));
+        };
+        let (mut spec, session) = {
+            let cell = agent.cell();
+            (cell.spec.clone(), cell.session.clone())
+        };
+        if let Some(session) = &session {
+            count_limited(&self.tree, session).await.map_err(|error| {
+                Error::Invalid(format!(
+                    "agent {} has a limit that cannot be checked: {error}",
+                    self.id
+                ))
+            })?;
+            if let Some(limit) = self.tree.limit_reached(session) {
+                return Err(Error::Invalid(format!(
+                    "agent {} is stopped by a limit that still holds: {limit}",
+                    self.id
+                )));
+            }
+            self.host.can_continue(session, &spec).await?;
+        }
+        let building = parent.children.begin_build()?;
+        let before = {
+            let mut cell = agent.cell();
+            if cell.state.is_live() {
+                return Ok(false);
+            }
+            cell.stop = CancellationToken::new();
+            cell.stopped = None;
+            std::mem::replace(&mut cell.state, AgentState::Queued)
+        };
+        // One that never got a session still has its first task to do.
+        let task = if session.is_some() {
+            message.to_owned()
+        } else {
+            format!("{}\n\n{message}", agent.cell().task)
+        };
+        spec.task = parent.hosting.redaction().redact_text(&task);
+        parent.emitter.commit(CommittedPayload::AgentQueued {
+            id: agent.number.to_string(),
+            label: agent.label.clone(),
+            spec: spec.clone(),
+        });
+        if let Some(error) = parent.emitter.failure() {
+            agent.cell().state = before;
+            return Err(Error::Other(format!(
+                "agent {} was not continued: the session log could not be written: {error}",
+                self.id
+            )));
+        }
+        {
+            let mut cell = agent.cell();
+            cell.task = task;
+            cell.spec = spec;
+            cell.reason = None;
+            cell.answer = None;
+            cell.ended_at_ms = None;
+            cell.notes.clear();
+            cell.files.clear();
+            cell.retired = false;
+        }
+        agent.seat.stands(AgentState::Queued);
+        agent.changed.send_replace(AgentState::Queued);
+        drop(building);
+        put_to_work(parent, agent);
+        Ok(true)
+    }
+}
+
+#[async_trait]
+impl ChildHandle for AgentHandle {
+    async fn info(&self) -> AgentInfo {
+        self.agent
+            .describe(&self.host, &self.tree, self.id.clone(), self.depth)
+            .await
+    }
+
+    fn start_notes(&self) -> Vec<String> {
+        self.start_notes.clone()
+    }
+
+    async fn send(&self, message: &str) -> Result<AgentSent> {
+        if message.trim().is_empty() {
+            return Err(Error::Invalid("there is nothing to send".to_owned()));
+        }
+        let sent = loop {
+            match self.agent.take_message(message) {
+                Reached::Queued => break AgentSent::Queued,
+                Reached::Open(open) if open.started.tell(message).await? => {
+                    break AgentSent::Delivered;
+                }
+                // It is closing, so there is nothing to tell until it has.
+                Reached::Open(_) | Reached::Closing => self.agent.ended().await,
+                Reached::Ended if self.continue_with(message).await? => {
+                    break AgentSent::Continued;
+                }
+                Reached::Ended => {}
+            }
+        };
+        self.note_message(message);
+        Ok(sent)
+    }
+
+    async fn stop(&self) -> Result<AgentInfo> {
+        self.agent.ask_to_stop(self.stop_by());
+        self.agent.ended().await;
+        Ok(self.info().await)
+    }
+
+    async fn wait(&self) -> Result<AgentOutcome> {
+        if self.agent.state().is_live()
+            && let Some(seat) = self
+                .parent
+                .as_ref()
+                .and_then(|parent| parent.hosting.place().seat.clone())
+        {
+            // Taken back before the waiting session next asks the model.
+            seat.release();
+        }
+        self.agent.ended().await;
+        let info = self.info().await;
+        let cell = self.agent.cell();
+        Ok(AgentOutcome::new(info, cell.answer.clone())
+            .with_notes(cell.notes.clone())
+            .with_files(cell.files.clone()))
+    }
+
+    async fn events(&self) -> Result<Vec<Event>> {
+        let (open, session) = {
+            let cell = self.agent.cell();
+            (cell.open.clone(), cell.session.clone())
+        };
+        match (open, session) {
+            (Some(open), _) => Ok(open.fanout.committed()),
+            (None, Some(session)) => stored_events(&self.host, &session).await,
+            (None, None) => Ok(Vec::new()),
+        }
+    }
+
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
+        let open = self.agent.cell().open.clone();
+        open.map(|open| open.fanout.subscribe(since))
+            .ok_or_else(|| {
+                Error::Invalid(format!("agent {} has no open session to watch", self.id))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests;

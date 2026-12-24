@@ -20,6 +20,8 @@ use crate::files::Limits;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
 use serde::Deserialize;
 use servo_agent_sdk::{Error, Manifest, Plugin, PluginConfig, Registry, Result};
 
@@ -34,9 +36,9 @@ const DEFAULT_FILES: [&str; 5] = [
     ".github/copilot-instructions.md",
 ];
 /// One file's share of the prompt, in the spec's `bytes / 4` tokens.
-pub(crate) const DEFAULT_MAX_TOKENS: usize = 1500;
-/// A second bound for files of very short lines, which few tokens can still make long.
-pub(crate) const DEFAULT_MAX_LINES: usize = 300;
+pub(crate) const DEFAULT_MAX_TOKENS: usize = 3500;
+/// The line bound: `AGENTS.md` sized files are cut by lines, not by tokens.
+pub(crate) const DEFAULT_MAX_LINES: usize = 200;
 const DEFAULT_RULE_DIRECTORY: &str = ".cursor/rules";
 const DEFAULT_INSTRUCTION_DIRECTORY: &str = ".github/instructions";
 
@@ -84,25 +86,43 @@ impl Plugin for ContextFiles {
         }
         Ok(())
     }
+
+    #[cfg(feature = "schema")]
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(servo_agent_sdk::settings_schema::<Settings>())
+    }
 }
 
 /// The `context_files` block as written. Every key is optional.
 #[derive(Debug, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
+    /// Root context files, relative to the workspace root. Replaces the default list.
     files: Option<Vec<String>>,
+    /// Read a subdirectory's context files when a command works there. Default: true.
     read_nested: Option<bool>,
+    /// The most of one file that is read, in estimated tokens. Default: 3500.
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     max_context_read_tokens: Option<usize>,
+    /// The most lines of one file that are read. Default: 200.
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     max_context_read_lines: Option<usize>,
+    /// Cursor-style rule files. Their folders default to `.cursor/rules`.
     rule_files: Directories,
+    /// Copilot-style instruction files. Their folders default to
+    /// `.github/instructions`.
     instruction_files: Directories,
 }
 
 /// A `{ enabled, directories }` block.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct Directories {
+    /// Whether these files are read. Default: true.
     enabled: bool,
+    /// Folders inside the workspace to read them from. Replaces the default.
     directories: Option<Vec<String>>,
 }
 

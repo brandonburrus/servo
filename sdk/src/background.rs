@@ -2,8 +2,8 @@
 //!
 //! The host owns the process, its guard record, and its capped log; a plugin
 //! names a job, reads its status, and decides what to show a person. The service
-//! speaks in job ids the caller chose, so the jobs plugin can keep its metadata
-//! under its own names without the host knowing that store.
+//! hands out the ids, because it holds the session's agents beside its processes and
+//! no two of them may share one.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+use crate::protocol::AgentState;
 use crate::{ExitStatus, Result};
 
 /// The default largest log a background job keeps, in bytes.
@@ -122,6 +123,107 @@ pub enum BackgroundWake {
     Any,
     /// Wait until this one job settles.
     Job(String),
+    /// Wait until every running job of one kind settles.
+    AllOf(BackgroundKind),
+    /// Wait until any running job of one kind settles.
+    AnyOf(BackgroundKind),
+}
+
+/// What a background job is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BackgroundKind {
+    /// A process the session started.
+    Command,
+    /// A child session that works for this one.
+    Agent,
+}
+
+impl BackgroundKind {
+    /// The word a listing shows.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Command => "command",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+/// How one entry of the service stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BackgroundEntryState {
+    Command(BackgroundStatus),
+    Agent(AgentState),
+}
+
+/// One thing the service holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BackgroundEntry {
+    pub id: String,
+    pub kind: BackgroundKind,
+    /// What the host calls it. Only an agent has a name the host knows.
+    pub label: Option<String>,
+    pub state: BackgroundEntryState,
+    /// When it started, in milliseconds since the Unix epoch.
+    pub started_at_ms: u64,
+    /// When it ended, in milliseconds since the Unix epoch, when it has.
+    pub ended_at_ms: Option<u64>,
+    /// What a list says about it besides, such as that an agent is read-only.
+    pub note: Option<String>,
+}
+
+impl BackgroundEntry {
+    /// The process `id`, standing as `status` says.
+    #[must_use]
+    pub fn command(id: impl Into<String>, status: BackgroundStatus) -> Self {
+        Self {
+            id: id.into(),
+            kind: BackgroundKind::Command,
+            label: None,
+            started_at_ms: status.started_at_ms,
+            ended_at_ms: status.ended_at_ms,
+            state: BackgroundEntryState::Command(status),
+            note: None,
+        }
+    }
+
+    /// The agent `id`, called `label`.
+    #[must_use]
+    pub fn agent(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        state: AgentState,
+        started_at_ms: u64,
+        ended_at_ms: Option<u64>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            kind: BackgroundKind::Agent,
+            label: Some(label.into()),
+            state: BackgroundEntryState::Agent(state),
+            started_at_ms,
+            ended_at_ms,
+            note: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_note(mut self, note: Option<String>) -> Self {
+        self.note = note;
+        self
+    }
+
+    /// Whether it has yet to end.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        match &self.state {
+            BackgroundEntryState::Command(status) => status.is_running(),
+            BackgroundEntryState::Agent(state) => state.is_live(),
+        }
+    }
 }
 
 /// The jobs that settled for a [`BackgroundWake`] request.
@@ -133,6 +235,8 @@ pub enum BackgroundWake {
 pub struct BackgroundWakeEvent {
     /// The settled jobs and their statuses, ordered by job id.
     pub jobs: Vec<(String, BackgroundStatus)>,
+    /// The agents among what settled, ordered by id.
+    pub agents: Vec<(String, AgentState)>,
 }
 
 impl BackgroundWakeEvent {
@@ -140,19 +244,54 @@ impl BackgroundWakeEvent {
     #[must_use]
     pub fn trigger(&self) -> crate::WakeTrigger {
         crate::WakeTrigger::BackgroundJobs {
-            count: self.jobs.len(),
+            count: self.jobs.len() + self.agents.len(),
         }
     }
 
     /// A wake carrying the states of `jobs`.
     #[must_use]
     pub fn new(jobs: Vec<(String, BackgroundStatus)>) -> Self {
-        Self { jobs }
+        Self {
+            jobs,
+            agents: Vec::new(),
+        }
     }
+
+    with_fields!(
+        with_agents => agents: Vec<(String, AgentState)>,
+    );
 }
 
 /// What a session's host calls when a [`BackgroundWake`] request is satisfied.
 pub type BackgroundWakeListener = Arc<dyn Fn(BackgroundWakeEvent) + Send + Sync>;
+
+/// One background job to start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BackgroundStart {
+    pub id: String,
+    /// The exact program and arguments, with no shell in between.
+    pub argv: Vec<String>,
+    pub cwd: PathBuf,
+    /// The `bash` call that asked for it. A file the owner allowed for that call
+    /// is allowed for the job too.
+    pub origin: Option<crate::CallId>,
+}
+
+impl BackgroundStart {
+    /// Start `argv` in `cwd` as job `id`, for no call in particular.
+    #[must_use]
+    pub fn new(id: impl Into<String>, argv: Vec<String>, cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            id: id.into(),
+            argv,
+            cwd: cwd.into(),
+            origin: None,
+        }
+    }
+
+    with_fields!(with_origin => origin: Option<crate::CallId>);
+}
 
 /// The session-scoped background process service.
 ///
@@ -167,6 +306,13 @@ pub trait BackgroundProcesses: Send + Sync {
     /// component or that already names a live job, log, or guard.
     async fn start(&self, id: &str, argv: &[String], cwd: &Path) -> Result<BackgroundStatus>;
 
+    /// Start a job as [`start`](Self::start) does, for the call that asked.
+    ///
+    /// A service that does not track calls starts it for none.
+    async fn start_for(&self, job: &BackgroundStart) -> Result<BackgroundStatus> {
+        self.start(&job.id, &job.argv, &job.cwd).await
+    }
+
     /// The current status of `id`, or `None` for an id this session does not
     /// know.
     async fn status(&self, id: &str) -> Option<BackgroundStatus>;
@@ -179,6 +325,9 @@ pub trait BackgroundProcesses: Send + Sync {
     async fn wait(&self, id: &str, timeout: Option<Duration>) -> Result<BackgroundStatus>;
 
     /// Arm a non-blocking wake for the running jobs `selector` names.
+    ///
+    /// An agent's answer starts a turn by itself, so a selection of nothing but agents
+    /// sends no event: it decides which of them have to end before an answer does.
     ///
     /// Returns once the watch is armed. When the selected jobs settle, the
     /// listener installed with [`set_wake_listener`](Self::set_wake_listener)
@@ -208,7 +357,7 @@ pub trait BackgroundProcesses: Send + Sync {
     ) -> Result<Vec<(String, BackgroundStatus)>> {
         let ids: Vec<String> = match &selector {
             BackgroundWake::Job(id) => vec![id.clone()],
-            BackgroundWake::All | BackgroundWake::Any => self.active_ids(),
+            _ => self.active_ids(),
         };
         self.wake(selector).await?;
         let mut report = Vec::new();
@@ -220,6 +369,17 @@ pub trait BackgroundProcesses: Send + Sync {
         Ok(report)
     }
 
+    /// Arm a wake exactly as [`wake`](Self::wake) does and report everything the host
+    /// selected, agents included, each as it stood while the host held its wake lock.
+    async fn wake_entries(&self, selector: BackgroundWake) -> Result<Vec<BackgroundEntry>> {
+        Ok(self
+            .wake_with_outcome(selector)
+            .await?
+            .into_iter()
+            .map(|(id, status)| BackgroundEntry::command(id, status))
+            .collect())
+    }
+
     /// Install the one listener woke requests notify, or clear it.
     ///
     /// Clearing cancels watches that have not fired; a session clears it when
@@ -228,6 +388,9 @@ pub trait BackgroundProcesses: Send + Sync {
 
     /// Stop `id` with TERM, then KILL after a short grace, and return its
     /// terminal status. A terminal job is returned unchanged.
+    ///
+    /// An agent is not a process and is refused: its
+    /// [`ChildHandle`](crate::ChildHandle) stops it.
     async fn kill(&self, id: &str) -> Result<BackgroundStatus>;
 
     /// Retry settling an unverified guard for `id`.
@@ -237,6 +400,25 @@ pub trait BackgroundProcesses: Send + Sync {
 
     /// The ids of jobs running in this host.
     fn active_ids(&self) -> Vec<String>;
+
+    /// Everything the service holds, processes and agents, in the order of their
+    /// ids.
+    ///
+    /// The default lists nothing, which a service that holds no agents can leave.
+    fn entries(&self) -> Vec<BackgroundEntry> {
+        Vec::new()
+    }
+
+    /// A new id, larger than every one this session has used and than `above`, the
+    /// highest one the caller's own records name.
+    ///
+    /// Ids are whole numbers and are never handed out twice, whether or not
+    /// anything was started under them.
+    async fn next_id(&self, _above: u64) -> Result<String> {
+        Err(crate::Error::Invalid(
+            "this background service hands out no ids".to_owned(),
+        ))
+    }
 
     /// The guards reconciliation could not verify, with the reason each failed.
     fn unverified(&self) -> Vec<BackgroundUnverified>;

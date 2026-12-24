@@ -35,7 +35,7 @@ fn an_empty_prefix_draws_a_name_with_no_leading_segment() {
         .into_owned();
     assert_eq!(validate_name(&leaf), Ok(()));
     assert_eq!(created.path, root.join("proj").join(&leaf));
-    assert_eq!(created.branch, format!("servo/{leaf}"));
+    assert_eq!(created.branch, leaf);
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn a_linked_worktree_names_its_main_checkout_and_a_detached_head_has_no_branch()
     let checkout = Checkout::detect(&created.path).expect("checkout");
     assert!(checkout.is_linked());
     assert_eq!(checkout.main(), Some(repo.clone()));
-    assert_eq!(checkout.branch(), Some("servo/fix"));
+    assert_eq!(checkout.branch(), Some("agents/fix"));
     assert_eq!(checkout.repo_name(), "proj");
 
     run(&created.path, &["switch", "--quiet", "--detach"]);
@@ -146,8 +146,9 @@ fn add_creates_a_named_worktree_on_its_own_branch_from_head() {
     let (_temp, repo, root) = tree();
     let head = run(&repo, &["rev-parse", "--short", "HEAD"]);
     let created = add(&repo, &root, Some("fix"), "agents").expect("add");
-    assert_eq!(created.path, root.join("proj/fix"));
-    assert_eq!(created.branch, "servo/fix");
+    assert_eq!(created.path, root.join("proj/agents/fix"));
+    assert_eq!(created.branch, "agents/fix");
+    assert!(is_servo_branch(&repo, "agents/fix").unwrap(), "marked");
     assert_eq!(created.base, head.trim());
     assert_eq!(created.from, "main");
     assert!(!created.left_changes);
@@ -170,7 +171,7 @@ fn add_without_a_name_draws_one_under_the_prefix_and_says_changes_stayed_behind(
         created.path.parent().and_then(|parent| parent.file_name()),
         Some(std::ffi::OsStr::new("agents"))
     );
-    assert_eq!(created.branch, format!("servo/agents/{leaf}"));
+    assert_eq!(created.branch, format!("agents/{leaf}"));
     assert!(created.left_changes);
     // The change stayed in the source; the worktree has the commit.
     assert_eq!(
@@ -204,10 +205,12 @@ fn add_refuses_a_taken_path_or_branch() {
     add(&repo, &root, Some("fix"), "agents").expect("add");
     let refused = add(&repo, &root, Some("fix"), "agents").unwrap_err();
     assert!(refused.problem.contains("already exists"), "{refused}");
+    assert!(is_servo_branch(&repo, "agents/fix").unwrap());
 
-    run(&repo, &["branch", "servo/taken"]);
+    run(&repo, &["branch", "agents/taken"]);
     let refused = add(&repo, &root, Some("taken"), "agents").unwrap_err();
-    assert!(refused.problem.contains("branch servo/taken"), "{refused}");
+    assert!(refused.problem.contains("branch agents/taken"), "{refused}");
+    assert!(!is_servo_branch(&repo, "agents/taken").unwrap());
 }
 
 #[test]
@@ -221,7 +224,7 @@ fn list_names_the_main_checkout_first_with_each_branch() {
     assert_eq!(entries[0].branch.as_deref(), Some("main"));
     assert!(!entries[1].main);
     assert_eq!(entries[1].path, created.path);
-    assert_eq!(entries[1].branch.as_deref(), Some("servo/fix"));
+    assert_eq!(entries[1].branch.as_deref(), Some("agents/fix"));
     assert!(entries[1].head.is_some());
 }
 
@@ -339,15 +342,61 @@ fn status_parser_skips_rename_sources_and_cuts_only_at_entry_boundaries() {
 }
 
 #[test]
-fn an_explicit_name_equal_to_the_prefix_is_refused() {
+fn an_empty_prefix_leaves_a_given_name_as_it_is() {
     let (_temp, repo, root) = tree();
-    let refused = add(&repo, &root, Some("agents"), "agents").unwrap_err();
+    let created = add(&repo, &root, Some("fix"), "").expect("add");
+    assert_eq!(created.path, root.join("proj/fix"));
+    assert_eq!(created.branch, "fix");
+    assert!(is_servo_branch(&repo, "fix").unwrap());
+}
+
+/// git cannot hold a branch `agents` beside `agents/fix`, and the refused add
+/// leaves no mark for a branch that was never made.
+#[test]
+fn an_add_git_refuses_leaves_no_mark_behind() {
+    let (_temp, repo, root) = tree();
+    run(&repo, &["branch", "agents"]);
+    let refused = add(&repo, &root, Some("fix"), "agents").unwrap_err();
+    assert!(refused.problem.contains("git worktree failed"), "{refused}");
+    assert!(!is_servo_branch(&repo, "agents/fix").unwrap());
+}
+
+#[test]
+fn servos_branches_are_the_marked_ones_and_those_under_the_old_prefix() {
+    let (_temp, repo, _) = tree();
     assert!(
-        refused.problem.contains("worktree.default_prefix"),
-        "{refused}"
+        is_servo_branch(&repo, "servo/fix").unwrap(),
+        "made before the mark"
     );
-    // An empty prefix has nothing to collide with.
-    add(&repo, &root, Some("agents"), "").expect("no prefix, no conflict");
+    assert!(!is_servo_branch(&repo, "agents/theirs").unwrap());
+    run(&repo, &["config", "branch.agents/theirs.servo", "false"]);
+    assert!(!is_servo_branch(&repo, "agents/theirs").unwrap());
+}
+
+/// git drops a branch's config with the branch, so a later branch of the same
+/// name made by hand is not taken for Servo's.
+#[test]
+fn a_deleted_branch_loses_its_mark() {
+    let (_temp, repo, root) = tree();
+    let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+    remove(&repo, &created.path, false).unwrap();
+    assert_eq!(delete_branch(&repo, "agents/fix").unwrap(), None);
+    assert!(!is_servo_branch(&repo, "agents/fix").unwrap());
+}
+
+/// git carries a branch's config to a copy and to a new name, so the mark holds
+/// the name it was made for: a branch a person derived from Servo's is theirs.
+#[test]
+fn a_copied_or_renamed_branch_does_not_carry_the_mark() {
+    let (_temp, repo, root) = tree();
+    add(&repo, &root, Some("fix"), "agents").expect("add");
+    run(&repo, &["branch", "-c", "agents/fix", "feature"]);
+    assert!(!is_servo_branch(&repo, "feature").unwrap(), "a copy");
+    assert!(is_servo_branch(&repo, "agents/fix").unwrap());
+
+    let other = add(&repo, &root, Some("other"), "agents").expect("add");
+    run(&other.path, &["branch", "-m", "mine"]);
+    assert!(!is_servo_branch(&repo, "mine").unwrap(), "a rename");
 }
 
 #[test]
@@ -370,9 +419,9 @@ fn a_real_failure_past_an_already_made_commit_is_not_claimed_as_no_commit() {
 fn unmerged_names_commits_the_main_checkout_does_not_reach() {
     let (_temp, repo, root) = tree();
     let created = add(&repo, &root, Some("fix"), "agents").expect("add");
-    assert!(unmerged(&repo, "servo/fix").unwrap().is_empty());
+    assert!(unmerged(&repo, "agents/fix").unwrap().is_empty());
     commit(&created.path, "fix.txt", "fix\n", "fix the thing");
-    let commits = unmerged(&repo, "servo/fix").unwrap();
+    let commits = unmerged(&repo, "agents/fix").unwrap();
     assert_eq!(commits.len(), 1);
     assert!(commits[0].ends_with("fix the thing"), "{commits:?}");
     assert!(unmerged(&repo, "no/such").is_err());
@@ -400,11 +449,30 @@ fn remove_refuses_a_dirty_worktree_and_removes_a_clean_one() {
     let (_temp, repo, root) = tree();
     let created = add(&repo, &root, Some("fix"), "agents").expect("add");
     fs::write(created.path.join("scratch"), "x").unwrap();
-    let refused = remove(&repo, &created.path).unwrap_err();
+    let refused = remove(&repo, &created.path, false).unwrap_err();
     assert!(refused.problem.contains("git worktree failed"), "{refused}");
     assert!(created.path.exists());
     fs::remove_file(created.path.join("scratch")).unwrap();
-    remove(&repo, &created.path).expect("remove");
+    remove(&repo, &created.path, false).expect("remove");
+    assert!(!created.path.exists());
+}
+
+#[test]
+fn a_forced_remove_takes_uncommitted_work_but_never_a_locked_worktree() {
+    let (_temp, repo, root) = tree();
+    let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+    fs::write(created.path.join("scratch"), "x").unwrap();
+    fs::write(created.path.join("README"), "edited\n").unwrap();
+    run(
+        &repo,
+        &["worktree", "lock", &created.path.to_string_lossy()],
+    );
+    assert!(remove(&repo, &created.path, true).is_err(), "locked");
+    run(
+        &repo,
+        &["worktree", "unlock", &created.path.to_string_lossy()],
+    );
+    remove(&repo, &created.path, true).expect("forced");
     assert!(!created.path.exists());
 }
 
@@ -412,13 +480,13 @@ fn remove_refuses_a_dirty_worktree_and_removes_a_clean_one() {
 fn a_merged_branch_is_deleted_and_an_unmerged_one_kept() {
     let (_temp, repo, root) = tree();
     let merged = add(&repo, &root, Some("merged"), "agents").expect("add");
-    remove(&repo, &merged.path).unwrap();
-    assert_eq!(delete_branch(&repo, "servo/merged").unwrap(), None);
+    remove(&repo, &merged.path, false).unwrap();
+    assert_eq!(delete_branch(&repo, "agents/merged").unwrap(), None);
 
     let ahead = add(&repo, &root, Some("ahead"), "agents").expect("add");
     commit(&ahead.path, "a.txt", "a\n", "ahead");
-    remove(&repo, &ahead.path).unwrap();
-    let kept = delete_branch(&repo, "servo/ahead").unwrap();
+    remove(&repo, &ahead.path, false).unwrap();
+    let kept = delete_branch(&repo, "agents/ahead").unwrap();
     assert!(kept.is_some_and(|why| why.contains("not fully merged")));
 }
 
@@ -564,11 +632,66 @@ fn switch_refuses_stranded_changes_a_branch_held_elsewhere_and_a_bad_name() {
     fs::write(created.path.join("README"), "edited\n").unwrap();
     let refused = switch(&created.path, "other").unwrap_err();
     assert!(refused.problem.contains("README"), "{refused}");
-    assert_eq!(branch_at(&created.path).as_deref(), Some("servo/fix"));
+    assert_eq!(branch_at(&created.path).as_deref(), Some("agents/fix"));
 
     let refused = switch(&repo, "bad..name").unwrap_err();
     assert!(
         refused.problem.contains("not a valid branch name"),
         "{refused}"
     );
+}
+
+#[test]
+fn what_is_not_committed_changes_when_a_file_is_added_or_written() {
+    let (_temp, repo, root) = tree();
+    let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+    assert!(uncommitted(&created.path).unwrap().is_empty());
+
+    fs::write(created.path.join("scratch"), "x").unwrap();
+    let before = uncommitted(&created.path).unwrap();
+    assert_eq!(before, uncommitted(&created.path).unwrap());
+    fs::write(created.path.join("scratch"), "longer").unwrap();
+    assert_ne!(before, uncommitted(&created.path).unwrap());
+
+    let before = uncommitted(&created.path).unwrap();
+    fs::write(created.path.join("another"), "x").unwrap();
+    assert_ne!(before, uncommitted(&created.path).unwrap());
+}
+
+#[test]
+fn a_locked_worktree_is_listed_with_its_reason() {
+    let (_temp, repo, root) = tree();
+    let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+    let locked = |repo: &Path| {
+        let entries = list(repo).unwrap();
+        let entry = entries.iter().find(|entry| !entry.main).unwrap().clone();
+        entry.locked
+    };
+    assert_eq!(locked(&repo), None);
+    let path = created.path.to_string_lossy().into_owned();
+    run(&repo, &["worktree", "lock", &path]);
+    assert_eq!(locked(&repo).as_deref(), Some(""));
+    run(&repo, &["worktree", "unlock", &path]);
+    run(
+        &repo,
+        &["worktree", "lock", "--reason", "on a drive", &path],
+    );
+    assert_eq!(locked(&repo).as_deref(), Some("on a drive"));
+}
+
+/// A command can leave one there, and reading it would never end.
+#[cfg(unix)]
+#[test]
+fn a_head_that_is_no_file_says_nothing() {
+    let dir = tempfile::tempdir().expect("temp");
+    fs::create_dir(dir.path().join(".git")).expect("mkdir");
+    let head = dir.path().join(".git/HEAD");
+    let made = std::process::Command::new("mkfifo").arg(&head).status();
+    assert!(made.expect("mkfifo runs").success());
+    let found = Checkout::detect(dir.path()).expect("a checkout");
+    assert_eq!(found.head, None);
+
+    fs::remove_file(&head).expect("rm");
+    fs::write(&head, format!("ref: refs/heads/{}\n", "b".repeat(5_000))).expect("written");
+    assert_eq!(Checkout::detect(dir.path()).expect("a checkout").head, None);
 }

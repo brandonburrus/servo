@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::{
@@ -30,13 +32,15 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 
-use crate::app::{Action, App, Block};
+use crate::app::{Action, App, Block, Compactor, NoteKind};
 use crate::commands;
 use crate::editor::Edited;
 use crate::history::{self, History};
 use crate::keymap::Keymap;
 use crate::keymap_file;
+use crate::leaving::{Going, Leaving};
 use crate::notice;
+use crate::offers::Offers;
 use crate::surface::{Shared, Signals, Tty, terminal_error, tty};
 use crate::terminal::Screen;
 use crate::trace;
@@ -49,6 +53,10 @@ use crate::trace;
 /// turn every fourth tick so the motion on screen still reads at about the same
 /// pace as before.
 pub(crate) const TICK: Duration = Duration::from_millis(33);
+
+/// How long a command or a switch runs before the surface says it is busy: long
+/// enough that one which answers at once does not flash a row.
+const NOTICE: Duration = Duration::from_millis(200);
 
 /// How long the events of a finished turn are still collected before the outcome
 /// settles what the turn did. The stream can answer that nothing is ready while
@@ -350,21 +358,23 @@ impl Interactive {
         app.transcript = start.presentation.transcript;
         app.submit_while_running = start.presentation.submit_while_running;
         app.effort = session.reasoning().effort;
-        app.set_background_jobs(
-            session
-                .background()
-                .map_or(0, |background| background.active_ids().len()),
-        );
+        if let Ok(report) = session.permissions().await {
+            app.permitted(&report);
+        }
+        let (jobs, agents) = beside(&**session);
+        app.set_background_jobs(jobs);
+        app.set_live_agents(agents);
         // A task the command line named is the session's first turn, sent the way a
         // typed prompt is, so the surface opens on a turn already running rather than
         // on an empty transcript nobody asked it to wait for. It is sent before the
         // terminal is taken so the model starts working while it is being set up.
+        let mut monitor = Monitor::default();
         if let Some(task) = start.task.as_deref() {
             // Sent without asking where the session belongs, so it is placed: a
             // session that has run a turn must not be moved to a worktree after it.
             app.placed = true;
             app.sent(task.to_owned());
-            session.send(servo_agent_sdk::Input::new(task)).await?;
+            monitor.send(session, task.to_owned(), task)?;
         }
 
         trace::install();
@@ -397,11 +407,14 @@ impl Interactive {
             caps,
             signals,
             stream,
-            monitor: Monitor::default(),
+            monitor,
             reply: Reply::default(),
+            agents: crate::agents::Watch::default(),
+            offers: Offers::default(),
             dirty: true,
             arrived: false,
             resized: false,
+            saving: permission::Saving::default(),
         };
         // A failure from here on is a failure of a surface that is up, not of the
         // start: the session is open and has a log, so this is held until the
@@ -428,6 +441,10 @@ struct Attended<'a> {
     /// inside the command that floated it: that command is awaited by the loop,
     /// so the session's events would not be read for as long as the answer took.
     reply: Reply,
+    /// What the open `/agents` screen is waiting on, polled here for the same reason.
+    agents: crate::agents::Watch,
+    /// What the command on the line is being asked about its arguments.
+    offers: Offers,
     dirty: bool,
     /// Whether a folded event changed something the screen shows since the last
     /// frame. A burst of deltas folds without drawing; the next tick puts one
@@ -437,6 +454,8 @@ struct Attended<'a> {
     /// a window drag. Deferring it to the same tick coalesces the burst into one
     /// layout instead of laying the whole transcript out per step.
     resized: bool,
+    /// The "always" answers being written to config, each on a task of its own.
+    saving: permission::Saving,
 }
 
 impl Attended<'_> {
@@ -445,9 +464,7 @@ impl Attended<'_> {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            if self.signals.shutdown_requested() {
-                self.shared.app().quit = true;
-            }
+            self.answer_leaving().await;
             if self.dirty {
                 // Taking the terminal back from a hook that panicked belongs to
                 // the draw rather than to the loop: a command prints and asks on
@@ -462,11 +479,13 @@ impl Attended<'_> {
             }
             self.follow_turn().await;
             self.reply.follow(&self.shared);
+            self.agents.follow(&self.shared.app(), self.session);
+            self.follow_offers();
             tokio::select! {
                 // Folded without a draw: a burst of deltas is one redraw on the
                 // next tick, not one redraw each.
                 item = self.stream.next() => match item {
-                    Some(item) => self.fold(item),
+                    Some(item) => self.fold(item).await,
                     None => break,
                 },
                 event = self.shared.next_key() => match event {
@@ -504,6 +523,23 @@ impl Attended<'_> {
                     self.shared.app().landed(landed);
                     self.dirty = true;
                 }
+                offered = self.offers.landed(), if self.offers.is_waiting() => {
+                    self.shared.app().offered = offered;
+                    self.dirty = true;
+                }
+                Some(saved) = self.saving.join_next() => self.saved(saved),
+                // A turn that could not start, heard here because waiting for it
+                // where it was sent would hold the frame and the keys for as long
+                // as an OS keychain prompt stays up.
+                Some(sent) = self.monitor.sending.next() => {
+                    if let Err(unsent) = sent {
+                        unsent.report(&self.shared);
+                        self.dirty = true;
+                    }
+                }
+                news = self.agents.next() => {
+                    self.arrived |= self.agents.heard(&mut self.shared.app(), news);
+                }
                 // A termination signal the process was sent rather than
                 // typed: raw mode turns a typed Ctrl-C into a keypress. A
                 // supervisor's or a `kill` stops the surface on the ordinary
@@ -519,19 +555,43 @@ impl Attended<'_> {
         Ok(())
     }
 
+    /// Ask the command on the line what finishes its arguments.
+    fn follow_offers(&mut self) {
+        let typed = self
+            .shared
+            .app()
+            .completing()
+            .map(|(name, args)| (name.to_owned(), args.to_owned()));
+        let line = typed.as_ref().map(|(name, args)| (&**name, &**args));
+        self.offers.follow(line, |name, args| {
+            let command = self.shared.find(name)?;
+            Some(crate::offers::ask(
+                command,
+                args.to_owned(),
+                self.shared.reading(),
+                Arc::clone(self.session),
+            ))
+        });
+    }
+
     /// Fold one event in without drawing it.
-    fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
+    async fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
         let refresh = touches_reasoning(&item);
+        let mode = permission::touches_mode(&item);
         let changed = self.shared.fold(item);
         if refresh {
             refresh_reasoning(&self.shared, &**self.session);
         }
-        self.arrived |= changed || refresh;
+        if mode {
+            permission::refresh(&self.shared, &**self.session).await;
+        }
+        self.arrived |= changed || refresh || mode;
     }
 
     /// Move the clocks, and draw when something on screen changed.
     fn tick(&mut self) {
-        let background = refresh_background(&self.shared, &**self.session);
+        let background =
+            refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let spinned = self.shared.app().spin();
         if self.arrived
             || background
@@ -573,6 +633,7 @@ impl Attended<'_> {
                     }
                     refresh_reasoning(&self.shared, &**self.session);
                     refresh_branch(&self.shared, &**self.session);
+                    permission::refresh(&self.shared, &**self.session).await;
                     self.shared.app().finished(&outcome);
                     self.dirty = true;
                 }
@@ -582,6 +643,7 @@ impl Attended<'_> {
                     absorb(&mut self.stream, &self.shared, None).await;
                     refresh_reasoning(&self.shared, &**self.session);
                     refresh_branch(&self.shared, &**self.session);
+                    permission::refresh(&self.shared, &**self.session).await;
                     self.shared.app().unreported();
                     self.dirty = true;
                 }
@@ -603,18 +665,16 @@ impl Attended<'_> {
         match action {
             Action::None => self.dirty = true,
             Action::Send(line) => {
-                match deliver(&self.shared, &mut *self.session, &self.caps, line).await? {
-                    Delivered::Sent => self.monitor.watch(Arc::clone(self.session)),
-                    Delivered::Moved(next) => {
-                        self.stream = next;
-                        // The turn being watched belonged to the
-                        // session that was just put away; the one
-                        // watched now is the replacement's.
-                        self.monitor = Monitor::default();
-                        self.monitor.watch(Arc::clone(self.session));
-                    }
-                    // No turn was started, so there is none to watch.
-                    Delivered::Held => {}
+                if let Some(next) = deliver(
+                    &self.shared,
+                    &mut *self.session,
+                    &self.caps,
+                    &mut self.monitor,
+                    line,
+                )
+                .await?
+                {
+                    self.stream = next;
                 }
                 self.dirty = true;
             }
@@ -655,8 +715,10 @@ impl Attended<'_> {
                 }
                 self.dirty = true;
             }
-            Action::Quit => {
-                self.shared.app().quit = true;
+            Action::Quit => self.shared.app().leave = true,
+            Action::Agents(ask) => {
+                self.agents.ask(ask, self.session);
+                self.dirty = true;
             }
             Action::Resolve(id, decision) => {
                 // Refused only when the request is no longer
@@ -680,6 +742,14 @@ impl Attended<'_> {
                 }
                 self.dirty = true;
             }
+            Action::ResolvePermission(id, answer) => {
+                self.answer_permission(id, answer).await;
+                self.dirty = true;
+            }
+            Action::CyclePermissions => {
+                permission::cycle(&self.shared, &**self.session).await;
+                self.dirty = true;
+            }
             Action::ForceStop => {
                 let background = self.session.background();
                 if let Some(background) = background
@@ -699,6 +769,49 @@ impl Attended<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Leave on a signal, and for a person who asked to when nothing is going;
+    /// otherwise ask them whether to end what is.
+    ///
+    /// A signal and a terminal that is gone never ask: nobody is there to answer.
+    async fn answer_leaving(&mut self) {
+        if self.signals.shutdown_requested() {
+            self.shared.app().quit = true;
+            return;
+        }
+        if !std::mem::take(&mut self.shared.app().leave) {
+            return;
+        }
+        refresh_background(&self.shared, &**self.session);
+        let busy = self.shared.app().status.busy();
+        let turn = outcome_on_leaving(&**self.session, busy).await.is_none();
+        let going = going(&self.shared, turn);
+        let mut app = self.shared.app();
+        match going.any() {
+            true => app.leaving = Some(Leaving::new(going)),
+            false => app.quit = true,
+        }
+        self.dirty = true;
+    }
+
+    /// Count again what the question about leaving names, and leave once it is
+    /// nothing: the person asked to, and there is nothing left to ask about. Says
+    /// whether that changed anything.
+    fn recount_before_leaving(&self) -> bool {
+        if self.shared.app().leaving.is_none() {
+            return false;
+        }
+        let turn =
+            self.shared.app().status.busy() || self.session.wait_idle().now_or_never().is_none();
+        let going = going(&self.shared, turn);
+        let mut app = self.shared.app();
+        app.quit |= !going.any();
+        app.quit
+            || app
+                .leaving
+                .as_mut()
+                .is_some_and(|leaving| leaving.recount(going))
     }
 
     /// Load the skills a line names and send them with it.
@@ -1003,6 +1116,28 @@ fn finish(
 #[derive(Default)]
 struct Monitor {
     watching: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send>>>,
+    /// The sends whose turn has not started yet. Dropping one leaves its turn
+    /// running, so a session that was put away takes its sends with it.
+    sending: FuturesUnordered<BoxFuture<'static, std::result::Result<(), Unsent>>>,
+}
+
+/// A send the session took and could not start a turn for.
+struct Unsent {
+    /// The line it is shown as.
+    line: String,
+    error: Error,
+}
+
+impl Unsent {
+    /// Say why the turn did not start, and drop what was said about its line.
+    fn report(&self, shared: &Shared) {
+        shared.app().discard_mention_notes(&self.line);
+        failed(
+            shared,
+            &self.error,
+            "check the session is still running, then send it again",
+        );
+    }
 }
 
 impl Monitor {
@@ -1013,6 +1148,36 @@ impl Monitor {
     /// as a borrow of what the loop is about to replace.
     fn watch(&mut self, session: Arc<dyn SessionHandle>) {
         self.watching = Some(Box::pin(async move { session.wait_idle().await }));
+    }
+
+    /// Hand `turn`, shown as `line`, to `session` without waiting for it to start.
+    ///
+    /// The session answers a send once the turn's start is in its log, and what a
+    /// turn needs first can take minutes: a keychain-backed key waits for the person
+    /// to unlock the keychain. The loop draws that wait and reads the key that stops
+    /// it, so it is the loop that hears the answer.
+    ///
+    /// The send is polled once here, which puts it in the session's mailbox and
+    /// counts the session as busy before anything after it asks either. A refusal
+    /// already in hand is returned.
+    fn send(&mut self, session: &Arc<dyn SessionHandle>, turn: String, line: &str) -> Result<()> {
+        let session = Arc::clone(session);
+        let mut sending =
+            async move { session.send(servo_agent_sdk::Input::new(turn)).await }.boxed();
+        if let Some(sent) = sending.as_mut().now_or_never() {
+            return sent.map(drop);
+        }
+        let line = line.to_owned();
+        self.sending.push(
+            async move {
+                sending
+                    .await
+                    .map(drop)
+                    .map_err(|error| Unsent { line, error })
+            }
+            .boxed(),
+        );
+        Ok(())
     }
 
     /// The turn's outcome if it is in hand, and the probe let go of either way: a
@@ -1083,17 +1248,6 @@ fn pressed(shared: &Shared, key: KeyEvent) -> Action {
     shared.app().key(key)
 }
 
-/// Where a typed prompt went.
-enum Delivered {
-    /// To the session being shown.
-    Sent,
-    /// To the replacement the manager moved the session to, which is shown now
-    /// and whose stream the loop reads from here on.
-    Moved(EventStream),
-    /// Nowhere: where the session belongs could not be settled.
-    Held,
-}
-
 /// Report a session or provider failure with the hint for its cause.
 fn failed(shared: &Shared, error: &Error, fallback: &str) {
     let hint = crate::error_hint::hint(error, fallback);
@@ -1135,7 +1289,8 @@ async fn settle_placement(
         shared.app().placed = true;
         return Ok(Settled::Kept);
     };
-    let settled = match control.before_first_send(session).await {
+    let placing = control.before_first_send(session);
+    let settled = match attending(shared, "Preparing the session", placing).await {
         Err(error) => {
             let hint = crate::error_hint::hint(
                 &error,
@@ -1148,14 +1303,17 @@ async fn settle_placement(
         }
         Ok(Placed::Kept { note }) => {
             if let Some(note) = note {
-                shared.app().said(&note);
+                shared.app().feedback(note);
             }
             Settled::Kept
         }
         Ok(Placed::Moved { opened, note }) => {
-            // Printed, as `/new` prints what the manager said about opening a
+            // Said, as `/new` says what the manager had to say about opening a
             // session.
-            let mut said = vec![Block::Output(note)];
+            let mut said = vec![Block::Note {
+                kind: NoteKind::Feedback,
+                text: note,
+            }];
             said.extend(opened.warnings.into_iter().map(|warning| Block::Warning {
                 message: warning.message,
                 hint: warning.hint,
@@ -1170,18 +1328,24 @@ async fn settle_placement(
 
 /// Send a typed prompt to the session being shown, asking the manager first
 /// where the session belongs when it is the first prompt that session is sent.
+/// Returns the stream when placement moved the session.
 async fn deliver(
     shared: &Shared,
     session: &mut Arc<dyn SessionHandle>,
     caps: &Capabilities,
+    monitor: &mut Monitor,
     line: String,
-) -> Result<Delivered> {
+) -> Result<Option<EventStream>> {
     let moved = match settle_placement(shared, session, caps).await? {
         Settled::Held { problem, hint } => {
             shared.app().unsent(line, problem, hint);
-            return Ok(Delivered::Held);
+            return Ok(None);
         }
-        Settled::Moved(stream) => Some(stream),
+        // The turn being watched belonged to the session that was just put away.
+        Settled::Moved(stream) => {
+            *monitor = Monitor::default();
+            Some(stream)
+        }
         Settled::Kept | Settled::AlreadyPlaced => None,
     };
     // Recorded on the app the prompt is shown in, which a move has just replaced;
@@ -1189,15 +1353,15 @@ async fn deliver(
     shared.app().clear_startup_warnings();
     shared.app().sent(line.clone());
     let wire = shared.app().wire(&line);
-    if let Err(error) = session.send(servo_agent_sdk::Input::new(wire)).await {
-        failed(
+    match monitor.send(session, wire, &line) {
+        Ok(()) => monitor.watch(Arc::clone(session)),
+        Err(error) => failed(
             shared,
             &error,
             "check the session is still running, then send the prompt again",
-        );
-        return Ok(Delivered::Held);
+        ),
     }
-    Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
+    Ok(moved)
 }
 
 /// Load each skill named mid-prompt and give back the turns its command sent.
@@ -1279,7 +1443,7 @@ async fn send_command_turns(
     for turn in submitted {
         shared.app().clear_startup_warnings();
         shared.app().sent_by_command(line.to_owned());
-        if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
+        if let Err(error) = monitor.send(session, turn, line) {
             shared.app().discard_mention_notes(line);
             failed(
                 shared,
@@ -1357,7 +1521,7 @@ async fn send_inline_skill_turn(
     } else {
         shared.app().clear_startup_warnings();
         shared.app().sent_by_command(line.to_owned());
-        if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
+        if let Err(error) = monitor.send(session, turn, line) {
             shared.app().discard_mention_notes(line);
             failed(
                 shared,
@@ -1379,6 +1543,14 @@ async fn slash(
     line: &str,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, args) = route(line);
+    // The agents of a session are its own, with or without the plugin that starts
+    // them, so the screen that shows them does not wait on its command. It is up when
+    // this returns, and the loop keeps it.
+    if name == commands::AGENTS && args.is_empty() {
+        let mut app = shared.app();
+        app.agents = Some(crate::agents::Screen::new(&app));
+        return None;
+    }
     let Some(command) = shared.find(&name) else {
         shared.app().failed(
             format!("there is no /{name}"),
@@ -1387,6 +1559,11 @@ async fn slash(
         let _ = shared.draw();
         return None;
     };
+    let docs = shared.slash_docs();
+    if let Some(path) = commands::help_path(&docs, &name, args) {
+        shared.print(&commands::help_page(&docs, &path));
+        return None;
+    }
     // The keybinds screen is the surface's own, so the surface runs it: a command
     // reaches the terminal only through `FrontendServices`, which has no screen to
     // open, and adding one would put this surface's view in the plugin contract.
@@ -1402,7 +1579,9 @@ async fn slash(
         return None;
     }
     let before = shared.app().blocks.len();
-    if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
+    let failure = caught(&name, command.run(args, shared, Arc::clone(session))).await;
+    shared.app().compaction_abandoned();
+    if let Some(said) = failure {
         shared.app().failed(said.problem, said.hint);
         // A command that failed has sent nothing, whatever it asked for first.
         shared.take_submitted();
@@ -1417,6 +1596,7 @@ async fn slash(
     }
     refresh_reasoning(shared, &**session);
     refresh_branch(shared, &**session);
+    permission::refresh(shared, &**session).await;
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
     // it unless it is taken off here and put up again in the new one.
@@ -1428,10 +1608,11 @@ async fn slash(
 /// Put a `/name` line where a typed line goes, unless its command keeps it off the
 /// screen. Either way it is there to recall.
 fn echo(shared: &Shared, line: &str) {
-    let (name, _) = route(line);
+    let (name, args) = route(line);
     // A line that names no command is shown, so the refusal under it has
-    // something to refer to.
-    let shown = shared.find(&name).is_none_or(|command| command.echoed());
+    // something to refer to, and so is one that asks for a help page.
+    let shown = shared.find(&name).is_none_or(|command| command.echoed())
+        || commands::help_path(&shared.slash_docs(), &name, args).is_some();
     let mut app = shared.app();
     if shown {
         app.slashed(line);
@@ -1475,28 +1656,51 @@ async fn race<T>(running: impl Future<Output = T>, cancel: impl Future<Output = 
     }
 }
 
-/// [`slash`] for a command that cannot be cancelled.
+/// Await `work` while the surface keeps its clock and redraws, saying `label`
+/// once the wait is long enough to notice. Keys are left alone: a command that
+/// asks reads them through the surface itself.
 ///
-/// The screen keeps its clock and redraws while the command runs, so a command
-/// blocked on the keychain shows that wait and keeps its mark turning. Keys are
-/// left alone: a command that asks may read them through the surface itself.
+/// The session's [`Status`](crate::app::Status) is not touched, because it
+/// decides what a key does, and nothing here is a turn.
+async fn attending<T>(shared: &Shared, label: &str, work: impl Future<Output = T>) -> T {
+    let ticking = async {
+        let began = tokio::time::Instant::now();
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            {
+                let mut app = shared.app();
+                if began.elapsed() >= NOTICE && !shared.asking() {
+                    app.activity.get_or_insert_with(|| label.to_owned());
+                }
+                app.spin();
+            }
+            let _ = shared.draw();
+        }
+    };
+    let done = race(work, ticking).await.expect("the tick loop never ends");
+    if shared.app().activity.take().is_some() {
+        let _ = shared.draw();
+    }
+    done
+}
+
+/// [`slash`] for a command that cannot be cancelled. The screen redraws while the
+/// command runs, so a command blocked on the keychain shows that wait and keeps
+/// its mark turning.
 async fn slash_while_running(
     shared: &Shared,
     session: &Arc<dyn SessionHandle>,
     line: &str,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
-    let ticking = async {
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tick.tick().await;
-            shared.app().spin();
-            let _ = shared.draw();
-        }
-    };
-    race(slash(shared, session, line), ticking)
-        .await
-        .expect("the tick loop never ends")
+    let (name, _) = route(line);
+    attending(
+        shared,
+        &format!("Running /{name}"),
+        slash(shared, session, line),
+    )
+    .await
 }
 
 /// [`slash`] for a command that says it can be cancelled.
@@ -1515,9 +1719,7 @@ async fn slash_cancellable(
     signals: &Signals,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, _) = route(line);
-    shared
-        .app()
-        .remark(format!("/{name} is running; Esc cancels it"));
+    shared.app().cancellable = true;
     let _ = shared.draw();
     let before = shared.app().blocks.len();
     let waiting = async {
@@ -1550,7 +1752,10 @@ async fn slash_cancellable(
             }
         }
     };
-    if let Some(ran) = race(slash(shared, session, line), waiting).await {
+    let ran = race(slash(shared, session, line), waiting).await;
+    shared.app().cancellable = false;
+    if let Some(ran) = ran {
+        let _ = shared.draw();
         return ran;
     }
     cancelled(shared, &name, before, signals.shutdown_requested()).await
@@ -1568,13 +1773,18 @@ async fn cancelled(
     leaving: bool,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let opened = shared.take_switch();
-    let outcome = match (&opened, leaving) {
-        (Some(_), false) => "the session it had opened is shown",
-        _ => "nothing was changed",
-    };
-    shared
-        .app()
-        .remark(format!("/{name} was cancelled; {outcome}"));
+    {
+        let mut app = shared.app();
+        if !app.compaction_cancelled(Compactor::Command) {
+            let outcome = match (&opened, leaving) {
+                (Some(_), false) => "the session it had opened is shown",
+                // It said what it did and was waiting on something after that.
+                _ if app.blocks.len() > before => "what it had already said stands",
+                _ => "nothing was changed",
+            };
+            app.feedback(format!("/{name} was cancelled; {outcome}"));
+        }
+    }
     let moved = match opened {
         Some(unshown) if leaving => {
             shared.discard(unshown).await;
@@ -1627,13 +1837,34 @@ pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("it gave no reason")
 }
 
-/// Read how many background jobs the session has running and show it. Says
-/// whether the count shown changed.
+/// Read how many background jobs and agents the session has at work and show it.
+/// Says whether a count shown changed.
 fn refresh_background(shared: &Shared, session: &dyn SessionHandle) -> bool {
-    let count = session
+    let (jobs, agents) = beside(session);
+    let mut app = shared.app();
+    app.set_background_jobs(jobs) | app.set_live_agents(agents)
+}
+
+/// How many jobs run beside the session and how many agents work below it, the ones
+/// waiting for a slot included.
+fn beside(session: &dyn SessionHandle) -> (usize, usize) {
+    let jobs = session
         .background()
         .map_or(0, |background| background.active_ids().len());
-    shared.app().set_background_jobs(count)
+    let load = session.agent_load();
+    (jobs, load.running + load.queued)
+}
+
+/// What leaving now would end, `turn` being whether the session is at work.
+fn going(shared: &Shared, turn: bool) -> Going {
+    let app = shared.app();
+    let command = app.person_running();
+    Going {
+        turns: usize::from(turn && !command),
+        commands: usize::from(command),
+        agents: app.live_agents,
+        jobs: app.background_jobs,
+    }
 }
 
 /// Put `next` up in place of the session the surface was showing, and give back
@@ -1670,10 +1901,12 @@ async fn switch(
     app.protected = protected(&*next);
     apply_presentation(&mut app, caps.surfaces.as_deref(), cwd.as_deref());
     app.effort = next.reasoning().effort;
-    app.set_background_jobs(
-        next.background()
-            .map_or(0, |background| background.active_ids().len()),
-    );
+    if let Ok(report) = next.permissions().await {
+        app.permitted(&report);
+    }
+    let (jobs, agents) = beside(&*next);
+    app.set_background_jobs(jobs);
+    app.set_live_agents(agents);
     app.blocks.extend(said);
     // Installed before the app goes up, which takes its completion list from
     // whatever is installed.
@@ -1701,7 +1934,8 @@ async fn switch(
     // A switch that served something is not undone by failing to close what it
     // left, but the replacement is where anyone would look for the failure: the
     // old session's hooks or its log did not finish, and the new one is running.
-    if let Err(error) = caps.sessions.close(old, reason).await {
+    let closing = caps.sessions.close(old, reason);
+    if let Err(error) = attending(shared, "Closing the previous session", closing).await {
         let hint = crate::error_hint::hint(
             &error,
             "the replacement session is running; check the session directory is writable and no other servo process holds the old session",
@@ -1965,6 +2199,8 @@ pub(crate) fn here() -> Result<PathBuf> {
     std::env::current_dir()
         .map_err(|error| Error::Other(format!("the working directory is unreadable: {error}")))
 }
+
+mod permission;
 
 #[cfg(test)]
 mod tests;

@@ -305,6 +305,16 @@ fn a_name_the_api_would_refuse_is_made_one_it_takes() {
     assert_eq!(items[2]["name"], "_".repeat(128));
 }
 
+/// An agent's answer is not Servo speaking, so nothing says it is.
+#[test]
+fn what_agents_answered_is_plain_user_text() {
+    let req = request(vec![user("go"), Message::report("agent 1: done")]);
+    assert_eq!(
+        input(&req)[1],
+        json!({"type": "message", "role": "user", "content": "agent 1: done"})
+    );
+}
+
 #[test]
 fn a_developer_message_keeps_its_place_and_its_role() {
     let req = request(vec![

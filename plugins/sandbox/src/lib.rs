@@ -9,6 +9,7 @@
 mod audit;
 mod broker;
 mod denials;
+mod file_rules;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 mod grant;
@@ -31,6 +32,7 @@ use servo_agent_sdk::{
 
 use crate::broker::Broker;
 use crate::denials::Watcher;
+use crate::file_rules::FileRules;
 use crate::grant::{Rules, narrow_grant};
 use crate::layout::{Layout, normalized, resolved_servo_home};
 use crate::profile::{Profile, quote};
@@ -41,6 +43,15 @@ pub const PLUGIN_ID: &str = "sandbox";
 pub const EXECUTOR_ID: &str = "macos";
 
 const SUMMARY: &str = "macOS seatbelt: workspace, scratch, and linked history writes only";
+const READ_ONLY_SUMMARY: &str = "macOS seatbelt: read-only project, scratch writes only";
+
+fn summary(read_only: bool) -> &'static str {
+    if read_only {
+        READ_ONLY_SUMMARY
+    } else {
+        SUMMARY
+    }
+}
 
 /// The base sandbox plugin, for the CLI composition root.
 #[must_use]
@@ -66,6 +77,10 @@ impl Plugin for Sandbox {
         registry.executor(Arc::new(MacosExecutorFactory));
         Ok(())
     }
+
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "type": "object", "additionalProperties": false }))
+    }
 }
 
 struct MacosExecutorFactory;
@@ -89,6 +104,10 @@ impl ExecutorFactory for MacosExecutorFactory {
         Ok(())
     }
 
+    fn enforces_read_only(&self) -> bool {
+        true
+    }
+
     fn create(&self, context: &ExecutorContext) -> Result<Arc<dyn Executor>> {
         validate_policy(&context.policy)?;
         self.availability().map_err(|reason| {
@@ -103,7 +122,9 @@ impl ExecutorFactory for MacosExecutorFactory {
         ));
         #[cfg(unix)]
         {
-            let layout = Layout::from_context(context);
+            let layout = layout(context)?;
+            let files = FileRules::new(context, &layout)?;
+            files.check(problem_with)?;
             let broker = if context.policy.mode == NetworkMode::Allowlist {
                 let audit_path = context.audit_path.clone().or_else(|| {
                     resolved_servo_home(context)
@@ -126,8 +147,13 @@ impl ExecutorFactory for MacosExecutorFactory {
             };
             let watcher = Arc::new(watcher(context.audit.clone())?);
             Ok(Arc::new(MacosExecutor {
-                inner: ProcessExecutor::new(EXECUTOR_ID, ExecutorInfo::new(true, SUMMARY)),
+                inner: ProcessExecutor::new(
+                    EXECUTOR_ID,
+                    ExecutorInfo::new(true, summary(context.read_only)),
+                ),
                 profile,
+                files,
+                read_only: context.read_only,
                 home: context.home.as_deref().map(normalized),
                 broker,
                 watcher,
@@ -144,12 +170,12 @@ impl ExecutorFactory for MacosExecutorFactory {
                 reason.message()
             ))
         })?;
-        let layout = Layout::from_context(context);
+        let layout = layout(context)?;
         Ok(SandboxPosture::new(
             EXECUTOR_ID.to_owned(),
             true,
             true,
-            SUMMARY.to_owned(),
+            summary(context.read_only).to_owned(),
             None,
             layout.writable,
             layout.protected,
@@ -159,6 +185,22 @@ impl ExecutorFactory for MacosExecutorFactory {
             true,
             0,
         ))
+    }
+}
+
+/// The paths the session's profiles name, refused when its directory has become a
+/// way to somewhere else.
+fn layout(context: &ExecutorContext) -> Result<Layout> {
+    let layout = Layout::from_context(context);
+    match &layout.redirected {
+        Some(target) => Err(Error::Invalid(format!(
+            "{} now leads through a link to {}, where its commands would write. Remove the \
+             link if you did not make it. If you moved the directory, start a new session \
+             where it is now",
+            context.workspace.display(),
+            target.display(),
+        ))),
+        None => Ok(layout),
     }
 }
 
@@ -228,10 +270,29 @@ fn emit_canary(tag: &str) {
         .status();
 }
 
+/// What keeps a command from starting under `profile`, if anything does.
+#[cfg(unix)]
+fn problem_with(profile: &str) -> Option<String> {
+    let started = std::process::Command::new("/usr/bin/sandbox-exec")
+        .args(["-p", profile, "/usr/bin/true"])
+        .stdin(std::process::Stdio::null())
+        .output();
+    match started {
+        Ok(output) if output.status.success() => None,
+        Ok(output) => {
+            let said = String::from_utf8_lossy(&output.stderr);
+            Some(said.lines().next().unwrap_or("no reason given").to_owned())
+        }
+        Err(error) => Some(error.to_string()),
+    }
+}
+
 struct MacosExecutor {
     #[cfg(unix)]
     inner: ProcessExecutor,
     profile: Profile,
+    files: FileRules,
+    read_only: bool,
     home: Option<PathBuf>,
     broker: Option<Arc<Broker>>,
     watcher: Arc<Watcher>,
@@ -256,6 +317,10 @@ impl ExecChild for SandboxedChild {
 
     fn output(&mut self) -> Box<dyn tokio::io::AsyncRead + Send + Unpin> {
         self.inner.output()
+    }
+
+    fn process_id(&self) -> Option<u32> {
+        self.inner.process_id()
     }
 
     fn signal_group(&self, sig: Signal) -> Result<()> {
@@ -324,7 +389,7 @@ impl Executor for MacosExecutor {
     }
 
     fn info(&self) -> ExecutorInfo {
-        ExecutorInfo::new(true, SUMMARY)
+        ExecutorInfo::new(true, summary(self.read_only))
     }
 
     fn posture(&self) -> SandboxPosture {
@@ -332,7 +397,7 @@ impl Executor for MacosExecutor {
             EXECUTOR_ID.to_owned(),
             true,
             true,
-            SUMMARY.to_owned(),
+            summary(self.read_only).to_owned(),
             None,
             self.profile.layout.writable.clone(),
             self.profile.layout.protected.clone(),
@@ -355,17 +420,19 @@ impl Executor for MacosExecutor {
     }
 
     fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> {
-        narrow_grant(
+        let grant = narrow_grant(
             &Rules {
                 writable: &self.profile.layout.writable,
                 protected: &self.profile.layout.protected,
                 write_denied: &self.profile.layout.write_denied,
                 write_denied_entries: &self.profile.layout.write_denied_entries,
+                read_deny: &self.profile.layout.read_deny,
                 home: self.home.as_deref(),
                 policy: &self.profile.policy,
             },
             denials,
-        )
+        )?;
+        (!self.files.refuse(denials, &grant.write)).then_some(grant)
     }
 
     #[cfg(unix)]
@@ -373,7 +440,8 @@ impl Executor for MacosExecutor {
         let capabilities = match spec.grant.take() {
             None => None,
             Some(Grant::Capabilities(capabilities)) => Some(capabilities),
-            Some(Grant::Unsandboxed) => {
+            // Nobody can lift read-only, so a session held to it stays confined.
+            Some(Grant::Unsandboxed) if !self.read_only => {
                 let child = self.inner.spawn(spec)?;
                 self.grants.fetch_add(1, Ordering::Relaxed);
                 return Ok(child);
@@ -383,6 +451,10 @@ impl Executor for MacosExecutor {
         };
         // Started before the command, so that none of its refusals are missed.
         self.watcher.start();
+        let tag = self.watcher.tag();
+        // Before a credential is made, which would outlive a spawn that fails here.
+        let granted = capabilities.as_ref().map_or(&[][..], |grant| &grant.write);
+        let file_denies = self.files.render(&spec, granted, &tag)?;
         let mut token = None;
         if let Some(broker) = &self.broker {
             let hosts = match capabilities.as_ref().and_then(|c| c.network.as_ref()) {
@@ -419,10 +491,12 @@ impl Executor for MacosExecutor {
                     .map(|path| path.to_string_lossy().into_owned())
                     .unwrap_or_else(|_| value.clone())
             });
-        let tag = self.watcher.tag();
-        let profile = self
+        let mut profile = self
             .profile
             .render(socket.as_deref(), &tag, capabilities.as_ref());
+        // Last, because a later rule wins and two of the rules before it are
+        // allows. These only deny, so being last cannot loosen anything.
+        profile.push_str(&file_denies);
         let mut args = vec!["-p".to_owned(), profile, "--".to_owned(), spec.program];
         args.extend(spec.args);
         spec.program = "/usr/bin/sandbox-exec".to_owned();

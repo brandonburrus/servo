@@ -320,6 +320,7 @@ fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
         msg_id: MsgId::from("msg-dev"),
         content: format!("DEVELOPER_{suffix}"),
         trigger: None,
+        steered: false,
     });
     trace.observe(&EventPayload::TurnStarted {
         turn_id: TurnId::from("turn-1"),
@@ -426,6 +427,7 @@ async fn reasoning_effort_is_recorded_on_session_chat_and_change_events() {
             msg_id: "msg_dev".into(),
             content: "DEVELOPER_VISIBLE CONFIG_SECRET_VALUE".into(),
             trigger: None,
+            steered: false,
         });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),

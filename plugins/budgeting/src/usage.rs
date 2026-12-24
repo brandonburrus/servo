@@ -583,7 +583,9 @@ impl Tally {
         record: &ledger::RequestRecord,
         price: Option<&Pricing>,
     ) {
-        if self.turn_ids.insert((session, record.turn_id.clone())) {
+        if let Some(turn_id) = &record.turn_id
+            && self.turn_ids.insert((session, turn_id.clone()))
+        {
             self.turns += 1;
         }
         self.requests += 1;

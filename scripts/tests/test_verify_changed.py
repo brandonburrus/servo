@@ -39,7 +39,7 @@ class VerifyChangedTest(unittest.TestCase):
         self.assertFalse(global_change)
         self.assertEqual(selected, {"servo-agent-plugin-context"})
 
-    def test_each_gate_input_forces_the_full_gate(self) -> None:
+    def test_each_gate_input_is_a_global_change(self) -> None:
         for path in (
             Path("Cargo.toml"),
             Path("Cargo.lock"),
@@ -47,7 +47,6 @@ class VerifyChangedTest(unittest.TestCase):
             Path("scripts/verify-changed.py"),
             Path(".github/workflows/ci.yml"),
             Path("ruff.toml"),
-            Path("plugins/context/Cargo.toml"),
         ):
             with self.subTest(path=path):
                 global_change, selected = checker.select(
@@ -56,12 +55,31 @@ class VerifyChangedTest(unittest.TestCase):
                 self.assertTrue(global_change)
                 self.assertEqual(selected, set())
 
+    def test_member_manifest_is_a_gate_input_and_its_crates_business(self) -> None:
+        global_change, selected = checker.select(
+            self.root, [Path("plugins/context/Cargo.toml")], self.dirs, self.manifests
+        )
+        self.assertTrue(global_change)
+        self.assertEqual(selected, {"servo-agent-plugin-context"})
+
     def test_non_workspace_paths_are_ignored(self) -> None:
         global_change, selected = checker.select(
-            self.root, [Path("docs/content/latest/index.md")], self.dirs, self.manifests
+            self.root, [Path("docs/src/lib/nav.ts")], self.dirs, self.manifests
         )
         self.assertFalse(global_change)
         self.assertEqual(selected, set())
+
+    def test_embedded_docs_select_the_crate_that_embeds_them(self) -> None:
+        for path in (
+            Path("docs/content/latest/use/sessions.mdx"),
+            Path("testing/docs-markdown/components.md"),
+        ):
+            with self.subTest(path=path):
+                global_change, selected = checker.select(
+                    self.root, [path], self.dirs, self.manifests
+                )
+                self.assertFalse(global_change)
+                self.assertEqual(selected, {"servo-agent"})
 
     def test_dependents_are_transitive(self) -> None:
         dependents = {
@@ -100,8 +118,23 @@ class PlanTest(unittest.TestCase):
     def test_no_affected_crate_only_checks_formatting(self) -> None:
         self.assertEqual(self.plan(), [["cargo", "fmt", "--all", "--check"]])
 
-    def test_gate_input_runs_the_full_gate(self) -> None:
-        self.assertEqual(checker.plan(True, set(), set()), [["task", "verify"]])
+    def test_gate_input_adds_the_audits_and_leaves_the_workspace_to_ci(self) -> None:
+        gates = [["task", name] for name in ("deny", "machete", "deps:rule", "invariants")]
+        self.assertEqual(
+            checker.plan(True, set(), set()), [["cargo", "fmt", "--all", "--check"], *gates]
+        )
+
+    def test_gate_input_still_verifies_the_changed_crates(self) -> None:
+        crate = {"servo-agent-plugin-context"}
+        commands = checker.plan(True, crate, crate)
+        self.assertIn(["task", "invariants"], commands)
+        self.assertEqual(
+            [command[:4] for command in commands[-2:]],
+            [
+                ["cargo", "clippy", "-p", "servo-agent-plugin-context"],
+                ["cargo", "nextest", "run", "-p"],
+            ],
+        )
 
 
 class ChangedPathsTest(unittest.TestCase):

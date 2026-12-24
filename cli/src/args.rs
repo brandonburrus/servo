@@ -14,9 +14,11 @@ use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
+use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
-use servo_agent_sdk::{CommandLevel, ReasoningEffort};
+use servo_agent_sdk::{CommandLevel, ReasoningEffort, SpendLimits};
 
+use crate::answer::SchemaSource;
 use crate::style;
 use crate::verbs;
 
@@ -47,7 +49,10 @@ impl Line<'_> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Bare `servo`: the terminal frontend.
-    Tui,
+    Tui {
+        /// `--permissions`, for the session it starts.
+        permissions: Option<PermissionMode>,
+    },
     Run(RunArgs),
     Session(SessionArgs),
     Secret(SecretArgs),
@@ -58,6 +63,7 @@ pub(crate) enum Command {
     Mcp(McpArgs),
     Skill(SkillArgs),
     Usage(UsageArgs),
+    Docs(DocsArgs),
     Config(ConfigArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
@@ -232,7 +238,19 @@ pub(crate) enum SessionArgs {
         id: String,
         name: String,
     },
+    /// Name the session this command runs inside.
+    RenameCurrent {
+        name: String,
+    },
     Inspect(InspectArgs),
+}
+
+/// `servo docs`: the manual built into this binary.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DocsArgs {
+    List,
+    Page(String),
+    Grep(String),
 }
 
 /// `servo secret`: manage keychain-backed secrets.
@@ -374,6 +392,7 @@ pub(crate) enum HelpTopic {
     SkillLs,
     SkillLoad,
     Usage,
+    Docs,
     Config,
     ConfigGet,
     ConfigSet,
@@ -398,6 +417,8 @@ pub(crate) struct RunArgs {
     /// asked for the default: `tui.bash_verbosity` is the setting between the two, and
     /// `--bash-verbosity` is what overrides it.
     pub commands: Option<CommandLevel>,
+    /// `--agent`: the definition the whole run follows.
+    pub agent: Option<String>,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
     /// `--effort/--thinking`: the reasoning level this run asks for.
@@ -408,12 +429,23 @@ pub(crate) struct RunArgs {
     /// `--approve`: how this run answers a request to rerun a refused command,
     /// over `permissions.approval.headless`.
     pub approve: Option<ApprovalPolicy>,
+    /// `--permissions`: what happens to a command no entry decides.
+    pub permissions: Option<PermissionMode>,
+    /// `--on-ask fail`: end the run at the first command that needs an answer,
+    /// in place of refusing it and going on.
+    pub end_on_ask: bool,
     /// `--worktree[=<name>]` or `--no-worktree`; neither leaves `worktree.auto`
     /// to decide.
     pub worktree: WorktreeChoice,
     /// `--attach <path>`, repeatable: files that go to the model ahead of the
     /// task, in the order given.
     pub attach: Vec<PathBuf>,
+    /// `--output-schema`: the JSON Schema the answer has to fit.
+    pub output_schema: Option<SchemaSource>,
+    /// `--max-requests`, `--max-tokens`, and `--max-cost`: what this run may spend.
+    pub limits: SpendLimits,
+    /// `--no-session`: nothing of the session is kept once the run ends.
+    pub no_session: bool,
 }
 
 /// Which session `--resume` continues.
@@ -533,11 +565,13 @@ pub(crate) fn parse_invocation(
 ) -> Result<Invocation, Fail> {
     let mut parser = lexopt::Parser::from_args(args);
     let mut overrides = Vec::new();
+    let mut permissions = None;
     let (command, verb) = loop {
         let Some(arg) = parser.next()? else {
-            break (Command::Tui, &verbs::BARE);
+            break (Command::Tui { permissions }, &verbs::BARE);
         };
         match arg {
+            Long("permissions") => permissions = Some(permission_mode(&mut parser)?),
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
@@ -551,6 +585,16 @@ pub(crate) fn parse_invocation(
             // Answered before anything can resolve config or start a runtime: a
             // script probing an install must not need one to exist.
             Short('V') | Long("version") => break (Command::Version, &verbs::BARE),
+            Value(name) if permissions.is_some() => {
+                return Err(Fail::new(
+                    format!(
+                        "--permissions before {} is about no session",
+                        name.to_string_lossy()
+                    ),
+                    "write it after run, as servo run --permissions manual <task>, or with no \
+                     command",
+                ));
+            }
             Value(name) => break command(&mut parser, name)?,
             other => return Err(other.unexpected().into()),
         }
@@ -668,6 +712,33 @@ pub(crate) fn no_arguments(line: &mut Line<'_>, command: Command) -> Result<Comm
     }
 }
 
+/// The value of the limit `name`, as `parse` reads it.
+fn limit(
+    parser: &mut lexopt::Parser,
+    name: &'static str,
+    parse: fn(&str, &str) -> Result<u64, String>,
+) -> Result<u64, Fail> {
+    let hint = if name == "--max-cost" {
+        "pass US dollars, such as --max-cost 0.50".to_owned()
+    } else {
+        format!("pass a whole number, such as {name} 20")
+    };
+    let value = parser
+        .value()
+        .map_err(|_| Fail::new(format!("{name} takes an amount"), hint.clone()))?;
+    parse(name, &value.to_string_lossy()).map_err(|problem| Fail::new(problem, hint))
+}
+
+fn set_limit(limit: &mut Option<u64>, name: &str, value: u64) -> Result<(), Fail> {
+    if limit.replace(value).is_some() {
+        return Err(Fail::new(
+            "a run has one limit of each kind",
+            format!("pass {name} only once"),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut args = RunArgs {
@@ -676,16 +747,23 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         no_stream: false,
         quiet: false,
         commands: None,
+        agent: None,
         model: None,
         effort: None,
         resume: None,
         approve: None,
+        permissions: None,
+        end_on_ask: false,
         worktree: WorktreeChoice::Auto,
         attach: Vec::new(),
+        output_schema: None,
+        limits: SpendLimits::default(),
+        no_session: false,
     };
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
+            Long("no-session") => args.no_session = true,
             Long("attach") => {
                 let value = parser.value().map_err(|_| {
                     Fail::new(
@@ -694,6 +772,37 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     )
                 })?;
                 args.attach.push(PathBuf::from(value));
+            }
+            Long("output-schema") => {
+                let value = parser.value().map_err(|_| {
+                    Fail::new(
+                        "--output-schema takes a file",
+                        "pass the path of a JSON Schema, or - to read it from stdin",
+                    )
+                })?;
+                let source = if value == "-" {
+                    SchemaSource::Stdin
+                } else {
+                    SchemaSource::File(PathBuf::from(value))
+                };
+                if args.output_schema.replace(source).is_some() {
+                    return Err(Fail::new(
+                        "an answer is held to one schema",
+                        "pass --output-schema only once",
+                    ));
+                }
+            }
+            Long("max-requests") => {
+                let requests = limit(parser, "--max-requests", SpendLimits::parse_count)?;
+                set_limit(&mut args.limits.requests, "--max-requests", requests)?;
+            }
+            Long("max-tokens") => {
+                let tokens = limit(parser, "--max-tokens", SpendLimits::parse_count)?;
+                set_limit(&mut args.limits.tokens, "--max-tokens", tokens)?;
+            }
+            Long("max-cost") => {
+                let micros = limit(parser, "--max-cost", SpendLimits::parse_cost)?;
+                set_limit(&mut args.limits.cost_micros, "--max-cost", micros)?;
             }
             Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
@@ -750,6 +859,21 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     })?;
                 args.approve = Some(policy);
             }
+            Long("permissions") => args.permissions = Some(permission_mode(parser)?),
+            Long("on-ask") => {
+                let value = parser.value()?.into_string().ok();
+                args.end_on_ask = match value.as_deref() {
+                    Some("refuse") => false,
+                    Some("fail") => true,
+                    _ => {
+                        return Err(Fail::new(
+                            "--on-ask takes refuse or fail",
+                            "refuse lets the model go on without the command, and fail ends the \
+                             run",
+                        ));
+                    }
+                };
+            }
             Long("no-stream") => args.no_stream = true,
             Long("json") => args.json = true,
             Short('m') | Long("model") => {
@@ -757,6 +881,17 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     Fail::new("--model takes text", "use provider/model, or just model")
                 })?;
                 args.model = Some(value);
+            }
+            Long("agent") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new("--agent takes text", "use the name of an agent definition")
+                })?;
+                if args.agent.replace(value).is_some() {
+                    return Err(Fail::new(
+                        "a run follows one agent definition",
+                        "pass --agent only once",
+                    ));
+                }
             }
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
             Short('r') | Long("resume") => {
@@ -820,7 +955,33 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             "a resumed session keeps the directory it was started in; drop --worktree",
         ));
     }
+    if args.resume.is_some() && args.no_session {
+        return Err(Fail::new(
+            "--no-session cannot be used with --resume",
+            "a resumed session is already saved; drop one of the two",
+        ));
+    }
+    if args.task == Task::Stdin && args.output_schema == Some(SchemaSource::Stdin) {
+        return Err(Fail::new(
+            "the task and the schema cannot both come from stdin",
+            "pass the task as an argument, or the schema as a file",
+        ));
+    }
     Ok(Command::Run(args))
+}
+
+/// The mode `--permissions` names.
+fn permission_mode(parser: &mut lexopt::Parser) -> Result<PermissionMode, Fail> {
+    let value = parser.value()?.into_string().ok();
+    value
+        .as_deref()
+        .and_then(PermissionMode::parse)
+        .ok_or_else(|| {
+            Fail::new(
+                "--permissions takes all or manual",
+                "all runs a command no entry decides, and manual asks about it",
+            )
+        })
 }
 
 /// The refusal for asking for a worktree and for none in one run.
@@ -921,9 +1082,11 @@ pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut id = None;
     let mut words: Vec<String> = Vec::new();
+    let mut current = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionRename)),
+            Long("current") => current = true,
             Value(value) => {
                 let text = value.into_string().map_err(|_| {
                     Fail::new("a name has to be text", "see servo session rename --help")
@@ -936,6 +1099,20 @@ pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
             }
             other => return Err(other.unexpected().into()),
         }
+    }
+    if current {
+        // With `--current` there is no id: the first word, wherever the flag sat,
+        // is the start of the name.
+        let words: Vec<String> = id.into_iter().chain(words).collect();
+        if words.is_empty() {
+            return Err(Fail::new(
+                "session rename needs a name",
+                "servo session rename --current <name>",
+            ));
+        }
+        return Ok(Command::Session(SessionArgs::RenameCurrent {
+            name: words.join(" "),
+        }));
     }
     let id = id.ok_or_else(|| {
         Fail::new(
@@ -1188,6 +1365,34 @@ pub(crate) fn doctor_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         }
     }
     Ok(Command::Doctor(mode))
+}
+
+pub(crate) fn docs_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let parser = &mut *line.parser;
+    let mut named = None;
+    while let Some(arg) = parser.next()? {
+        let asked = match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Docs)),
+            Long("grep") => DocsArgs::Grep(docs_text(parser.value()?)?),
+            Value(value) => DocsArgs::Page(docs_text(value)?),
+            other => return Err(other.unexpected().into()),
+        };
+        if named.replace(asked).is_some() {
+            return Err(Fail::new(
+                "servo docs takes one page or one --grep",
+                "quote a search of several words; see servo docs --help",
+            ));
+        }
+    }
+    Ok(Command::Docs(named.unwrap_or(DocsArgs::List)))
+}
+
+fn docs_text(value: std::ffi::OsString) -> Result<String, Fail> {
+    value
+        .into_string()
+        .ok()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| Fail::new("servo docs needs text", "see servo docs --help"))
 }
 
 pub(crate) fn skill_load(line: &mut Line<'_>) -> Result<Command, Fail> {
@@ -1617,14 +1822,37 @@ Commands:
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
   doctor [options]       Diagnose the installation and environment
+  docs [page]            Read or search the manual built into servo
   help [command]         Show this text, or one command's
 
 Options:
   -c <key>=<value>       Set a config key for this run only; repeatable
+      --permissions <mode>
+                         With no command: start the session in permission mode
+                         `all` or `manual`
   -h, --help             Show this text, or the one for a command
   -V, --version          Print the version and the build target
 
 Run `servo <command> --help` for its arguments, options, and output.
+";
+
+pub(crate) const DOCS_HELP: &str = "\
+Usage: servo docs [<page>]
+       servo docs --grep <text>
+
+Read the manual built into this servo, which needs no network and describes this
+version. With no argument, list the pages.
+
+Arguments:
+  <page>         A page as the list names it (use/sessions), its address on the
+                 site (/docs/use/sessions/), or its last part when only one page
+                 has it
+
+Options:
+  --grep <text>  Print the lines of any page that hold the text, ignoring case,
+                 as page:line: words; at most 100 lines
+
+A page or a search that finds nothing exits 1.
 ";
 
 pub(crate) const USAGE_HELP: &str = "\
@@ -1671,10 +1899,24 @@ Options:
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
+  --output-schema <file|->
+                        Hold the answer to a JSON Schema, read from a file or
+                        stdin: the model is asked to follow it, and the answer
+                        is checked and printed as JSON. The model has to support
+                        structured output
+      --max-requests <n>
+                        Stop after this many model requests
+      --max-tokens <n>  Stop after this many input and output tokens
+      --max-cost <usd>  Stop after this many US dollars, such as 0.50. The limits
+                        cover this run and the agents it starts, and nothing the
+                        session used before
       --bash-verbosity LEVEL
                         What a command block shows: description, command, or
                         output (default: command)
   -q, --quiet           Keep the command block, drop its output and progress
+      --agent <name>    Run as an agent definition, with its instructions, model,
+                        effort, commands, limits, and restrictions. The options
+                        given here win over it
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
       --effort LEVEL, --thinking LEVEL
                         Ask for a reasoning effort level the model supports
@@ -1682,8 +1924,10 @@ Options:
                         started in this directory by a person, not a child
                         session (a child resumes by its id while the session
                         that started it is still stored)
+      --no-session      Delete the session and those of its agents when the run
+                        ends, so that it is never listed or resumed
       --worktree[=<name>]
-                        Work in a new git worktree on branch `servo/<name>`,
+                        Work in a new git worktree on branch `<prefix>/<name>`,
                         branched from this directory's HEAD (default name:
                         random)
       --no-worktree     Work in this directory even when worktree.auto is set
@@ -1691,10 +1935,19 @@ Options:
                         `always` rerun it once with the narrow grant when it is
                         within permissions.approval.roots and .hosts (default:
                         permissions.approval.headless, else never)
+      --permissions MODE
+                        What happens to a command no entry in
+                        permissions.commands decides: `all` runs it, `manual`
+                        needs permission (default: permissions.mode, else all)
+      --on-ask ACTION   When a command needs permission, which nobody can give
+                        here: `refuse` it and go on (the default), or `fail` the
+                        run at the first one
 
-The answer goes on stdout and progress on stderr. Exits 0 when the turn
-completed, 1 on a model or tool failure, 2 on a usage or config problem, 3 when
-interrupted, and 4 when a budget limit stopped the turn.
+The answer goes on stdout and progress on stderr. Commands refused for want of
+permission are listed on stderr at the end. Exits 0 when the turn completed, 1
+on a model or tool failure, 2 on a usage or config problem, 3 when interrupted,
+4 when a budget limit stopped the turn, 5 when `--on-ask fail` did, and 6 when
+the answer does not fit --output-schema.
 ";
 
 pub(crate) const SESSION_HELP: &str = "\
@@ -1749,6 +2002,7 @@ Prints the new session's id and how to resume it.
 
 pub(crate) const SESSION_RENAME_HELP: &str = "\
 Usage: servo session rename <id> <name>
+       servo session rename --current <name>
 
 Give a session a name, which a listing shows as its title in place of the first
 line of its first message. Naming it again replaces the name.
@@ -1759,8 +2013,9 @@ Arguments:
   <name>       The words after the id, joined by single spaces. One line, cut to
                60 characters; a name that starts with a dash follows `--`
 
-A session another servo process is running cannot be renamed from here; use
-`/rename` inside it. Prints the name as it is stored.
+A session another servo process is running cannot be renamed by its id. Inside a
+session, `--current` names that session, as `/rename` does. Prints the name as it
+is stored.
 ";
 
 pub(crate) const SESSION_INSPECT_HELP: &str = "\
@@ -1829,7 +2084,8 @@ Usage: servo secret set <name>
 
 Store a secret in the system keychain, replacing any existing value. The value
 is read from stdin, so it stays out of shell history and the process list; one
-trailing newline is removed and an empty value is rejected.
+trailing newline is removed and an empty value is rejected. A name under `mcp/`
+is refused, because those names hold MCP logins.
 
 Arguments:
   <name>    The logical name, such as `provider/openai`
@@ -1917,7 +2173,7 @@ Options:
 pub(crate) const SKILL_LOAD_HELP: &str = "\
 Usage: servo skill load <name>
 
-Print what the model gets from `skill load <name>`: the skill's instructions (the
+Print what the model gets from `skill <name>`: the skill's instructions (the
 first 200 lines), the path to its directory, and the other files it carries.
 
 Arguments:

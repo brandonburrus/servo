@@ -1,5 +1,5 @@
 ---
-source: cli/src/args.rs
+source: cli/src/args/tests.rs
 expression: pages
 ---
 === root, as an agent sees it ===
@@ -14,6 +14,7 @@ Commands:
   plugin <cmd>           List plugins
   sandbox <cmd>          Show how commands would be confined
   doctor [options]       Diagnose the installation and environment
+  docs [page]            Read or search the manual built into servo
   help [command]         Show this text, or one command's
 
 Options:

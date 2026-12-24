@@ -291,6 +291,19 @@ fn results_open_the_message_and_everything_else_follows_in_order() {
     assert!(developer.ends_with("a job finished"));
 }
 
+/// An agent's answer is not Servo speaking, so nothing says it is.
+#[test]
+fn what_agents_answered_is_plain_user_text() {
+    let req = request(vec![user("go"), Message::report("agent 1: done")]);
+    assert_eq!(
+        body(&req)["messages"],
+        json!([{"role": "user", "content": [
+            {"type": "text", "text": "go"},
+            {"type": "text", "text": "agent 1: done"},
+        ]}])
+    );
+}
+
 #[test]
 fn blank_text_and_empty_messages_are_left_out() {
     let req = request(vec![

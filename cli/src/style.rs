@@ -57,6 +57,16 @@ pub(crate) fn stderr(text: impl Display) -> String {
     words(color_on()).plain(None, text)
 }
 
+/// Feedback written to stderr that has a command or a name to copy, so its backticks stay.
+pub(crate) fn literal(text: impl Display) -> String {
+    servo_agent_sdk::display_safe(&text.to_string()).into_owned()
+}
+
+/// The roles stdout is written in, for a report that paints its own lines.
+pub(crate) fn stdout_ink() -> Ink {
+    words(stdout_color_on())
+}
+
 fn words(colour: bool) -> Ink {
     Ink::new(&theme_of_words(THEME.get()), colour)
 }

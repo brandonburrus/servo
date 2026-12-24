@@ -355,6 +355,24 @@ impl PluginSet {
         self.contributions.hooks()
     }
 
+    /// The hooks of one session: [`hooks`](Self::hooks), and for a `child` another
+    /// session started the ones it needs because of that.
+    #[must_use]
+    pub fn session_hooks(&self, child: bool) -> Vec<RegisteredHook> {
+        let mut hooks = self.hooks().to_vec();
+        if child {
+            hooks.extend_from_slice(self.contributions.child_hooks());
+        }
+        hooks
+    }
+
+    /// The spend limits the config sets, and `None` when no enabled plugin keeps a
+    /// session to any.
+    #[must_use]
+    pub fn spend_cap(&self) -> Option<servo_agent_sdk::SpendCap> {
+        self.contributions.spend_cap()
+    }
+
     /// The factory registered for a `sandbox.mode` value, when one is enabled.
     #[must_use]
     pub fn executor(&self, id: &str) -> Option<&servo_agent_sdk::RegisteredExecutor> {
@@ -1273,6 +1291,37 @@ impl RedactionBoundary {
             .clone()
     }
 
+    /// Read `name` from the session's secret stores, so its value is one the
+    /// redactor knows from here on (ADR-0074). A keychain read can wait for the
+    /// person, so it runs off the async threads.
+    pub(crate) async fn learn_secret(&self, name: &str) -> std::result::Result<(), String> {
+        if !self.is_active() {
+            return Err("this session has no redactor".to_owned());
+        }
+        let stores = self.family().stores();
+        let asked = name.to_owned();
+        let read = tokio::task::spawn_blocking(move || {
+            for store in stores {
+                if let Some(value) = store.get(&asked)? {
+                    return Ok(Some(value));
+                }
+            }
+            Ok::<_, Error>(None)
+        })
+        .await;
+        match read {
+            // Kept here: a store need not remember what it handed out, and one
+            // that does forgets a value once the secret changes.
+            Ok(Ok(Some(value))) => {
+                self.add_seeds([value.expose_secret()]);
+                Ok(())
+            }
+            Ok(Ok(None)) => Err(format!("the session finds no secret named {name}")),
+            Ok(Err(error)) => Err(self.redact_text(&error.to_string())),
+            Err(_) => Err("the session's secret store failed".to_owned()),
+        }
+    }
+
     /// Compatibility no-op retained for callers that used to refresh the store
     /// before an operation. Stores now expose only values they have already
     /// resolved, without backend reads at host boundaries.
@@ -1295,6 +1344,11 @@ impl RedactionBoundary {
         redacted
     }
 
+    /// Redact every string of `value`, keys included, and say whether any changed.
+    pub fn redact_json(&self, value: &mut serde_json::Value) -> bool {
+        self.pass().is_some_and(|pass| pass.json_strings(value))
+    }
+
     /// Redact a rendered system prompt before it is stored, hashed, or cited.
     ///
     /// Returning a prompt with the redacted text keeps the stored blob, the
@@ -1302,23 +1356,21 @@ impl RedactionBoundary {
     /// model equal.
     #[must_use]
     pub fn redact_prompt(&self, prompt: &crate::prompt::Prompt) -> crate::prompt::Prompt {
-        if !self.is_active() {
-            return prompt.clone();
-        }
-        let redacted = self.redact_text(prompt.text());
-        if redacted == prompt.text() {
-            prompt.clone()
-        } else {
-            prompt.with_text(redacted)
+        match self.pass() {
+            Some(pass) => prompt.rewritten(|text| {
+                pass.text(text);
+            }),
+            None => prompt.clone(),
         }
     }
 
-    /// Snapshot the redactor and the store's lazily resolved values for one
-    /// boundary crossing.
+    /// The redactor in force, over whatever this boundary knows at each use.
     pub(crate) fn pass(&self) -> Option<RedactionPass> {
         let redactor = self.redactor()?;
-        let known = self.known_values();
-        Some(RedactionPass { redactor, known })
+        Some(RedactionPass {
+            redactor,
+            boundary: self.clone(),
+        })
     }
 
     pub(crate) fn known_values(&self) -> Vec<String> {
@@ -1508,29 +1560,86 @@ fn without_notices(text: &str) -> String {
     kept
 }
 
-/// One redaction pass with the known values read when the boundary was crossed.
+/// A stream that also scrubs the values the session learns while it runs.
+///
+/// A redactor fixes a stream's values when the stream is opened, so when new ones
+/// appear another stage holding all of them is opened ahead of the others. The
+/// earlier stages keep what they were holding back and see only what the stages
+/// ahead of them release.
+struct Relearning {
+    pass: RedactionPass,
+    /// What the newest stage was opened with.
+    known: Vec<String>,
+    /// Newest first.
+    stages: Vec<Box<dyn servo_agent_sdk::RedactionStream>>,
+}
+
+impl servo_agent_sdk::RedactionStream for Relearning {
+    fn push(&mut self, text: &str) -> String {
+        let known = self.pass.known();
+        if known
+            .iter()
+            .any(|value| self.known.binary_search(value).is_err())
+            && let Some(stage) = self.pass.redactor.bounded_stream(&known)
+        {
+            self.known = known;
+            self.stages.insert(0, stage);
+        }
+        self.stages
+            .iter_mut()
+            .fold(text.to_owned(), |text, stage| stage.push(&text))
+    }
+
+    fn finish(&mut self) -> String {
+        self.stages
+            .iter_mut()
+            .fold(String::new(), |carried, stage| {
+                let mut released = stage.push(&carried);
+                released.push_str(&stage.finish());
+                released
+            })
+    }
+
+    fn holding(&self) -> bool {
+        self.stages.iter().any(|stage| stage.holding())
+    }
+
+    fn changed(&self) -> bool {
+        self.stages.iter().any(|stage| stage.changed())
+    }
+}
+
+/// The redactor in force, over the values the boundary knows.
+///
+/// The values are read at each use and not when the pass is made: a session can
+/// learn one while a command is still printing it (ADR-0074).
 #[derive(Clone)]
 pub(crate) struct RedactionPass {
     redactor: Arc<dyn Redactor>,
-    known: Vec<String>,
+    boundary: RedactionBoundary,
 }
 
 impl fmt::Debug for RedactionPass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RedactionPass")
             .field("redactor", &self.redactor.id())
-            .field("known", &self.known.len())
+            .field("known", &self.known().len())
             .finish()
     }
 }
 
 impl RedactionPass {
+    /// Sorted, as [`RedactionBoundary::known_values`] returns them.
+    fn known(&self) -> Vec<String> {
+        self.boundary.known_values()
+    }
+
     /// Redact a plain string in place, returning whether anything matched.
     pub(crate) fn text(&self, text: &mut String) -> bool {
         if text.is_empty() {
             return false;
         }
-        let redaction = self.redactor.redact(text, &self.known);
+        let redaction = self.redactor.redact(text, &self.known());
         if redaction.count == 0 {
             return false;
         }
@@ -1543,12 +1652,18 @@ impl RedactionPass {
         if text.is_empty() {
             return StreamRedaction::default();
         }
-        self.redactor.redact_stream(text, &self.known)
+        self.redactor.redact_stream(text, &self.known())
     }
 
     /// A bounded stateful stream when the redactor supports repeated chunks.
     pub(crate) fn streamer(&self) -> Option<Box<dyn servo_agent_sdk::RedactionStream>> {
-        self.redactor.bounded_stream(&self.known)
+        let known = self.known();
+        let stage = self.redactor.bounded_stream(&known)?;
+        Some(Box::new(Relearning {
+            pass: self.clone(),
+            known,
+            stages: vec![stage],
+        }))
     }
 
     /// A bounded stream for any redactor: built-in patterns stream statefully;
@@ -1608,11 +1723,72 @@ impl RedactionPass {
         if text.is_empty() {
             return 0;
         }
-        let redaction = self.redactor.redact(text, &self.known);
+        let redaction = self.redactor.redact(text, &self.known());
         if redaction.count > 0 {
             *text = redaction.text;
         }
         redaction.count
+    }
+
+    /// Redact what a reply says, `blocks` being its text, and say whether any changed.
+    ///
+    /// The text is redacted as it reads, and so is what each JSON string in it decodes
+    /// to: a secret spelled `\u0061` for `a`, or one with a quote or a line break in it,
+    /// is not in the text as itself.
+    pub(crate) fn reply_text(&self, mut blocks: Vec<&mut String>) -> bool {
+        let changed = self.run_together(blocks.iter_mut().map(|block| &mut **block).collect());
+        let whole: String = blocks.iter().map(|block| block.as_str()).collect();
+        let Some(redacted) = self.escaped_strings(&whole) else {
+            return changed;
+        };
+        // A string can run from one block into the next.
+        for block in &mut blocks {
+            block.clear();
+        }
+        if let Some(first) = blocks.first_mut() {
+            **first = redacted;
+        }
+        true
+    }
+
+    /// `text` with each JSON string that holds a secret behind an escape redacted, or
+    /// `None` when there is none. It is read token by token, not parsed: a value keeps
+    /// only the last of two members with one name.
+    fn escaped_strings(&self, text: &str) -> Option<String> {
+        if !text.contains('\\') {
+            return None;
+        }
+        let known = self.known();
+        let (mut redacted, mut copied, mut at) = (String::new(), 0, 0);
+        while let Some(open) = text[at..].find('"').map(|offset| at + offset) {
+            let mut escaped = false;
+            let close = text[open + 1..].bytes().position(|byte| {
+                let ends = byte == b'"' && !escaped;
+                escaped = byte == b'\\' && !escaped;
+                ends
+            });
+            let Some(end) = close.map(|offset| open + 1 + offset + 1) else {
+                break;
+            };
+            // The closing quote may open the next one: a lone quote in the words around
+            // some JSON would otherwise turn every string after it inside out.
+            at = end - 1;
+            let token = &text[open..end];
+            if !token.contains('\\') {
+                continue;
+            }
+            let Ok(decoded) = serde_json::from_str::<String>(token) else {
+                continue;
+            };
+            let found = self.redactor.redact(&decoded, &known);
+            if found.count > 0 {
+                redacted.push_str(&text[copied..open]);
+                redacted
+                    .push_str(&serde_json::Value::String(without_notices(&found.text)).to_string());
+                (copied, at) = (end, end);
+            }
+        }
+        (copied > 0).then(|| redacted + &text[copied..])
     }
 
     /// Redact an optional string in place.
@@ -1630,7 +1806,7 @@ impl RedactionPass {
         if let Some(redacted) = servo_agent_sdk::redaction::redact_tool_call_arguments(
             self.redactor.as_ref(),
             raw,
-            &self.known,
+            &self.known(),
         ) && redacted != *raw
         {
             *raw = redacted;
@@ -1736,7 +1912,7 @@ impl RedactionPass {
                 changed |= self.run_together(words);
                 changed
             }
-            Message::Developer { content } => self.text(content),
+            Message::Developer { content } | Message::Report { content } => self.text(content),
             Message::Tool { content, .. } => {
                 let mut changed = false;
                 for part in content {
@@ -2145,11 +2321,16 @@ fn check_rule(
             let Some(project_value) = value_at_in_settings(project, &components) else {
                 return Ok(());
             };
-            let Some(effective_value) =
-                value_at(effective, &components).filter(|value| value.is_number())
+            // A cap nobody set is the plugin's own, and a project may not raise that
+            // either.
+            let Some(effective_value) = value_at(effective, &components)
+                .filter(|value| value.is_number())
+                .cloned()
+                .or_else(|| rule.default.map(Value::from))
             else {
                 return Ok(());
             };
+            let effective_value = &effective_value;
             let reason = if !project_value.is_number()
                 || project_value.as_f64().is_some_and(|number| number < 0.0)
             {
@@ -2179,6 +2360,16 @@ fn check_rule(
             }
             Err(PluginError::new(
                 format!("sets {full_key} to false, which turns off a safeguard that is on"),
+                NARROW_HINT,
+            )
+            .with_source(source))
+        }
+        NarrowCheck::UserOnly => {
+            if value_at_in_settings(project, &components).is_none() {
+                return Ok(());
+            }
+            Err(PluginError::new(
+                format!("sets {full_key}, which only user config may set"),
                 NARROW_HINT,
             )
             .with_source(source))
@@ -2365,6 +2556,10 @@ impl Plugin for CorePlugin {
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
         Ok(())
+    }
+
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "type": "object", "additionalProperties": false }))
     }
 }
 

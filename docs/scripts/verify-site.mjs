@@ -32,6 +32,42 @@ function localTarget(dist, raw) {
   return candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile()) ?? null;
 }
 
+/** `llms.txt` is there and each page it links to was built. */
+function verifyMarkdownIndex(dist) {
+  const index = join(dist, 'llms.txt');
+  if (!existsSync(index)) return ['missing llms.txt'];
+  const links = [...readFileSync(index, 'utf8').matchAll(/\]\(https:\/\/getservo\.dev([^)]*)\)/g)];
+  if (links.length === 0) return ['llms.txt links to no page'];
+  return links
+    .filter((link) => !localTarget(dist, link[1]))
+    .map((link) => `llms.txt: broken link "${link[1]}"`);
+}
+
+/** Search engines see one edition: archives stay out of the index, and current titles are distinct. */
+function verifyIndexing(dist, htmlFiles) {
+  const errors = [];
+  const pagesByTitle = new Map();
+  for (const file of htmlFiles) {
+    const html = readFileSync(file, 'utf8');
+    const page = `/${relative(dist, file).replaceAll('\\', '/')}`;
+    const noindex = /<meta name="robots" content="noindex"/.test(html);
+    if (page.startsWith('/v/')) {
+      if (!noindex) errors.push(`${page}: archived page must be noindex`);
+      continue;
+    }
+    const title = html.match(/<title>([^<]*)<\/title>/)?.[1];
+    if (noindex || !title) continue;
+    if (pagesByTitle.has(title)) {
+      errors.push(`${page}: title "${title}" is already used by ${pagesByTitle.get(title)}`);
+    } else pagesByTitle.set(title, page);
+  }
+  for (const name of readdirSync(dist).filter((name) => /^sitemap.*\.xml$/.test(name))) {
+    const archived = readFileSync(join(dist, name), 'utf8').match(/<loc>[^<]*\/v\/[^<]*<\/loc>/g) ?? [];
+    if (archived.length > 0) errors.push(`${name}: lists ${archived.length} archived pages`);
+  }
+  return errors;
+}
+
 export function verifySite(dist, root = DOCS_ROOT, options = {}) {
   const archives = options.archives ?? process.env.SERVO_DOCS_ARCHIVES !== '0';
   const errors = [];
@@ -50,6 +86,12 @@ export function verifySite(dist, root = DOCS_ROOT, options = {}) {
         continue;
       }
       if (!localTarget(dist, raw)) errors.push(`${page}: broken local link "${raw}"`);
+    }
+    // A copied command with a typographic dash or quote in it does not run.
+    for (const [, text] of html.matchAll(/data-copy-text="([^"]*)"/g)) {
+      if (/[\u2013\u2014\u2018\u2019\u201c\u201d\u2026]/.test(text)) {
+        errors.push(`${page}: copied text has typographic punctuation "${text}"`);
+      }
     }
   }
 
@@ -71,6 +113,8 @@ export function verifySite(dist, root = DOCS_ROOT, options = {}) {
   }
   if (!existsSync(join(dist, 'pagefind', 'pagefind.js'))) errors.push('missing Pagefind index');
   if (!existsSync(join(dist, 'sitemap-index.xml'))) errors.push('missing sitemap');
+  errors.push(...verifyMarkdownIndex(dist));
+  errors.push(...verifyIndexing(dist, htmlFiles));
 
   return { htmlFiles: htmlFiles.length, errors };
 }

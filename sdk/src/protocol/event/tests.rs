@@ -66,6 +66,7 @@ fn a_developer_message_round_trips_as_its_own_event() {
         msg_id: MsgId::from("msg_2"),
         content: "a job settled".to_owned(),
         trigger: None,
+        steered: false,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(
@@ -88,6 +89,7 @@ fn a_wake_trigger_round_trips_and_is_absent_when_none() {
         msg_id: MsgId::from("msg_3"),
         content: "the job settled".to_owned(),
         trigger: Some(WakeTrigger::BackgroundJobs { count: 2 }),
+        steered: false,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(
@@ -102,6 +104,7 @@ fn a_wake_trigger_round_trips_and_is_absent_when_none() {
         msg_id: MsgId::from("msg_4"),
         content: "not a wake".to_owned(),
         trigger: None,
+        steered: false,
     };
     let json = serde_json::to_value(&plain).unwrap();
     assert!(json.get("trigger").is_none());
@@ -164,6 +167,7 @@ fn an_unknown_wake_trigger_keeps_its_kind_and_metadata() {
     let payload = EventPayload::DeveloperMessage {
         msg_id: MsgId::from("msg_5"),
         content: "a newer trigger spoke".to_owned(),
+        steered: false,
         trigger: Some(trigger),
     };
     let json = serde_json::to_value(&payload).unwrap();
@@ -1214,6 +1218,8 @@ fn a_finished_tool_keeps_its_annotations_and_an_old_record_has_none() {
 #[test]
 fn a_notice_keeps_an_unknown_kind_verbatim() {
     assert_eq!(NoticeKind::new("compaction"), NoticeKind::Compaction);
+    assert_eq!(NoticeKind::new("feedback"), NoticeKind::Feedback);
+    assert_eq!(NoticeKind::Feedback.as_str(), "feedback");
     assert_eq!(
         NoticeKind::new("future"),
         NoticeKind::Other("future".to_owned())

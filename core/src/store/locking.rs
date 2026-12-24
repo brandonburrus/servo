@@ -15,6 +15,69 @@ impl Drop for SessionLock {
     }
 }
 
+/// Take the exclusive lock through `file`, which was opened at `path`.
+///
+/// The session may have been removed between the open and the lock, and the lock on a
+/// file that is no longer the session's keeps nobody out, so the file has to be the
+/// one at `path` still. The holder of that one is the only process that moves it.
+pub(super) fn claim(id: &SessionId, path: &Path, file: File) -> Result<SessionLock, StoreError> {
+    let locked = || StoreError::SessionLocked {
+        id: id.clone(),
+        pid: read_pid(path),
+    };
+    match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+        Ok(mut lock) => match is_at(&lock, path).map_err(|error| StoreError::io(path, error))? {
+            Some(true) => {
+                // The pid lands after the lock, so whatever a reader sees is the
+                // holder's, not a stale number from a process that died.
+                let _ = lock.set_len(0);
+                let _ = write!(lock, "{}", std::process::id());
+                let _ = lock.flush();
+                Ok(SessionLock(lock))
+            }
+            // Only a process that locks the session makes a lock file for it.
+            Some(false) => Err(locked()),
+            None => Err(StoreError::NotFound(id.clone())),
+        },
+        Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => Err(locked()),
+        Err((_, error)) => Err(StoreError::io(path, io::Error::from(error))),
+    }
+}
+
+/// The process holding the session whose lock file was opened at `path` as `file`.
+///
+/// A session that went since has no holder, whether or not the process removing it
+/// still has the lock.
+pub(super) fn held_by(id: &SessionId, path: &Path, file: File) -> Result<Option<u32>, StoreError> {
+    let (free, there) = match Flock::lock(file, FlockArg::LockSharedNonblock) {
+        Ok(lock) => (true, is_at(&lock, path)),
+        Err((file, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
+            (false, is_at(&file, path))
+        }
+        Err((_, error)) => return Err(StoreError::io(path, io::Error::from(error))),
+    };
+    match there.map_err(|error| StoreError::io(path, error))? {
+        None => Err(StoreError::NotFound(id.clone())),
+        Some(true) if free => Ok(None),
+        // A holder that has not written its pid yet is still a holder.
+        Some(_) => Ok(Some(read_pid(path).unwrap_or(0))),
+    }
+}
+
+/// Whether `file` is the file at `path`, or `None` when nothing is there.
+fn is_at(file: &File, path: &Path) -> io::Result<Option<bool>> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let opened = file.metadata()?;
+    match fs::symlink_metadata(path) {
+        Ok(there) => Ok(Some(
+            (opened.dev(), opened.ino()) == (there.dev(), there.ino()),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// The lock on a session, and nothing read from it.
 ///
 /// [`SessionStore::lock_only`] hands one back for a caller that has to act on a
@@ -42,6 +105,12 @@ impl LockedDir {
     #[must_use]
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Whether the session belongs to a run that is not saved.
+    #[must_use]
+    pub fn is_unsaved(&self) -> bool {
+        is_unsaved(&self.dir)
     }
 
     /// Where a killed servo recorded a running command's process group.
@@ -133,6 +202,10 @@ pub struct OpenSession {
 /// filesystems servo runs on: unlinking a locked file leaves the lock with this
 /// process, and no other process can be inside a directory whose lock it could
 /// not take.
+///
+/// A session of a run that is not saved is moved out of the store before its files
+/// go: another process finds it by its marker and may ask for its lock at any time,
+/// and in a directory half removed that would make a new lock file.
 #[derive(Debug)]
 pub(super) struct Discard {
     /// The directory, when this process made it and may take it back.
@@ -162,8 +235,14 @@ impl Drop for Discard {
         };
         // A directory that cannot even be read is left alone: it says nothing
         // about the session, and this is not a place that can report a failure.
-        if matches!(has_committed_event(dir), Ok(false)) {
+        if !matches!(has_committed_event(dir), Ok(false)) {
+            return;
+        }
+        if !is_unsaved(dir) {
             fs::remove_dir_all(dir).ok();
+        } else if let (Some(root), Some(name)) = (dir.parent(), dir.file_name()) {
+            // One that cannot be moved stays whole, for a sweep to find.
+            remove_session(root, name).ok();
         }
     }
 }

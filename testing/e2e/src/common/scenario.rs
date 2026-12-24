@@ -52,6 +52,16 @@ impl Scenario {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reply {
+    /// Which session this reply is for, by text one of its user messages holds: an
+    /// agent is told apart by its task. A request takes the first reply that names
+    /// it, and otherwise the first that names nobody, so sessions that ask at once
+    /// each get their own script however their requests interleave.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Hold the answer back until this many requests have arrived in total, which
+    /// puts sessions that ask at once in an order without counting on the clock.
+    #[serde(default)]
+    pub after_requests: usize,
     /// What the incoming request must carry before this reply is sent.
     #[serde(default)]
     pub assert: Assert,

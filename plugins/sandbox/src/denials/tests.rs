@@ -88,12 +88,18 @@ fn only_refusals_a_grant_could_answer_are_relevant() {
     for (operation, target, expected) in [
         ("file-write-data", "/opt/a", true),
         ("file-read-data", "/Users/a/.ssh/id", true),
+        ("file-clone", "/Users/a", true),
+        ("file-link", "/work/migrations/1.sql", true),
         ("network-outbound", "/private/var/run/mDNSResponder", true),
         ("network-bind", "local:*:8080", true),
         ("file-write-data", "/dev/dtracehelper", false),
+        ("file-write-data", "/dev/tty", false),
+        ("file-write-data", "/dev/ttys001", true),
         ("network-outbound", "/private/var/run/syslog", false),
         ("mach-lookup", "com.apple.thing", false),
         ("ipc-posix-shm-read-data", "apple.shm", false),
+        ("process-info-pidinfo", "others", false),
+        ("sysctl-read", "kern.procargs2.42", false),
     ] {
         assert_eq!(
             relevant(&Denial::new(operation, target)),
@@ -101,6 +107,34 @@ fn only_refusals_a_grant_could_answer_are_relevant() {
             "{operation} {target}"
         );
     }
+}
+
+#[test]
+fn a_refused_terminal_is_no_reason_to_ask_and_hides_no_other_refusal() {
+    let buffer = Buffer::default();
+    let terminal = || Denial::new("file-write-data", "/dev/tty");
+    buffer.push("servo-x-1".to_owned(), terminal());
+    buffer.push("servo-x-2".to_owned(), terminal());
+    let (tag, denial) = refusal("servo-x-2", "/opt/a");
+    buffer.push(tag, denial.clone());
+
+    assert_eq!(buffer.take("servo-x-1"), Vec::new());
+    assert_eq!(buffer.take("servo-x-2"), vec![denial]);
+}
+
+#[test]
+fn refused_terminals_do_not_push_out_a_refusal_that_matters() {
+    let buffer = Buffer::default();
+    let (tag, denial) = refusal("servo-x-old", "/opt/old");
+    buffer.push(tag, denial.clone());
+    for n in 0..BUFFERED {
+        buffer.push(
+            format!("servo-x-{n}"),
+            Denial::new("file-write-data", "/dev/tty"),
+        );
+    }
+
+    assert_eq!(buffer.take("servo-x-old"), vec![denial]);
 }
 
 /// A stream that is a file being followed, with canaries appended to it.

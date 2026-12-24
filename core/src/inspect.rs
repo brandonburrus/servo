@@ -12,7 +12,7 @@ use std::path::Path;
 
 use servo_agent_sdk::{
     ApprovalId, AssistantBlock, CallId, Event, EventPayload, InspectedMessage, Inspection,
-    InvocationId, MsgId, StoredRecord,
+    InvocationId, MsgId, PermissionId, StoredRecord,
 };
 
 use crate::events::Fanout;
@@ -82,12 +82,25 @@ fn damage(damaged: &[usize]) -> Option<String> {
 /// and the records of its calls are not attributed to anyone.
 pub(crate) fn inspect(events: &[Event]) -> Inspection {
     let snapshot = fold(events.iter().cloned());
+    // The endpoint that was last asked says how much of the reasoning is sent back.
+    let (api, echo) = events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.payload {
+            EventPayload::ModelRequest { api, dialect, .. } => {
+                Some((api.as_str(), dialect.reasoning_echo))
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
     let held: HashMap<MsgId, (&'static str, usize)> = sized(
         snapshot
             .messages
             .iter()
             .enumerate()
             .map(|(at, message)| (snapshot.ids.get(at).and_then(Option::as_ref), message)),
+        api,
+        echo,
     )
     .into_iter()
     .map(|size| (size.id, (size.role, size.bytes)))
@@ -100,7 +113,8 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
         };
         match &event.payload {
             EventPayload::UserMessage { msg_id, .. }
-            | EventPayload::DeveloperMessage { msg_id, .. } => {
+            | EventPayload::DeveloperMessage { msg_id, .. }
+            | EventPayload::AgentReport { msg_id, .. } => {
                 ledger.open(&held, msg_id, event, seq);
             }
             EventPayload::ShellFinished {
@@ -163,6 +177,21 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
                     ledger.note(position, event, seq);
                 }
             }
+            EventPayload::PermissionRequested {
+                permission_id,
+                call_id: Some(call_id),
+                ..
+            } => {
+                if let Some(&position) = ledger.calls.get(call_id) {
+                    ledger.permissions.insert(permission_id.clone(), position);
+                    ledger.note(position, event, seq);
+                }
+            }
+            EventPayload::PermissionResolved { permission_id, .. } => {
+                if let Some(&position) = ledger.permissions.get(permission_id) {
+                    ledger.note(position, event, seq);
+                }
+            }
             EventPayload::ContextEdit { edit } => {
                 // One record per message, however many times the edit names it.
                 let named: BTreeSet<usize> = edit
@@ -193,6 +222,7 @@ struct Ledger {
     calls: HashMap<CallId, usize>,
     invocations: HashMap<InvocationId, usize>,
     approvals: HashMap<ApprovalId, usize>,
+    permissions: HashMap<PermissionId, usize>,
 }
 
 impl Ledger {

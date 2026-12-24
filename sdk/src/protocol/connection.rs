@@ -1,0 +1,1165 @@
+//! The session connection: how a surface in another process drives a session.
+//!
+//! Schema: `spec/tech/protocols.md#session-connection`. The messages are JSON-RPC
+//! 2.0, one per line, over a Unix socket the session's host owns. Both sides call
+//! the other: a surface calls [`SendInput`] or [`Answer`], and the host calls
+//! [`AskParams`] when a slash command has a question for the person who typed it.
+//!
+//! The parameters of a call are a type that implements [`Call`], which names the
+//! method and the type of the answer, so neither side can pair them wrongly. What
+//! is only told, and never answered, implements [`Tell`].
+//!
+//! [`Hello`] and [`Stop`] never change: whatever else two versions disagree about,
+//! any client can say what a host is and end it.
+
+use std::path::PathBuf;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::frontend::{
+    CommandDoc, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan, SwitchTo,
+    Switched,
+};
+use crate::manager::Presentation;
+use crate::protocol::{
+    ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, EmptyResult, NoticeKind,
+    PickParams, PickResult, QuestionId, QuestionReply, QueueId, SessionId, StoppedBy, SubmitParams,
+    TurnId, TurnReason, WarnParams, id_type,
+};
+use crate::sandbox::SandboxPosture;
+use crate::session::{
+    ApprovalReport, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport, StreamItem,
+    TurnOutcome,
+};
+
+/// The version of this protocol. It moves only when two sides that disagree could
+/// not work together: a new method or field does not move it.
+pub const PROTOCOL: u32 = 1;
+
+/// The most one line may hold, in bytes. A longer one ends the connection.
+pub const LINE_LIMIT: usize = 1024 * 1024;
+
+/// The most of a message that travels in one line. A longer message is sent as
+/// [`Piece`]s, and escaping can at worst double one, which keeps it under
+/// [`LINE_LIMIT`].
+pub const PIECE_SIZE: usize = 256 * 1024;
+
+/// The line was not JSON.
+pub const PARSE_ERROR: i32 = -32700;
+/// The message was not a call this protocol defines the shape of.
+pub const INVALID_REQUEST: i32 = -32600;
+/// There is no such method.
+pub const UNKNOWN_METHOD: i32 = -32601;
+/// The method has no such parameters.
+pub const INVALID_PARAMS: i32 = -32602;
+/// The client has not said hello, or speaks another [`PROTOCOL`].
+pub const NOT_GREETED: i32 = -32010;
+
+/// The parameters of a method that is answered.
+pub trait Call: Serialize + DeserializeOwned + Send + 'static {
+    /// The method's name on the wire.
+    const METHOD: &'static str;
+    /// What a successful answer holds.
+    type Reply: Serialize + DeserializeOwned + Send + 'static;
+}
+
+/// The parameters of a notification, which is not answered.
+pub trait Tell: Serialize + DeserializeOwned + Send + 'static {
+    /// The method's name on the wire.
+    const METHOD: &'static str;
+}
+
+macro_rules! methods {
+    (
+        calls { $($params:ty => $method:literal -> $reply:ty,)+ }
+        tells { $($told:ty => $name:literal,)+ }
+    ) => {
+        $(impl Call for $params {
+            const METHOD: &'static str = $method;
+            type Reply = $reply;
+        })+
+        $(impl Tell for $told {
+            const METHOD: &'static str = $name;
+        })+
+
+        /// Every method with the JSON Schema of what it carries, for the committed
+        /// contract snapshot.
+        #[cfg(feature = "schema")]
+        #[must_use]
+        pub fn schemas() -> serde_json::Value {
+            let mut generator = schemars::SchemaGenerator::default();
+            let mut methods = serde_json::Map::new();
+            $(methods.insert($method.to_owned(), serde_json::json!({
+                "params": generator.subschema_for::<$params>(),
+                "reply": generator.subschema_for::<$reply>(),
+            }));)+
+            $(methods.insert($name.to_owned(), serde_json::json!({
+                "params": generator.subschema_for::<$told>(),
+            }));)+
+            serde_json::json!({
+                "protocol": PROTOCOL,
+                "methods": methods,
+                "$defs": generator.take_definitions(true),
+            })
+        }
+    };
+}
+
+methods! {
+    calls {
+        Hello => "hello" -> Welcome,
+        Open => "open" -> Moment,
+        History => "history" -> HistoryPage,
+        SendInput => "send" -> Sent,
+        SteerInput => "steer" -> Steered,
+        TakeQueued => "queue.take" -> Taken,
+        Attach => "attachment" -> StagedFile,
+        Interrupt => "interrupt" -> EmptyResult,
+        RunShell => "shell" -> ShellStarted,
+        Set => "set" -> EmptyResult,
+        Reload => "reload" -> ReloadReport,
+        Answer => "answer" -> EmptyResult,
+        RunSlash => "slash.run" -> SlashEnded,
+        CancelSlash => "slash.cancel" -> EmptyResult,
+        ReadDetail => "page.detail" -> DetailText,
+        CloseAside => "aside.close" -> EmptyResult,
+        ReadData => "data" -> Data,
+        Leave => "leave" -> EmptyResult,
+        Stop => "stop" -> EmptyResult,
+        AskParams => "ui.ask" -> AskResult,
+        PickParams => "ui.pick" -> PickResult,
+        ShowPage => "ui.page" -> EmptyResult,
+        SwitchTo => "ui.switch" -> Switched,
+    }
+    tells {
+        StreamItem => "event",
+        State => "state",
+        Print => "ui.print",
+        WarnParams => "ui.warn",
+        SubmitParams => "ui.submit",
+        Aside => "ui.aside",
+        Piece => "piece",
+    }
+}
+
+id_type! {
+    /// Names a file a client uploaded and has not sent yet.
+    AttachmentId
+}
+
+/// What connects, which decides how much its presence counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ClientKind {
+    /// A person's screen.
+    Surface,
+    /// A look at a session from somewhere else.
+    Preview,
+    /// A program, with nobody at it.
+    Script,
+}
+
+/// The first call of every connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Hello {
+    /// The [`PROTOCOL`] the client speaks.
+    pub protocol: u32,
+    /// The Servo version the client is.
+    pub version: String,
+    pub client: ClientKind,
+}
+
+impl Hello {
+    /// A client of this build's protocol, from Servo `version`.
+    #[must_use]
+    pub fn new(client: ClientKind, version: impl Into<String>) -> Self {
+        Self {
+            protocol: PROTOCOL,
+            version: version.into(),
+            client,
+        }
+    }
+
+    with_fields!(with_protocol => protocol: u32);
+}
+
+/// What a host answers [`Hello`] with, whatever protocol the client speaks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Welcome {
+    /// The [`PROTOCOL`] the host speaks. When it is not the client's, only
+    /// [`Stop`] and [`Leave`] are answered.
+    pub protocol: u32,
+    /// The Servo version the host is.
+    pub version: String,
+    pub session_id: SessionId,
+    /// What stopping the host would end.
+    pub running: Running,
+}
+
+impl Welcome {
+    /// A host of this build's protocol, from Servo `version`, that owns `session_id`.
+    #[must_use]
+    pub fn new(session_id: SessionId, version: impl Into<String>, running: Running) -> Self {
+        Self {
+            protocol: PROTOCOL,
+            version: version.into(),
+            session_id,
+            running,
+        }
+    }
+
+    with_fields!(with_protocol => protocol: u32);
+}
+
+/// The work a host has under way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Running {
+    /// Whether a turn or a person's command is running.
+    pub turn: bool,
+    /// How many messages wait to be read.
+    pub queued: usize,
+    /// How many background jobs are running.
+    pub jobs: usize,
+}
+
+impl Running {
+    with_fields!(
+        with_turn => turn: bool,
+        with_queued => queued: usize,
+        with_jobs => jobs: usize,
+    );
+}
+
+/// Join the session: the answer is one moment of it, and [`StreamItem`]s follow
+/// from exactly there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Open {
+    /// About how many events the newest page holds. The host has its own default
+    /// and most.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// The [`Moment::position`] or last `seq` of a client that was here before: it
+    /// gets the committed events since, instead of a page. Where those are more than
+    /// one message holds it gets the newest, and asks for the others with [`History`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+}
+
+impl Open {
+    with_fields!(
+        with_limit => limit: Option<usize>,
+        with_after => after: Option<u64>,
+    );
+}
+
+/// Read the page before one the client has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct History {
+    /// The `seq` the page ends just before.
+    pub before: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+impl History {
+    /// The page that ends just before `before`.
+    #[must_use]
+    pub fn new(before: u64) -> Self {
+        Self {
+            before,
+            limit: None,
+        }
+    }
+
+    with_fields!(with_limit => limit: Option<usize>);
+}
+
+/// Send a message as a turn of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SendInput {
+    pub text: String,
+    /// Files uploaded with [`Attach`]. They are used up when the message is taken,
+    /// and kept when it is refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentId>,
+}
+
+impl SendInput {
+    /// A message that says `text`.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            attachments: Vec::new(),
+        }
+    }
+
+    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+}
+
+/// The turn a message will be read in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Sent {
+    pub turn_id: TurnId,
+}
+
+impl Sent {
+    #[must_use]
+    pub fn new(turn_id: TurnId) -> Self {
+        Self { turn_id }
+    }
+}
+
+/// Send a message into the turn that is running, or as a turn of its own when none
+/// can read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SteerInput {
+    pub text: String,
+    /// As for [`SendInput::attachments`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentId>,
+}
+
+impl SteerInput {
+    /// A message that says `text`.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            attachments: Vec::new(),
+        }
+    }
+
+    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+}
+
+/// Where a steered message went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DeliveryKind {
+    /// Into the running turn.
+    Steered,
+    /// Into the queue, as a turn of its own.
+    Queued,
+}
+
+/// Where a steered message went, and the turn that reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Steered {
+    pub delivery: DeliveryKind,
+    pub turn_id: TurnId,
+}
+
+impl Steered {
+    #[must_use]
+    pub fn new(delivery: DeliveryKind, turn_id: TurnId) -> Self {
+        Self { delivery, turn_id }
+    }
+}
+
+/// Take back a message nobody has read yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TakeQueued {
+    pub queue_id: QueueId,
+}
+
+impl TakeQueued {
+    #[must_use]
+    pub fn new(queue_id: QueueId) -> Self {
+        Self { queue_id }
+    }
+}
+
+/// A message that was taken back, as it was typed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Taken {
+    pub text: String,
+    /// Its files, held for this client so that sending it again uploads nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<StagedFile>,
+}
+
+impl Taken {
+    #[must_use]
+    pub fn new(text: impl Into<String>, attachments: Vec<StagedFile>) -> Self {
+        Self {
+            text: text.into(),
+            attachments,
+        }
+    }
+}
+
+/// Upload a file for a message that is sent later.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Attach {
+    pub name: String,
+    /// Base64 of the file.
+    pub data_b64: String,
+}
+
+impl Attach {
+    #[must_use]
+    pub fn new(name: impl Into<String>, data_b64: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            data_b64: data_b64.into(),
+        }
+    }
+}
+
+/// Prints the name and the size, never the file.
+impl std::fmt::Debug for Attach {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Attach")
+            .field("name", &self.name)
+            .field("data_b64", &self.data_b64.len())
+            .finish()
+    }
+}
+
+/// A file the host holds for this client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct StagedFile {
+    pub attachment_id: AttachmentId,
+    /// The name as the session keeps it.
+    pub name: String,
+}
+
+impl StagedFile {
+    #[must_use]
+    pub fn new(attachment_id: AttachmentId, name: impl Into<String>) -> Self {
+        Self {
+            attachment_id,
+            name: name.into(),
+        }
+    }
+}
+
+/// Stop the turn or command that is running. An idle session is unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Interrupt {
+    /// Whether every background job is stopped too.
+    #[serde(default)]
+    pub jobs: bool,
+}
+
+impl Interrupt {
+    with_fields!(with_jobs => jobs: bool);
+}
+
+/// Run a command for the person, outside any turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RunShell {
+    pub command: String,
+}
+
+impl RunShell {
+    #[must_use]
+    pub fn new(command: impl Into<String>) -> Self {
+        Self {
+            command: command.into(),
+        }
+    }
+}
+
+/// The command that started, which its `shell.*` events name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ShellStarted {
+    pub shell_id: CallId,
+}
+
+impl ShellStarted {
+    #[must_use]
+    pub fn new(shell_id: CallId) -> Self {
+        Self { shell_id }
+    }
+}
+
+/// Change one thing about the session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Set {
+    /// The model the next turns ask, as `provider/model`.
+    Model(String),
+    /// The effort the next turns ask for; `None` is the model's own default.
+    Effort(Option<String>),
+    /// What a listing calls the session.
+    Name(String),
+}
+
+/// Load config and plugins again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Reload {}
+
+/// Answer the one request it names. A request that is not pending is refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum Answer {
+    Approval {
+        approval_id: ApprovalId,
+        decision: ApprovalDecision,
+    },
+    Question {
+        question_id: QuestionId,
+        reply: QuestionReply,
+    },
+}
+
+/// Run a slash command for the person at this client. Its answer comes when the
+/// command has ended; what it shows comes before that, as `ui.*`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RunSlash {
+    /// The name or an alias, without the slash.
+    pub name: String,
+    #[serde(default)]
+    pub args: String,
+}
+
+impl RunSlash {
+    #[must_use]
+    pub fn new(name: impl Into<String>, args: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            args: args.into(),
+        }
+    }
+}
+
+/// How a slash command ended, when it did not fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SlashOutcome {
+    Done,
+    /// It was cancelled, and changed nothing.
+    Cancelled,
+}
+
+/// The answer to [`RunSlash`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SlashEnded {
+    pub outcome: SlashOutcome,
+}
+
+impl SlashEnded {
+    #[must_use]
+    pub fn new(outcome: SlashOutcome) -> Self {
+        Self { outcome }
+    }
+}
+
+/// Cancel the slash command this client is running. One that does not allow it is
+/// refused and goes on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CancelSlash {}
+
+/// Read what opening a row of a page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadDetail {
+    pub page_id: u64,
+    /// The row, counted from zero.
+    pub row: usize,
+}
+
+impl ReadDetail {
+    #[must_use]
+    pub fn new(page_id: u64, row: usize) -> Self {
+        Self { page_id, row }
+    }
+}
+
+/// The text behind a row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct DetailText {
+    pub text: String,
+}
+
+impl DetailText {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into() }
+    }
+}
+
+/// Close an aside, which ends the work behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CloseAside {
+    pub aside_id: u64,
+}
+
+impl CloseAside {
+    #[must_use]
+    pub fn new(aside_id: u64) -> Self {
+        Self { aside_id }
+    }
+}
+
+/// Read what a screen shows about the session, by the source's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "source", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ReadData {
+    /// The system prompt, its parts, and the tool definitions.
+    Prompt,
+    /// The request a `model.request` event recorded, encoded again and compared.
+    Request {
+        /// The event's `seq`.
+        seq: u64,
+    },
+}
+
+/// The answer to [`ReadData`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "source", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Data {
+    Prompt { report: PromptReport },
+    Request { request: StoredRequest },
+}
+
+/// A request read back from the log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct StoredRequest {
+    /// The `seq` of its `model.request` event.
+    pub seq: u64,
+    /// Whether `body` is, byte for byte, what was sent.
+    pub verified: bool,
+    /// The body, absent when it could not be verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Why it could not be verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What to do about that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+impl StoredRequest {
+    /// The request at `seq`, whose bytes are the recorded ones.
+    #[must_use]
+    pub fn verified(seq: u64, body: impl Into<String>) -> Self {
+        Self {
+            seq,
+            verified: true,
+            body: Some(body.into()),
+            reason: None,
+            hint: None,
+        }
+    }
+
+    /// The request at `seq`, which could not be rebuilt as it was sent.
+    #[must_use]
+    pub fn unverified(seq: u64, reason: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            seq,
+            verified: false,
+            body: None,
+            reason: Some(reason.into()),
+            hint: Some(hint.into()),
+        }
+    }
+}
+
+/// Leave on purpose. A connection that ends without it is a lost terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Leave {}
+
+/// Stop everything and end the session's host. The session stays stored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Stop {}
+
+/// What a surface shows around the conversation.
+///
+/// The first one holds every group. After that a group is sent whole when anything
+/// in it changed, and a group that is absent has not changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<ActivityState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<GuardState>,
+    /// The ids of the background jobs that are running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<Presentation>,
+    /// The slash commands [`RunSlash`] can run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<SlashState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<PromptState>,
+}
+
+impl State {
+    with_fields!(
+        with_session => session: Option<SessionState>,
+        with_model => model: Option<ModelState>,
+        with_activity => activity: Option<ActivityState>,
+        with_guard => guard: Option<GuardState>,
+        with_jobs => jobs: Option<Vec<String>>,
+        with_display => display: Option<Presentation>,
+        with_commands => commands: Option<Vec<SlashState>>,
+        with_prompt => prompt: Option<PromptState>,
+    );
+
+    /// Take over every group `change` holds.
+    pub fn merge(&mut self, change: Self) {
+        fn take<T>(kept: &mut Option<T>, new: Option<T>) {
+            if new.is_some() {
+                *kept = new;
+            }
+        }
+        take(&mut self.session, change.session);
+        take(&mut self.model, change.model);
+        take(&mut self.activity, change.activity);
+        take(&mut self.guard, change.guard);
+        take(&mut self.jobs, change.jobs);
+        take(&mut self.display, change.display);
+        take(&mut self.commands, change.commands);
+        take(&mut self.prompt, change.prompt);
+    }
+
+    /// The groups that differ from what `told` holds, or `None` when none does.
+    #[must_use]
+    pub fn changes_since(&self, told: &Self) -> Option<Self> {
+        fn changed<T: Clone + PartialEq>(now: &Option<T>, told: &Option<T>) -> Option<T> {
+            now.as_ref()
+                .filter(|now| told.as_ref() != Some(*now))
+                .cloned()
+        }
+        let change = Self {
+            session: changed(&self.session, &told.session),
+            model: changed(&self.model, &told.model),
+            activity: changed(&self.activity, &told.activity),
+            guard: changed(&self.guard, &told.guard),
+            jobs: changed(&self.jobs, &told.jobs),
+            display: changed(&self.display, &told.display),
+            commands: changed(&self.commands, &told.commands),
+            prompt: changed(&self.prompt, &told.prompt),
+        };
+        (change != Self::default()).then_some(change)
+    }
+}
+
+/// Which session this is, and where it works.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SessionState {
+    pub id: SessionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The branch checked out in `cwd`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+impl SessionState {
+    #[must_use]
+    pub fn new(id: SessionId) -> Self {
+        Self {
+            id,
+            cwd: None,
+            title: None,
+            branch: None,
+        }
+    }
+
+    with_fields!(
+        with_cwd => cwd: Option<PathBuf>,
+        with_title => title: Option<String>,
+        with_branch => branch: Option<String>,
+    );
+}
+
+/// What the next turn asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ModelState {
+    /// The model, as `provider/model`.
+    pub name: String,
+    pub reasoning: ReasoningInfo,
+}
+
+impl ModelState {
+    #[must_use]
+    pub fn new(name: impl Into<String>, reasoning: ReasoningInfo) -> Self {
+        Self {
+            name: name.into(),
+            reasoning,
+        }
+    }
+}
+
+/// Whether the session is at work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Phase {
+    Idle,
+    Working,
+    /// The session has ended and the connection closes next. One that closes with no
+    /// `ended` before it has lost its host.
+    Ended,
+}
+
+/// Whether the session is at work, and how its last turn ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ActivityState {
+    pub phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_turn: Option<TurnEnd>,
+}
+
+impl ActivityState {
+    #[must_use]
+    pub fn new(phase: Phase, last_turn: Option<TurnEnd>) -> Self {
+        Self { phase, last_turn }
+    }
+}
+
+/// How a turn ended. What it said is in its events.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TurnEnd {
+    pub turn_id: TurnId,
+    pub reason: TurnReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<StoppedBy>,
+}
+
+impl From<&TurnOutcome> for TurnEnd {
+    fn from(outcome: &TurnOutcome) -> Self {
+        Self {
+            turn_id: outcome.turn_id.clone(),
+            reason: outcome.reason,
+            stopped_by: outcome.stopped_by.clone(),
+        }
+    }
+}
+
+/// What confines the session's commands, and who approves an exception.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct GuardState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<SandboxPosture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approvals: Option<ApprovalReport>,
+}
+
+impl GuardState {
+    #[must_use]
+    pub fn new(sandbox: Option<SandboxPosture>, approvals: Option<ApprovalReport>) -> Self {
+        Self { sandbox, approvals }
+    }
+}
+
+/// One slash command, with what a surface needs before it runs it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SlashState {
+    #[serde(flatten)]
+    pub doc: CommandDoc,
+    /// Whether [`CancelSlash`] stops it.
+    pub cancellable: bool,
+    /// Whether the typed line is shown in the conversation.
+    pub echoed: bool,
+}
+
+impl SlashState {
+    #[must_use]
+    pub fn new(doc: CommandDoc, cancellable: bool, echoed: bool) -> Self {
+        Self {
+            doc,
+            cancellable,
+            echoed,
+        }
+    }
+}
+
+/// What plugins draw around the prompt field.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PromptState {
+    /// The first status a plugin has to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// The adornments that have something to draw, in registration order. Whatever
+    /// moves in one is the client's to animate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adornments: Vec<Adornment>,
+}
+
+impl PromptState {
+    #[must_use]
+    pub fn new(status: Option<String>, adornments: Vec<Adornment>) -> Self {
+        Self { status, adornments }
+    }
+}
+
+/// One drawn [`PromptAdornment`](crate::PromptAdornment).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Adornment {
+    pub id: String,
+    pub slot: PromptAdornmentSlot,
+    pub order: i32,
+    pub spans: Vec<PromptAdornmentSpan>,
+}
+
+impl Adornment {
+    #[must_use]
+    pub fn new(
+        id: impl Into<String>,
+        slot: PromptAdornmentSlot,
+        order: i32,
+        spans: Vec<PromptAdornmentSpan>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            slot,
+            order,
+            spans,
+        }
+    }
+}
+
+/// Show text in the conversation, for the slash command that is running.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Print {
+    /// Markdown, or a plain line when `notice` is set.
+    pub text: String,
+    /// What kind of note it is, for one that is styled apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<NoticeKind>,
+}
+
+impl Print {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            notice: None,
+        }
+    }
+
+    with_fields!(with_notice => notice: Option<NoticeKind>);
+}
+
+/// Show something apart from the conversation until the person closes it.
+///
+/// It comes once with neither `text` nor `error`, while the answer is out, and
+/// again with one of them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Aside {
+    pub aside_id: u64,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl Aside {
+    /// The aside `aside_id`, with its answer still out.
+    #[must_use]
+    pub fn new(aside_id: u64, title: impl Into<String>) -> Self {
+        Self {
+            aside_id,
+            title: title.into(),
+            text: None,
+            error: None,
+        }
+    }
+
+    with_fields!(
+        with_text => text: Option<String>,
+        with_error => error: Option<String>,
+    );
+}
+
+/// Show a page, and answer once the person has closed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ShowPage {
+    /// What [`ReadDetail`] names it by while it is open.
+    pub page_id: u64,
+    pub title: String,
+    pub content: ShownContent,
+}
+
+impl ShowPage {
+    /// `page` as it is sent: a row says whether it has a detail, and the detail is
+    /// read when the person opens the row.
+    #[must_use]
+    pub fn new(page_id: u64, page: &Page) -> Self {
+        let content = match &page.content {
+            PageContent::Text(text) => ShownContent::Text { text: text.clone() },
+            PageContent::Parts(parts) => ShownContent::Parts {
+                parts: parts.clone(),
+            },
+            PageContent::Table { columns, rows } => ShownContent::Table {
+                columns: columns.clone(),
+                rows: rows
+                    .iter()
+                    .map(|row| ShownRow {
+                        cells: row.cells.clone(),
+                        has_detail: row.detail.is_some(),
+                    })
+                    .collect(),
+            },
+        };
+        Self {
+            page_id,
+            title: page.title.clone(),
+            content,
+        }
+    }
+}
+
+/// What a page holds, as [`PageContent`] does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ShownContent {
+    Text {
+        text: String,
+    },
+    Parts {
+        parts: Vec<PagePart>,
+    },
+    Table {
+        columns: Vec<String>,
+        rows: Vec<ShownRow>,
+    },
+}
+
+/// One row of a table page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ShownRow {
+    pub cells: Vec<String>,
+    /// Whether [`ReadDetail`] has something for it.
+    #[serde(default)]
+    pub has_detail: bool,
+}
+
+/// A part of one message that is too long for a line.
+///
+/// The parts of a message share an `id` and arrive in order, with other messages
+/// between them. Joined, `data` is the message's JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Piece {
+    /// The sender's number for the message.
+    pub id: u64,
+    pub data: String,
+    /// Whether the message is whole now.
+    #[serde(default)]
+    pub last: bool,
+}
+
+impl Piece {
+    #[must_use]
+    pub fn new(id: u64, data: impl Into<String>, last: bool) -> Self {
+        Self {
+            id,
+            data: data.into(),
+            last,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -22,7 +22,7 @@ disabled, the model is sent the whole transcript.
   resumed, so the same log shows the model the same view.
 - A hook at `model_response` that remembers the input tokens each reply
   reported, and a hook at `tool_after` that appends a one-line meter to a tool
-  result when the window reaches each 10% step from 50%, as a warning from 90%.
+  result when the window reaches each 10% step from 50%, and as a warning from 85%.
 
 The host selects the registered context policy with the highest plugin priority,
 and falls back to the `identity` view of `core` when no plugin registers one.
@@ -94,7 +94,8 @@ model change that followed that reply, it reports none until the next reply
 lands. A reply that reports no usage leaves the last reading in place. A tool
 result has no id of its own: it is addressed through the assistant message that
 made the call, and
-that message's size includes its results.
+that message's size includes its results. It also includes the model's reasoning
+when the model's endpoint is sent it back with each request.
 
 ### Editing
 
@@ -144,11 +145,11 @@ does not take, and arguments after `usage`.
 A text tool result ends with a line such as `[context 63%]`: how full the
 model's window was at the last reply, in whole percent. The meter speaks the
 first time the window reaches 50% and again at each 10% step above it (60%, 70%,
-and so on), so the model hears about a filling window once per step instead of
+and so on), with one more step at 85%, so the model hears about a filling window once per step instead of
 on every call.
 
 The line shows the percentage actually reached, so the call that crosses 60% may
-read `[context 63%]`. From 90% the percentage is replaced by a warning that
+read `[context 63%]`. From 85% the percentage is replaced by a warning that
 names the command:
 
 ```text
@@ -160,8 +161,11 @@ names the command:
 - When the window shrinks, for example after a compaction, the meter re-arms. A
   fall below 50% silences it, and a fall to a lower step makes the next climb
   past that step news again.
-- The warning follows the same steps: once at 90%, and once more at 100%. Over
-  the window it reads above 100%.
+- The warning is announced once at 85%, once at 90%, and once at 100%. Over the
+  window it reads above 100%.
+- [Automatic compaction](/reference/built-in-plugins/compaction/#automatic-compaction),
+  when it is on, starts at 90% by default. The warning at 85% gives the model a
+  chance to choose what goes first.
 - While the window size is unknown there is no percentage, so the meter stays
   silent. A percentage worked out against a window the session no longer has,
   for example after `/model` or `/reload` leaves the window unknown, is dropped,

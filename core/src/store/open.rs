@@ -7,6 +7,12 @@ impl OpenSession {
         &self.dir
     }
 
+    /// Whether the session belongs to a run that is not saved.
+    #[must_use]
+    pub fn is_unsaved(&self) -> bool {
+        is_unsaved(&self.dir)
+    }
+
     /// Read and repair the log, then rebuild the index from it.
     ///
     /// A handle from [`SessionStore::open_locked`] needs this before anything

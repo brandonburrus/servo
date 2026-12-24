@@ -1,7 +1,7 @@
 ---
 title: Budgets
 description: "Cap a session's turns, requests, tokens, or spend, and see why it stopped."
-order: 29
+order: 30
 ---
 
 Servo has no cap of its own. A model that keeps calling tools runs until the
@@ -35,12 +35,7 @@ Write them in your user config:
 
 Counts are whole numbers of at least 1, and `cost` is above 0 in dollars. Leave
 a key out and that dimension is unbounded. Set one key from the command line
-with `servo config set budgeting.limits.requests 200`, or try a limit for one
-run without writing it:
-
-```sh
-servo -c budgeting.limits.requests=20 run "tidy the changelog"
-```
+with `servo config set budgeting.limits.requests 200`.
 
 A change reaches an open session on its next `/reload` and new processes on
 their next start.
@@ -50,8 +45,19 @@ capped session does not hand out a fresh allowance. A limit added to an older
 session counts what it already used. A fork copies its source's history, but
 that copied use is not counted against the fork.
 
-Headless `servo run` is one turn, so a `turns` limit matters there only across
-resumed runs. Use `requests` to bound a one-off run.
+## Limit one run
+
+A script that calls `servo run` can cap that run alone, with no config:
+
+```sh
+servo run --max-requests 20 --max-cost 0.50 "tidy the changelog"
+```
+
+`--max-requests`, `--max-tokens`, and `--max-cost` count what this run spends,
+[agents](/docs/use/agents/) included. A run that resumes a session starts from zero,
+where a limit in your config counts everything the session has used. Both apply, and the
+first one reached stops the run. The [`servo run` reference](/reference/commands/run/#limit-what-a-run-spends)
+has the details.
 
 ## What a stop looks like
 
@@ -60,6 +66,7 @@ A stopped turn ends with a reason naming the limit, such as:
 - `budget reached: 10 of 10 turns`
 - `budget reached: 2,004,213 of 2,000,000 tokens`
 - `budget reached: $2.04 of $2.00`
+- `budget reached: 20 of 20 requests, the limit on this run`
 - `budget reached: the next request would bring cost to about $2.01 of $2.00`
 
 Headless `servo run` writes the reason to stderr even with `--quiet` or
@@ -177,8 +184,12 @@ A budget stops a model doing its job. It cannot stop one working around it.
 - A model with a shell can start a new `servo run`, which starts with a fresh
   budget. Servo refuses `SERVO_CONFIG` and similar overrides there, but that is
   a guardrail a shell can get around.
-- Helper sessions such as compaction's summarizer have their own budgets, not
-  the parent's total. `servo usage` reports them.
+- `turns` counts each session alone. `requests`, `tokens`, and `cost` also cover
+  the sessions a session starts, so a helper stops when the session that started
+  it is at its limit.
+- A limit does not stop a [compaction](/docs/use/context-management/). What its
+  requests used counts toward requests, tokens, and cost right after, and never
+  as turns.
 - A fork starts a fresh budget and is not charged for its copied history.
 - A failed or retried attempt that gave no reply records no tokens, so a retry
   storm can leave `tokens` and `cost` below what the provider billed. The
@@ -205,6 +216,7 @@ Remove the limits, set `budgeting.disabled: true`, or run
 - Four optional limits live under `budgeting.limits`: turns, requests, tokens,
   and cost.
 - Limits count the whole session, so resuming does not reset them.
+- `servo run --max-requests`, `--max-tokens`, and `--max-cost` count one run.
 - Predictive stopping refuses a request likely to cross a token or cost limit.
 - Headless `servo run` exits `4` when a budget stops it or cannot be checked.
 - Project config can tighten a budget, never loosen yours.

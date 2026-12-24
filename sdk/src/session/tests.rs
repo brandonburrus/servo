@@ -125,6 +125,29 @@ fn except_names_the_commands_it_holds_back() {
 }
 
 #[test]
+fn globs_let_through_what_a_pattern_names_and_a_bang_takes_away() {
+    let filter = |globs: &[&str]| {
+        CommandFilter::Globs(globs.iter().map(|glob| (*glob).to_owned()).collect())
+    };
+    for (globs, name, allowed) in [
+        (vec!["mcp-*"], "mcp-github", true),
+        (vec!["mcp-*"], "job", false),
+        (vec!["job", "context"], "context", true),
+        (vec!["*"], "agent", true),
+        (vec!["*", "!agent"], "agent", false),
+        (vec!["!agent", "*"], "job", true),
+        (vec!["!mcp-*"], "job", false),
+        (vec!["*-git*"], "mcp-github", true),
+        (vec!["a*bc*c"], "abc", false),
+        (vec!["a*bc*c"], "abcc", true),
+        (vec!["mcp"], "mcp-github", false),
+        (vec![], "job", false),
+    ] {
+        assert_eq!(filter(&globs).allows(name), allowed, "{globs:?} {name}");
+    }
+}
+
+#[test]
 fn a_child_spec_asks_the_default_role_until_told_otherwise() {
     let spec = ChildSpec::new("summarize this");
     assert_eq!(spec.model_role, ModelRole::Default);

@@ -325,22 +325,23 @@ pub(super) fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
             keys.sort();
             keys.dedup();
             project_layers.clear();
-            skipped.push(ProjectTrustGate::new(root, keys));
+            skipped.push(ProjectTrustGate::new(root, keys).because(trust.why()));
         } else if sources.project_config == ProjectConfigPolicy::SkipUntrusted {
             for layer in &mut project_layers {
                 files::strip_gated(layer);
             }
-            skipped.push(ProjectTrustGate::new(root, gated_keys));
+            skipped.push(ProjectTrustGate::new(root, gated_keys).because(trust.why()));
         } else {
-            return Err(ConfigError::trust_required(ProjectTrustGate::new(
-                root, gated_keys,
-            )));
+            return Err(ConfigError::trust_required(
+                ProjectTrustGate::new(root, gated_keys).because(trust.why()),
+            ));
         }
     }
 
     for mut layer in project_layers {
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
         narrow_project_bash(&mut layer.value, &merged, &layer.path)?;
+        narrow_project_permissions(&layer.value, &merged, &layer.path)?;
         merged_from.push(files::LayerSource {
             scope: ConfigScope::Project,
             path: layer.path.clone(),

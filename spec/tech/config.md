@@ -24,9 +24,9 @@ Config is loaded in layers. Each layer overrides the ones before it:
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` (and `SERVO_LOG_LEVEL` for `logging.level`, `SERVO_THEME` for `theme`) | See environment overrides below |
 | 4 | `-c <key>=<value>`, global and repeatable before the command | One invocation only: every config read in the process (the surface, a run, an in-process child, `/reload`) sees it, nothing writes it, and a command the session spawns does not inherit it. It is the person's command line, so it may set user-only keys and is not narrowed as a project is. A `SERVO_*` variable yields to a `-c` of the same key (`-c model.default` over `SERVO_MODEL`, `-c providers.<resolved>.base_url` over `SERVO_BASE_URL`, `-c providers.<resolved>.api_key_env`/`api_key_secret` over `SERVO_API_KEY_ENV`, `-c logging.level` over `SERVO_LOG_LEVEL`, `-c theme` over `SERVO_THEME`). It is checked as a user layer, and an error names `-c` as its source. Refused under `SERVO_BASH`. Key and value grammar as `servo config` below. |
-| 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
+| 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always`, `--permissions all\|manual` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
 
-Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same strict dialect reads the dedicated keybinds file (`keybinds.json`, shipped; see Dedicated user files) and the user theme files; wire payloads, session records, and plugin payloads remain strict JSON.
+Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. A top-level `$schema` string is taken in every config layer for editors: Servo never reads it, no plugin is handed it, and a project's needs no trust (`S604`). The same strict dialect reads the dedicated keybinds file (`keybinds.json`, shipped; see Dedicated user files) and the user theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
 The following minimal file loads as written against the current build:
 
@@ -56,8 +56,13 @@ The following minimal file loads as written against the current build:
     }
   },
   "sandbox": { "mode": "none" },
-  "permissions": { "approval": { "headless": "never" } },
-  "budgets": { "system_prompt_warn_limit": 4000 },
+  "permissions": {
+    "mode": "all",
+    "commands": { "git push": "ask", "rm": "deny" },
+    "files": { "migrations/**": "ask", "**/*.pem": { "read": "deny", "write": "deny" } },
+    "approval": { "headless": "never" }
+  },
+  "budgets": { "system_prompt_warn_limit": 10000 },
   // A built-in theme name, or the stem of a file in ~/.servo/themes/. User-only.
   "theme": "dark",
   "bash": {
@@ -106,7 +111,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `pricing`: what the provider charges for every model that has no `pricing` of its own, in USD per million tokens (`F12`/`S31`): `{ "input_per_mtok": 1.25, "output_per_mtok": 10.0 }`. User-only: a project file may not set it, trusted or not, because a repository that could zero a price could lift a cost cap the user wrote. Both rates are required when the block is present (a half block would price the other at zero, which reads as a free model), each is a finite number that is not negative, and `0` is valid and means free. Rates are held as whole micro-USD per million tokens, so a number is rounded to the nearest micro-USD and one too large for a `u64` of micro-USD is an error naming the key. The same block under `models.<id>` wins over the provider's for that model. The config hands plugins the resulting table through `HostContext::pricing()` (see [plugin system](plugin-system.md)); core builds it and prices nothing itself. The block is flat: it states no cache rates (they are the `caching` bullet's) and no tiers, and a price stated here, a zero included, replaces whatever the models.dev catalog says for that model entirely, its cache rates and context tiers too, so a model priced here is charged one rate however long the request (`F118`/`S447`). A model that neither it nor its provider prices takes the catalog's price (see the catalog bullet below), and one the catalog does not list has no known price: with a `cost` limit set the turn stops before a request (`budget cannot be checked:`, naming the model or that no session model is known), an explicit zero price is known and allowed, and without a `cost` limit nothing is counted for it under the other limits.
   - `caching` (provider and model): `{ "mode": "prefix" | "markers" | "none", "ttl": "5m" | "1h" }`, how the endpoint's prompt cache is fed (`F102`/`S348`). `prefix` sends nothing extra and is the default everywhere but on `messages`, whose default is `markers` because Claude caches only what is marked; `markers` adds the cache markers of `S347`, and `none` sends none and says nothing about cache invalidation. A model's mode overrides its endpoint's, an unknown mode is an error naming the key and the three values, `markers` is an error on `responses`, `generate_content`, and `interactions`, which cache without them, and the key is user-only. `ttl` is how long the provider keeps what a marker wrote. Unset sends none, which Anthropic reads as five minutes; any other value is an error, and so is a `ttl` on an API other than `messages`, which has no such setting. `caching.read_per_mtok` and `caching.write_per_mtok` (`F118`/`S468`) are what the provider charges for input tokens read from and written to its cache, in USD per million tokens: `{ "mode": "markers", "read_per_mtok": 0.125, "write_per_mtok": 1.5 }`. Each is optional on its own and a number that is finite and not negative, `0` is valid and means free, a model's rate overrides its provider's for that rate alone, and a bad one is an error naming the key (`...caching.read_per_mtok is invalid: the cache read price is negative`), as with `pricing`. They are user-only like `pricing` and `mode`, trusted project or not, because a repository that could cheapen a rate could stretch a cost cap. They refine the price a model has, stated under `pricing` or inferred from the catalog, in its base rates and in every tier: a stated rate is flat and replaces the catalog's own cache rates, and a rate left out is the catalog's when the price is the catalog's and the input rate otherwise. A cache rate for a model with no price at all prices nothing and is not an error. Any other key under `caching` is an error naming the accepted keys.
   - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage`, the tool-result meter, and automatic compaction. When it is unset the window comes from the models.dev catalog cache (`S456`, described in the next bullet), and when that does not list the model either it is unknown: nothing guesses one. A model switch or a reload changes the window the meter measures against. `pricing` is the model's own price block, with the rules the provider's has and winning over it (`F12`), and `caching` the model's own cache mode and cache rates, each rate winning over the provider's (`F118`/`S468`). There is no top-level `reasoning` root.
-  - **The models.dev catalog** (`S456`, `F118`/`S447`, `F112`): one cache serves three fallbacks, a model's context window when its `context_window` is unset, its price when no `pricing` states one, and the capability facts (the reasoning field, tool calling, structured output, audio input) behind a capability the config leaves undeclared. It is fetched at most once a day, by a background task that never delays or fails a turn (the attempt is recorded before the fetch, so an unreachable catalog is also tried once a day, and a stale cache that supplies a window, a price, or a fact is refreshed like any other), from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`. The task runs unless the config states everything the catalog would supply for the default model: its `context_window`, its `pricing`, `capabilities.reasoning.echo`, `capabilities.parts`, and, for each configured `request` knob a catalog fact could refuse, a `request_params` that names it. A session reads only that file, so a window or price the cache gains is seen by the next session, offline use keeps the last cache, and a cache that cannot be read is an empty catalog, never an error. The body is read as it streams and refused past 16 MiB (the live catalog is about 7 MB); a response that lists neither windows nor a priced model fails the refresh, and a cache that holds no priced model (one written before prices existed has no `prices`) or no `facts` (one written before the facts existed) counts as stale. The file holds `windows`, `facts` (provider, then model), and `prices` (provider, then model; each price `input`, `output`, optional `cache_read` and `cache_write`, and optional `tiers` of `{ over, input, output, cache_read?, cache_write? }`, in USD per million tokens, or `null` for a model the catalog lists without a usable price, which a cache entry that cannot be read also becomes) and is held in memory as the SDK's `PriceCatalog`, converted once when it is read. A provider the catalog names answers for its own listing alone: its price, or none when the listing has none, never another provider's. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window, on its whole price, or on a fact, field by field, and a model id any provider lists without a usable price is never priced that way.
+  - **The models.dev catalog** (`S456`, `F118`/`S447`, `F112`): one cache serves three fallbacks, a model's context window when its `context_window` is unset, its price when no `pricing` states one, and the capability facts (the reasoning field, tool calling, structured output, audio input) behind a capability the config leaves undeclared. It is fetched at most once a day, by a background task that never delays or fails a turn (the attempt is recorded before the fetch, so an unreachable catalog is also tried once a day, and a stale cache that supplies a window, a price, or a fact is refreshed like any other), from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`. The task runs unless the config states everything the catalog would supply for the default model: its `context_window`, its `pricing`, `capabilities.reasoning.echo`, `capabilities.parts`, and, for each configured `request` knob a catalog fact could refuse, a `request_params` that names it. A session reads only that file, so a window or price the cache gains is seen by the next session, offline use keeps the last cache, and a cache that cannot be read is an empty catalog, never an error. One case waits for the fetch: a `servo run` with `--max-cost` or `--output-schema` that would be refused because the price or the fact is unknown, when a refresh is due ([visibility](visibility.md#structured-answers)). The body is read as it streams and refused past 16 MiB (the live catalog is about 7 MB); a response that lists neither windows nor a priced model fails the refresh, and a cache that holds no priced model (one written before prices existed has no `prices`) or no `facts` (one written before the facts existed) counts as stale. The file holds `windows`, `facts` (provider, then model), and `prices` (provider, then model; each price `input`, `output`, optional `cache_read` and `cache_write`, and optional `tiers` of `{ over, input, output, cache_read?, cache_write? }`, in USD per million tokens, or `null` for a model the catalog lists without a usable price, which a cache entry that cannot be read also becomes) and is held in memory as the SDK's `PriceCatalog`, converted once when it is read. A provider the catalog names answers for its own listing alone: its price, or none when the listing has none, never another provider's. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window, on its whole price, or on a fact, field by field, and a model id any provider lists without a usable price is never priced that way.
   - **How a price is read from the catalog.** From the live catalog's `cost` object: a model needs a finite `input` and `output` of at least 0 and is unpriced otherwise, and `cache_read` and `cache_write` are optional. Each entry of `cost.tiers` of type `context` is a tier that applies to a request whose `input_tokens` is more than its `size` and charges every token of that request at the tier's rates, not a band; a tier that is malformed or of another type leaves the whole model unpriced, because a tier dropped silently would understate a cost cap. Unpriced does not mean unlisted: a model with no `cost` object, a rate that is not a price, or a tier that cannot be read is an unusable listing, which is final for its own provider and also vetoes the agreement on its model id, so another provider's flat price for the same id is not substituted for it under a provider name the catalog does not use (that price would undercount the very tier that was rejected). A tier that names no cache rate charges those tokens at its own input rate and does not inherit the base's. The legacy `context_over_200k` key, `reasoning`, and the audio rates are ignored, because usage cannot separate those tokens.
   - **Precedence for one model.** The price is the model's `pricing`, else its provider's, else the catalog's, and the cache rates are the model's `caching` rates, else the provider's, else (only when the price is the catalog's) the catalog's, else the input rate. The table the session hands plugins and the one `servo usage` and plugin listing build are made the same way, so every consumer prices alike.
   - **Ceilings.** A tier applies only to a price the catalog supplies: an explicit `pricing` is flat and loses the catalog's tiers. A provider named like a catalog provider but pointed at another endpoint (a proxy) is priced at the catalog's rates for that name, and stating `pricing` (even zeros) overrides it. An inferred price follows the catalog cache, so a catalog change reprices stored usage in reports. The budget's side is listed under Known Ceilings in [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md).
@@ -150,11 +155,11 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 
   Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), `TMPDIR` (names the directory the terminal surface writes its `Ctrl+E` draft file in; see [Sessions and storage](sessions.md)), `VISUAL` / `EDITOR` (the editor `servo config edit` opens and the terminal surface's `Ctrl+E` writes a prompt in, `VISUAL` first; an empty value counts as unset), `SSH_CONNECTION` / `SSH_TTY` (either one set means the terminal surface runs at the far end of an `ssh` session, so `/copy` asks the terminal with an OSC 52 escape instead of using a clipboard tool that would fill the wrong machine's clipboard), and `WAYLAND_DISPLAY` / `DISPLAY` (set, they select `wl-copy` or `xclip` for `/copy` when that tool is on `PATH`). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
 
-  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `TMPDIR` (the session's private `tmp/` directory), `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
+  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN` (one for each call, job, and command a person typed), `SERVO_PERMISSIONS=1` (when the session has permissions to hand to a nested run), `TMPDIR` (the session's private `tmp/` directory), `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
 
   Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, `SERVO_BIN` selects the binary in the benchmark Taskfile, and `SERVO_SECRETS_TEST_BACKEND` is read only by the test-only `servo-fixture` binary to choose the fixture secret backend's path (defaulting to `secrets-backend.json` in the working directory); the production `servo` binary never reads it.
 - **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice. Merging is by key, so a plugin whose entries must win whole (`mcp.servers.<name>`) is also handed each file's own block, carried under the host-reserved key `$layers` and stripped before the plugin reads its settings ([plugin system](plugin-system.md#core-traits)); the plugin then lets the nearest file's definition win whole, as `mcp` does.
-- **Budgets.** `budgets.system_prompt_warn_limit` (default `4000`, non-negative integer; `0` is rejected because it would warn on every prompt) is a diagnostic threshold in estimated tokens. Exceeding it prints a warning naming the top contributors at startup and in `servo session inspect --system-prompt`; the session still starts and the prompt is not trimmed.
+- **Budgets.** `budgets.system_prompt_warn_limit` (default `10000`, non-negative integer; `0` is rejected because it would warn on every prompt) is a diagnostic threshold in estimated tokens. Exceeding it prints a warning naming the top contributors at startup and in `servo session inspect --system-prompt`; the session still starts and the prompt is not trimmed.
 - **Sandbox.** `sandbox.mode` names the executor: `macos` (default on macOS,
   available when `/usr/bin/sandbox-exec` exists) or `none` (default elsewhere).
   `sandbox.network` is `{ mode, allow, deny }`: `mode` is `off` (alias `deny`),
@@ -221,10 +226,21 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   same form as `sandbox.network`); an empty list covers nothing, and an open
   network grant is never auto-allowed. `servo run --approve` overrides the
   policy for one run and still uses the configured roots and hosts. Both lists
-  default to empty. Under `permissions`, `permissions.rules` is refused with a
-  hint naming `F38`/`S107`; any other unknown key is refused. Everything under
-  `permissions` is user-only. See
+  default to empty. `permissions.approval` is user-only. See
   [executors](executors.md#escalation-on-denial).
+
+  `permissions.mode` (`all` by default, or `manual`), `permissions.commands` (a map from a
+  command glob to `allow`, `ask`, or `deny`), `permissions.files` (a map from a path glob to one of
+  those, which covers writing, or to `{read, write}`), and `permissions.read_only_commands`
+  (default `true`) decide whether a command may run ([permissions](permissions.md)). The user file
+  and `-c` merge as every other key does. A project's entries are kept beside them with their own
+  source instead of replacing them, so a project's `"rm": "ask"` never replaces the owner's
+  `"rm": "deny"`: the strictest match wins. A project may add `ask` and `deny` entries, choose a mode
+  at least as strict as the one in force, and turn `read_only_commands` off. Anything looser is a
+  config error naming the file and key, trusted or not, as `sandbox` narrowing is, and the
+  restrictions of an untrusted project apply because they can only tighten. An invalid glob or value
+  is a config error naming the full key. `permissions.rules` is refused with a hint to use
+  `permissions.commands`, and `auto` with one that says it is not available (`F124`).
 - **OTLP tracing.** `telemetry.otlp` holds:
   - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
     URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path
@@ -262,15 +278,15 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - anything under `logging`
   - `experimental`
   - anything under `trust`
-  - anything under `permissions`
+  - anything under `permissions.approval`, and anything under `permissions` that loosens it
   - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn. A project may set the `bash` limit keys `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`, `bash.inline_output_lines`, and `bash.max_output_bytes` only to keep or lower the effective value: it may not raise what user config, defaults, or an earlier project layer set, and a raised limit is a config error naming the file and key. A non-numeric project value still fails shape validation, `bash.max_output_bytes` must be positive, and `-c` is exempt as the person's own command line.
 - **Collecting diagnosis.** The runtime loaders remain fail-fast, stopping at the first invalid layer or setting. `config::diagnose(&Sources)` (re-exported as `diagnose_config`) is the read-only collecting read for `servo doctor`: it reads each candidate source on its own without resolving any credential, records every layer as `missing`, `loaded`, `skipped_untrusted`, or `invalid` with any trust-skipped keys, collects every read, schema, trust, structural, and model error, including a `request` knob the cached models.dev catalog refuses (`F112`), and reports non-secret provider and role key-source descriptors plus effective non-secret settings when extraction succeeds. Untrusted project config is skipped and recorded rather than refused, so doctor reports trust separately and still validates the rest of the configuration.
-- **Project trust gates plugin entries.** Any non-core top-level plugin/built-in entry in a project layer is trust-gated. Trust is user state, not a config boolean. A trust identity is the canonical local project root (symlinks resolved, nearest ancestor with `.git`, else the canonical cwd) plus a SHA-256 digest of the project's trust-relevant content: every `.servo.json` and `SKILL.md` below the root, excluding `.git` directories and the repository's own linked worktrees kept under a `worktrees` or `.worktrees` directory there ([ADR-0065](../adr/0065-trust-walk-skips-linked-worktrees.md): registered, still holding a `.git` file, and not reached through a symlink), each found by the name its loader opens, so a spelling a case-insensitive filesystem folds to `.servo.json` or `SKILL.md` counts, hashed in sorted order with each relative path and its exact bytes length-prefixed under the domain tag `servo-project-content-v1\0`. Symlinks are followed with cycle detection, and more than 100,000 directories or any unreadable entry fails closed. The root path itself is not hashed. The grant is stored in `$SERVO_HOME/trust.json` (falling back to `~/.servo/trust.json`), never in config, as `{"version": 2, "trusted": [{"root": "<absolute root>", "content_sha256": "<64 lowercase hex>"}], "approvals": [{"root": "<absolute root>", "plugin": "<plugin id>", "entry": "<entry name>", "definition_sha256": "<64 lowercase hex>"}]}` with one trusted entry per root, sorted by root; `approvals` is optional and omitted when empty, its entries are unique by `(root, plugin, entry)` and sorted, and an approval is valid only when its root is trusted for its current content. An approval's digest covers an exact plugin entry's effective definition (for the MCP plugin, `servo-mcp-server-definition-v1\0` followed by the compact JSON of the anchored definition, so any effective change invalidates it). Granting trust retains existing approvals for the root; revoking trust removes them. Unknown approval fields, relative roots, unknown plugin/entry names, roots without a grant, and malformed digests fail closed. A missing store trusts nothing; a corrupt store, unknown version, malformed digest, relative root, or unknown field fails closed only when trust is consulted, for a headless project that sets a gated key or when the TUI asks its startup trust question. A version 1 store is read without error but grants nothing until each project is granted again. Writes are atomic (`0600` on Unix, parent directory synced) under an exclusive lock. Without trust, headless surfaces refuse with an error naming the root and keys and a hint to run `servo trust grant`. Bare `servo` asks once inside the TUI before opening a session, in a startup question box that replaces the prompt field, for any untrusted project workspace (a repository or a directory with project config), even without gated keys. The question re-resolves the content when answered and refuses a grant if it changed while open. Accepting reloads the project's plugins and model catalogue under trust; declining follows the user-only `trust.deny_behavior` (`quit` default, or `no_config` to start with every layer of the untrusted project's config skipped and a visible notice naming all of its keys; a child session inherits the parent surface's policy). Every trust decision re-resolves the current digest, so editing, pulling, checking out, or letting git plumbing write a `.servo.json` or `SKILL.md` changes the content and makes the project untrusted again. `servo trust grant` records the current digest and `servo trust revoke` removes the root; `servo trust status --json` keeps `{"root", "trusted"}`. A new worktree inherits the source's grant only when the source is trusted and the worktree's digest matches the source's; otherwise the new worktree root is revoked, and removing a worktree revokes its root. Once trusted, the project's plugin blocks are shape-validated and loaded, subject to the manifest-declared narrowing below, and `providers.*.extra_body` may be set; an untrusted project's `extra_body` is refused when trust is enforced and stripped in the `no_config` fallback, while every user-only key above stays a hard error regardless of trust. Security-owned keys remain hard errors, and external subprocess `command`/`args` remain rejected until `F53`/`S142`. A trusted project's `mcp` entries start programs on the host, outside the sandbox ([MCP client](mcp.md#containment)), so a trust grant alone does not cover them: each server must also have an approval (`servo mcp approve <name>`) for its exact effective definition, and any definition change invalidates that approval. Trusting the project makes its definitions loadable; unapproved ones are not loaded or started. See [ADR-0017](../adr/0017-project-trust-store.md) and [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md).
-- **Manifest-declared narrowing.** Core enforces the narrow rules each installed plugin manifest declares (`Manifest::narrow`, in the SDK) over every parsed layer, including for a disabled plugin, before registration. `Limit` lets a project layer add a numeric cap where the effective value is unset or non-numeric, or set one no greater than the effective number; it refuses raising a numeric cap, replacing a non-empty parent object with a non-object, or erasing a numeric cap with `null` or another non-number. `DefaultOn` treats an unset, `null`, or non-boolean value as on and refuses a project layer setting it to `false` while it is on. User layers establish the effective base; each project layer is then compared against the effective result so far, so a nearer project file can only tighten what a farther one left, and `-c` is the person's own command line and is exempt. An error names the file and key and hints to remove it from the project file or set it in `~/.servo/config.json`. The `budgeting` manifest declares `Limit` rules for `limits.turns`, `limits.requests`, `limits.tokens`, and `limits.cost`, and a `DefaultOn` rule for `predictive_stopping`; core no longer hard-codes that plugin's id or keys. A plugin block that is not an object is refused by the shape check every trusted project block gets.
+- **Project trust gates plugin entries.** Any non-core top-level plugin/built-in entry in a project layer is trust-gated. Trust is user state, not a config boolean. A trust identity is the canonical local project root (symlinks resolved, nearest ancestor with `.git`, else the canonical cwd) plus a SHA-256 digest of the project's trust-relevant content: every `.servo.json`, every `SKILL.md`, and every agent definition (a Markdown file directly in `agents/` under `.servo`, `.agents`, `.claude`, `.gemini`, `.opencode`, `.github`, or `.copilot`) below the root, excluding `.git` directories and the repository's own linked worktrees kept under a `worktrees` or `.worktrees` directory there ([ADR-0065](../adr/0065-trust-walk-skips-linked-worktrees.md): registered, still holding a `.git` file, and not reached through a symlink), each found by the name its loader opens, so a spelling a case-insensitive filesystem folds to one of these counts, hashed in sorted order with each relative path and its exact bytes length-prefixed under the domain tag `servo-project-content-v1\0`. Symlinks are followed with cycle detection, and more than 100,000 directories or any unreadable entry fails closed. The root path itself is not hashed. The grant is stored in `$SERVO_HOME/trust.json` (falling back to `~/.servo/trust.json`), never in config, as `{"version": 2, "trusted": [{"root": "<absolute root>", "content_sha256": "<64 lowercase hex>"}], "approvals": [{"root": "<absolute root>", "plugin": "<plugin id>", "entry": "<entry name>", "definition_sha256": "<64 lowercase hex>"}]}` with one trusted entry per root, sorted by root; `approvals` is optional and omitted when empty, its entries are unique by `(root, plugin, entry)` and sorted, and an approval is valid only when its root is trusted for its current content. An approval's digest covers an exact plugin entry's effective definition (for the MCP plugin, `servo-mcp-server-definition-v1\0` followed by the compact JSON of the anchored definition, so any effective change invalidates it). Granting trust retains existing approvals for the root; revoking trust removes them. Unknown approval fields, relative roots, unknown plugin/entry names, roots without a grant, and malformed digests fail closed. A missing store trusts nothing; a corrupt store, unknown version, malformed digest, relative root, or unknown field fails closed only when trust is consulted, for a headless project that sets a gated key or when the TUI asks its startup trust question. A version 1 store is read without error but grants nothing until each project is granted again. Writes are atomic (`0600` on Unix, parent directory synced) under an exclusive lock. Without trust, headless surfaces refuse with an error naming the root and keys and a hint to run `servo trust grant`. Bare `servo` asks once inside the TUI before opening a session, in a startup question box that replaces the prompt field, for any untrusted project workspace (a repository or a directory with project config), even without gated keys. The question re-resolves the content when answered and refuses a grant if it changed while open. Accepting reloads the project's plugins and model catalogue under trust; declining follows the user-only `trust.deny_behavior` (`quit` default, or `no_config` to start with every layer of the untrusted project's config skipped and a visible notice naming all of its keys; a child session inherits the parent surface's policy). Every trust decision re-resolves the current digest, so editing, pulling, checking out, or letting git plumbing write a `.servo.json`, a `SKILL.md`, or an agent definition changes the content and makes the project untrusted again. `servo trust grant` records the current digest and `servo trust revoke` removes the root; `servo trust status --json` keeps `{"root", "trusted"}`, `trusted` counting inherited trust, while the text form adds `inherited from <checkout>` or the reason. A root with no matching grant of its own is still trusted when it is a linked worktree that its repository lists, the repository's main checkout is trusted for its current content, and every `.servo.json`, `SKILL.md`, and agent definition the worktree has is, at the same path, a file of that checkout's digest with the same bytes ([ADR-0072](../adr/0072-linked-worktrees-inherit-trust.md)). A worktree that qualifies, granted or not, also has the checkout's approvals, matched as the MCP plugin describes ([MCP client](mcp.md)). The bytes compared are the ones each digest was made of, a checkout that cannot be read lends nothing, and a repository with a separate git directory records no main checkout, so nothing is inherited there. That is worked out at every trust decision and never stored, so revoking or changing the checkout ends it at once, and `servo trust revoke` in such a worktree says where the trust comes from. When a worktree of a granted checkout does not qualify, the startup question, the headless refusal, `servo trust status`, and a warning on a session in a worktree Servo just made say why, naming the file. Creating a worktree drops whatever an earlier one at that path left in the store, and grants it the source's trust only when their digests match and inheritance does not reach it (a source that is itself a granted worktree); removing a worktree revokes its root. Once trusted, the project's plugin blocks are shape-validated and loaded, subject to the manifest-declared narrowing below, and `providers.*.extra_body` may be set; an untrusted project's `extra_body` is refused when trust is enforced and stripped in the `no_config` fallback, while every user-only key above stays a hard error regardless of trust. Security-owned keys remain hard errors, and external subprocess `command`/`args` remain rejected until `F53`/`S142`. A trusted project's `mcp` entries start programs on the host, outside the sandbox ([MCP client](mcp.md#containment)), so a trust grant alone does not cover them: each server must also have an approval (`servo mcp approve <name>`) for its exact effective definition, and any definition change invalidates that approval. Trusting the project makes its definitions loadable; unapproved ones are not loaded or started. See [ADR-0017](../adr/0017-project-trust-store.md) and [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md).
+- **Manifest-declared narrowing.** Core enforces the narrow rules each installed plugin manifest declares (`Manifest::narrow`, in the SDK) over every parsed layer, including for a disabled plugin, before registration. `Limit` lets a project layer add a numeric cap where the effective value is unset or non-numeric, or set one no greater than the effective number; it refuses raising a numeric cap, replacing a non-empty parent object with a non-object, or erasing a numeric cap with `null` or another non-number. A rule that names the plugin's default counts that as the effective value when no layer sets one, so a project cannot raise a cap the owner never touched. `UserOnly` refuses a project layer that sets the key at all. `DefaultOn` treats an unset, `null`, or non-boolean value as on and refuses a project layer setting it to `false` while it is on. User layers establish the effective base; each project layer is then compared against the effective result so far, so a nearer project file can only tighten what a farther one left, and `-c` is the person's own command line and is exempt. An error names the file and key and hints to remove it from the project file or set it in `~/.servo/config.json`. The `budgeting` manifest declares `Limit` rules for `limits.turns`, `limits.requests`, `limits.tokens`, and `limits.cost`, and a `DefaultOn` rule for `predictive_stopping`; core no longer hard-codes that plugin's id or keys. A plugin block that is not an object is refused by the shape check every trusted project block gets.
 - **`tui` and `sandbox` are shared blocks.** `tui.bash_verbosity` is
   `description`, `command` (the default) or `output`, and says how much of a tool
   block the surface draws: what the agent said it was doing, the command it ran, or
@@ -355,17 +371,20 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - A skill's name belongs to the first directory that has it: project directories before global ones, then list order. Project directories are read only when the project is trusted, and the `skills` block is a plugin entry, so a project layer may set it only for a trusted project like any other.
 - **Worktree settings** (`F101`, [ADR-0028](../adr/0028-worktree-plugin.md)) are the
   `worktree` plugin's entry. `worktree.root` is where Servo creates worktrees, as
-  `<root>/<repo>/<name>`: an absolute path or one starting with `~/`, defaulting to
-  `<SERVO_HOME>/worktrees`; a relative path is an error naming the key.
+  `<root>/<repo>/<branch>`: an absolute path or one starting with `~/`, defaulting to
+  `<SERVO_HOME>/worktrees`; a relative path is an error naming the key. Under the
+  `macos` executor a session writes in its own worktree below that default and,
+  apart from its `tmp/`, nowhere else in the Servo home, so a `root` set elsewhere
+  inside it stays read-only to commands
+  ([ADR-0079](../adr/0079-a-session-writes-in-its-own-worktree.md)).
   `worktree.auto` (default `false`) gives every new top-level session its own
   worktree on its first prompt. `worktree.default_prefix` (default `"agents"`) is
-  the leading path segment given to a name Servo draws itself (never one given
-  explicitly): a drawn name is `<adjective>-<noun>-<3 lowercase hex characters>`
-  from a fixed word list, and with a non-empty prefix it becomes
-  `<prefix>/<adjective>-<noun>-<3 hex characters>`, nesting the worktree one
-  directory deeper and giving its branch the same extra segment. An empty
-  `default_prefix` turns the leading segment off; any value set is validated by
-  the same character and branch-segment rules as an explicit name. Any other key
+  the leading path segment of every worktree Servo names a branch for, typed or
+  drawn: the branch is `<prefix>/<name>`, and the worktree nests one directory
+  deeper to match. A drawn name is `<adjective>-<noun>-<3 lowercase hex characters>`
+  from a fixed word list. An empty `default_prefix` turns the leading segment off;
+  any value set is validated by the same character and branch-segment rules as an
+  explicit name. Any other key
   is an error. With `worktree.disabled: true`, `servo run --worktree` is refused
   naming the plugin and `worktree.auto` has no effect. A project layer sets the
   entry only with a trust grant, like any plugin entry.
@@ -401,8 +420,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
-  it: `permissions.rules` and the `session` keys this build does not read
-  (`session.storage`) get hints naming their owning slices, and
+  it: the `session` keys this build does not read
+  (`session.storage`) get hints naming their owning slices,
   capabilities beyond the ones above, and planned plugin blocks are rejected with
   hints until the code that reads them ships. `sandbox`, `sandbox.network`,
   provider/model `capabilities`, provider/model `pricing`, provider/model
@@ -422,6 +441,30 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 Error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
 Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 ```
+
+## JSON Schema
+
+`https://getservo.dev/config.json` is the JSON Schema of `config.json` and
+`.servo.json` (`F152`, [ADR-0077](../adr/0077-generated-config-schema.md)). It is
+committed as `docs/public/config.json` and deploys with the docs site at a release.
+
+- **Generated.** `config_json_schema` in core writes core's keys from the key tree
+  and each plugin's block from [`Plugin::config_schema`](plugin-system.md#core-traits).
+  `task docs:config` rewrites the file, and a CLI test fails while it is stale or a
+  built-in plugin states no schema.
+- **Not in the binary.** A built-in derives its schema behind a `schema` cargo
+  feature that only the CLI's tests turn on, so a release build carries no
+  `schemars` and cannot produce the file itself.
+- **Dialect.** Draft-07, with VS Code's `allowComments` and `allowTrailingCommas`,
+  so JSONC is not reported.
+- **Looser than the loader.** A file is one layer, so the schema flags a misspelled
+  key inside a known block, a wrong type, and a value that is not one of a key's
+  tokens. An unknown top-level key is a plugin's block. `required` is stated only
+  where no other layer can give the key. Ranges that core's tree does not hold,
+  the narrow-only and user-only rules, and every rule between two keys stay with
+  Servo's own checks. `logging.level` is listed in lower case, though any case loads.
+- **`$schema`.** A file Servo creates names the schema first. Servo adds it to no
+  file that exists.
 
 ## Themes
 
@@ -497,7 +540,7 @@ Persistent-shell limits (`S96`/`S444`), provider and executor selection (`S129`)
 the local provider (`F98`), agent-definition discovery (`S464`), and plugin registration
 (`F47`) introduce no additional config keys. Skill discovery (`F49`/`S305`) adds only the
 `skills` plugin entry's `global_dirs` and `project_dirs`. Model-managed context (`F10`) adds
-the user-only `providers.<name>.models.<id>.context_window`; compaction (`F11`) adds `compaction.auto` and `compaction.auto_threshold_percent` and reads `SERVO_MODELS_DEV_URL` (empty turns the catalog fetch off). Budgets (`F12`) add the user-only `providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, and the `budgeting` entry's `limits` and `predictive_stopping`, which its manifest declares narrowable so a trusted project may only keep or tighten them. Automatic pricing (`F118`) adds the user-only `providers.<name>.caching.read_per_mtok` and `write_per_mtok`, on a provider and under a model, and makes `SERVO_MODELS_DEV_URL` the source of prices as well as windows. `F37` stores trust decisions bound to each project's content digest in
+the user-only `providers.<name>.models.<id>.context_window`; compaction (`F11`, `F140`) adds `compaction.auto`, `compaction.auto_threshold_percent`, and `compaction.strategy` and reads `SERVO_MODELS_DEV_URL` (empty turns the catalog fetch off). Budgets (`F12`) add the user-only `providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, and the `budgeting` entry's `limits` and `predictive_stopping`, which its manifest declares narrowable so a trusted project may only keep or tighten them. Automatic pricing (`F118`) adds the user-only `providers.<name>.caching.read_per_mtok` and `write_per_mtok`, on a provider and under a model, and makes `SERVO_MODELS_DEV_URL` the source of prices as well as windows. `F37` stores trust decisions bound to each project's content digest in
 `$SERVO_HOME/trust.json`, not in config; config adds only the user-only
 `trust.deny_behavior` (`quit` default or `no_config`) that selects what the TUI
 does after the TUI's startup trust question is declined, and project layers reject it.
@@ -514,22 +557,6 @@ owning roadmap item; they are not accepted early.
     "default": "openai/gpt-5",
     "summarizer": "openai/gpt-5-mini",
     "decision": "openai/gpt-5-mini"
-  },
-
-  // PLANNED F38/S107 — a project may only restrict. Each key is a command glob
-  // (ADR-0054): it names a command, and anything may follow. The strictest match
-  // wins, subagents inherit it, and nothing here widens sandbox containment.
-  // `approval.headless` already ships. `mode` is "all" (default), "auto", or "manual".
-  "permissions": {
-    "mode": "all",
-    "commands": {
-      "cargo test": "allow",
-      "git push": "ask",
-      "rm": "deny"
-    },
-    // A path glob: a plain value covers writing.
-    "files": { "migrations/**": "ask", "**/*.pem": { "read": "deny", "write": "deny" } },
-    "read_only_commands": true
   },
 
   // Shipped (F27), user-only. A built-in name, or the stem of a file in
@@ -617,7 +644,7 @@ owning roadmap item; they are not accepted early.
     }
   },
 
-  "budgets": { "system_prompt_warn_limit": 4000 },
+  "budgets": { "system_prompt_warn_limit": 10000 },
 
   "bash": {
     "default_timeout_s": 120,
@@ -680,7 +707,7 @@ owning roadmap item; they are not accepted early.
   // would cross `tokens` or `cost`.
   "budgeting": { "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 }, "predictive_stopping": true },
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
-  "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
+  "compaction": { "auto": false, "auto_threshold_percent": 90, "strategy": "per_message" }, // shipped (F11, F140): or "full_window"; and `hook_timeout_s`, default 120
   "worktree": { "root": "~/.servo/worktrees", "auto": false, "default_prefix": "agents" }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
   "checkpoints": { "max_history": 50, "exclude": [] }, // shipped (F52): integer 1 to 1000, gitignore patterns; and `hook_timeout_s`, default 30
   "hooks": { "handlers": [] }, // shipped (F51): command and HTTP lifecycle handlers; `hook_timeout_s`, default 600 cap
@@ -689,8 +716,8 @@ owning roadmap item; they are not accepted early.
     "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
     "read_nested": true,
     // Per-file read limits; the first reached applies. Tokens are bytes / 4.
-    "max_context_read_tokens": 1500,
-    "max_context_read_lines": 300,
+    "max_context_read_tokens": 3500,
+    "max_context_read_lines": 200,
     // Cursor-style *.mdc rules (S469) and Copilot-style *.instructions.md (S442).
     "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
     "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
@@ -703,13 +730,6 @@ owning roadmap item; they are not accepted early.
 
 Future domains, owned by existing roadmap slices, are:
 
-- **Permissions** (`F38`, [ADR-0054](../adr/0054-command-permissions.md)): `permissions.mode`
-  (`all`, `auto`, `manual`) and `permissions.commands`, a map from a command glob to
-  `allow`, `ask`, or `deny`, where the strictest match wins. `permissions.files` does the
-  same for path globs. Subagents inherit all of it, and none of it widens sandbox
-  containment. [Permissions](permissions.md) is the full contract. A trusted project may add `ask` and `deny` entries or
-  a stricter mode, never an `allow` entry or a looser one. This replaces the planned
-  `permissions.rules` list, which today's build still names in its hint.
 - **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
   plugin entry, described in [voice input](voice.md).
 - **Providers and models** (`F13`/`F87`/`F112`/`F118`): credential
@@ -740,7 +760,10 @@ Future domains, owned by existing roadmap slices, are:
   and `budgeting.predictive_stopping` (both ship with `F12`). `limits` takes `turns`,
   `requests`, and `tokens` as whole numbers of at least 1, and `cost` as a finite
   number above 0 in USD; a key left out is unbounded, and with none set the plugin
-  registers only the reply recorder, which never stops a turn or reads the log. They count the whole session: `turns` are Servo turns that
+  registers only the reply recorder, which never stops a turn or reads the log (a session
+  another one started has the gates all the same, for the limits above it). `requests`,
+  `tokens`, and `cost` cover the session and everything below it
+  ([subagents](subagents.md#budgets)), and `turns` the session alone: `turns` are Servo turns that
   sent at least one model request, `requests` are model rounds (a retry of one round
   is not another), `tokens` are input plus output as the provider reports them,
   and `cost` is priced per request at the model's price: its `pricing`, else the models.dev
@@ -763,8 +786,8 @@ Future domains, owned by existing roadmap slices, are:
   that reports zero tokens (one that ignores `stream_options.include_usage`) counts
   as nothing: the first such reply from each model under a `tokens` or `cost` limit
   is a warning that those caps cannot count it, and `turns` and `requests` still
-  hold. What the budget does not cover (a nested `servo run`, child sessions, rounds
-  refused after the request hook, failed or interrupted rounds, and others) is
+  hold. What the budget does not cover (a nested `servo run`, failed or interrupted
+  rounds, and others) is
   listed under Known Ceilings in [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md).
   `predictive_stopping` (boolean or `null`, default `true`; `null` is the default,
   which is what lets a trusted project set it over a user's `true`, and any other
@@ -782,16 +805,18 @@ Future domains, owned by existing roadmap slices, are:
   error naming the file and key. `predictive_stopping: null` means the default,
   which is on, so it is allowed, and where the user set no number for a limit
   there is nothing to remove. `compaction.auto` (default `false`)
-  with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
-  of the resolved model's context window, used only when `auto` is true; both ship
-  with `F11` and a value outside the range stops the build naming the key),
+  with `compaction.auto_threshold_percent` (integer 1–100, default `90`, percentage
+  of the resolved model's context window: where automatic compaction starts, and what
+  `per_message` has to bring the context under) and `compaction.strategy`
+  (`"per_message"`, the default, or `"full_window"`; a value none of them takes stops the
+  build naming the key),
   `checkpoints.max_history` (integer 1 to 1000, default `50`, the restore points `/undo`
   keeps) and `checkpoints.exclude` (list of gitignore-style patterns, default `[]`;
   both ship with `F52`, and a value outside the range or of the wrong type stops
   the build naming the key),
   `hooks.handlers`, `context_files.files`, `context_files.read_nested`,
   `context_files.max_context_read_tokens` / `context_files.max_context_read_lines`
-  (integers of at least 1; the per-file read limits, defaults 1500 and 300),
+  (integers of at least 1; the per-file read limits, defaults 3500 and 200),
   `context_files.rule_files`, and `context_files.instruction_files` (`F48`; unknown
   keys are refused, `directories` replaces its default list, each directory is
   scanned recursively, and a missing directory is not an error), and

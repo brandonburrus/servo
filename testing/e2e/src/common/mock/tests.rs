@@ -4,7 +4,7 @@ use axum::http::HeaderMap;
 
 use super::Assert;
 
-use super::{Reply, answer, expand_dates, http_date, respond};
+use super::{Reply, Script, Value, answer, expand_dates, http_date, json, respond, was_told};
 
 fn body_of(response: axum::response::Response) -> String {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -286,4 +286,67 @@ fn authorization_must_match_exactly_and_report_when_absent_or_wrong() {
             .check(&serde_json::json!({"messages": []}), &right)
             .is_empty()
     );
+}
+
+fn told(texts: &[&str]) -> Value {
+    json!({
+        "messages": texts
+            .iter()
+            .map(|text| json!({"role": "user", "content": text}))
+            .collect::<Vec<_>>()
+    })
+}
+
+fn saying(to: Option<&str>, text: &str) -> Reply {
+    Reply {
+        to: to.map(str::to_owned),
+        text: Some(text.to_owned()),
+        ..Reply::default()
+    }
+}
+
+/// Two agents ask in whatever order they are scheduled, and each still gets the
+/// replies that were written for it.
+#[test]
+fn a_reply_that_names_a_session_waits_for_it() {
+    let mut script = Script {
+        replies: vec![
+            saying(Some("task b"), "b1"),
+            saying(None, "parent"),
+            saying(Some("task a"), "a1"),
+            saying(Some("task b"), "b2"),
+        ]
+        .into(),
+        ..Script::default()
+    };
+    let mut next = |texts: &[&str]| script.next_reply(&told(texts)).and_then(|reply| reply.text);
+
+    assert_eq!(next(&["task a"]).as_deref(), Some("a1"));
+    assert_eq!(next(&["the owner's words"]).as_deref(), Some("parent"));
+    assert_eq!(next(&["task b"]).as_deref(), Some("b1"));
+    assert_eq!(next(&["task b", "and more"]).as_deref(), Some("b2"));
+    assert_eq!(next(&["the owner's words"]), None);
+}
+
+#[test]
+fn only_what_a_session_was_told_names_it() {
+    let quoted = json!({"messages": [
+        {"role": "system", "content": "task a"},
+        {"role": "assistant", "content": "task a"},
+        {"role": "user", "content": [{"type": "text", "text": "hello"}]},
+    ]});
+    assert!(!was_told(&quoted, "task a"));
+    assert!(was_told(&quoted, "hello"));
+}
+
+#[test]
+fn a_message_in_parts_is_matched_by_its_words() {
+    let parts = json!({"messages": [{"role": "user", "content": [
+        {"type": "text", "text": "say \"hi\"\nand then stop"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+    ]}]});
+    assert!(was_told(&parts, "say \"hi\"\nand then"));
+    for not_said in ["text", "image_url", "base64"] {
+        assert!(!was_told(&parts, not_said), "{not_said}");
+    }
 }

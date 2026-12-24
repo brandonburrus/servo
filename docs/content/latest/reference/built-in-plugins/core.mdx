@@ -12,6 +12,8 @@ disabled.
 - The agent loop that turns user input into model requests, tool calls, and
   event log entries.
 - The built-in `bash` tool and its system prompt guidance.
+- The [permission check](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+  on every `bash` call, after `tool_before` hooks and before anything starts.
 - The owner-only `ask-user` command:
   `ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...` asks the
   person at the session one question and prints the answer as ordinary output.
@@ -31,7 +33,8 @@ disabled.
   choices joined by newlines and appends a blank line, `Additional context:`,
   and the raw context when non-blank context is supplied. The answer and context
   are information, never permission or approval; any action they suggest still
-  needs ordinary approval.
+  needs ordinary approval. `ask-user` itself runs without a question in the
+  `manual` permission mode.
 
   Question arguments are joined with spaces, or used verbatim after `--`; a
   missing question or invalid option value prints usage and exits 2, and a
@@ -101,7 +104,7 @@ A block's budget attribution in `servo session inspect --system-prompt` uses
 
 `core` accepts no plugin settings. Its top-level config keys are documented
 under [Configuration](/reference/configuration/), including `bash`, `budgets`,
-and `providers`. Setting `core.disabled` is an error.
+`permissions`, and `providers`. Setting `core.disabled` is an error.
 
 ## Related
 

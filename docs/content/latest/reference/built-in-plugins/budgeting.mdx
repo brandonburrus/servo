@@ -21,7 +21,8 @@ hook, and message.
 
 The plugin always registers the `ModelResponse` reply recorder, so live usage
 and cache counts stay recorded. It registers the `TurnStart` and `ModelRequest`
-gates only when at least one limit is set, so an install with no limits stops
+gates only when at least one limit is set, by config or by a
+[`servo run` flag](/reference/commands/run/#limit-what-a-run-spends), so an install with no limits stops
 nothing and never reads the session log. `servo plugin ls` shows what is
 registered, by wire
 name.
@@ -142,8 +143,10 @@ cent.
 | `budget reached: $2.04 of $2.00` | The spend is at or over the limit. |
 | `budget reached: the next request would bring tokens to about 2,018,000 of 2,000,000` | Predictive stopping, on tokens. From 10,000 up the estimate is rounded up to the thousand. |
 | `budget reached: the next request would bring cost to about $2.01 of $2.00` | Predictive stopping, on cost. |
+| `budget reached: 20 of 20 requests, the limit on this run` | `--max-requests` of `servo run` is used up. `--max-tokens` and `--max-cost` end the same way. |
 | `budget cannot be checked: could not read <path>: <error>` | The session log could not be read. |
 | `budget cannot be checked: <provider>/<model> has no known price for budgeting.limits.cost` | A `cost` limit is set and the session model has no known price. |
+| `budget cannot be checked: <provider>/<model> has no known price for --max-cost` | An agent of a run with `--max-cost` uses a model with no known price. |
 | `budget cannot be checked: no session model is known for budgeting.limits.cost` | A `cost` limit is set and no model is known. |
 
 A limit counts as reached when the total is equal to it. Cost is added up in
@@ -236,13 +239,18 @@ record types a newer Servo adds.
   price change reaches a running session with `/reload`, which also prices what
   the session already spent at the new prices. A catalog refreshed in the
   background is read by the next session.
-- A `/reload` rebuilds the totals from the log, so a request that was counted
-  and then refused before it went out is forgotten, and a session that sent
-  requests while a reload had left the plugin with no limit is judged on what it
-  sent.
+- A request that is refused before it goes out is not counted, and a session
+  that sent requests while a reload had left the plugin with no limit is judged
+  on what it sent.
+- `requests`, `tokens`, and `cost` cover the sessions a session starts too, and a
+  resume counts them again from their own logs. Before each request Servo checks
+  the session that sends it and every session above it, and the reason names the
+  session whose limit was reached when it is one above. `turns` is counted for each
+  session alone.
 
-Child sessions are budgeted on their own, and the requests that title a session
-and the side questions asked with `/btw` are not recorded.
+The requests that title a session and the side questions asked with `/btw` are not
+recorded. A compaction's summarizer requests are recorded in the session's log and
+count toward `requests`, `tokens`, and `cost` at once, and never as turns.
 [Limits of the guardrail](/docs/use/budgets/#limits-of-the-guardrail) lists
 what the budget does not cover.
 
@@ -256,7 +264,8 @@ limit exits `4` too. It prints the reason and the plugin's hint on stderr first.
 For a reached limit the hint says to raise or remove it under `budgeting.limits`
 and resume with `servo run -r`; for an unreadable log it says to check that the
 session log is readable or remove the limits; for an unpriced model under a cost
-limit it says to price the model or remove `budgeting.limits.cost`, then resume.
+limit it says to price the model or remove `budgeting.limits.cost`, then resume. For a
+`servo run --max-*` limit it says to run again with a higher one or without it.
 The terminal interface shows the stop and exits `0` when you quit. See
 [`servo run`](/reference/commands/run/).
 

@@ -1,5 +1,5 @@
 use super::{
-    AtomicUsize, Ink, Job, Mode, Ordering, QUEUE, StreamSink, Writer, channel, commits,
+    AtomicUsize, Ink, Job, Lost, Mode, Ordering, QUEUE, StreamSink, Writer, channel, commits,
     failure_line, reaped, settle,
 };
 use crate::hint;
@@ -35,6 +35,8 @@ fn writer(mode: Mode) -> Writer<Vec<u8>, Vec<u8>, Vec<u8>> {
         answer: Vec::new(),
         open: false,
         offered: None,
+        closed: false,
+        lost: Lost::default(),
     }
 }
 
@@ -243,6 +245,8 @@ fn an_answer_is_drawn_after_the_output_queued_before_it() {
         answer: log.clone(),
         open: false,
         offered: None,
+        closed: false,
+        lost: Lost::default(),
     };
     let (jobs, queue) = channel();
     jobs.send(Job::Event(Box::new(printed("what the command said"))))
@@ -927,6 +931,31 @@ fn a_refused_command_and_the_policys_answer_are_both_said() {
 }
 
 #[test]
+fn a_command_that_was_not_run_says_so_unless_quiet() {
+    for (quiet, plugin, said) in [
+        (false, "permissions", "not run: `rm` is refused\n"),
+        (true, "permissions", ""),
+        // A plugin says what it wants to say itself.
+        (false, "other", ""),
+    ] {
+        let mut out = writer(Mode::Human {
+            quiet,
+            commands: CommandLevel::Command,
+        });
+        out.event(&Event::committed(
+            1,
+            "2026-01-01T00:00:00Z",
+            CommittedPayload::ToolVetoed {
+                call_id: "call_1".into(),
+                plugin: plugin.to_owned(),
+                reason: "`rm` is refused".to_owned(),
+            },
+        ));
+        assert_eq!(String::from_utf8(out.out).expect("text"), said, "{plugin}");
+    }
+}
+
+#[test]
 fn what_was_granted_is_said_even_when_quiet() {
     let mut out = writer(Mode::Human {
         quiet: true,
@@ -1351,4 +1380,80 @@ fn a_failed_request_is_painted_in_the_runs_theme() {
     assert!(text.contains(&error), "{text:?}");
     let hint = format!("{}Hint: ", palette.ansi(Role::Dim));
     assert!(text.contains(&hint), "{text:?}");
+}
+
+/// A pipe whose reader is gone.
+struct Gone;
+
+impl Write for Gone {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("nobody reads"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_line_of_the_log_that_was_not_written_is_remembered() {
+    let lost_by = |mode| {
+        let lost = Lost::default();
+        let mut writer = Writer {
+            mode,
+            stream: true,
+            context: context(),
+            out_ink: Ink::of(Palette::none()),
+            err_ink: Ink::of(Palette::none()),
+            out: Gone,
+            err: Vec::new(),
+            answer: Vec::new(),
+            open: false,
+            offered: None,
+            closed: false,
+            lost: Arc::clone(&lost),
+        };
+        writer.event(&piece("hello"));
+        drop(writer);
+        Arc::into_inner(lost)
+            .expect("the writer is gone")
+            .into_inner()
+            .expect("unpoisoned")
+    };
+    assert_eq!(lost_by(Mode::Jsonl).as_deref(), Some("nobody reads"));
+    let progress = Mode::Human {
+        quiet: false,
+        commands: CommandLevel::Output,
+    };
+    assert_eq!(lost_by(progress), None, "progress is not the log");
+}
+
+#[test]
+fn the_log_ends_with_the_result_of_the_run() {
+    let mut out = writer(Mode::Jsonl);
+    let result = servo_agent_sdk::protocol::AnswerResult::fits(true.into());
+    out.event(&Event::committed(
+        1,
+        "now",
+        CommittedPayload::RunResult { result },
+    ));
+    let ended = out.out.len();
+    out.event(&piece("late"));
+    assert!(ended > 0);
+    assert_eq!(out.out.len(), ended);
+}
+
+/// The log on stdout does not say a piece of an answer before the whole is checked.
+#[test]
+fn a_run_with_a_schema_says_no_piece_of_a_reply() {
+    let posted = |whole: bool| {
+        let mut sink = sink(Mode::Jsonl, true).whole_replies(whole);
+        // In the place of the writer, so the test does not wait for its thread.
+        let (jobs, queue) = channel();
+        sink.jobs = jobs;
+        sink.write(piece("hel")).expect("written");
+        queue.try_recv().is_ok()
+    };
+    assert!(!posted(true));
+    assert!(posted(false));
 }

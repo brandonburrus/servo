@@ -182,6 +182,7 @@ impl Input {
                 // The API has no field for who of several people spoke.
                 Message::User { content, .. } => input.say("user", wire_parts(content, req)?),
                 Message::Developer { content } => input.say("developer", json!(content)),
+                Message::Report { content } => input.say("user", json!(content)),
                 Message::Tool {
                     tool_call_id,
                     content,

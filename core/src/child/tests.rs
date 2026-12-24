@@ -311,7 +311,7 @@ fn session_named_reasoning(
             reasoning_effort: None,
         },
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -725,6 +725,7 @@ async fn starting_a_child_is_committed_to_the_parent() {
             child_id,
             kind,
             spec,
+            ..
         } => {
             assert_eq!(child_id.as_str(), spawned.session.id().as_str());
             assert_eq!(*kind, servo_agent_sdk::ChildKind::Child);
@@ -1915,7 +1916,7 @@ fn a_child_spec_is_logged_redacted() {
         .with_commands(servo_agent_sdk::CommandFilter::Only(vec![
             "hello".to_owned(),
         ]));
-    let logged = spec_json(&spec, &["hello".to_owned()], &boundary);
+    let logged = spec_json(&spec, Some(&["hello".to_owned()]), &boundary);
     assert_eq!(logged.task, "use [redacted] please");
     assert_eq!(logged.system_prompt.as_deref(), Some("also [redacted]"));
     assert_eq!(
@@ -1933,7 +1934,11 @@ fn a_child_spec_is_logged_in_the_shape_a_reader_can_use() {
         ]))
         .with_cwd("./sub")
         .with_max_depth(3);
-    let logged = spec_json(&spec, &["hello".to_owned()], &RedactionBoundary::default());
+    let logged = spec_json(
+        &spec,
+        Some(&["hello".to_owned()]),
+        &RedactionBoundary::default(),
+    );
     assert_eq!(
         serde_json::to_value(&logged).unwrap(),
         serde_json::json!({
@@ -1975,7 +1980,7 @@ fn a_logged_filter_reads_back_as_the_one_that_was_logged() {
     ] {
         let spec = servo_agent_sdk::ChildSpec::new("go").with_commands(filter.clone());
         assert_eq!(
-            commands_from(&spec_json(&spec, &[], &RedactionBoundary::default())),
+            commands_from(&spec_json(&spec, Some(&[]), &RedactionBoundary::default())),
             Some(filter)
         );
     }
@@ -1996,7 +2001,7 @@ fn a_logged_grant_reads_back_as_the_set_the_child_was_given() {
     let spec = servo_agent_sdk::ChildSpec::new("go");
     let logged = spec_json(
         &spec,
-        &["hello".to_owned(), "delegate".to_owned()],
+        Some(&["hello".to_owned(), "delegate".to_owned()]),
         &RedactionBoundary::default(),
     );
     assert_eq!(
@@ -2044,6 +2049,7 @@ fn lineage(cwd: &Path) -> Lineage {
         }),
         emitter: Emitter::new(std::sync::Arc::new(DiscardEvents)),
         children: Children::new(),
+        by: super::By::Model,
     }
 }
 
@@ -2054,14 +2060,18 @@ async fn a_child_shares_the_prompt_cache_of_the_session_at_the_top() {
     let dir = tempdir("child-cache-key");
     let spec = servo_agent_sdk::ChildSpec::new("go");
     let parent = lineage(&dir);
-    let child = super::build_child(&parent, &spec, 2).await.expect("built");
+    let child = super::build_child(&parent, &spec, 2, super::Place::default())
+        .await
+        .expect("built");
     assert_eq!(child.identity().cache_key().as_deref(), Some("sess_parent"));
 
     let below = Lineage {
         hosting: super::child_hosting(&child, 2, Vec::new()),
         ..lineage(&dir)
     };
-    let grandchild = super::build_child(&below, &spec, 3).await.expect("built");
+    let grandchild = super::build_child(&below, &spec, 3, super::Place::default())
+        .await
+        .expect("built");
     assert_eq!(
         grandchild.identity().cache_key().as_deref(),
         Some("sess_parent")
@@ -2071,7 +2081,9 @@ async fn a_child_shares_the_prompt_cache_of_the_session_at_the_top() {
         .hosting
         .identity
         .share_cache(Some("sess_source".to_owned()));
-    let child = super::build_child(&parent, &spec, 2).await.expect("built");
+    let child = super::build_child(&parent, &spec, 2, super::Place::default())
+        .await
+        .expect("built");
     assert_eq!(child.identity().cache_key().as_deref(), Some("sess_source"));
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -2525,7 +2537,8 @@ async fn a_handle_reads_the_messages_it_names_as_text_with_their_calls_and_resul
 }
 
 /// A message nobody holds is an error rather than silence, and a long result is
-/// shortened so one noisy command cannot fill a summarizer's window alone.
+/// shortened so one noisy command cannot fill a summarizer's window alone. Its end
+/// stays, because that is where a command says how it went.
 #[tokio::test]
 async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
     let dir = tempdir("child-context-text-edge");
@@ -2560,7 +2573,7 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
             Message::Tool {
                 tool_call_id: "call_1".into(),
                 content: vec![ContentPart::Text {
-                    text: "x".repeat(50_000),
+                    text: format!("running\n{}\n1 failed", "x".repeat(50_000)),
                 }],
                 is_error: false,
                 annotations: Vec::new(),
@@ -2583,8 +2596,34 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
         text.contains("[msg_3 developer]\na background job settled"),
         "{text}"
     );
-    assert!(text.contains("more bytes"), "says it cut: {text}");
+    assert!(text.contains("result: running\nx"), "{text}");
+    assert!(text.ends_with("x\n1 failed\n"), "{text}");
+    assert!(text.contains("bytes left out"), "says it cut: {text}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn only_text_over_the_limit_loses_its_middle() {
+    let fits = "x".repeat(super::READ_LIMIT);
+    assert_eq!(super::shortened(&fits), fits);
+
+    let half = "x".repeat(super::READ_LIMIT / 2);
+    assert_eq!(
+        super::shortened(&format!("{half}-{half}")),
+        format!("{half}\n[... 1 bytes left out ...]\n{half}")
+    );
+}
+
+/// The limit counts characters and the note counts bytes, so neither may cut one in
+/// two or mistake one for the other.
+#[test]
+fn text_of_wide_characters_is_cut_between_them() {
+    let half = "é".repeat(super::READ_LIMIT / 2);
+
+    assert_eq!(
+        super::shortened(&format!("{half}日本{half}")),
+        format!("{half}\n[... 6 bytes left out ...]\n{half}")
+    );
 }
 
 /// The transcript the session publishes grows by what it appended, and starts
@@ -2828,14 +2867,14 @@ fn a_child_started_with_a_model_records_it() {
     let spec = servo_agent_sdk::ChildSpec::new("go")
         .with_model("local/qwen3")
         .with_cwd("/tmp/child");
-    let logged = spec_json(&spec, &[], &RedactionBoundary::default());
+    let logged = spec_json(&spec, Some(&[]), &RedactionBoundary::default());
     assert_eq!(logged.task, "go");
     assert_eq!(logged.model.as_deref(), Some("local/qwen3"));
     assert_eq!(logged.cwd.as_deref(), Some("/tmp/child"));
 
     let bare = spec_json(
         &servo_agent_sdk::ChildSpec::new("go"),
-        &[],
+        Some(&[]),
         &RedactionBoundary::default(),
     );
     assert_eq!(
@@ -2849,11 +2888,11 @@ fn a_child_started_with_a_model_records_it() {
 #[test]
 fn a_child_started_without_tools_records_that() {
     let bare = servo_agent_sdk::ChildSpec::new("go").without_tools();
-    let logged = spec_json(&bare, &[], &RedactionBoundary::default());
+    let logged = spec_json(&bare, Some(&[]), &RedactionBoundary::default());
     assert!(logged.no_tools);
     let normal = spec_json(
         &servo_agent_sdk::ChildSpec::new("go"),
-        &[],
+        Some(&[]),
         &RedactionBoundary::default(),
     );
     assert!(!normal.no_tools);
@@ -2864,7 +2903,7 @@ fn a_child_started_without_tools_records_that() {
 fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
     let summarizer = servo_agent_sdk::ChildSpec::new("go")
         .with_model_role(servo_agent_sdk::ModelRole::Summarizer);
-    let logged = spec_json(&summarizer, &[], &RedactionBoundary::default());
+    let logged = spec_json(&summarizer, Some(&[]), &RedactionBoundary::default());
     assert_eq!(
         logged.model_role,
         Some(servo_agent_sdk::ModelRole::Summarizer)
@@ -2872,7 +2911,7 @@ fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
 
     let default = spec_json(
         &servo_agent_sdk::ChildSpec::new("go"),
-        &[],
+        Some(&[]),
         &RedactionBoundary::default(),
     );
     assert_eq!(default.model_role, None);

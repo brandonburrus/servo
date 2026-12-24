@@ -20,6 +20,10 @@ use crate::args::{ConfigArgs, Fail};
 use crate::out::Out;
 use crate::plugins;
 
+/// What `servo config edit` opens when there is no config file yet: the line naming
+/// the schema an editor checks it against, as core's writers start a new file.
+const NEW_CONFIG_FILE: &str = "{\n  \"$schema\": \"https://getservo.dev/config.json\"\n}\n";
+
 /// Run one `servo config` command and return the exit code.
 pub(crate) fn run(args: ConfigArgs) -> Result<u8, Fail> {
     let sources = Sources::from_process()?;
@@ -178,7 +182,7 @@ pub(crate) fn edit(sources: &Sources, editor: &str) -> Result<String, Fail> {
             }
         },
     };
-    let seed = before.clone().unwrap_or_else(|| "{\n}\n".to_owned());
+    let seed = before.clone().unwrap_or_else(|| NEW_CONFIG_FILE.to_owned());
     let draft = draft_path(&path);
     write_draft(&draft, &seed)?;
     let status = open_editor(editor, &draft);

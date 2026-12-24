@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use crate::protocol::Usage;
+
 const MICROS_PER_USD: f64 = 1_000_000.0;
 /// `tokens * micros_per_mtok` is in micro-USD times a million tokens, so a cost in
 /// USD divides by a million for each.
@@ -294,6 +296,33 @@ impl Pricing {
     #[must_use]
     pub fn output_per_mtok(&self) -> f64 {
         self.rates.output_per_mtok()
+    }
+
+    /// What `usage` costs, in trillionths of a dollar, so that adding costs up is exact.
+    ///
+    /// The request pays the rates of the tier its `input_tokens` falls in, output
+    /// included. `cached_tokens` and `cache_write_tokens` are parts of `input_tokens`,
+    /// not additions to it, so each is priced at its own rate and only the remainder at
+    /// the input rate; a cache rate the price does not state is the input rate.
+    ///
+    /// Saturates rather than wrapping: two `u64` token counts at two `u64` rates fit a
+    /// `u128` apart, and only their sum could overflow it.
+    #[must_use]
+    pub fn cost_of(&self, usage: Usage) -> u128 {
+        let rates = self.rates_for(usage.input_tokens);
+        // The cache counts are parts of `input_tokens`, so a count past what is left of
+        // it is a provider's bad number and is taken as all that is left.
+        let cached = usage.cached_tokens.unwrap_or(0).min(usage.input_tokens);
+        let written = usage
+            .cache_write_tokens
+            .unwrap_or(0)
+            .min(usage.input_tokens - cached);
+        let fresh = usage.input_tokens - cached - written;
+        let at = |tokens: u64, rate: u64| u128::from(tokens) * u128::from(rate);
+        at(fresh, rates.input_micros_per_mtok)
+            .saturating_add(at(cached, rates.cache_read_micros()))
+            .saturating_add(at(written, rates.cache_write_micros()))
+            .saturating_add(at(usage.output_tokens, rates.output_micros_per_mtok))
     }
 
     /// What `input_tokens` in and `output_tokens` out cost, in USD, every input

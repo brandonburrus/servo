@@ -12,18 +12,19 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e04-execution.md](../delivered/e04-execution.md)
 
 - [ ] **F38 — Command permissions** (M8) (P1) (after `F36`, `F37`) ([ADR-0054](../../adr/0054-command-permissions.md), [spec](../../tech/permissions.md))
-  - [ ] **S514** — Read each `bash` call into a syntax tree and decide every command in it, wherever it is nested, where a hostile or oversized line is unreadable and never ends the process.
-  - [ ] **S107** — Apply `permissions.commands`, a map from a command glob to `allow`, `ask`, or `deny`, in every mode and every subagent, where the strictest match wins and `/permissions` says which entry decided and where it came from.
-  - [ ] **S546** — Apply `permissions.files` to the paths written in a command before it runs, and in the `macos` sandbox while it runs, including renames, links, and moved folders, saying so where no sandbox enforces it.
-  - [ ] **S515** — Add `permissions.mode` with `all` and `manual`, changed by config, `--permissions`, `/permissions`, or a key, and saved with the session.
-  - [ ] **S547** — Run a built-in list of read-only commands without asking in `manual`, only when the real tool runs with options it accepts, below any rule and switchable off.
-  - [ ] **S108** — Ask the owner about a line with no, once, this session, and always, with an editable glob and a reason the model is told.
-  - [ ] **S548** — Keep a session's answers and mode in its log, so a resume has them, list them, and forget them on request.
-  - [ ] **S549** — Refuse what needs an answer in a headless run and list it at the end, or end the run with `--on-ask fail`, and give a nested `servo run` no more than its parent has.
+  - [x] **S514** — Read each `bash` call into a syntax tree and decide every command in it, wherever it is nested, where a hostile or oversized line is unreadable and never ends the process.
+  - [x] **S107** — Apply `permissions.commands`, a map from a command glob to `allow`, `ask`, or `deny`, in every mode and every subagent, where the strictest match wins and `/permissions` says which entry decided and where it came from.
+  - [x] **S546** — Apply `permissions.files` to the paths written in a command before it runs, and in the `macos` sandbox while it runs, including renames, links, and moved folders, saying so where no sandbox enforces it.
+  - [x] **S515** — Add `permissions.mode` with `all` and `manual`, changed by config, `--permissions`, `/permissions`, or a key, and saved with the session.
+  - [x] **S547** — Run a built-in list of read-only commands without asking in `manual`, only when the real tool runs with options it accepts, below any rule and switchable off.
+  - [x] **S108** — Ask the owner about a line with no, once, this session, and always, with an editable glob and a reason the model is told.
+  - [x] **S548** — Keep a session's answers and mode in its log, so a resume has them, list them, and forget them on request.
+  - [x] **S549** — Refuse what needs an answer in a headless run and list it at the end, or end the run with `--on-ask fail`, and give a nested `servo run` no more than its parent has.
   - [ ] **S516** — Send a child's question to the surface that owns its top session, labelled, queued, and held until the owner is not typing (after `F54`).
-  - [ ] **S517** — Let a trusted project add `ask` and `deny` entries or a stricter mode, and refuse anything looser there.
-  - [ ] **S518** — Check a Servo command again when it is invoked, so a script cannot reach one that the parsed line did not show.
-  - [ ] **S550** — Let a `permission_request` hook deny or allow a command that would be asked about, never one a rule denies.
+  - [ ] **S590** — Let the owner allow an MCP tool that carries no tag for read-only agents, by naming it in `permissions.commands` (after `F54`).
+  - [x] **S517** — Let a project add `ask` and `deny` entries or a stricter mode, and refuse anything looser there.
+  - [x] **S518** — Check a Servo command again when it is invoked, so a script cannot reach one that the parsed line did not show.
+  - [x] **S550** — Let a `permission_request` hook deny or allow a command that would be asked about, never one a rule denies.
 - [ ] **F34 — Named shells** (M12) (P2) (after `F31`) ([ADR-0060](../../adr/0060-named-shells-are-saved-state.md), [spec](../../tech/named-shells.md))
   - [ ] **S95** — Keep the folder and exported variables between commands that name the same `shell`, each in a fresh process.
   - [ ] **S96** — Keep at most eight shells in memory, and say in the result when a command's state was not saved, a shell is new, or one was replaced.

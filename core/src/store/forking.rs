@@ -1,5 +1,14 @@
 use super::*;
 
+/// Where a copy goes when it is a child of the session it is copied from.
+struct Below {
+    parent: SessionId,
+    depth: u8,
+    /// The top session of the run that is not saved and has `parent` in it, which
+    /// the copy is then marked with.
+    unsaved: Option<SessionId>,
+}
+
 impl SessionStore {
     /// Copy `source` up to the end of a finished turn into a new session.
     ///
@@ -26,10 +35,12 @@ impl SessionStore {
         if !from_dir.is_dir() {
             return Err(StoreError::NotFound(source.clone()));
         }
+        // The fork would be a saved copy of what was not to be saved.
+        if is_unsaved(&from_dir) {
+            return Err(StoreError::Unsaved(source.clone()));
+        }
         let read = read_log_for_fork(&from_dir)?;
-        let raw_lines = read.lines;
-        let events = read.events;
-        match events.iter().find_map(|event| match &event.payload {
+        match read.events.iter().find_map(|event| match &event.payload {
             EventPayload::SessionCreated {
                 parent_id, depth, ..
             } => Some(parent_id.is_some() || *depth > 0),
@@ -39,9 +50,66 @@ impl SessionStore {
             Some(true) => return Err(refuse(ForkRefusal::Child)),
             Some(false) => {}
         }
-        let cut = cut(&events, turn).map_err(refuse)?;
-        let kept = &events[..cut.end];
-        let raw_lines = &raw_lines[..cut.end];
+        let cut = cut(&read.events, turn).map_err(refuse)?;
+        self.copy(source, &from_dir, &read, cut, None)
+    }
+
+    /// Copy what `source` has said so far into a new session below it, at `depth`.
+    ///
+    /// This is what an agent that starts with its parent's conversation is made
+    /// from. The parent is in the middle of the turn that starts it, so the copy ends
+    /// before the reply whose calls are still running, which a request could not
+    /// carry. It is recorded as a fork, so nothing counts what the copied requests
+    /// cost a second time, and as a child, because it is one. The copy of a session
+    /// that is not saved is not saved either.
+    pub fn fork_below(&self, source: &SessionId, depth: u8) -> Result<Forked, StoreError> {
+        let from_dir = self.dir(source)?;
+        if !from_dir.is_dir() {
+            return Err(StoreError::NotFound(source.clone()));
+        }
+        let unsaved = unsaved_top(&from_dir)?;
+        let read = read_log_for_fork(&from_dir)?;
+        if !read
+            .events
+            .iter()
+            .any(|event| matches!(event.payload, EventPayload::SessionCreated { .. }))
+        {
+            return Err(StoreError::NotInitialized(source.clone()));
+        }
+        let end = settled(&read.events);
+        let turns = read.events[..end]
+            .iter()
+            .filter(|event| matches!(event.payload, EventPayload::TurnStarted { .. }))
+            .count();
+        let cut = Cut {
+            end,
+            turn: u32::try_from(turns).unwrap_or(u32::MAX),
+            reason: TurnReason::Interrupted,
+        };
+        let child = Below {
+            parent: source.clone(),
+            depth,
+            unsaved,
+        };
+        self.copy(source, &from_dir, &read, cut, Some(child))
+    }
+
+    /// Write what `read` holds up to `cut` as a new session, below `child`'s session when
+    /// there is one.
+    fn copy(
+        &self,
+        source: &SessionId,
+        from_dir: &Path,
+        read: &codec::Read,
+        cut: Cut,
+        child: Option<Below>,
+    ) -> Result<Forked, StoreError> {
+        let refuse = |refusal| StoreError::Fork {
+            source: source.clone(),
+            refusal,
+        };
+        let kept = &read.events[..cut.end];
+        let raw_lines = &read.lines[..cut.end];
 
         // What the kept records cite, found before anything is made: a source
         // that lost one cannot be copied whole, and a half-made fork is not one.
@@ -101,6 +169,9 @@ impl SessionStore {
         self.make_dirs(&dir)?;
         let lock = self.lock(&id, &dir)?;
         let discard = Discard::made(dir.clone());
+        if let Some(top) = child.as_ref().and_then(|below| below.unsaved.as_ref()) {
+            mark_unsaved(&dir, top)?;
+        }
         for file in &files {
             copy_private(&from_dir.join(file), &dir.join(file))?;
         }
@@ -125,6 +196,7 @@ impl SessionStore {
         let mut rewritten = Vec::with_capacity(kept.len());
         let mut named = false;
         let mut pending_questions: Vec<servo_agent_sdk::QuestionId> = Vec::new();
+        let mut pending_permissions: Vec<servo_agent_sdk::PermissionId> = Vec::new();
         let mut pending_elicitations: Vec<(String, String, String)> = Vec::new();
         for event in kept {
             let mut event = event.clone();
@@ -133,8 +205,14 @@ impl SessionStore {
                 EventPayload::SessionCreated {
                     session_id,
                     forked_from,
+                    parent_id,
+                    depth,
                     ..
                 } if !named => {
+                    if let Some(below) = &child {
+                        *parent_id = Some(below.parent.clone());
+                        *depth = below.depth;
+                    }
                     named = true;
                     changed = true;
                     *session_id = id.clone();
@@ -169,6 +247,12 @@ impl SessionStore {
                 }
                 EventPayload::QuestionResolved { question_id, .. } => {
                     pending_questions.retain(|open| open != question_id);
+                }
+                EventPayload::PermissionRequested { permission_id, .. } => {
+                    pending_permissions.push(permission_id.clone());
+                }
+                EventPayload::PermissionResolved { permission_id, .. } => {
+                    pending_permissions.retain(|open| open != permission_id);
                 }
                 EventPayload::McpElicitationRequested {
                     server,
@@ -209,6 +293,33 @@ impl SessionStore {
                     question_id,
                     outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
                 },
+            ));
+            rewritten.push(true);
+        }
+        for permission_id in pending_permissions {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::PermissionResolved {
+                    permission_id,
+                    answer: servo_agent_sdk::PermissionDecision::Deny,
+                    by: servo_agent_sdk::ApprovalBy::Policy,
+                    reason: Some("the session was forked before the owner answered".to_owned()),
+                },
+            ));
+            rewritten.push(true);
+        }
+        // Cut at an earlier turn, the copy can lack a later switch to a stricter
+        // mode, and forking a session must not loosen it.
+        if let Some(mode) =
+            chosen_mode(&read.events).filter(|mode| chosen_mode(kept) != Some(*mode))
+        {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::PermissionModeChanged { mode },
             ));
             rewritten.push(true);
         }
@@ -273,4 +384,9 @@ pub(super) fn publish_fork(
     write_meta(dir, meta)?;
     write_log(dir, records)?;
     sync_dir(dir)
+}
+
+/// The permission mode the owner chose last, if they chose one.
+fn chosen_mode(events: &[Event]) -> Option<servo_agent_sdk::PermissionMode> {
+    crate::permissions::Remembered::from_events(events).mode()
 }

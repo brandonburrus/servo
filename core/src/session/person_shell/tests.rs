@@ -139,7 +139,7 @@ fn session_with(shell: ShellSettings, keeps: &Keeps) -> Session {
     Session::start(
         settings,
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -287,11 +287,10 @@ fn duration_of(payload: &EventPayload) -> u64 {
     }
 }
 
-/// The command runs the way a `bash` call does, marker included: its output
-/// reaches the model, so the rule that keeps an agent out of a person's
-/// surfaces applies to it too.
+/// The command runs the way a `bash` call does, less the agent marker: it is the
+/// person's, so nothing a person may run is refused to it.
 #[tokio::test]
-async fn the_command_runs_with_the_bash_tools_environment() {
+async fn the_command_runs_with_the_bash_tools_environment_but_no_agent_marker() {
     let (cwd, keeps) = (scratch("env"), Keeps::default());
     let mut session = session(&cwd, &keeps);
 
@@ -317,8 +316,8 @@ async fn the_command_runs_with_the_bash_tools_environment() {
     let here = cwd.canonicalize().expect("the scratch directory");
     assert_eq!(
         output_inline,
-        format!("1|dumb|{}\n", here.display()),
-        "the marker, a dumb terminal, an empty stdin that ends at once, and the workspace"
+        format!("|dumb|{}\n", here.display()),
+        "no marker, a dumb terminal, an empty stdin that ends at once, and the workspace"
     );
     assert_eq!(exit_code, Some(0));
 }
@@ -780,4 +779,37 @@ async fn the_executor_is_handed_the_command_as_typed() {
     assert_eq!(specs[0].args, ["-c", "ls -la"]);
     assert_eq!(specs[0].command_id.as_deref(), Some("shell_9"));
     assert!(specs[0].grant.is_none());
+}
+
+#[test]
+fn a_secret_read_is_recognized_by_the_words_of_the_line() {
+    for line in [
+        "servo secret get x",
+        "v=$(servo secret get x) && printf %s \"$v\"",
+        "echo \"$(servo secret get x)\"",
+        "echo `servo secret get x`",
+        "cat list | /usr/local/bin/servo secret get x | wc -c",
+        "servo -c sandbox.mode=none secret get x",
+        "sh -c 'servo secret get x'",
+        "bash -c \"v=\\\"$(servo secret get x)\\\"; echo\"",
+        "servo -c 'worktree.root=\"/tmp/a b\"' secret get key | wc -c",
+        "echo \"it's\"; servo secret get x",
+        "true; servo secret \\\n  get x",
+        // Only mentioned, which costs a question.
+        "echo servo secret get",
+    ] {
+        assert!(super::names_secret_get(line, "servo"), "{line}");
+    }
+    for line in [
+        "servo secret ls",
+        "servo secret set x",
+        "servo docs --grep 'secret get'",
+        "servo session ls; secret get x",
+        "myservo secret get x",
+        "secret get x",
+        "./read-secret.sh",
+        "",
+    ] {
+        assert!(!super::names_secret_get(line, "servo"), "{line}");
+    }
 }

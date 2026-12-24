@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand};
 
 /// What the fork is told ahead of the question. A constant, so the request is the
 /// same every time and what the fork shares with the session stays the cached
@@ -36,10 +36,11 @@ impl SlashCommand for SideQuestion {
     }
 
     fn details(&self) -> &str {
-        "Asks the model one question from the conversation so far, from a copy of it: no command \
-         is run to answer, and the answer shows in a box that closes with a key. The \
-         question and the answer are not added to the conversation or to the session log. It works \
-         while a turn is running, answering from what has been committed so far."
+        "Asks the model a side question about the conversation so far.\n\n\
+         - The answer shows in a box that closes with a key\n\
+         - It is answered from a copy of the conversation, and no command is run\n\
+         - The question and answer are not added to the conversation or the session log\n\
+         - Works while a turn is running, from what is committed so far"
     }
 
     async fn run(
@@ -50,7 +51,10 @@ impl SlashCommand for SideQuestion {
     ) -> Result<()> {
         let question = args.trim();
         if question.is_empty() {
-            services.print("/btw needs a question: /btw <question>");
+            services.notice(
+                NoticeKind::Feedback,
+                "/btw needs a question: /btw <question>",
+            );
             return Ok(());
         }
         let fork = session.ephemeral_fork().await?;

@@ -19,11 +19,14 @@ use std::time::{Duration, Instant};
 
 use servo_agent_sdk::resolve_dir;
 use servo_agent_sdk::{
-    CallId, Capabilities, Denial, Error, Executor, ExitStatus, Grant, Reaped, Signal, SpawnSpec,
+    CallId, Capabilities, Denial, Error, Executor, ExitStatus, FileAccess, Grant, Reaped, Signal,
+    SpawnSpec,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+
+use crate::dispatch::Root;
 
 use crate::background::Background;
 use crate::config::{BashConfig, Config};
@@ -111,6 +114,11 @@ impl ClockRegistration {
     pub(crate) fn clock(&self) -> &CallClock {
         &self.clock
     }
+
+    /// The same clock, for a command that may pause it.
+    pub(crate) fn shared(&self) -> Arc<CallClock> {
+        Arc::clone(&self.clock)
+    }
 }
 
 impl Drop for ClockRegistration {
@@ -129,11 +137,13 @@ impl Drop for ClockRegistration {
 /// A question pauses the clock; the shell deadline watches this clock instead
 /// of wall time so a call is not killed while the owner is deciding. Active
 /// timing excludes every pause, and re-arming for a rerun starts a fresh budget.
+#[derive(Debug)]
 pub(crate) struct CallClock {
     state: Mutex<ClockState>,
     changed: watch::Sender<u64>,
 }
 
+#[derive(Debug)]
 struct ClockState {
     budget: Duration,
     epoch: u64,
@@ -425,6 +435,33 @@ pub struct ShellCall<'a> {
     pub timeout_s: Option<u64>,
     /// What this one run is allowed beyond the executor's policy.
     pub grant: Option<&'a Grant>,
+    /// How the executor's file rules apply to this run. `None` holds them all.
+    pub files: Option<&'a FileAccess>,
+    /// Report what the sandbox refused even when the command succeeded, because
+    /// `rm guarded || true` hides the refusal it ran into.
+    pub watch_files: bool,
+    /// Variables this run gets in place of the shell's own of the same name.
+    pub env: &'a [(String, String)],
+    /// Told which process the command runs as.
+    pub(crate) root: Option<&'a Root>,
+}
+
+impl<'a> ShellCall<'a> {
+    /// Run `command` as `call_id`, in the workspace, for the default time.
+    #[must_use]
+    pub fn new(call_id: &'a str, command: &'a str) -> Self {
+        Self {
+            call_id,
+            command,
+            dir: None,
+            timeout_s: None,
+            grant: None,
+            files: None,
+            watch_files: false,
+            env: &[],
+            root: None,
+        }
+    }
 }
 
 /// Why the manager stopped a command itself.
@@ -596,6 +633,20 @@ impl fmt::Debug for Shell {
 }
 
 impl Shell {
+    /// This shell for a command a person ran, which carries no agent marker: the
+    /// CLI refuses it nothing, and what it prints is redacted like any other
+    /// command's (ADR-0074).
+    pub(crate) fn for_person(&self) -> Self {
+        let mut env = self.env.clone();
+        env.retain(|(name, _)| name != BASH_ENV);
+        Self {
+            executor: Arc::clone(&self.executor),
+            settings: self.settings.clone(),
+            env,
+            background: self.background.clone(),
+        }
+    }
+
     /// What confines this shell's commands: the executor's live posture.
     #[must_use]
     pub fn posture(&self) -> servo_agent_sdk::SandboxPosture {
@@ -651,6 +702,15 @@ impl Shell {
             env,
             background,
         }
+    }
+
+    /// The `PATH` this shell's commands are found on.
+    pub(crate) fn path(&self) -> Option<&str> {
+        self.env
+            .iter()
+            .rev()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value.as_str())
     }
 
     /// The session's background process service, when this shell belongs to a
@@ -815,7 +875,14 @@ impl Shell {
         let duration = clock.map_or_else(|| started.elapsed(), CallClock::elapsed);
 
         let outcome = self
-            .outcome(&mut child, capture, (status, stopped), duration, cwd)
+            .outcome(
+                &mut child,
+                capture,
+                (status, stopped),
+                duration,
+                cwd,
+                call.watch_files,
+            )
             .await;
         // The record is the last thing the call lets go of: everything else it
         // does has finished, so a killed servo that finds the record still here
@@ -828,6 +895,14 @@ impl Shell {
         Ok(outcome)
     }
 
+    /// The shell's environment, with `own` in place of the variables it names.
+    fn env_for(&self, own: &[(String, String)]) -> Vec<(String, String)> {
+        let mut env = self.env.clone();
+        env.retain(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name));
+        env.extend(own.iter().cloned());
+        env
+    }
+
     /// Spawn the call's `bash` in `cwd` and record its process group.
     async fn start_child(
         &self,
@@ -838,16 +913,21 @@ impl Shell {
         // rather than inside the synchronous spawn, on a runtime that is also
         // drawing a surface.
         self.executor.prepare().await;
+        if let Some(root) = call.root {
+            root.starting();
+        }
         let child = self
             .executor
             .spawn(
                 SpawnSpec::new("bash", cwd.to_path_buf())
                     .with_args(vec!["-c".to_owned(), call.command.to_owned()])
-                    .with_env(self.env.clone())
+                    .with_env(self.env_for(call.env))
                     .with_command_id(Some(call.call_id.to_owned()))
-                    .with_grant(call.grant.cloned()),
+                    .with_grant(call.grant.cloned())
+                    .with_files(call.files.cloned().unwrap_or_default()),
             )
             .map_err(ShellError::Executor)?;
+        let pid = child.process_id();
         // The record is written as the very first thing after `spawn` returns:
         // before any output is read, before the child is asked for anything else,
         // and before stdin could be written. That ordering is the invariant, not an
@@ -855,12 +935,17 @@ impl Shell {
         // group. The shell cannot close the gap between `spawn` returning and the
         // write landing without a supervisor process, so it keeps that gap to one
         // write and nothing else.
-        Supervisor::start(child, self.settings.guard_dir.as_deref())
+        let child = Supervisor::start(child, self.settings.guard_dir.as_deref())
             .await
-            .map_err(unrecorded)
+            .map_err(unrecorded)?;
+        if let Some(root) = call.root {
+            root.started(pid);
+        }
+        Ok(child)
     }
 
     /// What a command that has exited or been stopped reports.
+    #[allow(clippy::too_many_arguments)]
     async fn outcome(
         &self,
         child: &mut Supervisor,
@@ -868,6 +953,7 @@ impl Shell {
         (status, stopped): (ExitStatus, Option<Stop>),
         duration: Duration,
         cwd: PathBuf,
+        watch_files: bool,
     ) -> Outcome {
         let finished = capture.finish().await;
         let view = finished.view;
@@ -875,7 +961,7 @@ impl Shell {
         let output_warning = finished.warning;
         // The shell is told where the file is; the model is told how to name it.
         let named = output_path.as_deref().map(|path| self.named(path));
-        let denials = if stopped.is_none() && !status.success() {
+        let denials = if stopped.is_none() && (watch_files || !status.success()) {
             child.denials().await
         } else {
             Vec::new()
@@ -914,7 +1000,35 @@ impl Shell {
             return Ok(None);
         };
         tokio::fs::create_dir_all(dir).await?;
-        create_new_file(dir, raw).await.map(Some)
+        create_new_file(dir, SPILL_STEM, raw).await.map(Some)
+    }
+
+    /// `text` whole when it fits the inline limits, and its two ends around a marker
+    /// when it does not, with the whole of it saved as `outputs/<stem>-<n>.txt`.
+    ///
+    /// The same cut a command's output gets, for words that did not come from one.
+    /// The caller has already scrubbed them.
+    pub(crate) async fn shortened(&self, stem: &str, text: &str) -> String {
+        let mut view = ViewBuffer::new(
+            self.settings.inline_output_bytes,
+            self.settings.inline_output_lines,
+        );
+        if !view.push_str(text) {
+            return text.to_owned();
+        }
+        let (saved, warning) = match self.settings.outputs_dir.as_ref() {
+            None => (None, None),
+            Some(dir) => match create_new_file(dir, stem, text.as_bytes()).await {
+                Ok(path) => (Some(self.named(&path)), None),
+                Err(error) => (
+                    None,
+                    Some(format!("full output could not be saved: {error}")),
+                ),
+            },
+        };
+        let lines = view.lines();
+        view.into_view(text.len() as u64, lines)
+            .text(saved.as_deref(), warning.as_deref())
     }
 
     /// How a result names a spilled output: through `$SESSION` when the file is
@@ -1295,22 +1409,22 @@ pub fn command_env(
 /// is filling at the same time; it is far above what one session writes.
 const SPILL_ATTEMPTS: u32 = 1000;
 
-/// The stem every spilled output is named with: `bash-1.txt`, `bash-2.txt`, …
+/// The stem every spilled command output is named with: `bash-1.txt`, `bash-2.txt`, …
 const SPILL_STEM: &str = "bash";
 
-/// One past the highest `bash-<n>.txt` in `dir`, or 1 when there is none.
+/// The highest `<stem>-<n>.txt` in `dir`, or 0 when there is none.
 ///
 /// The sequence restarts at nothing and never reuses a number, so the file a
 /// result names keeps holding that result; a name that is not
-/// `bash-<digits>.txt` is left alone rather than counted.
-async fn next_spill_number(dir: &Path) -> std::io::Result<u32> {
+/// `<stem>-<digits>.txt` is left alone rather than counted.
+async fn next_spill_number(dir: &Path, stem: &str) -> std::io::Result<u32> {
     let mut entries = tokio::fs::read_dir(dir).await?;
     let mut highest = 0;
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name();
         let Some(number) = name
             .to_str()
-            .and_then(|name| name.strip_prefix(SPILL_STEM))
+            .and_then(|name| name.strip_prefix(stem))
             .and_then(|rest| rest.strip_prefix('-'))
             .and_then(|rest| rest.strip_suffix(".txt"))
             .and_then(|digits| digits.parse::<u32>().ok())
@@ -1322,15 +1436,14 @@ async fn next_spill_number(dir: &Path) -> std::io::Result<u32> {
     Ok(highest)
 }
 
-/// Write `raw` to the first free `bash-<n>.txt` in `dir`, counting up from the
+/// Write `raw` to the first free `<stem>-<n>.txt` in `dir`, counting up from the
 /// highest number already there.
 ///
 /// `create_new` makes the choice and the creation one step, so two spills racing
 /// for the same number cannot both win it, and an existing file is never
 /// replaced.
-#[cfg(test)]
-async fn create_new_file(dir: &Path, raw: &[u8]) -> std::io::Result<PathBuf> {
-    let (path, mut handle) = open_new_file(dir).await?;
+async fn create_new_file(dir: &Path, stem: &str, raw: &[u8]) -> std::io::Result<PathBuf> {
+    let (path, mut handle) = open_new_file(dir, stem).await?;
     if let Err(error) = handle.write_all(raw).await {
         let _ = tokio::fs::remove_file(&path).await;
         return Err(error);
@@ -1344,11 +1457,11 @@ async fn create_new_file(dir: &Path, raw: &[u8]) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-async fn open_new_file(dir: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)> {
-    let mut number = next_spill_number(dir).await?;
+async fn open_new_file(dir: &Path, stem: &str) -> std::io::Result<(PathBuf, tokio::fs::File)> {
+    let mut number = next_spill_number(dir, stem).await?;
     for _ in 0..SPILL_ATTEMPTS {
         number = number.saturating_add(1);
-        let path = dir.join(format!("{SPILL_STEM}-{number}.txt"));
+        let path = dir.join(format!("{stem}-{number}.txt"));
         let mut options = tokio::fs::OpenOptions::new();
         options.write(true).create_new(true);
         // Owner-only: a command's output can hold anything, and a session's files
@@ -1364,7 +1477,7 @@ async fn open_new_file(dir: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        format!("no free number for {SPILL_STEM}-<n>.txt after {SPILL_ATTEMPTS} attempts"),
+        format!("no free number for {stem}-<n>.txt after {SPILL_ATTEMPTS} attempts"),
     ))
 }
 
@@ -1457,7 +1570,7 @@ impl Spill {
         pre_text: &str,
     ) -> std::io::Result<Self> {
         tokio::fs::create_dir_all(dir).await?;
-        let (path, named) = open_new_file(dir).await?;
+        let (path, named) = open_new_file(dir, SPILL_STEM).await?;
         let opened = async {
             let (raw, redacted) = match pass {
                 None => (named, None),

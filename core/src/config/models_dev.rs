@@ -55,8 +55,9 @@ pub struct ModelFacts {
     /// Whether the model supports tool calling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call: Option<bool>,
-    /// Whether the model supports structured output. Loosely defined upstream,
-    /// so it is trusted only to refuse, never to enable.
+    /// Whether the model supports structured output. Loosely defined upstream, so a
+    /// yes only lets a run that asks for a schema start: Servo checks the answer
+    /// itself, and never sends a `response_format` nobody asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structured_output: Option<bool>,
     /// Whether audio is among the model's input modalities: true when listed,

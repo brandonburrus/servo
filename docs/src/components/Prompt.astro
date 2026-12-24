@@ -10,7 +10,14 @@ interface Props {
 }
 
 const { label = 'Prompt', class: className } = Astro.props;
-const rendered = (await Astro.slots.render('default')).trim();
+// Markdown rendering turns typed punctuation into its typographic form, which would show
+// and copy `--name` with a dash that no command accepts.
+const rendered = (await Astro.slots.render('default'))
+  .trim()
+  .replace(/\u2014/g, '--')
+  .replace(/\u2026/g, '...')
+  .replace(/[\u2018\u2019]/g, "'")
+  .replace(/[\u201c\u201d]/g, '"');
 const copyText = rendered
   .replace(/<\/p>\s*<p>/g, '\n\n')
   .replace(/<br\s*\/?>/gi, '\n')

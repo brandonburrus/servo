@@ -324,7 +324,7 @@ impl Parent {
 
 fn prompt() -> crate::prompt::Prompt {
     futures::FutureExt::now_or_never(crate::prompt::render(
-        &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+        &PromptEnv::new("linux", "x86_64", "."),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
@@ -1334,13 +1334,7 @@ async fn the_shell_a_fork_carries_starts_no_process() {
 
     let outcome = shell
         .run(
-            crate::ShellCall {
-                call_id: "call_1",
-                command: &format!("touch {}", marker.display()),
-                dir: None,
-                timeout_s: None,
-                grant: None,
-            },
+            crate::ShellCall::new("call_1", &format!("touch {}", marker.display())),
             &CancellationToken::new(),
         )
         .await;

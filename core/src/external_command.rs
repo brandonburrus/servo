@@ -148,6 +148,11 @@ impl Command for ExternalCommand {
         self.spec.clone()
     }
 
+    // It runs through the session's executor, so the sandbox holds it to that.
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let mut child = self
             .start(

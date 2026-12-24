@@ -1,12 +1,20 @@
 ---
 title: /resume
-description: "Open a previous session from the current directory or resume one by ID prefix."
+description: "Open a previous session of this repository from a picker, by words from its title, or by its ID."
 order: 11
 ---
 
-With no argument, `/resume` opens a picker of sessions from the current
-directory, newest first. Pass a session ID to open it directly without the
-picker. A unique ID prefix is enough. If another process is writing to the
+With no argument, `/resume` opens a picker of this repository's sessions, newest
+first, from its main checkout and every worktree. Outside a repository it lists
+the current directory's sessions. A row from another checkout starts with that
+checkout's folder name.
+
+Pass words from a title to open the one session they match. Letters can be left
+out of a word, as in `cfg` for `config`. When several titles match, the picker
+shows only those. When none does, Servo says so and shows them all.
+
+Pass a session ID, or a unique prefix, to open it directly. A resumed session
+runs in the directory where it was started. If another process is writing to the
 session, Servo reports that instead of opening it. A
 [fork](/reference/slash-commands/fork/) is marked `(forked)` after its title.
 

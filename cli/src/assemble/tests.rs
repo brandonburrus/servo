@@ -110,6 +110,8 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         descendants: Vec::new(),
         prepared,
         params: serde_json::Map::new(),
+        output_schema: None,
+        limits: servo_agent_sdk::SpendLimits::default(),
         effort: None,
         forward: Arc::new(DiscardEvents),
         asks: false,
@@ -118,6 +120,8 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         telemetry: crate::telemetry::TelemetryCell::new(),
         logging: crate::logging::LoggingCell::new(),
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
+        run_as: None,
+        permissions: super::StartPermissions::default(),
     }
 }
 
@@ -174,6 +178,7 @@ fn the_flag_outranks_config_and_a_person_outranks_both() {
             headless: configured,
             roots: vec![PathBuf::from("/opt/out")],
             hosts: vec!["example.test".to_owned()],
+            ..PermissionsConfig::default()
         };
         let report = effective_approval(asks, flag, &permissions);
         assert_eq!(report.headless, expected, "{flag:?} {configured:?}");
@@ -414,6 +419,7 @@ fn link(store: &SessionStore, parent: &SessionId, child: &SessionId) {
             child_id: child.clone(),
             kind: servo_agent_sdk::ChildKind::Child,
             spec: servo_agent_sdk::ChildSpawnSpec::new("go"),
+            agent_id: None,
         }],
     );
 }
@@ -1405,7 +1411,14 @@ async fn a_fresh_session_is_built_with_its_prompt_stored() {
         "nothing was wrong with it: {:?}",
         built.warnings
     );
-    assert!(built.shadowed.is_empty(), "{:?}", built.shadowed);
+    // More than one tool installs an `agent`, so whether that name shadows a program
+    // is about the machine this runs on.
+    let shadowed: Vec<_> = built
+        .shadowed
+        .iter()
+        .filter(|warning| !warning.message.starts_with("the agent command "))
+        .collect();
+    assert!(shadowed.is_empty(), "{shadowed:?}");
 
     assert!(
         !open.dir().join(servo_agent_core::EVENTS_FILE).exists(),

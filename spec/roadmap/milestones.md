@@ -53,24 +53,24 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   **Exit gate:**
   - [x] Enforce a budget plugin. ([plugin](../../plugins/budgeting/src/lib.rs), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [request limit](../../testing/e2e/scenarios/budget-requests.yaml), [cost limit](../../testing/e2e/scenarios/budget-cost.yaml), [resume](../../testing/e2e/scenarios/budget-resume.yaml))
   - [x] Write a local diagnostic log.
-- [ ] **M7 — Subagents.** Delegate to subagents that run in parallel, in their own worktrees, inside the parent's limits. **Requires:** `F7`, `F54`, `F55`, `F101`.
+- [x] **M7 — Subagents.** Delegate to subagents that run in parallel, in their own worktrees, inside the parent's limits. **Requires:** `F7`, `F54`, `F55`, `F101`.
   The design is [subagents](../tech/subagents.md). Its end-to-end tests are the acceptance test.
   **Exit gate:**
-  - [ ] Run several agents at once, redirect one, stop one, and receive every result.
-  - [ ] Run two agents that each edit files in their own worktree, and take only their work.
-  - [ ] Stop a whole tree at the parent's limit.
-  - [ ] Refuse a write, and a call to an MCP tool that changes things, from a read-only agent.
-  - [ ] Run a named agent from its definition file, in a session and headless.
-  - [ ] Continue an agent after Servo was killed.
+  - [x] Run several agents at once, redirect one, stop one, and receive every result. ([E2E](../../testing/e2e/tests/agents.rs), `two_started_agents_each_report_back`, `a_message_to_a_running_agent_reaches_its_next_request`, and `stopping_an_agent_stops_what_it_started_and_reports_nothing`; [docs](../../docs/content/latest/use/agents.mdx))
+  - [x] Run two agents that each edit files in their own worktree, and take only their work. ([E2E](../../testing/e2e/tests/agents_worktree.rs), `two_agents_at_once_each_get_a_worktree` and `work_from_a_dirty_start_is_taken_without_the_owners_own_changes`)
+  - [x] Stop a whole tree at the parent's limit. ([E2E](../../testing/e2e/tests/agents_budget.rs), `a_shared_limit_stops_the_whole_tree_and_says_whose_it_is`)
+  - [x] Refuse a write, and a call to an MCP tool that changes things, from a read-only agent. ([E2E](../../testing/e2e/tests/agents_read_only.rs), `a_read_only_agent_writes_to_its_temporary_directory_and_not_to_the_project` and `a_read_only_agent_may_call_only_the_tools_tagged_as_reading`)
+  - [x] Run a named agent from its definition file, in a session and headless. ([E2E](../../testing/e2e/tests/agents.rs), `a_definition_is_offered_by_name_and_an_unknown_one_is_refused` and `a_whole_run_follows_a_definition`)
+  - [x] Continue an agent after Servo was killed. ([E2E](../../testing/e2e/tests/agents_recovery.rs), `each_agent_a_crash_left_goes_on_when_it_is_sent_a_message`)
   - [x] Demonstrate a side question answered without running a command. ([E2E](../../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace` and `a_side_question_asked_over_a_running_turn_leaves_the_turn_alone`)
 - [ ] **M8 — Permissions.** Check commands and files before a command runs, by rule or by asking the owner. **Requires:** `F38`.
   The design is [permissions](../tech/permissions.md). Its end-to-end tests are the acceptance test. The model-decided mode (`F124`) follows in `M11`.
   **Exit gate:**
-  - [ ] Refuse and ask about commands nested in a longer shell line.
-  - [ ] Stop a script from changing a guarded file.
-  - [ ] Approve commands in `manual`, and find a session's answers in force after a resume.
+  - [x] Refuse and ask about commands nested in a longer shell line. ([E2E](../../testing/e2e/tests/permissions.rs), `an_entry_holds_for_a_command_wherever_the_line_puts_it`, and [on screen](../../testing/e2e/tests/tui/permissions.rs), `an_answer_for_the_session_outlives_the_process_until_it_is_forgotten`)
+  - [x] Stop a script from changing a guarded file. ([E2E](../../testing/e2e/tests/permissions.rs), `a_sandboxed_command_cannot_touch_a_guarded_file_from_a_script`)
+  - [x] Approve commands in `manual`, and find a session's answers in force after a resume. ([E2E](../../testing/e2e/tests/tui/permissions.rs), `an_answer_for_the_session_outlives_the_process_until_it_is_forgotten`)
   - [ ] Answer a child's question at the parent's surface.
-  - [ ] Refuse a project file that loosens a permission.
+  - [x] Refuse a project file that loosens a permission. ([E2E](../../testing/e2e/tests/permissions.rs), `a_project_may_add_restrictions_and_nothing_looser`)
 - [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F136`, `F139`.
   The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. It comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**
@@ -85,7 +85,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] See what the last turn changed, comment on it, and send the comments.
   - [ ] Read what a session and its agents cost, with no total when a price is unknown.
   - [ ] Be told outside the terminal that a turn finished or needs an answer.
-  - [ ] Limit a headless run, get a structured answer from one, and leave nothing behind.
+  - [x] Limit a headless run, get a structured answer from one, and leave nothing behind.
 - [ ] **M11 — Providers.** Set up any provider with little typing, over five APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`.
   The designs are [provider setup](../tech/provider-setup.md), [provider APIs](../tech/provider-apis.md), and [auto permissions](../tech/auto-permissions.md). Their end-to-end tests are the acceptance test. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass (`F122`) has landed. What the new encoders still need from the SDK is in [provider APIs](../tech/provider-apis.md#contract-changes).
   **Exit gate:**

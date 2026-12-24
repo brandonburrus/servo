@@ -13,7 +13,7 @@ use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReaso
 
 use super::*;
 use crate::surface::named;
-use servo_agent_sdk::{ApprovalPolicy, Capabilities, Escalation};
+use servo_agent_sdk::ReloadReport;
 use servo_agent_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
 
 /// A session that is either mid-turn forever or idle the moment it is asked,
@@ -41,6 +41,8 @@ struct Fake {
     prompt: Option<PromptReport>,
     /// What the session says it has committed.
     inspection: Option<Inspection>,
+    /// The directory the session says it works in.
+    cwd: Option<std::path::PathBuf>,
 }
 
 impl Fake {
@@ -59,6 +61,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -79,6 +82,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -98,6 +102,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -116,6 +121,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -136,6 +142,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -172,6 +179,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
             reload_error: false,
         })
     }
@@ -181,6 +189,14 @@ impl Fake {
         let mut fake = Self::ready();
         let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
         this.prompt = Some(report);
+        fake
+    }
+
+    /// A session that works in `dir`.
+    fn working_in(dir: &str) -> Arc<Self> {
+        let mut fake = Self::ready();
+        let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
+        this.cwd = Some(dir.into());
         fake
     }
 
@@ -234,6 +250,10 @@ impl SessionRef for Fake {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.posture.clone()
+    }
+
+    fn cwd(&self) -> Option<std::path::PathBuf> {
+        self.cwd.clone()
     }
 
     // A session that will not take a model is one whose log will not take a
@@ -375,11 +395,20 @@ impl SessionDriver for Fake {
             "1.0.0".into(),
         )])
         .with_slash_commands(vec!["reload".into()])
-        .with_warnings(vec![Warning::new(
-            "the sandbox executor changed from `macos` to `none`",
-            "restart servo with the same executor policy, or keep the policy the running session has",
-        )]))
+        .with_warnings(vec![
+            confinement(),
+            Warning::new("the system prompt changed", "nothing to do"),
+        ])
+        .with_attention(vec![confinement()]))
     }
+}
+
+/// The reload warning a person has to see.
+fn confinement() -> Warning {
+    Warning::new(
+        "the sandbox executor changed from `macos` to `none`",
+        "restart servo with the same executor policy, or keep the policy the running session has",
+    )
 }
 
 /// A manager nothing here reaches: `/model` with a name asks the session.
@@ -592,10 +621,12 @@ impl Sessions for Manager {
 impl SessionSurfaces for Manager {}
 
 /// One stored session, as the list sees it.
+/// A session of the directory the tests run in, which `/resume` reads as its own.
 fn meta(id: &str, title: Option<&str>) -> SessionMeta {
+    let cwd = std::env::current_dir().expect("the tests run in a directory");
     SessionMeta::new(
         SessionId::new(id),
-        "/work".to_owned(),
+        cwd.display().to_string(),
         title.map(ToOwned::to_owned),
         "1970-01-01T00:00:00.000Z".to_owned(),
         "1970-01-01T00:00:00.000Z".to_owned(),
@@ -862,6 +893,10 @@ fn prompt_report() -> PromptReport {
         PromptSize::new("core.base", 376, 94),
         PromptSize::new("skills.index", 1_200, 300),
     ];
+    report.sections = vec![
+        PromptSection::new("core.base", 0, 14),
+        PromptSection::new("core.index", 16, 32),
+    ];
     report.tools = vec![PromptSize::new("bash", 600, 150)];
     report.total_tokens = 394;
     report.base_tokens = 94;
@@ -870,12 +905,37 @@ fn prompt_report() -> PromptReport {
     report
 }
 
+/// What the page says about the prompt, above the first line across it.
+fn about(report: &PromptReport) -> String {
+    match prompt_page(report).first() {
+        Some(PagePart::Note { text }) => text.clone(),
+        other => panic!("the page opens on words about the prompt: {other:?}"),
+    }
+}
+
+fn part(marker: &str, text: &str) -> PagePart {
+    PagePart::Text {
+        text: text.to_owned(),
+        marker: Some(marker.to_owned()),
+    }
+}
+
 /// The page opens on the size and where it comes from, and the prompt itself
-/// follows exactly as the model reads it.
+/// follows between two lines, each contribution's block named.
 #[test]
 fn the_prompt_page_says_what_it_costs_before_it_says_what_it_is() {
+    let page = prompt_page(&prompt_report());
     assert_eq!(
-        prompt_page(&prompt_report()),
+        page[1..],
+        [
+            PagePart::Rule,
+            part("[core.base]", "You are servo.\n"),
+            part("[core.index]", "Commands:\n- bash"),
+            PagePart::Rule,
+        ]
+    );
+    assert_eq!(
+        about(&prompt_report()),
         "Prompt  ~394 tokens · base ~94 of 100 · warning limit 4000\n\
          \n\
          Contributions\n\
@@ -885,13 +945,36 @@ fn the_prompt_page_says_what_it_costs_before_it_says_what_it_is() {
          Tools\n\
          \x20 bash              600 B      ~150 tok\n\
          \n\
-         The prompt, exactly as the model reads it\n\
-         \n\
-         You are servo.\n\
-         \n\
-         Commands:\n\
-         - bash"
+         The prompt, exactly as the model reads it"
     );
+}
+
+/// A report with no sections, or with ones that do not each begin a line of it,
+/// shows the prompt whole and names nothing.
+#[test]
+fn a_prompt_with_no_sections_to_trust_is_shown_unnamed() {
+    let unnamed = [
+        PagePart::Rule,
+        PagePart::Text {
+            text: prompt_report().text,
+            marker: None,
+        },
+        PagePart::Rule,
+    ];
+    let cases = [
+        Vec::new(),
+        vec![PromptSection::new("core.base", 3, 5)],
+        vec![
+            PromptSection::new("core.index", 16, 32),
+            PromptSection::new("core.base", 0, 14),
+        ],
+        vec![PromptSection::new("core.base", 999, 1_000)],
+    ];
+    for sections in cases {
+        let mut report = prompt_report();
+        report.sections = sections.clone();
+        assert_eq!(prompt_page(&report)[1..], unnamed, "{sections:?}");
+    }
 }
 
 /// A prompt over its limit says so under the size, as startup does, and a
@@ -905,7 +988,7 @@ fn the_prompt_page_carries_the_warning_and_says_when_there_are_no_tools() {
             .to_owned(),
     );
     report.tools.clear();
-    let page = prompt_page(&report);
+    let page = about(&report);
     assert!(
         page.contains(
             "warning limit 4000\nWarning: system prompt is about 394 tokens, over the limit\nHint: lower budgets.system_prompt_warn_limit or reduce the size of the prompt contributors, then restart servo\n\nContributions"
@@ -927,7 +1010,7 @@ fn a_long_contribution_id_widens_the_column_for_every_row() {
         PromptSize::new("plugin.a-very-long-contribution-id", 8, 2),
         PromptSize::new("core.base", 376, 94),
     ];
-    let page = prompt_page(&report);
+    let page = about(&report);
     let columns: Vec<usize> = page
         .lines()
         .filter(|line| line.ends_with(" tok"))
@@ -951,7 +1034,7 @@ async fn system_prompt_opens_the_sessions_prompt_as_a_page() {
     assert_eq!(pages.len(), 1);
     assert_eq!(
         pages[0],
-        Page::text("System prompt", prompt_page(&prompt_report()))
+        Page::parts("System prompt", prompt_page(&prompt_report()))
     );
     assert!(said.said().is_empty(), "the conversation is left alone");
 }
@@ -1229,7 +1312,7 @@ fn help_is_a_table_without_headers() {
     );
     assert!(
         said.lines()
-            .any(|line| line.starts_with("| `/resume [session-id]` | ")),
+            .any(|line| line.starts_with("| `/resume [title \\| session-id]` | ")),
         "the row says what the command takes: {said}"
     );
     assert!(
@@ -1272,6 +1355,7 @@ fn help_lists_common_shortcuts_between_commands_and_skills() {
             "`!` for shell commands",
             "`/` for commands and skills",
             "`Ctrl+E` to edit the prompt in your editor",
+            "`Ctrl+P` to change the permission mode",
             "`Shift+Enter` to add a line",
             "`Tab` to complete commands and file mentions",
             "`Ctrl+Enter` to queue a message while a turn runs",
@@ -1681,7 +1765,10 @@ fn a_terminal_with_no_room_to_cut_to_cuts_nothing() {
 fn help_of_a_command_is_that_commands_own_answer() {
     let docs = crate::surface::listed(&builtins());
     let said = explained(&docs, "resume");
-    assert!(said.starts_with("**`/resume [session-id]`**"), "{said}");
+    assert!(
+        said.starts_with("**`/resume [title | session-id]`**"),
+        "{said}"
+    );
     assert!(
         said.contains("newest first"),
         "the detail says what the list is: {said}"
@@ -1885,7 +1972,7 @@ async fn help_takes_a_command_name_and_answers_for_it() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one answer: {said:?}");
     assert!(
-        said[0].starts_with("**`/resume [session-id]`**"),
+        said[0].starts_with("**`/resume [title | session-id]`**"),
         "{:?}",
         said[0]
     );
@@ -2086,114 +2173,6 @@ async fn sandbox_reports_the_sessions_posture() {
     );
 }
 
-fn record(
-    decision: ApprovalDecision,
-    by: ApprovalBy,
-    grant: Option<Capabilities>,
-) -> ApprovalRecord {
-    ApprovalRecord::new(
-        "apr_1".into(),
-        "call_1".into(),
-        Escalation::new(Some(1), Vec::new(), grant),
-        Some((decision, by)),
-    )
-}
-
-#[test]
-fn permissions_lists_each_grant_with_its_extent_and_no_refusals() {
-    use std::path::PathBuf;
-
-    let report = ApprovalReport::new(ApprovalPolicy::Never)
-        .with_asks(true)
-        .with_roots(vec![PathBuf::from("/opt/out")])
-        .with_hosts(vec!["example.test".to_owned()]);
-    let grant = Some(Capabilities::new(
-        vec!["/opt/out".to_owned()],
-        Some(NetworkGrant::Open),
-    ));
-
-    let said = permissions_markdown(
-        report,
-        &[
-            record(ApprovalDecision::AllowOnce, ApprovalBy::User, grant.clone()),
-            record(ApprovalDecision::AllowUnsandboxed, ApprovalBy::User, None),
-            record(ApprovalDecision::Deny, ApprovalBy::Policy, grant),
-        ],
-    );
-
-    assert!(said.contains("| A refused command asks | you |"), "{said}");
-    assert!(said.contains("| Headless policy | `never` |"), "{said}");
-    assert!(
-        said.contains("| Headless write roots | `/opt/out` |"),
-        "{said}"
-    );
-    assert!(
-        said.contains("| Headless hosts | `example.test` |"),
-        "{said}"
-    );
-    assert!(
-        said.contains("| Granted by you, one run | write /opt/out, network access |"),
-        "{said}"
-    );
-    assert!(
-        said.contains("| Granted by you, one run | no sandbox |"),
-        "{said}"
-    );
-    assert_eq!(said.matches("Granted by").count(), 2, "{said}");
-}
-
-#[test]
-fn permissions_name_a_hook_as_the_granter() {
-    let report = ApprovalReport::new(ApprovalPolicy::Never).with_asks(true);
-
-    let said = permissions_markdown(
-        report,
-        &[record(
-            ApprovalDecision::AllowOnce,
-            ApprovalBy::Hook,
-            Some(Capabilities::new(vec!["/opt/out".to_owned()], None)),
-        )],
-    );
-
-    assert!(
-        said.contains("| Granted by hook, one run | write /opt/out |"),
-        "{said}"
-    );
-}
-
-#[test]
-fn permissions_with_nothing_granted_says_so() {
-    let report = ApprovalReport::new(ApprovalPolicy::Always);
-
-    let said = permissions_markdown(report, &[]);
-
-    assert!(said.contains("the headless policy"), "{said}");
-    assert!(said.contains("| Headless write roots | none |"), "{said}");
-    assert!(said.contains("| Headless hosts | none |"), "{said}");
-    assert!(
-        said.contains("| Granted this session | nothing |"),
-        "{said}"
-    );
-}
-
-#[tokio::test]
-async fn permissions_takes_only_ls_or_list_and_says_when_there_is_no_policy() {
-    let commands = builtins();
-    let command = named(&commands, "permissions").expect("`/permissions` is a command");
-    for (args, expected) in [
-        ("grant", "takes nothing, ls, or list"),
-        ("ls", "no approval policy"),
-        ("list", "no approval policy"),
-    ] {
-        let surface = Said::new();
-        command
-            .run(args, &surface, Fake::ready())
-            .await
-            .expect("not an error");
-        assert!(surface.said()[0].contains(expected), "{args}");
-    }
-}
-
 #[test]
 fn the_posture_names_how_many_escalations_were_granted() {
     let posture = servo_agent_sdk::SandboxPosture::new(
@@ -2242,6 +2221,17 @@ fn an_alias_reaches_the_command_it_aliases() {
     assert_eq!(quit.name(), exit.name());
     assert_eq!(quit.name(), q.name());
     assert!(named(&commands, "nothing").is_none());
+}
+
+#[test]
+fn a_stamp_is_an_instant_that_another_can_be_taken_from() {
+    assert_eq!(millis_of("1970-01-01T00:00:01.500Z"), Some(1_500));
+    let across = millis_of("2027-01-01T00:00:00.000Z").unwrap()
+        - millis_of("2026-12-31T23:59:59.750Z").unwrap();
+    assert_eq!(across, 250);
+    for bad in ["", "2026-12-23", "2026-12-23T12:00:00Z", "a-b-cTd:e:f.gZ"] {
+        assert_eq!(millis_of(bad), None, "{bad}");
+    }
 }
 
 /// A session's last change reads as a time on the day it happened, a day within
@@ -2430,6 +2420,26 @@ async fn a_new_session_starts_here_and_is_shown() {
         surface.said().is_empty(),
         "a warning is not printed as the Markdown of a command's output: {:?}",
         surface.said()
+    );
+}
+
+/// A session moved into a worktree, or resumed from another project, is not
+/// where the surface was started, and `/new` follows the session.
+#[tokio::test]
+async fn a_new_session_starts_where_the_session_works() {
+    let manager = Arc::new(Manager::opening(&[]));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "new").expect("`/new` is a command");
+
+    command
+        .run("", &surface, Fake::working_in("/elsewhere/worktree"))
+        .await
+        .expect("a new session is not an error");
+
+    assert_eq!(
+        manager.created()[0].cwd.as_deref(),
+        Some(std::path::Path::new("/elsewhere/worktree"))
     );
 }
 
@@ -2801,7 +2811,7 @@ async fn a_new_session_that_could_not_start_says_so() {
     );
 }
 
-/// Resuming in a directory that never ran a session says there is nothing to
+/// Resuming in a repository that never ran a session says there is nothing to
 /// resume rather than opening an empty list.
 #[tokio::test]
 async fn resuming_a_directory_with_no_session_says_so() {
@@ -2816,7 +2826,7 @@ async fn resuming_a_directory_with_no_session_says_so() {
 
     assert_eq!(
         surface.said(),
-        vec!["There is no session in this directory to resume".to_owned()]
+        vec!["There is no session in this repository to resume".to_owned()]
     );
     assert!(
         surface.asked().is_empty(),
@@ -2877,6 +2887,127 @@ async fn a_resumed_session_is_the_row_that_was_picked() {
         "the row that was picked is the one that comes back"
     );
     assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+}
+
+/// Words from a title stand in for the id: one answer opens, several are put to
+/// the person, and none says so before offering everything.
+#[tokio::test]
+async fn resume_takes_words_from_a_title() {
+    let sessions = || {
+        vec![
+            meta("a1b2c3d4", Some("fix the sandbox")),
+            meta("e5f6a7b8", Some("fix the schema")),
+        ]
+    };
+    for (line, said, rows, opened) in [
+        ("schema", None, 0, "e5f6a7b8"),
+        ("fix the", None, 2, "a1b2c3d4"),
+        (
+            "kubernetes",
+            Some("No session's title matches `kubernetes`"),
+            2,
+            "a1b2c3d4",
+        ),
+    ] {
+        let manager = Arc::new(Manager::listing(sessions(), &[]));
+        let surface = Said::over(manager.clone()).picking(0);
+        let commands = builtins();
+        let command = named(&commands, "resume").expect("`/resume` is a command");
+
+        command
+            .run(line, &surface, Fake::ready())
+            .await
+            .expect("words are not an error");
+
+        assert_eq!(surface.said().first().map(String::as_str), said, "{line}");
+        assert_eq!(
+            surface.asked().first().map_or(0, Vec::len),
+            rows,
+            "{line}: the rows offered"
+        );
+        assert_eq!(
+            manager.resumed(),
+            vec![ResumeTarget::Id(opened.to_owned())],
+            "{line}"
+        );
+    }
+}
+
+/// The session on screen is neither offered nor found by its title: there is
+/// nothing to switch to.
+#[tokio::test]
+async fn resume_leaves_out_the_session_on_screen() {
+    let manager = Arc::new(Manager::listing(
+        vec![meta("fake", Some("fix the sandbox"))],
+        &[],
+    ));
+    let surface = Said::over(manager.clone()).picking(0);
+    let commands = builtins();
+    let command = named(&commands, "resume").expect("`/resume` is a command");
+
+    command
+        .run("sandbox", &surface, Fake::ready())
+        .await
+        .expect("nothing else to resume is not an error");
+
+    assert_eq!(
+        surface.said(),
+        [
+            "No session's title matches `sandbox`",
+            "There is no session in this repository to resume",
+        ]
+    );
+    assert!(surface.asked().is_empty() && manager.resumed().is_empty());
+}
+
+#[tokio::test]
+async fn resume_completes_a_title_to_its_sessions_id() {
+    let manager = Arc::new(Manager::listing(
+        vec![
+            meta("a1b2c3d4", Some("fix the sandbox")),
+            meta("e5f6a7b8", Some("fix the schema")),
+        ],
+        &["one session could not be read"],
+    ));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "resume").expect("`/resume` is a command");
+
+    let offered = command.completions("schema", &surface, Fake::ready()).await;
+
+    let [only] = &offered[..] else {
+        panic!("one row: {offered:?}");
+    };
+    assert_eq!(only.value, "e5f6a7b8");
+    assert_eq!(only.label.as_deref(), Some("fix the schema"));
+    assert!(only.detail.ends_with(" · a/model"), "{}", only.detail);
+    assert!(surface.said().is_empty() && surface.warned().is_empty());
+    assert!(manager.resumed().is_empty());
+}
+
+#[test]
+fn help_completes_commands_and_subcommands_in_the_order_they_are_listed() {
+    let docs = vec![
+        doc("resume", "", "Open a session"),
+        doc("reload", "", "Reload"),
+        doc("jobs", "[command]", "Background jobs").with_subcommands(vec![
+            doc("list", "", "List them"),
+            doc("logs", "<id>", "Read a log"),
+        ]),
+    ];
+    let values = |typed: &str| -> Vec<String> {
+        help_completions(&docs, typed)
+            .into_iter()
+            .map(|offered| offered.value)
+            .collect()
+    };
+
+    assert_eq!(values("re"), ["resume", "reload"]);
+    assert_eq!(values("/rel"), ["reload"]);
+    assert_eq!(values("jobs l"), ["jobs list", "jobs logs"]);
+    assert_eq!(values("jobs lo"), ["jobs logs"]);
+    assert_eq!(values("nope l"), Vec::<String>::new());
+    assert_eq!(values("x"), Vec::<String>::new());
 }
 
 /// Backing out of the list resumes nothing, and a pick that is no longer a row
@@ -3316,10 +3447,7 @@ async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
         .expect("the reload succeeds");
     let said = surface.said();
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].contains("**Reloaded**"), "{}", said[0]);
-    assert!(said[0].contains("sha256:aaaaaaaaaaaa"), "{}", said[0]);
-    assert!(said[0].contains("core 1.0.0"), "{}", said[0]);
-    assert!(said[0].contains("/reload"), "{}", said[0]);
+    assert_eq!(said[0], "Reloaded config, plugins, and the system prompt");
     assert_eq!(
         surface.warned(),
         vec!["the sandbox executor changed from `macos` to `none`"],
@@ -3355,7 +3483,7 @@ async fn reload_keeps_what_is_installed_when_the_host_cannot_say() {
             .run("", &surface, Fake::ready())
             .await
             .expect("the reload succeeds");
-        assert!(surface.said()[0].contains("**Reloaded**"));
+        assert!(surface.said()[0].starts_with("Reloaded"));
         assert!(surface.replaced().is_none());
         assert!(surface.replaced_statuses().is_none());
         assert!(surface.replaced_adornments().is_none());
@@ -4849,4 +4977,58 @@ async fn theme_list_that_cannot_save_restores_the_original() {
         surface.said(),
         ["The theme could not be saved: the file is read-only"]
     );
+}
+
+#[test]
+fn a_config_key_ends_at_a_space_outside_its_quotes() {
+    for (text, key, rest) in [
+        ("tui.theme dark", "tui.theme", "dark"),
+        (
+            "permissions.commands.\"git push\"  ask ",
+            "permissions.commands.\"git push\"",
+            "ask",
+        ),
+        (
+            r#"permissions.commands."say \"a b\" c" deny"#,
+            r#"permissions.commands."say \"a b\" c""#,
+            "deny",
+        ),
+        ("a.\"unclosed b", "a.\"unclosed b", ""),
+        ("", "", ""),
+    ] {
+        assert_eq!(super::first_key(text), (key, rest), "{text}");
+    }
+}
+
+/// The flag asks for help only where a subcommand name could stand.
+#[test]
+fn a_help_flag_right_after_the_command_names_its_help() {
+    let docs = vec![
+        doc("new", "", "Start again").with_aliases(vec!["clear".to_owned()]),
+        doc("jobs", "[list | kill]", "Jobs").with_subcommands(vec![
+            doc("kill", "<id>", "Stop one").with_aliases(vec!["stop".to_owned()]),
+        ]),
+    ];
+    let asked = |name: &str, args: &str| help_path(&docs, name, args);
+
+    assert_eq!(asked("new", "--help").as_deref(), Some("new"));
+    assert_eq!(asked("new", "-h").as_deref(), Some("new"));
+    assert_eq!(asked("clear", "-h").as_deref(), Some("new"));
+    assert_eq!(asked("jobs", "kill --help").as_deref(), Some("jobs kill"));
+    assert_eq!(asked("jobs", "stop -h 12").as_deref(), Some("jobs kill"));
+}
+
+/// A flag further along the line is part of the text the command was given.
+#[test]
+fn a_help_flag_inside_the_arguments_is_left_to_the_command() {
+    let docs = vec![
+        doc("btw", "<question>", "Ask aside"),
+        doc("jobs", "[kill]", "Jobs").with_subcommands(vec![doc("kill", "<id>", "Stop one")]),
+    ];
+
+    assert_eq!(help_path(&docs, "btw", "what does --help do"), None);
+    assert_eq!(help_path(&docs, "jobs", "kill 3 --help"), None);
+    assert_eq!(help_path(&docs, "btw", "--helpful"), None);
+    assert_eq!(help_path(&docs, "btw", ""), None);
+    assert_eq!(help_path(&docs, "nonesuch", "--help"), None);
 }

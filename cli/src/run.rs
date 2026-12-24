@@ -5,32 +5,35 @@
 //! flags, its stream, its lines, and its exit code.
 
 use std::future::Future;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
-use servo_agent_core::{ConfigOverride, TuiConfig};
-use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
+use servo_agent_core::{ConfigOverride, Inherited, LastReply, TuiConfig};
+use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
+use servo_agent_sdk::protocol::{AnswerError, AnswerResult};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
-use servo_agent_sdk::{CreateOpts, Input, OpenOptions, SessionHandle};
-use servo_agent_sdk::{EndReason, Error, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
+use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
+use crate::answer::AnswerSchema;
 use crate::app;
 use crate::args::{Access, Fail, RunArgs, Task};
-use crate::assemble;
+use crate::assemble::{self, StartPermissions};
 use crate::manager::{Manager, Unopened};
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
-use crate::verbs::Verb;
+use crate::table::printable_json;
+use crate::verbs::{Load, Owner, Verb};
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -42,12 +45,14 @@ fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
     flag.unwrap_or(tui.bash_verbosity)
 }
 
-/// Run one task and return the exit code it earned.
+/// Run one task and return the exit code it earned. `unsaved` is left with the session
+/// the caller has to delete, once nothing holds it any more.
 pub(crate) async fn run(
     args: RunArgs,
     access: Access,
     verb: &Verb,
     overrides: Vec<ConfigOverride>,
+    unsaved: &mut Option<SessionId>,
 ) -> Result<u8, Fail> {
     let RunArgs {
         task,
@@ -55,13 +60,26 @@ pub(crate) async fn run(
         no_stream,
         quiet,
         commands,
-        model,
-        effort,
+        agent,
+        mut model,
+        mut effort,
         resume,
         approve,
+        permissions,
+        end_on_ask,
         worktree,
         attach,
+        output_schema,
+        limits,
+        no_session,
     } = args;
+    // Before the store is touched: a run that may not start leaves nothing behind.
+    let permissions = StartPermissions {
+        mode: permissions,
+        end_on_ask,
+        nested: access == Access::AgentBash,
+        parent: caller_permissions(access, permissions, |name| std::env::var_os(name))?,
+    };
     // `--no-stream` is one request knob, so it travels as one: in `params`, where
     // the encoder reads it and where the record of what was sent keeps it.
     let mut params = serde_json::Map::new();
@@ -88,25 +106,57 @@ pub(crate) async fn run(
     }
     let resuming = opening.locked.is_some();
     let task = read_task(task)?;
+    let schema = output_schema.as_ref().map(AnswerSchema::read).transpose()?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
+    let policy = verb.needs.policy()?;
+    let mut worktree = worktree;
+    let run_as = match &agent {
+        Some(name) => {
+            let mut spec = definition(name, model.take(), policy, &overrides)?;
+            // A resumed session keeps the directory it was started in.
+            spec.worktree &= !resuming;
+            worktree = defined_worktree(&spec, worktree, access)?;
+            model = spec.model.take();
+            effort = effort.or(spec.effort.take());
+            // A flag stands in for the definition's limit of the same kind, as it does
+            // for an agent. The others stay.
+            for (flag, defined) in [
+                (limits.requests, &mut spec.limits.requests),
+                (limits.tokens, &mut spec.limits.tokens),
+                (limits.cost_micros, &mut spec.limits.cost_micros),
+            ] {
+                if flag.is_some() {
+                    *defined = None;
+                }
+            }
+            Some(spec)
+        }
+        None => None,
+    };
 
     // What the session says waits in the relay until there is a writer, which
     // its own config styles.
     let relay = Arc::new(RelaySink::default());
     let mut open = OpenOptions::headless()
         .with_params(params)
+        .with_limits(limits)
         .with_attachments(attachments.clone())
         .with_forward(relay.clone());
     if let Some(effort) = effort {
         open = open.with_effort(effort);
     }
+    if let Some(schema) = &schema {
+        open = open.with_output_schema(schema.schema().clone());
+    }
     if let Some(policy) = approve {
         open = open.with_approval(policy);
     }
-    let manager =
-        Manager::with_startup(None, verb.needs.policy()?, None, None, overrides).placing_at_once();
+    let manager = Manager::with_startup(None, policy, None, None, overrides)
+        .placing_at_once()
+        .running_as(run_as)
+        .permitting(permissions);
     let opened = if resuming {
         // A resumed session keeps its workspace, and its model unless `-m` asks
         // for another.
@@ -115,10 +165,12 @@ pub(crate) async fn run(
         let mut opts = CreateOpts::none().with_open(open);
         opts.worktree = worktree_choice(worktree, access);
         opts.model = model;
+        opts.unsaved = no_session;
         manager.create_in(Some(opening), opts).await
     }
     .map_err(Unopened::into_fail)?;
     let session = opened.session;
+    *unsaved = no_session.then(|| session.id());
     let (hint, tui) = manager
         .style(&session)
         .expect("the manager just opened this session");
@@ -146,26 +198,33 @@ pub(crate) async fn run(
             commands: command_level(commands, &tui),
         }
     };
-    let sink = Arc::new(StreamSink::new(mode, !no_stream, hint, &tui.theme));
+    // An answer that has to be checked is not drawn before it has been.
+    let stream = !no_stream && schema.is_none();
+    let sink = StreamSink::new(mode, stream, hint, &tui.theme).whole_replies(schema.is_some());
+    let sink = Arc::new(sink);
     relay.install(sink.clone());
 
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
 
     // A background job armed with `job wake` can wake this headless run into a
-    // developer turn too. The run takes the listener over from the session, so a
-    // wake is heard only between the turns the run is printing, and none after a
-    // turn that ends the run. It is installed before the first turn so a job that
-    // settles while it runs is already heard. The guard clears it on every exit
-    // from this function, including a panic.
-    let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
+    // developer turn too, and so can an agent's answer. The run takes both listeners
+    // over from the session, so each is heard only between the turns the run is
+    // printing, and none after a turn that ends the run. They are installed before the
+    // first turn so what settles while it runs is already heard. The guard clears the
+    // wakes on every exit from this function, including a panic.
+    let (heard, mut hears) = tokio::sync::mpsc::unbounded_channel();
     let background = manager.background(&session);
     let _wake_listener = background
         .as_ref()
         .map(|background| WakeListenerGuard(Arc::clone(background)));
     if let Some(background) = &background {
+        let answers = heard.clone();
+        background.set_answer_listener(move || {
+            let _ = answers.send(Heard::Answer);
+        });
         background.set_wake_listener(Some(Arc::new(move |event| {
-            let _ = wake_tx.send(event);
+            let _ = heard.send(Heard::Wake(event));
         })));
     }
 
@@ -174,17 +233,77 @@ pub(crate) async fn run(
         session: &session,
         sink: &sink,
         cancel: &cancel,
-        json,
+        draws: !json && schema.is_none(),
+        saved: !no_session,
     };
-    let finished = conversation
+    let mut finished = conversation
         .hold(
             Input::new(task).with_attachments(attachments),
-            &mut wake_rx,
-            || background.as_ref().is_some_and(|b| b.has_pending_wake()),
+            &mut hears,
+            || background.as_ref().is_some_and(|b| b.has_more_to_say()),
         )
         .await;
+    let result = match &schema {
+        Some(schema) if finished.code == 0 => {
+            let reply = manager.last_reply(&session);
+            let result = checked(schema, &reply, &sink);
+            for line in misfit_lines(&result, json) {
+                eprintln!("{line}");
+            }
+            if !result.valid {
+                finished.code = MISFIT;
+                Some(result)
+            } else if json {
+                Some(result)
+            } else {
+                // Progress goes to stderr, and may still be on its way there.
+                sink.settle();
+                let write = move || write_answer(&mut std::io::stdout().lock(), &reply.text);
+                match unless_cancelled(write, &cancel).await {
+                    Some(written) => {
+                        finished.code = delivered(written.map_err(|error| error.to_string()));
+                        Some(result)
+                    }
+                    None => {
+                        finished = Finished {
+                            code: 3,
+                            reason: EndReason::Interrupted,
+                            named: false,
+                        };
+                        None
+                    }
+                }
+            }
+        }
+        Some(_) if finished.code == 1 && sink.schema_refused() => {
+            eprintln!(
+                "{}",
+                style::hint(
+                    "the endpoint did not take the --output-schema; leave out what it names, \
+                     or choose another model with -m"
+                )
+            );
+            finished.code = 2;
+            None
+        }
+        _ => None,
+    };
     if let Some(background) = &background {
         background.set_wake_listener(None);
+    }
+    for line in refused_lines(&sink.refused()) {
+        eprintln!("{line}");
+    }
+    for agent in session.agents().await.unwrap_or_default() {
+        if agent.state.is_live() && !agent.id.contains('.') {
+            eprintln!(
+                "{}",
+                style::stderr(format_args!(
+                    "servo: agent {} ({}) was still working and is stopped",
+                    agent.id, agent.label
+                ))
+            );
+        }
     }
     // The session is over either way, so `session.end` hooks run on both paths: a
     // plugin that wrote a file at `session.start` cleans it up here, and only the
@@ -193,7 +312,11 @@ pub(crate) async fn run(
     // would not stop is this run's record being short too. `end` writes as well,
     // so a sink that took everything until now can still fail here, and the exit
     // code is the last place a run can say its record is short.
-    let (stopping, log_failure) = manager.end(&session, finished.reason).await;
+    let answered = json && result.as_ref().is_some_and(|result| result.valid);
+    let (stopping, log_failure) = manager.end(&session, finished.reason, result).await;
+    if answered {
+        finished.code = delivered(sink.delivered());
+    }
     // After the answer and the teardown, so the fetch never holds up a turn.
     manager.settle_refreshes().await;
     Ok(report_teardown_failure(
@@ -202,6 +325,71 @@ pub(crate) async fn run(
         finished.named && log_failure.is_some(),
         finished.code,
     ))
+}
+
+/// What the session whose command started this run allows it, when one did.
+///
+/// It may not be told to be looser, and a caller that has permissions to hand on
+/// but cannot be reached is a refusal, because this run would otherwise start
+/// with none.
+fn caller_permissions(
+    access: Access,
+    asked: Option<PermissionMode>,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Option<Inherited>, Fail> {
+    if access != Access::AgentBash || env("SERVO_PERMISSIONS").is_none() {
+        return Ok(None);
+    }
+    let token = env("SERVO_TOKEN").and_then(|token| token.into_string().ok());
+    let (Some(socket), Some(token)) = (env("SERVO_SOCKET"), token) else {
+        return Err(Fail::new(
+            "the session that started this run did not say where it is",
+            "run the command from the session, with its SERVO_ variables unchanged",
+        ));
+    };
+    let inherited = Inherited::from_session(Path::new(&socket), &token).map_err(|error| {
+        Fail::new(
+            error.to_string(),
+            "a run started from a session takes that session's permissions, so it has to be open",
+        )
+    })?;
+    if asked.is_some_and(|asked| asked < inherited.mode()) {
+        return Err(Fail::new(
+            format!(
+                "--permissions {} is looser than the session that started this run, which is in \
+                 {}",
+                asked.unwrap_or_default().as_str(),
+                inherited.mode().as_str()
+            ),
+            "drop the flag; the run takes the session's mode",
+        ));
+    }
+    Ok(Some(inherited))
+}
+
+/// What to say at the end about the commands nobody could give permission for.
+///
+/// Like a stop's, these are lines in words, so `-q` and `--json` keep them.
+fn refused_lines(refused: &[String]) -> Vec<String> {
+    if refused.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![style::stderr(format_args!(
+        "warning: {} permission, and nobody could give it:",
+        match refused.len() {
+            1 => "1 command needed".to_owned(),
+            many => format!("{many} commands needed"),
+        }
+    ))];
+    lines.extend(
+        refused
+            .iter()
+            .map(|line| style::stderr(format_args!("  {line}"))),
+    );
+    lines.push(style::hint(
+        "change the entry or mode that asked for it, or start servo without a command to be asked",
+    ));
+    lines
 }
 
 /// A line the run has to say about itself, apart from what the session says.
@@ -222,6 +410,59 @@ fn worktree_choice(choice: WorktreeChoice, access: Access) -> WorktreeChoice {
     }
 }
 
+/// What `servo run --agent` says while nothing reads definitions.
+const DEFINITIONS: Owner = Owner {
+    id: servo_agent_plugin_agents::PLUGIN_ID,
+    off: Some("the agents plugin is disabled, so no agent definitions are read"),
+};
+
+/// The agent definition `name` as this directory has it. `model` is the one the
+/// command line named, which wins.
+fn definition(
+    name: &str,
+    model: Option<String>,
+    policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
+) -> Result<ChildSpec, Fail> {
+    let (sources, setup, plugins) = app::load_at(None, policy, Load::Listing, overrides)?;
+    app::require_plugin(&plugins, Some(DEFINITIONS))?;
+    let config = servo_agent_core::plugin_config(
+        &setup.plugins,
+        DEFINITIONS.id,
+        &app::host_context(&sources),
+    );
+    servo_agent_plugin_agents::definition(&config, name, model).map_err(|error| {
+        Fail::new(
+            error.message(),
+            "definitions are Markdown files in ~/.servo/agents, or in .servo/agents of a \
+             trusted project",
+        )
+    })
+}
+
+/// Where a run that follows `spec` works, when the command line asked for `choice`.
+fn defined_worktree(
+    spec: &ChildSpec,
+    choice: WorktreeChoice,
+    access: Access,
+) -> Result<WorktreeChoice, Fail> {
+    match choice {
+        WorktreeChoice::New(_) if spec.read_only => Err(Fail::new(
+            "a read-only agent cannot have a worktree",
+            "drop --worktree",
+        )),
+        // One it could not write to is of no use.
+        WorktreeChoice::Auto if spec.read_only => Ok(WorktreeChoice::Off),
+        // What a bash tool call may not ask for, it may not get from a file either.
+        WorktreeChoice::Auto if spec.worktree && access == Access::AgentBash => Err(Fail::new(
+            "an agent definition that works in a worktree is not available from a bash tool call",
+            "pass --no-worktree to work in this directory",
+        )),
+        WorktreeChoice::Auto if spec.worktree => Ok(WorktreeChoice::New(None)),
+        choice => Ok(choice),
+    }
+}
+
 /// What a run's turns came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Finished {
@@ -237,20 +478,26 @@ struct Conversation<'a> {
     session: &'a Arc<dyn SessionHandle>,
     sink: &'a StreamSink,
     cancel: &'a CancellationToken,
-    json: bool,
+    /// Whether each turn's answer is printed as the turn ends.
+    draws: bool,
+    /// Whether the session can be resumed.
+    saved: bool,
 }
 
 /// How often an interrupt is asked again while a turn has not ended.
 const INTERRUPT_AGAIN: Duration = Duration::from_millis(100);
 
+/// How often a run that waits asks whether there is still something to wait for.
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
+
 impl Conversation<'_> {
-    /// Hold the task's turn, then a developer turn for each settled job `wakes`
-    /// brings, until a turn does not finish of its own accord or no job is
-    /// `waiting` to wake the run.
+    /// Hold the task's turn, then a developer turn for each settled job and each agent's
+    /// answer that `hears` brings, until a turn does not finish of its own accord or
+    /// nothing the session started is `waiting` to be heard.
     async fn hold(
         &self,
         task: Input,
-        wakes: &mut UnboundedReceiver<BackgroundWakeEvent>,
+        hears: &mut UnboundedReceiver<Heard>,
         waiting: impl Fn() -> bool,
     ) -> Finished {
         let mut next = Some(task);
@@ -259,33 +506,43 @@ impl Conversation<'_> {
             reason: EndReason::Completed,
             named: false,
         };
+        // The last turn that was printed.
+        let mut seen = None;
         loop {
-            let sent = match next.take() {
-                Some(input) => self.interrupting(self.session.send(input)).await.map(drop),
-                None => match next_wake(wakes, waiting(), self.cancel).await {
-                    Wake::Event(event) => {
-                        self.manager.wake(self.session, &event);
-                        Ok(())
+            let held = match next.take() {
+                Some(input) => {
+                    let sent = self.interrupting(self.session.send(input)).await;
+                    self.settled(sent.map(drop)).await
+                }
+                None => match self.next(hears, &waiting).await {
+                    Next::Heard(heard) => {
+                        match heard {
+                            Heard::Wake(event) => self.manager.wake(self.session, &event),
+                            Heard::Answer => self.manager.read_answers(self.session),
+                        }
+                        self.settled(Ok(())).await
                     }
-                    Wake::Cancelled => {
+                    Next::Cancelled => {
                         return Finished {
                             code: 3,
                             reason: EndReason::Interrupted,
                             named: false,
                         };
                     }
-                    Wake::Closed => return finished,
+                    Next::Nothing => return finished,
                 },
             };
-            let waited = self.interrupting(self.session.wait_idle()).await;
-            let turn = match (sent, waited) {
-                (Ok(()), Ok(turn)) if turn.reason != TurnReason::Error => turn,
-                (sent, waited) => return self.failed(sent.and(waited.map(drop)).err()),
+            let turn = match held {
+                // The answer was read by a turn that ran meanwhile, so none ran for it.
+                Ok(turn) if seen.as_ref() == Some(&turn.turn_id) => continue,
+                Ok(turn) if turn.reason != TurnReason::Error => turn,
+                held => return self.failed(held.err()),
             };
-            if !self.json {
+            seen = Some(turn.turn_id.clone());
+            if self.draws {
                 print_answer(&turn.text, self.sink);
             }
-            for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
+            for line in stop_lines(turn.reason, turn.stopped_by.as_ref(), self.saved) {
                 eprintln!("{line}");
             }
             finished = Finished {
@@ -298,6 +555,35 @@ impl Conversation<'_> {
             // the outcome that turn earned.
             if turn.reason != TurnReason::Completed || self.cancel.is_cancelled() {
                 return finished;
+            }
+        }
+    }
+
+    /// The turn that ends the wait for an idle session, when `sent` started one.
+    async fn settled(&self, sent: Result<(), Error>) -> Result<TurnOutcome, Error> {
+        let waited = self.interrupting(self.session.wait_idle()).await;
+        sent.and(waited)
+    }
+
+    /// Wait for the next thing to hear. What is already there is heard before an
+    /// interrupt, and a wait for something still to come ends on one instead of
+    /// hanging Ctrl-C.
+    async fn next(&self, hears: &mut UnboundedReceiver<Heard>, waiting: impl Fn() -> bool) -> Next {
+        loop {
+            // Asked first: what is no longer waited for has been heard by then.
+            let waits = waiting();
+            if let Ok(heard) = hears.try_recv() {
+                return Next::Heard(heard);
+            }
+            if !waits {
+                return Next::Nothing;
+            }
+            tokio::select! {
+                biased;
+                Some(heard) = hears.recv() => return Next::Heard(heard),
+                () = self.cancel.cancelled() => return Next::Cancelled,
+                // An agent that is stopped, or a wake whose jobs are gone, says nothing.
+                () = tokio::time::sleep(LOOK_AGAIN) => {}
             }
         }
     }
@@ -766,6 +1052,91 @@ fn print_answer(answer: &str, sink: &StreamSink) {
     }
 }
 
+/// The exit code of a run whose answer does not fit its schema.
+const MISFIT: u8 = 6;
+
+/// Check the run's answer. A reply that was refused or cut off is no answer, whatever its
+/// text happens to parse as, and neither is one that had a secret: what is left of it is
+/// not what the model answered.
+fn checked(schema: &AnswerSchema, reply: &LastReply, sink: &StreamSink) -> AnswerResult {
+    let secret = reply
+        .redacted
+        .then_some("it has a secret, which Servo does not print");
+    let checked = match sink.cut_short().or(secret) {
+        Some(why) => Err(vec![AnswerError::new("", why)]),
+        None => schema.check(&reply.text),
+    };
+    match checked {
+        Ok(value) => AnswerResult::fits(value),
+        Err(errors) => AnswerResult::misfit(errors, reply.text.as_str()),
+    }
+}
+
+/// Write an answer that fits as the model wrote it, safe to read on a terminal.
+fn write_answer(out: &mut impl Write, answer: &str) -> std::io::Result<()> {
+    writeln!(out, "{}", printable_json(answer.trim().to_owned()))?;
+    out.flush()
+}
+
+/// What `write` came to, or `None` when the run was interrupted first. It has a thread of
+/// its own, since a pipe nobody reads holds it for good.
+async fn unless_cancelled(
+    write: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+    cancel: &CancellationToken,
+) -> Option<std::io::Result<()>> {
+    let (done, written) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(write());
+    });
+    tokio::select! {
+        written = written => {
+            Some(written.unwrap_or_else(|_| Err(std::io::Error::other("the write did not end"))))
+        }
+        () = cancel.cancelled() => None,
+    }
+}
+
+/// The exit code of a run whose answer fits. It says that the answer was printed, so it
+/// is not `0` when that failed.
+fn delivered(written: Result<(), String>) -> u8 {
+    match written {
+        Ok(()) => 0,
+        Err(why) => {
+            eprintln!(
+                "{}",
+                style::error(format_args!("the answer could not be written: {why}"))
+            );
+            1
+        }
+    }
+}
+
+/// What to say about an answer that does not fit: why, then the answer itself, unless
+/// the log on stdout has it.
+fn misfit_lines(result: &AnswerResult, json: bool) -> Vec<String> {
+    if result.valid {
+        return Vec::new();
+    }
+    let mut lines = vec![style::error("the answer does not fit --output-schema")];
+    // Both quote the model.
+    let safe = |text: &str| servo_agent_sdk::display_safe(text).into_owned();
+    lines.extend(
+        result
+            .errors
+            .iter()
+            .map(|error| format!("  {}", safe(&error.to_string()))),
+    );
+    if let Some(answer) = result
+        .answer
+        .as_deref()
+        .filter(|text| !json && !text.is_empty())
+    {
+        lines.push("the answer was:".to_owned());
+        lines.push(safe(answer));
+    }
+    lines
+}
+
 /// How a log the sink would not take is put to the person running it.
 fn log_failure_lines(failure: &SinkError) -> Vec<String> {
     vec![
@@ -815,13 +1186,15 @@ fn report_teardown_failure(
 /// What a stop was for decides, never which plugin made it. A limit is its own
 /// outcome, `4`: it is the one stop a person fixes by raising a limit and
 /// resuming, so a script has to tell it from a clean finish. A hook fault is a
-/// failure, `1`. Any other stop ended the turn on purpose and exits `0`.
+/// failure, `1`. A command that needed permission, under `--on-ask fail`, is `5`:
+/// a script fixes it by allowing the command. Any other stop ended the turn on purpose and exits `0`.
 fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     match reason {
         TurnReason::Completed => 0,
         TurnReason::Stopped => match stopped_by.and_then(|stop| stop.kind.as_ref()) {
             Some(kind) if kind.as_str() == StopKind::LIMIT => 4,
             Some(kind) if kind.as_str() == StopKind::HOOK_FAULT => 1,
+            Some(kind) if kind.as_str() == StopKind::PERMISSION => 5,
             _ => 0,
         },
         TurnReason::Interrupted => 3,
@@ -830,27 +1203,35 @@ fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     }
 }
 
+/// How a hint tells a person to go on with the session.
+const RESUME: &str = "resume the session with servo run -r";
+
 /// What to say when a limit or a fault ended the turn: the reason it was given,
 /// and how to go on.
 ///
 /// These are lines in words, so `-q` and `--json` do not drop them, as they do not
 /// drop a failed run's. A plugin words its own reason and hint, so they are the
 /// lines themselves rather than something prefixed to them.
-fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String> {
+///
+/// A session that is not `saved` cannot be resumed, whatever the advice was written for.
+fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>, saved: bool) -> Vec<String> {
     let Some(stop) = stopped_by.filter(|_| reason == TurnReason::Stopped) else {
         return Vec::new();
     };
     let hint = match stop.kind.as_ref().map(StopKind::as_str) {
-        Some(StopKind::LIMIT) => stop.hint.clone(),
+        Some(StopKind::LIMIT | StopKind::PERMISSION) => stop.hint.clone(),
         // The host made this stop, so there is no plugin's advice to pass on.
         Some(StopKind::HOOK_FAULT) => stop.hint.clone().or_else(|| {
             Some(format!(
-                "check what the {} plugin reported, then resume the session with \
-                 servo run -r",
+                "check what the {} plugin reported, then {RESUME}",
                 stop.plugin
             ))
         }),
         _ => return Vec::new(),
+    };
+    let hint = match hint {
+        Some(hint) if !saved => Some(hint.replace(RESUME, "run it again")),
+        hint => hint,
     };
     std::iter::once(style::error(&stop.reason))
         .chain(hint.map(style::hint))
@@ -867,31 +1248,20 @@ impl Drop for WakeListenerGuard {
     }
 }
 
-enum Wake {
-    Event(servo_agent_sdk::BackgroundWakeEvent),
-    Cancelled,
-    Closed,
+/// What a run is told between its turns, each worth a turn of its own.
+enum Heard {
+    /// Jobs it asked to be woken for settled.
+    Wake(BackgroundWakeEvent),
+    /// An agent it started has answered.
+    Answer,
 }
 
-/// Wait for the next settled background job, racing an interrupt against the
-/// idle wait. A wake buffered before cancellation wins; a wait that would park
-/// with nothing to deliver ends as cancelled instead of hanging Ctrl-C.
-async fn next_wake(
-    wake_rx: &mut tokio::sync::mpsc::UnboundedReceiver<servo_agent_sdk::BackgroundWakeEvent>,
-    waiting: bool,
-    cancel: &CancellationToken,
-) -> Wake {
-    match wake_rx.try_recv() {
-        Ok(event) => Wake::Event(event),
-        Err(tokio::sync::mpsc::error::TryRecvError::Empty) if waiting => {
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => Wake::Cancelled,
-                event = wake_rx.recv() => event.map_or(Wake::Closed, Wake::Event),
-            }
-        }
-        Err(_) => Wake::Closed,
-    }
+/// What a run that holds its session open does next.
+enum Next {
+    Heard(Heard),
+    Cancelled,
+    /// Nothing more is coming.
+    Nothing,
 }
 
 /// How a turn's reason is recorded on the session when it ends the run.
@@ -943,6 +1313,16 @@ fn watch_interrupt(cancel: CancellationToken) {
             }
         }
     });
+}
+
+/// End the process at the first termination signal, for what is left to do once the
+/// runtime that watched for them is gone. The default action does not come back with it.
+pub(crate) async fn exit_on_signal() {
+    if let Some(mut signals) = SignalWatcher::install()
+        && signals.recv().await.is_some()
+    {
+        std::process::exit(3);
+    }
 }
 
 #[cfg(test)]

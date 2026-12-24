@@ -1456,6 +1456,19 @@ fn a_developer_message_is_redacted_by_the_host_boundary() {
     assert!(!text.contains("pattern-secret"), "{text}");
 }
 
+/// An answer an agent gave is text from elsewhere like any other, so a secret in
+/// it is scrubbed before it is stored or sent.
+#[test]
+fn what_agents_answered_is_redacted_by_the_host_boundary() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let pass = boundary.pass().expect("a redactor is installed");
+    let mut message = Message::report("the key was pattern-secret");
+    assert!(pass.message(&mut message));
+    let text = message.text();
+    assert!(text.contains("the key was [redacted]"), "{text}");
+    assert!(!text.contains("pattern-secret"), "{text}");
+}
+
 #[test]
 fn two_plugins_cannot_install_one_secret_store() {
     let plugins = arced(vec![
@@ -3226,6 +3239,103 @@ fn an_error_is_untouched_when_no_redactor_is_installed() {
     assert!(matches!(error, Error::Connect(message) if message == "pattern-secret"));
 }
 
+/// A store that learns values as the test goes, the way the keychain store does
+/// when the session resolves one.
+#[derive(Default)]
+struct LearningStore(std::sync::Mutex<Vec<String>>);
+
+impl LearningStore {
+    fn learn(&self, value: &str) {
+        self.0.lock().expect("the values").push(value.to_owned());
+    }
+}
+
+impl SecretStore for LearningStore {
+    fn id(&self) -> &'static str {
+        "learning-store"
+    }
+
+    fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+        Ok(None)
+    }
+
+    fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn list(&self) -> Result<Vec<SecretEntry>> {
+        Ok(Vec::new())
+    }
+
+    fn known_values(&self) -> Vec<String> {
+        self.0.lock().expect("the values").clone()
+    }
+}
+
+fn learning() -> (Arc<LearningStore>, RedactionBoundary) {
+    let store = Arc::new(LearningStore::default());
+    let redactor = servo_agent_sdk::redaction::PatternRedactor::new();
+    let boundary = RedactionBoundary::new(
+        Some(Arc::new(redactor)),
+        Some(Arc::clone(&store) as Arc<dyn SecretStore>),
+    );
+    (store, boundary)
+}
+
+#[test]
+fn a_value_learned_while_a_stream_is_open_is_scrubbed_from_what_follows() {
+    let (store, boundary) = learning();
+    let pass = boundary.pass().expect("a redactor");
+    let mut stream = pass.bounded_stream();
+    let mut out = stream.push("before the lookup ");
+
+    store.learn("correct horse battery");
+    out.push_str(&stream.push("then correct hor"));
+    out.push_str(&stream.push("se battery and more"));
+    out.push_str(&stream.finish());
+
+    assert!(!out.contains("correct"), "{out}");
+    assert!(!out.contains("battery"), "{out}");
+    assert!(
+        out.starts_with("before the lookup then [redacted] and more"),
+        "{out}"
+    );
+    assert!(stream.changed());
+}
+
+#[test]
+fn a_value_split_across_the_moment_another_is_learned_is_still_scrubbed() {
+    let (store, boundary) = learning();
+    store.learn("first secret value");
+    let pass = boundary.pass().expect("a redactor");
+    let mut stream = pass.bounded_stream();
+    let mut out = stream.push("first sec");
+
+    store.learn("second secret value");
+    out.push_str(&stream.push("ret value, second secret value"));
+    out.push_str(&stream.finish());
+
+    assert!(!out.contains("first sec"), "{out}");
+    assert!(!out.contains("value"), "{out}");
+    assert_eq!(out.matches("[redacted]").count(), 2, "{out}");
+}
+
+#[test]
+fn a_pass_made_before_a_value_was_learned_scrubs_it_too() {
+    let (store, boundary) = learning();
+    let pass = boundary.pass().expect("a redactor");
+
+    store.learn("correct horse battery");
+    let mut text = "it was correct horse battery".to_owned();
+
+    assert!(pass.text(&mut text));
+    assert!(!text.contains("horse"), "{text}");
+}
+
 #[test]
 fn a_redactor_that_cannot_stream_holds_text_until_it_can_redact_it_whole() {
     let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
@@ -3421,4 +3531,96 @@ async fn each_plugin_finishes_registering_before_the_next_starts() {
             "second finished"
         ]
     );
+}
+
+/// A store that hands a secret out and remembers nothing, and whose value is
+/// replaced after each read.
+#[derive(Default)]
+struct Forgetful(std::sync::Mutex<usize>);
+
+impl SecretStore for Forgetful {
+    fn id(&self) -> &'static str {
+        "forgetful"
+    }
+
+    fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+        let mut reads = self.0.lock().expect("reads");
+        *reads += 1;
+        Ok(Some(SecretValue::new(format!("plum orchard {reads}"))))
+    }
+
+    fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn list(&self) -> Result<Vec<SecretEntry>> {
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test]
+async fn a_learned_value_is_scrubbed_whether_or_not_the_store_remembers_it() {
+    let boundary = RedactionBoundary::new(
+        Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+        Some(Arc::new(Forgetful::default())),
+    );
+
+    boundary.learn_secret("plum").await.expect("read");
+    boundary.learn_secret("plum").await.expect("read again");
+
+    let shown = boundary.redact_text("plum orchard 1, then plum orchard 2");
+    assert!(!shown.contains("orchard"), "{shown}");
+}
+
+/// The text of a reply as [`RedactionPass::reply_text`] leaves it, when it changed any.
+fn redacted_reply(blocks: &[&str]) -> Option<Vec<String>> {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None)
+        .with_seeds(["a\"quoted\"\nsecret"]);
+    let pass = boundary.pass().expect("a redactor is installed");
+    let mut blocks: Vec<String> = blocks.iter().map(|&block| block.to_owned()).collect();
+    pass.reply_text(blocks.iter_mut().collect())
+        .then_some(blocks)
+}
+
+#[test]
+fn a_secret_spelled_with_escapes_is_redacted_in_a_reply() {
+    let cases = [
+        // Spelled with an escape it did not need, and one it did.
+        (r#"{"k":"p\u0061ttern-secret"}"#, r#"{"k":"[redacted]"}"#),
+        (r#"{"k":"a\"quoted\"\nsecret"}"#, r#"{"k":"[redacted]"}"#),
+        // A name, and a member a parser drops for the one after it.
+        (r#"{"p\u0061ttern-secret":1}"#, r#"{"[redacted]":1}"#),
+        (
+            r#"{"k":"p\u0061ttern-secret", "k":"x\ty", "n":[1]}"#,
+            r#"{"k":"[redacted]", "k":"x\ty", "n":[1]}"#,
+        ),
+        // Words around it, with a quote that opens nothing.
+        (
+            r#"a 5" one: {"k":"p\u0061ttern-secret"} and "p\u0061ttern-secret""#,
+            r#"a 5" one: {"k":"[redacted]"} and "[redacted]""#,
+        ),
+    ];
+    for (said, kept) in cases {
+        assert_eq!(redacted_reply(&[said]), Some(vec![kept.to_owned()]));
+    }
+}
+
+#[test]
+fn an_escaped_secret_across_two_blocks_is_redacted() {
+    let kept = redacted_reply(&[r#"{"k":"p\u0061tt"#, r#"ern-secret"}"#]);
+    let whole = r#"{"k":"[redacted]"}"#.to_owned();
+    assert_eq!(kept, Some(vec![whole, String::new()]));
+}
+
+#[test]
+fn a_reply_without_a_secret_is_left_as_it_is() {
+    for said in ["", "\\", "\"\\", r#"{"k":"a\"b\\"}"#, r#""\ud800""#] {
+        assert_eq!(redacted_reply(&[said]), None, "{said}");
+    }
+    let plain = redacted_reply(&["pattern-secret"]).expect("changed");
+    assert!(plain[0].starts_with("[redacted]"), "{plain:?}");
 }

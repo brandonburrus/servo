@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 # Provider APIs
 
 **Status**: Approved by the owner on 2026-12-22. All four are built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F9`) · **Decisions**: [ADR-0063](../adr/0063-provider-apis-and-thinking.md), [ADR-0066](../adr/0066-provider-apis-are-built-into-core.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F9`) · **Decisions**: [ADR-0063](../adr/0063-provider-apis-and-thinking.md), [ADR-0089](../adr/0089-provider-apis-are-built-into-core.md)
 
 Beside `chat_completions`, core speaks four more APIs, each built into it behind the same
 [`Provider` trait](providers.md), so a model can be used with its maker's own thinking,
@@ -107,7 +107,8 @@ dropping signatures there would fail the next request. Both keep all of their th
 - **System prompt**: top-level `system`. **Developer messages** are user text that opens by
   saying it comes from Servo and not from the owner. Claude's own `role: "system"` messages do
   not fit: they must follow a user message and come before a reply, and Servo's usually open a
-  turn, right after a reply.
+  turn, right after a reply. What agents answered (`agent.report`) is plain user text, here and on
+  the other three APIs, because it is not Servo speaking.
 - **User text next to tool results** goes in the same user message, after the results.
 - **Thinking**: `thinking: { type: "adaptive", display: "summarized" }`, since newer models hide
   the text otherwise. Models that take only a token budget (Claude 4.5 and older, told by the model
@@ -311,4 +312,4 @@ cannot show that a provider changed.
 | Developer messages are user text on `messages` | Claude refuses its own form where Servo needs it |
 | Both Google APIs | Google recommends one and gateways serve the other |
 | Nothing stored by the provider | The log must be able to rebuild every request |
-| Built into core | One copy of the transport, redaction, and frozen encoders ([ADR-0066](../adr/0066-provider-apis-are-built-into-core.md)) |
+| Built into core | One copy of the transport, redaction, and frozen encoders ([ADR-0089](../adr/0089-provider-apis-are-built-into-core.md)) |

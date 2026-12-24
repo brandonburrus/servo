@@ -19,7 +19,7 @@ impl EventSink for Recorded {
 #[test]
 fn a_question_id_cannot_resolve_an_approval() {
     let requests = std::sync::Arc::new(OwnerRequests::default());
-    let _receiver = requests.wait_for(ApprovalId::from("apr_1"), true);
+    let _receiver = requests.wait_for(ApprovalId::from("apr_1"), true, true);
 
     let refused = requests.resolve_question(
         &QuestionId::from("apr_1"),

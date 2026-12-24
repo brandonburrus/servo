@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use servo_agent_core::{
-    ConfigDiagnosis, ConfigError, ConfigLayerState, KeySource, LocalLog, PluginDiagnosis,
-    PluginError, ProjectContent, ProjectRoot, ProjectTrustGate, RoleDiagnosis, Sources, TrustError,
-    TrustStore, in_repository,
+    ConfigDiagnosis, ConfigError, ConfigLayerState, DEFAULT_SANDBOX_MODE, KeySource, LocalLog,
+    PluginDiagnosis, PluginError, ProjectContent, ProjectRoot, ProjectTrustGate, RoleDiagnosis,
+    Sources, TrustError, TrustStore, in_repository,
 };
 #[cfg(test)]
 use servo_agent_core::{
@@ -847,6 +847,61 @@ pub(crate) struct TerminalFacts {
     pub size: Option<(u16, u16)>,
 }
 
+/// What decides whether a command may run, and whether the file entries hold for
+/// more than the words of one.
+pub(crate) fn permissions_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
+    let Some(settings) = &diagnosis.settings else {
+        return check(
+            "permissions",
+            Status::Skip,
+            "the configuration could not be read",
+            None,
+            json!({}),
+        );
+    };
+    let permissions = &settings.permissions;
+    let (commands, files) = (permissions.commands.len(), permissions.files.len());
+    let enforced = settings.sandbox_mode != DEFAULT_SANDBOX_MODE;
+    let entries = |count: usize, kind: &str| {
+        format!(
+            "{count} {kind} {}",
+            if count == 1 { "entry" } else { "entries" }
+        )
+    };
+    let mode = permissions.mode.as_str();
+    let mut summary = if commands + files == 0 {
+        format!("mode {mode}, no entries")
+    } else {
+        format!(
+            "mode {mode}, {}, {}",
+            entries(commands, "command"),
+            entries(files, "file")
+        )
+    };
+    let words_only = files > 0 && !enforced;
+    if words_only {
+        summary.push_str(" checked in commands only, because no sandbox is on");
+    }
+    check(
+        "permissions",
+        if words_only {
+            Status::Warn
+        } else {
+            Status::Pass
+        },
+        &summary,
+        words_only.then_some(
+            "a script can still reach the files; set sandbox.mode to a sandbox this system has",
+        ),
+        json!({
+            "mode": mode,
+            "command_entries": commands,
+            "file_entries": files,
+            "files_enforced": files > 0 && enforced,
+        }),
+    )
+}
+
 pub(crate) fn capture_terminal(env: &BTreeMap<String, String>) -> TerminalFacts {
     let stdin_tty = std::io::stdin().is_terminal();
     let stdout_tty = std::io::stdout().is_terminal();
@@ -869,14 +924,14 @@ pub(crate) fn capture_terminal(env: &BTreeMap<String, String>) -> TerminalFacts 
 }
 
 #[cfg(feature = "tui")]
-fn terminal_size() -> Option<(u16, u16)> {
+pub(crate) fn terminal_size() -> Option<(u16, u16)> {
     crossterm::terminal::size()
         .ok()
         .filter(|(columns, rows)| *columns > 0 && *rows > 0)
 }
 
 #[cfg(not(feature = "tui"))]
-fn terminal_size() -> Option<(u16, u16)> {
+pub(crate) fn terminal_size() -> Option<(u16, u16)> {
     None
 }
 

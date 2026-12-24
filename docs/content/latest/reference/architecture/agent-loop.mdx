@@ -29,7 +29,12 @@ blocks; they do not replace it or run a loop of their own.
    arrive while it streams; `model.response` records the decoded reply and a
    content-addressed blob of it.
 4. **Tool calls run.** Each `bash` call is checked by `ToolBefore` hooks, then
-   run by the executor. `tool.started`, optional `tool.output`, and
+   held against the owner's
+   [permission entries and mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs),
+   then run by the executor. A line that needs an answer waits here, before
+   anything on it starts.
+
+   `tool.started`, optional `tool.output`, and
    `tool.finished` or `tool.vetoed` record what happened. When a command fails
    and the sandbox refused something, the loop records an approval request and,
    if the person or the headless policy allows it, runs the command once more
@@ -192,6 +197,20 @@ Child work is recorded as ordinary events in the child's log, so inspecting a
 child uses the same inspector as inspecting the parent. A child uses its own
 model profile and configured default reasoning effort; it never inherits the
 parent's explicit reasoning-effort override.
+
+### Agents
+
+`start_child` starts a child that works beside its parent and returns a handle at
+once. The parent's log records it as `agent.queued`, then `child.spawned` when its
+session opens, and `agent.ended` each time it stops working. A tree of sessions
+shares one queue, so only `agents.max_running` of them ask a model at once, and
+one that waits for its own agents gives its place up.
+
+An ending is delivered between two model requests of a running turn, or as a turn of
+its own in an idle session. The parent reads a developer message with the facts,
+then `agent.report` with the agents' words in the `user` role. Which endings are
+still owed is read from the log, so a crash neither loses nor repeats one. See the
+[agents plugin](/reference/built-in-plugins/agents/).
 
 ## Surfaces call the same session API
 

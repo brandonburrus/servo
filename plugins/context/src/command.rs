@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, ContextEdit, ContextInfo, ContextOp, Invocation, MsgId,
-    Result, pinned_ids, removed_ids,
+    Command, CommandEffect, CommandIo, CommandSpec, ContextEdit, ContextInfo, ContextOp,
+    Invocation, MsgId, Result, pinned_ids, removed_ids,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -26,7 +26,7 @@ the most the model can read at once, counted in tokens. When the window is half 
 tool result ends with a meter line such as `[context 60%]`: the percent of the window the
 last request used. The meter appears the first time the window reaches 50% and again at
 each 10% step above that, and stays quiet in between and while the window size is
-unknown. As the meter rises, trim what you no longer need. From 90% the meter becomes a
+unknown. As the meter rises, trim what you no longer need. From 85% the meter becomes a
 warning that names this command.
 
 usage      show the tokens the last request used, the window, every message by id
@@ -53,6 +53,17 @@ pub(crate) struct ContextCommand;
 impl Command for ContextCommand {
     fn spec(&self) -> CommandSpec {
         CommandSpec::new("context", SUMMARY, HELP)
+    }
+
+    /// Every verb reads or edits what this session's model is shown, and one it
+    /// does not have prints the usage.
+    async fn effect(&self, _argv: &[String]) -> CommandEffect {
+        CommandEffect::Session
+    }
+
+    // An edit goes to the session's log, never to the project.
+    fn honors_read_only(&self) -> bool {
+        true
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {

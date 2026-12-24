@@ -351,12 +351,30 @@ impl Transcript {
                 change.appended += 1;
             }
             EventPayload::DeveloperMessage {
+                msg_id,
+                content,
+                steered,
+                ..
+            } => {
+                if *steered {
+                    self.steered.insert(msg_id.clone());
+                }
+                change.first_changed = Some(self.entries.len());
+                self.push_entry(
+                    Some(msg_id.clone()),
+                    Message::Developer {
+                        content: content.clone(),
+                    },
+                );
+                change.appended += 1;
+            }
+            EventPayload::AgentReport {
                 msg_id, content, ..
             } => {
                 change.first_changed = Some(self.entries.len());
                 self.push_entry(
                     Some(msg_id.clone()),
-                    Message::Developer {
+                    Message::Report {
                         content: content.clone(),
                     },
                 );

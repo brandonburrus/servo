@@ -21,6 +21,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
@@ -28,7 +29,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Page, PageContent, PageDetail};
+use servo_agent_sdk::{Page, PageContent, PageDetail, PagePart};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::list;
@@ -43,6 +44,10 @@ const CHROME: u16 = 2;
 /// all rather than a box with no inside.
 const MIN_WIDTH: u16 = 12;
 const MIN_HEIGHT: u16 = 5;
+
+/// What stands for content a later SDK adds and this build cannot draw: saying so
+/// is better than drawing nothing.
+const UNKNOWN: &str = "This page holds something this surface cannot show.";
 
 /// What a tab becomes. A terminal's own tab stop is its business and not the
 /// page's, so the width a tab takes is the same everywhere and a wrapped line is
@@ -105,15 +110,15 @@ enum Motion {
 /// What the last frame measured, which is what scrolling is measured in.
 ///
 /// Wrapping depends on the width and the width is the frame's, so the page cannot
-/// know how many lines it has until it has been drawn once. The loop draws before it
+/// know how far it scrolls until it has been drawn once. The loop draws before it
 /// reads a key, so a key always moves through a page that has been measured.
 #[derive(Clone, Copy, Default)]
 struct Shape {
     /// The rows between the edges that the body has: the rows of a table, or the
     /// lines of text.
     rows: usize,
-    /// The wrapped lines of the text being read.
-    lines: usize,
+    /// The furthest the text scrolls.
+    furthest: usize,
 }
 
 struct Row {
@@ -123,6 +128,7 @@ struct Row {
 
 enum Content {
     Text(String),
+    Parts(Vec<PagePart>),
     Table {
         columns: Vec<String>,
         rows: Vec<Row>,
@@ -132,12 +138,40 @@ enum Content {
     },
 }
 
+/// What is being read: one text, or the parts of one.
+#[derive(Clone, Copy)]
+enum Body<'a> {
+    Text(&'a str),
+    Parts(&'a [PagePart]),
+}
+
+/// How a wrapped row is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ink {
+    /// What is being read.
+    Prose,
+    /// Words about it.
+    Note,
+    /// A line across the page.
+    Rule,
+}
+
+/// One row of what is being read, as wrapped.
+struct Laid {
+    text: String,
+    ink: Ink,
+    /// The marker of the part the row is in, when the part has one.
+    marker: Option<Arc<str>>,
+    /// Whether the marker is drawn on this row, as it is on the part's first.
+    named: bool,
+}
+
 /// The text as it was wrapped, and what it was wrapped for.
 struct Wrapped {
     width: usize,
     /// The row whose detail this is, or `None` for the page's own text.
     source: Option<usize>,
-    lines: Vec<String>,
+    lines: Vec<Laid>,
 }
 
 /// A page that is open.
@@ -166,6 +200,7 @@ impl Pager {
         let title = one_line(&page.title);
         let content = match page.content {
             PageContent::Text(text) => Content::Text(spell(&text)),
+            PageContent::Parts(parts) => Content::Parts(parts.into_iter().map(spelled).collect()),
             PageContent::Table { columns, rows } => {
                 let columns: Vec<String> = columns.iter().map(|text| one_line(text)).collect();
                 let rows: Vec<Row> = rows
@@ -191,14 +226,13 @@ impl Pager {
                     natural,
                 }
             }
-            // A kind of page a later SDK adds is one this build does not know how to
-            // draw, and saying so is better than drawing nothing.
-            _ => Content::Text("This page holds something this surface cannot show.".to_owned()),
+            // A kind of page a later SDK adds.
+            _ => Content::Text(UNKNOWN.to_owned()),
         };
         let inner = height.saturating_sub(CHROME + 2) as usize;
         let rows = match content {
             Content::Table { .. } => inner.saturating_sub(1),
-            Content::Text(_) => inner,
+            Content::Text(_) | Content::Parts(_) => inner,
         };
         Self {
             title,
@@ -209,7 +243,7 @@ impl Pager {
             scroll: 0,
             shape: Cell::new(Shape {
                 rows: rows.max(1),
-                lines: 0,
+                furthest: 0,
             }),
             wrapped: RefCell::new(None),
         }
@@ -218,7 +252,7 @@ impl Pager {
     /// What the keys mean right now.
     pub(crate) fn mode(&self) -> Mode {
         match (&self.content, self.opened) {
-            (Content::Text(_), _) => Mode::Read,
+            (Content::Text(_) | Content::Parts(_), _) => Mode::Read,
             (Content::Table { .. }, Some(_)) => Mode::Detail,
             (Content::Table { .. }, None) => Mode::List,
         }
@@ -254,6 +288,24 @@ impl Pager {
         };
         self.go(motion);
         Control::Stay
+    }
+
+    /// Move for a notch of the wheel: a row of a table, stopping at its ends where
+    /// a key would wrap, or `lines` of text.
+    pub(crate) fn wheel(&mut self, down: bool, lines: usize) {
+        let motion = if down { Motion::Down } else { Motion::Up };
+        match self.mode() {
+            Mode::List => {
+                let end = match down {
+                    true => self.rows().len().saturating_sub(1),
+                    false => 0,
+                };
+                if self.cursor.picked != end {
+                    self.go(motion);
+                }
+            }
+            Mode::Read | Mode::Detail => (0..lines).for_each(|_| self.go(motion)),
+        }
     }
 
     /// Leave an open detail for the table under it. `false` when there was none to
@@ -311,8 +363,16 @@ impl Pager {
                 self.cursor.first = self.first(shape.rows);
             }
             Mode::Read | Mode::Detail => {
-                let max = shape.lines.saturating_sub(shape.rows);
+                let max = shape.furthest;
                 let scroll = self.scroll.min(max);
+                // A row a held marker takes is not a row of text, so a page is that
+                // much shorter there.
+                let held = self
+                    .wrapped
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|wrapped| held(&wrapped.lines, scroll, shape.rows).is_some());
+                let page = page.saturating_sub(usize::from(held)).max(1);
                 self.scroll = match motion {
                     Motion::Down => scroll + 1,
                     Motion::Up => scroll.saturating_sub(1),
@@ -322,6 +382,21 @@ impl Pager {
                     Motion::Bottom => max,
                 }
                 .min(max);
+                // The position under a row that holds a name alone draws the same
+                // screen as the row's own, so a line step goes past it.
+                let twin = self.wrapped.borrow().as_ref().is_some_and(|wrapped| {
+                    self.scroll
+                        .checked_sub(1)
+                        .and_then(|above| wrapped.lines.get(above))
+                        .is_some_and(bare)
+                });
+                if twin {
+                    self.scroll = match motion {
+                        Motion::Down => (self.scroll + 1).min(max),
+                        Motion::Up => self.scroll - 1,
+                        _ => self.scroll,
+                    };
+                }
             }
         }
     }
@@ -330,16 +405,17 @@ impl Pager {
     fn rows(&self) -> &[Row] {
         match &self.content {
             Content::Table { rows, .. } => rows,
-            Content::Text(_) => &[],
+            Content::Text(_) | Content::Parts(_) => &[],
         }
     }
 
     /// The text being read: the page's own, or the open row's detail. A table that
     /// is showing its rows has none.
-    fn body(&self) -> Option<&str> {
+    fn body(&self) -> Option<Body<'_>> {
         match (&self.content, self.opened) {
-            (Content::Text(text), _) => Some(text),
-            (Content::Table { .. }, Some(_)) => self.opened_detail.as_deref(),
+            (Content::Text(text), _) => Some(Body::Text(text)),
+            (Content::Parts(parts), _) => Some(Body::Parts(parts)),
+            (Content::Table { .. }, Some(_)) => self.opened_detail.as_deref().map(Body::Text),
             (Content::Table { .. }, None) => None,
         }
     }
@@ -382,8 +458,9 @@ impl Pager {
             None => inner.saturating_sub(1),
         }
         .max(1);
-        let lines = self.with_lines((area.width as usize).saturating_sub(4), |lines| lines.len());
-        let shape = Shape { rows, lines };
+        let width = (area.width as usize).saturating_sub(4);
+        let furthest = self.with_lines(width, |lines| furthest(lines, rows));
+        let shape = Shape { rows, furthest };
         self.shape.set(shape);
         shape
     }
@@ -391,8 +468,8 @@ impl Pager {
     /// Hand `read` the wrapped lines of the text being read, wrapping them again
     /// only when the width or the text changed. A prompt is a few thousand cells and
     /// a record can be a great many more, and the page is redrawn on a tick.
-    fn with_lines<R>(&self, width: usize, read: impl FnOnce(&[String]) -> R) -> R {
-        let Some(text) = self.body() else {
+    fn with_lines<R>(&self, width: usize, read: impl FnOnce(&[Laid]) -> R) -> R {
+        let Some(body) = self.body() else {
             return read(&[]);
         };
         let mut cache = self.wrapped.borrow_mut();
@@ -403,7 +480,7 @@ impl Pager {
             *cache = Some(Wrapped {
                 width,
                 source: self.opened,
-                lines: wrap(text, width),
+                lines: lay(body, width),
             });
         }
         read(cache.as_ref().map_or(&[][..], |held| &held.lines))
@@ -498,17 +575,28 @@ fn text(
     shape: Shape,
     palette: &Palette,
 ) -> Option<String> {
-    let prose = palette.style(Role::Prose);
+    let dim = palette.style(Role::Dim);
     pager.with_lines(width.saturating_sub(4), |lines| {
         // A resize that made the text shorter leaves the scroll past its end until
         // the next key; the frame pulls it back rather than drawing nothing.
-        let first = pager.scroll.min(lines.len().saturating_sub(shape.rows));
-        let end = (first + shape.rows).min(lines.len());
+        let first = pager.scroll.min(furthest(lines, shape.rows));
+        let held = held(lines, first, shape.rows);
+        let end = (first + shape.rows - usize::from(held.is_some())).min(lines.len());
+        let named = |marker: &Arc<str>| vec![Span::styled(marker.to_string(), dim)];
+        if let Some(marker) = held {
+            drawn.push(list::row(width, Vec::new(), named(marker), false, palette));
+        }
         for line in &lines[first..end] {
+            let style = match line.ink {
+                Ink::Prose => palette.style(Role::Prose),
+                Ink::Note => dim,
+                Ink::Rule => palette.style(Role::Faint),
+            };
+            let marker = line.marker.as_ref().filter(|_| line.named);
             drawn.push(list::row(
                 width,
-                vec![Span::styled(line.clone(), prose)],
-                Vec::new(),
+                vec![Span::styled(line.text.clone(), style)],
+                marker.map(named).unwrap_or_default(),
                 false,
                 palette,
             ));
@@ -519,7 +607,7 @@ fn text(
 
 /// One row of a table as one string: each cell cut to its column and padded to it,
 /// the last one left as long as it is, and the whole of it cut to `room`.
-fn joined(cells: &[String], widths: &[usize], room: usize) -> String {
+pub(crate) fn joined(cells: &[String], widths: &[usize], room: usize) -> String {
     let mut text = String::new();
     for (index, width) in widths.iter().enumerate() {
         if index > 0 {
@@ -540,7 +628,7 @@ fn joined(cells: &[String], widths: &[usize], room: usize) -> String {
 /// first, down to what it needs to still say something; then the widest of the
 /// others, one cell at a time so they give up evenly; and only then the last column
 /// again, because a column cut to nothing is a column the table has lost.
-fn columns_for(natural: &[usize], room: usize) -> Vec<usize> {
+pub(crate) fn columns_for(natural: &[usize], room: usize) -> Vec<usize> {
     let mut widths = natural.to_vec();
     let Some(last) = widths.len().checked_sub(1) else {
         return widths;
@@ -564,6 +652,83 @@ fn columns_for(natural: &[usize], room: usize) -> Vec<usize> {
     let rest = over.min(widths[last].saturating_sub(1));
     widths[last] -= rest;
     widths
+}
+
+/// Every row of `body` at `width` cells.
+fn lay(body: Body<'_>, width: usize) -> Vec<Laid> {
+    match body {
+        Body::Text(text) => inked(text, width, Ink::Prose),
+        Body::Parts(parts) => parts
+            .iter()
+            .flat_map(|part| match part {
+                PagePart::Text { text, marker } => {
+                    named(inked(text, width, Ink::Prose), marker.as_deref(), width)
+                }
+                PagePart::Note { text } => inked(text, width, Ink::Note),
+                PagePart::Rule => inked(&"─".repeat(width.max(1)), width, Ink::Rule),
+                // A kind of part a later SDK adds.
+                _ => inked(UNKNOWN, width, Ink::Note),
+            })
+            .collect(),
+    }
+}
+
+/// `text` wrapped, every row of it in `ink`.
+fn inked(text: &str, width: usize, ink: Ink) -> Vec<Laid> {
+    wrap(text, width)
+        .into_iter()
+        .map(|text| Laid {
+            text,
+            ink,
+            marker: None,
+            named: false,
+        })
+        .collect()
+}
+
+/// `rows` as the rows of the part `marker` names. It is drawn on the first of them
+/// where that leaves it room, and else on a row of its own above, so no text is
+/// ever covered or cut.
+fn named(mut rows: Vec<Laid>, marker: Option<&str>, width: usize) -> Vec<Laid> {
+    let Some(marker) = marker else {
+        return rows;
+    };
+    let marker: Arc<str> = list::fit(marker, width).into();
+    let room = width.saturating_sub(list::GAP + list::cells(&marker));
+    if rows.first().is_none_or(|row| list::cells(&row.text) > room) {
+        rows.splice(0..0, inked("", width, Ink::Prose));
+    }
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.marker = Some(marker.clone());
+        row.named = index == 0;
+    }
+    rows
+}
+
+/// Whether a row draws its part's name and no text, which looks the same as the
+/// name held over the rows below it.
+fn bare(line: &Laid) -> bool {
+    line.named && line.text.is_empty()
+}
+
+/// The marker that takes a row of its own over a view of `rows` rows starting at
+/// `first`: the one of a part whose own marker has scrolled off above. A view one
+/// row tall keeps that row for the text.
+fn held(lines: &[Laid], first: usize, rows: usize) -> Option<&Arc<str>> {
+    lines
+        .get(first)
+        .filter(|line| rows > 1 && !line.named)
+        .and_then(|line| line.marker.as_ref())
+}
+
+/// The furthest a view of `rows` rows scrolls: the first line from which the last
+/// one is in view.
+fn furthest(lines: &[Laid], rows: usize) -> usize {
+    let last = lines.len().saturating_sub(rows);
+    match last > 0 && held(lines, last, rows).is_some() {
+        true => last + 1,
+        false => last,
+    }
 }
 
 /// Wrap `text` to `width` cells, a line at a time.
@@ -700,6 +865,18 @@ fn invisible(ch: char) -> bool {
             | '\u{e0001}'
             | '\u{e0020}'..='\u{e007f}'
     )
+}
+
+/// A part with everything a terminal would act on spelled out, its marker too.
+fn spelled(part: PagePart) -> PagePart {
+    match part {
+        PagePart::Text { text, marker } => PagePart::Text {
+            text: spell(&text),
+            marker: marker.map(|marker| one_line(&marker)),
+        },
+        PagePart::Note { text } => PagePart::Note { text: spell(&text) },
+        other => other,
+    }
 }
 
 /// One line of text for a cell or a title: spelled, and with its line breaks and tabs

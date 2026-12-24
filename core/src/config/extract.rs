@@ -65,7 +65,7 @@ pub(super) fn extract(
         logging: extract_logging(merged, origins, env)?,
         session: extract_session(merged, origins)?,
         trust: extract_trust(merged, origins)?,
-        permissions: extract_permissions(merged, origins)?,
+        permissions: extract_permissions(merged, origins, layers)?,
     })
 }
 
@@ -367,7 +367,7 @@ fn reasoning_from(
 }
 
 /// The tokens `capabilities.reasoning.echo` takes.
-const ECHO_TOKENS: [(&str, ReasoningEcho); 4] = [
+pub(super) const ECHO_TOKENS: [(&str, ReasoningEcho); 4] = [
     ("reasoning_content", ReasoningEcho::ReasoningContent),
     ("reasoning", ReasoningEcho::Reasoning),
     ("reasoning_details", ReasoningEcho::ReasoningDetails),
@@ -1692,8 +1692,9 @@ fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfi
 /// own, for [`PluginConfig::layers`](servo_agent_sdk::PluginConfig::layers).
 ///
 /// Like `disabled` and `hook_timeout_s` it is the host's, and the plugin set removes
-/// it before a plugin reads its settings. It starts with `$`, which no config key
-/// can, and the value here replaces anything a file wrote under that name.
+/// it before a plugin reads its settings. It starts with `$`, which no plugin
+/// setting does (the root `$schema` belongs to the file), and the value here
+/// replaces anything a file wrote under that name.
 pub(crate) const PLUGIN_LAYERS_KEY: &str = "$layers";
 
 /// Each file's own block for plugin `id`, user file first and nearest last.
@@ -1768,12 +1769,14 @@ fn extract_trust(merged: &Value, origins: &Origins) -> Result<TrustConfig, Confi
 fn extract_permissions(
     merged: &Value,
     origins: &Origins,
+    layers: &[LayerSource],
 ) -> Result<PermissionsConfig, ConfigError> {
+    let checks = super::permissions::extract(layers)?;
     let Some(block) = merged
         .get("permissions")
         .and_then(|permissions| permissions.get("approval"))
     else {
-        return Ok(PermissionsConfig::default());
+        return Ok(checks);
     };
     let path = key("permissions.approval.headless");
     let headless = match string_field(block, "headless", origins, &path)?.as_deref() {
@@ -1834,6 +1837,7 @@ fn extract_permissions(
         headless,
         roots: allowed_roots,
         hosts: allowed_hosts,
+        ..checks
     })
 }
 
@@ -1885,7 +1889,7 @@ fn integer_field(
     }
 }
 
-fn bool_field(
+pub(super) fn bool_field(
     value: &Value,
     field: &str,
     origins: &Origins,
@@ -1904,7 +1908,7 @@ fn join_path(path: &KeyPath) -> String {
 
 /// Attach the source that supplied `path`, or its nearest containing block for a
 /// missing key, to a semantic error.
-fn located(
+pub(super) fn located(
     origins: &Origins,
     path: &KeyPath,
     problem: impl Into<String>,

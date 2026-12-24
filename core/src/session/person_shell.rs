@@ -5,13 +5,21 @@
 //! committed as `shell.finished`, which folds to a message the person says to the
 //! model. It runs through the same shell manager a `bash` call does, so the
 //! executor's sandbox, the environment rules, the timeout, the saved output and the
-//! escalation on a refusal are all the ones a model's command gets.
+//! escalation on a refusal are all the ones a model's command gets. The one thing
+//! it does not get is the agent marker: a person may run what an agent may not, and
+//! the redaction on the way out is what keeps the model from reading a secret.
+//!
+//! A line that names `servo secret get` under a sandbox is asked about before it
+//! runs. The sandbox would refuse the read, and in a pipeline that refusal is not
+//! the line's status, so the next program would be handed nothing.
 
-use std::sync::Arc;
-
-use servo_agent_sdk::{CallId, CommittedPayload, EventPayload, MsgId, Result};
+use servo_agent_sdk::{
+    ApprovalDecision, CallId, CommittedPayload, Escalation, EventPayload, FileAccess, Grant, MsgId,
+    Result,
+};
 use tokio_util::sync::CancellationToken;
 
+use super::escalation::{Watch, refused_by};
 use super::{RedactingTap, Session, hook_output, store_error};
 use crate::dispatch::CallScope;
 use crate::shell::ShellCall;
@@ -60,33 +68,78 @@ impl Session {
         started();
 
         // A plugin command invoked from inside this one is recorded against it.
-        let _scope = self
+        let scope = self
             .settings
             .dispatcher
             .as_ref()
-            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), shell_id, cancel));
+            .map(|dispatcher| CallScope::for_owner(dispatcher, shell_id, cancel));
+
+        let shell = self.shell.for_person();
+        let mut note = None;
+        let mut grant = None;
+        let mut withheld = None;
+        let reads_a_secret = shell.posture().sandboxed
+            && self
+                .settings
+                .dispatcher
+                .as_ref()
+                .and_then(|dispatcher| dispatcher.program())
+                .is_some_and(|program| names_secret_get(command, program));
+        if reads_a_secret {
+            // Nothing has run, so there is no status and nothing was refused.
+            let ask = Escalation::new(None, Vec::new(), None);
+            let (decision, by) = self.decide(shell_id.as_str(), ask, cancel).await;
+            if decision == ApprovalDecision::AllowUnsandboxed
+                && !cancel.is_cancelled()
+                && self.emitter.failure().is_none()
+            {
+                grant = Some(Grant::Unsandboxed);
+                note = Some("[This line reads a secret, so it ran with no sandbox.]".to_owned());
+            } else {
+                withheld = Some(format!(
+                    "Not run: this line reads a secret, which the sandbox blocks, and running it \
+                     with no sandbox was {}.",
+                    refused_by(by)
+                ));
+            }
+        }
 
         let pass = self.redaction.pass();
         let tap = RedactingTap::shell(&self.emitter, shell_id.clone(), pass.clone());
+        // What the owner typed is theirs to run, so no file entry stops it.
         let call = ShellCall {
-            call_id: shell_id.as_str(),
-            command,
-            dir: None,
-            timeout_s: None,
-            grant: None,
+            files: Some(&FileAccess::Unrestricted),
+            env: scope.as_ref().map(CallScope::env).unwrap_or_default(),
+            root: scope.as_ref().map(CallScope::root),
+            ..ShellCall::new(shell_id.as_str(), command)
         };
-        let mut outcome = self
-            .shell
-            .run_with_redaction(call, cancel, Some(&tap), pass.as_ref())
-            .await;
-        let mut note = None;
+        let mut outcome = match withheld {
+            Some(why) => Err(why),
+            None => {
+                let call = ShellCall {
+                    grant: grant.as_ref(),
+                    ..call
+                };
+                shell
+                    .run_with_redaction(call, cancel, Some(&tap), pass.as_ref())
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+        };
         if let Ok(refused) = &outcome
             && !refused.denials.is_empty()
             && !cancel.is_cancelled()
         {
             let refused = refused.clone();
-            let escalated = self.escalate(call, refused, cancel, &tap, None).await;
-            outcome = escalated.outcome;
+            let denials = refused.denials.clone();
+            let watch = Watch {
+                shell: &shell,
+                cancel,
+                live: &tap,
+                clock: None,
+            };
+            let escalated = self.escalate(call, refused, &denials, false, watch).await;
+            outcome = escalated.outcome.map_err(|error| error.to_string());
             note = Some(escalated.note);
         }
         tap.finish();
@@ -111,8 +164,7 @@ impl Session {
                     output_inline: output.text,
                 }
             }
-            Err(error) => {
-                let mut note = error.to_string();
+            Err(mut note) => {
                 if let Some(pass) = self.redaction.pass() {
                     pass.text(&mut note);
                 }
@@ -120,7 +172,7 @@ impl Session {
                     exit_code: None,
                     signal: None,
                     timed_out: false,
-                    interrupted: false,
+                    interrupted: cancel.is_cancelled(),
                     duration_ms: 0,
                     output_bytes: note.len() as u64,
                     output_lines: 1,
@@ -157,6 +209,66 @@ impl Session {
             None => Ok(()),
         }
     }
+}
+
+/// Whether `command` names `<program> secret get`. It reads words and not shell,
+/// so a call made from a script, a variable, or an alias is missed, and text that
+/// only mentions one is taken for it, which costs a question.
+fn names_secret_get(command: &str, program: &str) -> bool {
+    commands_of(command).iter().any(|words| {
+        let named = words.iter().enumerate().any(|(at, word)| {
+            word.rsplit('/').next() == Some(program)
+                && words[at + 1..]
+                    .iter()
+                    // The program's own settings come before its command.
+                    .skip_while(|word| word.starts_with('-') || word.contains('='))
+                    .take(2)
+                    .eq(["secret", "get"])
+        });
+        // A quoted word can hold a command of its own, as with `sh -c`. It is
+        // shorter than the line it came from, so this ends.
+        named
+            || words.iter().any(|word| {
+                word.contains(|c: char| c.is_whitespace() || ENDS_A_COMMAND.contains(&c))
+                    && names_secret_get(word, program)
+            })
+    })
+}
+
+/// The characters that end one command and start another.
+const ENDS_A_COMMAND: [char; 9] = ['\n', ';', '|', '&', '(', ')', '<', '>', '`'];
+
+/// The words of each command on `line`, their quotes taken off.
+fn commands_of(line: &str) -> Vec<Vec<String>> {
+    let mut commands = Vec::new();
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    let mut characters = line.chars();
+    while let Some(next) = characters.next() {
+        match (quote, next) {
+            (Some(open), _) if next == open => quote = None,
+            (None | Some('"'), '\\') => {
+                // A backslash before a new line joins the two.
+                if let Some(escaped) = characters.next().filter(|escaped| *escaped != '\n') {
+                    word.get_or_insert_default().push(escaped);
+                }
+            }
+            (None, '\'' | '"') => {
+                quote = Some(next);
+                word.get_or_insert_default();
+            }
+            (None, _) if ENDS_A_COMMAND.contains(&next) => {
+                words.extend(word.take());
+                commands.push(std::mem::take(&mut words));
+            }
+            (None, _) if next.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(next),
+        }
+    }
+    words.extend(word);
+    commands.push(words);
+    commands
 }
 
 /// What a command ended with, as `shell.finished` records it.

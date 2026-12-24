@@ -171,6 +171,12 @@ impl Input {
         self.cursor += text.len();
     }
 
+    /// Put `text` ahead of what is there, and leave the cursor on the same words.
+    pub(crate) fn prepend(&mut self, text: &str) {
+        self.splice(0, 0, text);
+        self.cursor += text.len();
+    }
+
     /// Put `text` where `range` was, and the cursor after it: what taking a row
     /// of the completion list does.
     pub(crate) fn replace_range(&mut self, range: Range<usize>, text: &str) {

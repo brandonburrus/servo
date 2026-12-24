@@ -15,10 +15,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::warning::Warning;
 use crate::{
-    AssistantBlock, BlobRef, CommittedPayload, ContentPart, Event, FinishReason, MsgId, PluginRef,
-    QuestionId, QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta, SessionOps,
-    SessionRef, SessionSnapshot, SessionStatus, Sha256Hex, TransientPayload, TurnId, TurnReason,
-    Usage,
+    AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalBy, CommandGlob, PathGlob,
+    PermissionAnswer, PermissionDecision, PermissionEntry, PermissionId, PermissionItem,
+    PermissionKind, PermissionMode, PermissionModeSource, PermissionReport, PermissionVerdict,
+};
+use crate::{
+    AssistantBlock, BlobRef, ChildHandle, CommittedPayload, ContentPart, Event, FinishReason,
+    MsgId, PluginRef, QuestionId, QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta,
+    SessionOps, SessionRef, SessionSnapshot, SessionStatus, Sha256Hex, TransientPayload, TurnId,
+    TurnReason, Usage,
 };
 use crate::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
@@ -92,9 +97,258 @@ struct InFlight {
     reason: TurnReason,
 }
 
+/// What decides a [`FakeSession`]'s commands, kept the way a real session keeps it.
+#[derive(Debug, Default)]
+struct Permissions {
+    report: PermissionReport,
+    /// The mode the project asks for. A report names it only while the session is
+    /// on another.
+    project_mode: Option<(PermissionMode, String)>,
+    /// The questions asked and not answered.
+    pending: Vec<PendingPermission>,
+    resolved: Vec<(PermissionId, PermissionAnswer)>,
+    /// What every change fails with, when a test needs a log that cannot be written.
+    refusal: Option<String>,
+}
+
+#[derive(Debug)]
+struct PendingPermission {
+    id: PermissionId,
+    /// Whether an answer may outlast the line, and whether an `allow` entry would
+    /// settle it.
+    memorable: bool,
+    always: bool,
+}
+
+impl Permissions {
+    /// Follow the questions a log asks and settles.
+    fn follow(&mut self, payload: &CommittedPayload) {
+        match payload {
+            CommittedPayload::PermissionRequested {
+                permission_id,
+                items,
+                unreadable,
+                ..
+            } => {
+                let memorable =
+                    unreadable.is_none() && items.iter().all(|item| item.suggested.is_some());
+                self.pending.push(PendingPermission {
+                    id: permission_id.clone(),
+                    memorable,
+                    always: memorable && items.iter().all(PermissionItem::can_be_always),
+                });
+            }
+            CommittedPayload::PermissionResolved { permission_id, .. } => {
+                self.pending.retain(|asked| asked.id != *permission_id);
+            }
+            _ => {}
+        }
+    }
+
+    fn refused(&self) -> Result<()> {
+        self.refusal
+            .clone()
+            .map_or(Ok(()), |message| Err(Error::Other(message)))
+    }
+
+    /// Take `answer` to the question named `id`, and give back what the log then
+    /// holds.
+    fn resolve(
+        &mut self,
+        id: &PermissionId,
+        answer: PermissionAnswer,
+    ) -> Result<Vec<CommittedPayload>> {
+        self.refused()?;
+        let Some(asked) = self.pending.iter().find(|asked| asked.id == *id) else {
+            return Err(Error::Invalid(format!("no permission {id} is pending")));
+        };
+        let refuse = |why: &str| Err(Error::Invalid(format!("permission {id} {why}")));
+        let (decision, reason, patterns) = match &answer {
+            PermissionAnswer::Deny { reason } => {
+                (PermissionDecision::Deny, reason.clone(), &[][..])
+            }
+            PermissionAnswer::Once => (PermissionDecision::Once, None, &[][..]),
+            PermissionAnswer::Session(patterns) => {
+                (PermissionDecision::Session, None, &patterns[..])
+            }
+            PermissionAnswer::Always(patterns) => (PermissionDecision::Always, None, &patterns[..]),
+        };
+        if matches!(
+            decision,
+            PermissionDecision::Session | PermissionDecision::Always
+        ) {
+            if !asked.memorable || patterns.is_empty() {
+                return refuse("can only be refused or allowed once");
+            }
+            if decision == PermissionDecision::Always && !asked.always {
+                return refuse("would not be settled by an allow entry");
+            }
+            for pattern in patterns {
+                match pattern.kind {
+                    PermissionKind::Command => CommandGlob::parse(&pattern.pattern).map(|_| ())?,
+                    PermissionKind::File => PathGlob::parse(&pattern.pattern).map(|_| ())?,
+                }
+            }
+        }
+        let mut recorded = vec![CommittedPayload::PermissionResolved {
+            permission_id: id.clone(),
+            answer: decision,
+            by: ApprovalBy::User,
+            reason,
+        }];
+        for pattern in patterns {
+            if decision == PermissionDecision::Always {
+                self.report.entries.push(PermissionEntry::new(
+                    pattern.clone(),
+                    PermissionVerdict::Allow,
+                    None,
+                ));
+            } else if !self.report.answers.contains(pattern) {
+                self.report.answers.push(pattern.clone());
+                recorded.push(CommittedPayload::PermissionRemembered {
+                    kind: pattern.kind,
+                    pattern: pattern.pattern.clone(),
+                    access: pattern.access,
+                });
+            }
+        }
+        self.resolved.push((id.clone(), answer));
+        Ok(recorded)
+    }
+
+    /// Drop the answers spelled `pattern`, or all of them, and give back what the
+    /// log then holds with how many there were.
+    fn forget(&mut self, pattern: Option<&str>) -> Result<(usize, Vec<CommittedPayload>)> {
+        self.refused()?;
+        // A command is compared with single spaces between its words, and a path as
+        // it was written.
+        let wanted = pattern.map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.report.answers)
+            .into_iter()
+            .partition(|answer| {
+                wanted.is_none()
+                    || wanted.as_ref() == Some(&answer.pattern)
+                    || pattern == Some(answer.pattern.as_str())
+            });
+        self.report.answers = kept;
+        let recorded = match pattern {
+            None if gone.is_empty() => Vec::new(),
+            None => vec![CommittedPayload::PermissionForgotten {
+                kind: None,
+                pattern: None,
+                access: None,
+            }],
+            Some(_) => gone
+                .iter()
+                .map(|answer| CommittedPayload::PermissionForgotten {
+                    kind: Some(answer.kind),
+                    pattern: Some(answer.pattern.clone()),
+                    access: answer.access,
+                })
+                .collect(),
+        };
+        Ok((gone.len(), recorded))
+    }
+}
+
+/// An agent a [`FakeSession`] was asked to start: it records what it is told and
+/// ends when the test says so.
+#[derive(Debug)]
+pub struct FakeAgent {
+    spec: ChildSpec,
+    outcome: Mutex<AgentOutcome>,
+    sent: Mutex<Vec<String>>,
+    changed: Notify,
+}
+
+impl FakeAgent {
+    /// What it was started with.
+    #[must_use]
+    pub fn spec(&self) -> &ChildSpec {
+        &self.spec
+    }
+
+    /// What it was told since, oldest first.
+    #[must_use]
+    pub fn sent(&self) -> Vec<String> {
+        FakeSession::lock(&self.sent).clone()
+    }
+
+    /// End it in `state`, answering `answer`.
+    pub fn finish(&self, state: AgentState, answer: Option<&str>) {
+        {
+            let mut outcome = FakeSession::lock(&self.outcome);
+            outcome.info.state = state;
+            outcome.answer = answer.map(str::to_owned);
+        }
+        self.changed.notify_waiters();
+    }
+
+    /// Change what it reports about itself.
+    pub fn edit(&self, edit: impl FnOnce(&mut AgentOutcome)) {
+        edit(&mut FakeSession::lock(&self.outcome));
+    }
+}
+
+#[async_trait]
+impl ChildHandle for FakeAgent {
+    async fn info(&self) -> AgentInfo {
+        FakeSession::lock(&self.outcome).info.clone()
+    }
+
+    async fn send(&self, message: &str) -> Result<AgentSent> {
+        FakeSession::lock(&self.sent).push(message.to_owned());
+        let mut outcome = FakeSession::lock(&self.outcome);
+        Ok(match outcome.info.state {
+            AgentState::Queued => AgentSent::Queued,
+            AgentState::Running => AgentSent::Delivered,
+            AgentState::Limited => {
+                return Err(Error::Invalid("its limit still holds".to_owned()));
+            }
+            _ => {
+                outcome.info.state = AgentState::Running;
+                AgentSent::Continued
+            }
+        })
+    }
+
+    async fn stop(&self) -> Result<AgentInfo> {
+        if self.info().await.state.is_live() {
+            self.finish(AgentState::Stopped, None);
+        }
+        Ok(self.info().await)
+    }
+
+    async fn wait(&self) -> Result<AgentOutcome> {
+        loop {
+            // Enabled before the state is read, so an ending in between is heard.
+            let changed = self.changed.notified();
+            futures::pin_mut!(changed);
+            changed.as_mut().enable();
+            {
+                let outcome = FakeSession::lock(&self.outcome);
+                if !outcome.info.state.is_live() {
+                    return Ok(outcome.clone());
+                }
+            }
+            changed.await;
+        }
+    }
+
+    async fn events(&self) -> Result<Vec<Event>> {
+        Ok(Vec::new())
+    }
+
+    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+        Ok(Box::pin(stream::empty()))
+    }
+}
+
 /// A session that answers from a script and records what it was asked.
 #[derive(Debug)]
 pub struct FakeSession {
+    /// The agents it was asked to start, whose ids count from 1.
+    agents: Mutex<Vec<Arc<FakeAgent>>>,
     id: SessionId,
     depth: u8,
     /// The directory a manager opened it in, which its metadata reports.
@@ -133,6 +387,7 @@ pub struct FakeSession {
     question_replies: Mutex<Option<VecDeque<Result<()>>>>,
     /// Every resolution the handle was asked to make, in order.
     resolved_questions: Mutex<Vec<(QuestionId, QuestionReply)>>,
+    permissions: Mutex<Permissions>,
 }
 
 impl FakeSession {
@@ -173,9 +428,11 @@ impl FakeSession {
                 api: "chat_completions".to_owned(),
             }),
             closed: Mutex::new(None),
+            agents: Mutex::default(),
             fails_to_wait: Mutex::new(None),
             question_replies: Mutex::new(None),
             resolved_questions: Mutex::new(Vec::new()),
+            permissions: Mutex::default(),
         }
     }
 
@@ -195,6 +452,35 @@ impl FakeSession {
     #[must_use]
     pub fn resolved_questions(&self) -> Vec<(QuestionId, QuestionReply)> {
         Self::lock(&self.resolved_questions).clone()
+    }
+
+    /// The same session, deciding its commands by `report`.
+    ///
+    /// Committing a `permission.requested` makes it a question the handle can
+    /// answer. An answer, a forgotten one, and a new mode are committed and change
+    /// what [`permissions`](SessionDriver::permissions) reports, as they do in a real
+    /// session.
+    #[must_use]
+    pub fn with_permissions(self, report: PermissionReport) -> Self {
+        {
+            let mut permissions = Self::lock(&self.permissions);
+            permissions.project_mode.clone_from(&report.project_mode);
+            permissions.report = report;
+        }
+        self
+    }
+
+    /// Fail every change to the permissions with `message`: the mode, forgetting,
+    /// and answers.
+    pub fn refusing_permissions(&self, message: impl Into<String>) {
+        Self::lock(&self.permissions).refusal = Some(message.into());
+    }
+
+    /// Every permission answer the handle took, in order. One it refused is not
+    /// here.
+    #[must_use]
+    pub fn resolved_permissions(&self) -> Vec<(PermissionId, PermissionAnswer)> {
+        Self::lock(&self.permissions).resolved.clone()
     }
 
     /// The same session, sitting `depth` below the one that started it.
@@ -304,6 +590,8 @@ impl FakeSession {
 
     fn commit_locked(&self, events: &mut Vec<Event>, payload: CommittedPayload) {
         self.open_log(events);
+        // Before the broadcast: whoever reads the question can answer it at once.
+        Self::lock(&self.permissions).follow(&payload);
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let event = Event::committed(seq, "2026-01-01T00:00:00.000Z", payload);
         events.push(event.clone());
@@ -595,6 +883,62 @@ impl SessionOps for FakeSession {
             "a fake session starts no children".to_owned(),
         ))
     }
+
+    async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
+        let mut agents = Self::lock(&self.agents);
+        let label = spec.label.clone().unwrap_or_else(|| "agent".to_owned());
+        let info = AgentInfo::new(
+            (agents.len() + 1).to_string(),
+            label,
+            spec.task.clone(),
+            AgentState::Running,
+        );
+        let agent = Arc::new(FakeAgent {
+            spec,
+            outcome: Mutex::new(AgentOutcome::new(info, None)),
+            sent: Mutex::new(Vec::new()),
+            changed: Notify::new(),
+        });
+        agents.push(Arc::clone(&agent));
+        Ok(agent)
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        let started = self.started_agents();
+        let mut listed = Vec::with_capacity(started.len());
+        for agent in started {
+            listed.push(agent.info().await);
+        }
+        Ok(listed)
+    }
+
+    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        let index = id
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| number.checked_sub(1));
+        Ok(index
+            .and_then(|index| self.started_agents().get(index).cloned())
+            .map(|agent| agent as Arc<dyn ChildHandle>))
+    }
+
+    fn agent_load(&self) -> AgentLoad {
+        let states: Vec<AgentState> = self
+            .started_agents()
+            .iter()
+            .map(|agent| Self::lock(&agent.outcome).info.state)
+            .collect();
+        let count = |state| states.iter().filter(|held| **held == state).count();
+        AgentLoad::new(count(AgentState::Running), count(AgentState::Queued))
+    }
+}
+
+impl FakeSession {
+    /// The agents this session was asked to start, in order.
+    #[must_use]
+    pub fn started_agents(&self) -> Vec<Arc<FakeAgent>> {
+        Self::lock(&self.agents).clone()
+    }
 }
 
 #[async_trait]
@@ -805,6 +1149,51 @@ impl SessionDriver for FakeSession {
         // that says what it is.
         self.open_log(&mut events);
         Ok((self.fold)(events.clone()))
+    }
+
+    async fn permissions(&self) -> Result<PermissionReport> {
+        let permissions = Self::lock(&self.permissions);
+        let mut report = permissions.report.clone();
+        report.project_mode = permissions
+            .project_mode
+            .clone()
+            .filter(|(mode, _)| *mode != report.mode);
+        Ok(report)
+    }
+
+    async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
+        {
+            let mut permissions = Self::lock(&self.permissions);
+            permissions.refused()?;
+            let chosen = permissions.report.mode_source == PermissionModeSource::Session;
+            if chosen && permissions.report.mode == mode {
+                return Ok(());
+            }
+            permissions.report.mode = mode;
+            permissions.report.mode_source = PermissionModeSource::Session;
+        }
+        self.commit(CommittedPayload::PermissionModeChanged { mode });
+        Ok(())
+    }
+
+    async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
+        let (gone, recorded) = Self::lock(&self.permissions).forget(pattern)?;
+        for payload in recorded {
+            self.commit(payload);
+        }
+        Ok(gone)
+    }
+
+    async fn resolve_permission(
+        &self,
+        permission_id: &PermissionId,
+        answer: PermissionAnswer,
+    ) -> Result<()> {
+        let recorded = Self::lock(&self.permissions).resolve(permission_id, answer)?;
+        for payload in recorded {
+            self.commit(payload);
+        }
+        Ok(())
     }
 
     async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {
@@ -1082,7 +1471,7 @@ impl Sessions for FakeManager {
             .collect();
         Ok(Listing {
             entries,
-            warnings: Vec::new(),
+            ..Listing::default()
         })
     }
 

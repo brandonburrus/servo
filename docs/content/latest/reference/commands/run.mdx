@@ -26,6 +26,10 @@ servo run --worktree=fix-login "fix the failing login test"
 servo run --attach error.png "what does this error mean?"
 servo run --attach spec.pdf --attach diagram.png "does the diagram match the spec?"
 servo run --attach standup.mp3 "list the action items"
+servo run --agent reviewer "review the changes since main"
+servo run --max-requests 20 --max-cost 0.50 "tidy the changelog"
+servo run --output-schema severity.json "how severe is the bug in issue.txt?"
+servo run --no-session "suggest a name for this branch"
 ```
 
 ## Options
@@ -37,12 +41,20 @@ servo run --attach standup.mp3 "list the action items"
 | `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
 | `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
+| `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
-| `--worktree[=<name>]` | Run in a new git worktree on its own `servo/<name>` branch. See [Worktrees](#worktrees). |
+| `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
+| `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
-| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. |
+| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
+| `--permissions all\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
+| `--on-ask refuse\|fail` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. |
+| `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
+| `--max-tokens <n>` | Stop after this many input and output tokens. |
+| `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
+| `--output-schema <file\|->` | Get the answer as JSON that fits the JSON Schema in this file. `-` reads the schema from standard input. See [Get the answer as JSON](#get-the-answer-as-json). |
 
 ## Attach files
 
@@ -73,6 +85,53 @@ later turn, and a [fork](/reference/commands/session/) keeps its own copy. Servo
 removes secrets from the text of a message, not from a file: a key shown in a
 screenshot, written in a PDF, or said in a recording is sent as it is.
 
+## Commands that need permission
+
+[Permission entries and the mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+apply to a headless run, which has nobody to ask. A command that needs an answer
+is refused before it starts, and so is every other command on its line. The
+model reads why, with the entry or mode behind it, and may go on another way.
+
+stderr shows a `not run:` line for each refusal, which `-q` drops. When the run
+ends, stderr lists the commands that nobody could give permission for, once
+each. `-q` and `--json` keep this list:
+
+```text
+warning: 2 commands needed permission, and nobody could give it:
+  git push origin main ("git push" in /Users/you/.servo/config.json)
+  npm install (permission mode manual)
+Hint: change the entry or mode that asked for it, or start servo without a command to be asked
+```
+
+A command a `deny` entry refuses is not on the list, because permission would not
+have let it run. The exit code stays the turn's.
+
+With `--on-ask fail` the run ends at the first command that needs an answer, with
+exit code `5` and no further model request. A `deny` entry does not end it. A
+[`permission_request` hook](/reference/built-in-plugins/hooks/) in your user
+config can answer in place of a person, and what it answers does not end the run.
+
+When the sandbox stops a command at a file an `ask` entry guards, that needs
+permission too. The command is not run again, and `--approve always` does not
+answer it.
+
+### From a command in a session
+
+A `servo run` that a `bash` call starts takes the calling session's mode,
+entries, and answers. Its own `ask` and `deny` entries, a project's stricter
+mode, and a stricter `--permissions` are added to them. Nothing it sets loosens
+them:
+
+- `--permissions all` under a `manual` session is a usage error, exit `2`.
+- Resuming a session this way runs it under the caller's permissions. Answers
+  given in the resumed session are left out, and the stricter of the two modes
+  holds.
+- When the calling session has permissions to hand on and cannot be reached, the
+  run does not start.
+
+Under the `macos` sandbox such a run does not start at all, because commands
+cannot reach the user config or the Servo home.
+
 ## Refused commands
 
 A headless run never waits for approval. When a command fails and the sandbox
@@ -97,20 +156,19 @@ question.
 ## Worktrees
 
 `--worktree` builds the session in a new git worktree at
-`<worktree.root>/<repo>/<name>`, on a new branch `servo/<name>` branched from
+`<worktree.root>/<repo>/<branch>`, on a new branch `<prefix>/<name>` branched from
 this directory's HEAD, and runs the task there. The name rides on `=`, like
 `--resume` 's id, because the next word is the task: `--worktree=fix-login`.
-Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`),
-under the `worktree.default_prefix` path segment (`agents` by default). A name
-you give yourself follows the
-[naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes) and
-ignores the prefix.
+Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`).
+The prefix is `worktree.default_prefix` (`agents` by default), and a name you
+give follows the
+[naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes).
 
 The worktree is created after the task is read, so an empty task leaves no
 checkout. One line on stderr names the worktree's path, its branch, and what it
-was branched from; `-q` drops it. The new worktree inherits this directory's
-trust only when its `.servo.json` and `SKILL.md` content matches the source's
-digest, so tracked project config of a trusted project applies there too.
+was branched from; `-q` drops it. The new worktree is
+[trusted](/reference/commands/trust/#worktrees) when each of its trust files
+matches the trusted checkout's, so tracked project config applies there too.
 
 With
 [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees) on,
@@ -127,12 +185,159 @@ started with `--worktree` resumes in its worktree and never gets a second one.
 - it is given with `--resume` or with `--no-worktree`;
 - this directory is not a git checkout;
 - the repository has no commit yet (an unborn HEAD);
-- the name breaks the naming rules, or the worktree or its `servo/<name>` branch
+- the name breaks the naming rules, or the worktree or its branch
   already exists;
 - the `worktree` plugin is disabled (`worktree.disabled: true`);
 - the run was started by the agent's `bash` tool (`SERVO_BASH`). The flag is
   also left out of `servo run --help` there, and `worktree.auto` is ignored, so
   such a run always stays in its directory.
+
+## Run as an agent
+
+`--agent <name>` runs the whole session as an
+[agent definition](/reference/built-in-plugins/agents/#definition-files): its
+instructions, skills, model, effort, commands, limits, and `read_only` or `worktree`. The
+session is an ordinary one and not an agent, so it has no parent and can start
+agents of its own when its commands include `agent`.
+
+Flags given here win over the definition: `--model`, `--effort`, `--worktree`,
+`--no-worktree`, and the `--max-*` limits. A definition's `limits` apply beside those in your config, and
+the run exits `4` when one of them stops it. `agents.limits` is for agents only
+and does not apply.
+
+It is a usage error, exit `2` with nothing sent, when:
+
+- no definition has that name; the error lists the ones there are;
+- the definition is read-only and the sandbox cannot enforce that, unless
+  `agents.allow_unenforced_read_only` is `true`;
+- the definition is read-only and `--worktree` is given;
+- the definition has `worktree: true` and the run was started by the agent's `bash`
+  tool (`SERVO_BASH`) without `--no-worktree`;
+- the `agents` plugin is disabled.
+
+A session does not remember its definition. Pass `--agent` again when you resume
+one. The session keeps the directory it was started in.
+
+## Limit what a run spends
+
+`--max-requests`, `--max-tokens`, and `--max-cost` stop the run with exit code `4` at
+whichever is reached first. Counts are whole numbers of at least 1, and a cost is above
+0 in US dollars.
+
+```sh
+servo run --max-requests 20 --max-cost 0.50 "tidy the changelog"
+```
+
+The limits cover this run and the [agents](/docs/use/agents/) it starts. When you resume
+a session, what it used before does not count. Limits under
+[`budgeting.limits`](/docs/use/budgets/) still apply beside them, and those count the
+whole session. With `--agent`, a flag replaces the definition's limit of the same kind.
+
+A run can use more tokens or cost than its limit, because a reply's size is known only
+once it arrives. [Limits of the guardrail](/docs/use/budgets/#limits-of-the-guardrail)
+lists what is not counted.
+
+The run exits `2` before anything is sent when:
+
+- the `budgeting` plugin is disabled;
+- `--max-cost` is given and the model has no
+  [known price](/reference/configuration/config-json/#pricing). An agent that uses such a
+  model is stopped before its first request;
+- a flag is given twice.
+
+## Get the answer as JSON
+
+`--output-schema <file>` holds the answer to a [JSON Schema](https://json-schema.org),
+so a script can read it without parsing prose. Given this `severity.json`:
+
+```json
+{
+  "type": "object",
+  "properties": { "severity": { "enum": ["low", "high"] } },
+  "required": ["severity"],
+  "additionalProperties": false
+}
+```
+
+the run prints the JSON and nothing else on stdout:
+
+```sh
+servo run --output-schema severity.json "how severe is the bug in issue.txt?" | jq -r .severity
+```
+
+Servo sends the schema with every request, for the provider to enforce, and checks
+the final answer itself. A run can take several turns, and only the last answer is
+checked and printed. The schema replaces a `response_format` from your config for this
+run, and agents the run starts do not get it.
+
+Exit code `0` means a fitting answer was printed. Exit code `6` means there is none: the
+answer does not fit, was cut off at the output token limit, or is empty, or the model
+refused. Without `--json`, stdout is then empty, and stderr has the reasons followed by
+the answer. Servo does not ask again.
+
+A run that ends with `1`, `3`, `4`, or `5` is not checked. Exit code `1` can also mean that
+the answer fits but could not be written to stdout.
+
+An answer also does not count when it has a secret Servo knows, which is shown redacted,
+when it nests more than 64 levels, or when checking it takes more than 10 seconds.
+
+With `--json`, the last event on stdout is [`run.result`](/reference/servo-events/). It
+has the value, or the reasons and the answer that did not fit. The stream has each reply
+whole, in `model.response`, and leaves out the `model.delta` events with its text.
+
+The model must be known to support structured output. Servo looks for
+`response_format` in
+[`capabilities.request_params`](/reference/configuration/config-json/#dialect-and-request-knobs),
+and in the models.dev catalog when that key is not set. Otherwise the run exits `2`
+before anything is sent.
+
+These also exit `2`:
+
+- a schema that is not JSON or not a valid JSON Schema;
+- a schema whose `$ref` points to another file or address, because Servo loads neither;
+- a schema the provider rejects on the first request. Strict modes often accept less
+  than JSON Schema does, and may want every property listed in `required`;
+- `--output-schema -` when the task is `-` too;
+- a schema larger than 256 KiB;
+- a schema that has a secret Servo knows.
+
+Servo sends the schema's keys in alphabetical order, and a model tends to write
+properties in the order it was sent. If it should reason before it answers, choose
+names that sort that way, such as `analysis` before `verdict`.
+
+## Run without keeping a session
+
+`--no-session` deletes the session when the run ends, whatever the exit code, along with
+the sessions of the [agents](/docs/use/agents/) it started. Use it for scripts whose runs
+you will never come back to.
+
+```sh
+servo run --no-session "suggest a name for this branch"
+```
+
+While the run goes on, `servo session ls` and `servo usage` leave it out, and no other
+command can resume, fork, or inspect it. `--no-session` with `--resume` exits `2`.
+
+If the run is killed, or ended by a second Ctrl-C, its session stays on disk until you next
+start `servo` or `servo run`. Servo then stops any command it left running and deletes it. If
+a session cannot be deleted, stderr has a warning and the next start tries again.
+
+These are not deleted:
+
+- the worktree the run itself worked in, and its branch;
+- the branch of an agent that worked in a worktree, when it has commits. The worktree is
+  removed, as at the end of any session, unless it has an ignored file such as `.env` or
+  work that could not be committed. stderr then names it;
+- the copy of your uncommitted changes that an agent with a worktree started from, when no
+  branch, tag, or remote branch has it. stderr names the git ref and how to delete it;
+- [diagnostic logs](/reference/configuration/config-json/#logging) and telemetry you turned on.
+
+## Agents the run starts
+
+A run whose model starts [agents](/docs/use/agents/) goes on until none of them is
+working and every answer has been read. A turn that failed, was interrupted, or
+was stopped by a limit ends the run at once: agents still working are stopped, and
+stderr names them.
 
 ## Resuming a killed run
 
@@ -156,7 +361,7 @@ Without `--json`, the answer goes to stdout and progress (command blocks,
 warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
 plain answer stream stays empty. The first event is `session.created` for a new
 or forked run and `session.resumed` for a resumed run, and both carry the
-stream's `schema_version` (currently `4`). `model.error` and `command.reaped` also print a
+stream's `schema_version` (currently `6`). `model.error` and `command.reaped` also print a
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 
@@ -170,13 +375,17 @@ A turn a limit stopped exits `4`, whichever plugin set the limit, and
 `servo run` says why on stderr whatever `--quiet` or `--json` asks for: an
 `Error:` line with the plugin's reason, then a `Hint:` line with its advice. For
 a [budget](/docs/use/budgets/) the hint says to raise or remove the limit under
-`budgeting.limits` and resume the session with `servo run -r`.
+`budgeting.limits` and resume the session with `servo run -r`. For a `--max-*` flag it
+says to run again with a higher one.
 
 When the session's log could not be read, the budget's `Error:` line says
 `budget cannot be checked` and the hint says to check the log or remove the
 limits. When a `cost` limit is set on a model with no known price, the same
 prefix names the model and the hint says to price it or remove
 `budgeting.limits.cost`, failing closed before any request.
+
+A turn that `--on-ask fail` stopped exits `5`. Its `Error:` line names the command
+and what asked for permission, and its `Hint:` line says how to allow it.
 
 A turn stopped because a plugin hook failed is a failure and exits `1`, with the
 `Error:` line saying `the hook faulted` and the `Hint:` line naming the plugin.
@@ -197,6 +406,8 @@ line on stderr, which `-q` keeps and `--json` keeps off stdout.
 | `2` | Usage or configuration problem. |
 | `3` | Interrupted (`Ctrl-C` or a termination signal). |
 | `4` | A limit stopped the turn. |
+| `5` | A command needed permission, and `--on-ask fail` ended the run. |
+| `6` | The answer does not fit `--output-schema`, or there is none. |
 
 ## Event JSON lines
 
@@ -216,6 +427,14 @@ plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta carries.
 The complete vocabulary is on the
 [Servo Events reference](/reference/servo-events/).
 
+A command that needed permission appears as a pair of events. `by: "policy"`
+means nobody could be asked:
+
+```json
+{"seq":9,"ts":"2026-12-15T12:00:03.000Z","type":"permission.requested","permission_id":"perm_1","call_id":"call_2","line":"git push origin main","items":[{"kind":"command","words":["git","push","origin","main"],"start":0,"end":20,"verdict":"ask","cause":{"type":"entry","entry":"git push","source":"/Users/you/.servo/config.json"},"suggested":"git push"}]}
+{"seq":10,"ts":"2026-12-15T12:00:03.001Z","type":"permission.resolved","permission_id":"perm_1","answer":"deny","by":"policy"}
+```
+
 ## Related
 
 - [servo command](/reference/commands/)
@@ -223,4 +442,5 @@ The complete vocabulary is on the
 - [servo session](/reference/commands/session/)
 - [servo usage](/reference/commands/usage/)
 - [Worktree plugin](/reference/built-in-plugins/worktree/)
+- [Agents plugin](/reference/built-in-plugins/agents/)
 - [Configuration reference](/reference/configuration/)

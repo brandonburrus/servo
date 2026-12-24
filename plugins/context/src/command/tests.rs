@@ -198,7 +198,7 @@ fn the_index_line_and_help_explain_the_window_and_the_meter_to_a_cold_reader() {
         "counted in tokens",
         "meter line",
         "each 10% step",
-        "From 90%",
+        "From 85%",
         "pin",
         "drop",
         "summarize",
@@ -206,6 +206,28 @@ fn the_index_line_and_help_explain_the_window_and_the_meter_to_a_cold_reader() {
     ] {
         assert!(spec.help.contains(needed), "help lacks {needed:?}");
     }
+}
+
+/// Trimming its own context changes the session's log and nothing of the project.
+#[tokio::test]
+async fn a_read_only_session_can_edit_its_context() {
+    assert!(ContextCommand.honors_read_only());
+    let session = Holds::new(info());
+    let argv = ["drop", "msg_1"].map(str::to_owned).to_vec();
+    let invocation = Invocation::new(argv, PathBuf::from("/tmp"))
+        .with_session(session.clone())
+        .with_read_only(true);
+
+    let code = ContextCommand
+        .invoke(
+            invocation,
+            CommandIo::new(Capture::default(), Capture::default()),
+        )
+        .await
+        .expect("the command runs");
+
+    assert_eq!(code, 0);
+    assert_eq!(session.made().len(), 1);
 }
 
 #[tokio::test]
@@ -577,4 +599,28 @@ async fn a_command_with_no_session_says_so() {
     let ran = run(&["usage"], None).await;
     assert_eq!(ran.code, 1);
     assert!(ran.err.contains("session"), "{}", ran.err);
+}
+
+#[tokio::test]
+async fn every_verb_only_touches_the_session() {
+    for argv in [
+        vec![],
+        vec!["usage"],
+        vec!["drop", "msg_1"],
+        vec!["summarize", "msg_1", "--text", "read"],
+        vec!["pin", "msg_1"],
+        vec!["unpin", "msg_1"],
+        vec!["--help"],
+        // Refused when it runs, which prints the usage and changes nothing.
+        vec!["drop"],
+        vec!["bogus"],
+    ] {
+        let words: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(
+            ContextCommand.effect(&words).await,
+            CommandEffect::Session,
+            "{argv:?}"
+        );
+        assert_eq!(ContextCommand.starts(&words), None, "{argv:?}");
+    }
 }

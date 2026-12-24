@@ -35,6 +35,11 @@ fn a_key_core_reads_is_located_in_core() {
         "logging.level",
         "session.auto_title",
         "trust.deny_behavior",
+        "permissions.mode",
+        r#"permissions.commands."git push""#,
+        r#"permissions.files."**/*.pem""#,
+        r#"permissions.files."**/*.pem".read"#,
+        "permissions.read_only_commands",
         "permissions.approval.headless",
         "permissions.approval.roots",
         "permissions.approval.hosts",
@@ -1090,6 +1095,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
 
     let rate = || json!(1.5);
     let mut keys = vec![
+        ("$schema", json!("x"), Project, Reload),
         ("model", json!({}), Project, NextSession),
         ("model.default", json!("p/m"), Project, NextSession),
         ("model.summarizer", json!("p/m"), Project, Reload),
@@ -1141,11 +1147,17 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("logging.include_content", json!(true), UserOnly("logging.include_content"), NextSession),
         ("trust", json!({}), UserOnly("trust"), Restart),
         ("trust.deny_behavior", json!("x"), UserOnly("trust"), Restart),
-        ("permissions", json!({}), UserOnly("permissions"), Reload),
-        ("permissions.approval", json!({}), UserOnly("permissions"), Reload),
-        ("permissions.approval.headless", json!("x"), UserOnly("permissions"), Reload),
-        ("permissions.approval.roots", json!([]), UserOnly("permissions"), Reload),
-        ("permissions.approval.hosts", json!([]), UserOnly("permissions"), Reload),
+        ("permissions", json!({}), Project, Reload),
+        ("permissions.mode", json!("all"), Narrow(r#"{"permissions":{"mode":"manual"}}"#), Reload),
+        ("permissions.commands", json!({"rm": "allow"}), Narrow("{}"), Reload),
+        ("permissions.files", json!({"db": "allow"}), Narrow("{}"), Reload),
+        ("permissions.files.any.read", json!("allow"), Narrow("{}"), Reload),
+        ("permissions.files.any.write", json!("allow"), Narrow("{}"), Reload),
+        ("permissions.read_only_commands", json!(true), Narrow(r#"{"permissions":{"read_only_commands":false}}"#), Reload),
+        ("permissions.approval", json!({}), UserOnly("permissions.approval"), Reload),
+        ("permissions.approval.headless", json!("x"), UserOnly("permissions.approval"), Reload),
+        ("permissions.approval.roots", json!([]), UserOnly("permissions.approval"), Reload),
+        ("permissions.approval.hosts", json!([]), UserOnly("permissions.approval"), Reload),
         ("session", json!({}), Project, NextSession),
         ("session.auto_title", json!(true), Project, NextSession),
         ("theme", json!("x"), UserOnly("theme"), Restart),
@@ -1232,7 +1244,8 @@ fn narrows(user: &str, document: &Value) -> bool {
         &std::default::Default::default(),
         source,
     )
-    .and_then(|()| super::super::narrow_project_bash(&mut layer, &user, source));
+    .and_then(|()| super::super::narrow_project_bash(&mut layer, &user, source))
+    .and_then(|()| super::super::narrow_project_permissions(&layer, &user, source));
     checked.is_err() || layer != *document
 }
 
@@ -1286,7 +1299,7 @@ fn gated_plugin_keys_are_listed_before_gated_provider_keys() {
 /// open.
 fn entries_under(at: &str, node: &'static Node, found: &mut Vec<(String, &'static Entry)>) {
     match node {
-        Node::Object(fields) | Node::OpenObject(fields) => {
+        Node::Object(fields) | Node::OneOfOrObject(_, fields) | Node::OpenObject(fields) => {
             for field in *fields {
                 let key = join(at, field.name);
                 entries_under(&key, &field.node, found);
@@ -1354,7 +1367,7 @@ fn the_core_roots_are_listed_from_the_tree_in_its_order() {
         ),
     ];
     assert_eq!(names::<2>(&tree), ["b", "a"]);
-    assert_eq!(CORE_ROOTS.first(), Some(&"model"));
+    assert_eq!(CORE_ROOTS.first(), Some(&"$schema"));
 }
 
 #[test]

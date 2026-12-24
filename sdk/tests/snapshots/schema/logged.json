@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 4,
+          "default": 6,
           "minimum": 0
         },
         "servo_version": {
@@ -363,6 +363,10 @@
         "msg_id": {
           "$ref": "#/$defs/MsgId"
         },
+        "steered": {
+          "description": "Whether it reached a turn that was already running, rather than\nopening one.",
+          "type": "boolean"
+        },
         "trigger": {
           "anyOf": [
             {
@@ -382,6 +386,33 @@
         "type",
         "msg_id",
         "content"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportedAgent"
+          }
+        },
+        "content": {
+          "type": "string"
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "type": {
+          "type": "string",
+          "const": "agent.report"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "content",
+        "agents"
       ]
     },
     {
@@ -741,6 +772,49 @@
         "usage",
         "latency_ms",
         "interrupted"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "finish_reason": {
+          "$ref": "#/$defs/FinishReason"
+        },
+        "latency_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "purpose": {
+          "description": "What it was for, such as `compaction`.",
+          "type": "string"
+        },
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "type": {
+          "type": "string",
+          "const": "model.side_request"
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "type",
+        "req_id",
+        "purpose",
+        "provider",
+        "model",
+        "finish_reason",
+        "usage",
+        "latency_ms"
       ]
     },
     {
@@ -1165,6 +1239,13 @@
     {
       "type": "object",
       "properties": {
+        "agent_id": {
+          "description": "The id of the agent this session belongs to, when it is one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "child_id": {
           "$ref": "#/$defs/SessionId"
         },
@@ -1185,6 +1266,77 @@
         "child_id",
         "kind",
         "spec"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/ChildSpawnSpec"
+        },
+        "type": {
+          "type": "string",
+          "const": "agent.queued"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label",
+        "spec"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "child_id": {
+          "description": "Its session. Absent for an agent that never got one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "reported": {
+          "description": "Whether nothing is owed to this session about it: the call that started\nit printed the answer, or this session stopped it itself. Otherwise an\n`agent.report` that names it has to follow.",
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/AgentState"
+        },
+        "turn": {
+          "description": "The turn that ended. Absent when none ran.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "agent.ended"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "state",
+        "reported"
       ]
     },
     {
@@ -1405,6 +1557,173 @@
     {
       "type": "object",
       "properties": {
+        "call_id": {
+          "description": "The call the line belongs to. Absent for a Servo command that was\ninvoked outside a call the session is still running.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "description": "The commands and files that raised the question. For a line that could\nnot be read, the ones that were found in it, which may be none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionItem"
+          }
+        },
+        "line": {
+          "description": "The whole line, after redaction.",
+          "type": "string"
+        },
+        "permission_id": {
+          "$ref": "#/$defs/PermissionId"
+        },
+        "rerun": {
+          "description": "The line already ran once and was stopped at a guarded file, so\nallowing it runs the whole of it again.",
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.requested"
+        },
+        "unreadable": {
+          "description": "Why the line could not be read. It can then only be refused or run\nonce, because no glob describes it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "permission_id",
+        "line"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/PermissionDecision"
+        },
+        "by": {
+          "$ref": "#/$defs/ApprovalBy"
+        },
+        "permission_id": {
+          "$ref": "#/$defs/PermissionId"
+        },
+        "reason": {
+          "description": "Why it was refused, in the words of whoever refused it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.resolved"
+        }
+      },
+      "required": [
+        "type",
+        "permission_id",
+        "answer",
+        "by"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/PermissionKind"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.remembered"
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "pattern"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "description": "Absent when everything was taken back.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pattern": {
+          "description": "Absent when everything was taken back.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.forgotten"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/PermissionMode"
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.mode_changed"
+        }
+      },
+      "required": [
+        "type",
+        "mode"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "allow_blank": {
           "description": "Whether a free-form answer may be empty or whitespace-only.",
           "type": "boolean"
@@ -1511,6 +1830,41 @@
         "type",
         "kind",
         "message"
+      ]
+    },
+    {
+      "description": "The checked answer of a run: its value, or why it does not fit.",
+      "type": "object",
+      "properties": {
+        "answer": {
+          "description": "What the model said instead, when it does not fit: empty when it said nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "description": "Why it does not fit.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnswerError"
+          }
+        },
+        "type": {
+          "type": "string",
+          "const": "run.result"
+        },
+        "valid": {
+          "description": "Whether the answer fits the schema.",
+          "type": "boolean"
+        },
+        "value": {
+          "description": "The answer, when it fits. An answer of `null` is one too."
+        }
+      },
+      "required": [
+        "type",
+        "valid"
       ]
     },
     {
@@ -1657,9 +2011,154 @@
         "shell_id",
         "data"
       ]
+    },
+    {
+      "description": "Broadcast only: something a plugin is busy with now. The `session.notice` or\nwarning that says how it went takes its place, so it is never logged: a log\nmust not say that something is running which no longer is.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.progress"
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "message"
+      ]
+    },
+    {
+      "description": "Broadcast only: the messages that wait to be read, whole, each time the list\nchanges.",
+      "type": "object",
+      "properties": {
+        "queue": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuedInput"
+          }
+        },
+        "type": {
+          "type": "string",
+          "const": "queue.changed"
+        }
+      },
+      "required": [
+        "type",
+        "queue"
+      ]
     }
   ],
   "$defs": {
+    "AgentDefinition": {
+      "description": "The definition an agent was started from, as it read then.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The hash of the file's text.",
+          "$ref": "#/$defs/Sha256Hex"
+        }
+      },
+      "required": [
+        "name",
+        "sha256"
+      ]
+    },
+    "AgentState": {
+      "description": "Where an agent is in its life.",
+      "oneOf": [
+        {
+          "description": "Waiting for a slot.",
+          "type": "string",
+          "const": "queued"
+        },
+        {
+          "description": "Working, or waiting on work of its own.",
+          "type": "string",
+          "const": "running"
+        },
+        {
+          "description": "Its last turn completed and nothing below it is live or unread.",
+          "type": "string",
+          "const": "finished"
+        },
+        {
+          "description": "A turn ended on an error, or it could not be started.",
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "description": "A limit stopped it.",
+          "type": "string",
+          "const": "limited"
+        },
+        {
+          "description": "Its parent or the owner stopped it.",
+          "type": "string",
+          "const": "stopped"
+        },
+        {
+          "description": "Servo exited while it worked.",
+          "type": "string",
+          "const": "interrupted"
+        }
+      ]
+    },
+    "AgentWorktree": {
+      "description": "The git worktree an agent works in.",
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "The source's `HEAD`, when `start` is a commit Servo made of the changes the\nsource had not committed. Absent when the agent started at `HEAD`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "description": "The branch it is on. Servo removes a branch by this name and never by its\nshape, so one the owner made is left alone.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The checkout it was made from, as an absolute path to its root.",
+          "type": "string"
+        },
+        "start": {
+          "description": "The commit its work starts after.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "branch",
+        "start"
+      ]
+    },
+    "AnswerError": {
+      "description": "One reason an answer does not fit its schema.",
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Where in the answer, as a JSON Pointer. Empty for the whole of it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "message"
+      ]
+    },
     "ApprovalBy": {
       "description": "Who decided: the person asked, or the standing headless policy.",
       "type": "string",
@@ -1804,6 +2303,30 @@
             "null"
           ]
         },
+        "definition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fork": {
+          "description": "Whether it started with a copy of this session's conversation.",
+          "type": "boolean"
+        },
         "granted": {
           "type": [
             "array",
@@ -1813,11 +2336,30 @@
             "type": "string"
           }
         },
+        "instructions": {
+          "description": "Instructions added after the base prompt.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limits": {
+          "$ref": "#/$defs/SpendLimits"
+        },
         "max_depth": {
           "type": "integer",
           "format": "uint8",
           "default": 2,
           "maximum": 255,
+          "minimum": 0
+        },
+        "max_running": {
+          "description": "How many agents could work at once below the top session, when that is who\nstarted this one.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
           "minimum": 0
         },
         "model": {
@@ -1839,6 +2381,16 @@
         "no_tools": {
           "type": "boolean"
         },
+        "read_only": {
+          "type": "boolean"
+        },
+        "skills": {
+          "description": "The skills it has read when it starts, by name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "system_prompt": {
           "type": [
             "string",
@@ -1848,6 +2400,20 @@
         "task": {
           "type": "string",
           "default": ""
+        },
+        "unenforced": {
+          "description": "Whether nothing held it to `read_only`: the owner allowed that.",
+          "type": "boolean"
+        },
+        "worktree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentWorktree"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -1889,6 +2455,22 @@
           "additionalProperties": false,
           "required": [
             "except"
+          ]
+        },
+        {
+          "description": "The ones a pattern names, where `*` stands for any run of characters. A\npattern that starts with `!` takes names away, whatever the others allow.",
+          "type": "object",
+          "properties": {
+            "globs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "globs"
           ]
         }
       ]
@@ -2090,6 +2672,10 @@
               "type": "null"
             }
           ]
+        },
+        "guarded": {
+          "description": "One of the denials is a file the owner's entries refuse. A run without the\nsandbox would touch it, so that choice is not on offer either.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2306,6 +2892,217 @@
         "data"
       ]
     },
+    "PermissionAccess": {
+      "description": "What would be done to a file.",
+      "type": "string",
+      "enum": [
+        "read",
+        "write"
+      ]
+    },
+    "PermissionCause": {
+      "description": "Why an item was decided the way it was.",
+      "oneOf": [
+        {
+          "description": "An entry in config matched it.",
+          "type": "object",
+          "properties": {
+            "entry": {
+              "description": "The glob, as it is written.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The file that holds the entry, or `-c`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "entry"
+            }
+          },
+          "required": [
+            "type",
+            "entry"
+          ]
+        },
+        {
+          "description": "No entry matched it, and the mode decided.",
+          "type": "object",
+          "properties": {
+            "mode": {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "mode"
+            }
+          },
+          "required": [
+            "type",
+            "mode"
+          ]
+        },
+        {
+          "description": "Servo refuses it whatever the entries say, for the reason given.",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "guard"
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "PermissionDecision": {
+      "description": "How a permission question was answered.",
+      "oneOf": [
+        {
+          "description": "The line does not run.",
+          "type": "string",
+          "const": "deny"
+        },
+        {
+          "description": "This line runs.",
+          "type": "string",
+          "const": "once"
+        },
+        {
+          "description": "It runs, and the session remembers what was allowed.",
+          "type": "string",
+          "const": "session"
+        },
+        {
+          "description": "It runs, and the user config holds an `allow` entry for it.",
+          "type": "string",
+          "const": "always"
+        }
+      ]
+    },
+    "PermissionId": {
+      "description": "Identifies one permission question, so an answer applies to that question\nand no other.",
+      "type": "string"
+    },
+    "PermissionItem": {
+      "description": "One command in a line, or one file it names, and what was decided about it.",
+      "type": "object",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cause": {
+          "$ref": "#/$defs/PermissionCause"
+        },
+        "end": {
+          "description": "Where that part ends.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/PermissionKind"
+        },
+        "path": {
+          "description": "The file, absolute. Absent for a command.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "description": "Where the part that raised it starts in the recorded line, in bytes.\nAbsent when the part is not in the line as written, such as a command\ninside a quoted `bash -c`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "suggested": {
+          "description": "The glob offered for \"this session\" and \"always\". Absent when no glob can\ndescribe the item.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict"
+        },
+        "words": {
+          "description": "The command's words with quotes removed. A word that is only known when\nthe line runs, such as `$X`, is `null`. Empty for a file.",
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "verdict",
+        "cause"
+      ]
+    },
+    "PermissionKind": {
+      "description": "What a pattern or an item is about.",
+      "type": "string",
+      "enum": [
+        "command",
+        "file"
+      ]
+    },
+    "PermissionMode": {
+      "description": "What happens to a command that no entry decides.\n\nOrdered from loosest to strictest, so the stricter of two is their maximum.",
+      "oneOf": [
+        {
+          "description": "It runs.",
+          "type": "string",
+          "const": "all"
+        },
+        {
+          "description": "The owner is asked.",
+          "type": "string",
+          "const": "manual"
+        }
+      ]
+    },
+    "PermissionVerdict": {
+      "description": "What an entry says about what it matches.\n\nOrdered from loosest to strictest: the strictest match wins, whatever order\nthe entries were written in.",
+      "type": "string",
+      "enum": [
+        "allow",
+        "ask",
+        "deny"
+      ]
+    },
     "PluginRef": {
       "type": "object",
       "properties": {
@@ -2346,6 +3143,44 @@
           "type": "string",
           "const": "cancelled"
         }
+      ]
+    },
+    "QueueId": {
+      "description": "Names one queued message, so it can be taken back.",
+      "type": "string"
+    },
+    "QueuedInput": {
+      "description": "One message that waits for the session to read it.",
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "description": "The names of the files attached to it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "$ref": "#/$defs/QueueId"
+        },
+        "steering": {
+          "description": "Whether it was steered into the running turn, which reads it at its next\nround.",
+          "type": "boolean",
+          "default": false
+        },
+        "text": {
+          "description": "What it says, redacted. Taking it back gives the text as it was typed.",
+          "type": "string"
+        },
+        "turn_id": {
+          "description": "The turn that will read it: one of its own, or the running turn when it was\nsteered.",
+          "$ref": "#/$defs/TurnId"
+        }
+      },
+      "required": [
+        "id",
+        "turn_id",
+        "text"
       ]
     },
     "ReapOutcome": {
@@ -2435,6 +3270,41 @@
         }
       ]
     },
+    "ReportedAgent": {
+      "description": "One agent named by a message that carried its answer.",
+      "type": "object",
+      "properties": {
+        "child_id": {
+          "description": "Its session. Absent for an agent that failed before it had one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "The agent's id in the session that started it.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "The turn that ended. Absent when none ran.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
     "ReqId": {
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
@@ -2470,6 +3340,39 @@
     "Sha256Hex": {
       "description": "Hex-encoded sha256. A stored hash must keep verifying, so this is only ever\nderived from the bytes themselves.",
       "type": "string"
+    },
+    "SpendLimits": {
+      "description": "How much one session, with everything below it, may spend.",
+      "type": "object",
+      "properties": {
+        "cost_micros": {
+          "description": "Millionths of a US dollar.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "requests": {
+          "description": "Model requests.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tokens": {
+          "description": "Input and output tokens together.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
     },
     "StopKind": {
       "description": "What a stop was for, which is what a host decides by: `servo run` maps it to an\nexit code. An open string like [`ErrorKind`], so a new kind does not break a\nstored log or a host that has not heard of it.",

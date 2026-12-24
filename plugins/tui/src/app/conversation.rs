@@ -1,5 +1,8 @@
 use super::*;
-use servo_agent_sdk::{Change, Message, SessionId, StoppedBy, Transcript};
+use servo_agent_sdk::{
+    Change, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId, StoppedBy,
+    Transcript,
+};
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
 /// The headless conversation view-model of a session.
@@ -27,6 +30,16 @@ pub(crate) struct Conversation {
     pub(crate) frozen_high: usize,
     pub(crate) unseen: usize,
     pub(crate) approval: Option<Approval>,
+    /// The permission questions waiting for an answer, oldest first. The first is
+    /// the one on screen.
+    pub(crate) permissions: VecDeque<permission::Ask>,
+    /// What each question not settled yet was about, for the line its answer leaves.
+    /// The box is gone before the session says what the answer was.
+    pub(crate) asked: HashMap<PermissionId, permission::Asked>,
+    /// The permission mode in force.
+    pub(crate) mode: PermissionMode,
+    /// The mode the project asks for, when it is not the one in force.
+    pub(crate) project_mode: Option<PermissionMode>,
     pub(crate) question: Option<Question>,
     pub(crate) questions: VecDeque<WaitingQuestion>,
     pub(crate) replaying: bool,
@@ -43,12 +56,106 @@ pub(crate) struct Conversation {
     pub(crate) thinking: Option<Instant>,
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
-    pub(crate) job_starts: HashMap<InvocationId, CallId>,
+    pub(crate) live_agents: usize,
+    /// The agents this session started, by id.
+    pub(crate) agents: HashMap<String, SeenAgent>,
+    /// Hosted commands that are still running and that a rollup counts.
+    pub(crate) nested: HashMap<InvocationId, (CallId, Nested)>,
     /// What to say about the mentions of each line sent, held until that line
     /// commits so a line queued behind a turn gets its own.
     pub(crate) mention_notes: Vec<(String, Vec<Warning>)>,
     pub(crate) person: Option<CallId>,
+    /// The notes that say a compaction is running, until each says how it went.
+    pub(crate) compacting: Compacting,
 }
+
+/// What the log has said about one agent.
+#[derive(Debug, Default)]
+pub(crate) struct SeenAgent {
+    label: String,
+    /// When it was last given work, in milliseconds since the epoch.
+    began: Option<i64>,
+    /// How it ended and after how long, for each ending whose answer has not come yet:
+    /// one that is held back can be given more to do, and end again, before it is read.
+    ended: VecDeque<(AgentState, Option<u64>)>,
+}
+
+/// A hosted command that a rollup names apart from the command that ran it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Nested {
+    JobStart,
+    McpCall,
+    AgentStart,
+    /// One that waits for the agent and prints its answer.
+    AgentRun,
+}
+
+/// What became of an agent, after its name.
+fn how_it_ended(state: Option<AgentState>) -> &'static str {
+    match state {
+        Some(AgentState::Finished) => "completed",
+        Some(AgentState::Failed) => "failed",
+        Some(AgentState::Limited) => "was stopped by a limit",
+        Some(AgentState::Stopped) => "was stopped",
+        Some(AgentState::Interrupted) => "was cut off when Servo exited",
+        // A copy of a conversation has the answers in it and not how each agent ended.
+        _ => "answered",
+    }
+}
+
+impl Nested {
+    /// Which of them `name` run with `argv` is, or neither.
+    fn of(name: &str, argv: &[String]) -> Option<Self> {
+        let first = argv.first()?;
+        if name == "job" && first == "start" {
+            return Some(Self::JobStart);
+        }
+        let help = matches!(&argv[1..], [flag] if flag == "--help" || flag == "-h");
+        if name == "agent" && !help {
+            return match first.as_str() {
+                "start" => Some(Self::AgentStart),
+                "run" => Some(Self::AgentRun),
+                _ => None,
+            };
+        }
+        // Listing a server's tools, searching them, and reading one's help call
+        // nothing on the server.
+        (name.starts_with("mcp-") && !first.starts_with('-') && !help).then_some(Self::McpCall)
+    }
+}
+
+/// Who runs a compaction. Both can at once, and only the one that said it was
+/// running says how that went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Compactor {
+    /// The session, on its own: its word comes with the session's events.
+    Session,
+    /// The slash command being run, which speaks to the surface.
+    Command,
+}
+
+/// The block each compaction that is running said so in.
+#[derive(Debug, Default)]
+pub(crate) struct Compacting {
+    session: Option<usize>,
+    command: Option<usize>,
+}
+
+impl Compacting {
+    fn of(&mut self, by: Compactor) -> &mut Option<usize> {
+        match by {
+            Compactor::Session => &mut self.session,
+            Compactor::Command => &mut self.command,
+        }
+    }
+
+    /// The block at `at` is gone, so the ones after it moved up.
+    fn shift(&mut self, at: usize) {
+        self.session = shifted(self.session, at);
+        self.command = shifted(self.command, at);
+    }
+}
+
 impl Conversation {
     pub(crate) fn new(model: String) -> Self {
         Self {
@@ -68,6 +175,10 @@ impl Conversation {
             frozen_high: 0,
             unseen: 0,
             approval: None,
+            permissions: VecDeque::new(),
+            asked: HashMap::new(),
+            mode: PermissionMode::default(),
+            project_mode: None,
             question: None,
             questions: VecDeque::new(),
             replaying: false,
@@ -83,9 +194,12 @@ impl Conversation {
             thinking: None,
             turn_ms: None,
             background_jobs: 0,
-            job_starts: HashMap::new(),
+            live_agents: 0,
+            agents: HashMap::new(),
+            nested: HashMap::new(),
             mention_notes: Vec::new(),
             person: None,
+            compacting: Compacting::default(),
         }
     }
 
@@ -538,8 +652,21 @@ impl Conversation {
                 Self::safe_option(hint);
             }
             EventPayload::Notice { message, .. } => Self::safe(message),
+            EventPayload::AgentQueued { label, .. } => Self::safe(label),
+            EventPayload::AgentReport { content, .. } => Self::safe(content),
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
+            }
+            EventPayload::PermissionRequested {
+                line,
+                items,
+                unreadable,
+                ..
+            } => permission::spell::spell_question(line, items, unreadable),
+            EventPayload::PermissionResolved { reason, .. } => Self::safe_option(reason),
+            EventPayload::PermissionRemembered { pattern, .. } => permission::spell::spell(pattern),
+            EventPayload::PermissionForgotten { pattern, .. } => {
+                pattern.iter_mut().for_each(permission::spell::spell);
             }
             EventPayload::QuestionRequested {
                 question,
@@ -564,6 +691,10 @@ impl Conversation {
 
     pub(crate) fn event(&mut self, mut event: Event) -> bool {
         Self::sanitize(&mut event.payload);
+        let at = event
+            .stamp
+            .as_ref()
+            .and_then(|stamp| crate::commands::millis_of(&stamp.ts));
         let (payload, person) = as_tool_event(event.payload);
         let change = self.canonical.apply(&payload);
         match payload {
@@ -606,10 +737,46 @@ impl Conversation {
                 true
             }
             EventPayload::DeveloperMessage {
-                content, trigger, ..
-            } => self.developer_message(content, trigger),
+                content,
+                trigger,
+                steered,
+                ..
+            } => self.developer_message(content, trigger, steered),
+            EventPayload::AgentQueued { id, label, .. } => {
+                // One that is given more to do after it ended begins again.
+                let agent = self.agents.entry(id).or_default();
+                agent.label = label;
+                agent.began = at;
+                false
+            }
+            // One whose end is reported already has no answer to come.
+            EventPayload::AgentEnded {
+                id,
+                state,
+                reported: false,
+                ..
+            } => {
+                let agent = self.agents.entry(id).or_default();
+                // An interrupted one is written down when the session is opened again,
+                // which says nothing about how long it worked.
+                let took = agent
+                    .began
+                    .zip(at)
+                    .filter(|_| state != AgentState::Interrupted)
+                    .and_then(|(began, at)| u64::try_from(at - began).ok());
+                agent.ended.push_back((state, took));
+                false
+            }
+            EventPayload::AgentReport {
+                content, agents, ..
+            } => self.agent_report(&content, &agents),
             EventPayload::UserMessage { steered, .. } => self.user_message(change, steered),
-            EventPayload::TurnStarted { turn_id } => self.turn_started(turn_id),
+            EventPayload::TurnStarted { turn_id } => {
+                // The turn-start hooks are over, so a compaction that never said how
+                // it went was dropped with the turn that was cancelled.
+                self.compaction_cancelled(Compactor::Session);
+                self.turn_started(turn_id)
+            }
             EventPayload::ModelRetry { attempt, .. } => {
                 // Each attempt starts from nothing, the way the core resets its
                 // own partial reply: what the attempt before this one streamed is
@@ -662,8 +829,10 @@ impl Conversation {
                 invocation_id,
                 name,
                 argv,
-            } if name == "job" && argv.first().is_some_and(|arg| arg == "start") => {
-                self.job_starts.insert(invocation_id, call_id);
+            } => {
+                if let Some(kind) = Nested::of(&name, &argv) {
+                    self.nested.insert(invocation_id, (call_id, kind));
+                }
                 false
             }
             EventPayload::CommandFinished {
@@ -671,10 +840,10 @@ impl Conversation {
                 exit_code,
                 ..
             } => {
-                let Some(call_id) = self.job_starts.remove(&invocation_id) else {
+                let Some((call_id, kind)) = self.nested.remove(&invocation_id) else {
                     return false;
                 };
-                exit_code == 0 && self.count_background_job(&call_id)
+                exit_code == 0 && self.count_nested(&call_id, kind)
             }
             EventPayload::CommandReaped {
                 pid,
@@ -687,11 +856,20 @@ impl Conversation {
                 plugin,
                 reason,
             } => {
-                self.push_block(Block::Failure {
-                    problem: format!("{plugin} refused a command: {reason}"),
-                    hint: format!(
-                        "adjust the {plugin} policy or change the command, then ask again"
-                    ),
+                // The session already says what was refused and which entry, mode, or
+                // person refused it.
+                self.push_block(if plugin == PERMISSIONS_ID {
+                    Block::Failure {
+                        problem: reason,
+                        hint: "/permissions shows what decides each command".to_owned(),
+                    }
+                } else {
+                    Block::Failure {
+                        problem: format!("{plugin} refused a command: {reason}"),
+                        hint: format!(
+                            "adjust the {plugin} policy or change the command, then ask again"
+                        ),
+                    }
                 });
                 let _ = call_id;
                 self.drop_composing();
@@ -716,8 +894,13 @@ impl Conversation {
                 );
                 true
             }
+            // The command that started an agent is in the transcript already, and the
+            // number of the ones at work is on the prompt.
+            EventPayload::ChildSpawned {
+                agent_id: Some(_), ..
+            } => false,
             EventPayload::ChildSpawned { child_id, .. } => {
-                self.remark(format!("started session {child_id}"));
+                self.feedback(format!("started session {child_id}"));
                 true
             }
             EventPayload::TurnFinished {
@@ -729,10 +912,17 @@ impl Conversation {
                 self.refused_steer(&turn_id);
                 true
             }
-            EventPayload::Warning { message, hint, .. } => {
+            EventPayload::Warning {
+                code,
+                message,
+                hint,
+            } => {
                 match hint {
+                    Some(hint) if code == NoticeKind::Compaction.as_str() => {
+                        self.compaction_failed(Compactor::Session, message, hint);
+                    }
                     Some(hint) => self.warning(message, hint),
-                    None => self.remark(message),
+                    None => self.feedback(message),
                 }
                 true
             }
@@ -740,10 +930,24 @@ impl Conversation {
                 kind: NoticeKind::Compaction,
                 message,
             } => {
-                self.note(NoteKind::Compaction, message);
+                self.compacted(Compactor::Session, message);
+                true
+            }
+            EventPayload::Notice {
+                kind: NoticeKind::Feedback,
+                message,
+            } => {
+                self.feedback(message);
                 true
             }
             EventPayload::Notice { .. } => false,
+            EventPayload::Transient(TransientPayload::Progress {
+                kind: NoticeKind::Compaction,
+                message,
+            }) => {
+                self.compaction_running(Compactor::Session, message);
+                true
+            }
             EventPayload::ApprovalRequested {
                 approval_id,
                 call_id,
@@ -766,6 +970,35 @@ impl Conversation {
                     self.show_next_question();
                 }
                 resolved
+            }
+            EventPayload::PermissionRequested {
+                permission_id,
+                call_id,
+                line,
+                items,
+                unreadable,
+                rerun,
+            } => self.permission_requested(permission::Ask::new(
+                permission_id,
+                call_id,
+                line,
+                items,
+                unreadable,
+                rerun,
+            )),
+            EventPayload::PermissionResolved {
+                permission_id,
+                answer,
+                by,
+                reason,
+            } => self.permission_resolved(&permission_id, answer, by, reason.as_deref()),
+            EventPayload::PermissionModeChanged { mode } => self.mode_changed(mode),
+            EventPayload::PermissionRemembered {
+                pattern, access, ..
+            } => {
+                let what = permission::used(&pattern, access);
+                self.feedback(format!("Allowed for this session: {what}"));
+                true
             }
             EventPayload::QuestionRequested {
                 question_id,
@@ -794,18 +1027,63 @@ impl Conversation {
     }
 
     /// What the harness said to the model on its own account.
-    fn developer_message(&mut self, content: String, trigger: Option<WakeTrigger>) -> bool {
+    fn developer_message(
+        &mut self,
+        content: String,
+        trigger: Option<WakeTrigger>,
+        steered: bool,
+    ) -> bool {
         // A harness wake is not a line the person typed: it has no user
         // mark, carries no attachments or slash commands, and is drawn
         // as what activated the harness rather than as the full prompt
-        // the model received.
+        // the model received. One that reached a turn already running
+        // activated nothing, so it is a feedback message that says what happened.
+        self.reply = None;
         let (kind, text) = match trigger {
+            Some(trigger) if steered => match ended_caption(&trigger) {
+                Some(text) => (NoteKind::Feedback, text),
+                None => return false,
+            },
             Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
-            None => (NoteKind::Remark, content),
+            None => (NoteKind::Feedback, content),
         };
         self.push_block(Block::Note { kind, text });
+        true
+    }
+
+    /// What agents answered, one block for each.
+    fn agent_report(&mut self, content: &str, agents: &[ReportedAgent]) -> bool {
+        // Words this build cannot split are still an agent's words, and are shown
+        // as that rather than left out.
+        let answers = answers(content, agents).unwrap_or_else(|| {
+            let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
+            vec![(ids.join(", "), content)]
+        });
+        for (id, words) in answers {
+            let ended = self
+                .agents
+                .get_mut(&id)
+                .and_then(|agent| agent.ended.pop_front());
+            let state = ended.map(|(state, _)| state);
+            self.push_block(Block::Report {
+                title: format!("{} {}", self.agent_name(&id), how_it_ended(state)),
+                words: words.trim().to_owned(),
+                state,
+                took_ms: ended.and_then(|(_, took)| took),
+                expanded: false,
+            });
+        }
         self.reply = None;
         true
+    }
+
+    /// What agent `id` is called. One that was given no name has only its number: core
+    /// labels it `agent`, which would not tell two of them apart.
+    fn agent_name(&self, id: &str) -> String {
+        match self.agents.get(id).map(|agent| agent.label.as_str()) {
+            None | Some("" | "agent") => format!("Agent {id}"),
+            Some(label) => format!("{label} agent"),
+        }
     }
 
     /// A committed line: the person's words, with the skills and files it carried.
@@ -861,6 +1139,7 @@ impl Conversation {
                 ran: true,
                 files,
                 attachments,
+                marks: Vec::new(),
             });
             for note in notes {
                 self.emit_warning(note);
@@ -1015,6 +1294,9 @@ impl Conversation {
             person,
             questions: 0,
             background_jobs: 0,
+            mcp_calls: 0,
+            agents_started: 0,
+            agents_completed: 0,
         };
         match self.started_call(&tool.call_id) {
             Some(at) => {
@@ -1199,7 +1481,7 @@ impl Conversation {
         // at, because nothing else on the surface says the workspace may
         // still be changing under it.
         match outcome {
-            ReapOutcome::Stopped => self.remark(format!(
+            ReapOutcome::Stopped => self.feedback(format!(
                 "stopped the command {owner} left running (process group {pid})"
             )),
             ReapOutcome::Unverified => {
@@ -1225,7 +1507,9 @@ impl Conversation {
         reason: TurnReason,
         stopped_by: Option<StoppedBy>,
     ) -> bool {
-        self.approval = None;
+        if self.approval.take().is_some() {
+            self.stand_permission();
+        }
         self.clear_questions();
         // What the turn did not read, the session runs next as turns of
         // their own, ahead of what was queued behind it. The dock says the
@@ -1247,6 +1531,7 @@ impl Conversation {
         if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
             self.turn = None;
             self.turn_start = self.blocks.len();
+            self.drop_call_permissions();
             self.drop_composing();
             self.finish_reply();
             self.turn_since = None;
@@ -1350,6 +1635,9 @@ impl Conversation {
     /// Put the next queued owner question on screen once nothing more urgent is
     /// there, keeping its draft (if one was already started) untouched.
     pub(crate) fn show_next_question(&mut self) {
+        // A box in front has just closed, so a permission question behind it is on
+        // screen from now.
+        self.stand_permission();
         if self.question.is_some() || self.approval.is_some() {
             return;
         }
@@ -1371,11 +1659,11 @@ impl Conversation {
         self.questions.clear();
     }
 
-    /// Count a nested `job start` invocation against the call that hosted it.
+    /// Count a nested invocation against the call that hosted it.
     ///
     /// The invocation can close just after its bash call has finished, so both a
     /// running and a succeeded call are still eligible.
-    pub(crate) fn count_background_job(&mut self, call_id: &CallId) -> bool {
+    fn count_nested(&mut self, call_id: &CallId, kind: Nested) -> bool {
         let Some(at) = self.blocks.iter().rposition(|block| {
             matches!(block, Block::Tool(tool)
                 if &tool.call_id == call_id
@@ -1387,7 +1675,12 @@ impl Conversation {
         let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
             return false;
         };
-        tool.background_jobs += 1;
+        match kind {
+            Nested::JobStart => tool.background_jobs += 1,
+            Nested::McpCall => tool.mcp_calls += 1,
+            Nested::AgentStart => tool.agents_started += 1,
+            Nested::AgentRun => tool.agents_completed += 1,
+        }
         self.touch(at);
         true
     }
@@ -1578,6 +1871,9 @@ impl Conversation {
                     person: false,
                     questions: 0,
                     background_jobs: 0,
+                    mcp_calls: 0,
+                    agents_started: 0,
+                    agents_completed: 0,
                 }));
                 self.mark(self.blocks.len());
                 true
@@ -1639,6 +1935,7 @@ impl Conversation {
             self.expanded_group = shifted(self.expanded_group, at);
         }
         self.command = shifted(self.command, at);
+        self.compacting.shift(at);
         if self.turn_start > at {
             self.turn_start -= 1;
         }
@@ -1793,8 +2090,73 @@ impl Conversation {
 
     /// The machine saying what it did to itself — a session started, a leftover
     /// command stopped — rather than anything the person has to act on.
-    pub(crate) fn remark(&mut self, text: impl Into<String>) {
-        self.note(NoteKind::Remark, text);
+    pub(crate) fn feedback(&mut self, text: impl Into<String>) {
+        self.note(NoteKind::Feedback, text);
+    }
+
+    /// A compaction is running: one note, which its outcome takes the place of.
+    pub(crate) fn compaction_running(&mut self, by: Compactor, text: impl Into<String>) {
+        if self.compacting.of(by).is_none() {
+            let at = self.blocks.len();
+            self.note(NoteKind::Compaction, text);
+            *self.compacting.of(by) = Some(at);
+        }
+    }
+
+    /// What a compaction came to, where the note that said it was running stood.
+    pub(crate) fn compacted(&mut self, by: Compactor, text: impl Into<String>) {
+        let text = text.into();
+        let note = Block::Note {
+            kind: NoteKind::Compaction,
+            text: text.clone(),
+        };
+        if !self.settle_compaction(by, note) {
+            self.note(NoteKind::Compaction, text);
+        }
+    }
+
+    /// Why a compaction failed, where the note that said it was running stood.
+    pub(crate) fn compaction_failed(&mut self, by: Compactor, message: String, hint: String) {
+        let warning = Block::Warning {
+            message: message.clone(),
+            hint: hint.clone(),
+        };
+        if !self.settle_compaction(by, warning) {
+            self.warning(message, hint);
+        }
+    }
+
+    /// Say that a compaction still running was cancelled. Says whether one was.
+    pub(crate) fn compaction_cancelled(&mut self, by: Compactor) -> bool {
+        let note = Block::Note {
+            kind: NoteKind::Compaction,
+            text: "Compaction cancelled; nothing was changed.".to_owned(),
+        };
+        self.settle_compaction(by, note)
+    }
+
+    /// The command that said it was compacting is over and never said how it went.
+    pub(crate) fn compaction_abandoned(&mut self) {
+        let note = Block::Note {
+            kind: NoteKind::Compaction,
+            text: "Compaction stopped before it finished.".to_owned(),
+        };
+        self.settle_compaction(Compactor::Command, note);
+    }
+
+    /// Put `block` where the running note stands. `false` when none is.
+    fn settle_compaction(&mut self, by: Compactor, block: Block) -> bool {
+        let Some(at) = self.compacting.of(by).take() else {
+            return false;
+        };
+        self.preserve(at);
+        let Some(running) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        *running = block;
+        // A warning takes more rows than the note did, so what follows moves too.
+        self.mark(at);
+        true
     }
 
     /// The surface is waiting on the person, and says so in its own mark.

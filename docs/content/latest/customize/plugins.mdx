@@ -24,6 +24,7 @@ The default build includes these plugins:
 | [`worktree`](/reference/built-in-plugins/worktree/) | On | `/worktree`, `/branch`, and git worktrees for sessions |
 | [`checkpoints`](/reference/built-in-plugins/checkpoints/) | On | A restore point for each change to your checkout, and `/undo` |
 | [`jobs`](/reference/built-in-plugins/jobs/) | On | Background jobs: the `job` command, `/jobs`, and job records |
+| [`agents`](/reference/built-in-plugins/agents/) | On | [Agents](/docs/use/agents/): the `agent` command, `/agents`, and [custom agents](/docs/customize/agents/) |
 | [`btw`](/reference/built-in-plugins/btw/) | On | `/btw`, a side question answered in a box that leaves no trace |
 | [`compaction`](/reference/built-in-plugins/compaction/) | On | `/compact`, the compaction policy, and optional automatic compaction |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | On | Turn, request, token, and cost limits, and `servo usage` |
@@ -84,6 +85,8 @@ Some plugins change more than one command when disabled:
 - `context_files`: removes repository context files from the prompt.
 - `jobs`: removes the `job` command, `/jobs`, and the plugin's hooks and
   metadata. Background jobs still run and are still picked up on resume.
+- `agents`: removes the `agent` command and definitions, and `servo run --agent` is
+  refused. `/agents` in the terminal still shows the agents a session has.
 - `hooks`: removes your configured handlers while built-in plugin hooks stay
   active.
 

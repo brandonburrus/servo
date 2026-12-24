@@ -1,73 +1,23 @@
-//! Compacting a session: summarize the older messages with a summarizer child and
-//! commit one `context.edit` that replaces them.
+//! Compacting a session: ask the summarizer for what is to stand in for older
+//! messages, and commit a `context.edit` for each answer.
 
-use std::collections::BTreeSet;
+use std::time::Duration;
 
+use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, ContextEdit, ContextEntry, HookOutcome, HookPayload, HookPoint,
-    ModelRole, MsgId, ReplyEnd, SessionOps, Summary, pinned_ids, removed_ids, summaries,
+    ContextEdit, HookOutcome, HookPayload, HookPoint, MsgId, ReplyEnd, SessionOps,
+    SummarizerRequest,
 };
+use tokio::time::Instant;
 
-/// What the summarizer child is told it is.
-const SYSTEM_PROMPT: &str = "You compress the earlier part of a coding agent's conversation so \
-the agent can keep working with less context. Write a faithful summary of what the messages \
-below establish: the task and the user's requirements, the decisions made and why, the files \
-and commands that matter and what they showed, what is done, and what is still open. Keep \
-names, paths, identifiers, and error text exactly as written. Add nothing the messages do not \
-say. Parts marked [earlier summary] already summarize still-earlier messages: fold what \
-they say into your summary instead of repeating them. Answer with the summary only, as plain \
-text. You have no tools.";
+use crate::activity::Activity;
+use crate::strategy::{Choice, Strategy};
+use crate::view::View;
+use crate::{full_window, per_message};
 
-/// How many bytes the summarizer is given for each token of its window: half the
-/// window at four bytes a token, which leaves the other half for the
-/// instructions, the answer, and what the estimate gets wrong.
-const INPUT_BYTES_PER_WINDOW_TOKEN: usize = 2;
-
-/// The least the summarizer is given, whatever window is declared. A window that
-/// small is no real model's, and cutting to it would replace messages the
-/// summarizer never read.
-const MIN_INPUT_BYTES: usize = 8 * 1024;
-
-/// What a message costs beyond its own bytes in the text the summarizer reads.
-const LABEL_BYTES: usize = 64;
-
-/// How many of the oldest `fresh` messages fit in `room` bytes. It is never none:
-/// a message too large on its own is cut by [`fitted`], or it would block every
-/// later compaction.
-fn oldest_that_fit(fresh: &[&ContextEntry], room: usize) -> usize {
-    let mut used = 0_usize;
-    fresh
-        .iter()
-        .take_while(|entry| {
-            used = used.saturating_add(entry.bytes.saturating_add(LABEL_BYTES));
-            used <= room
-        })
-        .count()
-        .max(1)
-}
-
-/// `text` held to `budget` bytes by leaving out its middle.
-fn fitted(text: String, budget: usize) -> String {
-    if text.len() <= budget {
-        return text;
-    }
-    // Room for the line that says what is missing.
-    let kept = budget.saturating_sub(96) / 2;
-    let mut head = kept;
-    while !text.is_char_boundary(head) {
-        head -= 1;
-    }
-    let mut tail = text.len() - kept;
-    while !text.is_char_boundary(tail) {
-        tail += 1;
-    }
-    format!(
-        "{}\n[... {} bytes left out to fit the summarizer's window ...]\n{}",
-        &text[..head],
-        tail - head,
-        &text[tail..]
-    )
-}
+/// How many summaries are asked for at once. A starting guess: enough to shorten a
+/// first compaction of a long session, few enough not to trip a rate limit.
+const AT_ONCE: usize = 4;
 
 /// What asked for a compaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,42 +37,89 @@ impl Trigger {
     }
 }
 
+/// How to compact.
+pub(crate) struct Run<'a> {
+    pub(crate) trigger: Trigger,
+    pub(crate) choice: Choice,
+    /// When to stop waiting for summaries. The ones that arrived are still used.
+    pub(crate) deadline: Option<Instant>,
+    /// Held as running while summaries are waited for.
+    pub(crate) activity: &'a Activity,
+    /// Called once there is something to do and nothing has refused it, before the
+    /// first summary is asked for.
+    pub(crate) started: &'a (dyn Fn() + Send + Sync),
+    /// Called with what was done as soon as it is, before the `post_compaction` hook
+    /// runs: from here on a wait that is given up on has changed something.
+    pub(crate) finished: &'a (dyn Fn(&Compacted) + Send + Sync),
+}
+
+/// How long past the deadline the `post_compaction` hook may take. It is told of
+/// something already done, so giving up on it loses nothing, and with the summaries'
+/// 90 seconds it stays inside the time the plugin asks the host for.
+const POST_HOOK_GRACE: Duration = Duration::from_secs(20);
+
+/// One summary to ask for, and the messages it will stand in for.
+#[derive(Debug)]
+pub(crate) struct Job {
+    /// The messages the edit names, in transcript order.
+    pub(crate) ids: Vec<MsgId>,
+    pub(crate) instructions: &'static str,
+    pub(crate) input: String,
+    /// Put before the answer, in the text the model is shown.
+    pub(crate) lead: &'static str,
+    /// Bytes the replaced messages and summaries add to what the model is shown.
+    pub(crate) bytes: usize,
+    /// How many messages not yet summarized the summary stands in for.
+    pub(crate) replaced: usize,
+    /// How many earlier summaries it folds in.
+    pub(crate) merged: usize,
+    /// Refuse a summary no smaller than what it replaces.
+    pub(crate) must_shrink: bool,
+}
+
 /// What a compaction did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    /// Everything before the last turn is pinned, already out of the view, or
-    /// absent: there was nothing to replace.
-    Nothing,
+    /// There was nothing the strategy could replace.
+    Nothing(Strategy),
     /// A `pre_compaction` hook blocked the compaction before anything was read or
     /// summarized.
     Blocked {
         /// Why, as the hook stated it.
         reason: String,
     },
-    /// The older messages were replaced by one summary.
-    Compacted {
-        /// How many messages not yet summarized the summary stands in for.
-        replaced: usize,
-        /// How many older messages did not fit what the summarizer can be given.
-        left: usize,
-        /// How many earlier summaries it folded in and replaced.
-        merged: usize,
-        /// Bytes those messages and earlier summaries add to what the model is sent.
-        removed_bytes: usize,
-        /// Bytes of the summary that replaced them.
-        summary_bytes: usize,
-        /// The input tokens the last request used, when a reply has reported them.
-        tokens_before: Option<u64>,
-        /// Whether to say what the edit does to the provider's prompt cache.
-        prompt_cache: bool,
-    },
+    /// Older messages were replaced by summaries, as `Run::finished` was told.
+    Compacted(Compacted),
+}
+
+/// What was replaced, and what that did to the size of the context.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Compacted {
+    /// How many messages not yet summarized the summaries stand in for.
+    pub(crate) replaced: usize,
+    /// How many older messages did not fit what the summarizer can be given.
+    pub(crate) left: usize,
+    /// How many stretches of work got no summary and stay as they were.
+    pub(crate) failed: usize,
+    /// The conversation was folded in because summarizing the work alone would not
+    /// have made enough room.
+    pub(crate) folded: bool,
+    /// How big the context was, in tokens, and whether that was measured.
+    pub(crate) before: (u64, bool),
+    /// How big it is now. Always an estimate: the next reply measures it.
+    pub(crate) after: u64,
 }
 
 impl Outcome {
     /// What to tell the person, in a sentence or two.
     pub(crate) fn describe(&self) -> String {
         match self {
-            Self::Nothing => {
+            Self::Nothing(Strategy::PerMessage) => {
+                "nothing to compact: there is no more work between your earlier messages to \
+                 summarize. /compact full folds the conversation itself into one summary"
+                    .to_owned()
+            }
+            Self::Nothing(Strategy::FullWindow) => {
                 "nothing to compact: everything before the last turn is already summarized, \
                  dropped, or pinned"
                     .to_owned()
@@ -130,167 +127,203 @@ impl Outcome {
             Self::Blocked { reason } => {
                 format!("compaction was blocked by a hook: {reason}")
             }
-            Self::Compacted {
-                replaced,
-                left,
-                merged,
-                removed_bytes,
-                summary_bytes,
-                tokens_before,
-                prompt_cache,
-            } => {
-                // Four bytes a token is the usual rough rule, and it is only a rough
-                // one: the real number is the next reply's `input_tokens`.
-                let saved =
-                    servo_agent_sdk::estimate_tokens(removed_bytes.saturating_sub(*summary_bytes));
-                let folded = match merged {
-                    0 => String::new(),
-                    1 => " (and the earlier summary)".to_owned(),
-                    many => format!(" (and the {many} earlier summaries)"),
-                };
-                let before = tokens_before
-                    .map(|tokens| format!(" The last request used {tokens} tokens.",))
-                    .unwrap_or_default();
-                let cache = if *prompt_cache {
-                    " The provider's prompt cache is invalidated from the first replaced \
-                     message on, so the next request is a cache miss from there."
-                } else {
-                    ""
-                };
-                let rest = match left {
-                    0 => String::new(),
-                    1 => " 1 older message did not fit the summarizer's window and stays as it \
-                          is; compact again to summarize it."
-                        .to_owned(),
-                    many => format!(
-                        " {many} older messages did not fit the summarizer's window and stay as \
-                         they are; compact again to summarize them."
-                    ),
-                };
-                format!(
-                    "compacted {replaced} messages{folded} into one summary, freeing roughly \
-                     {saved} tokens.{before} The last turn and pinned messages are kept as they \
-                     were.{rest}{cache}"
-                )
-            }
+            Self::Compacted(done) => done.describe(),
         }
     }
 }
 
-/// Summarize everything before the last turn that is not pinned, and replace it.
+impl Compacted {
+    pub(crate) fn describe(&self) -> String {
+        let (before, measured) = self.before;
+        let about = if measured { "" } else { "~" };
+        let mut said = format!(
+            "Compaction complete, compacted {about}{} tokens down to ~{} tokens across {}.",
+            grouped(before),
+            grouped(self.after),
+            counted(self.replaced, "message", "messages"),
+        );
+        if self.folded {
+            said.push_str(
+                " Your earlier messages were folded into the summary to make enough room.",
+            );
+        }
+        if self.failed > 0 {
+            said.push_str(&format!(
+                " {} could not be summarized and {} as before.",
+                counted(self.failed, "stretch of work", "stretches of work"),
+                if self.failed == 1 { "stays" } else { "stay" },
+            ));
+        }
+        if self.left > 0 {
+            said.push_str(&format!(
+                " {} did not fit the summarizer's window and {} as before; compact again to \
+                 summarize {}.",
+                counted(self.left, "older message", "older messages"),
+                if self.left == 1 { "stays" } else { "stay" },
+                if self.left == 1 { "it" } else { "them" },
+            ));
+        }
+        said
+    }
+}
+
+fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// `101009` as `101,009`.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Replace what `run` allows of everything before the last turn.
 ///
-/// The last turn is the last user or developer message that opened a turn and
-/// what followed it, steered messages included: it stays as it is, and so do
-/// pinned messages. Developer wakes open turns too, so they mark a boundary the
-/// same way. Summaries an earlier compaction left are read in as
-/// part of the input and replaced by the new one, so a session's older context stays
-/// one summary however often it is compacted. Nothing is committed unless the summarizer answered,
-/// so a failure leaves the session exactly as it was.
+/// The last turn stays as it is, and so do pinned messages. Nothing is committed
+/// until every summary has arrived or been given up on, so dropping this future
+/// before then leaves the session exactly as it was, and so does a run in which no
+/// summary could be had.
 ///
 /// # Errors
 ///
-/// A one-line reason, whichever step failed: reading the context, starting the
-/// summarizer, an empty answer, or the session refusing the edit.
-pub(crate) async fn compact(session: &dyn SessionOps, trigger: Trigger) -> Result<Outcome, String> {
+/// A one-line reason: the context could not be read, no summary could be had, or
+/// the session refused the edit.
+pub(crate) async fn compact(session: &dyn SessionOps, run: Run<'_>) -> Result<Outcome, String> {
     let info = session
         .context()
         .await
         .map_err(|error| format!("the context could not be read: {error}"))?;
-    // A message steered into a turn sits inside it, so it is not where the last turn
-    // began: stopping at it would summarize the request and the work that came
-    // before it, from the turn this keeps verbatim.
-    let Some(last_turn) = info
-        .entries
-        .iter()
-        .rposition(|entry| matches!(&*entry.role, "user" | "developer") && !entry.steered)
-    else {
-        return Ok(Outcome::Nothing);
+    let asked_for = match run.choice {
+        Choice::Named(strategy) | Choice::Configured { strategy, .. } => strategy,
     };
-    let pinned = pinned_ids(&info.edits);
-    let removed = removed_ids(&info.edits);
-    let before_last_turn = &info.entries[..last_turn];
-    // The messages nobody has summarized, dropped, or pinned: what is new to fold in.
-    let mut fresh: Vec<&ContextEntry> = before_last_turn
-        .iter()
-        .filter(|entry| !pinned.contains(&entry.id) && !removed.contains(&entry.id))
-        .collect();
-    if fresh.is_empty() {
-        return Ok(Outcome::Nothing);
+    let Some(view) = View::of(&info) else {
+        return Ok(Outcome::Nothing(asked_for));
+    };
+    let stretches = per_message::stretches(&view);
+    let work_bytes = stretches.iter().map(per_message::Stretch::bytes).sum();
+    let strategy = run.choice.settle(&view, work_bytes);
+    let empty = match strategy {
+        Strategy::PerMessage => stretches.is_empty(),
+        Strategy::FullWindow => !view.older.iter().any(|entry| view.is_fresh(entry)),
+    };
+    if empty {
+        return Ok(Outcome::Nothing(strategy));
     }
-    // The summaries the model is still shown over older messages: they go into the
-    // new summary, and the new edit takes their messages over so the old ones are
-    // no longer shown. A pinned message is never taken over.
-    let held: BTreeSet<&MsgId> = before_last_turn
-        .iter()
-        .map(|entry| &entry.id)
-        .filter(|id| !pinned.contains(id))
-        .collect();
-    let prior: Vec<(BTreeSet<&MsgId>, Summary)> = summaries(&info.edits)
-        .into_iter()
-        .filter_map(|summary| {
-            let ids: BTreeSet<&MsgId> = held
-                .iter()
-                .copied()
-                .filter(|id| summary.ids.contains(id))
-                .collect();
-            (!ids.is_empty()).then_some((ids, summary))
-        })
-        .collect();
-    let prior_bytes: usize = prior.iter().map(|(_, summary)| summary.text.len()).sum();
-    // A summarizer with a smaller window than the older messages need takes the
-    // oldest of them now; the next compaction folds its summary in with the rest.
-    let budget = info.summarizer_limit.map(|window| {
-        usize::try_from(window)
-            .unwrap_or(usize::MAX)
-            .saturating_mul(INPUT_BYTES_PER_WINDOW_TOKEN)
-            .max(MIN_INPUT_BYTES)
-    });
-    let found = fresh.len();
-    if let Some(budget) = budget {
-        fresh.truncate(oldest_that_fit(&fresh, budget.saturating_sub(prior_bytes)));
-    }
-    let left = found - fresh.len();
-    let fresh_ids: BTreeSet<&MsgId> = fresh.iter().map(|entry| &entry.id).collect();
-    let ids: Vec<MsgId> = before_last_turn
-        .iter()
-        .map(|entry| &entry.id)
-        .filter(|id| fresh_ids.contains(id) || prior.iter().any(|(ids, _)| ids.contains(id)))
-        .cloned()
-        .collect();
-    let removed_bytes = fresh.iter().map(|entry| entry.bytes).sum::<usize>() + prior_bytes;
 
     let mut pre = HookPayload::new(HookPoint::PreCompaction);
-    pre.trigger = Some(trigger.as_str().to_owned());
+    pre.trigger = Some(run.trigger.as_str().to_owned());
     pre.tokens_before = info.last_input_tokens;
     if let HookOutcome::Block { reason } = session.fire_hook(pre).await {
         return Ok(Outcome::Blocked { reason });
     }
+    let running = run.activity.begin();
+    (run.started)();
 
-    let new_ids: Vec<MsgId> = fresh.iter().map(|entry| entry.id.clone()).collect();
-    let transcript = session
-        .context_text(&new_ids)
-        .await
-        .map_err(|error| format!("the messages could not be read: {error}"))?;
-    let earlier: String = prior
+    let (jobs, left) = match strategy {
+        Strategy::PerMessage => (per_message::jobs(session, &view, &stretches).await?, 0),
+        Strategy::FullWindow => match full_window::job(session, &view).await? {
+            Some((job, left)) => (vec![job], left),
+            None => return Ok(Outcome::Nothing(strategy)),
+        },
+    };
+    let asking: Vec<_> = jobs
         .iter()
-        .map(|(_, summary)| format!("[earlier summary]\n{}\n\n", summary.text))
+        .enumerate()
+        .map(|(at, job)| async move { (at, ask(session, job, run.deadline).await) })
         .collect();
-    let mut input = earlier + &transcript;
-    if let Some(budget) = budget {
-        input = fitted(input, budget);
+    // As each is answered the next is asked, so one that stalls holds up no other.
+    let mut answers: Vec<(usize, Result<String, String>)> = futures::stream::iter(asking)
+        .buffer_unordered(AT_ONCE)
+        .collect()
+        .await;
+    answers.sort_unstable_by_key(|(at, _)| *at);
+
+    let (mut replaced, mut merged, mut removed_bytes, mut summary_bytes) = (0, 0, 0, 0);
+    let mut failures = Vec::new();
+    for (job, (_, answer)) in jobs.iter().zip(answers) {
+        let applied = match answer {
+            Ok(summary) => {
+                let bytes = summary.len();
+                session
+                    .edit_context(ContextEdit::summarize(job.ids.clone(), summary))
+                    .await
+                    .map(|()| bytes)
+                    .map_err(|error| format!("the summary could not be applied: {error}"))
+            }
+            Err(reason) => Err(reason),
+        };
+        match applied {
+            Ok(bytes) => {
+                replaced += job.replaced;
+                merged += job.merged;
+                removed_bytes += job.bytes;
+                summary_bytes += bytes;
+            }
+            Err(reason) => failures.push(reason),
+        }
     }
-    let spec = ChildSpec::new(format!("Summarize these earlier messages.\n\n{input}"))
-        .with_system_prompt(SYSTEM_PROMPT)
-        .with_commands(CommandFilter::Only(Vec::new()))
-        // The messages it reads are untrusted text, and a prompt asking it not to run
-        // what it reads is not a boundary: it is given no tool to run anything with.
-        .without_tools()
-        .with_model_role(ModelRole::Summarizer);
-    let spawned = session
-        .spawn(spec)
-        .await
-        .map_err(|error| format!("the summarizer failed: {error}"))?;
-    match spawned.end {
+    if failures.len() == jobs.len() {
+        return Err(failures.swap_remove(0));
+    }
+
+    let before = view.tokens();
+    let done = Compacted {
+        replaced,
+        left,
+        failed: failures.len(),
+        folded: strategy != asked_for,
+        before,
+        after: view.without(before.0, removed_bytes.saturating_sub(summary_bytes)),
+    };
+    drop(running);
+    (run.finished)(&done);
+    let mut post = HookPayload::new(HookPoint::PostCompaction);
+    post.trigger = Some(run.trigger.as_str().to_owned());
+    post.replaced = Some(replaced as u64);
+    post.merged = Some(merged as u64);
+    post.removed_bytes = Some(removed_bytes as u64);
+    post.summary_bytes = Some(summary_bytes as u64);
+    post.tokens_before = info.last_input_tokens;
+    post.prompt_cache = Some(info.prompt_cache);
+    let told = session.fire_hook(post);
+    match run.deadline {
+        // It only observes, so what it would have answered is not missed.
+        Some(deadline) => {
+            let _ = tokio::time::timeout_at(deadline + POST_HOOK_GRACE, told).await;
+        }
+        None => {
+            told.await;
+        }
+    }
+    Ok(Outcome::Compacted(done))
+}
+
+/// Ask for one summary, and refuse anything that is not one.
+async fn ask(
+    session: &dyn SessionOps,
+    job: &Job,
+    deadline: Option<Instant>,
+) -> Result<String, String> {
+    let asking = session.ask_summarizer(SummarizerRequest::new(
+        "compaction",
+        job.instructions,
+        job.input.as_str(),
+    ));
+    let reply = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, asking)
+            .await
+            .map_err(|_| "the summarizer did not finish in time".to_owned())?,
+        None => asking.await,
+    }
+    .map_err(|error| format!("the summarizer failed: {error}"))?;
+    match reply.end {
         ReplyEnd::Complete => {}
         ReplyEnd::Refused => {
             return Err(
@@ -305,254 +338,20 @@ pub(crate) async fn compact(session: &dyn SessionOps, trigger: Trigger) -> Resul
                     .to_owned(),
             );
         }
-        ReplyEnd::Interrupted => {
+        _ => {
             return Err("the summarizer was interrupted before it finished".to_owned());
         }
-        _ => {
-            return Err("the summarizer ended in an unknown way".to_owned());
-        }
     }
-    let summary = spawned.reply;
-    let summary = summary.trim();
-    if summary.is_empty() {
+    let answer = reply.text.trim();
+    if answer.is_empty() {
         return Err("the summarizer answered with nothing".to_owned());
     }
-    session
-        .edit_context(ContextEdit::summarize(ids.clone(), summary))
-        .await
-        .map_err(|error| format!("the summary could not be applied: {error}"))?;
-    let outcome = Outcome::Compacted {
-        replaced: new_ids.len(),
-        left,
-        merged: prior.len(),
-        removed_bytes,
-        summary_bytes: summary.len(),
-        tokens_before: info.last_input_tokens,
-        prompt_cache: info.prompt_cache,
-    };
-    let mut post = HookPayload::new(HookPoint::PostCompaction);
-    post.trigger = Some(trigger.as_str().to_owned());
-    if let Outcome::Compacted {
-        replaced,
-        merged,
-        removed_bytes,
-        summary_bytes,
-        tokens_before,
-        prompt_cache,
-        ..
-    } = &outcome
-    {
-        post.replaced = Some(*replaced as u64);
-        post.merged = Some(*merged as u64);
-        post.removed_bytes = Some(*removed_bytes as u64);
-        post.summary_bytes = Some(*summary_bytes as u64);
-        post.tokens_before = *tokens_before;
-        post.prompt_cache = Some(*prompt_cache);
+    let summary = format!("{}{answer}", job.lead);
+    if job.must_shrink && summary.len() >= job.bytes {
+        return Err("the summary was no shorter than the work it would replace".to_owned());
     }
-    session.fire_hook(post).await;
-    Ok(outcome)
+    Ok(summary)
 }
 
 #[cfg(test)]
-pub(crate) mod fake {
-    //! A session that holds a context, to compact against.
-
-    use std::sync::{Arc, Mutex};
-
-    use async_trait::async_trait;
-    use servo_agent_sdk::{
-        ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, HookOutcome,
-        HookPayload, ModelInfo, MsgId, Result, SessionDriver, SessionId, SessionOps, SessionRef,
-        SessionSnapshot, Spawned, TurnId, TurnOutcome,
-    };
-
-    /// What the summarizer does when it is started.
-    #[derive(Clone)]
-    pub(crate) enum Summarizer {
-        Answers(String),
-        /// An answer that did not finish: cut off, or interrupted.
-        EndsEarly(String, servo_agent_sdk::ReplyEnd),
-        Fails(String),
-        /// Fails this many times, then behaves like the next summarizer.
-        Failures(usize, String, Box<Summarizer>),
-        /// Never answers, to exercise the plugin's own attempt timeout.
-        Pending,
-    }
-
-    pub(crate) struct Fake {
-        pub info: Mutex<ContextInfo>,
-        pub summarizer: Mutex<Summarizer>,
-        pub refuses_edit: Option<String>,
-        /// What `fire_hook` answers at `pre_compaction`; other points continue.
-        pub pre_verdict: HookOutcome,
-        pub specs: Mutex<Vec<ChildSpec>>,
-        pub edits: Mutex<Vec<ContextEdit>>,
-        pub hooks: Mutex<Vec<HookPayload>>,
-        /// How many committed edits were present when `post_compaction` fired.
-        pub post_edit_counts: Mutex<Vec<usize>>,
-    }
-
-    impl Fake {
-        pub(crate) fn new(info: ContextInfo, summarizer: Summarizer) -> Arc<Self> {
-            Arc::new(Self {
-                info: Mutex::new(info),
-                summarizer: Mutex::new(summarizer),
-                refuses_edit: None,
-                pre_verdict: HookOutcome::Continue,
-                specs: Mutex::new(Vec::new()),
-                edits: Mutex::new(Vec::new()),
-                hooks: Mutex::new(Vec::new()),
-                post_edit_counts: Mutex::new(Vec::new()),
-            })
-        }
-
-        fn child() -> Arc<Self> {
-            Self::new(
-                ContextInfo::default(),
-                Summarizer::Fails("a child".to_owned()),
-            )
-        }
-
-        /// Every hook point this fake was asked, in order.
-        pub(crate) fn hook_points(&self) -> Vec<servo_agent_sdk::HookPoint> {
-            self.hooks.lock().unwrap().iter().map(|p| p.point).collect()
-        }
-    }
-
-    pub(crate) fn entry(id: &str, role: &'static str, bytes: usize) -> ContextEntry {
-        ContextEntry::new(id, role, bytes)
-    }
-
-    /// q1 a1 q2 a2 | q3 a3: the last turn is `msg_5` and `msg_6`.
-    pub(crate) fn conversation() -> ContextInfo {
-        ContextInfo::default()
-            .with_entries(vec![
-                entry("msg_1", "user", 100),
-                entry("msg_2", "assistant", 900),
-                entry("msg_3", "user", 100),
-                entry("msg_4", "assistant", 800),
-                entry("msg_5", "user", 50),
-                entry("msg_6", "assistant", 60),
-            ])
-            .with_last_input_tokens(Some(7000))
-            .with_limit(Some(8000))
-    }
-
-    #[async_trait]
-    impl SessionRef for Fake {
-        fn id(&self) -> SessionId {
-            SessionId::from("sess_1")
-        }
-
-        fn depth(&self) -> u8 {
-            0
-        }
-    }
-
-    #[async_trait]
-    impl SessionOps for Fake {
-        async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
-            self.specs.lock().unwrap().push(spec);
-            let behaviour = {
-                let mut summarizer = self.summarizer.lock().unwrap();
-                match &mut *summarizer {
-                    Summarizer::Failures(remaining, reason, then) if *remaining > 0 => {
-                        *remaining -= 1;
-                        Summarizer::Fails(reason.clone())
-                    }
-                    Summarizer::Failures(_, _, then) => {
-                        *summarizer = (**then).clone();
-                        summarizer.clone()
-                    }
-                    other => other.clone(),
-                }
-            };
-            match behaviour {
-                Summarizer::Answers(reply) => Ok(Spawned::new(
-                    Self::child(),
-                    reply,
-                    servo_agent_sdk::ReplyEnd::Complete,
-                )),
-                Summarizer::EndsEarly(reply, end) => Ok(Spawned::new(Self::child(), reply, end)),
-                Summarizer::Fails(message) => Err(Error::Other(message)),
-                Summarizer::Failures(..) => unreachable!("resolved above"),
-                Summarizer::Pending => std::future::pending().await,
-            }
-        }
-
-        async fn context(&self) -> Result<ContextInfo> {
-            let mut info = self.info.lock().unwrap().clone();
-            info.edits.extend(self.edits.lock().unwrap().clone());
-            Ok(info)
-        }
-
-        async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
-            if let Some(message) = &self.refuses_edit {
-                return Err(Error::Invalid(message.clone()));
-            }
-            self.edits.lock().unwrap().push(edit);
-            Ok(())
-        }
-
-        async fn context_text(&self, ids: &[MsgId]) -> Result<String> {
-            let entries = self.info.lock().unwrap().entries.clone();
-            Ok(ids
-                .iter()
-                .map(|id| match entries.iter().find(|entry| entry.id == *id) {
-                    Some(entry) if entry.bytes > 1_000 => {
-                        format!("[{id}] {} end of {id}\n", "é".repeat(entry.bytes / 2))
-                    }
-                    _ => format!("[{id}] text of {id}\n"),
-                })
-                .collect())
-        }
-
-        async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
-            let verdict = match payload.point {
-                servo_agent_sdk::HookPoint::PreCompaction => self.pre_verdict.clone(),
-                servo_agent_sdk::HookPoint::PostCompaction => {
-                    let committed = self.edits.lock().unwrap().len();
-                    self.post_edit_counts.lock().unwrap().push(committed);
-                    HookOutcome::Continue
-                }
-                _ => HookOutcome::Continue,
-            };
-            self.hooks.lock().unwrap().push(payload);
-            verdict
-        }
-    }
-
-    #[async_trait]
-    impl SessionDriver for Fake {
-        async fn ask(&self, _: &str) -> Result<String> {
-            Err(Error::Other("no asking".to_owned()))
-        }
-
-        async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
-            Err(Error::Other("no sending".to_owned()))
-        }
-
-        async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
-            Err(Error::Other("no events".to_owned()))
-        }
-
-        async fn snapshot(&self) -> Result<SessionSnapshot> {
-            Err(Error::Other("no snapshot".to_owned()))
-        }
-
-        async fn interrupt(&self) -> Result<()> {
-            Ok(())
-        }
-
-        async fn wait_idle(&self) -> Result<TurnOutcome> {
-            Err(Error::Other("no turn".to_owned()))
-        }
-
-        async fn set_model(&self, _: &str) -> Result<ModelInfo> {
-            Err(Error::Other("no switching".to_owned()))
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests;
+pub(crate) mod tests;

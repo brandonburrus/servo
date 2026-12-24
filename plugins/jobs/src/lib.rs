@@ -1,18 +1,22 @@
 //! Background jobs: the `job` command, `/jobs`, and session-job bookkeeping.
 //!
 //! Core supervises session-owned background processes and owns their private,
-//! capped log files. This plugin supplies the model-facing `job` command, the
-//! `/jobs` slash command, the private metadata store under `plugins/jobs/`, and
-//! the session lifecycle hooks that reconcile that store.
+//! capped log files. It holds the session's agents beside them, under the same ids.
+//! This plugin supplies the model-facing `job` command, the `/jobs` slash command,
+//! the private metadata store under `plugins/jobs/`, and the session lifecycle
+//! hooks that reconcile that store.
 //!
 //! See `spec/adr/0036-session-owned-background-jobs.md`.
 
+mod agents;
 mod command;
 mod hooks;
 mod manager;
 mod render;
 mod settings;
 mod slash;
+#[cfg(test)]
+mod stubs;
 
 use std::sync::Arc;
 
@@ -55,6 +59,11 @@ impl Plugin for Jobs {
             registry.register(hook);
         }
         Ok(())
+    }
+
+    #[cfg(feature = "schema")]
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
     }
 }
 

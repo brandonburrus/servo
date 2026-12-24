@@ -88,7 +88,7 @@ others send every thought in the shape they name. Its default is the original be
 on `model.request` when it is not, so an encoder reads the request and never your
 config. The request knobs of a model's `request` object other than `strict_tools`
 arrive in `ModelRequest.params` under their `chat_completions` names. A request on the summarizer
-role (the compaction child's, and the session title's) carries
+role (a compaction summary's, and the session title's) carries
 `"response_format": null` there: send no format for it, including one your endpoint
 configuration would add. An assistant message can carry
 `reasoning_details`, the endpoint's structured reasoning kept verbatim, and a user or
@@ -197,7 +197,8 @@ Three members support
 , and an executor that denies nothing can leave the defaults:
 
 - `ExecChild::denials` reports what the sandbox refused a child, as
-  `Denial { operation, target }`. It is asked once, after a command fails.
+  `Denial { operation, target }`. It is asked once, after a command fails. When an
+  `ask` file entry exists it is asked after a command that succeeded too.
 - `Executor::grant_for` returns the narrowest `Capabilities` (writable paths,
   network access) that would get past all of those denials while every
   protection stays in force, or `None` when no such grant exists.
@@ -206,6 +207,22 @@ Three members support
   an executor that cannot honor a grant must stay confined.
 
 The executor only detects and enforces. The core tool path asks and reruns.
+
+An executor can also hold the owner's
+[file entries](/docs/use/sandbox-and-permissions/#protect-files) while a command
+runs:
+
+- `ExecutorContext::file_rules` lists the `ask` and `deny` entries of
+  `permissions.files` as `FileRule { pattern, access, verdict }`. They add to
+  every other protection and lift none. `PathGlob::resolve` turns a pattern into
+  expressions over absolute paths for the folders in a `PathPlaces`.
+- `SpawnSpec::files` says how they apply to one spawn. `FileAccess::Enforced`
+  holds all of them except `ask` rules on the files in `approved`;
+  `FileAccess::Unrestricted` holds none, for a command the owner typed.
+
+This is separate from `SpawnSpec::grant`, because a granted command's process
+group is ended with its shell. An executor that ignores both leaves file entries
+checked only in the words of a command.
 
 `ProcessExecutor` in the SDK starts children in their own process group, hands
 out a `ProcessSignal` handle, and reaps a guarded group. A sandbox plugin wraps

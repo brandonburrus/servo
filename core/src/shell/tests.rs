@@ -21,11 +21,8 @@ fn shell(root: &Path) -> Shell {
 
 fn call(command: &str, timeout_s: u64) -> ShellCall<'_> {
     ShellCall {
-        call_id: "call_test",
-        command,
-        dir: None,
         timeout_s: Some(timeout_s),
-        grant: None,
+        ..ShellCall::new("call_test", command)
     }
 }
 
@@ -911,11 +908,8 @@ async fn a_missing_dir_runs_nothing() {
     let error = shell(&root)
         .run(
             ShellCall {
-                call_id: "call_missing",
-                command: "exit 7",
                 dir: Some("definitely/not/here"),
-                timeout_s: None,
-                grant: None,
+                ..ShellCall::new("call_missing", "exit 7")
             },
             &CancellationToken::new(),
         )
@@ -934,11 +928,9 @@ async fn a_tilde_dir_expands_to_the_home_directory() {
     let outcome = shell
         .run(
             ShellCall {
-                call_id: "call_home",
-                command: "pwd",
                 dir: Some("~"),
                 timeout_s: Some(30),
-                grant: None,
+                ..ShellCall::new("call_home", "pwd")
             },
             &CancellationToken::new(),
         )
@@ -1065,7 +1057,7 @@ async fn a_saved_output_is_owner_only() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let path = create_new_file(dir.path(), b"secret")
+    let path = create_new_file(dir.path(), SPILL_STEM, b"secret")
         .await
         .expect("the output is saved");
     let mode = std::fs::metadata(&path)
@@ -1161,11 +1153,8 @@ async fn an_output_is_named_by_sequence_not_by_the_call_id() {
     let outcome = shell
         .run(
             ShellCall {
-                call_id: "../../escaped",
-                command: "echo hi",
-                dir: None,
                 timeout_s: Some(30),
-                grant: None,
+                ..ShellCall::new("../../escaped", "echo hi")
             },
             &CancellationToken::new(),
         )
@@ -1190,7 +1179,7 @@ async fn a_spill_number_continues_past_what_is_already_there() {
     std::fs::write(dir.path().join("notes.txt"), b"not a spill").expect("the decoy file");
     std::fs::write(dir.path().join("bash-x.txt"), b"not a number").expect("the decoy file");
 
-    let path = create_new_file(dir.path(), b"eight")
+    let path = create_new_file(dir.path(), SPILL_STEM, b"eight")
         .await
         .expect("the output is saved");
     assert_eq!(path, dir.path().join("bash-8.txt"));
@@ -1209,18 +1198,18 @@ async fn two_spills_keep_their_own_files() {
     // Each command writes a line of its own, so a file that was overwritten is
     // visible in its content.
     let first_call = ShellCall {
-        call_id: "call/a",
-        command: "echo first; for i in $(seq 1 100); do echo line $i; done",
-        dir: None,
         timeout_s: Some(30),
-        grant: None,
+        ..ShellCall::new(
+            "call/a",
+            "echo first; for i in $(seq 1 100); do echo line $i; done",
+        )
     };
     let second_call = ShellCall {
-        call_id: "call_a",
-        command: "echo second; for i in $(seq 1 100); do echo line $i; done",
-        dir: None,
         timeout_s: Some(30),
-        grant: None,
+        ..ShellCall::new(
+            "call_a",
+            "echo second; for i in $(seq 1 100); do echo line $i; done",
+        )
     };
 
     let first = shell

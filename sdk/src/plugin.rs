@@ -23,6 +23,7 @@ use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
+use crate::spend::SpendCap;
 use crate::status::StatusContribution;
 use crate::warning::Warning;
 use crate::{Error, Result};
@@ -48,6 +49,15 @@ pub trait Plugin: Send + Sync + 'static {
     /// host may drive this on a runtime that ends when the load does, so leave no
     /// task or I/O handle behind that a session needs later.
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
+
+    /// The JSON Schema of this plugin's config block, without the host's `disabled`
+    /// and `hook_timeout_s`. `None`, the default, takes any key.
+    ///
+    /// The published config schema is made from it (`settings_schema`, behind the
+    /// `schema` feature, derives it from the type that reads the settings).
+    fn config_schema(&self) -> Option<Value> {
+        None
+    }
 }
 
 /// Permission for one project-scoped plugin entry, bound to its exact definition.
@@ -61,6 +71,8 @@ pub struct ProjectApproval {
     plugin: String,
     entry: String,
     definition_sha256: Sha256Hex,
+    /// The checkout it was given in, when the project inherits it from there.
+    checkout: Option<PathBuf>,
 }
 
 impl ProjectApproval {
@@ -76,7 +88,17 @@ impl ProjectApproval {
             plugin: plugin.into(),
             entry: entry.into(),
             definition_sha256,
+            checkout: None,
         }
+    }
+
+    /// The same approval, given in `checkout` and inherited by the project, a
+    /// linked worktree of it.
+    #[must_use]
+    #[cfg(any(feature = "host", test))]
+    pub fn given_in(mut self, checkout: impl Into<PathBuf>) -> Self {
+        self.checkout = Some(checkout.into());
+        self
     }
 
     /// The plugin whose project-scoped entry is approved.
@@ -309,6 +331,28 @@ impl HostContext {
     #[must_use]
     pub fn approvals(&self) -> &[ProjectApproval] {
         &self.approvals
+    }
+
+    /// Whether an approval this project inherits covers the plugin entry as it
+    /// reads in the checkout the approval was given in: `definition_in` is that
+    /// checkout's digest of the entry, for one that differs by directory, such
+    /// as one with relative paths. An approval given in the project itself never
+    /// matches this way, and untrusted projects never do.
+    #[must_use]
+    pub fn approves_inherited(
+        &self,
+        plugin: &str,
+        entry: &str,
+        definition_in: impl Fn(&Path) -> Sha256Hex,
+    ) -> bool {
+        self.project_trusted
+            && self.approvals.iter().any(|approval| {
+                approval.plugin == plugin
+                    && approval.entry == entry
+                    && approval.checkout.as_deref().is_some_and(|checkout| {
+                        definition_in(checkout) == approval.definition_sha256
+                    })
+            })
     }
 
     /// Whether the current project's exact definition for this plugin entry is
@@ -622,6 +666,26 @@ impl Registry {
         self.register(RegisteredHook::configured(self.plugin.clone(), hook));
     }
 
+    /// Keep the hooks `register` adds for sessions another session started.
+    ///
+    /// For a hook that a session needs because of where it sits and not because of its
+    /// own config, such as the check of a limit on a session above it.
+    pub fn in_children(&mut self, register: impl FnOnce(&mut Self)) {
+        let own = self.contributions.hooks.len();
+        register(self);
+        let hooks = self.contributions.hooks.split_off(own);
+        self.contributions.child_hooks.extend(hooks);
+    }
+
+    /// Say that this plugin keeps sessions to their spend limits, and what this
+    /// session's config limits it and everything below it to.
+    ///
+    /// An empty cap says the first half alone, which is what lets the host start a
+    /// session with limits of its own: without a plugin that keeps them it refuses.
+    pub fn limit_spending(&mut self, cap: SpendCap) {
+        self.contributions.spend_cap = Some(cap);
+    }
+
     /// Register a hook already tagged with the plugin that owns it.
     pub fn register(&mut self, hook: RegisteredHook) {
         self.contributions.hooks.push(hook);
@@ -790,6 +854,8 @@ pub struct Contributions {
     commands: Vec<RegisteredCommand>,
     prompts: Vec<RegisteredPrompt>,
     hooks: Vec<RegisteredHook>,
+    child_hooks: Vec<RegisteredHook>,
+    spend_cap: Option<SpendCap>,
     frontends: Vec<RegisteredFrontend>,
     slash_commands: Vec<RegisteredSlashCommand>,
     prompt_adornments: Vec<RegisteredPromptAdornment>,
@@ -810,6 +876,8 @@ impl Contributions {
             commands,
             prompts,
             hooks,
+            child_hooks,
+            spend_cap,
             frontends,
             slash_commands,
             prompt_adornments,
@@ -825,6 +893,8 @@ impl Contributions {
         self.commands.extend(commands);
         self.prompts.extend(prompts);
         self.hooks.extend(hooks);
+        self.child_hooks.extend(child_hooks);
+        self.spend_cap = self.spend_cap.or(spend_cap);
         self.frontends.extend(frontends);
         self.slash_commands.extend(slash_commands);
         self.prompt_adornments.extend(prompt_adornments);
@@ -855,6 +925,19 @@ impl Contributions {
     #[must_use]
     pub fn hooks(&self) -> &[RegisteredHook] {
         &self.hooks
+    }
+
+    /// The hooks only a session another one started runs, beside [`hooks`](Self::hooks).
+    #[must_use]
+    pub fn child_hooks(&self) -> &[RegisteredHook] {
+        &self.child_hooks
+    }
+
+    /// The spend limits the config sets, when a plugin keeps sessions to theirs. See
+    /// [`Registry::limit_spending`].
+    #[must_use]
+    pub fn spend_cap(&self) -> Option<SpendCap> {
+        self.spend_cap
     }
 
     /// Every frontend, in the order the plugins registered them.

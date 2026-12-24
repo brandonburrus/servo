@@ -4,7 +4,7 @@ use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Command, Error, Invocation, QuestionHost, QuestionReply, QuestionRequest, Result,
+    Command, CommandEffect, Error, Invocation, QuestionHost, QuestionReply, QuestionRequest, Result,
 };
 use tokio::io::AsyncWrite;
 
@@ -416,4 +416,23 @@ async fn a_failed_stdout_write_is_a_harness_error_not_a_success() {
         .expect_err("a lost answer cannot report success");
     assert!(error.to_string().contains("write to the host"), "{error}");
     assert_eq!(err.text(), "");
+}
+
+#[tokio::test]
+async fn a_question_only_touches_the_session() {
+    for argv in [
+        vec!["Which", "one?"],
+        vec!["-c", "rm", "-c", "keep", "--", "Which?"],
+        // Refused when it runs, which prints the usage and asks nothing.
+        vec![],
+        vec!["-t"],
+    ] {
+        let words: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(
+            AskUser.effect(&words).await,
+            CommandEffect::Session,
+            "{argv:?}"
+        );
+        assert_eq!(AskUser.starts(&words), None, "{argv:?}");
+    }
 }

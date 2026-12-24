@@ -91,6 +91,15 @@ impl Picker {
         self.follow();
     }
 
+    /// Whether a row lies beyond the cursor that way: what the wheel moves onto,
+    /// which unlike a key does not wrap from one end to the other.
+    pub(crate) fn has_row(&self, down: bool) -> bool {
+        match down {
+            true => self.window.picked + 1 < self.rows.len(),
+            false => self.window.picked > 0,
+        }
+    }
+
     /// Scroll the box until the row the cursor is on is inside it.
     pub(crate) fn follow(&mut self) {
         let room = self.room.max(1);
@@ -192,7 +201,9 @@ pub(crate) fn boxed(area: Rect, picker: &Picker) -> Rect {
         .rows
         .iter()
         .map(needed)
-        .chain(std::iter::once(4 + list::cells(&picker.title)))
+        // The corners, the rule, and a space either side of the title: the five
+        // cells `top` takes off the width before it cuts one.
+        .chain(std::iter::once(5 + list::cells(&picker.title)))
         .max()
         .unwrap_or(0);
     let width = (widest as u16).min(area.width).max(area.width.min(8));

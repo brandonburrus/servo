@@ -49,7 +49,7 @@ fn opened(id: &str, api: &str, log: Vec<Event>, provider: &Arc<Keyed>) -> (Sessi
             ..settings(&cwd)
         },
         futures::FutureExt::now_or_never(crate::prompt::render(
-            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,

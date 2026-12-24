@@ -15,6 +15,11 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   path anchoring must stay before the digest. User-scope entries are always approved;
   project entries need `host.approves("mcp", name, &digest)` for trusted current
   content, and config secret references cannot start with the reserved `mcp/` prefix.
+  `servo secret set` refuses that prefix in `cli/src/secrets.rs`. The store does not,
+  because this plugin writes its logins through `SecretStore::set`.
+  A worktree that inherits trust is handed its main checkout's approvals, whose
+  digests anchor relative paths in the checkout, so `approved_in_checkout` also
+  matches the definition anchored there. Changing anchoring changes both.
 - `plugin.rs` registers one `McpCommand` per effective approved server plus the
   `SessionStart` and `SessionEnd` hooks; an unapproved project server registers no
   command and starts nothing. `register` must stay passive (no connections): the host also
@@ -31,6 +36,14 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   `oauth.rs` is the login flow and the credential store.
 - `command.rs`, `args.rs`, `render.rs` are what the model sees: listing, flags
   generated from the tool's input schema, and result printing with exit codes.
+- A read-only session (`Invocation::read_only`) may call only a tool its server tags
+  `readOnlyHint: true` and not destructive (`read_only_refusal` in `command.rs`). It reads
+  the tags through `Server::current_tools`, never the kept list: a server need not
+  announce that a tag changed. It calls through `Server::call_checked`, on the connection
+  that listed the tags and no other: one that was made since may have other tags.
+- In the permission mode `manual`, `McpCommand::effect` vouches for the same tools, by the
+  same function and the current tags. It runs before the call and may be on a connection
+  the call does not use, so it only spares a question and refuses nothing.
 - `escape.rs` renders all server-originated text for output. Human prose keeps
   newline and tab and spells other controls, DEL/C1, and bidi formatting as
   `\u{...}`; serialized JSON uses `escape_json` (`\uXXXX`) so it stays valid

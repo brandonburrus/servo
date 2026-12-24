@@ -82,6 +82,7 @@ impl AsideSeed {
                 event.payload,
                 EventPayload::UserMessage { .. }
                     | EventPayload::DeveloperMessage { .. }
+                    | EventPayload::AgentReport { .. }
                     | EventPayload::ShellFinished { .. }
             )
         }) {

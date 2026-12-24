@@ -15,6 +15,8 @@ use ConfigApply::{NextSession, Reload, Restart};
 use Default::{Json, None as Unset, Required, Text};
 use Scope::{NarrowOnly, Project, TrustGated, UserOnly};
 
+pub use json::config_json_schema;
+
 /// The top-level core domains, as [`ROOTS`] lists them. Anything else at the root
 /// is a plugin/built-in entry keyed by plugin id, except the documented legacy
 /// roots, which get their own hints before plugin lookup.
@@ -54,37 +56,16 @@ pub(super) struct Entry {
     pub(super) node: Node,
     pub(super) scope: Scope,
     pub(super) applies: ConfigApply,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read by the test that writes the reference tables"
-        )
-    )]
     pub(super) doc: Doc,
 }
 
 /// What the configuration reference says about a key.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by the test that writes the reference tables"
-    )
-)]
 pub(super) struct Doc {
     pub(super) default: Default,
     pub(super) text: &'static str,
 }
 
 /// What a key is when no layer sets it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by the test that writes the reference tables"
-    )
-)]
 pub(super) enum Default {
     /// A value that, written in a config, loads the same as leaving the key out.
     /// A test holds each one to that.
@@ -125,8 +106,8 @@ pub(super) enum Scope {
     /// Taken as written; inside a block, each field decides for itself.
     Project,
     /// Taken only where it narrows the user's value. The rule for each such key
-    /// is written in `narrow_project_bash` or `narrow_project_sandbox`;
-    /// declaring this alone enforces nothing.
+    /// is written in `narrow_project_bash`, `narrow_project_sandbox`, or
+    /// `narrow_project_permissions`; declaring this alone enforces nothing.
     NarrowOnly,
     /// Taken once the project is trusted. `files::strip_gated` knows how to drop
     /// one under a provider or a plugin root, not under another core root.
@@ -142,16 +123,7 @@ pub(super) enum Node {
     String,
     /// A JSON string that is one of these. It is walked as any string is: the
     /// extractor owns the check and the message.
-    OneOf(
-        #[cfg_attr(
-            not(test),
-            expect(
-                dead_code,
-                reason = "read by the test that writes the reference tables"
-            )
-        )]
-        &'static [&'static str],
-    ),
+    OneOf(&'static [&'static str]),
     /// A JSON number that is a non-negative integer.
     Integer,
     /// A JSON number that is finite and not negative, whole or not.
@@ -160,17 +132,56 @@ pub(super) enum Node {
     Bool,
     /// An array of strings.
     Strings,
+    /// An array of strings, each one of these. It is walked as any array of strings
+    /// is: the extractor owns the check and the message.
+    StringsOf(&'static [&'static str]),
     /// Any JSON value. The extractor owns the check, for a key whose valid forms
-    /// (a string or an object, a number of either sign) the shape cannot say.
-    Any,
+    /// (a string or an object, a number of either sign, a token with a hint of its
+    /// own) the walk cannot say. The form is stated for the config's JSON Schema.
+    Any(Form),
     /// An object with exactly these keys.
     Object(&'static [Entry]),
+    /// One of these strings, or an object with exactly these keys. The extractor
+    /// owns the check of the string, as it does for `OneOf`.
+    OneOfOrObject(&'static [&'static str], &'static [Entry]),
     /// An object with any keys; these ones, when present, must match.
     OpenObject(&'static [Entry]),
     /// An object whose every value must match the inner node, and shares the
     /// scope and timing of the entry that holds the map.
     Map(&'static Node),
 }
+
+/// What a [`Node::Any`] key takes.
+#[derive(Clone, Copy)]
+pub(super) enum Form {
+    /// One of these strings.
+    Token(&'static [&'static str]),
+    /// A whole number of either sign.
+    SignedInteger,
+    /// `"text"`, `"json_object"`, or a `json_schema` object.
+    ResponseFormat,
+}
+
+/// The `reasoning.echo` tokens, held to the extractor's by a test.
+const ECHOES: &[&str] = &[
+    "reasoning_content",
+    "reasoning",
+    "reasoning_details",
+    "none",
+];
+
+/// The `caching.mode` tokens, held to [`CacheMode`](super::CacheMode) by a test.
+const CACHE_MODES: &[&str] = &["prefix", "markers", "none"];
+
+/// The `request_params` tokens, held to [`RequestParam`](super::RequestParam) by a test.
+const REQUEST_PARAMS: &[&str] = &[
+    "tool_choice",
+    "parallel_tool_calls",
+    "response_format",
+    "strict_tools",
+    "max_completion_tokens",
+    "seed",
+];
 
 /// What a provider or one of its models charges, in USD per million tokens.
 const PRICING: Node = Node::Object(&[
@@ -201,7 +212,7 @@ const CACHING: Node = Node::Object(&[
             Text("`markers` for the `messages` API, else `prefix`"),
             "How the endpoint's prompt cache is fed.",
         ),
-        Node::String,
+        Node::OneOf(CACHE_MODES),
     ),
     entry(
         "ttl",
@@ -251,7 +262,7 @@ const CAPABILITIES: Node = Node::Object(&[
                 UserOnly,
                 Reload,
                 doc(Unset, "How reasoning is sent back to the endpoint."),
-                Node::Any,
+                Node::Any(Form::Token(ECHOES)),
             ),
         ]),
     ),
@@ -260,21 +271,21 @@ const CAPABILITIES: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(Unset, "The kinds of input accepted."),
-        Node::Strings,
+        Node::StringsOf(&super::Part::TOKENS),
     ),
     entry(
         "system_role",
         UserOnly,
         Reload,
         doc(Unset, "The role the system prompt is sent under."),
-        Node::String,
+        Node::OneOf(&["system", "developer"]),
     ),
     entry(
         "request_params",
         UserOnly,
         Reload,
         doc(Unset, "The request knobs accepted."),
-        Node::Strings,
+        Node::StringsOf(REQUEST_PARAMS),
     ),
 ]);
 
@@ -288,7 +299,7 @@ const REQUEST: Node = Node::Object(&[
             Unset,
             "Whether the model may, must, or must not call a tool.",
         ),
-        Node::String,
+        Node::OneOf(&super::ToolChoice::TOKENS),
     ),
     entry(
         "parallel_tool_calls",
@@ -302,7 +313,7 @@ const REQUEST: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(Unset, "The shape the answer takes."),
-        Node::Any,
+        Node::Any(Form::ResponseFormat),
     ),
     entry(
         "strict_tools",
@@ -323,7 +334,7 @@ const REQUEST: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(Unset, "The sampling seed."),
-        Node::Any,
+        Node::Any(Form::SignedInteger),
     ),
 ]);
 
@@ -505,8 +516,9 @@ const TUI: Node = Node::Object(&[
         doc(
             Json(r#""condensed""#),
             "How the interactive transcript groups work. In `condensed`, contiguous pure \
-             thoughts, working or succeeded commands, and loaded skills fold into one \
-             summary row, keeping the current action visible until the next arrives; \
+             thoughts, working or succeeded commands, loaded skills, MCP tool calls, and \
+             the agents that were started or completed fold into one summary row, keeping \
+             the current action visible until the next arrives; \
              `full` draws every block normally. Prose, notes, failures, and user turns \
              always stay visible.",
         ),
@@ -577,7 +589,7 @@ const BUDGETS: Node = Node::Object(&[entry(
     Project,
     Reload,
     doc(
-        Json("4000"),
+        Json("10000"),
         "Estimated-token threshold for a soft warning naming the top prompt contributors. \
          `0` is rejected. The session still starts and the prompt is not trimmed.",
     ),
@@ -663,7 +675,7 @@ const SANDBOX: Node = Node::Object(&[
                      alias for `\"off\"`. `\"open\"` cannot be combined with a non-empty \
                      `network.deny`.",
                 ),
-                Node::OneOf(&["off", "allowlist", "open"]),
+                Node::OneOf(&["off", "allowlist", "open", "deny"]),
             ),
             entry(
                 "allow",
@@ -845,59 +857,143 @@ const TRUST: Node = Node::Object(&[entry(
     Node::OneOf(&["quit", "no_config"]),
 )]);
 
-const PERMISSIONS: Node = Node::Object(&[entry(
-    "approval",
-    UserOnly,
-    Reload,
-    doc(
-        Unset,
-        "What a session with nobody to ask may approve by itself.",
+/// What a permission entry can say.
+const VERDICTS: &[&str] = &["allow", "ask", "deny"];
+
+const PERMISSIONS: Node = Node::Object(&[
+    entry(
+        "mode",
+        NarrowOnly,
+        Reload,
+        doc(
+            Json(r#""all""#),
+            "What happens to a command no entry decides. `all` runs it, and `manual` asks \
+             you first. A project can choose `manual`, but not `all` when you chose \
+             `manual`.",
+        ),
+        Node::OneOf(&["all", "manual"]),
     ),
-    Node::Object(&[
-        entry(
-            "headless",
-            UserOnly,
-            Reload,
-            doc(
-                Json(r#""never""#),
-                "How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) \
-                 is answered when there is nobody to ask: `servo run` and child sessions. \
-                 `always` reruns once with a narrow grant only when it lies within \
-                 `approval.roots` and `approval.hosts`; it never opens the network or runs \
-                 unsandboxed. `servo run --approve` overrides the policy for one run and \
-                 still uses these bounds.",
-            ),
-            Node::OneOf(&["never", "always"]),
+    entry(
+        "commands",
+        NarrowOnly,
+        Reload,
+        doc(
+            Json("{}"),
+            "What happens to the commands a glob names: `allow`, `ask`, or `deny`. \
+             `\"git push\": \"ask\"` covers `git push` and whatever follows it, and `*` \
+             matches any characters. When several entries match, the strictest wins. A \
+             project can add `ask` and `deny` entries, but not `allow`.",
         ),
-        entry(
-            "roots",
-            UserOnly,
-            Reload,
-            doc(
-                Json("[]"),
-                "Folders a headless `always` narrow write grant must stay within. Empty \
-                 covers nothing. Each entry is absolute and contains no `..`.",
-            ),
-            Node::Strings,
+        Node::Map(&Node::OneOf(VERDICTS)),
+    ),
+    entry(
+        "files",
+        NarrowOnly,
+        Reload,
+        doc(
+            Json("{}"),
+            "What happens to the files a glob names. `allow`, `ask`, or `deny` covers \
+             writing them, and an object with `read`, `write`, or both says each. `*` \
+             stays within one part of a path and `**` crosses them. A relative glob \
+             starts at the root of the checkout, and `~/` at your home directory. When \
+             several entries match, the strictest wins. A project can add `ask` and `deny` \
+             entries, but not `allow`.",
         ),
-        entry(
-            "hosts",
-            UserOnly,
-            Reload,
-            doc(
-                Json("[]"),
-                "Destinations a headless `always` narrow network grant must be covered \
-                 by. Empty covers nothing. Rules take the same `host`, `host:port`, and \
-                 `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered \
-                 host grants. An open network is never granted.",
-            ),
-            Node::Strings,
+        Node::Map(&Node::OneOfOrObject(
+            VERDICTS,
+            &[
+                entry(
+                    "read",
+                    NarrowOnly,
+                    Reload,
+                    doc(Unset, "What happens when a command reads them."),
+                    Node::OneOf(VERDICTS),
+                ),
+                entry(
+                    "write",
+                    NarrowOnly,
+                    Reload,
+                    doc(Unset, "What happens when a command writes them."),
+                    Node::OneOf(VERDICTS),
+                ),
+            ],
+        )),
+    ),
+    entry(
+        "read_only_commands",
+        NarrowOnly,
+        Reload,
+        doc(
+            Json("true"),
+            "Whether `manual` runs a short built-in list of commands that cannot change \
+             anything, such as `ls` and `git status`, without asking. A project can turn it \
+             off, but not back on.",
         ),
-    ]),
-)]);
+        Node::Bool,
+    ),
+    entry(
+        "approval",
+        UserOnly,
+        Reload,
+        doc(
+            Unset,
+            "What a session with nobody to ask may approve by itself.",
+        ),
+        Node::Object(&[
+            entry(
+                "headless",
+                UserOnly,
+                Reload,
+                doc(
+                    Json(r#""never""#),
+                    "How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) \
+                     is answered when there is nobody to ask: `servo run` and child sessions. \
+                     `always` reruns once with a narrow grant only when it lies within \
+                     `approval.roots` and `approval.hosts`; it never opens the network or runs \
+                     unsandboxed. `servo run --approve` overrides the policy for one run and \
+                     still uses these bounds.",
+                ),
+                Node::OneOf(&["never", "always"]),
+            ),
+            entry(
+                "roots",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "Folders a headless `always` narrow write grant must stay within. Empty \
+                     covers nothing. Each entry is absolute and contains no `..`.",
+                ),
+                Node::Strings,
+            ),
+            entry(
+                "hosts",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "Destinations a headless `always` narrow network grant must be covered \
+                     by. Empty covers nothing. Rules take the same `host`, `host:port`, and \
+                     `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered \
+                     host grants. An open network is never granted.",
+                ),
+                Node::Strings,
+            ),
+        ]),
+    ),
+]);
 
 /// Every core domain.
 const ROOTS: &[Entry] = &[
+    // What an editor reads to complete and check the file. Servo only takes it as
+    // written, so naming a schema never asks a project for trust.
+    entry(
+        "$schema",
+        Project,
+        Reload,
+        doc(Unset, "The JSON Schema an editor checks the file against."),
+        Node::String,
+    ),
     entry(
         "model",
         Project,
@@ -971,9 +1067,9 @@ const ROOTS: &[Entry] = &[
     ),
     entry(
         "permissions",
-        UserOnly,
+        Project,
         Reload,
-        doc(Unset, "Approval preferences."),
+        doc(Unset, "Which commands and files need your permission."),
         PERMISSIONS,
     ),
     entry(
@@ -1055,10 +1151,12 @@ pub(super) fn deepest(key: &[String]) -> Option<&'static Entry> {
     let mut node = &entry.node;
     for segment in rest {
         match node {
-            Node::Object(fields) | Node::OpenObject(fields) => match find(fields, segment) {
-                Some(field) => (entry, node) = (field, &field.node),
-                None => break,
-            },
+            Node::Object(fields) | Node::OneOfOrObject(_, fields) | Node::OpenObject(fields) => {
+                match find(fields, segment) {
+                    Some(field) => (entry, node) = (field, &field.node),
+                    None => break,
+                }
+            }
             Node::Map(inner) => node = inner,
             _ => break,
         }
@@ -1111,7 +1209,7 @@ fn locate_in(
         return Ok(());
     };
     let child = match node {
-        Node::Object(fields) => match find(fields, segment) {
+        Node::Object(fields) | Node::OneOfOrObject(_, fields) => match find(fields, segment) {
             Some(field) => &field.node,
             None => {
                 let names: Vec<&str> = fields.iter().map(|field| field.name).collect();
@@ -1129,7 +1227,8 @@ fn locate_in(
         | Node::Number
         | Node::Bool
         | Node::Strings
-        | Node::Any => {
+        | Node::StringsOf(_)
+        | Node::Any(_) => {
             return Err(not_a_key(&key[..=depth], &[]));
         }
     };
@@ -1338,7 +1437,7 @@ fn check_project_fields(
     for (name, child) in map {
         path.push(name.clone());
         match node {
-            Node::Object(fields) | Node::OpenObject(fields) => {
+            Node::Object(fields) | Node::OneOfOrObject(_, fields) | Node::OpenObject(fields) => {
                 if let Some(field) = find(fields, name) {
                     check_project_entry(field, child, path, source, gated)?;
                 }
@@ -1432,7 +1531,7 @@ fn walk(
     source: &std::path::Path,
 ) -> Result<(), ConfigError> {
     match node {
-        Node::Any => Ok(()),
+        Node::Any(_) => Ok(()),
         Node::String | Node::OneOf(_) => expect(value, path, source, "a string", Value::is_string),
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
@@ -1445,12 +1544,18 @@ fn walk(
                 .as_f64()
                 .is_some_and(|number| number.is_finite() && number >= 0.0)
         }),
-        Node::Strings => expect(value, path, source, "an array of strings", |value| {
-            value
-                .as_array()
-                .is_some_and(|items| items.iter().all(Value::is_string))
-        }),
-        Node::Object(fields) => {
+        Node::Strings | Node::StringsOf(_) => {
+            expect(value, path, source, "an array of strings", |value| {
+                value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string))
+            })
+        }
+        Node::OneOfOrObject(..) if value.is_string() => Ok(()),
+        Node::OneOfOrObject(..) if !value.is_object() => {
+            expect(value, path, source, "a string or an object", |_| false)
+        }
+        Node::Object(fields) | Node::OneOfOrObject(_, fields) => {
             let Some(map) = object(value, path, source)? else {
                 return Ok(());
             };
@@ -1487,7 +1592,9 @@ fn walk(
                 return Ok(());
             };
             for (key, child) in map {
-                walk(child, inner, &join(path, key), source)?;
+                // A name the person chose may hold a dot or a space.
+                let key = super::keys::display(std::slice::from_ref(key));
+                walk(child, inner, &join(path, &key), source)?;
             }
             Ok(())
         }
@@ -1604,7 +1711,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              command and args directly (F53 / S142)",
         ),
         "prompt" => Some(
-            "renamed to budgets.system_prompt_warn_limit (default 4000); remove the old \
+            "renamed to budgets.system_prompt_warn_limit (default 10000); remove the old \
              prompt block",
         ),
         "log" => Some("logging replaced log; the old log root was removed from the spec"),
@@ -1622,10 +1729,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              providers.<name>.models.<id>.default_reasoning_effort (F87 / S277 / S278 / S301); \
              remove the top-level reasoning root",
         ),
-        "permissions.rules" => Some(
-            "ordered command rules are planned for F38 / S107: \
-             rules: [{ command, decision }]; only permissions.approval.headless, \
-             permissions.approval.roots, and permissions.approval.hosts are read",
+        "permissions" if last == "rules" && segments.len() == 2 => Some(
+            "write each command as a key of permissions.commands, for example \
+             \"permissions\": { \"commands\": { \"git push\": \"ask\" } }",
         ),
         "session" => Some(
             "session.auto_title is the only session setting this build reads; \
@@ -1683,6 +1789,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
     }
 }
 
+mod json;
 #[cfg(test)]
 mod reference_tests;
 #[cfg(test)]

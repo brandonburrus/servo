@@ -188,6 +188,7 @@ opening a session, and `tools` still starts a server briefly to list its tools
 ```text
 mcp-<server>                              list the server's tools
 mcp-<server> --help                       the same list, with usage
+mcp-<server> --all                        list every tool, past the listing cap
 mcp-<server> --grep <pattern>             list the tools whose name or description matches
 mcp-<server> <tool> --help                the tool's description and flags
 mcp-<server> <tool>                       call with no arguments ({})
@@ -207,10 +208,11 @@ line per tool, sorted by name: the name, two spaces, and the first line of the
 tool's description, cut to 100 characters with a trailing `...`. A tool with no
 description is listed by name alone.
 
-A listing shows at most 40 tools, then how many are left out. `--grep <pattern>`
-keeps the tools whose name or description contains the pattern, ignoring case,
-and its first line counts them, for example
-`fixture: stdio server, 3 of 120 tools`.
+A listing shows at most 40 tools, then how many are left out. `--all` lists every
+one. `--grep <pattern>` keeps the tools whose name or description contains the
+pattern, ignoring case, and its first line counts them, for example
+`fixture: stdio server, 3 of 120 tools`. When nothing matches, the listing names
+up to five tools whose names are close to the pattern.
 
 **Tool help.** The tool's name, its title when it has one, its full description,
 and a `Flags:` section with one line per generated flag (its type or choices,
@@ -277,6 +279,26 @@ The model cannot log in: login is interactive, `servo mcp login` is refused
 under `SERVO_BASH`, and `/mcp` is a slash command for a person. An unapproved
 project server fails with its own `servo mcp approve <name>` hint instead. See
 [`servo mcp`](/reference/commands/mcp/).
+
+## Permission
+
+A [permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+names a server or one of its tools: `"mcp-github": "ask"` covers every call to
+the server, and `"mcp-github create_issue": "deny"` one tool. It holds when a
+script makes the call too.
+
+In the `manual` mode, a command no entry decides is asked about unless it only
+reads:
+
+| Command | In `manual` |
+|---|---|
+| A tool list, `--grep`, or a tool's `--help` | Runs. |
+| A tool whose server tags it `readOnlyHint: true` and does not also tag it `destructiveHint: true` | Runs. |
+| Any other tool, and a tool of a server that cannot be reached to read its tags | Needs permission. |
+
+Servo connects to the server to read the tags, as the call itself would. The tags
+are the server's own word, so add an `ask` entry for a tool you do not want to
+take on trust.
 
 ## Connections
 

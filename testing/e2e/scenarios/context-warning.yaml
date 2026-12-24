@@ -1,4 +1,4 @@
-# The 90% warning through the real binary. The mock reports one prompt token per
+# The fullness warning through the real binary. The mock reports one prompt token per
 # request, so a window of one token is 100% full after the first reply: the first
 # tool result that follows carries the warning in place of a percentage, and the
 # next one, still in the same step, carries nothing.

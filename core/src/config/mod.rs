@@ -28,6 +28,7 @@ mod loaded;
 mod model;
 mod models_dev;
 mod narrow;
+mod permissions;
 mod request;
 mod schema;
 mod theme;
@@ -44,9 +45,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CacheTtl, CommandLevel, Dialect, EndpointSecrets, HostPort, NetworkMode,
-    NetworkPolicy, PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort,
-    SubmitWhileRunning, SystemRole, TranscriptVerbosity, redacted_url,
+    CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EndpointSecrets, FileRule, HostPort,
+    NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
+    PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
+    SystemRole, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -68,8 +70,16 @@ pub use models_dev::{
     URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
-pub use schema::{KeyOwner, locate as locate_key};
+pub use schema::{KeyOwner, config_json_schema, locate as locate_key};
 pub use theme::{list_themes, load_theme};
+
+/// Where the JSON Schema of a config file is published (ADR-0077).
+const SCHEMA_URL: &str = "https://getservo.dev/config.json";
+
+/// What a config file Servo creates holds before its first setting: the line naming
+/// the schema an editor checks it against.
+pub(crate) const NEW_CONFIG_FILE: &str =
+    "{\n  \"$schema\": \"https://getservo.dev/config.json\"\n}\n";
 
 pub use edit::*;
 pub use load::*;

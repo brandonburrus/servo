@@ -3,7 +3,10 @@
 //! The tables between `{/* config:<root> */}` and `{/* /config */}` are written
 //! from the tree here; `task docs:config` rewrites them.
 
-use super::super::{Config, ConfigError, Sources, load};
+use super::super::extract::ECHO_TOKENS;
+use super::super::{
+    CacheMode, Config, ConfigError, PermissionsConfig, RequestParam, Sources, load,
+};
 use super::*;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -115,8 +118,9 @@ fn kind(node: &Node) -> String {
         Node::Integer => "integer".to_owned(),
         Node::Number => "number".to_owned(),
         Node::Bool => "boolean".to_owned(),
-        Node::Strings => "array of strings".to_owned(),
-        Node::Any => "any".to_owned(),
+        Node::Strings | Node::StringsOf(_) => "array of strings".to_owned(),
+        Node::Any(_) => "any".to_owned(),
+        Node::OneOfOrObject(values, _) => format!("{} | object", kind(&Node::OneOf(values))),
         Node::Object(_) | Node::OpenObject(_) | Node::Map(_) => "object".to_owned(),
     }
 }
@@ -139,7 +143,9 @@ fn every_entry() -> Vec<(Vec<&'static str>, &'static Entry)> {
             });
             node = inner;
         }
-        if let Node::Object(fields) | Node::OpenObject(fields) = node {
+        if let Node::Object(fields) | Node::OneOfOrObject(_, fields) | Node::OpenObject(fields) =
+            node
+        {
             for field in *fields {
                 let mut path = path.clone();
                 path.push(field.name);
@@ -228,7 +234,11 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         && *logging == other.logging
         && *session == other.session
         && *trust == other.trust
-        && *permissions == other.permissions
+        // Where the mode came from is how it was set, not what it is.
+        && PermissionsConfig {
+            mode_source: other.permissions.mode_source.clone(),
+            ..permissions.clone()
+        } == other.permissions
 }
 
 /// The fields of `entry`'s block that no table row under `heading` names.
@@ -352,6 +362,7 @@ fn a_value_that_is_not_the_default_is_told_apart() {
     for (path, value) in [
         (["bash", "default_timeout_s"], json!(121)),
         (["session", "auto_title"], json!(false)),
+        (["permissions", "mode"], json!("manual")),
     ] {
         let given = loaded(&with(base(), &path, value)).expect("a valid config");
         assert!(!same_settings(&given, &bare), "{path:?}");
@@ -362,21 +373,35 @@ fn a_value_that_is_not_the_default_is_told_apart() {
 fn every_listed_value_loads_and_no_other_does() {
     let mut tried = 0;
     for (path, entry) in every_entry() {
-        let Node::OneOf(values) = entry.node else {
-            continue;
+        // A list takes its values in an array, a token one as it is.
+        let (values, listed) = match entry.node {
+            Node::OneOf(values)
+            | Node::OneOfOrObject(values, _)
+            | Node::Any(Form::Token(values)) => (values, false),
+            Node::StringsOf(values) => (values, true),
+            _ => continue,
+        };
+        let given = |value: &str| {
+            let value = if listed { json!([value]) } else { json!(value) };
+            loaded(&with(base(), &path, value))
         };
         let key = path.join(".");
         for value in values {
             tried += 1;
-            loaded(&with(base(), &path, json!(value)))
-                .unwrap_or_else(|error| panic!("{key} = {value}: {error}"));
+            given(value).unwrap_or_else(|error| panic!("{key} = {value}: {error}"));
         }
-        assert!(
-            loaded(&with(base(), &path, json!("nope"))).is_err(),
-            "{key}"
-        );
+        assert!(given("nope").is_err(), "{key}");
     }
     assert!(tried > 0, "no key lists its values");
+}
+
+/// A token the extractor learns has to reach the tree, or the JSON Schema would
+/// flag a value that loads.
+#[test]
+fn the_listed_tokens_are_every_token_the_code_takes() {
+    assert_eq!(CACHE_MODES, CacheMode::ALL.map(CacheMode::as_str));
+    assert_eq!(ECHOES, ECHO_TOKENS.map(|(token, _)| token));
+    assert_eq!(REQUEST_PARAMS, RequestParam::ALL.map(RequestParam::as_str));
 }
 
 #[test]

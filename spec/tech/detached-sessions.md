@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Detached sessions
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [connection](#the-connection) is built (`F65`), and nothing opens one yet · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F65`, `F136`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0005](../adr/0005-process-per-session.md)
 
 A session should keep working when its terminal goes away, and be reachable from any surface. This
@@ -97,11 +97,13 @@ Still running: 1 turn, 2 agents, 1 job
 
 Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves.
 
+Today it asks whenever a turn, a `!` command, an agent, or a job is going, with Stop and Cancel. The
+Detach row comes with this design.
+
 ### When the terminal is lost
 
-A closed window, a dropped SSH connection, or a killed client is not a `/quit`. Today the hangup signal
-takes the same path as `/quit`, so it needs its own, or it would ask a question nobody sees. The user
-sets what happens, once no other surface is attached:
+A closed window, a dropped SSH connection, or a killed client is not a `/quit`, and never asks. Today
+it ends the session. The user sets what happens, once no other surface is attached:
 
 ```jsonc
 "session": { "on_disconnect": "detach" }   // "detach", "finish_turn", or "stop"
@@ -242,63 +244,66 @@ Automations will use this for every trigger.
 ## The connection
 
 One Unix socket for each host, beside the one its commands use. Messages are JSON-RPC 2.0, one per
-line, and both sides can call the other. A line is at most 1 MiB. Anything longer, such as one very
-long message in the conversation, is sent in pieces, with other messages between them, so an interrupt
-never waits behind it.
+line, and both sides can call the other. A line is at most 1 MiB. A message over 256 KiB, such as a file
+or one very long message in the conversation, is sent in pieces, with other messages between them, so an
+interrupt never waits behind it.
+
+Both ends are built, in `servo_agent_core::connection`, and [protocols](protocols.md#session-connection) has the
+exact messages. Marked below with *later* is what waits for the feature that needs it.
 
 **What a surface needs today was listed from the code**, so that nothing is left on the wrong side:
 
 | Used by a surface today | Runs in | On the connection |
 |---|---|---|
-| ID, model, folder, branch, effort, sandbox, permission mode, jobs, agents, limits, display settings, the list of slash commands, status line, prompt decorations | Host | `state`: whole when a client connects, then only changes |
+| ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, and *later* the permission mode, agents, and limits | Host | `state`: whole when a client connects, then only changes |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
 | Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take` |
-| `@` files and skills named in a typed prompt | Host | `complete`, and `send` with `expand` |
+| `@` files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate |
 | Attached files, read by the client | Both | `attachment` |
-| Interrupting, also with every job, `!` commands, model, effort, mode, name, reload | Host | `interrupt`, `shell`, `set`, `reload` |
+| Interrupting, also with every job, `!` commands, model, effort, name, reload, and *later* the mode | Host | `interrupt`, `shell`, `set`, `reload` |
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
-| Answering a question or a permission | Host | `answer` |
+| Answering a question or an approval, and *later* a [permission question](permissions.md) | Host | `answer` |
 | Slash commands, and stopping one at work | Host | `slash.run`, `slash.cancel` |
-| What a slash command shows | Client draws | `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.edit`, `ui.switch`, and `ui.submit`, with which a skill sends its turn |
+| What a slash command shows | Client draws | `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.switch`, and `ui.submit`, with which a skill sends its turn. *Later*, when a command needs it: `ui.edit` |
 | A page row whose detail is made when it is opened | Host | `page.detail` |
 | Closing an aside, which ends its work | Host | `aside.close` |
-| Data behind `/diff`, `/cost`, `/agents`, `/storage`, `/permissions` | Host | `data`, with the source's name |
+| The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/diff`, `/cost`, `/agents`, `/storage`, and `/permissions` |
 | Leaving and ending | Host | `leave`, `stop` |
 | Themes, keybindings, clipboard, prompt history, the editor's window, focus | Client | Nothing |
 | Opening and listing sessions, and the trust question | Client | Nothing, or `ui.switch` |
 | Config, plugins, worktrees, and models, for slash commands | Host | Never offered |
 | Child sessions, hooks, plugin folders, redaction | Host | Never offered |
 
-- **Every call can name an agent** of the session, so `/agents` can open one, message it, and stop it.
+- **Every call can name an agent** of the session, so `/agents` can open one, message it, and stop it. *Later*
+  (`F136`): agents exist (`F54`), and the connection does not carry them yet. It has to before the first host
+  ships, because an older host would take such a call for the session's own.
+- **Permission questions cannot be answered yet.** *Later* (`F136`): `permission.requested` arrives as any
+  event does and is in `waiting`, but `answer` cannot settle it, and `set` has no mode.
 - **The host reads status lines and decorations**, and sends one only when it changes. A client animates
   by itself.
 - **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,
   the queue, waiting questions, and a position. Events follow from that position, so none is missed
-  or shown twice. The session already holds the
-  queue, but nothing can list it or take from it. The reply in progress is kept by the terminal alone,
-  where [ADR-0052](../adr/0052-sdk-contract-shape.md) left it (`ARCH-14`), and moves to the session.
+  or shown twice. The session keeps the reply in progress and a list of the queue for this. The terminal
+  still draws from its own copies until it is a client.
 - **A client that lost its connection for a moment** sends its last position. Committed events are
   replayed from the log. Pieces of a reply are not, and come from the next `open`.
-- **A slow client never holds the session up.** Past 8 MiB of waiting data, its pieces of a reply are
-  dropped, and committed events are read from the log when it catches up. This takes the place of
-  today's limit of 1,024 events.
+- **A slow client never holds the session up.** Past 8 MiB of waiting data, and the 1,024 events the session
+  keeps for each reader, pieces of a reply and of output are dropped. Committed events and the queue are
+  recovered when it catches up.
 - **`ui.switch`** names a session, or a new one with its folder and whether it gets a worktree,
   since a new session has nothing stored yet.
 - **`leave`** is a deliberate detach. A connection that ends without it is a lost terminal.
-- **A question to a client that leaves** is answered "cancelled".
+- **A question to a client that leaves** is answered with nothing, as if the owner had backed out of it.
 
-**Messages reuse the types that exist.** `ui.ask`, `ui.pick`, `ui.warn`, and `ui.submit` are already typed
-for external plugins. `ui.edit` and `queue.take` are new, and nothing like them exists today.
+**Messages reuse the types that exist.** `ui.ask`, `ui.pick`, `ui.warn`, and `ui.submit` are the ones typed
+for external plugins, and the conversation is the session's own events.
 
 **The SDK changes that broke plugins are made**, ahead of the host that needs them:
 
 - `switch_to` takes a stored session's ID, or the options for a new one
   ([plugin system](plugin-system.md)), since a host cannot take a session that a command opened.
 - `steer` takes the same input as `send`, so a file can go with it.
-
-Several types that cross the connection cannot be written as JSON yet, such as `Page`,
-`Presentation`, `ModelInfo`, and `Input`. Adding that breaks nothing.
 
 The terminal has to change where it assumes a session in the same process. For example, it reads
 "whatever is ready now" for its first frame, asks whether a turn is running without waiting, and
@@ -424,12 +429,14 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 |---|---|---|
 | First frame of `servo` | p95 at most 150 ms, as today | `scripts/tui-bench.py` |
 | Ready for the first prompt | p95 at most 250 ms | The same |
-| Attaching to a session of 10,000 messages | p95 at most 300 ms | End-to-end test |
+| Attaching to a session of 10,000 messages | p95 at most 300 ms | Criterion bench, then an end-to-end test |
 | Added to each piece of a reply | p95 at most 2 ms | Criterion bench |
 | Memory of an idle host and its terminal together | At most 50 MB | `scripts/tui-bench.py` |
 
 An idle terminal with its session was measured at 7 MB when the target was set, and at 18 MB with
-0.10.0. The other numbers are goals until the connection exists.
+0.10.0. Over a socket pair inside one process, a piece of a reply reaches a client in under 0.1 ms at p95, and joining a
+session of 10,000 messages takes under 8 ms ([bench](../../core/benches/connection.rs), macOS release build). The numbers
+for a whole terminal are goals until it is a client.
 
 ## Testing
 
@@ -448,15 +455,18 @@ End-to-end tests must cover every row. They are the acceptance test for `F65` an
 | Refused | Each command from a `bash` call; a connection from the sandbox in each network mode; another user |
 | The table | Every row, with every built-in slash command; a client that leaves in the middle of a list; a file of 32 MiB sent while a turn is interrupted; a message of 3 MB in the conversation |
 
-A loopback test also runs a whole session over the connection inside one process.
+A [loopback test](../../testing/testkit/tests/connection.rs) runs a whole session over the connection inside one
+process, and an [end-to-end test](../../testing/e2e/tests/connection.rs) does it from a second one, with a test
+binary as the host. They cover the rows on several clients, coming back in the middle of a reply and of a command,
+a client that leaves in the middle of a list, a 32 MiB file, and a 3 MB message.
 
 ## Order of work
 
 1. **The rule, from now on**: a surface reaches a session only through the session interface and plain
    data. Screens built for agents and permissions follow it, so they need no change later.
-2. The session's slash commands move to their own plugin, the queue can be read and taken from, and the
-   reply in progress moves into the session. All are useful without a host.
-3. The connection, tested inside one process.
+2. The session's slash commands move to their own plugin. The queue can be read and taken from, and the
+   session keeps the reply in progress: both are done.
+3. The connection, tested inside one process and from a second one: done.
 4. The host, with the terminal as its first client.
 5. `/detach`, attaching, `/quit`, and notifications.
 6. `servo run --detach`, `wait`, and `send`.

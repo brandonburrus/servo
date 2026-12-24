@@ -347,7 +347,7 @@ async fn the_block_lands_between_the_base_prompt_and_the_index() {
     assert_eq!(block.plugin(), "hello");
     assert_eq!(block.item().id(), "rules");
     assert_eq!(block.item().order(), 50);
-    let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-09");
+    let env = PromptEnv::new("macos", "aarch64", "/repo");
     assert_eq!(
         block.item().render(&env).await,
         Some(servo_agent_sdk::PromptBlock::new(RULES))

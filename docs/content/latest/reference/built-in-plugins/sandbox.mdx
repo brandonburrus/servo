@@ -50,13 +50,16 @@ The generated profile starts from `(deny default)` and then allows:
   `mach-lookup` allowlist for the system logger, notification center,
   preferences, and Open Directory services. `/dev/random` and `/dev/urandom`
   are readable;
+- looking into processes in the same sandbox only (see
+  [Other processes](#other-processes));
 - network according to `sandbox.network` (below).
 
 Protected paths are denied for read and write. The user's home (`HOME`, falling
 back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
 and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
 `~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`,
-`credentials.json`, `trust.json`, `run`, `sessions`, `history`, and `logs`; and
+`credentials.json`, `trust.json`, `run`, `sessions`, `deleted`,
+`history`, and `logs`; and
 the resolved user config file (`SERVO_CONFIG`, otherwise
 `<servo_home>/config.json`) is protected wherever it points.
 
@@ -70,6 +73,16 @@ the resolved user config file (`SERVO_CONFIG`, otherwise
 `~/.local/share/fish/fish_history`. Setting it replaces those defaults; project
 layers append, and protected paths remain denied whatever the list says.
 
+A `read_deny` path, anything under it, and the folders above it cannot be moved
+or removed, though a command can still write to it in place where writes are
+allowed. A folder that holds a protected or `read_deny` path cannot be cloned
+with `clonefile`; cloning any other readable file or folder works. Files copied,
+cloned, or linked elsewhere outside the sandbox are not covered.
+
+A symbolic link on the way to a protected or `read_deny` path cannot be moved,
+removed, or replaced. A link inside a listed folder is not followed, so what it
+leads to needs its own entry.
+
 Paths are canonicalized through their longest existing prefix, so an absent
 protected path is still denied, then deduplicated. The current command's own
 session directory is readable after the protected denies, except its host-owned
@@ -77,12 +90,26 @@ state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
 `dropped.tmp`, `reaped`, and `reaped.tmp`), which stays write-denied.
 
-The whole Servo home is write-denied except that private session scratch, so
-`cache` (the models.dev prices a cost limit is computed from) cannot be written,
-renamed, or replaced even when the Servo home is inside the workspace. Writes to
-Git metadata (`config`, `config.worktree`, `hooks`, and `commondir`) are denied
-under every granted root's `.git` entries, nested repositories and submodules,
-and a worktree's resolved `gitdir` and `commondir` targets.
+The whole Servo home is write-denied except that private session scratch and the
+session's own worktree, so `cache` (the models.dev prices a cost limit is
+computed from) cannot be written, renamed, or replaced even when the Servo home
+is inside the workspace.
+
+The worktree exception applies when the working directory is in a linked worktree
+under `<servo_home>/worktrees` that its repository points back at. It covers the
+working directory only, and the protections on that directory still hold. A
+linked worktree anywhere else in the Servo home, and the `worktrees` folders
+above one, stay read-only.
+
+Servo will not resume or reload a session when a symbolic link has taken the place
+of its directory or a folder above it, because commands would then write wherever
+the link leads. Links in `/`, such as `/tmp` and `/var`, do not count. Remove a
+link you did not make. If you moved the directory yourself, start a new session
+where it is now.
+
+Writes to Git metadata (`config`, `config.worktree`, `hooks`, and `commondir`)
+are denied under every granted root's `.git` entries, nested repositories and
+submodules, and a worktree's resolved `gitdir` and `commondir` targets.
 
 Before a `bash` command starts, Servo passes only inherited environment variables matching
 `sandbox.env_allow`; provider credentials named by `api_key_env` and
@@ -127,6 +154,51 @@ command cannot unlink or replace it.
 `open` mode also allows the macOS DNS socket (`/private/var/run/mDNSResponder`),
 so commands can resolve host names.
 
+### File entries
+
+The profile also denies the files named by the `ask` and `deny` entries of
+[`permissions.files`](/reference/configuration/config-json/#command-and-file-globs),
+so a script that no entry sees cannot reach them either:
+
+- The denies are patterns, so a file made later is covered, and they come after
+  every allow. They add to `sandbox.read_deny` and the protected paths, and
+  remove neither.
+- A matched file cannot be renamed, removed, or hard-linked, and neither can a
+  named folder that leads to it. For `db/**/*.sql`, no folder below `db` can be
+  moved out.
+- A glob that starts with `**` holds in every place the command can write, the
+  session's `tmp/` included. One that names everything, such as `**`, leaves
+  `tmp/` to temporary files.
+- A `read` entry covers what a file holds. Listing its folder still works.
+- A command that runs in another checkout is held to the entries as read from
+  both that checkout and the session's.
+- A file allowed for one line, or for the session, is left out of its `ask` deny
+  for that run. It is never added as an allow, so the rest of the policy still
+  decides.
+- A command typed with `!` runs without these denies.
+
+An entry the sandbox cannot hold, such as one longer than 1024 bytes, stops the
+session from starting with
+`the macos sandbox cannot hold the file rule <glob>: <reason>`.
+
+## Other processes
+
+Each command has a sandbox of its own. The profile denies reading process
+arguments and environment (`sysctl-read` of `kern.procargs*`) and process
+details (`process-info-pidinfo`), then allows the second again for processes in
+the same sandbox. Both denies are needed, because macOS answers for the
+arguments when either rule allows.
+
+| From inside a command | Result |
+|---|---|
+| Arguments and environment of a process it started | Readable |
+| Those of Servo, your programs, or another command | Refused |
+| `lsof` and other tools that look into processes | List only what the command started |
+| `netstat -anv` | Still names the process behind a port |
+| `launchctl print` | Refused, so `launchctl setenv` values stay hidden |
+
+`ps` and `top` do not run inside the sandbox, because they are setuid.
+
 ## Denial detection and grants
 
 Every deny rule of a command's profile, `(deny default)` included, carries a
@@ -134,10 +206,12 @@ random tag, which macOS writes to the unified log with each refusal. Each
 session's executor follows one `/usr/bin/log stream` filtered to sandbox
 messages carrying its tag, started before its first command.
 
-After a command fails, the executor causes a tagged refusal of its own and reads
-the stream until that appears, so earlier refusals have been read. Only file and
-network refusals count. In `allowlist` mode, the destinations the broker refused
-are tracked against the command's proxy credential and reported without the log.
+After a command fails, or succeeds while an `ask` file entry exists, the executor
+causes a tagged refusal of its own and reads the stream until that appears, so
+earlier refusals have been read. Only file and network refusals count, and a
+refused `/dev/tty` does not. A refused process lookup is never asked about. In
+`allowlist` mode, the destinations the broker refused are tracked against the
+command's proxy credential and reported without the log.
 
 If the log stream cannot be started or stops, the executor emits one `warning`
 with code `sandbox.audit` and reports no kernel refusal for the rest of the
@@ -163,7 +237,8 @@ never granted.
 The process group of a granted command is killed when its shell exits. In the
 terminal interface the approval shows the whole sanitized command in a
 scrollable box and withholds `Run once without the sandbox` until you scroll
-through to its end.
+through to its end. That choice is not offered at all when a file a `deny` entry
+guards is among the refusals.
 [Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
 describes when Servo offers a grant and who answers.
 
@@ -237,7 +312,7 @@ that the harness invokes over its hosted boundary run outside this containment;
 `servo sandbox status` and `/sandbox` both say so. `servo sandbox status` opens
 no session, so it always reports `escalation_grants: 0`;
 [`/permissions`](/reference/slash-commands/permissions/) lists what a session
-was granted.
+was granted. File entries do not hold for hosted commands.
 
 ## Settings
 

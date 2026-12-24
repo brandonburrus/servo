@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
 use servo_agent_plugin_worktree::git;
-use servo_agent_sdk::{SessionMeta, SessionStatus, TurnReason, Warning};
+use servo_agent_sdk::{
+    METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionMeta, SessionStatus, TurnReason,
+    Warning,
+};
 
 use crate::args::Fail;
 use crate::out::Out;
@@ -116,6 +119,9 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         }
         StoreError::NothingToResume { .. } => "start one without --resume",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
+        StoreError::Unsaved(_) => {
+            "its sessions go when the run ends; servo session ls shows what is stored"
+        }
         StoreError::Fork { refusal, .. } => match refusal {
             ForkRefusal::NoFinishedTurn => "fork it once a turn has finished",
             ForkRefusal::NoSuchTurn { .. } => "turns are counted from 1, in the order they ran",
@@ -253,6 +259,40 @@ pub(crate) fn rename(id: &str, name: &str) -> Result<u8, Fail> {
     let mut out = Out::stdout();
     out.line(crate::style::stdout(format_args!(
         "Renamed {session} to {title}."
+    )))?;
+    Ok(0)
+}
+
+/// `servo session rename --current <name>`: name the session this command runs
+/// inside, by asking it. It holds its own lock, so the store cannot be written
+/// from here.
+pub(crate) fn rename_current(name: &str) -> Result<u8, Fail> {
+    let outside = || {
+        Fail::new(
+            "no session is running this command",
+            "--current works inside a session; name any other with its id",
+        )
+    };
+    if std::env::var_os("SERVO_SOCKET").is_none_or(|socket| socket.is_empty()) {
+        return Err(outside());
+    }
+    let answer = crate::shim::Client::from_env()
+        .and_then(|client| {
+            let params = RenameParams::new(client.token(), name);
+            client.ask::<_, RenameResult>(METHOD_SESSION_RENAME, params)
+        })
+        .map_err(|error| {
+            Fail::new(
+                error.problem().to_owned(),
+                "see servo session rename --help",
+            )
+        })?
+        .ok_or_else(outside)?;
+    let session = std::env::var("SERVO_SESSION_ID").unwrap_or_else(|_| "the session".to_owned());
+    let mut out = Out::stdout();
+    out.line(crate::style::stdout(format_args!(
+        "Renamed {session} to {}.",
+        answer.title
     )))?;
     Ok(0)
 }

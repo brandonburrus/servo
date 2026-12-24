@@ -103,6 +103,18 @@ fn the_box_is_centred_in_the_band_it_covers() {
     assert_eq!(short.height, 3);
 }
 
+/// A question longer than its rows is what a person is answering, so the box is
+/// wide enough for all of it.
+#[test]
+fn a_title_wider_than_every_row_is_drawn_whole() {
+    let title = "Remove worktree agents/mechanical-dragon-7d2?";
+    let rows = vec![PickItem::new("Keep"), PickItem::new("Remove")];
+    let open = Picker::new(title, rows, 10);
+    let drawn = boxed(Rect::new(0, 0, 80, 30), &open);
+    let edge = top(drawn.width as usize, &open, "", palette()).to_string();
+    assert!(edge.contains(title), "{edge}");
+}
+
 /// A frame shorter than the room the terminal last reported draws a pulled-up
 /// window rather than a cut one, so the row the cursor is on is never the row
 /// that falls off — the case a resize leaves behind for one frame.
@@ -134,4 +146,16 @@ fn the_trailing_column_gives_way_before_the_label() {
     // known by is both of its ends.
     assert!(drawn.contains("fix the flaky retry b…"), "{drawn}");
     assert!(drawn.contains("01JQ7Z…0F4GH"), "{drawn}");
+}
+
+/// The wheel stops at the ends a key would wrap past.
+#[test]
+fn a_list_has_no_row_past_either_end() {
+    let open = Picker::new("Pick", sessions(3), 5);
+    assert!(!open.has_row(false));
+    assert!(open.has_row(true));
+    let last = Picker::new("Pick", sessions(3), 5).at(2);
+    assert!(last.has_row(false));
+    assert!(!last.has_row(true));
+    assert!(!Picker::new("Pick", Vec::new(), 5).has_row(true));
 }

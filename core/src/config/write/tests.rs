@@ -1,3 +1,4 @@
+use super::super::{NEW_CONFIG_FILE, SCHEMA_URL};
 use super::*;
 use serde_json::json;
 use std::fs;
@@ -177,7 +178,7 @@ fn an_edit_writes_the_file_privately_and_reports_the_change() {
     assert!(edit.changed);
     assert_eq!(
         read(&path).unwrap().1,
-        json!({"tui": {"bash_verbosity": "output"}})
+        json!({"$schema": "https://getservo.dev/config.json", "tui": {"bash_verbosity": "output"}})
     );
     #[cfg(unix)]
     {
@@ -338,6 +339,36 @@ fn duplicate_properties_edit_and_remove_the_effective_last_property() {
     assert_eq!(files::parse_jsonc(&nested).unwrap(), Some(json!({"a": {}})));
 }
 
+/// The CST keeps a number as text, so it takes one the config parser cannot
+/// hold. The nightly fuzz run found the first case.
+#[test]
+fn an_edit_refuses_a_number_the_config_parser_cannot_hold() {
+    for text in [
+        "8918998908988889E89198909",
+        r#"{"a": 1e999}"#,
+        r#"{"tui": {"bash_verbosity": 1, "other": [-1e999]}}"#,
+        "\u{feff}{\"a\": 1e999}",
+    ] {
+        for value in [None, Some(json!("output"))] {
+            let (problem, _) = edit_text(text, &key(&["tui", "bash_verbosity"]), value.as_ref())
+                .expect_err("the document cannot be read back");
+            assert!(problem.contains("is not valid JSONC"), "{problem}");
+            assert!(problem.contains("number out of range"), "{problem}");
+        }
+    }
+}
+
+#[test]
+fn an_edit_keeps_the_largest_number_the_config_parser_holds() {
+    let text = r#"{"a": 1.7976931348623157e308, "b": 1}"#;
+    let removed = unset(text, &["b"]);
+    assert!(removed.contains("1.7976931348623157e308"), "{removed}");
+    assert_eq!(
+        files::parse_jsonc(&removed).unwrap(),
+        Some(json!({"a": f64::MAX}))
+    );
+}
+
 use proptest::prelude::*;
 
 fn json_value() -> impl Strategy<Value = Value> {
@@ -444,4 +475,28 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn a_created_file_names_its_schema_first_and_an_existing_one_gains_none() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let created = dir.path().join("created.json");
+    let existing = dir.path().join("existing.json");
+    fs::write(&existing, "{}\n").expect("write");
+
+    for path in [&created, &existing] {
+        edit_key_if::<ConfigError>(path, &key(&["theme"]), Some(&json!("light")), |_| Ok(()))
+            .expect("the edit is made");
+    }
+
+    let start = NEW_CONFIG_FILE.trim_end_matches("\n}\n");
+    let text = fs::read_to_string(&created).expect("created");
+    assert!(text.starts_with(start), "{text}");
+    assert_eq!(read(&existing).unwrap().1, json!({"theme": "light"}));
+}
+
+#[test]
+fn the_new_file_is_config_that_names_the_published_schema() {
+    let settings = parse(Path::new("new"), NEW_CONFIG_FILE).expect("JSONC");
+    assert_eq!(settings, json!({ "$schema": SCHEMA_URL }));
 }

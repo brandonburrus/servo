@@ -179,6 +179,32 @@ export function nestNavEntries(entries: NavEntry[]): NavEntry[] {
   return roots;
 }
 
+/** The pages above a page and then the page itself. Empty when the nav leaves the page out. */
+export function navPath(groups: NavGroup[], docKey: string): NavEntry[] {
+  const search = (items: NavEntry[]): NavEntry[] => {
+    for (const item of items) {
+      if (item.slug === docKey) return [item];
+      const below = search(item.children ?? []);
+      if (below.length > 0) return [item, ...below];
+    }
+    return [];
+  };
+  return search(groups.flatMap((group) => group.items));
+}
+
+export interface Crumb {
+  name: string;
+  href: string;
+}
+
+/** A section root only redirects, so its crumb is its first page, unless the path already has that page. */
+export function breadcrumbs(groups: NavGroup[], section: Section, docKey: string): Crumb[] {
+  const path = navPath(groups, docKey).map(({ title, href }) => ({ name: title, href }));
+  const landing = sectionLandingHref(groups);
+  if (path.length === 0 || path.some(({ href }) => href === landing)) return path;
+  return [{ name: SECTION_LABELS[section], href: landing }, ...path];
+}
+
 /** Returns the URL segment for a doc key; the `start` group is omitted from its public path. */
 export function docRouteSlug(docKey: string): string {
   const location = parseDocKey(docKey);

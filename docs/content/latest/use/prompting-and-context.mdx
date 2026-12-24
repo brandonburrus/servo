@@ -55,7 +55,8 @@ Start a line with `!` to run a shell command without the model:
 </Prompt>
 
 Press `Enter` to run the command in the project folder under the same sandbox
-as the model's commands. A refused command raises the same approval question.
+as the model's commands. A command the sandbox refuses raises the same approval
+question. Your permission entries do not apply to a line you typed.
 
 The output appears in the transcript in full. Press `Ctrl+C` to stop a long
 command.
@@ -63,6 +64,11 @@ command.
 A command you run takes no model turn, but the model reads it. What you ran and
 what it printed reach the model with your next message. Commands run between
 turns only. While a turn runs, the line stays in the prompt with a warning.
+
+A command you run is yours, so nothing is refused to it: `!servo secret get` can
+pipe a key into another program. Secrets in the output still show as
+`[redacted]`, on your screen and to the model. A secret shorter than eight
+characters is only recognized in a [known format](/docs/customize/secrets/).
 
 Commands run without a terminal, so interactive programs do not work. To send
 text that begins with `!` to the model, put a space before it.

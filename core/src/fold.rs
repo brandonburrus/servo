@@ -9,10 +9,11 @@
 use servo_agent_sdk::TextBlock;
 use std::collections::BTreeMap;
 
+use crate::provider::thinking_rule;
 use servo_agent_sdk::{
     ApprovalRecord, AssistantBlock, CallId, ContentPart, ContextEdit, Escalation, Event,
-    EventPayload, Message, MsgId, NetworkGrant, QuestionRecord, ReapedRecord, SessionSnapshot,
-    TurnRecord, display_safe,
+    EventPayload, Message, MsgId, NetworkGrant, QuestionRecord, ReapedRecord, ReasoningEcho,
+    ReasoningField, SessionSnapshot, TurnRecord, display_safe,
 };
 
 pub use servo_agent_sdk::tool_result_text;
@@ -24,19 +25,13 @@ pub(crate) struct Sized {
     pub(crate) id: MsgId,
     /// `user`, `developer`, or `assistant`.
     pub(crate) role: &'static str,
-    /// The text the message adds, in bytes, with the results of its tool calls.
+    /// The text the message adds, in bytes, with the reasoning sent back with it and
+    /// the results of its tool calls.
     pub(crate) bytes: usize,
+    /// Whether it is an assistant message that called tools.
+    pub(crate) tool_calls: bool,
 }
 
-/// The messages an edit can name, in transcript order, and what each adds.
-///
-/// `messages` pairs each message with the id the log addresses it by. A tool result
-/// has none, and neither has a message the log does not hold, so neither gets an
-/// entry. A tool result is counted into the assistant message that made its call,
-/// which is also what an edit of that message removes.
-///
-/// This is the one rule for what a message costs: `context` reports it to the model
-/// and `/inspect` shows it to a person, and two copies of it would drift.
 /// The length of [`Message::text`] without building it: sizing runs at every tool
 /// call, and building the text would copy the whole transcript to count it.
 fn text_len(message: &Message) -> usize {
@@ -48,7 +43,7 @@ fn text_len(message: &Message) -> usize {
                 _ => 0,
             })
             .sum(),
-        Message::Developer { content } => content.len(),
+        Message::Developer { content } | Message::Report { content } => content.len(),
         Message::Assistant { blocks, .. } => blocks
             .iter()
             .map(|block| match block {
@@ -60,8 +55,73 @@ fn text_len(message: &Message) -> usize {
     }
 }
 
+/// How much of what `message` thought goes back to the model with it, in bytes, on an
+/// endpoint of `api` that takes it as `echo`. The encoder decides what goes back, and
+/// this says how long that is, so the two change together.
+///
+/// An API with a thinking rule of its own takes no echo. Its thoughts count as going
+/// back even when the rule leaves one out: which ones go is known only once a request
+/// is built, and sizing runs at every tool call.
+pub(crate) fn echoed_len(message: &Message, api: &str, echo: ReasoningEcho) -> usize {
+    let Message::Assistant {
+        blocks,
+        reasoning_details,
+        reasoning_field,
+        ..
+    } = message
+    else {
+        return 0;
+    };
+    let thought = || {
+        blocks
+            .iter()
+            .map(|block| match block {
+                AssistantBlock::Reasoning(thought) => thought.text.len(),
+                _ => 0,
+            })
+            .sum()
+    };
+    if thinking_rule(api).is_some() {
+        return match reasoning_field {
+            Some(ReasoningField::Native) => thought(),
+            _ => 0,
+        };
+    }
+    match echo {
+        ReasoningEcho::ReasoningContent | ReasoningEcho::Reasoning => thought(),
+        ReasoningEcho::ReasoningDetails => {
+            reasoning_details.iter().flatten().map(strings_len).sum()
+        }
+        ReasoningEcho::None => 0,
+        _ if reasoning_field.is_none() => thought(),
+        _ => 0,
+    }
+}
+
+/// The text in `value`, in bytes, without the JSON around it, which no size counts.
+fn strings_len(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::String(text) => text.len(),
+        serde_json::Value::Array(items) => items.iter().map(strings_len).sum(),
+        serde_json::Value::Object(fields) => fields.values().map(strings_len).sum(),
+        _ => 0,
+    }
+}
+
+/// The messages an edit can name, in transcript order, and what each adds.
+///
+/// `messages` pairs each message with the id the log addresses it by. A tool result
+/// has none, and neither has a message the log does not hold, so neither gets an
+/// entry. A tool result is counted into the assistant message that made its call,
+/// which is also what an edit of that message removes, and so is the reasoning that
+/// goes back with it on an endpoint of `api` that takes it as `echo`.
+///
+/// This is the one rule for what a message costs: `context` reports it to the model
+/// and `/inspect` shows it to a person, and two copies of it would drift.
 pub(crate) fn sized<'a>(
     messages: impl IntoIterator<Item = (Option<&'a MsgId>, &'a Message)>,
+    api: &str,
+    echo: ReasoningEcho,
 ) -> Vec<Sized> {
     let mut sizes: Vec<Sized> = Vec::new();
     let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
@@ -75,18 +135,24 @@ pub(crate) fn sized<'a>(
         let Some(id) = id else {
             continue;
         };
+        let mut tool_calls = false;
         let (role, bytes) = match message {
             Message::User { .. } => ("user", text_len(message)),
             Message::Developer { .. } => ("developer", text_len(message)),
+            Message::Report { .. } => ("report", text_len(message)),
             Message::Assistant { blocks, .. } => {
                 let mut arguments = 0;
                 for block in blocks {
                     if let AssistantBlock::ToolCall(call) = block {
                         owners.insert(&call.call_id, sizes.len());
                         arguments += call.arguments_raw.len();
+                        tool_calls = true;
                     }
                 }
-                ("assistant", text_len(message) + arguments)
+                (
+                    "assistant",
+                    text_len(message) + echoed_len(message, api, echo) + arguments,
+                )
             }
             Message::Tool { .. } => continue,
             _ => ("unknown", 0),
@@ -95,6 +161,7 @@ pub(crate) fn sized<'a>(
             id: id.clone(),
             role,
             bytes,
+            tool_calls,
         });
     }
     sizes

@@ -1,6 +1,7 @@
 //! Renders a layout and a network policy as a seatbelt (SBPL) profile.
 
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{Capabilities, NetworkGrant, NetworkMode, NetworkPolicy};
 
@@ -33,6 +34,15 @@ pub(crate) fn quote(value: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+/// Every folder above `paths`, once each, since each rule adds to what a spawn
+/// costs. The root is left out: it can be neither moved nor cloned.
+fn folders_above<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> BTreeSet<&'a Path> {
+    paths
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|folder| folder.parent().is_some())
+        .collect()
+}
+
 impl Profile {
     /// The profile of one spawn: every refusal is logged with `tag`, and
     /// `grant` adds to what the policy allows without lifting a protection.
@@ -58,6 +68,15 @@ impl Profile {
              (allow signal (target same-sandbox))\n\
              (allow sysctl-read)\n"
         );
+        // Another process's arguments and environment hold keys Servo keeps out
+        // of a command's own. The kernel answers for them when either rule
+        // allows and `(deny default)` covers neither, so both are refused by
+        // name. `lsof` and the like then see only the command's own processes.
+        out.push_str(&format!(
+            "(deny sysctl-read (sysctl-name-prefix \"kern.procargs\") {tagged})\n\
+             (deny process-info-pidinfo {tagged})\n\
+             (allow process-info-pidinfo (target same-sandbox))\n"
+        ));
         out.push_str("(allow mach-lookup\n");
         for service in MACH_SERVICES {
             out.push_str(&format!("  (global-name {})\n", quote(service)));
@@ -95,10 +114,17 @@ impl Profile {
         }
         for path in &self.layout.write_denied {
             if let Some(text) = path.to_str() {
-                out.push_str(&format!(
-                    "(deny file-write* (subpath {}) {tagged})\n",
-                    quote(text)
-                ));
+                let mut filter = format!("(subpath {})", quote(text));
+                // An exception in the deny itself, not a later allow, which would
+                // also lift every other rule about what the worktree holds.
+                let held = self.layout.own_worktree.as_ref();
+                if let Some(worktree) = held.filter(|worktree| worktree.starts_with(path))
+                    && let Some(worktree) = worktree.to_str()
+                {
+                    let worktree = quote(worktree);
+                    filter = format!("(require-all {filter} (require-not (subpath {worktree})))");
+                }
+                out.push_str(&format!("(deny file-write* {filter} {tagged})\n"));
             }
         }
         for path in &self.layout.write_denied_entries {
@@ -138,8 +164,30 @@ impl Profile {
         }
         for path in &self.layout.read_deny {
             if let Some(text) = path.to_str() {
+                let path = quote(text);
+                out.push_str(&format!("(deny file-read* (subpath {path}) {tagged})\n"));
+                // A rule names a path, so what it covers must keep that path.
                 out.push_str(&format!(
-                    "(deny file-read* (subpath {}) {tagged})\n",
+                    "(deny file-write-unlink (subpath {path}) {tagged})\n"
+                ));
+            }
+        }
+        for folder in folders_above(self.layout.read_deny.iter()) {
+            if let Some(text) = folder.to_str() {
+                out.push_str(&format!(
+                    "(deny file-write-unlink (literal {}) {tagged})\n",
+                    quote(text)
+                ));
+            }
+        }
+        // The kernel asks about the folder being cloned and not about what it
+        // holds, so a clone would take that along to a name no rule matches.
+        // Cloning an unreadable path itself is refused as a read of it.
+        let unreadable = self.layout.protected.iter().chain(&self.layout.read_deny);
+        for folder in folders_above(unreadable) {
+            if let Some(text) = folder.to_str() {
+                out.push_str(&format!(
+                    "(deny file-clone (literal {}) {tagged})\n",
                     quote(text)
                 ));
             }

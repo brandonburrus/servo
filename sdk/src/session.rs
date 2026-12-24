@@ -16,10 +16,12 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit, ContextInfo,
-    DEFAULT_MAX_DEPTH, Event, ModelRole, QuestionId, QuestionReply, SessionId, SessionSnapshot,
+    AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
+    ContextInfo, DEFAULT_MAX_DEPTH, Event, ModelRole, PermissionId, PermissionMode, QuestionId,
+    QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits,
     StoppedBy, TurnId, TurnReason,
 };
 use async_trait::async_trait;
@@ -27,7 +29,7 @@ use async_trait::async_trait;
 use crate::warning::Warning;
 use futures::stream::BoxStream;
 
-use crate::Result;
+use crate::{PermissionAnswer, PermissionReport, Result};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -58,6 +60,48 @@ pub struct ChildSpec {
     /// the way [`SessionHandle::depth`] counts. A session already at this depth
     /// cannot spawn.
     pub max_depth: u8,
+    /// Text added to the system prompt after the base block, for a child that keeps
+    /// it: what a definition says about the job.
+    #[serde(default)]
+    pub instructions: Option<String>,
+    /// The skills an agent has read when it starts, by name. The host puts what they say
+    /// in its system prompt, before the instructions.
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// The effort the child's requests ask for, when it is not its model's default.
+    #[serde(default)]
+    pub effort: Option<ReasoningEffort>,
+    /// What listings call an agent.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The definition an agent is started from.
+    #[serde(default)]
+    pub definition: Option<AgentDefinition>,
+    /// Start an agent with a copy of this session's conversation, on this session's
+    /// own system prompt and model.
+    #[serde(default)]
+    pub fork: bool,
+    /// Give an agent a git worktree of its own.
+    #[serde(default)]
+    pub worktree: bool,
+    /// Give an agent no write access to the project. A child of a read-only session
+    /// is read-only whether this is set or not.
+    #[serde(default)]
+    pub read_only: bool,
+    /// Start a read-only agent even where nothing can hold it to that.
+    #[serde(default)]
+    pub allow_unenforced_read_only: bool,
+    /// What the agent and everything below it may spend.
+    #[serde(default)]
+    pub limits: SpendLimits,
+    /// How many agents may work at once below the top session. Only what the top
+    /// session asks counts.
+    #[serde(default)]
+    pub max_running: Option<usize>,
+    /// The caller waits for the agent and takes its answer itself, so nothing is
+    /// delivered.
+    #[serde(default)]
+    pub awaited: bool,
 }
 
 impl ChildSpec {
@@ -73,8 +117,35 @@ impl ChildSpec {
             commands: CommandFilter::All,
             cwd: None,
             max_depth: DEFAULT_MAX_DEPTH,
+            instructions: None,
+            skills: Vec::new(),
+            effort: None,
+            label: None,
+            definition: None,
+            fork: false,
+            worktree: false,
+            read_only: false,
+            allow_unenforced_read_only: false,
+            limits: SpendLimits::default(),
+            max_running: None,
+            awaited: false,
         }
     }
+
+    with_fields!(
+        with_instructions => instructions: Option<String>,
+        with_skills => skills: Vec<String>,
+        with_effort => effort: Option<ReasoningEffort>,
+        with_label => label: Option<String>,
+        with_definition => definition: Option<AgentDefinition>,
+        with_fork => fork: bool,
+        with_worktree => worktree: bool,
+        with_read_only => read_only: bool,
+        with_allow_unenforced_read_only => allow_unenforced_read_only: bool,
+        with_limits => limits: SpendLimits,
+        with_max_running => max_running: Option<usize>,
+        with_awaited => awaited: bool,
+    );
 
     /// Run the child on a system prompt of its own.
     #[must_use]
@@ -129,6 +200,31 @@ impl ChildSpec {
         self.max_depth = max_depth;
         self
     }
+}
+
+/// What a session is doing, as it knows it without waiting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Activity {
+    /// Whether a turn or a person's command is running, a turn is queued, or the
+    /// session is ending.
+    pub busy: bool,
+    /// Whether the session has ended: its hooks have run and its log is closed.
+    pub ended: bool,
+    /// How long the current turn has been running, when one is.
+    pub turn_ms: Option<u64>,
+    /// The turn that ended last, when one has. Shared, because its text can be long and
+    /// this is read often.
+    pub last: Option<Arc<TurnOutcome>>,
+}
+
+impl Activity {
+    with_fields!(
+        with_busy => busy: bool,
+        with_ended => ended: bool,
+        with_turn_ms => turn_ms: Option<u64>,
+        with_last => last: Option<Arc<TurnOutcome>>,
+    );
 }
 
 /// Read-only facts about a session.
@@ -241,6 +337,19 @@ pub trait SessionRef: Send + Sync {
     fn reasoning(&self) -> ReasoningInfo {
         ReasoningInfo::default()
     }
+    /// What a listing calls the session: the name a person gave it, else a generated
+    /// one, else the first line of its first message. A handle that cannot say, and a
+    /// session with nothing in it, answers `None`.
+    fn title(&self) -> Option<String> {
+        None
+    }
+    /// Whether the session is working now, and how its last turn ended.
+    ///
+    /// Unlike [`wait_idle`](SessionDriver::wait_idle) it never waits. A handle that
+    /// cannot say answers with an idle session that has finished nothing.
+    fn activity(&self) -> Activity {
+        Activity::default()
+    }
 }
 
 /// Operations a command or hook runs on a session.
@@ -271,6 +380,33 @@ pub trait SessionOps: SessionRef {
     /// Dropping the returned future interrupts the child turn it started, so a
     /// plugin that is stopped does not leave the child working for nobody.
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
+    /// Start an agent: a child that works beside this session and reports back by
+    /// itself.
+    ///
+    /// Returns once the agent has an id and is in this session's log, which is
+    /// before its session exists when it has to wait for a slot. Whatever can be
+    /// refused about the spec is refused here, and then nothing is left behind.
+    async fn start_child(&self, _spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot start an agent".to_owned(),
+        ))
+    }
+    /// Every agent below this session, each one's own agents right after it.
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        Ok(Vec::new())
+    }
+    /// The agent this session names `id`, or `None` when it has none by that name.
+    async fn agent(&self, _id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        Ok(None)
+    }
+    /// How busy the tree this session belongs to is.
+    fn agent_load(&self) -> AgentLoad {
+        AgentLoad::default()
+    }
+    /// Whether this session has no write access to its project.
+    fn read_only(&self) -> bool {
+        false
+    }
     /// Name the session, replacing what a listing shows for it.
     ///
     /// The name is trimmed and cut to the length a title is shown at; an empty
@@ -309,11 +445,30 @@ pub trait SessionOps: SessionRef {
     /// role, and for an assistant message the calls it made and their results.
     ///
     /// This is what a plugin that summarizes context reads, since `context` reports
-    /// sizes and not content. Long results are shortened. A handle that cannot say
-    /// answers with an error.
+    /// sizes and not content. A long text, call, or result keeps its start and its
+    /// end and loses its middle. A handle that cannot say answers with an error.
     async fn context_text(&self, _ids: &[crate::protocol::MsgId]) -> Result<String> {
         Err(crate::Error::Invalid(
             "this session handle cannot read its context".to_owned(),
+        ))
+    }
+    /// Send one request to the summarizer model, outside the conversation, and
+    /// answer what it said.
+    ///
+    /// No session is started and no tool is offered, so text in `input` cannot make
+    /// anything run. The session's redaction applies to what is sent and to what
+    /// comes back, a failure worth retrying is retried, and what the request used is
+    /// recorded in the log. Several may be out at once. Dropping the future
+    /// abandons the request.
+    ///
+    /// # Errors
+    ///
+    /// The model could not be reached or its reply broke off. A reply that ended
+    /// early is not an error: [`SummarizerReply::end`] says so. A handle that
+    /// cannot ask, such as a child's, answers with an error.
+    async fn ask_summarizer(&self, _request: SummarizerRequest) -> Result<SummarizerReply> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot ask the summarizer".to_owned(),
         ))
     }
 }
@@ -346,6 +501,9 @@ pub trait SessionDriver: SessionOps {
     /// press twice. The answer arrives
     /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
+    ///
+    /// Attached files are checked and kept before this answers, so a file the session
+    /// cannot take is an error and no turn, also for a send that queues.
     async fn send(&self, input: crate::Input) -> Result<TurnId>;
     /// Deliver input to the turn that is running, or queue it when none can take it.
     ///
@@ -395,6 +553,38 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot resolve approval {approval_id}"
         )))
     }
+    /// What decides this session's commands: the mode, the entries, and what the
+    /// owner allowed for it.
+    async fn permissions(&self) -> Result<PermissionReport> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot report its permissions".to_owned(),
+        ))
+    }
+    /// Choose the permission mode for this session and the sessions it started,
+    /// from their next command. The choice is recorded, so a resume keeps it.
+    async fn set_permission_mode(&self, _mode: PermissionMode) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot change the permission mode".to_owned(),
+        ))
+    }
+    /// Take back what the owner allowed for this session: the answers spelled
+    /// `pattern`, or all of them. Says how many there were.
+    async fn forget_permission(&self, _pattern: Option<&str>) -> Result<usize> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot forget a permission".to_owned(),
+        ))
+    }
+    /// Answer the pending permission question named `permission_id`. One that is
+    /// not pending is refused, so a late or repeated answer allows nothing.
+    async fn resolve_permission(
+        &self,
+        permission_id: &PermissionId,
+        _answer: PermissionAnswer,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve permission {permission_id}"
+        )))
+    }
     /// Answer the pending owner question named `question_id`.
     ///
     /// A question that is not pending, already resolved, or was never asked on
@@ -418,6 +608,34 @@ pub trait SessionDriver: SessionOps {
     /// reading at the time: they are not in the log, so a subscriber that was away
     /// during one never sees it.
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    /// The session at one moment, and everything that happens after it.
+    ///
+    /// This is how a surface joins a session that is already working: it is given the
+    /// newest page of the log, the reply and output that are still arriving, what is
+    /// queued, and the requests that wait for an answer. The stream carries on from
+    /// exactly there, so nothing is missed and nothing is given twice.
+    async fn watch(&self, _from: WatchFrom) -> Result<Watched> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot be watched".to_owned(),
+        ))
+    }
+    /// The page of committed events that ends just before `before`, for a surface
+    /// that scrolls past the page [`watch`](Self::watch) gave it.
+    async fn history(&self, _before: u64, _limit: usize) -> Result<HistoryPage> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot read its history".to_owned(),
+        ))
+    }
+    /// Take back a message that is queued and not yet read, with its files.
+    ///
+    /// [`Moment::queue`] and the `queue.changed` event name what can be taken. One the
+    /// session has started on is refused, so a message is either edited or run, never
+    /// both.
+    async fn take_queued(&self, id: &QueueId) -> Result<crate::Input> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot take back message {id}"
+        )))
+    }
     /// The folded log as it stands: the transcript, the turns, and the warnings.
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     /// Stop the turn that is running, if one is.
@@ -613,7 +831,8 @@ impl StoredRecord {
 ///
 /// Built with [`PromptSize::new`]: the struct is `#[non_exhaustive]` so that a field
 /// added later does not stop a frontend from compiling.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PromptSize {
     /// What the part is: a contribution id such as `core.base`, or a tool's name.
@@ -636,11 +855,41 @@ impl PromptSize {
     }
 }
 
+/// Where one contribution's block stands in [`PromptReport::text`].
+///
+/// Built with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a
+/// field added later does not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PromptSection {
+    /// The contribution id, such as `core.base`. One that rendered two blocks is
+    /// named by two sections.
+    pub id: String,
+    /// The byte of the text the block begins at.
+    pub start: usize,
+    /// The byte after the block's last.
+    pub end: usize,
+}
+
+impl PromptSection {
+    /// The block of `id` that stands from byte `start` up to byte `end`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, start: usize, end: usize) -> Self {
+        Self {
+            id: id.into(),
+            start,
+            end,
+        }
+    }
+}
+
 /// A session's system prompt and what it costs, for [`SessionHandle::system_prompt`].
 ///
 /// The struct is `#[non_exhaustive]` so that a field added later does not stop a
 /// frontend from compiling; the session builds one from `Default` and fills it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PromptReport {
     /// The exact text sent as the system message, after redaction.
@@ -649,9 +898,18 @@ pub struct PromptReport {
     /// command index the model reads, and `core.base` is the part every session pays.
     /// A secret redacted from the prompt does not change what these measured.
     pub contributions: Vec<PromptSize>,
+    /// Where each contribution's block stands in [`Self::text`], in the order they
+    /// stand, without the blank lines that join them. Empty when a redaction
+    /// straddled two blocks, which leaves no range to trust, and for an agent that
+    /// sends its parent's prompt as it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<PromptSection>,
     /// One entry per tool definition sent beside the prompt. Empty for a session
     /// that was started without tools.
     pub tools: Vec<PromptSize>,
+    /// The definitions `tools` measures, as the model is sent them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub definitions: Vec<crate::protocol::ToolDefinition>,
     /// The estimated size of the whole prompt, tools not included.
     pub total_tokens: u64,
     /// The estimated size of the base contribution.
@@ -662,8 +920,10 @@ pub struct PromptReport {
     pub system_prompt_warn_limit: u64,
     /// What a person is told when the prompt is over that limit, and `None` when it
     /// is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
     /// How to resolve [`Self::warning`], and `None` when there is no warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning_hint: Option<String>,
 }
 
@@ -679,6 +939,7 @@ impl<T: SessionDriver + ?Sized> SessionHandle for T {}
 /// objects, so they are read from the session's
 /// [`SessionSurfaces`](crate::SessionSurfaces) instead.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ReloadReport {
     /// The new rendered prompt hash.
@@ -693,6 +954,11 @@ pub struct ReloadReport {
     /// what startup would have warned about, and what the reload changed under
     /// them. A warning never stops a reload.
     pub warnings: Vec<Warning>,
+    /// The `warnings` to show even where the rest are not: how commands are
+    /// confined changed, a setting is ignored, or the reasoning effort was
+    /// cleared.
+    #[serde(default)]
+    pub attention: Vec<Warning>,
 }
 
 impl ReloadReport {
@@ -705,6 +971,7 @@ impl ReloadReport {
             plugins: Vec::new(),
             slash_commands: Vec::new(),
             warnings: Vec::new(),
+            attention: Vec::new(),
         }
     }
 
@@ -728,10 +995,19 @@ impl ReloadReport {
         self.warnings = warnings;
         self
     }
+
+    /// Set the warnings to show even where the rest are not. Each is also one of
+    /// the [`warnings`](Self::warnings).
+    #[must_use]
+    pub fn with_attention(mut self, attention: Vec<Warning>) -> Self {
+        self.attention = attention;
+        self
+    }
 }
 
 /// One item from a [`SessionHandle`]'s event stream.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum StreamItem {
@@ -764,6 +1040,102 @@ pub enum StreamItem {
     },
 }
 
+/// Where [`SessionDriver::watch`] starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WatchFrom {
+    /// The newest page, of about this many events.
+    Newest(usize),
+    /// The committed events after this `seq`, for a surface that was here before. After a
+    /// long absence they can be more than one page holds, and it is then the newest of
+    /// them: a first event past the next `seq` says so, and
+    /// [`history`](SessionDriver::history) has those between.
+    After(u64),
+}
+
+/// Some consecutive committed events, cut where no call is still open.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct HistoryPage {
+    /// The events, oldest first.
+    pub events: Vec<Event>,
+    /// Whether the log holds events before these.
+    pub more: bool,
+}
+
+impl HistoryPage {
+    /// A page of `events`, with `more` before them or not.
+    #[must_use]
+    pub fn new(events: Vec<Event>, more: bool) -> Self {
+        Self { events, more }
+    }
+}
+
+/// A session at one moment, for a surface that joins it.
+///
+/// Apply `page`, then `waiting` where the page does not already hold them, then
+/// `live`: they are ordinary events, so a surface folds them as it folds the stream.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Moment {
+    /// The newest committed events, or those after the asked `seq`.
+    pub page: HistoryPage,
+    /// The reply and command output so far that no committed event holds yet, as
+    /// broadcast events with their pieces joined. Output keeps only its end.
+    pub live: Vec<Event>,
+    /// The `approval.requested` and `question.requested` events with no answer yet.
+    pub waiting: Vec<Event>,
+    /// Messages sent and not yet read by the model, in the order they will be.
+    pub queue: Vec<QueuedInput>,
+    /// The `seq` of the last committed event, which is where to ask from again.
+    pub position: u64,
+}
+
+impl Moment {
+    /// A moment holding `page` and nothing in progress, at `position`.
+    #[must_use]
+    pub fn new(page: HistoryPage, position: u64) -> Self {
+        Self {
+            page,
+            position,
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_live => live: Vec<Event>,
+        with_waiting => waiting: Vec<Event>,
+        with_queue => queue: Vec<QueuedInput>,
+    );
+}
+
+/// What [`SessionDriver::watch`] answers with.
+#[non_exhaustive]
+pub struct Watched {
+    /// The session as it was when the stream starts.
+    pub moment: Moment,
+    /// Every event after that moment.
+    pub events: EventStream,
+}
+
+impl Watched {
+    /// `moment`, followed by `events`.
+    #[must_use]
+    pub fn new(moment: Moment, events: EventStream) -> Self {
+        Self { moment, events }
+    }
+}
+
+impl fmt::Debug for Watched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Watched")
+            .field("moment", &self.moment)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A session's events, from wherever the caller asked to start.
 pub type EventStream = BoxStream<'static, StreamItem>;
 
@@ -787,7 +1159,8 @@ pub enum Delivery {
 /// not as a struct literal: the struct is `#[non_exhaustive]` so that a field added
 /// later, as `stopped_by` was, does not stop a frontend or a test double from
 /// compiling.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct TurnOutcome {
     /// The turn that just finished.
@@ -798,6 +1171,7 @@ pub struct TurnOutcome {
     pub text: String,
     /// The plugin that ended the turn, and what it said. Set only when `reason` is
     /// [`TurnReason::Stopped`]: every other ending has no plugin behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<StoppedBy>,
 }
 
@@ -823,10 +1197,12 @@ impl TurnOutcome {
 }
 
 /// The reasoning effort a session is asking for and what its model supports.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ReasoningInfo {
     /// The effort the next request carries, when one is in force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// The levels the model offers, as configured.
     pub supported: Vec<String>,
@@ -840,7 +1216,8 @@ impl ReasoningInfo {
 }
 
 /// Who answers a session's approval requests.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ApprovalReport {
     /// Whether a person is asked. When not, `headless` answers.
@@ -902,8 +1279,8 @@ impl ModelInfo {
     }
 }
 
-/// How the child's first turn ended, which says whether its reply can be trusted
-/// to be all of what it meant to say.
+/// How a reply ended (a child's first turn, or a [`SummarizerReply`]), which says
+/// whether it can be trusted to be all of what the model meant to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReplyEnd {
@@ -917,6 +1294,57 @@ pub enum ReplyEnd {
     Refused,
     /// The turn was interrupted or stopped: the reply is whatever had arrived.
     Interrupted,
+}
+
+/// One request for [`SessionOps::ask_summarizer`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SummarizerRequest {
+    /// What the model is told it is for, as its system prompt.
+    pub instructions: String,
+    /// The text it works on, as the one user message.
+    pub input: String,
+    /// What the request is for, as `model.side_request` records it.
+    pub purpose: String,
+}
+
+impl SummarizerRequest {
+    /// Ask for what `instructions` say to be done with `input`.
+    #[must_use]
+    pub fn new(
+        purpose: impl Into<String>,
+        instructions: impl Into<String>,
+        input: impl Into<String>,
+    ) -> Self {
+        Self {
+            instructions: instructions.into(),
+            input: input.into(),
+            purpose: purpose.into(),
+        }
+    }
+}
+
+/// What the summarizer model answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SummarizerReply {
+    pub text: String,
+    /// Whether `text` is the whole answer.
+    pub end: ReplyEnd,
+    /// What the endpoint says the request used; zero when it did not say.
+    pub usage: crate::protocol::Usage,
+}
+
+impl SummarizerReply {
+    /// A reply that said `text` and ended as `end` says.
+    #[must_use]
+    pub fn new(text: impl Into<String>, end: ReplyEnd, usage: crate::protocol::Usage) -> Self {
+        Self {
+            text: text.into(),
+            end,
+            usage,
+        }
+    }
 }
 
 /// A child session, and what it answered when it was started.

@@ -13,14 +13,15 @@ use tokio::sync::{mpsc, oneshot};
 
 use tokio_util::sync::CancellationToken;
 
+use super::Queue;
 use super::{
     Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, reached_itself,
     serve_while_running,
 };
 use crate::aside::AsideSeed;
-use crate::events::DiscardEvents;
+use crate::events::{DiscardEvents, Emitter};
 use crate::session::Ids;
-use crate::steer::{Steered, Steering};
+use crate::steer::{Accepted, Steering};
 
 /// A command that waits on the session it runs inside waits forever, so the
 /// call is refused rather than left to hang.
@@ -54,9 +55,11 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -147,6 +150,7 @@ fn a_close_left_in_the_mailbox_is_a_close_the_turn_holds() {
     calls
         .send(Call::End {
             reason: EndReason::Completed,
+            answer: None,
             reply,
         })
         .expect("the mailbox is open");
@@ -188,7 +192,7 @@ fn a_turn_with_nothing_waiting_on_it_ends_open() {
 /// then runs on the replacement.
 #[test]
 fn a_model_switch_asked_for_during_a_turn_waits_for_the_next_one() {
-    let mut queue = std::collections::VecDeque::new();
+    let queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::SetModel {
@@ -198,8 +202,7 @@ fn a_model_switch_asked_for_during_a_turn_waits_for_the_next_one() {
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
-        &mut queue,
-        &Steering::default(),
+        &queue,
         &Idle::default(),
     );
     assert!(
@@ -217,7 +220,7 @@ fn a_model_switch_asked_for_during_a_turn_waits_for_the_next_one() {
 /// one asked for while a turn runs waits for that turn to end.
 #[test]
 fn a_reasoning_change_asked_for_during_a_turn_waits_for_the_next_one() {
-    let mut queue = std::collections::VecDeque::new();
+    let queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::SetReasoning {
@@ -227,8 +230,7 @@ fn a_reasoning_change_asked_for_during_a_turn_waits_for_the_next_one() {
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
-        &mut queue,
-        &Steering::default(),
+        &queue,
         &Idle::default(),
     );
     assert!(
@@ -250,7 +252,9 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
     let hosted = SessionId::from("01J0000000000000000000000A");
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -277,7 +281,9 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
     let hosted = SessionId::from("01J0000000000000000000000A");
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted)),
         calls,
         fanout: Some(Fanout::new(
@@ -302,7 +308,7 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
 /// held for later.
 #[test]
 fn a_shell_command_asked_for_during_a_turn_is_refused_at_once() {
-    let mut queue = std::collections::VecDeque::new();
+    let queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Shell {
@@ -312,8 +318,7 @@ fn a_shell_command_asked_for_during_a_turn_is_refused_at_once() {
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
-        &mut queue,
-        &Steering::default(),
+        &queue,
         &Idle::default(),
     );
     assert!(held.is_none(), "a command is refused rather than deferred");
@@ -335,8 +340,7 @@ fn an_interrupt_during_a_command_cancels_it() {
         &cancel,
         &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
-        &mut std::collections::VecDeque::new(),
-        &Steering::default(),
+        &Queue::default(),
         &Idle::default(),
     );
     assert!(held.is_none());
@@ -390,7 +394,7 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
             reasoning_effort: None,
         },
         crate::prompt::render(
-            &servo_agent_sdk::PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &servo_agent_sdk::PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -422,9 +426,8 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
         &mut session,
         &Ids::new(),
         &mut mailbox,
-        &mut std::collections::VecDeque::new(),
+        &Queue::default(),
         &idle,
-        &Steering::default(),
     )
     .await;
 
@@ -560,9 +563,11 @@ async fn a_driver_that_unwinds_still_ends_the_session() {
     ));
     let mut stream = fanout.subscribe(None);
     drop(LastWords {
+        queue: Queue::default(),
         idle: Arc::clone(&idle),
         fanout: Some(Arc::clone(&fanout)),
         background: None,
+        mail: Default::default(),
     });
     let waited = idle.wait(&id).await;
     assert!(matches!(waited, Err(Error::Other(_))), "{waited:?}");
@@ -590,9 +595,11 @@ async fn dropping_the_driver_guard_clears_the_background_wake_listener() {
         Vec::new(),
     );
     drop(LastWords {
+        queue: Queue::default(),
         idle,
         fanout: Some(fanout),
         background: Some(Arc::clone(&background)),
+        mail: Default::default(),
     });
     let error = background
         .wake(servo_agent_sdk::BackgroundWake::All)
@@ -624,6 +631,7 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
     let faults = crate::HookFaults::default();
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         hosted: crate::child::CurrentSession::handle(
             crate::child::Hosting::new(SessionId::from("01J0000000000000000000000A"), 0, "/work")
                 .with_faults(faults.clone()),
@@ -640,6 +648,7 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
         )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
     };
@@ -657,6 +666,7 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
 async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = |hosting: crate::child::Hosting| Driven {
+        queue: Queue::default(),
         hosted: crate::child::CurrentSession::handle(
             hosting,
             Arc::new(NoChildren),
@@ -672,6 +682,7 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
         )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
     };
@@ -707,6 +718,7 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
     );
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
         hosted,
@@ -719,6 +731,7 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
         )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     assert!(
@@ -761,6 +774,7 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
     );
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: shared.clone(),
         hosted,
@@ -778,6 +792,7 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
             idle
         }),
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     let refused = driven.system_prompt().await.expect_err("nothing published");
@@ -809,6 +824,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
     let idle = Idle::default();
     idle.begin();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
         hosted: crate::child::CurrentSession::handle(
@@ -826,6 +842,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
         )),
         idle: Arc::new(idle),
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     let inspection = driven
@@ -864,6 +881,7 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
     let idle = Arc::new(Idle::default());
     idle.begin();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
         hosted,
@@ -876,6 +894,7 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
         )),
         idle,
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     driven.rename("  a name ").await.expect("a rename");
@@ -898,9 +917,11 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -925,9 +946,11 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -952,9 +975,11 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -979,9 +1004,11 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -999,8 +1026,15 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
     assert_eq!(idle.busy(), 0, "a refused steer is not counted as a turn");
 }
 
-fn said(text: &str) -> Steered {
-    Steered::plain(Input::new(text))
+fn said(text: &str) -> Accepted {
+    Accepted::plain(Input::new(text))
+}
+
+fn steered_by(steering: Steering) -> Queue {
+    Queue {
+        steering,
+        ..Queue::default()
+    }
 }
 
 /// An input the running turn takes is released from the count `steer` made
@@ -1013,18 +1047,17 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
     let idle = Idle::default();
     idle.begin(); // the running turn's own count
     idle.begin(); // the one `steer` took before asking the actor
-    let mut queue = std::collections::VecDeque::new();
+    let queue = steered_by(steering);
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
-            input: said("use the v2 api"),
+            message: said("use the v2 api"),
             reply,
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
-        &mut queue,
-        &steering,
+        &queue,
         &idle,
     );
     assert!(held.is_none(), "a steer is answered at once");
@@ -1034,7 +1067,8 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
         servo_agent_sdk::Delivery::Steered(servo_agent_sdk::TurnId::from("turn_1"))
     );
     assert_eq!(idle.busy(), 1, "only the running turn is still counted");
-    assert_eq!(steering.pop(), Some(said("use the v2 api")));
+    let waiting = queue.steering.close().remove(0);
+    assert_eq!(waiting.input, Input::new("use the v2 api"));
 }
 
 /// Once the running turn has decided its last reply, an input has nowhere to
@@ -1047,18 +1081,17 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
     let idle = Idle::default();
     idle.begin();
     idle.begin();
-    let mut queue = std::collections::VecDeque::new();
+    let queue = steered_by(steering);
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
-            input: said("one more thing"),
+            message: said("one more thing"),
             reply,
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
-        &mut queue,
-        &steering,
+        &queue,
         &idle,
     );
     assert!(held.is_none());
@@ -1069,13 +1102,36 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
     else {
         panic!("the inbox was shut, so the input is queued");
     };
-    assert_eq!(queue.len(), 1);
-    assert_eq!(
-        queue[0].turn, turn,
-        "the id handed back names the queued turn"
-    );
-    assert_eq!(queue[0].input.text, "one more thing");
+    let next = queue.next().expect("it is queued");
+    assert_eq!(next.turn, turn, "the id handed back names the queued turn");
+    assert_eq!(next.message.input.text, "one more thing");
+    assert!(queue.next().is_none(), "once");
     assert_eq!(idle.busy(), 2, "the queued turn is waited for");
+}
+
+/// Input a turn leaves unread moves from its inbox to the queue, and is listed all
+/// along. Whoever takes it back meanwhile finds it in one or the other.
+#[test]
+fn a_message_can_be_taken_back_while_it_moves() {
+    let ids = Ids::new();
+    let emitter = Emitter::new(Arc::new(DiscardEvents));
+    let turn = servo_agent_sdk::TurnId::from("turn_1");
+    for _ in 0..2_000 {
+        let queue = Queue::default();
+        queue.steering.post_on(queue.board.clone());
+        queue.steering.open(turn.clone());
+        queue.steer(said("mine")).expect("the inbox is open");
+        let id = servo_agent_sdk::QueueId::new("queue_1");
+        let idle = Idle::default();
+        let taken = std::thread::scope(|threads| {
+            let taking = threads.spawn(|| queue.take(&id, &idle));
+            queue.requeue_unread(&turn, &ids, &emitter, &idle);
+            taking.join().expect("it does not panic")
+        });
+        assert_eq!(taken, Some(Input::new("mine")));
+        assert!(queue.is_empty() && queue.steering.close().is_empty());
+        assert_eq!(idle.busy(), 0, "nothing is left to wait for");
+    }
 }
 
 /// Outside a turn nothing is executing, so every wait is allowed.
@@ -1583,7 +1639,7 @@ mod through_a_driver {
         let mut session = Session::start(
             session_settings,
             futures::FutureExt::now_or_never(crate::prompt::render(
-                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &PromptEnv::new("linux", "x86_64", "."),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
                 SYSTEM_PROMPT_WARN_LIMIT,
@@ -2085,6 +2141,70 @@ mod through_a_driver {
             .close(EndReason::Completed)
             .await
             .expect("the session closes");
+    }
+
+    /// Warns as the session ends, which is as late as a plugin can write an event.
+    struct LastWords;
+
+    #[async_trait]
+    impl servo_agent_sdk::SessionEndHook for LastWords {
+        async fn call(
+            &self,
+            _: servo_agent_sdk::SessionEndInput,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+            ctx.warn("one more thing", "nothing to do");
+            Ok(servo_agent_sdk::SessionEndAnswer::Continue)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_checked_answer_is_the_last_event_of_the_session() {
+        let last_words = servo_agent_sdk::RegisteredHook::session_end("late", Arc::new(LastWords));
+        for answer in [
+            Some(servo_agent_sdk::protocol::AnswerResult::fits(
+                serde_json::json!({"ok": true}),
+            )),
+            None,
+        ] {
+            let driven = driven_with_hooks(
+                Scripted::new([Reply::Answers]),
+                Arc::new(Ended::default()),
+                // One of its own, or what the log keeps would hold every event twice.
+                Some(Arc::new(Kept::default())),
+                crate::config::ReasoningProfile::default(),
+                vec![last_words.clone()],
+            );
+            driven
+                .session
+                .send(Input::new("hello"))
+                .await
+                .expect("queued");
+            driven.session.wait_idle().await.expect("the turn ends");
+            driven
+                .closer
+                .close_with(EndReason::Completed, answer.clone())
+                .await
+                .expect("the session closes");
+            let events = driven.keeps.events();
+            let results: Vec<usize> = events
+                .iter()
+                .enumerate()
+                .filter(|(_, event)| matches!(event.payload, EventPayload::RunResult { .. }))
+                .map(|(at, _)| at)
+                .collect();
+            match answer {
+                Some(_) => assert_eq!(results, [events.len() - 1]),
+                None => assert!(results.is_empty(), "a session without one has none"),
+            }
+            assert!(
+                events.iter().any(|event| matches!(
+                    &event.payload,
+                    EventPayload::Warning { message, .. } if message == "one more thing"
+                )),
+                "the hook had its say"
+            );
+        }
     }
 
     /// A turn that failed or finished has no plugin behind it, so a frontend
@@ -2664,9 +2784,11 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        queue: Queue::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -2688,15 +2810,14 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
     );
     idle.finish(None);
 
-    let mut queue = std::collections::VecDeque::new();
+    let queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Reload { reply },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
-        &mut queue,
-        &Steering::default(),
+        &queue,
         &Idle::default(),
     );
     assert!(held.is_none(), "a reload is refused rather than queued");
@@ -2706,6 +2827,34 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         matches!(&answer, Err(Error::Invalid(message)) if message.contains("the session is busy")),
         "{answer:?}"
     );
+}
+
+/// The same check for a message that would wait its turn, before its sender is told
+/// that it does.
+#[test]
+fn a_message_the_model_no_longer_takes_is_refused_rather_than_acknowledged() {
+    let queue = steered_by(Steering::default().checking(Arc::new(|_: &Input| {
+        Err(Error::Invalid("no image input".to_owned()))
+    })));
+    let idle = Idle::default();
+    idle.begin();
+    let (reply, mut answered) = oneshot::channel();
+    let held = serve_while_running(
+        Call::Send {
+            message: said("look"),
+            reply,
+        },
+        &CancellationToken::new(),
+        &std::sync::atomic::AtomicU8::new(0),
+        &Ids::new(),
+        &queue,
+        &idle,
+    );
+    assert!(held.is_none(), "it is answered at once");
+    assert!(queue.is_empty());
+    let refused = answered.try_recv().expect("answered at once");
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert_eq!(idle.busy(), 0, "it is not left counted");
 }
 
 /// A model switch can land while a steer's files are being stored, so the task
@@ -2718,18 +2867,17 @@ fn steered_input_the_model_no_longer_takes_is_refused_rather_than_queued() {
     let idle = Idle::default();
     idle.begin();
     idle.begin();
-    let mut queue = std::collections::VecDeque::new();
+    let queue = steered_by(steering);
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
-            input: said("look"),
+            message: said("look"),
             reply,
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
-        &mut queue,
-        &steering,
+        &queue,
         &idle,
     );
 

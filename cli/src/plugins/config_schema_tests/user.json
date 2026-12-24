@@ -1,0 +1,166 @@
+{
+  "$schema": "https://getservo.dev/config.json",
+  "model": {
+    "default": "openai/gpt-5",
+    "summarizer": "openai/gpt-5-mini",
+    "decision": "gpt-5"
+  },
+  "providers": {
+    "openai": {
+      "api": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "extra_body": { "user": "someone" },
+      "headers": { "x-client": "servo" },
+      "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10 },
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "high"], "echo": "reasoning_content" },
+        "parts": ["text", "image", "pdf", "audio"],
+        "system_role": "developer",
+        "request_params": [
+          "tool_choice",
+          "parallel_tool_calls",
+          "response_format",
+          "strict_tools",
+          "max_completion_tokens",
+          "seed"
+        ]
+      },
+      "caching": { "mode": "markers", "read_per_mtok": 0.125, "write_per_mtok": 1.5 },
+      "models": {
+        "gpt-5": {
+          "capabilities": { "parts": ["text"] },
+          "request": {
+            "tool_choice": "auto",
+            "parallel_tool_calls": false,
+            "response_format": {
+              "json_schema": { "name": "answer", "schema": { "type": "object" }, "strict": true }
+            },
+            "strict_tools": true,
+            "max_completion_tokens": 4096,
+            "seed": -7
+          },
+          "default_reasoning_effort": "low",
+          "context_window": 200000,
+          "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10 },
+          "caching": { "mode": "none" }
+        }
+      }
+    },
+    "local": { "base_url": "http://127.0.0.1:8080/v1", "api_key_secret": "team/local" }
+  },
+  "budgets": { "system_prompt_warn_limit": 4000 },
+  "bash": {
+    "default_timeout_s": 120,
+    "max_timeout_s": 3600,
+    "inline_output_bytes": 16384,
+    "inline_output_lines": 400,
+    "max_output_bytes": 67108864,
+    "env_strip": ["AWS_PROFILE"]
+  },
+  "sandbox": {
+    "disabled": false,
+    "hook_timeout_s": 5,
+    "mode": "none",
+    "read_deny": ["~/.aws"],
+    "env_allow": ["PATH", "LC_*"],
+    "network": { "mode": "allowlist", "allow": ["example.com:443"], "deny": ["*.example.org"] }
+  },
+  "tui": {
+    "bash_verbosity": "output",
+    "transcript_verbosity": "full",
+    "submit_while_running": "queue",
+    "disabled": false,
+    "hook_timeout_s": 5
+  },
+  "theme": "light",
+  "telemetry": {
+    "otlp": { "endpoint": "http://localhost:4317", "protocol": "grpc", "include_content": false }
+  },
+  "logging": { "level": "debug", "include_content": false },
+  "session": { "auto_title": false },
+  "trust": { "deny_behavior": "no_config" },
+  "permissions": {
+    "approval": { "headless": "always", "roots": ["/srv/work"], "hosts": ["example.com"] }
+  },
+  "experimental": { "anything": [1] },
+  "secrets": { "disabled": false },
+  "context": {},
+  "compaction": {
+    "auto": true,
+    "auto_threshold_percent": 80,
+    "strategy": "full_window",
+    "hook_timeout_s": 120
+  },
+  "worktree": { "root": "~/.servo/worktrees", "auto": false, "default_prefix": "agents" },
+  "checkpoints": { "max_history": 20, "exclude": ["*.log"] },
+  "jobs": { "max_log_bytes": 1048576 },
+  "btw": {},
+  "context_files": {
+    "files": ["AGENTS.md"],
+    "read_nested": true,
+    "max_context_read_tokens": 1500,
+    "max_context_read_lines": 300,
+    "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
+    "instruction_files": { "enabled": false }
+  },
+  "skills": { "global_dirs": ["~/skills"], "project_dirs": [".servo/skills"] },
+  "agents": {
+    "max_depth": 1,
+    "caution_at": 2,
+    "max_running": 4,
+    "limits": { "requests": 50, "tokens": 500000, "cost": 1.5 },
+    "models": { "small": "openai/gpt-5-mini" },
+    "allow_unenforced_read_only": false,
+    "global_dirs": ["~/agents"],
+    "project_dirs": [".servo/agents"]
+  },
+  "mcp": {
+    "servers": {
+      "local": {
+        "command": "server",
+        "args": ["stdio"],
+        "env": { "TOKEN": { "secret": "team/token" }, "MODE": "fast" },
+        "cwd": "/srv/work",
+        "description": "A local server",
+        "start": "lazy",
+        "timeout_s": 30
+      },
+      "remote": {
+        "type": "http",
+        "url": "https://example.com/mcp",
+        "headers": { "Authorization": { "secret": "team/auth" } },
+        "oauth": {
+          "client_id": "servo",
+          "client_secret": { "secret": "team/client" },
+          "scopes": ["read"],
+          "callback_port": 8765
+        },
+        "insecure": false,
+        "start": "eager"
+      }
+    }
+  },
+  "budgeting": {
+    "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 },
+    "predictive_stopping": true
+  },
+  "hooks": {
+    "handlers": [
+      {
+        "event": "tool_before",
+        "type": "command",
+        "command": "/bin/true",
+        "args": ["-x"],
+        "matcher": "^bash",
+        "timeout_s": 5
+      },
+      {
+        "event": "turn_end",
+        "type": "http",
+        "url": "https://example.com/hook",
+        "headers": { "X-Token": { "secret": "team/hook" }, "X-Name": "servo" }
+      }
+    ]
+  }
+}

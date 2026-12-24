@@ -2619,7 +2619,7 @@ fn no_encoder_version_sends_output_annotations() {
 fn the_encoder_version_is_pinned() {
     // Changing this without changing the bytes, or the other way round, makes
     // stored `body_sha256` values uninterpretable.
-    assert_eq!(subject(Map::new()).encoder_version(), 6);
+    assert_eq!(subject(Map::new()).encoder_version(), 7);
     assert_eq!(subject(Map::new()).id(), "chat_completions");
 }
 
@@ -3318,7 +3318,7 @@ mod dialect {
             String::from_utf8(wire.body).expect("utf-8"),
             r#"{"messages":[{"content":"You are servo.","role":"system"},{"content":"make notes.txt","role":"user"}],"model":"test-model","stream":true,"stream_options":{"include_usage":true}}"#
         );
-        assert_eq!(ENCODER_VERSION, 6);
+        assert_eq!(ENCODER_VERSION, 7);
     }
 
     #[test]
@@ -3960,6 +3960,47 @@ mod dialect {
             [counting, None, None]
         );
         assert_eq!(echo_of(ReasoningEcho::None), [None, None, None]);
+    }
+
+    /// What a message costs is what the encoder sends of it, so the rule that sizes
+    /// reasoning has to answer as this one does for every shape and every origin.
+    #[test]
+    fn reasoning_is_sized_as_it_is_sent() {
+        let messages = [
+            assistant(Some("counting"), None),
+            assistant(Some("counting"), Some(details())),
+            assistant(None, Some(details())),
+            assistant(None, None),
+            from_reasoning("counting"),
+            arrived("counting", servo_agent_sdk::ReasoningField::Native),
+        ];
+        for echo in [
+            ReasoningEcho::Undeclared,
+            ReasoningEcho::ReasoningContent,
+            ReasoningEcho::Reasoning,
+            ReasoningEcho::ReasoningDetails,
+            ReasoningEcho::None,
+        ] {
+            for message in &messages {
+                let sent = body(&with_assistant(message.clone(), echoing(echo)));
+                let sent = match echoed(&sent["messages"][2]) {
+                    (Some(text), None, None) | (None, Some(text), None) => {
+                        text.as_str().expect("a string").len()
+                    }
+                    // Every string in the entries of `details`.
+                    (None, None, Some(_)) => {
+                        "reasoning.textcountingsig".len() + "reasoning.encryptedopaque".len()
+                    }
+                    (None, None, None) => 0,
+                    other => panic!("one shape at most: {other:?}"),
+                };
+                assert_eq!(
+                    crate::fold::echoed_len(message, "chat_completions", echo),
+                    sent,
+                    "{echo:?} {message:?}"
+                );
+            }
+        }
     }
 
     /// A request to a `reasoning_content` endpoint keeps the bytes it had.

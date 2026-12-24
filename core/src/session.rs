@@ -8,7 +8,8 @@
 use servo_agent_sdk::{ReasoningDelta, TextBlock, TextDelta};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
-use std::path::PathBuf;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
@@ -16,19 +17,19 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
-    ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, HookPayload, IdentityContextPolicy, ModelRequestInput, ModelResponseInput,
-    NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
-    SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput, ToolBeforeInput,
-    TurnStartInput, UserMessageInput,
+    AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
+    EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput,
+    ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
+    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput,
+    ToolBeforeInput, TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
     EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
-    OutputAnnotation, PluginRef, PromptReport, PromptSize, ProviderOpaque, ReapOutcome,
-    ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex,
-    StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque,
+    ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
+    Sha256Hex, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
+    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -36,6 +37,7 @@ mod elicit;
 mod escalation;
 mod model_round;
 mod owner;
+mod permission;
 mod person_shell;
 mod phase;
 mod reasoning;
@@ -43,28 +45,40 @@ pub(crate) mod thinking;
 mod turn_state;
 
 pub(crate) use escalation::Approvals;
+use escalation::Watch;
 use model_round::ModelRound;
 pub(crate) use owner::OwnerRequests;
+pub(crate) use permission::Gate;
+#[cfg(test)]
+pub(crate) use permission::JobPasses;
+use permission::{Asked, Permitted, Settled};
+pub(crate) use permission::{Checkpoint, Refusal, checkout_of};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 use thinking::{Recipient, ThinkingMemory};
+pub use turn_state::LastReply;
 use turn_state::TurnState;
 
 use crate::Attachment;
+use crate::agents::{AgentTable, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
 use crate::background::{Background, BackgroundReconciliation};
-use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
+use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
+use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::provider::{signs_text, takes_cache_key, thinking_rule};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
-use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
+use crate::shell::{CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
+use crate::side_request::Summarizer;
+use crate::spending::SessionSpending;
 use crate::steer::Steering;
+use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
 
 /// The version of the `events.jsonl` shape this core writes.
@@ -311,9 +325,14 @@ pub struct SessionRefresh {
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
+    /// The rules the reloaded config sets. `None` for a session that follows its
+    /// parent's.
+    pub permissions: Option<crate::config::PermissionsConfig>,
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
     pub warnings: Vec<Warning>,
+    /// The [`warnings`](Self::warnings) that say a setting is ignored.
+    pub ignored: Vec<Warning>,
     /// Runs after `session.reloaded` is committed, before the caller is answered.
     pub on_commit: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -358,6 +377,7 @@ fn reload_report(
         .with_plugins(refresh.plugins.clone())
         .with_slash_commands(slash_commands)
         .with_warnings(std::mem::take(&mut refresh.warnings))
+        .with_attention(std::mem::take(&mut refresh.ignored))
 }
 
 /// What a reload changed about how commands are confined, which a config edit
@@ -593,7 +613,7 @@ impl Identity {
     /// The session rewrites this when something it describes changes before the
     /// record is written, so the handle it shares with a command sees the same
     /// answer the session would have written itself.
-    fn seal(&self, records: Vec<CommittedPayload>) {
+    pub(crate) fn seal(&self, records: Vec<CommittedPayload>) {
         *self
             .state
             .record
@@ -717,7 +737,11 @@ impl Drop for QuestionCleanup {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum TurnOrigin {
     User,
-    Developer { trigger: Option<WakeTrigger> },
+    Developer {
+        trigger: Option<WakeTrigger>,
+    },
+    /// What the session's agents answered, read from its mail.
+    Mail,
 }
 
 /// One running conversation.
@@ -729,6 +753,11 @@ pub struct Session {
     /// Who answers when a refused command asks to run again or the model asks
     /// a question.
     approvals: Arc<Approvals>,
+    /// What decides whether a command may run, shared with every session this one
+    /// starts and with the handle the owner changes it through.
+    permissions: Arc<Permissions>,
+    /// What the log this session was opened from says the owner chose for it.
+    remembered: Remembered,
     /// Timeout clocks of the model calls currently running, shared with the
     /// dispatcher so a question can pause one.
     call_clocks: Arc<CallClocks>,
@@ -776,6 +805,8 @@ pub struct Session {
     ids: Ids,
     /// Turn-scoped state and the steering inbox.
     turn: TurnState,
+    /// Where it sits in its tree, with the agents it started and its mail.
+    place: Place,
     /// The host-selected context policy shaping the messages each round sends.
     context_policy: Arc<dyn ContextPolicy>,
     /// Where this session publishes its context for the handle a command runs
@@ -785,6 +816,8 @@ pub struct Session {
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// How many context edits the request behind `last_usage` carried.
+    measured_edits: usize,
     /// Whether the endpoint's last answer refused a request for being longer
     /// than the model's window. Set when that failure ends a turn, replaced by
     /// the next answer from the endpoint, and not read back from the log on a
@@ -886,6 +919,7 @@ impl Session {
                 .insert(key, session.settings.api.clone(), effort.clone());
         }
         session.install_elicitation();
+        session.set_permissions(Arc::default());
         session.publish_aside();
         session
     }
@@ -905,6 +939,8 @@ impl Session {
         Self {
             hooks: chain_for(&settings, emitter.clone()),
             approvals: Arc::default(),
+            permissions: Arc::default(),
+            remembered: Remembered::default(),
             call_clocks: Arc::default(),
             owner_questions: false,
             redaction: RedactionBoundary::default(),
@@ -925,9 +961,11 @@ impl Session {
             thinking: Arc::default(),
             ids: Ids::new(),
             turn: TurnState::new(),
+            place: Place::default(),
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_usage: None,
+            measured_edits: 0,
             rejected_for_length: false,
             tools_disabled: false,
             tools_refused: false,
@@ -1054,12 +1092,15 @@ impl Session {
         session.reasoning = reasoning;
         session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
         session.ids = Ids::starting(recovery.last_counter + 1);
-        session.last_usage = measured;
+        session.last_usage = measured.map(|(usage, _)| usage);
+        session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
         // A fork's log starts as a copy, so it goes on in the cache it was cut from.
         session
             .identity
             .share_cache(recorded_cache_key(&log.events));
+        session.remembered = Remembered::from_events(&log.events);
+        session.set_permissions(Arc::default());
         session.publish_aside();
         session
     }
@@ -1139,6 +1180,28 @@ impl Session {
     #[must_use]
     pub fn background(&self) -> Option<Arc<crate::Background>> {
         self.shell.background()
+    }
+
+    /// Sit at `place`, which the session's [`Hosting`](crate::Hosting) names too.
+    pub fn join(&mut self, place: Place) {
+        if let Some(background) = self.shell.background() {
+            background.set_agents(place.agents.clone());
+        }
+        self.hooks.set_spending(Arc::new(SessionSpending::new(
+            place.tree.clone(),
+            self.settings.session_id.clone(),
+        )));
+        self.place = place;
+    }
+
+    /// Where the session sits.
+    pub(crate) fn place(&self) -> &Place {
+        &self.place
+    }
+
+    /// The agents this session started, and its mail.
+    pub(crate) fn agents(&self) -> &AgentTable {
+        &self.place.agents
     }
 
     /// The emitter this session's events go through.
@@ -1461,6 +1524,11 @@ impl Session {
         self.turn.last_reply_refused
     }
 
+    /// What the model said last in the last turn, when it said anything.
+    pub(crate) fn last_reply(&self) -> Option<LastReply> {
+        self.turn.last_reply.clone()
+    }
+
     /// Hand the hooks the handle a command running in this session is given, so a
     /// hook can start a child or edit the context as a command can.
     pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionOps>) {
@@ -1493,8 +1561,8 @@ impl Session {
         let Some(shared) = &self.context_share else {
             return;
         };
-        let tools: Vec<PromptSize> = self
-            .request_tools()
+        let definitions = self.request_tools();
+        let tools: Vec<PromptSize> = definitions
             .iter()
             .map(|tool| {
                 let bytes = serde_json::to_vec(tool).map_or(0, |json| json.len());
@@ -1505,11 +1573,14 @@ impl Session {
         // A request redacts its system prompt with the values the boundary knows when it
         // is sent, so the report is redacted the same way as it is published: what it
         // shows is what a request sent now would carry.
-        let mut text = self.prompt.text().to_owned();
-        if let Some(pass) = self.redaction.pass() {
-            pass.text(&mut text);
-        }
-        report.text = text;
+        let shown = match self.redaction.pass() {
+            Some(pass) => self.prompt.rewritten(|text| {
+                pass.text(text);
+            }),
+            None => self.prompt.clone(),
+        };
+        report.text = shown.text().to_owned();
+        report.sections = shown.sections().to_vec();
         report.contributions = self
             .prompt
             .sizes()
@@ -1517,6 +1588,7 @@ impl Session {
             .map(|size| PromptSize::new(size.id.clone(), size.bytes, size.tokens))
             .collect();
         report.tools = tools;
+        report.definitions = definitions;
         report.total_tokens = self.prompt.total_tokens();
         report.base_tokens = self.prompt.base_tokens();
         report.base_budget_tokens = BASE_PROMPT_MAX_TOKENS;
@@ -1567,7 +1639,17 @@ impl Session {
                             .and_then(|providers| providers.summarizer_window()),
                     )
                     .with_prompt_cache(self.settings.reasoning.caching != CacheMode::None)
-                    .with_rejected_for_length(self.rejected_for_length),
+                    .with_rejected_for_length(self.rejected_for_length)
+                    .with_measured_edits(self.measured_edits),
+            );
+            shared.set_summarizer(
+                self.settings
+                    .providers
+                    .as_ref()
+                    .map(|providers| Summarizer {
+                        providers: Arc::clone(providers),
+                        retry: self.settings.retry,
+                    }),
             );
         }
     }
@@ -1587,19 +1669,24 @@ impl Session {
     }
 
     /// The messages an edit can name. A tool result has no id of its own, so its
-    /// size is counted into the assistant message that made the call.
+    /// size is counted into the assistant message that made the call. Reasoning is
+    /// counted as the current model's endpoint is sent it.
     fn context_entries(&self) -> Vec<ContextEntry> {
         let sizes = crate::fold::sized(
             self.transcript
                 .entries()
                 .iter()
                 .map(|TranscriptEntry { id, message, .. }| (id.as_ref(), message)),
+            &self.settings.api,
+            self.settings.reasoning.dialect.reasoning_echo,
         );
         sizes
             .into_iter()
             .map(|size| {
                 let steered = self.transcript.is_steered(&size.id);
-                ContextEntry::new(size.id, size.role, size.bytes).with_steered(steered)
+                ContextEntry::new(size.id, size.role, size.bytes)
+                    .with_steered(steered)
+                    .with_tool_calls(size.tool_calls)
             })
             .collect()
     }
@@ -1716,6 +1803,68 @@ impl Session {
     /// asked and every request is refused.
     pub fn set_approvals(&mut self, report: ApprovalReport) {
         self.approvals.set_report(report);
+    }
+
+    /// Decide this session's commands by `permissions` from now on.
+    ///
+    /// The session it belongs to takes up what its own log remembers, and records
+    /// what the owner chooses from here on. A session started by another is handed
+    /// the one its parent has and must call [`Session::inherit_permissions`]
+    /// instead.
+    pub fn set_permissions(&mut self, permissions: Arc<Permissions>) {
+        permissions.record_in(
+            self.emitter.clone(),
+            self.identity.clone(),
+            self.redaction.clone(),
+        );
+        permissions.restore(self.remembered.clone());
+        let workspace = &self.shell.settings().workspace_root;
+        permissions.work_in(permission::checkout_of(workspace, workspace));
+        self.permissions = permissions;
+        self.install_checkpoint();
+    }
+
+    /// Decide this session's commands by what the session that started it has,
+    /// answers included. Nothing its own log says is taken up.
+    pub fn inherit_permissions(&mut self, permissions: Arc<Permissions>) {
+        self.permissions = permissions;
+        self.install_checkpoint();
+    }
+
+    pub(crate) fn permissions(&self) -> Arc<Permissions> {
+        Arc::clone(&self.permissions)
+    }
+
+    /// Hold what a script invokes, and what a job is given, to the same
+    /// permissions as a line. Again on a reload, because all of it can change.
+    fn install_checkpoint(&self) {
+        let Some(dispatcher) = &self.settings.dispatcher else {
+            return;
+        };
+        let checkpoint = Checkpoint {
+            gate: self.gate(),
+            around: self.surroundings(None),
+            clocks: Arc::clone(&self.call_clocks),
+        };
+        dispatcher.install_checkpoint(checkpoint);
+        if let Some(background) = self.shell.background() {
+            background.set_passes(Arc::new(permission::JobPasses {
+                permissions: Arc::clone(&self.permissions),
+                dispatcher: Arc::downgrade(dispatcher),
+            }));
+        }
+    }
+
+    /// What settles whether a line of this session may run.
+    fn gate(&self) -> Gate {
+        Gate {
+            permissions: Arc::clone(&self.permissions),
+            owner: Arc::clone(&self.approvals),
+            emitter: self.emitter.clone(),
+            redaction: self.redaction.clone(),
+            hooks: self.hooks.clone(),
+            ids: self.ids.clone(),
+        }
     }
 
     /// Say that a person is attached to this session and can answer model
@@ -1976,6 +2125,9 @@ impl Session {
         if let Some(report) = refresh.approval {
             self.approvals.set_report(report);
         }
+        if let Some(permissions) = &refresh.permissions {
+            self.permissions.configure(permissions);
+        }
         if withdrawn {
             self.remember_reasoning(&None);
         }
@@ -1997,6 +2149,7 @@ impl Session {
         } else if let Some(dispatcher) = &fresh {
             self.open_dispatcher(dispatcher);
         }
+        self.install_checkpoint();
         let cleared = chosen.filter(|_| withdrawn);
         self.warn_of_reload(&mut report, cleared, confinement, &cache_causes);
         drop(settling);
@@ -2096,8 +2249,9 @@ impl Session {
         if let Some(dispatcher) = &self.settings.dispatcher {
             report.warnings.extend(dispatcher.warnings());
         }
+        let mut pressing = Vec::new();
         if let Some(effort) = cleared {
-            report.warnings.push(Warning::new(
+            pressing.push(Warning::new(
                 format!(
                     "the reasoning effort {effort} was cleared: the reloaded model does not \
                      declare it, so the model's configured default applies"
@@ -2107,7 +2261,9 @@ impl Session {
                     .to_owned(),
             ));
         }
-        report.warnings.extend(confinement);
+        pressing.extend(confinement);
+        report.warnings.extend(pressing.iter().cloned());
+        report.attention.extend(pressing);
         if self.settings.reasoning.caching != CacheMode::None
             && let Some(note) = cache_reset_note(cache_causes)
         {
@@ -2233,6 +2389,21 @@ impl Session {
             .await
     }
 
+    /// [`send_as_with`](Self::send_as_with) for a message whose files were stored
+    /// when it was accepted, for the model the session had then. A model it has since
+    /// moved to that does not take them reads of each in words, as it does of any
+    /// other file in the transcript.
+    pub(crate) async fn send_accepted(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        files: Vec<ContentPart>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        self.begin_turn(turn_id, input, files, TurnOrigin::User, cancel)
+            .await
+    }
+
     /// Take a message the harness composed on its own.
     ///
     /// `trigger` names what activated the harness for a transcript to show; a
@@ -2269,6 +2440,19 @@ impl Session {
             cancel,
         )
         .await
+    }
+
+    /// Read the session's mail as the turn `turn_id`: what its agents answered.
+    ///
+    /// Like a wake it runs no `UserMessage` hooks and does not name the session,
+    /// because nobody typed it.
+    pub(crate) async fn read_mail_as(
+        &mut self,
+        turn_id: TurnId,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        self.begin_turn(turn_id, "", Vec::new(), TurnOrigin::Mail, cancel)
+            .await
     }
 
     async fn begin_turn(
@@ -2315,6 +2499,7 @@ impl Session {
     /// record through the handle.
     fn ensure_created(&self) {
         self.identity.ensure_created(&self.emitter);
+        self.permissions.settle();
     }
 
     /// The key this session's requests name their prompt cache by.
@@ -2503,10 +2688,23 @@ impl Session {
     /// any one caller, so a frontend that ends a session by driving one turn and a
     /// driver that ends a child both leave the same record behind.
     pub async fn end(&mut self, reason: EndReason) -> Result<()> {
+        self.end_with(reason, None).await
+    }
+
+    /// [`end`](Self::end), with the checked answer of the run that ends with the session
+    /// as its last event.
+    pub async fn end_with(
+        &mut self,
+        reason: EndReason,
+        answer: Option<AnswerResult>,
+    ) -> Result<()> {
         // Only an announced session is finished for good: one that is closed
         // before its first turn can still be used afterwards, and its single
         // `session.start`/`session.end` pair must not be spent on a close that
         // never began anything.
+        // A driver stopped these already, while the log could still take the turns
+        // they were in. This is for a session that is driven without one.
+        self.agents().stop_all(StopAgents::ParentEnded).await;
         if !self.phase.announced() {
             // Nothing announced the session, so no hook pair is spent. Background
             // jobs are not commands a turn started: a plugin may have started one
@@ -2568,8 +2766,10 @@ impl Session {
             .await;
         // The session is over, so the writer must not outlive it: a handle on the
         // emitter that a plugin kept would otherwise hold the log's lock, and the
-        // session could not be resumed in this process.
-        self.emitter.release();
+        // session could not be resumed in this process. The result goes in with it,
+        // after every step above, since each of them can still write an event.
+        self.emitter
+            .release_after(answer.map(|result| CommittedPayload::RunResult { result }));
         forget_adopted_background(&self.settings.session_id);
         match (stopped, swept) {
             (Err(first), Err(second)) => Err(Error::Other(format!("{first}; {second}"))),
@@ -2731,6 +2931,16 @@ impl Session {
         }
     }
 
+    /// Close a turn the model has answered.
+    async fn finish_completed(&mut self, turn_id: &TurnId) -> Turn {
+        self.turn_finished(turn_id, TurnReason::Completed, None)
+            .await;
+        Turn {
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        }
+    }
+
     /// Close a turn a cancel ended, and report the ending its caller waits on.
     /// The `interrupt` handlers run before the terminal record.
     async fn finish_interrupted(&mut self, turn_id: &TurnId) -> Turn {
@@ -2797,10 +3007,13 @@ impl Session {
     /// Commit `text` as a developer message: words the harness put in the
     /// conversation, such as a settled job's wake-up. Redacted and recorded like
     /// any other message, but not steered and with no attachments of its own.
+    ///
+    /// `steered` says it reached a turn that was already running.
     fn record_developer_message(
         &mut self,
         mut text: String,
         trigger: Option<WakeTrigger>,
+        steered: bool,
     ) -> String {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
@@ -2810,6 +3023,7 @@ impl Session {
             msg_id,
             content: text.clone(),
             trigger,
+            steered,
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
@@ -2916,9 +3130,9 @@ impl Session {
     }
 
     /// Take the input steered into this turn since the last round, one message
-    /// each and in the order it arrived.
+    /// each and in the order it arrived, and say whether there was any.
     ///
-    /// Returns the verdict of a `user_message` hook that refused one, which ends
+    /// Breaks with the verdict of a `user_message` hook that refused one, which ends
     /// the turn the way it ends one at its start: nothing is committed for the
     /// refused input, and what was left behind it stays in the inbox for the task
     /// that drives the session to queue. Input left alone because the turn was
@@ -2927,32 +3141,83 @@ impl Session {
         &mut self,
         turn_id: &TurnId,
         cancel: &CancellationToken,
-    ) -> Option<Verdict> {
-        while !cancel.is_cancelled() {
-            let steered = self.turn.steering.pop()?;
-            let mut text = steered.input.text.clone();
+    ) -> ControlFlow<Verdict, bool> {
+        let mut delivered = false;
+        while !cancel.is_cancelled()
+            && let Some((mut text, listed)) = self.turn.steering.next()
+        {
+            let mut refused = None;
             if self.hooks.has(HookPoint::UserMessage) {
                 let verdict = self.user_message_hooks(&mut text, "steered", cancel).await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
-                // cannot be committed as though they had: it goes back as typed,
-                // for the task that drives the session to run as a turn of its own,
+                // cannot be committed as though they had: it stays as typed, for
+                // the task that drives the session to run as a turn of its own,
                 // hooks and all.
                 if cancel.is_cancelled() {
-                    self.turn.steering.restore(steered);
-                    return None;
+                    break;
                 }
                 if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
-                    self.emitter.commit(CommittedPayload::SteerRefused {
-                        turn_id: turn_id.clone(),
-                    });
-                    self.warn_blocked_user_message(&verdict);
-                    return Some(verdict);
+                    refused = Some(verdict);
                 }
             }
-            self.record_user_message(text, steered.files, true);
+            // It waited while the hooks read it, so a person may have it back, and
+            // then what they made of it no longer matters.
+            let Some(message) = self.turn.steering.read(listed.as_ref()) else {
+                continue;
+            };
+            if let Some(verdict) = refused {
+                self.emitter.commit(CommittedPayload::SteerRefused {
+                    turn_id: turn_id.clone(),
+                });
+                self.warn_blocked_user_message(&verdict);
+                return ControlFlow::Break(verdict);
+            }
+            self.record_user_message(text, message.files, true);
+            delivered = true;
         }
-        None
+        ControlFlow::Continue(delivered)
+    }
+
+    /// Commit everything in the session's mail, as one message from the harness and,
+    /// when agents answered, one with what they said.
+    ///
+    /// Two because they do not carry the same authority: the first holds only what
+    /// Servo knows, and the second goes out as words nobody vouches for. The notice
+    /// is written first, so an answer in the log is always one that was announced.
+    /// `steered` says a turn was already running.
+    async fn deliver_mail(&mut self, steered: bool) {
+        let Some(mut delivery) = self.agents().mail().take() else {
+            return;
+        };
+        for report in &mut delivery.reports {
+            if let Some(pass) = self.redaction.pass() {
+                pass.text(&mut report.words);
+            }
+            report.words = self.shell.shortened("agent", &report.words).await;
+        }
+        // Made now, so nothing an agent wrote can have it.
+        let token = crate::id::new_id_string().split_off(14).to_lowercase();
+        let count = delivery.reports.len();
+        let trigger = (count > 0).then_some(WakeTrigger::Agents { count });
+        self.record_developer_message(delivery.notice(&token), trigger, steered);
+        let Some(mut content) = delivery.answers(&token) else {
+            return;
+        };
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut content);
+        }
+        let payload = CommittedPayload::AgentReport {
+            msg_id: MsgId::from(self.mint("msg")),
+            content,
+            agents: delivery
+                .reports
+                .into_iter()
+                .map(|report| report.agent)
+                .collect(),
+        };
+        self.emitter.commit(payload.clone());
+        self.transcript.apply(&EventPayload::from(payload));
     }
 
     async fn run_turn(
@@ -2984,7 +3249,11 @@ impl Session {
         if let Some(turn) = self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
             return Ok(turn);
         }
-        self.record_input(text, attachments, origin);
+        if matches!(origin, TurnOrigin::Mail) {
+            self.deliver_mail(false).await;
+        } else {
+            self.record_input(text, attachments, origin);
+        }
 
         self.turn_started(&turn_id);
         let Some(preparation) = preparation else {
@@ -2994,6 +3263,9 @@ impl Session {
         // True until the turn's first request is built, which is the one that may
         // force a tool call.
         let mut opening = true;
+        // Whether the last reply asked for no work, so that the turn goes on only for
+        // input that was steered into it, or for an agent's answer.
+        let mut answered = false;
 
         loop {
             // Before the model is asked again, not after: a log with a hole in it
@@ -3002,12 +3274,43 @@ impl Session {
                 return Err(store_error(error));
             }
 
+            // Here rather than inside the round, so a round that starts has its slot
+            // and what arrived while it waited for one is read below. A cancel ends
+            // the wait, and the round after it.
+            if let Some(seat) = self.place.seat.clone() {
+                tokio::select! {
+                    biased;
+                    () = seat.take(Turnstile::Returning) => {}
+                    () = cancel.cancelled() => {}
+                }
+            }
+
             // The boundary between rounds: the first request has the opening
             // message to read, and every later one has the results of the calls
             // before it. Steered input lands here and nowhere in between, so a
             // reply's calls are never split by words the model has not seen.
-            if let Some(verdict) = self.deliver_steering(&turn_id, cancel).await {
-                return Ok(self.finish_stopped(&turn_id, &verdict).await);
+            match self.deliver_steering(&turn_id, cancel).await {
+                ControlFlow::Break(verdict) => {
+                    return Ok(self.finish_stopped(&turn_id, &verdict).await);
+                }
+                // That input was taken back, so there is nothing to ask the model, unless
+                // an agent's answer is what the turn goes on for.
+                ControlFlow::Continue(false)
+                    if answered && !cancel.is_cancelled() && !self.agents().mail().waiting() =>
+                {
+                    if self.turn.steering.close_if_empty() {
+                        return Ok(self.finish_completed(&turn_id).await);
+                    }
+                    continue;
+                }
+                ControlFlow::Continue(_) => {}
+            }
+            self.deliver_mail(true).await;
+
+            // With `--on-ask fail`, an agent can be what met the question nobody
+            // answers, and between two calls only this says so.
+            if let Some(refusal) = self.permissions.unanswered() {
+                return Ok(self.finish_stopped(&turn_id, &stopped_for(refusal)).await);
             }
 
             // A provider that could not be prepared fails the first round, with no
@@ -3035,6 +3338,7 @@ impl Session {
                 }
             };
 
+            answered = reply.calls().is_empty();
             if let Some(turn) = self.take_reply(&turn_id, reply, cancel).await? {
                 return Ok(turn);
             }
@@ -3103,8 +3407,10 @@ impl Session {
                 }
             }
             TurnOrigin::Developer { trigger } => {
-                self.record_developer_message(text, trigger);
+                self.record_developer_message(text, trigger, false);
             }
+            // Read from the mail instead, by the caller.
+            TurnOrigin::Mail => {}
         }
     }
 
@@ -3200,7 +3506,10 @@ impl Session {
         // makes it the turn's last: from the moment the inbox is shut an input
         // queues instead, and until then one already accepted is read before
         // the turn may end. A reply with calls is never the last.
-        let last = reply.calls().is_empty() && self.turn.steering.close_if_empty();
+        // An agent's answer that is waiting keeps the turn going the same way.
+        let last = reply.calls().is_empty()
+            && !self.agents().mail().waiting()
+            && self.turn.steering.close_if_empty();
         let calls = self.record(reply, false, cancel).await?;
 
         // A cancel that arrived while the reply was being recorded — a
@@ -3229,19 +3538,17 @@ impl Session {
                 // inside the turn they were steered into.
                 return Ok(None);
             }
-            self.turn_finished(turn_id, TurnReason::Completed, None)
-                .await;
-            return Ok(Some(Turn {
-                reason: TurnReason::Completed,
-                stopped_by: None,
-            }));
+            return Ok(Some(self.finish_completed(turn_id).await));
         }
 
         for call in &calls {
             if cancel.is_cancelled() || self.emitter.failure().is_some() {
                 break;
             }
-            self.run_call(call, cancel).await;
+            if let Some(verdict) = self.run_call(call, cancel).await {
+                self.answer_unrun_calls(&calls, false);
+                return Ok(Some(self.finish_stopped(turn_id, &verdict).await));
+            }
         }
         if cancel.is_cancelled() {
             self.answer_unrun_calls(&calls, false);
@@ -3406,8 +3713,9 @@ impl Session {
         params
     }
     /// Run one `bash` call and commit its record. A call whose arguments will not
-    /// parse still gets exactly one result: the parse failure, verbatim.
-    async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) {
+    /// parse still gets exactly one result: the parse failure, verbatim. Answers
+    /// what ends the turn here, when the call does.
+    async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) -> Option<Verdict> {
         // A command this call runs reads the context from here, and the reply that
         // made the call is in the transcript by now.
         self.sync_context();
@@ -3416,7 +3724,7 @@ impl Session {
             Err(note) => {
                 let note = self.scrubbed(note);
                 self.finish_tool(unrun_finished(call.call_id.clone(), note));
-                return;
+                return None;
             }
         };
 
@@ -3425,23 +3733,49 @@ impl Session {
         // with nothing, so a hook that rewrites this one is ignored.
         let call_id = call.call_id.clone();
         let call = BashCall::new(args, call_id.clone());
-        let Some(call) = self.before_tool(call, &call_id, cancel).await else {
-            return;
-        };
+        let call = self.before_tool(call, &call_id, cancel).await?;
         let args = call.args;
+        // After the hooks, because one of them may have rewritten the command, and
+        // before anything of it starts.
+        let permitted = match self.permit(&call_id, &args, cancel).await {
+            Settled::Runs(permitted) => permitted,
+            Settled::Refused(refusal) => return self.refuse(call_id, refusal),
+            // Answered as interrupted, the way a call the loop skipped is.
+            Settled::Cancelled => return None,
+        };
         if !self.start_tool(&call_id, &args, cancel) {
-            return;
+            return None;
         }
 
         // A plugin command invoked from inside this call is recorded against it.
         // The scope clears on every way out of the call, including the ones that
         // never reach an exit code.
-        let _scope = self
-            .settings
-            .dispatcher
-            .as_ref()
-            .map(|dispatcher| CallScope::for_model(Arc::clone(dispatcher), &call_id, cancel));
+        let Permitted {
+            approved,
+            commands,
+            hardened_git,
+        } = permitted;
+        let policy = self.permissions.policy();
+        let files = permission::file_access(&policy, &approved);
+        let held = approved.clone();
         let clock = self.call_clocks.register(&call_id);
+        let scope = self.settings.dispatcher.as_ref().map(|dispatcher| {
+            CallScope::for_model(
+                dispatcher,
+                &call_id,
+                cancel,
+                clock.shared(),
+                commands,
+                approved,
+            )
+        });
+        let mut env = permission::command_env(
+            &self.permissions,
+            scope.as_ref().map(CallScope::env).unwrap_or_default(),
+        );
+        if hardened_git {
+            env.extend(hardened_git_env());
+        }
         let _cleanup = QuestionCleanup {
             owner: Arc::clone(&self.approvals),
             call_id: call_id.clone(),
@@ -3454,14 +3788,26 @@ impl Session {
         let pass = self.redaction.pass();
         let tap = RedactingTap::tool(&self.emitter, call_id.clone(), pass.clone());
         let call = ShellCall {
-            call_id: call_id.as_str(),
-            command: &args.command,
             dir: args.dir.as_deref(),
             timeout_s: args.timeout,
-            grant: None,
+            files: Some(&files),
+            watch_files: policy.asks_about_files(),
+            env: &env,
+            root: scope.as_ref().map(CallScope::root),
+            ..ShellCall::new(call_id.as_str(), &args.command)
         };
         let (outcome, note) = self
-            .run_escalating(call, cancel, &tap, pass.as_ref(), clock.clock())
+            .run_escalating(
+                call,
+                &held,
+                pass.as_ref(),
+                Watch {
+                    shell: &self.shell,
+                    cancel,
+                    live: &tap,
+                    clock: Some(clock.clock()),
+                },
+            )
             .await;
         tap.finish();
 
@@ -3470,6 +3816,76 @@ impl Session {
             Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
         };
         self.finish_tool(payload);
+        // A command inside the call can be the one nobody could answer for.
+        self.permissions.unanswered().map(stopped_for)
+    }
+
+    /// Hold a line against the owner's permissions, and ask when they say to.
+    async fn permit(
+        &self,
+        call_id: &CallId,
+        args: &BashArgs,
+        cancel: &CancellationToken,
+    ) -> Settled {
+        let gate = self.gate();
+        let around = self.surroundings(args.dir.as_deref());
+        let Some(examined) = gate.examine(&args.command, around, cancel).await else {
+            return Settled::Runs(Permitted::default());
+        };
+        gate.settle(
+            Asked {
+                line: &args.command,
+                call_id: Some(call_id),
+                examined,
+                rerun: false,
+            },
+            cancel,
+        )
+        .await
+    }
+
+    /// What a line run in `dir` can reach and call.
+    fn surroundings(&self, dir: Option<&str>) -> Surroundings {
+        let settings = self.shell.settings();
+        // A directory that is not there fails the call when it starts, whatever
+        // is decided here.
+        let dir =
+            servo_agent_sdk::resolve_dir(&settings.workspace_root, dir, settings.home.as_deref());
+        let posture = self.shell.posture();
+        let mut writable = posture.writable_paths;
+        writable.extend(settings.temp_dir.clone());
+        Surroundings {
+            checkout: permission::checkout_of(&dir, &settings.workspace_root),
+            workspace: permission::checkout_of(&settings.workspace_root, &settings.workspace_root),
+            owners: self.permissions.checkout().map(Path::to_path_buf),
+            dir,
+            home: settings.home.clone(),
+            writable,
+            path: self
+                .shell
+                .path()
+                .map(Into::into)
+                .or_else(|| std::env::var_os("PATH")),
+            confined: posture.sandboxed,
+            hosted: self
+                .settings
+                .dispatcher
+                .as_ref()
+                .map(|dispatcher| Arc::new(dispatcher.hosted()))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Record a call the owner's permissions refused, and say whether the run
+    /// ends for it.
+    fn refuse(&mut self, call_id: CallId, refusal: Refusal) -> Option<Verdict> {
+        self.permissions.note_unanswered(refusal.clone());
+        self.finish_tool(CommittedPayload::ToolVetoed {
+            call_id,
+            plugin: PERMISSIONS_ID.to_owned(),
+            reason: refusal.reason,
+        });
+        self.permissions.unanswered().map(stopped_for)
     }
 
     /// The arguments of a call that may run, or what the model is told instead.
@@ -3578,22 +3994,22 @@ impl Session {
     async fn run_escalating(
         &self,
         call: ShellCall<'_>,
-        cancel: &CancellationToken,
-        tap: &RedactingTap<'_>,
+        approved: &[FileRule],
         pass: Option<&RedactionPass>,
-        clock: &CallClock,
+        watch: Watch<'_>,
     ) -> (std::result::Result<Outcome, ShellError>, Option<String>) {
-        let outcome = self
+        let outcome = watch
             .shell
-            .run_with_clock_and_redaction(call, cancel, Some(tap), pass, Some(clock))
+            .run_with_clock_and_redaction(call, watch.cancel, Some(watch.live), pass, watch.clock)
             .await;
         if let Ok(refused) = &outcome
             && !refused.denials.is_empty()
-            && !cancel.is_cancelled()
+            && !watch.cancel.is_cancelled()
+            && let Some(answered) = self
+                .answer_refusals(call, approved, refused.clone(), watch)
+                .await
         {
-            let refused = refused.clone();
-            let escalated = self.escalate(call, refused, cancel, tap, Some(clock)).await;
-            return (escalated.outcome, Some(escalated.note));
+            return (answered.outcome, Some(answered.note));
         }
         (outcome, None)
     }
@@ -3853,8 +4269,13 @@ fn cache_reset_note(causes: &[String]) -> Option<String> {
 /// context edit or a model change has followed, which would leave a resumed
 /// session acting on the size of a request it no longer sends. A reply that
 /// reported none is passed over, as it is while the session runs.
-fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::Usage> {
-    events
+///
+/// With it comes how many context edits its request carried. An edit can be logged
+/// while the reply is on its way, so where the reply stands in the log does not say;
+/// a request that is not there counts as having carried none, which makes the
+/// reading a stale one as soon as the log holds an edit.
+fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<(servo_agent_sdk::Usage, usize)> {
+    let (req_id, usage) = events
         .iter()
         .rev()
         .take_while(|event| {
@@ -3870,9 +4291,20 @@ fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::
             )
         })
         .find_map(|event| match &event.payload {
-            EventPayload::ModelResponse { usage, .. } if usage.input_tokens > 0 => Some(*usage),
+            EventPayload::ModelResponse { req_id, usage, .. } if usage.input_tokens > 0 => {
+                Some((req_id, *usage))
+            }
             _ => None,
-        })
+        })?;
+    let edits = events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::ModelRequest {
+            req_id: asked,
+            context_edits,
+            ..
+        } if asked == req_id => Some(*context_edits as usize),
+        _ => None,
+    });
+    Some((usage, edits.unwrap_or(0)))
 }
 
 /// The prompt cache the last request in the log was sent under.
@@ -3910,8 +4342,8 @@ fn resume_cache_causes(
     let mut causes = Vec::new();
     if recorded.is_some_and(|info| &info.system_prompt_sha256 != prompt_sha256) {
         causes.push(
-            "the system prompt differs from the one the last request sent, as a new day, a \
-             plugin, or a config change makes it"
+            "the system prompt differs from the one the last request sent, as a plugin or a \
+             config change makes it"
                 .to_owned(),
         );
     }
@@ -4246,7 +4678,7 @@ const MAX_ANNOTATION_BYTES: usize = 16 * 1024;
 const ATTACHMENTS_WARNING: &str = "attachments";
 
 /// The ending an endpoint's content filter gives a reply it cut.
-const CONTENT_FILTER_FINISH: &str = "content_filter";
+pub(crate) const CONTENT_FILTER_FINISH: &str = "content_filter";
 
 /// The kind of input a part is and the blob it cites, when it is an attachment.
 fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
@@ -4891,8 +5323,18 @@ enum Round {
     Stopped(Verdict),
 }
 
-/// A sink failure that has to reach the person running the turn.
-///
+/// What ends a run for a question nobody could answer.
+fn stopped_for(refusal: Refusal) -> Verdict {
+    Verdict::Stop {
+        plugin: PERMISSIONS_ID.to_owned(),
+        reason: refusal.reason,
+        kind: Some(StopKind::new(StopKind::PERMISSION)),
+        hint: Some(
+            "change the entry or mode that asked for it, or run without --on-ask fail".to_owned(),
+        ),
+    }
+}
+
 /// Who ended the turn, when a plugin did.
 fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
     match verdict {
@@ -4915,6 +5357,8 @@ fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
     }
 }
 
+/// A sink failure that has to reach the person running the turn.
+///
 /// The turn is not closed: the log cannot take a `turn.finished` it would trust
 /// either, so the session stops mid-turn and recovery finishes it the next time
 /// the session is opened.
@@ -4959,6 +5403,8 @@ struct Reply {
     calls: BTreeMap<u32, PartialCall>,
     finish: Option<FinishReason>,
     usage: Usage,
+    /// How many context edits the request it answers carried.
+    context_edits: usize,
     latency_ms: u64,
     /// How long it reasoned before it produced anything. Measured once, at the
     /// first thought, so the number says what the wait was rather than what the
@@ -4977,6 +5423,7 @@ impl Default for Reply {
             calls: BTreeMap::new(),
             finish: None,
             usage: Usage::default(),
+            context_edits: 0,
             latency_ms: 0,
             thought_ms: None,
         }

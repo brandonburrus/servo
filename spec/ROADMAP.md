@@ -55,7 +55,7 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
   parent. An item keeps its ID when it moves, and retired IDs are never reused:
   `S345` (folded into `S331`); `F63`, `F96`, `F99`, `S174`,
   `S315` to `S317`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
-  `F54` and `S464`); and `F30`, `F70`, `S83`, `S190`, and `S191` (covered by `F136`). `S456`, `S457`, `S465`, and
+  `F54` and `S464`); and `F30`, `F70`, `S83`, `S190`, `S191`, and `S249` to `S251` (covered by `F136`). `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S478` was also issued twice, and the MCP
   elicitation slice is now `S510`. So was `S477`: the code-review re-verification slice is
@@ -84,10 +84,10 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M4 | Context and instructions | delivered | none |
 | M5 | Turn control and recovery | delivered | none |
 | M6 | Budgets and diagnostics | delivered | none |
-| M7 | Subagents | open | `F54` |
+| M7 | Subagents | delivered | none |
 | M8 | Permissions | open | `F38` |
-| M9 | Detached sessions | open | `F65`, `F136`, `F139` |
-| M10 | Agent visibility | open | `F91`, `F125` |
+| M9 | Detached sessions | open | `F136`, `F139` |
+| M10 | Agent visibility | open | `F125` |
 | M11 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
 | M12 | Session management | open | `F8`, `F23`, `F26`, `F34`, `F93`, `F128`, `F135` |
 | M13 | Hardening and release | open | `F61`, `F62`, `F64`, `F75`, `F76`, `F129` |
@@ -105,12 +105,9 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
-| [F54](roadmap/open/e05-plugins.md) | Subagents | P1 | M7 | `F5`, `F6` |
 | [F38](roadmap/open/e04-execution.md) | Command permissions | P1 | M8 | `F36`, `F37` |
-| [F65](roadmap/open/e07-desktop.md) | Session connection | P1 | M9 | `F4` |
 | [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38` |
 | [F139](roadmap/open/e03-tui.md) | Sessions screen | P1 | M9 | `F136` |
-| [F91](roadmap/open/e02-cli.md) | Headless run contract extensions | P1 | M10 | `F18` |
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54` |
 | [F9](roadmap/open/e01-core.md) | Alternate providers | P2 | M11 | `S129` |
 | [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M11 | `S40`, `F87`, `F92` |
@@ -170,13 +167,13 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [20](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [6](roadmap/open/e02-cli.md) | [10](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [8](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
+| E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [25](roadmap/delivered/e01-core.md) |
+| E2 | CLI | [5](roadmap/open/e02-cli.md) | [13](roadmap/delivered/e02-cli.md) |
+| E3 | TUI | [8](roadmap/open/e03-tui.md) | [16](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
-| E7 | Desktop App | [5](roadmap/open/e07-desktop.md) | 0 |
+| E7 | Desktop App | [4](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [1](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
 | E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |

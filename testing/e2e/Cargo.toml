@@ -32,5 +32,9 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "time", "sync"] }
 unicode-width.workspace = true
 
+[dev-dependencies]
+futures = { workspace = true, features = ["async-await"] }
+tokio = { workspace = true, features = ["macros"] }
+
 [lints]
 workspace = true

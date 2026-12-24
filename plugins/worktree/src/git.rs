@@ -5,16 +5,22 @@
 //! binary, because git owns the rules for its own data and a second
 //! implementation of them would drift.
 
+pub mod agent;
+
 use std::fmt;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
+use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
-/// The prefix of every branch Servo creates for a worktree.
-pub const BRANCH_PREFIX: &str = "servo/";
+use crate::activity::ACTIVITY;
+
+/// The prefix Servo's branches had before they were marked in git config, which
+/// still makes a branch one of Servo's.
+const LEGACY_BRANCH_PREFIX: &str = "servo/";
 
 /// The longest worktree name accepted, so a path stays short enough to read.
 const MAX_NAME: usize = 48;
@@ -214,7 +220,7 @@ impl Checkout {
         let git_dir = if meta.is_dir() {
             dot_git
         } else if meta.is_file() {
-            let pointer = fs::read_to_string(&dot_git).ok()?;
+            let pointer = read_small(&dot_git)?;
             let target = pointer.trim().strip_prefix("gitdir:")?.trim();
             absolute(root, Path::new(target))
         } else {
@@ -223,16 +229,12 @@ impl Checkout {
         if !git_dir.is_dir() {
             return None;
         }
-        let common_dir = fs::read_to_string(git_dir.join("commondir"))
-            .ok()
-            .map_or_else(
-                || git_dir.clone(),
-                |common| absolute(&git_dir, Path::new(common.trim())),
-            );
+        let common_dir = read_small(&git_dir.join("commondir")).map_or_else(
+            || git_dir.clone(),
+            |common| absolute(&git_dir, Path::new(common.trim())),
+        );
         let common_dir = fs::canonicalize(&common_dir).unwrap_or(common_dir);
-        let head = fs::read_to_string(git_dir.join("HEAD"))
-            .ok()
-            .and_then(|head| parse_head(&head));
+        let head = read_small(&git_dir.join("HEAD")).and_then(|head| parse_head(&head));
         Some(Self {
             root: root.to_path_buf(),
             git_dir: fs::canonicalize(&git_dir).unwrap_or(git_dir),
@@ -286,6 +288,17 @@ pub fn branch_at(dir: &Path) -> Option<String> {
     Checkout::detect(dir)?.branch().map(str::to_owned)
 }
 
+/// The text of one of git's one-line files. Anything but a small regular file is no
+/// answer: a command can put a FIFO or a device there, and reading one never ends.
+fn read_small(path: &Path) -> Option<String> {
+    const MOST: u64 = 4096;
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MOST {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
 fn absolute(base: &Path, path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
@@ -307,8 +320,7 @@ fn parse_head(head: &str) -> Option<Head> {
 }
 
 /// Check a worktree name: lowercase letters, digits, `.`, `_`, and `-`, starting
-/// with a letter or digit, at most 48 characters, and a valid branch name once
-/// `servo/` is put in front of it.
+/// with a letter or digit, at most 48 characters, and a valid branch name.
 ///
 /// # Errors
 ///
@@ -342,6 +354,16 @@ pub fn validate_name(name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// `name` under the configured `prefix`, which is both a worktree's directory
+/// below the repository's and its branch. An empty `prefix` leaves it as it is.
+#[must_use]
+pub fn prefixed(prefix: &str, name: &str) -> String {
+    match prefix {
+        "" => name.to_owned(),
+        prefix => format!("{prefix}/{name}"),
+    }
+}
+
 /// A fresh drawn name: an adjective, a noun, and `SUFFIX_LEN` lowercase hex
 /// characters, each joined by `-` (`mechanical-dragon-7d2`), under `prefix`
 /// (`agents/mechanical-dragon-7d2`) when `prefix` is not empty.
@@ -359,11 +381,7 @@ pub fn drawn_name(prefix: &str) -> Result<String, Refusal> {
         .iter()
         .map(|byte| std::char::from_digit(u32::from(byte % 16), 16).unwrap_or('0'))
         .collect();
-    let name = format!("{adjective}-{noun}-{suffix}");
-    Ok(match prefix {
-        "" => name,
-        prefix => format!("{prefix}/{name}"),
-    })
+    Ok(prefixed(prefix, &format!("{adjective}-{noun}-{suffix}")))
 }
 
 /// Read a pipe to EOF, or keep at most `limit` bytes and report that more
@@ -446,24 +464,37 @@ fn run_command_limited(
     })
 }
 
+/// What a git invocation runs with besides its arguments.
+#[derive(Clone, Copy, Default)]
+struct With<'a> {
+    /// Options that come before the subcommand, such as `-c key=value`.
+    settings: &'a [String],
+    /// What the environment says besides what it always does.
+    env: &'a [(&'a str, &'a str)],
+    /// How many bytes of standard output to keep.
+    stdout_limit: Option<usize>,
+}
+
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
-/// inner one is git's own refusal, by the first line it wrote.
+/// inner one is git's own refusal, by the line that says why. The flag is whether
+/// the output was cut off.
 ///
-/// With `stdout_limit`, reaching the limit counts as success even when closing
+/// With a `stdout_limit`, reaching the limit counts as success even when closing
 /// the pipe made git fail, because the partial output is what was asked for.
 ///
 /// The environment variables that would point git at some other repository are
 /// removed, so the directory alone decides which repository is meant, and the
 /// locale is fixed so the messages read back are the ones these parsers expect.
-fn run_git_limited(
+fn run_git_with(
     dir: &Path,
     args: &[&str],
-    stdout_limit: Option<usize>,
-) -> Result<Result<(String, bool), String>, Refusal> {
+    with: With<'_>,
+) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
     let mut command = Command::new("git");
     command
         .arg("-C")
         .arg(dir)
+        .args(with.settings)
         .args(args)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -472,8 +503,10 @@ fn run_git_limited(
         .env_remove("GIT_OBJECT_DIRECTORY")
         .env_remove("GIT_NAMESPACE")
         .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    let (output, truncated) = match run_command_limited(&mut command, GIT_TIMEOUT, stdout_limit) {
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .envs(with.env.iter().copied());
+    let run = run_command_limited(&mut command, GIT_TIMEOUT, with.stdout_limit);
+    let (output, truncated) = match run {
         Ok(RunOutcome::Completed { output, truncated }) => (output, truncated),
         Ok(RunOutcome::TimedOut) => {
             return Err(Refusal::hinted(
@@ -490,32 +523,35 @@ fn run_git_limited(
         }
     };
     if output.status.success() || truncated {
-        return Ok(Ok((
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            truncated,
-        )));
+        return Ok(Ok((output.stdout, truncated)));
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let said = stderr
-        .lines()
-        .map(|line| {
-            line.trim_start_matches("fatal: ")
-                .trim_start_matches("error: ")
-        })
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("it gave no reason")
-        .trim()
-        .to_owned();
     Ok(Err(format!(
-        "git {} failed: {said}",
-        args.first().unwrap_or(&"")
+        "git {} failed: {}",
+        args.first().unwrap_or(&""),
+        reason(&String::from_utf8_lossy(&output.stderr))
     )))
 }
 
+/// The line of what git printed that says why it failed: the first it marked as an
+/// error, else the first there is.
+fn reason(printed: &str) -> &str {
+    let mut lines = printed.lines().filter(|line| !line.trim().is_empty());
+    let marked = |line: &&str| line.starts_with("fatal: ") || line.starts_with("error: ");
+    lines
+        .clone()
+        .find(marked)
+        .or_else(|| lines.next())
+        .unwrap_or("it gave no reason")
+        .trim_start_matches("fatal: ")
+        .trim_start_matches("error: ")
+        .trim()
+}
+
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
-/// inner one is git's own refusal, by the first line it wrote.
+/// inner one is git's own refusal, by the line that says why.
 fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal> {
-    run_git_limited(dir, args, None).map(|result| result.map(|(output, _)| output))
+    run_git_with(dir, args, With::default())
+        .map(|result| result.map(|(output, _)| String::from_utf8_lossy(&output).into_owned()))
 }
 
 /// Run `git -C <dir> <args>` and return its standard output, or a refusal
@@ -535,7 +571,7 @@ fn git_ok(dir: &Path, args: &[&str]) -> Result<bool, Refusal> {
 pub struct Created {
     /// Where it is.
     pub path: PathBuf,
-    /// The branch it is on: `servo/<name>`.
+    /// The branch it is on: its directory below the repository's.
     pub branch: String,
     /// The commit it branched from, abbreviated.
     pub base: String,
@@ -546,12 +582,11 @@ pub struct Created {
     pub left_changes: bool,
 }
 
-/// Create a worktree of `source`'s repository at `<root>/<repo>/<name>` on a
-/// new `servo/<name>` branch, from `source`'s HEAD.
+/// Create a worktree of `source`'s repository at `<root>/<repo>/<branch>` on a
+/// new branch from `source`'s HEAD, marked in git config as one of Servo's.
 ///
-/// With no `name`, one is drawn under `prefix` ([`drawn_name`]), trying again
-/// while the drawn one is taken; an empty `prefix` draws one with no leading
-/// segment. A name given explicitly ignores `prefix` entirely.
+/// The branch is `name` under `prefix` ([`prefixed`]). With no `name`, one is
+/// drawn ([`drawn_name`]), trying again while the drawn one is taken.
 ///
 /// # Errors
 ///
@@ -563,46 +598,15 @@ pub fn add(
     name: Option<&str>,
     prefix: &str,
 ) -> Result<Created, Refusal> {
-    let checkout = Checkout::detect(source).ok_or_else(|| {
-        Refusal::hinted(
-            format!("{} is not in a git checkout", source.display()),
-            "run it in a git repository, or without a worktree",
-        )
-    })?;
-    let base = match git(
-        source,
-        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-    ) {
-        Ok(sha) => sha.trim().to_owned(),
-        // A branch with no commit yet is the one case this falls back from; any
-        // other failure (a detached HEAD, which already names a commit, or a HEAD
-        // this could not even parse) is a real problem to report, not a reason to
-        // claim the repository has no commit when it may have plenty.
-        Err(_) if matches!(checkout.head, Some(Head::Branch(_))) => {
-            return Err(Refusal::hinted(
-                format!("{} has no commit to branch from", checkout.root.display()),
-                "commit something first",
-            ));
-        }
-        Err(refusal) => return Err(refusal),
-    };
+    let _busy = ACTIVITY.adding();
+    let checkout = checkout_of(source)?;
+    let base = head_commit(&checkout, git(source, HEAD_COMMIT))?;
     let group = root.join(checkout.repo_name());
     let (path, branch) = match name {
         Some(name) => {
             validate_name(name)?;
-            // A name equal to the prefix a drawn name is given would make a
-            // branch (`servo/<name>`) that every later drawn branch
-            // (`servo/<prefix>/<drawn>`) collides with: git refuses a ref that is
-            // both a leaf and a directory of other refs.
-            if !prefix.is_empty() && name == prefix {
-                return Err(Refusal::hinted(
-                    format!("{name} is the configured worktree.default_prefix"),
-                    "choose a different name, or set worktree.default_prefix to \
-                     something else: a name drawn under this prefix would collide \
-                     with this branch",
-                ));
-            }
-            let (path, branch) = (group.join(name), format!("{BRANCH_PREFIX}{name}"));
+            let branch = prefixed(prefix, name);
+            let path = group.join(&branch);
             if path.exists() {
                 return Err(Refusal::hinted(
                     format!("{} already exists", path.display()),
@@ -638,6 +642,13 @@ pub fn add(
             "worktree", "add", "--quiet", "-b", &branch, "--", &target, &base,
         ],
     )?;
+    // Marked only once this call has made the branch, so one that loses a race
+    // for the name never touches the winner's mark.
+    if let Err(refusal) = git(source, &["config", &marker(&branch), &branch]) {
+        let _ = remove(source, &path, false);
+        let _ = delete_branch(source, &branch);
+        return Err(refusal);
+    }
     Ok(Created {
         path: fs::canonicalize(&path).unwrap_or(path),
         branch,
@@ -649,10 +660,39 @@ pub fn add(
     })
 }
 
+/// The checkout `source` is in, or why there is none to make a worktree of.
+fn checkout_of(source: &Path) -> Result<Checkout, Refusal> {
+    Checkout::detect(source).ok_or_else(|| {
+        Refusal::hinted(
+            format!("{} is not in a git checkout", source.display()),
+            "run it in a git repository, or without a worktree",
+        )
+    })
+}
+
+/// What asks git for the commit `HEAD` is at.
+const HEAD_COMMIT: &[&str] = &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+
+/// The commit `checkout` is at, from what [`HEAD_COMMIT`] `said` there.
+fn head_commit(checkout: &Checkout, said: Result<String, Refusal>) -> Result<String, Refusal> {
+    match said {
+        Ok(sha) => Ok(sha.trim().to_owned()),
+        // A branch with no commit yet is the one case this falls back from; any
+        // other failure (a detached HEAD, which already names a commit, or a HEAD
+        // this could not even parse) is a real problem to report, not a reason to
+        // claim the repository has no commit when it may have plenty.
+        Err(_) if matches!(checkout.head, Some(Head::Branch(_))) => Err(Refusal::hinted(
+            format!("{} has no commit to branch from", checkout.root.display()),
+            "commit something first",
+        )),
+        Err(refusal) => Err(refusal),
+    }
+}
+
 fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, String), Refusal> {
     for _ in 0..RANDOM_NAME_TRIES {
-        let name = drawn_name(prefix)?;
-        let (path, branch) = (group.join(&name), format!("{BRANCH_PREFIX}{name}"));
+        let branch = drawn_name(prefix)?;
+        let path = group.join(&branch);
         if !path.exists() && !branch_exists(source, &branch)? {
             return Ok((path, branch));
         }
@@ -661,6 +701,26 @@ fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, Stri
         format!("no free worktree name under {}", group.display()),
         "name the worktree yourself",
     ))
+}
+
+/// The config key that marks `branch` as one Servo created, holding the branch's
+/// own name: `git branch -c` and `-m` carry the key to another name, which the
+/// value then no longer matches. git removes it with the branch.
+fn marker(branch: &str) -> String {
+    format!("branch.{branch}.servo")
+}
+
+/// Whether Servo created `branch`, so removing its worktree may delete it.
+///
+/// # Errors
+///
+/// git could not be run at all.
+pub fn is_servo_branch(dir: &Path, branch: &str) -> Result<bool, Refusal> {
+    if branch.starts_with(LEGACY_BRANCH_PREFIX) {
+        return Ok(true);
+    }
+    Ok(run_git(dir, &["config", "--get", &marker(branch)])?
+        .is_ok_and(|value| value.trim_end_matches('\n') == branch))
 }
 
 fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
@@ -689,6 +749,9 @@ pub struct Entry {
     pub main: bool,
     /// Whether it is a bare repository rather than a working tree.
     pub bare: bool,
+    /// Why it is locked, when it is: git refuses to remove it, forced or not.
+    /// Empty when the lock was given no reason.
+    pub locked: Option<String>,
 }
 
 /// Every worktree of the repository `dir` is in, the main checkout first.
@@ -703,7 +766,13 @@ pub struct Entry {
 ///
 /// `dir` is not in a repository, or git refused.
 pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
-    let out = git(dir, &["worktree", "list", "--porcelain", "-z"])?;
+    git(dir, LIST).map(|out| parse_entries(&out))
+}
+
+/// What asks git for the worktrees [`parse_entries`] reads.
+const LIST: &[&str] = &["worktree", "list", "--porcelain", "-z"];
+
+fn parse_entries(out: &str) -> Vec<Entry> {
     let mut entries = Vec::new();
     let mut entry = Entry {
         path: PathBuf::new(),
@@ -711,6 +780,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
         head: None,
         main: true,
         bare: false,
+        locked: None,
     };
     let mut started = false;
     for field in out.split('\0') {
@@ -723,6 +793,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
                     head: None,
                     main: false,
                     bare: false,
+                    locked: None,
                 };
                 started = false;
             }
@@ -743,9 +814,13 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
             );
         } else if field == "bare" {
             entry.bare = true;
+        } else if field == "locked" {
+            entry.locked = Some(String::new());
+        } else if let Some(reason) = field.strip_prefix("locked ") {
+            entry.locked = Some(reason.to_owned());
         }
     }
-    Ok(entries)
+    entries
 }
 
 /// The changed files in `dir`'s working tree, as `git status --porcelain` lines.
@@ -797,7 +872,7 @@ pub struct Changes {
 ///
 /// `dir` is not in a working tree, or git refused.
 pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
-    let (output, truncated) = run_git_limited(
+    let (output, truncated) = run_git_with(
         dir,
         &[
             "status",
@@ -806,10 +881,38 @@ pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
             "--untracked-files=all",
             "--ignored=matching",
         ],
-        Some(STATUS_OUTPUT_LIMIT),
+        With {
+            stdout_limit: Some(STATUS_OUTPUT_LIMIT),
+            ..With::default()
+        },
     )?
     .map_err(Refusal::new)?;
-    Ok(parse_changes(&output, truncated))
+    Ok(parse_changes(&String::from_utf8_lossy(&output), truncated))
+}
+
+/// One entry git reports as not committed, with the size and modification time
+/// of what it names, or `None` when there is nothing there to read.
+pub type Uncommitted = (String, Option<(u64, SystemTime)>);
+
+/// What the worktree at `path` holds that a forced removal would delete. Equal
+/// answers mean it would delete what was there when the first was taken: a file
+/// added, removed, or written since then changes one.
+///
+/// # Errors
+///
+/// `path` is not a working tree git can read.
+pub fn uncommitted(path: &Path) -> Result<Vec<Uncommitted>, Refusal> {
+    Ok(changes(path)?
+        .dirty
+        .into_iter()
+        .map(|line| {
+            let stamp = line
+                .get(3..)
+                .and_then(|name| fs::symlink_metadata(path.join(name)).ok())
+                .and_then(|metadata| Some((metadata.len(), metadata.modified().ok()?)));
+            (line, stamp)
+        })
+        .collect())
 }
 
 /// Split NUL-terminated porcelain output into ignored and changed entries.
@@ -932,14 +1035,22 @@ pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, R
     .collect())
 }
 
-/// Remove the worktree at `path`, never with `--force`: git refuses one with
-/// uncommitted changes or untracked files.
+/// Remove the worktree at `path`. Without `force`, git refuses one with
+/// uncommitted changes or untracked files; with it, they are deleted too. A
+/// locked worktree is refused either way.
 ///
 /// # Errors
 ///
 /// git refused.
-pub fn remove(main: &Path, path: &Path) -> Result<(), Refusal> {
-    git(main, &["worktree", "remove", "--", &path.to_string_lossy()]).map(|_| ())
+pub fn remove(main: &Path, path: &Path, force: bool) -> Result<(), Refusal> {
+    let _busy = ACTIVITY.removing();
+    let path = path.to_string_lossy();
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.extend(["--", &path]);
+    git(main, &args).map(|_| ())
 }
 
 /// Delete `branch` with `git branch -d`, which refuses a branch with commits

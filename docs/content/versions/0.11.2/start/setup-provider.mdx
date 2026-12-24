@@ -1,0 +1,95 @@
+---
+title: Set Up a Model Provider
+description: "Connect Servo to a model provider and pick a default model."
+order: 20
+---
+
+Servo does not include a model. Connect it to a provider you already have
+access to, then choose the model Servo uses by default. You should have finished
+[Installing Servo](/docs/install/) first.
+
+This page sets up an OpenAI-compatible Chat Completions endpoint. For every
+provider option, see the
+[config.json reference](/reference/configuration/config-json/).
+
+## 1. Add a provider
+
+Create `~/.servo/config.json` if it does not exist, then add one provider and a
+default model:
+
+```jsonc title="~/.servo/config.json"
+{
+  // The model Servo uses unless a command or setting chooses another.
+  "model": {
+    "default": "openai/gpt-6.2-sol"
+  },
+  "providers": {
+    // "openai" is a name you choose for this provider.
+    "openai": {
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY"
+    }
+  }
+}
+```
+
+The file accepts JSONC, so comments and trailing commas are allowed.
+
+`model.default` and every other model reference are written as
+`<provider>/<model>`. The provider part matches the key under `"providers"`.
+
+The provider key is a label you choose. Point `base_url` at the API root for
+your endpoint, and set `api_key_env` to the name of the environment variable
+that holds your API key.
+
+## 2. Store the API key
+
+Set the environment variable named by `api_key_env`:
+
+```sh
+export OPENAI_API_KEY="your-key-here"
+```
+
+Add the export to your shell profile to keep it in new terminals. Servo reads
+the variable when it first uses the provider and never writes the key into your
+config.
+
+If you prefer not to keep the key in an environment variable, store it in the OS
+keychain instead. See [Secrets](/docs/customize/secrets/) for the keychain
+setup.
+
+## 3. Check that it works
+
+Run one prompt in a project folder:
+
+```sh
+servo run "Reply with the single word ready."
+```
+
+Servo prints the model's reply and exits. A reply of `ready` confirms the
+provider, endpoint, and key all work. If Servo reports a missing key or an
+unknown provider, check that the environment variable is set in this terminal
+and that `model.default` uses the same provider key as your config.
+
+## Set up with environment variables only
+
+You can skip the config file for a quick run:
+
+```sh
+export SERVO_MODEL="openai/gpt-5"
+export SERVO_BASE_URL="https://api.openai.com/v1"
+export SERVO_API_KEY_ENV="OPENAI_API_KEY"
+export OPENAI_API_KEY="your-key-here"
+```
+
+## Use a gateway or proxy
+
+If your provider is a gateway with its own routing headers or body fields, add
+`headers` and `extra_body` to the provider entry. The
+[config.json reference](/reference/configuration/config-json/) lists the
+accepted fields and the headers Servo manages itself.
+
+## Next
+
+- [Starting Your First Session](/docs/first-session/)
+- [Prompting and Context](/docs/use/prompting-and-context/)

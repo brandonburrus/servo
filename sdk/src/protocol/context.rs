@@ -18,13 +18,18 @@ pub struct ContextEntry {
     pub id: MsgId,
     /// `user` or `assistant`.
     pub role: Cow<'static, str>,
-    /// The text this message adds to the transcript, in bytes, with the results
-    /// of its tool calls: what dropping it would take out.
+    /// The text this message adds to what the model is sent, in bytes: its own, the
+    /// reasoning that goes back with it on an endpoint that takes it, and the
+    /// results of its tool calls. It is what dropping it would take out.
     pub bytes: usize,
     /// A user message delivered into a turn that was already running. It sits
     /// inside that turn rather than opening one, so a caller that looks for where
     /// the last turn began must not stop at it.
     pub steered: bool,
+    /// An assistant message that called tools. The last one of a turn that did not
+    /// is the turn's answer, so a caller can tell the work from what was said.
+    #[serde(default)]
+    pub tool_calls: bool,
 }
 
 impl ContextEntry {
@@ -36,10 +41,14 @@ impl ContextEntry {
             role: role.into(),
             bytes,
             steered: false,
+            tool_calls: false,
         }
     }
 
-    with_fields!(with_steered => steered: bool);
+    with_fields!(
+        with_steered => steered: bool,
+        with_tool_calls => tool_calls: bool,
+    );
 }
 
 /// What a session's context holds and how full it is, for a command that
@@ -69,6 +78,11 @@ pub struct ContextInfo {
     /// turn and cleared by the next reply, so a surface can say why the meter
     /// is full even though no reply reported a count.
     pub rejected_for_length: bool,
+    /// How many of [`edits`](Self::edits) the request behind
+    /// [`last_input_tokens`](Self::last_input_tokens) already carried. More edits
+    /// than this means the count describes a context that has since changed.
+    #[serde(default)]
+    pub measured_edits: usize,
 }
 
 impl ContextInfo {
@@ -80,6 +94,7 @@ impl ContextInfo {
         with_edits => edits: Vec<ContextEdit>,
         with_prompt_cache => prompt_cache: bool,
         with_rejected_for_length => rejected_for_length: bool,
+        with_measured_edits => measured_edits: usize,
     );
 }
 

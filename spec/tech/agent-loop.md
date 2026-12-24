@@ -40,7 +40,8 @@ flowchart TB
 - Each session is a tokio task owning its state; the session actor (`core/src/actor.rs`). All mutation goes through its mailbox (`send`, `ask`, `interrupt`, `set_model`, `end`). The task owns the `Session` for as long as any handle on it exists, which is what lets a handle be `Send + Sync` without a mutex over a session the running turn is inside of.
   - A `send` that opens the next turn returns only once its `turn.started` is committed, so a command the surface records after awaiting it lands inside the turn. A `send` while a turn runs queues and returns at once, so a person can type ahead; the queue drains one turn at a time.
   - A `steer` while a turn runs delivers the input to that turn instead of queueing it, and answers `Delivery::Steered` with the turn's id. The turn owns an inbox that is open from the moment the task picks it up until it decides its last reply; the task offers the input to it, and an inbox that is shut hands the input back, so the same call answers `Delivery::Queued` with a turn of its own. A `steer` on an idle session is that second case. The two answers are one atomic decision rather than a check followed by a send, so there is no moment at which an accepted input is never read.
-  - A steered `Input` can carry files. The handle checks and stores them before the input is offered to the inbox, because the running turn holds the session: it reads the model and blob store the session publishes for a fork, which a model switch or a reload changes only between turns. A refused file is an `Error::Invalid` and nothing is delivered. The task that owns the session checks them once more before it answers, against the model it has then, so a switch that landed while they were stored refuses the input rather than queueing it. An input that ends up queued is also checked when its turn starts.
+  - An `Input` can carry files, whether it is sent or steered. The handle checks and stores them before the input is queued or offered to the inbox, because the running turn holds the session and the sender lets go of the input once it is acknowledged: it reads the model and blob store the session publishes for a fork, which a model switch or a reload changes only between turns. A refused file is an `Error::Invalid` and nothing is delivered. The task that owns the session checks them once more before it answers, against the model it has then, so a switch that landed while they were stored refuses the input rather than queueing it. A switch that lands later, while the input is queued, does not refuse it: the message is recorded with its files, and the request has a note in place of one the new model does not take.
+  - An input that waits can be taken back (`take_queued`), from the queue or from the inbox. The handle takes it itself, under the lock the queue, the inbox, and the list `queue.changed` tells share, so what is listed can be taken, and a caller that goes away never loses a message on its way. A steered input stays in the inbox while its `user_message` hooks run. Taken back then, it is not recorded, and a turn that went on only to read it ends as completed without asking the model again.
   - Input accepted by a turn that ends before reading it, because it was interrupted, failed, or stopped, is not lost: the task takes what is left in the inbox and queues it as turns of its own, in the order it arrived and ahead of the turns queued behind the one that ended. Each move broadcasts a transient `steering.requeued { from_turn, turn_id }` when the new turn is decided, so a watcher that was told `Delivery::Steered(old)` learns its turn changed without matching text in a later message. They are counted before the ending turn's count is released, so a `wait_idle` is never told the session is idle between the two. A close drops them with the rest of the queue.
   - `set_model` waits for the turn to end, because switching mid-turn would change the model under a request already sent.
   - A command for the person (`run_shell`) runs in the same task, beside the turns, when the session is idle and nothing is queued, and counts as busy while it runs: the task keeps answering the mailbox, so an `interrupt` stops it, a `send` queues behind it, a `set_model` waits for it, and a `reload` or a second command is refused. It is not a turn: no `turn.started`, no model request, no hook around it, and it ends with a `shell.finished` that folds to a user message ([executors](executors.md#person-run-commands)).
@@ -213,8 +214,8 @@ These rows are two jobs, deliberately. The shell manager owns everything about a
 single call — spawn, the clamp, the process-group kill, the drain, decoding,
 truncation, the header — so no executor can change how a command looks to the model.
 The session supplies what a call inherits: `SESSION`, `SERVO_SESSION_ID`,
-`SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1`, the `bin/` entry on `PATH`, and the `outputs/`
-directory the truncation marker points at. The `shell` parameter and its `shell=` and
+`SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1` (not for a command a person runs), the
+`bin/` entry on `PATH`, and the `outputs/` directory the truncation marker points at. The `shell` parameter and its `shell=` and
 `cwd=` result fields are part of the planned named-shell contract (`F34`).
 
 ## Commands and progressive disclosure
@@ -244,11 +245,8 @@ Built by the prompt builder from ordered **prompt contributions**, each tagged `
 You are servo, a helpful coding agent.
 
 Environment:
-- os: {os}
-- arch: {arch}
+- os: {os} ({arch})
 - cwd: {workspace_root}
-- date: {date}
-- shell: bash
 
 The commands below are installed on PATH for this session. Run `<name> --help`
 before first use.
@@ -265,7 +263,8 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 - The closing line is written by the builder after every contribution and counted toward `core.base`, so the per-contribution byte counts add up to the prompt's size exactly. Each contribution's token count is its own `bytes / 4`, which is an estimate per block rather than a share of the total, so the counts do not sum to `total_tokens`.
 
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction is a deliberate bet: how the model behaves is a benchmark question, not a wording question, and the top line is the cheapest thing to tune later.
-- Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path cannot push the base contribution past its token budget or raise a startup base-budget warning.
+- Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The architecture sits beside the operating system on one line, as `macos (aarch64)`. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path cannot push the base contribution past its token budget or raise a startup base-budget warning.
+- The prompt names nothing that changes by itself and nothing the model can ask for: no date, which `date` prints, and no shell, which the tool's name already says. A session resumed on a later day renders the same bytes, so it keeps the provider's prompt cache ([ADR-0076](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)).
 - The `shell` clause appears in the tool description once named shells ship. Until then the tool schema has no `shell` field, so no prompt or description names a parameter that would silently do nothing.
 - The index section is omitted entirely when no command is visible to the model, headings included. An owner-capable session lists the core `ask-user` command; a headless or child session has no owner and omits it. A command's `Command::requires_owner` filters commands from the prompt index, `PATH` shims, and dispatcher catalog together.
 - `inspect --system-prompt --json` reports those contributions by tag, and lists the same command index as `commands[]`, which is what a test reads to check that a plugin's command reached the model.
@@ -273,5 +272,5 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 The plugin-system spec owns the ordering rule, the duplicate-name and reserved-name errors, the builtin-name warning, and the contribution trait.
 - Budget:
   - Base contribution: ≤100 tokens. The CLI reports it through `servo session inspect --system-prompt --json`; the verification gate is tracked on the roadmap.
-  - Base plus index plus contributions: the warning-only budget `budgets.system_prompt_warn_limit` (default 4000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors, without trimming context.
+  - Base plus index plus contributions: the warning-only budget `budgets.system_prompt_warn_limit` (default 10000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors, without trimming context.
 - `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. `/system-prompt` brings the same report to the TUI as a page, for the running session's own prompt rather than a fresh render from configuration, and `/inspect` brings the session's messages and the records behind them.

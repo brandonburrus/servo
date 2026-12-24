@@ -1,4 +1,4 @@
-//! What `skill load` prints: the skill's instructions, and where its other files are.
+//! What `skill <name>` prints: the skill's instructions, and where its other files are.
 
 use std::fs;
 use std::path::{Path, PathBuf};

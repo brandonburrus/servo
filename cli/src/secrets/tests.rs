@@ -151,7 +151,10 @@ fn tty_reading_prompts_on_the_error_writer_and_stores_the_first_line() {
     let raw = read_value_from("provider/openai", &mut input, true, &mut prompt).unwrap();
     let store = MemoryStore::default();
     let mut out = Vec::new();
-    assert_eq!(set(&store, "provider/openai", raw, &mut out).unwrap(), 0);
+    assert_eq!(
+        set(&store, "provider/openai", typed(&raw), &mut out).unwrap(),
+        0
+    );
     assert_eq!(
         store.get("provider/openai").unwrap(),
         Some(SecretValue::new("sk-live"))
@@ -170,7 +173,10 @@ fn piped_reading_writes_no_prompt_and_normalizes_once() {
     assert!(prompt.is_empty());
     let store = MemoryStore::default();
     let mut out = Vec::new();
-    assert_eq!(set(&store, "provider/openai", raw, &mut out).unwrap(), 0);
+    assert_eq!(
+        set(&store, "provider/openai", typed(&raw), &mut out).unwrap(),
+        0
+    );
     assert_eq!(
         store.get("provider/openai").unwrap(),
         Some(SecretValue::new("sk-live"))
@@ -184,7 +190,7 @@ fn piped_input_that_keeps_a_control_character_is_rejected_on_the_read_and_store_
     let raw = read_value_from("provider/openai", &mut input, false, &mut prompt).unwrap();
     let store = MemoryStore::default();
     let mut out = Vec::new();
-    let fail = set(&store, "provider/openai", raw, &mut out).unwrap_err();
+    let fail = set(&store, "provider/openai", typed(&raw), &mut out).unwrap_err();
     assert!(fail.message().contains("control character"), "{fail}");
     assert_eq!(store.get("provider/openai").unwrap(), None);
 }
@@ -283,7 +289,7 @@ fn set_stores_the_trimmed_value_and_prints_only_the_name() {
     let store = MemoryStore::default();
     let mut out = Vec::new();
     assert_eq!(
-        set(&store, "provider/openai", "sk-value\n".to_owned(), &mut out).unwrap(),
+        set(&store, "provider/openai", typed("sk-value\n"), &mut out).unwrap(),
         0
     );
     assert_eq!(
@@ -296,11 +302,131 @@ fn set_stores_the_trimmed_value_and_prints_only_the_name() {
     );
 }
 
+/// A reader that hands `set` what someone typed.
+fn typed(raw: &str) -> impl FnOnce(&str) -> Result<(String, ()), Fail> {
+    let raw = raw.to_owned();
+    move |_| Ok((raw, ()))
+}
+
+/// `mcp/` holds the MCP plugin's logins, and the store takes its own prefix as
+/// optional, so both spellings are refused before anyone is asked for a value.
+#[test]
+fn set_refuses_a_reserved_name_before_asking_for_a_value() {
+    for (name, shown) in [
+        ("mcp/github", "mcp/github"),
+        ("mcp/github/client", "mcp/github/client"),
+        ("servo-agent/mcp/github", "mcp/github"),
+    ] {
+        let store = MemoryStore::with(shown, "the login");
+        let mut asked = false;
+        let read = |_: &str| {
+            asked = true;
+            Ok(("oops".to_owned(), ()))
+        };
+        let mut out = Vec::new();
+
+        let fail = set(&store, name, read, &mut out).unwrap_err();
+
+        assert_eq!(
+            fail.message(),
+            format!(
+                "{shown} is a reserved secret name (the mcp/ prefix is reserved for MCP logins; \
+                 store the value under another name)"
+            )
+        );
+        assert!(!asked, "{name} was asked for a value");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(
+            store.get(shown).unwrap(),
+            Some(SecretValue::new("the login"))
+        );
+    }
+}
+
+#[test]
+fn set_takes_a_name_that_only_resembles_the_reserved_prefix() {
+    for name in ["mcp", "mcp-token", "mcpx/token", "team/mcp/token"] {
+        let store = MemoryStore::default();
+
+        assert_eq!(
+            set(&store, name, typed("sk-value"), &mut Vec::new()).unwrap(),
+            0
+        );
+        assert_eq!(
+            store.get(name).unwrap(),
+            Some(SecretValue::new("sk-value")),
+            "{name}"
+        );
+    }
+}
+
+/// No session captures a test's output.
+fn unannounced(_: &str) -> Result<bool, Fail> {
+    Ok(false)
+}
+
+#[test]
+fn the_session_is_told_before_a_byte_is_printed_and_a_refusal_prints_nothing() {
+    let store = MemoryStore::with("provider/openai", "sk-value");
+
+    let mut out = Vec::new();
+    let mut told = Vec::new();
+    let announce = |name: &str| {
+        told.push(name.to_owned());
+        Ok(true)
+    };
+    assert_eq!(
+        get(&store, "provider/openai", &mut out, announce).unwrap(),
+        0
+    );
+    assert_eq!(told, ["provider/openai"]);
+    assert_eq!(out, b"sk-value");
+
+    let mut out = Vec::new();
+    let refuse = |_: &str| Err(Fail::new("the session cannot", "so nothing is printed"));
+    let fail = get(&store, "provider/openai", &mut out, refuse).unwrap_err();
+    assert!(fail.message().contains("the session cannot"), "{fail}");
+    assert!(out.is_empty(), "{out:?}");
+
+    let mut told = false;
+    let announce = |_: &str| {
+        told = true;
+        Ok(true)
+    };
+    assert_eq!(
+        get(&store, "missing", &mut Vec::new(), announce).unwrap(),
+        1
+    );
+    assert!(!told, "there is nothing to redact");
+}
+
+/// The session read the value it learned by itself, so one replaced in between
+/// would be printed past its redaction.
+#[test]
+fn a_secret_replaced_while_the_session_read_it_is_not_printed() {
+    let store = MemoryStore::with("provider/openai", "sk-value");
+    let mut out = Vec::new();
+    let replace = |name: &str| {
+        store
+            .set(name, &SecretValue::new("sk-rotated"))
+            .expect("stored");
+        Ok(true)
+    };
+
+    let fail = get(&store, "provider/openai", &mut out, replace).unwrap_err();
+
+    assert!(fail.message().contains("it changed"), "{fail}");
+    assert!(out.is_empty(), "{out:?}");
+}
+
 #[test]
 fn get_prints_only_the_value() {
     let store = MemoryStore::with("provider/openai", "sk-value");
     let mut out = Vec::new();
-    assert_eq!(get(&store, "provider/openai", &mut out).unwrap(), 0);
+    assert_eq!(
+        get(&store, "provider/openai", &mut out, unannounced).unwrap(),
+        0
+    );
     assert_eq!(String::from_utf8(out).unwrap(), "sk-value");
 }
 
@@ -308,7 +434,10 @@ fn get_prints_only_the_value() {
 fn a_missing_secret_on_get_exits_one_without_writing_stdout() {
     let store = MemoryStore::default();
     let mut out = Vec::new();
-    assert_eq!(get(&store, "provider/openai", &mut out).unwrap(), 1);
+    assert_eq!(
+        get(&store, "provider/openai", &mut out, unannounced).unwrap(),
+        1
+    );
     assert!(out.is_empty());
 }
 
@@ -336,7 +465,13 @@ fn store_errors_map_to_the_two_line_shape_without_a_value() {
     assert!(fail.message().contains("something broke"), "{fail}");
     assert!(fail.message().contains("keychain"), "{fail}");
 
-    let fail = get(&FailingStore, "provider/openai", &mut Vec::new()).unwrap_err();
+    let fail = get(
+        &FailingStore,
+        "provider/openai",
+        &mut Vec::new(),
+        unannounced,
+    )
+    .unwrap_err();
     assert_eq!(
         fail.message(),
         "the keychain is locked (unlock it and try again)"
@@ -346,7 +481,7 @@ fn store_errors_map_to_the_two_line_shape_without_a_value() {
 #[test]
 fn a_closed_stdout_is_a_clean_error() {
     let store = MemoryStore::with("provider/openai", "sk-value");
-    let fail = get(&store, "provider/openai", &mut BrokenOut).unwrap_err();
+    let fail = get(&store, "provider/openai", &mut BrokenOut, unannounced).unwrap_err();
     assert!(fail.message().contains("could not be written"), "{fail}");
     assert!(fail.message().contains("redirect stdout"), "{fail}");
 }

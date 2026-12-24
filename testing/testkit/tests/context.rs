@@ -117,7 +117,7 @@ fn shell(cwd: &Path) -> Shell {
 
 fn prompt(cwd: &Path) -> Prompt {
     futures::FutureExt::now_or_never(render(
-        &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
+        &PromptEnv::new("linux", "x86_64", cwd.display().to_string()),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
@@ -140,6 +140,7 @@ struct Rig {
     sink: Arc<RecordingSink>,
     provider: Arc<ScriptedProvider>,
     seen: Arc<Mutex<Seen>>,
+    shared: SharedContext,
     dir: PathBuf,
 }
 
@@ -172,7 +173,7 @@ fn rig(plan: Plan) -> Rig {
             &call_arguments(&dir),
         )]))),
         Script::Deltas(text_reply("second answer")),
-        Script::Deltas(text_reply("third answer")),
+        Script::Deltas(used(text_reply("third answer"))),
     ]);
     let mut session = Session::start(
         settings(&dir, hooks),
@@ -188,6 +189,7 @@ fn rig(plan: Plan) -> Rig {
         sink,
         provider,
         seen,
+        shared,
         dir,
     }
 }
@@ -380,7 +382,40 @@ async fn a_command_reads_the_ids_the_usage_and_the_limit_its_session_published()
         Some(1234),
         "the reply that asked for this command reported its request's tokens"
     );
+    let calls: Vec<bool> = context
+        .entries
+        .iter()
+        .map(|entry| entry.tool_calls)
+        .collect();
+    assert_eq!(
+        calls,
+        [false, false, false, true],
+        "only the last one called"
+    );
     drop(seen);
+    std::fs::remove_dir_all(&rig.dir).ok();
+}
+
+/// A reading describes the context its request carried, so an edit made since is
+/// one it did not count until the next reply does.
+#[tokio::test]
+async fn a_reading_says_how_many_edits_its_request_already_carried() {
+    let mut rig = rig(|context| vec![ContextEdit::drop_messages(at(context, &FIRST_TURN))]);
+
+    two_turns(&mut rig).await;
+
+    let measured = rig.seen.lock().unwrap().context.clone().unwrap();
+    assert_eq!(measured.measured_edits, 0, "asked before the edit");
+    assert_eq!(
+        rig.shared.get().measured_edits,
+        0,
+        "that reply had no usage"
+    );
+    rig.session
+        .send("third question", &CancellationToken::new())
+        .await
+        .expect("turn three");
+    assert_eq!(rig.shared.get().measured_edits, 1);
     std::fs::remove_dir_all(&rig.dir).ok();
 }
 

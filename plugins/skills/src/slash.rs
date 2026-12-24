@@ -92,8 +92,19 @@ fn usage_of(hint: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// The turn sent for `/<skill> <args>`: what `skill load` prints inside a
-/// `<skill name="...">` tag, then the arguments the person typed.
+/// The turn sent for `/<skill> <args>`: what `skill <name>` prints as a block, then the
+/// arguments the person typed.
+fn turn(name: &str, loaded: &str, args: &str) -> String {
+    let args = args.trim();
+    let wrapped = wrapped(name, loaded);
+    if args.is_empty() {
+        wrapped
+    } else {
+        format!("{wrapped}\n\nARGUMENTS: {args}")
+    }
+}
+
+/// What `skill <name>` prints, inside a `<skill name="...">` tag.
 ///
 /// The tag is how a surface knows the turn is a skill being loaded, including one
 /// it reads back from a stored session, so it can draw a line saying which skill
@@ -101,17 +112,11 @@ fn usage_of(hint: &str) -> String {
 /// boundary, so the loaded text has its `skill` tags neutralised and cannot close
 /// or forge the block. A skill's name is lowercase letters, digits, and hyphens,
 /// so it needs no escaping.
-fn turn(name: &str, loaded: &str, args: &str) -> String {
-    let args = args.trim();
-    let wrapped = format!(
+pub(crate) fn wrapped(name: &str, loaded: &str) -> String {
+    format!(
         "<skill name=\"{name}\">\n{}\n</skill>",
         neutralised(loaded.trim_end())
-    );
-    if args.is_empty() {
-        wrapped
-    } else {
-        format!("{wrapped}\n\nARGUMENTS: {args}")
-    }
+    )
 }
 
 /// `text` with its `<skill` and `</skill` tags turned into text that is not one,

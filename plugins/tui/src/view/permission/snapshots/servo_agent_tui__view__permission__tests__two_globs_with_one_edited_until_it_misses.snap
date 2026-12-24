@@ -1,0 +1,18 @@
+---
+source: plugins/tui/src/view/permission/tests.rs
+expression: "boxed(&drawn(&mut app, 80, 24))"
+---
+╭─ Always allow ───────────────────────────────────────────────────────────────╮
+│ Command: npm ci && git push a && git push b                                  │
+│                                                                              │
+│ - npm ci · asked by permission mode manual                                   │
+│ - git push a · asked by permission mode manual                               │
+│ - git push b · asked by permission mode manual                               │
+│                                                                              │
+│   npm ci                                                                     │
+│   covers npm ci                                                              │
+│   adds "npm ci": "allow" to permissions.commands in your config              │
+│ › git push a                                                                 │
+│   does not cover git push b                                                  │
+│   adds "git push a": "allow" to permissions.commands in your config          │
+╰──────────────────────────────────────────────────────────────────────────────╯

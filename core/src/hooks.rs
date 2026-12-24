@@ -27,8 +27,8 @@ use servo_agent_sdk::{
     HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
     ModelResponseInput, NoticeKind, OutputAnnotation, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, StopKind, ToolAfterAnswer,
-    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer, TurnStartInput,
-    UserMessageAnswer, UserMessageInput, Warning,
+    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TransientPayload, TurnStartAnswer,
+    TurnStartInput, UserMessageAnswer, UserMessageInput, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -292,6 +292,13 @@ impl HookChain {
                 message: message.to_owned(),
             });
         }));
+        let progress = emitter.clone();
+        state.set_progress(Arc::new(move |kind: NoticeKind, message: &str| {
+            progress.transient(TransientPayload::Progress {
+                kind,
+                message: message.to_owned(),
+            });
+        }));
         let inner = Arc::new(SharedChain {
             points: RwLock::new(ordered(registered)),
             timeouts: RwLock::new(timeouts.clone()),
@@ -388,6 +395,11 @@ impl HookChain {
     /// Hand every plugin's context the handle a command in this session gets.
     pub fn set_session_handle(&self, handle: Arc<dyn servo_agent_sdk::SessionOps>) {
         self.inner.state.set_session_handle(Some(handle));
+    }
+
+    /// Hand every plugin's context the account the session shares with its tree.
+    pub(crate) fn set_spending(&self, spending: Arc<dyn servo_agent_sdk::Spending>) {
+        self.inner.state.set_spending(spending);
     }
 
     /// Publish the session facts every plugin's context reads.

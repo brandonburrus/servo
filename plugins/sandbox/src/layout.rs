@@ -1,10 +1,10 @@
 //! Which paths one session may write, may never write, and may not read.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     ExecutorContext, PROJECT_FILE, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR,
+    SESSION_TMP_DIR, SESSIONS_DIR, WORKTREES_DIR, follow_links,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -15,6 +15,11 @@ pub(crate) struct Layout {
     pub(crate) protected: Vec<PathBuf>,
     pub(crate) read_deny: Vec<PathBuf>,
     pub(crate) own_session: Option<PathBuf>,
+    /// Where the workspace leads, when a link someone made is on the way to it.
+    /// No executor is created then.
+    pub(crate) redirected: Option<PathBuf>,
+    /// The workspace, when a deny in `write_denied` that holds it must stop short of it.
+    pub(crate) own_worktree: Option<PathBuf>,
     pub(crate) write_denied: Vec<PathBuf>,
     pub(crate) write_denied_entries: Vec<PathBuf>,
     pub(crate) write_denied_patterns: Vec<String>,
@@ -157,6 +162,37 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
     denied
 }
 
+/// `recorded` with the system's own links followed: the ones in `/`, such as
+/// `/tmp` and `/var`. No command can make or change those, so a workspace that
+/// resolves anywhere else goes through a link someone made.
+///
+/// The host records a session's directory resolved, so such a link came later.
+/// The pin on a workspace binds only that session's commands: one rooted higher
+/// up can put a link where a subdirectory session started.
+fn past_system_links(recorded: &Path) -> PathBuf {
+    let recorded = std::path::absolute(recorded).unwrap_or_else(|_| recorded.to_path_buf());
+    let mut parts = recorded.components();
+    if let (Some(Component::RootDir), Some(first)) = (parts.next(), parts.next())
+        && let Ok(target) = std::fs::read_link(Path::new("/").join(first))
+    {
+        return Path::new("/").join(target).join(parts.as_path());
+    }
+    recorded
+}
+
+/// The workspace, when it is in a linked worktree under the Servo home's
+/// `worktrees` directory: the one part of the Servo home a session may write
+/// besides its scratch. Without the worktree test, a session started in
+/// `worktrees` itself would open every checkout there.
+fn own_worktree(workspace: &Path, servo_home: &Path) -> Option<PathBuf> {
+    let root = normalized(&servo_home.join(WORKTREES_DIR));
+    let linked = workspace
+        .ancestors()
+        .take_while(|dir| *dir != root && dir.starts_with(&root))
+        .any(|dir| !linked_worktree_writes(dir).is_empty());
+    linked.then(|| workspace.to_path_buf())
+}
+
 /// The project file in each directory Servo reads one from for a session in
 /// `workspace`: every directory from the nearest repository root down to
 /// `workspace`, or `workspace` alone outside a repository. This is the rule of
@@ -250,6 +286,29 @@ pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
     patterns
 }
 
+/// What a read-only session may not write: the checkout `workspace` is in, and what
+/// it shares with the repository's other checkouts. For a linked worktree that is the
+/// main checkout, or the git directory alone when the repository is bare.
+///
+/// A `.git` file is only a claim about where that is, but a false one closes more.
+fn project_roots(workspace: &Path) -> Vec<PathBuf> {
+    let checkout = workspace
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(workspace);
+    let mut roots = vec![checkout.to_path_buf()];
+    for dir in git_write_roots(checkout) {
+        let root = match dir.parent() {
+            Some(main) if dir.ends_with(".git") => main.to_path_buf(),
+            _ => dir,
+        };
+        if !roots.iter().any(|known| root.starts_with(known)) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
 /// `path` and every folder above it, none of which may be renamed or removed: a
 /// rule names a path, so moving what holds it would take it out from under the
 /// rule. A grant can make any of those folders writable.
@@ -264,32 +323,43 @@ fn push_entry_with_ancestors(entries: &mut Vec<PathBuf>, path: &Path) {
 impl Layout {
     pub(crate) fn from_context(context: &ExecutorContext) -> Self {
         let servo_home = resolved_servo_home(context);
+        let mut links = Vec::new();
+        let mut follow = |path: &Path| {
+            let (path, on_the_way) = follow_links(path);
+            links.extend(on_the_way);
+            path
+        };
         let mut protected = Vec::new();
         if let Some(home) = &context.home {
             for relative in [".ssh", ".gnupg", "Library/Keychains"] {
-                protected.push(normalized(&home.join(relative)));
+                protected.push(follow(&home.join(relative)));
             }
         }
         if let Some(servo_home) = &servo_home {
             for relative in SERVO_HOME_PROTECTED {
-                protected.push(normalized(&servo_home.join(relative)));
+                protected.push(follow(&servo_home.join(relative)));
             }
         }
         if let Some(config) = &context.user_config {
-            protected.push(normalized(config));
+            protected.push(follow(config));
         }
         protected.dedup();
-        let mut read_deny: Vec<PathBuf> = context
-            .read_deny
-            .iter()
-            .map(|path| normalized(path))
-            .collect();
+        let mut read_deny: Vec<PathBuf> =
+            context.read_deny.iter().map(|path| follow(path)).collect();
         read_deny.retain(|path| !protected.contains(path));
         read_deny.sort();
         read_deny.dedup();
         let workspace = normalized(&context.workspace);
+        // Judged on the very resolution the rules name, so a link swapped between
+        // two looks cannot get past.
+        let redirected =
+            (workspace != past_system_links(&context.workspace)).then(|| workspace.clone());
         let own_session = context.session_dir.as_ref().map(|path| normalized(path));
-        let history = linked_worktree_writes(&workspace);
+        let (history, project) = if context.read_only {
+            (Vec::new(), project_roots(&workspace))
+        } else {
+            (linked_worktree_writes(&workspace), Vec::new())
+        };
         let mut write_denied = Vec::new();
         let mut write_denied_entries = Vec::new();
         if let Some(session) = &own_session {
@@ -311,9 +381,19 @@ impl Layout {
         for path in &protected {
             push_entry_with_ancestors(&mut write_denied_entries, path);
         }
+        // The next session follows these again, and one that led elsewhere by
+        // then would leave what it leads to now without a rule.
+        for link in &links {
+            push_entry_with_ancestors(&mut write_denied_entries, link);
+        }
         // The whole servo home holds host-owned state, including trust, keybinds,
         // session logs, and the runtime socket directory. Only the session's own
-        // scratch directory is writable, and nothing under it is ever granted.
+        // scratch directory and worktree are writable, and nothing under it is
+        // ever granted. A read-only session writes no worktree either.
+        let own_worktree = servo_home
+            .as_ref()
+            .filter(|_| !context.read_only)
+            .and_then(|home| own_worktree(&workspace, home));
         if let Some(servo_home) = &servo_home {
             let servo_home = normalized(servo_home);
             write_denied.push(servo_home.clone());
@@ -324,6 +404,12 @@ impl Layout {
                 write_denied.push(path.clone());
             }
             push_entry_with_ancestors(&mut write_denied_entries, &path);
+        }
+        // Denied and not only left out of the writable paths: these denies come after
+        // any grant, and a grant is never offered inside one.
+        for path in project {
+            push_entry_with_ancestors(&mut write_denied_entries, &path);
+            write_denied.push(path);
         }
         // Pinning the directories keeps the working directory from being moved
         // away and back, which would swap the file under its rule.
@@ -377,7 +463,10 @@ impl Layout {
         }
         scratch.sort();
         scratch.dedup();
-        let mut writable = vec![workspace.clone()];
+        let mut writable = Vec::new();
+        if !context.read_only {
+            writable.push(workspace.clone());
+        }
         writable.extend(scratch.iter().cloned());
         writable.extend(history.iter().cloned());
         writable.dedup();
@@ -389,6 +478,8 @@ impl Layout {
             protected,
             read_deny,
             own_session,
+            redirected,
+            own_worktree,
             write_denied,
             write_denied_entries,
             write_denied_patterns,

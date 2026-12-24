@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use regex::Regex;
-use serde_json::{Map, Value};
+#[cfg(feature = "schema")]
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 use servo_agent_sdk::{
     ConfigScope, Error, HookPoint, HostContext, PluginConfig, Result, SettingsLayer,
 };
@@ -14,9 +17,33 @@ use url::Url;
 const DEFAULT_TIMEOUT_S: u64 = 30;
 const MAX_TIMEOUT_S: u64 = 600;
 
+/// The events a handler may name, as config spells them.
+const EVENTS: [(&str, HookPoint); 18] = [
+    ("headless", HookPoint::Headless),
+    ("instructions_loaded", HookPoint::InstructionsLoaded),
+    ("session_start", HookPoint::SessionStart),
+    ("session_end", HookPoint::SessionEnd),
+    ("user_message", HookPoint::UserMessage),
+    ("turn_end", HookPoint::TurnEnd),
+    ("interrupt", HookPoint::Interrupt),
+    ("tool_before", HookPoint::ToolBefore),
+    ("tool_after", HookPoint::ToolAfter),
+    ("pre_compaction", HookPoint::PreCompaction),
+    ("post_compaction", HookPoint::PostCompaction),
+    ("permission_request", HookPoint::PermissionRequest),
+    ("worktree_create", HookPoint::WorktreeCreate),
+    ("worktree_remove", HookPoint::WorktreeRemove),
+    ("pre_model_switch", HookPoint::PreModelSwitch),
+    ("post_model_switch", HookPoint::PostModelSwitch),
+    ("mcp_elicitation", HookPoint::McpElicitation),
+    ("mcp_elicitation_result", HookPoint::McpElicitationResult),
+];
+
 /// One active handler entry.
 #[derive(Clone, Debug)]
 pub(crate) struct HandlerEntry {
+    /// Whose config wrote it. The command line is the user's.
+    pub scope: ConfigScope,
     pub event: HookPoint,
     pub matcher: Option<Regex>,
     pub timeout: Duration,
@@ -39,6 +66,91 @@ pub(crate) enum Transport {
 pub(crate) enum HeaderSource {
     Literal(String),
     Secret(String),
+}
+
+/// The `hooks` block as one file writes it.
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct BlockKeys {
+    /// Commands and HTTP requests run at points of a session's life.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<HandlerKeys>"))]
+    handlers: Option<Value>,
+}
+
+// A value stays raw JSON until it is checked, so a refusal names the file and key in
+// the plugin's own words.
+/// One handler: a command or an HTTP request run when its event happens.
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(extend("required" = ["event", "type"])))]
+struct HandlerKeys {
+    /// The point of a session's life the handler runs at.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "event_schema"))]
+    event: Option<Value>,
+    /// Whether the handler runs a program or sends a request.
+    #[serde(rename = "type", deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "String", extend("enum" = ["command", "http"])))]
+    kind: Option<Value>,
+    /// The program a `command` handler runs, as an absolute path. No shell reads it.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    command: Option<Value>,
+    /// The arguments of a `command` handler's program.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
+    args: Option<Value>,
+    /// Where an `http` handler posts: an `https` URL, or `http` to this machine.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    url: Option<Value>,
+    /// Headers of an `http` handler: each a string, or a stored secret by name.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "headers_schema"))]
+    headers: Option<Value>,
+    /// A regular expression the event's subject has to match.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    matcher: Option<Value>,
+    /// Seconds the handler may take.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(
+        with = "u64",
+        range(min = 1, max = MAX_TIMEOUT_S),
+        extend("default" = DEFAULT_TIMEOUT_S)
+    ))]
+    timeout_s: Option<Value>,
+}
+
+#[cfg(feature = "schema")]
+fn event_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "string", "enum": EVENTS.map(|(name, _)| name) })
+}
+
+#[cfg(feature = "schema")]
+fn headers_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "object",
+        "additionalProperties": {
+            "anyOf": [
+                { "type": "string" },
+                {
+                    "type": "object",
+                    "properties": { "secret": { "type": "string" } },
+                    "required": ["secret"],
+                    "additionalProperties": false,
+                },
+            ],
+        },
+    })
+}
+
+/// A key written as `null` holds a wrong value; only a key left out is missing.
+fn written<'de, D: Deserializer<'de>>(value: D) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(value).map(Some)
 }
 
 #[derive(Debug, Default)]
@@ -75,20 +187,24 @@ impl Settings {
 
 fn parse_layer(layer: &SettingsLayer, host: &HostContext) -> Result<Vec<HandlerEntry>> {
     let file = layer.file.display().to_string();
-    let mut handlers = Vec::new();
-    for (key, value) in &layer.settings {
-        if key != "handlers" {
-            return Err(fail(&file, key, "unknown key"));
-        }
-        let Some(list) = value.as_array() else {
-            return Err(fail(&file, "handlers", "expected an array"));
-        };
-        for (index, item) in list.iter().enumerate() {
-            let key = format!("handlers[{index}]");
-            handlers.push(parse_handler(item, &file, &key, host)?);
-        }
+    if let Some(key) = layer.settings.keys().find(|key| *key != "handlers") {
+        return Err(fail(&file, key, "unknown key"));
     }
-    Ok(handlers)
+    let block = BlockKeys::deserialize(Value::Object(layer.settings.clone()))
+        .map_err(|error| fail(&file, "handlers", &error.to_string()))?;
+    let Some(value) = block.handlers else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err(fail(&file, "handlers", "expected an array"));
+    };
+    list.iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let key = format!("handlers[{index}]");
+            parse_handler(item, layer.scope, &file, &key, host)
+        })
+        .collect()
 }
 
 fn fail(file: &str, key: &str, problem: &str) -> Error {
@@ -102,6 +218,7 @@ fn fail(file: &str, key: &str, problem: &str) -> Error {
 
 fn parse_handler(
     value: &Value,
+    scope: ConfigScope,
     file: &str,
     key: &str,
     _host: &HostContext,
@@ -124,7 +241,9 @@ fn parse_handler(
             return Err(fail(file, &format!("{key}.{field}"), "unknown key"));
         }
     }
-    let event_name = string(map, "event", file, key)?;
+    let entry =
+        HandlerKeys::deserialize(value).map_err(|error| fail(file, key, &error.to_string()))?;
+    let event_name = string(entry.event.as_ref(), "event", file, key)?;
     let event = parse_event(event_name).ok_or_else(|| {
         fail(
             file,
@@ -132,8 +251,8 @@ fn parse_handler(
             &format!("unknown event {event_name}"),
         )
     })?;
-    let kind = string(map, "type", file, key)?;
-    let timeout_s = match map.get("timeout_s") {
+    let kind = string(entry.kind.as_ref(), "type", file, key)?;
+    let timeout_s = match &entry.timeout_s {
         None => DEFAULT_TIMEOUT_S,
         Some(Value::Number(number)) => number
             .as_u64()
@@ -153,7 +272,7 @@ fn parse_handler(
             ));
         }
     };
-    let matcher = match map.get("matcher") {
+    let matcher = match &entry.matcher {
         None => None,
         Some(Value::String(pattern)) => Some(
             Regex::new(pattern)
@@ -162,8 +281,8 @@ fn parse_handler(
         Some(_) => return Err(fail(file, &format!("{key}.matcher"), "expected a string")),
     };
     let transport = match kind {
-        "command" => parse_command(map, file, key)?,
-        "http" => parse_http(map, file, key)?,
+        "command" => parse_command(&entry, file, key)?,
+        "http" => parse_http(&entry, file, key)?,
         other => {
             return Err(fail(
                 file,
@@ -173,6 +292,7 @@ fn parse_handler(
         }
     };
     Ok(HandlerEntry {
+        scope,
         event,
         matcher,
         timeout: Duration::from_secs(timeout_s),
@@ -180,9 +300,9 @@ fn parse_handler(
     })
 }
 
-fn parse_command(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transport> {
-    for forbidden in ["url", "headers"] {
-        if map.contains_key(forbidden) {
+fn parse_command(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport> {
+    for (forbidden, value) in [("url", &entry.url), ("headers", &entry.headers)] {
+        if value.is_some() {
             return Err(fail(
                 file,
                 &format!("{key}.{forbidden}"),
@@ -190,7 +310,7 @@ fn parse_command(map: &Map<String, Value>, file: &str, key: &str) -> Result<Tran
             ));
         }
     }
-    let command = string(map, "command", file, key)?;
+    let command = string(entry.command.as_ref(), "command", file, key)?;
     if command.is_empty() {
         return Err(fail(
             file,
@@ -206,7 +326,7 @@ fn parse_command(map: &Map<String, Value>, file: &str, key: &str) -> Result<Tran
             "expected an absolute program path",
         ));
     }
-    let args = match map.get("args") {
+    let args = match &entry.args {
         None => Vec::new(),
         Some(Value::Array(items)) => {
             let mut args = Vec::with_capacity(items.len());
@@ -228,9 +348,9 @@ fn parse_command(map: &Map<String, Value>, file: &str, key: &str) -> Result<Tran
     })
 }
 
-fn parse_http(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transport> {
-    for forbidden in ["command", "args"] {
-        if map.contains_key(forbidden) {
+fn parse_http(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport> {
+    for (forbidden, value) in [("command", &entry.command), ("args", &entry.args)] {
+        if value.is_some() {
             return Err(fail(
                 file,
                 &format!("{key}.{forbidden}"),
@@ -238,7 +358,7 @@ fn parse_http(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transpo
             ));
         }
     }
-    let raw = string(map, "url", file, key)?;
+    let raw = string(entry.url.as_ref(), "url", file, key)?;
     let url =
         Url::parse(raw).map_err(|error| fail(file, &format!("{key}.url"), &error.to_string()))?;
     let secure = match url.scheme() {
@@ -264,7 +384,7 @@ fn parse_http(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transpo
         ));
     }
     let mut headers = BTreeMap::new();
-    match map.get("headers") {
+    match &entry.headers {
         None => {}
         Some(Value::Object(entries)) => {
             for (name, value) in entries {
@@ -308,8 +428,8 @@ fn parse_http(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transpo
     Ok(Transport::Http { url, headers })
 }
 
-fn string<'a>(map: &'a Map<String, Value>, field: &str, file: &str, key: &str) -> Result<&'a str> {
-    match map.get(field) {
+fn string<'a>(value: Option<&'a Value>, field: &str, file: &str, key: &str) -> Result<&'a str> {
+    match value {
         Some(Value::String(value)) => Ok(value),
         Some(_) => Err(fail(file, &format!("{key}.{field}"), "expected a string")),
         None => Err(fail(
@@ -331,25 +451,8 @@ fn is_valid_secret_name(name: &str) -> bool {
 }
 
 fn parse_event(name: &str) -> Option<HookPoint> {
-    Some(match name {
-        "headless" => HookPoint::Headless,
-        "instructions_loaded" => HookPoint::InstructionsLoaded,
-        "session_start" => HookPoint::SessionStart,
-        "session_end" => HookPoint::SessionEnd,
-        "user_message" => HookPoint::UserMessage,
-        "turn_end" => HookPoint::TurnEnd,
-        "interrupt" => HookPoint::Interrupt,
-        "tool_before" => HookPoint::ToolBefore,
-        "tool_after" => HookPoint::ToolAfter,
-        "pre_compaction" => HookPoint::PreCompaction,
-        "post_compaction" => HookPoint::PostCompaction,
-        "permission_request" => HookPoint::PermissionRequest,
-        "worktree_create" => HookPoint::WorktreeCreate,
-        "worktree_remove" => HookPoint::WorktreeRemove,
-        "pre_model_switch" => HookPoint::PreModelSwitch,
-        "post_model_switch" => HookPoint::PostModelSwitch,
-        "mcp_elicitation" => HookPoint::McpElicitation,
-        "mcp_elicitation_result" => HookPoint::McpElicitationResult,
-        _ => return None,
-    })
+    EVENTS
+        .iter()
+        .find(|(event, _)| *event == name)
+        .map(|(_, point)| *point)
 }

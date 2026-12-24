@@ -6,6 +6,8 @@
 
 use std::fmt;
 
+use servo_agent_sdk::{ContentPart, EventPayload, display_safe, safe_string};
+
 /// The longest title a listing shows, in characters.
 pub(crate) const TITLE_CHARS: usize = 60;
 
@@ -55,6 +57,38 @@ pub(crate) fn chosen_title(name: &str) -> Result<String, NameRefusal> {
         return Err(NameRefusal::Control);
     }
     Ok(shorten(name))
+}
+
+/// The first line of a message, shortened, or nothing if it is empty.
+pub(crate) fn first_text(content: &[ContentPart]) -> Option<String> {
+    let text = content.iter().find_map(|part| match part {
+        ContentPart::Text { text } => Some(text.as_str()),
+        _ => None,
+    })?;
+    // Cleaned before a line is picked: one that draws as nothing is not a title.
+    let text = display_safe(text);
+    let first = text.lines().find(|line| !line.trim().is_empty())?.trim();
+    Some(shorten(first))
+}
+
+/// Take in what an event says about the title. `named` is whether a person chose the
+/// one in force, which a generated name never replaces, whichever landed first.
+pub(crate) fn retitle(title: &mut Option<String>, named: &mut bool, payload: &EventPayload) {
+    match payload {
+        EventPayload::UserMessage { content, .. } if title.is_none() => {
+            *title = first_text(content);
+        }
+        EventPayload::SessionRenamed {
+            title: name,
+            generated,
+        } => {
+            if !*generated || !*named {
+                *title = Some(safe_string(name.clone()));
+            }
+            *named |= !*generated;
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]

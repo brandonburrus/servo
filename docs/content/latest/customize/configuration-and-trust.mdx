@@ -19,7 +19,7 @@ Settings are applied from the broadest source to the most specific:
 | 2 | `.servo.json` from the repository root down to your working directory | Project-safe keys. A nearer file overrides a farther one. |
 | 3 | `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_THEME` | The default model, provider endpoint, credential source, and theme. |
 | 4 | `-c <key>=<value>` before the command | Any key, including user-only keys, for that run only. It beats an environment variable for the same key and is never written to a file. |
-| 5 (highest) | `-m` or `--model`, and `--bash-verbosity LEVEL` on `servo run` | The default model role or command verbosity for one run. |
+| 5 (highest) | `-m` or `--model`, `--bash-verbosity LEVEL`, and `--permissions` on `servo run`; `--permissions` on bare `servo` | The default model role, command verbosity, or permission mode. |
 
 Outside a git repository, Servo checks only the working directory for
 `.servo.json`. A resumed session reads project files from its stored working
@@ -68,6 +68,11 @@ A project `.servo.json` can set:
   `sandbox.network.mode`, add an allowed destination outside your list, remove
   your deny or `read_deny` entries, or add an environment variable your
   `env_allow` does not cover. Its deny rules are added to yours.
+- `permissions`, only to restrict. A project can add `ask` and `deny` entries for
+  commands and files, choose the `manual` mode, and turn the read-only list off.
+  Its entries are added to yours and never replace one. An `allow` entry or a
+  looser mode is refused, and `permissions.approval` stays yours. See
+  [Sandbox and Permissions](/docs/use/sandbox-and-permissions/#let-a-project-add-restrictions).
 - `budgeting`, only to tighten limits. A project can add a limit you left
   unset, lower one of yours, or turn on `predictive_stopping`. It cannot raise
   or erase a limit or turn predictive stopping off. Your own `-c` overrides are
@@ -79,7 +84,7 @@ A project `.servo.json` can set:
 Security settings stay user-only even for a trusted project: `providers`
 (including `base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`,
 `pricing`, and `caching`), `telemetry`, `logging`, `experimental`, `trust.*`,
-`permissions.*`, `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`, and
+`permissions.approval.*`, `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`, and
 `tui.submit_while_running`, plus the host-owned `disabled` and `hook_timeout_s`
 on plugins and hooks. `theme` is user-only too, so a repository cannot change
 how your terminal looks.
@@ -96,8 +101,9 @@ Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 ## Trust a project
 
 A `.servo.json` that sets plugin or built-in entries needs your trust first.
-Trust covers one project root together with the contents of its `.servo.json`
-and `SKILL.md` files. Editing, checking out, or pulling a change to any of them
+Trust covers one project root together with the contents of its `.servo.json`,
+`SKILL.md`, and [agent definition](/docs/customize/agents/) files.
+Editing, checking out, or pulling a change to any of them
 ends the grant, and Servo asks again. That includes a change Servo writes for
 you into the project's config.
 
@@ -125,8 +131,12 @@ Accepting records the project's current files and loads its settings. Declining
 follows `trust.deny_behavior`: `quit` is the default and exits without a session;
 `no_config` starts with the project's settings skipped and a notice naming them.
 A child session inherits its parent's choice. Trusting a project never unlocks
-the user-only keys above. A worktree Servo creates inherits its source's trust
-when its `.servo.json` and `SKILL.md` files match, so it does not ask again.
+the user-only keys above.
+
+A git worktree of a trusted project is trusted too, without a second question,
+while each of its `.servo.json`, `SKILL.md`, and agent definition files matches the
+main checkout's. When one does not, Servo names it. See
+[`servo trust`](/reference/commands/trust/#worktrees).
 
 ### What trust unlocks
 
@@ -143,6 +153,8 @@ when its `.servo.json` and `SKILL.md` files match, so it does not ask again.
 - **Skills**: a project's skills are read only after the grant. An untrusted
   project's skills are counted and never opened. See
   [Skills](/docs/customize/skills/).
+- **Custom agents**: a project's agent definition files are read only after the
+  grant. See [Agents](/docs/customize/agents/#share-agents-with-a-project).
 
 Only a person can grant or revoke trust. `servo trust` is hidden from the model's
 help and refused in commands the model runs.
@@ -194,8 +206,8 @@ session starts or resumes; `/reload` does not apply them.
 
 - User config applies everywhere; project config can set only safe keys, and
   some only to make limits tighter.
-- Project plugin settings, MCP servers, hooks, and skills wait for
-  `servo trust grant`, and a change to `.servo.json` or a `SKILL.md` asks again.
+- Project plugin settings, MCP servers, hooks, skills, and agent definitions wait
+  for `servo trust grant`, and a change to one of their files asks again.
 - A project MCP server also needs `servo mcp approve`.
 - Credentials live in the secret store and are never written to config.
 - Config errors name the file and key and exit with status 2.

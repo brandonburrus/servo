@@ -22,11 +22,3 @@ fn a_pre_epoch_reading_keeps_its_own_date() {
     let before = UNIX_EPOCH - Duration::from_secs(60);
     assert_eq!(rfc3339_millis(before), "1969-12-31T23:59:00.000Z");
 }
-
-#[test]
-fn today_is_a_plain_calendar_date() {
-    let today = today();
-    assert_eq!(today.len(), 10, "{today}");
-    assert_eq!(today.as_bytes()[4], b'-', "{today}");
-    assert_eq!(today.as_bytes()[7], b'-', "{today}");
-}

@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0004](0004-chat-completions-only-core.md) · [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0048](0048-canonical-content-blocks-and-protocol-v3.md)
-**Amended by**: [ADR-0064](0064-auto-refuses-first.md) · [ADR-0066](0066-provider-apis-are-built-into-core.md)
+**Amended by**: [ADR-0064](0064-auto-refuses-first.md) · [ADR-0089](0089-provider-apis-are-built-into-core.md)
 
 ## Context
 
@@ -35,7 +35,7 @@ Two findings from the providers' documentation on 2026-12-22 shape how:
 
 1. **Add four APIs**: `messages`, `responses`, `interactions`, and `generate_content`. They are
    built into core beside `chat_completions`
-   ([ADR-0066](0066-provider-apis-are-built-into-core.md)).
+   ([ADR-0089](0089-provider-apis-are-built-into-core.md)).
 2. **A provider entry can choose its API by model**, so a gateway serves each model over its
    maker's API.
 3. **Thinking is sent back only while it is valid**, by each API's own rule: always to a provider

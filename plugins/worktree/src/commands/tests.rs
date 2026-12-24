@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    SessionControl, SessionDriver, SessionOps, SessionRef, Sessions, WorktreeAdmin,
+    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, SessionControl, SessionDriver, SessionOps,
+    SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,
 };
-use servo_agent_sdk::{SwitchTo, Switched};
+use servo_agent_sdk::{Page, SwitchTo, Switched, TurnReason, TurnRecord};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::Mutex;
@@ -25,6 +26,13 @@ struct Session {
     busy: bool,
     hook: HookOutcome,
     fired: Arc<Mutex<Vec<HookPayload>>>,
+    /// A file a hook of this session writes when it fires.
+    writes: Option<PathBuf>,
+    /// Whether a turn is running once a hook has fired, as when a background
+    /// job wakes the session while the person decides.
+    wakes: bool,
+    /// How the last turn in its log ended.
+    ended: Option<TurnReason>,
 }
 
 impl Session {
@@ -35,6 +43,9 @@ impl Session {
             busy: false,
             hook: HookOutcome::Continue,
             fired: Arc::new(Mutex::new(Vec::new())),
+            writes: None,
+            wakes: false,
+            ended: None,
         })
     }
 
@@ -45,6 +56,9 @@ impl Session {
             busy: false,
             hook: outcome,
             fired: Arc::new(Mutex::new(Vec::new())),
+            writes: None,
+            wakes: false,
+            ended: None,
         })
     }
 
@@ -70,6 +84,9 @@ impl SessionRef for Session {
 impl SessionOps for Session {
     async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
         self.fired.lock().unwrap().push(payload);
+        if let Some(path) = &self.writes {
+            fs::write(path, "written by a hook").expect("a hook's file");
+        }
         self.hook.clone()
     }
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
@@ -91,13 +108,18 @@ impl SessionDriver for Session {
         Err(Error::Invalid("not here".to_owned()))
     }
     async fn snapshot(&self) -> Result<SessionSnapshot> {
-        Ok(SessionSnapshot::default())
+        let mut snapshot = SessionSnapshot::default();
+        if let Some(reason) = self.ended {
+            let turn = TurnRecord::new(TurnId::from("t1".to_owned()), Some(reason));
+            snapshot.turns.push(turn);
+        }
+        Ok(snapshot)
     }
     async fn interrupt(&self) -> Result<()> {
         Ok(())
     }
     async fn wait_idle(&self) -> Result<TurnOutcome> {
-        if self.busy {
+        if self.busy || (self.wakes && !self.fired.lock().unwrap().is_empty()) {
             std::future::pending::<()>().await;
         }
         Err(Error::Invalid("no turn".to_owned()))
@@ -113,8 +135,18 @@ struct Manager {
     root: PathBuf,
     created: Mutex<Vec<CreateOpts>>,
     sessions: Vec<(String, PathBuf)>,
+    /// The same for sessions of runs that are not saved.
+    unsaved: Vec<(String, PathBuf)>,
     held: HashMap<String, u32>,
     removed: Mutex<Vec<PathBuf>>,
+    forced: Mutex<Vec<bool>>,
+    /// The order sessions were opened and closed and worktrees removed in.
+    steps: Mutex<Vec<String>>,
+    cannot_open: bool,
+    cannot_close: bool,
+    /// Each user config key written through a session, and its value.
+    written: Mutex<Vec<(String, String)>>,
+    cannot_write: bool,
 }
 
 impl Manager {
@@ -123,13 +155,30 @@ impl Manager {
             root: root.to_path_buf(),
             created: Mutex::new(Vec::new()),
             sessions: Vec::new(),
+            unsaved: Vec::new(),
             held: HashMap::new(),
             removed: Mutex::new(Vec::new()),
+            forced: Mutex::new(Vec::new()),
+            steps: Mutex::new(Vec::new()),
+            cannot_open: false,
+            cannot_close: false,
+            written: Mutex::new(Vec::new()),
+            cannot_write: false,
         }
+    }
+
+    fn step(&self, step: impl Into<String>) {
+        self.steps.lock().unwrap().push(step.into());
     }
 
     fn holding(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
         self.sessions.push((id.to_owned(), cwd.to_path_buf()));
+        self.held.insert(id.to_owned(), pid);
+        self
+    }
+
+    fn holding_unsaved(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
+        self.unsaved.push((id.to_owned(), cwd.to_path_buf()));
         self.held.insert(id.to_owned(), pid);
         self
     }
@@ -156,6 +205,10 @@ fn meta(id: &str, cwd: &Path) -> SessionMeta {
 #[async_trait]
 impl Sessions for Manager {
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
+        if self.cannot_open {
+            return Err(Error::Invalid("no room for a session".to_owned()));
+        }
+        self.step("open");
         self.created.lock().unwrap().push(opts.clone());
         let cwd = opts.cwd.clone().expect("a directory");
         let cwd = match &opts.worktree {
@@ -173,18 +226,25 @@ impl Sessions for Manager {
         Err(Error::Invalid("not here".to_owned()))
     }
     async fn list(&self, filter: ListFilter) -> Result<Listing> {
-        Ok(Listing::default().with_entries(
-            self.sessions
+        let listed = |sessions: &[(String, PathBuf)]| {
+            sessions
                 .iter()
                 .filter(|(_, cwd)| filter.cwd.as_deref().is_none_or(|dir| *cwd == dir))
                 .map(|(id, cwd)| meta(id, cwd))
-                .collect(),
-        ))
+                .collect()
+        };
+        Ok(Listing::default()
+            .with_entries(listed(&self.sessions))
+            .with_unsaved(listed(&self.unsaved)))
     }
     fn models(&self) -> Vec<String> {
         Vec::new()
     }
-    async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.step(format!("close {} {}", session.id(), reason.as_str()));
+        if self.cannot_close {
+            return Err(Error::Other("a background job did not stop".to_owned()));
+        }
         Ok(())
     }
     async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -201,12 +261,14 @@ impl SessionControl for Manager {
 
 #[async_trait]
 impl WorktreeAdmin for Manager {
-    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
+    async fn remove_worktree(&self, path: &Path, force: bool) -> Result<WorktreeRemoved> {
+        self.step("remove");
         self.removed.lock().unwrap().push(path.to_path_buf());
+        self.forced.lock().unwrap().push(force);
         let checkout = Checkout::detect(path).expect("a worktree");
         let main = checkout.main().expect("a main checkout");
         let branch = checkout.branch().map(str::to_owned);
-        git::remove(&main, path).map_err(|refusal| Error::Invalid(refusal.problem))?;
+        git::remove(&main, path, force).map_err(|refusal| Error::Invalid(refusal.problem))?;
         let kept_because = match &branch {
             Some(branch) => git::delete_branch(&main, branch)
                 .map_err(|refusal| Error::Invalid(refusal.problem))?,
@@ -219,15 +281,61 @@ impl WorktreeAdmin for Manager {
     }
 }
 
-/// A surface that keeps what it was told, answers asks from a script, and
-/// picks the row it was told to.
+#[async_trait]
+impl ThemeAdmin for Manager {
+    async fn themes(&self) -> Result<ThemeList> {
+        Err(Error::Invalid("no themes here".to_owned()))
+    }
+    async fn theme(&self, name: &str) -> Result<Theme> {
+        Err(Error::Invalid(format!("no theme {name} here")))
+    }
+}
+
+#[async_trait]
+impl ConfigAdmin for Manager {
+    async fn config_list(&self) -> Result<Vec<ConfigEntry>> {
+        Ok(Vec::new())
+    }
+    async fn config_get(&self, _key: &str) -> Result<Option<serde_json::Value>> {
+        Ok(None)
+    }
+    async fn config_set(&self, key: &str, _value: &str) -> Result<ConfigChange> {
+        Err(Error::Invalid(format!("{key} was written for no session")))
+    }
+    async fn config_unset(&self, key: &str) -> Result<ConfigChange> {
+        Err(Error::Invalid(format!("{key} was unset for no session")))
+    }
+    async fn config_set_for_session(
+        &self,
+        _session: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<ConfigChange> {
+        if self.cannot_write {
+            return Err(Error::Invalid("the config is read only".to_owned()));
+        }
+        let mut written = self.written.lock().unwrap();
+        written.push((key.to_owned(), value.to_owned()));
+        Ok(ConfigChange::new(key, ConfigApply::NextSession))
+    }
+    async fn config_unset_for_session(
+        &self,
+        _session: &Arc<dyn SessionHandle>,
+        key: &str,
+    ) -> Result<ConfigChange> {
+        Err(Error::Invalid(format!("{key} was not to be unset")))
+    }
+}
+
+/// A surface that keeps what it was told and the lists it was shown, and picks
+/// rows from a script. A list the script has no row for is dismissed.
 struct Said {
     manager: Arc<Manager>,
     printed: Mutex<Vec<String>>,
-    answers: Mutex<VecDeque<String>>,
-    asked: Mutex<Vec<String>>,
-    pick: Option<usize>,
+    picks: Mutex<VecDeque<usize>>,
+    picked: Mutex<Vec<(String, Vec<PickItem>)>>,
     switched: Mutex<Vec<SessionId>>,
+    paged: Mutex<Vec<String>>,
 }
 
 impl Said {
@@ -235,16 +343,36 @@ impl Said {
         Self {
             manager: Arc::new(manager),
             printed: Mutex::new(Vec::new()),
-            answers: Mutex::new(VecDeque::new()),
-            asked: Mutex::new(Vec::new()),
-            pick: None,
+            picks: Mutex::new(VecDeque::new()),
+            picked: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
+            paged: Mutex::new(Vec::new()),
         }
     }
 
-    fn answering(self, answer: &str) -> Self {
-        self.answers.lock().unwrap().push_back(answer.to_owned());
+    fn picking(self, row: usize) -> Self {
+        self.picks.lock().unwrap().push_back(row);
         self
+    }
+
+    /// Picks the row that goes ahead, which is never the first.
+    fn confirming(self) -> Self {
+        self.picking(1)
+    }
+
+    fn titles(&self) -> Vec<String> {
+        let picked = self.picked.lock().unwrap();
+        picked.iter().map(|(title, _)| title.clone()).collect()
+    }
+
+    /// Each row of the last list shown, as its label and detail.
+    fn rows(&self) -> Vec<(String, String)> {
+        let picked = self.picked.lock().unwrap();
+        let (_, items) = picked.last().expect("a list was shown");
+        items
+            .iter()
+            .map(|item| (item.label.clone(), item.detail.clone().unwrap_or_default()))
+            .collect()
     }
 
     fn text(&self) -> String {
@@ -257,12 +385,20 @@ impl FrontendServices for Said {
     fn print(&self, markdown: &str) {
         self.printed.lock().unwrap().push(markdown.to_owned());
     }
-    async fn ask(&self, question: &str) -> Result<String> {
-        self.asked.lock().unwrap().push(question.to_owned());
-        Ok(self.answers.lock().unwrap().pop_front().unwrap_or_default())
+    async fn page(&self, page: Page) -> Result<()> {
+        self.paged.lock().unwrap().push(page.title);
+        Ok(())
     }
-    async fn pick(&self, _title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
-        Ok(self.pick.filter(|index| *index < items.len()))
+    async fn ask(&self, _question: &str) -> Result<String> {
+        Err(Error::Invalid(
+            "nothing here is confirmed by typing an answer".to_owned(),
+        ))
+    }
+    async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
+        let count = items.len();
+        self.picked.lock().unwrap().push((title.to_owned(), items));
+        let row = self.picks.lock().unwrap().pop_front();
+        Ok(row.filter(|index| *index < count))
     }
     fn sessions(&self) -> Arc<dyn Sessions> {
         Arc::clone(&self.manager) as Arc<dyn Sessions>
@@ -272,6 +408,9 @@ impl FrontendServices for Said {
     }
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         Some(Arc::clone(&self.manager) as Arc<dyn WorktreeAdmin>)
+    }
+    fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        Some(Arc::clone(&self.manager) as Arc<dyn ConfigAdmin>)
     }
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
         let SwitchTo::New(new) = to else {
@@ -302,6 +441,7 @@ fn tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
 fn worktree(root: &Path) -> WorktreeCommand {
     WorktreeCommand {
         root: Some(root.to_path_buf()),
+        prefix: "agents".to_owned(),
         home: None,
         cwd: None,
     }
@@ -339,7 +479,7 @@ async fn worktree_alone_names_the_main_checkout_of_a_worktree_and_who_else_is_in
         text.contains(&format!("a worktree of {}", repo.display())),
         "{text}"
     );
-    assert!(text.contains("On branch servo/fix"), "{text}");
+    assert!(text.contains("On branch agents/fix"), "{text}");
     assert!(text.contains("session other (process 4242)"), "{text}");
     assert!(!text.contains("session me"), "{text}");
 }
@@ -385,7 +525,7 @@ async fn worktree_new_opens_a_session_in_a_named_worktree_and_switches_to_it() {
         !text.contains("heads up"),
         "the surface says what the session was opened with: {text}"
     );
-    assert!(text.contains("proj/fix on servo/fix"), "{text}");
+    assert!(text.contains("proj/agents/fix on agents/fix"), "{text}");
     assert_eq!(*said.switched.lock().unwrap(), vec![SessionId::new("new")]);
 }
 
@@ -418,7 +558,7 @@ async fn worktree_new_without_a_name_draws_one() {
         said.manager.created.lock().unwrap()[0].worktree,
         WorktreeChoice::New(None)
     );
-    assert!(said.text().contains("on servo/"), "{}", said.text());
+    assert!(said.text().contains("on agents/"), "{}", said.text());
 }
 
 #[tokio::test]
@@ -450,7 +590,7 @@ async fn worktree_new_blocked_by_a_hook_creates_nothing_and_prints_the_reason() 
     assert_eq!(fired[0].name.as_deref(), Some("fix"));
     assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
     assert_eq!(fired[0].root, Some(root.display().to_string()));
-    assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+    assert_eq!(fired[0].branch.as_deref(), Some("agents/fix"));
 }
 
 #[tokio::test]
@@ -469,7 +609,7 @@ async fn worktree_new_fires_the_create_hook_before_creating_and_continues_when_a
     assert_eq!(fired[0].name.as_deref(), Some("fix"));
     assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
     assert_eq!(fired[0].root, Some(root.display().to_string()));
-    assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+    assert_eq!(fired[0].branch.as_deref(), Some("agents/fix"));
     let created = said.manager.created.lock().unwrap().clone();
     let asked: Vec<_> = created
         .iter()
@@ -541,10 +681,32 @@ async fn worktree_ls_lists_every_checkout_with_its_holder_and_counts() {
         rows[2].contains("(main)") && rows[2].contains("| no |"),
         "{text}"
     );
-    assert!(rows[3].contains("servo/fix"), "{text}");
+    assert!(rows[3].contains("agents/fix"), "{text}");
     assert!(rows[3].contains("| yes |"), "{text}");
     assert!(rows[3].contains("held (process 77)"), "{text}");
     assert!(rows[3].ends_with("| 1 | 1 |"), "{text}");
+}
+
+#[tokio::test]
+async fn worktree_ls_and_status_name_a_live_run_that_is_not_saved_and_no_other() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let mut manager = Manager::new(&root).holding_unsaved("run", &created.path, 77);
+    // One that ended and is about to be deleted: nobody holds it.
+    manager
+        .unsaved
+        .push(("ended".to_owned(), created.path.clone()));
+    let said = Said::new(manager);
+    let session = Session::at("me", &created.path);
+    for arguments in ["ls", ""] {
+        worktree(&root)
+            .run(arguments, &said, session.clone())
+            .await
+            .unwrap();
+        let text = said.text();
+        assert!(text.contains("run (process 77)"), "{text}");
+        assert!(!text.contains("ended"), "{text}");
+    }
 }
 
 #[tokio::test]
@@ -562,19 +724,27 @@ async fn worktree_ls_outside_a_repository_is_refused() {
 async fn worktree_remove_takes_a_clean_worktree_and_its_merged_branch_once_confirmed() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
+    assert_eq!(said.titles(), ["Remove worktree agents/fix?"]);
+    assert_eq!(
+        said.rows(),
+        [
+            ("Keep".to_owned(), "nothing is removed".to_owned()),
+            ("Remove".to_owned(), "deletes the checkout".to_owned()),
+        ]
+    );
     assert_eq!(
         *said.manager.removed.lock().unwrap(),
         vec![created.path.clone()]
     );
+    assert_eq!(*said.manager.forced.lock().unwrap(), [false]);
     assert!(!created.path.exists());
     let text = said.text();
-    assert!(text.contains("and deleted branch servo/fix"), "{text}");
-    assert!(said.asked.lock().unwrap()[0].contains("Type yes"));
+    assert!(text.contains("and deleted branch agents/fix"), "{text}");
 }
 
 #[tokio::test]
@@ -582,30 +752,27 @@ async fn worktree_remove_names_unmerged_commits_and_keeps_their_branch() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
     commit(&created.path, "a.txt", "a\n", "the only change");
-    let said = Said::new(Manager::new(&root)).answering("y");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run("remove fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    let asked = said.asked.lock().unwrap()[0].clone();
+    let text = said.text();
     assert!(
-        asked.contains("has 1 commits nothing else reaches"),
-        "{asked}"
+        text.contains("Branch agents/fix has 1 commit nothing else reaches, and it is kept"),
+        "{text}"
     );
-    assert!(asked.contains("the only change"), "{asked}");
-    assert!(
-        said.text().contains("branch servo/fix is kept"),
-        "{}",
-        said.text()
-    );
-    run(&repo, &["rev-parse", "--verify", "servo/fix"]);
+    assert!(text.contains("the only change"), "{text}");
+    assert!(text.contains("branch agents/fix is kept"), "{text}");
+    assert_eq!(*said.manager.forced.lock().unwrap(), [false]);
+    run(&repo, &["rev-parse", "--verify", "agents/fix"]);
 }
 
 #[tokio::test]
 async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_prints_the_reason() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     let session = Session::hooking(
         "me",
         &repo,
@@ -617,10 +784,10 @@ async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_pri
         .run("rm fix", &said, session.clone())
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().len() == 1, "confirmed first");
+    assert_eq!(said.titles().len(), 1, "confirmed first");
     assert!(said.manager.removed.lock().unwrap().is_empty());
     assert!(created.path.exists());
-    run(&repo, &["rev-parse", "--verify", "servo/fix"]);
+    run(&repo, &["rev-parse", "--verify", "agents/fix"]);
     assert!(
         said.text().contains("still need that tree"),
         "{}",
@@ -631,7 +798,7 @@ async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_pri
     assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
     assert_eq!(fired[0].path, Some(created.path.display().to_string()));
     assert_eq!(fired[0].root, Some(root.display().to_string()));
-    assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+    assert_eq!(fired[0].branch.as_deref(), Some("agents/fix"));
     assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
 }
 
@@ -639,19 +806,19 @@ async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_pri
 async fn worktree_remove_fires_the_remove_hook_after_confirmation_and_removes_when_allowed() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     let session = Session::hooking("me", &repo, HookOutcome::Continue);
     worktree(&root)
         .run("rm fix", &said, session.clone())
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().len() == 1, "confirmed first");
+    assert_eq!(said.titles().len(), 1, "confirmed first");
     let fired = session.fired();
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
     assert_eq!(fired[0].path, Some(created.path.display().to_string()));
     assert_eq!(fired[0].root, Some(root.display().to_string()));
-    assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+    assert_eq!(fired[0].branch.as_deref(), Some("agents/fix"));
     assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
     assert_eq!(
         *said.manager.removed.lock().unwrap(),
@@ -665,12 +832,13 @@ async fn worktree_remove_sends_no_branch_for_a_detached_worktree() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
     run(&created.path, &["switch", "--quiet", "--detach"]);
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     let session = Session::hooking("me", &repo, HookOutcome::Continue);
     worktree(&root)
         .run("rm fix", &said, session.clone())
         .await
         .unwrap();
+    assert_eq!(said.titles(), ["Remove worktree fix?"]);
     let fired = session.fired();
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
@@ -679,70 +847,25 @@ async fn worktree_remove_sends_no_branch_for_a_detached_worktree() {
 }
 
 #[tokio::test]
-async fn worktree_remove_safety_refusals_and_declines_never_fire_a_hook() {
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        fs::write(created.path.join("scratch"), "x").unwrap();
-        let said = Said::new(Manager::new(&root));
+async fn worktree_remove_refusals_and_declines_never_fire_a_hook() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    for said in [
+        // Kept.
+        Said::new(Manager::new(&root)).picking(0),
+        // Dismissed.
+        Said::new(Manager::new(&root)),
+        // Held, so never asked.
+        Said::new(Manager::new(&root).holding("other", &created.path, 9)).confirming(),
+    ] {
         let session = Session::hooking("me", &repo, HookOutcome::Continue);
         worktree(&root)
             .run("rm fix", &said, session.clone())
             .await
             .unwrap();
-        assert!(session.fired().is_empty(), "dirty");
-        assert!(said.asked.lock().unwrap().is_empty());
-    }
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        let said = Said::new(Manager::new(&root).holding("other", &created.path, 9));
-        let session = Session::hooking("me", &repo, HookOutcome::Continue);
-        worktree(&root)
-            .run("rm fix", &said, session.clone())
-            .await
-            .unwrap();
-        assert!(session.fired().is_empty(), "held");
+        assert!(session.fired().is_empty(), "{}", said.text());
+        assert!(said.manager.removed.lock().unwrap().is_empty());
         assert!(created.path.exists());
-    }
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        let said = Said::new(Manager::new(&root));
-        let session = Session::hooking("me", &created.path, HookOutcome::Continue);
-        worktree(&root)
-            .run("rm fix", &said, session.clone())
-            .await
-            .unwrap();
-        assert!(session.fired().is_empty(), "current directory");
-        assert!(created.path.exists());
-    }
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        run(&created.path, &["switch", "--quiet", "--detach"]);
-        commit(&created.path, "a.txt", "a\n", "lost without a branch");
-        let said = Said::new(Manager::new(&root));
-        let session = Session::hooking("me", &repo, HookOutcome::Continue);
-        worktree(&root)
-            .run("rm fix", &said, session.clone())
-            .await
-            .unwrap();
-        assert!(session.fired().is_empty(), "unreachable commits");
-        assert!(said.asked.lock().unwrap().is_empty());
-    }
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        let said = Said::new(Manager::new(&root)).answering("no");
-        let session = Session::hooking("me", &repo, HookOutcome::Continue);
-        worktree(&root)
-            .run("rm fix", &said, session.clone())
-            .await
-            .unwrap();
-        assert!(session.fired().is_empty(), "declined");
-        assert!(created.path.exists());
-        assert_eq!(said.asked.lock().unwrap().len(), 1);
     }
 }
 
@@ -756,7 +879,7 @@ async fn worktree_remove_matches_a_drawn_name_by_its_prefixed_relative_path() {
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run(
             &format!("rm agents/{leaf}"),
@@ -773,76 +896,78 @@ async fn worktree_remove_matches_a_drawn_name_by_its_prefixed_relative_path() {
 }
 
 #[tokio::test]
-async fn worktree_remove_refuses_a_detached_worktree_with_commits_nothing_else_reaches() {
+async fn worktree_remove_says_a_detached_worktree_loses_its_commits_before_asking() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
     run(&created.path, &["switch", "--quiet", "--detach"]);
     commit(&created.path, "a.txt", "a\n", "lost without a branch");
-    let said = Said::new(Manager::new(&root));
+
+    let said = Said::new(Manager::new(&root)).picking(0);
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().is_empty(), "refused, not asked");
     let text = said.text();
-    assert!(text.contains("nothing else reaches"), "{text}");
+    assert!(text.contains("removing it loses 1 commit"), "{text}");
     assert!(text.contains("lost without a branch"), "{text}");
+    assert_eq!(said.rows()[1].1, "deletes 1 commit");
     assert!(created.path.exists());
-}
 
-#[tokio::test]
-async fn worktree_remove_does_nothing_without_a_yes() {
-    let (_temp, repo, root) = tree();
-    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("no");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
-        .run("delete fix", &said, Session::at("me", &repo))
+        .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(created.path.exists());
-    assert!(said.manager.removed.lock().unwrap().is_empty());
-    assert!(said.text().contains("Nothing was removed"));
+    assert!(!created.path.exists());
 }
 
 #[tokio::test]
-async fn worktree_remove_refuses_a_dirty_worktree_without_asking() {
+async fn worktree_remove_does_nothing_unless_the_row_that_removes_is_picked() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    for said in [
+        Said::new(Manager::new(&root)).picking(0),
+        Said::new(Manager::new(&root)),
+    ] {
+        worktree(&root)
+            .run("delete fix", &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+        assert!(created.path.exists());
+        assert!(said.manager.removed.lock().unwrap().is_empty());
+        assert!(said.text().contains("Nothing was removed"));
+    }
+}
+
+#[tokio::test]
+async fn worktree_remove_names_uncommitted_files_and_forces_once_confirmed() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
     fs::write(created.path.join("scratch"), "x").unwrap();
-    let said = Said::new(Manager::new(&root));
+
+    let said = Said::new(Manager::new(&root)).picking(0);
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().is_empty());
     let text = said.text();
     assert!(text.contains("not committed"), "{text}");
     assert!(text.contains("?? scratch"), "{text}");
-    assert!(created.path.exists());
-}
+    assert_eq!(said.rows()[1].1, "deletes 1 uncommitted file");
+    assert!(created.path.join("scratch").exists());
 
-#[tokio::test]
-async fn worktree_remove_names_ignored_files_and_still_refuses_real_changes() {
-    let (_temp, repo, root) = tree();
-    commit(&repo, ".gitignore", "ignored.log\nbig/\n", "ignore logs");
-    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    fs::write(created.path.join("ignored.log"), "noise\n").unwrap();
-    fs::write(created.path.join("scratch"), "x").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().is_empty());
-    let text = said.text();
-    assert!(text.contains("?? scratch"), "{text}");
-    assert!(!text.contains("ignored.log"), "{text}");
-    assert!(created.path.exists());
-    assert!(said.manager.removed.lock().unwrap().is_empty());
+    assert_eq!(*said.manager.forced.lock().unwrap(), [true]);
+    assert!(!created.path.exists());
+    run(&repo, &["worktree", "list"]);
 }
 
 #[tokio::test]
-async fn worktree_remove_allows_ignored_files_and_names_their_count() {
+async fn worktree_remove_counts_ignored_files_without_naming_them() {
     let (_temp, repo, root) = tree();
     commit(&repo, ".gitignore", "ignored.log\nbig/\n", "ignore logs");
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
@@ -850,18 +975,16 @@ async fn worktree_remove_allows_ignored_files_and_names_their_count() {
     fs::create_dir_all(created.path.join("big")).unwrap();
     fs::write(created.path.join("big/one"), "x").unwrap();
     fs::write(created.path.join("big/two"), "y").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    let asked = said.asked.lock().unwrap()[0].clone();
-    assert!(asked.contains("2 ignored entries"), "{asked}");
-    assert!(asked.contains("git removes with the worktree"), "{asked}");
-    assert_eq!(
-        *said.manager.removed.lock().unwrap(),
-        vec![created.path.clone()]
-    );
+    let text = said.text();
+    assert!(text.contains("2 ignored entries"), "{text}");
+    assert!(text.contains("git removes with the worktree"), "{text}");
+    assert!(!text.contains("ignored.log"), "{text}");
+    assert_eq!(*said.manager.forced.lock().unwrap(), [false]);
     assert!(!created.path.exists());
 }
 
@@ -880,36 +1003,222 @@ async fn worktree_remove_refuses_a_worktree_held_by_a_session_in_a_subdirectory_
         "{}",
         said.text()
     );
+    assert!(said.titles().is_empty());
     assert!(created.path.exists());
 }
 
+/// The removal would be refused later all the same, but only after this session had
+/// been left for one in the main checkout.
 #[tokio::test]
-async fn worktree_remove_refuses_a_held_worktree_and_this_sessions_own() {
+async fn worktree_remove_of_this_sessions_own_worktree_stays_while_an_unsaved_run_is_in_it() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root).holding("other", &created.path, 9));
-    worktree(&root)
-        .run("rm fix", &said, Session::at("me", &repo))
-        .await
-        .unwrap();
-    assert!(
-        said.text().contains("Session other (process 9) is open"),
-        "{}",
-        said.text()
-    );
-
-    let said = Said::new(Manager::new(&root));
+    let manager = Manager::new(&root)
+        .holding("me", &created.path, 1)
+        .holding_unsaved("run", &created.path, 9);
+    let said = Said::new(manager).confirming();
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &created.path))
         .await
         .unwrap();
+    let text = said.text();
+    assert!(text.contains("Session run (process 9) is open"), "{text}");
+    assert!(said.titles().is_empty(), "nothing was asked");
+    assert!(said.manager.steps.lock().unwrap().is_empty());
+    assert!(created.path.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_of_this_sessions_own_worktree_leaves_it_for_the_main_checkout_first() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    fs::create_dir_all(created.path.join("src")).unwrap();
+    let inside = created.path.join("src");
+    let said = Said::new(Manager::new(&root).holding("me", &inside, 1)).confirming();
+    worktree(&root)
+        .run("rm fix", &said, Session::at("me", &inside))
+        .await
+        .unwrap();
+    assert_eq!(
+        said.rows()[1].1,
+        "deletes the checkout, then opens a session in the main checkout"
+    );
+    assert_eq!(
+        *said.manager.steps.lock().unwrap(),
+        ["open", "close me completed", "remove"]
+    );
+    let opened = said.manager.created.lock().unwrap();
+    assert_eq!(opened[0].cwd.as_deref(), Some(repo.as_path()));
+    assert_eq!(said.switched.lock().unwrap().len(), 1);
+    assert!(!created.path.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_of_this_sessions_own_worktree_changes_nothing_when_it_cannot_leave() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+
+    // Kept: the session stays where it is.
+    let said = Said::new(Manager::new(&root)).picking(0);
+    worktree(&root)
+        .run("rm fix", &said, Session::at("me", &created.path))
+        .await
+        .unwrap();
+    assert!(said.manager.steps.lock().unwrap().is_empty());
+
+    // No session can be opened in the main checkout.
+    let mut manager = Manager::new(&root);
+    manager.cannot_open = true;
+    let said = Said::new(manager).confirming();
+    let error = worktree(&root)
+        .run("rm fix", &said, Session::at("me", &created.path))
+        .await
+        .unwrap_err();
     assert!(
-        said.text().contains("This session works in"),
+        error.to_string().contains("no room for a session"),
+        "{error}"
+    );
+    assert!(said.manager.steps.lock().unwrap().is_empty());
+
+    // A turn is running, which leaving would interrupt.
+    let said = Said::new(Manager::new(&root)).confirming();
+    let busy = Arc::new(Session {
+        id: SessionId::new("me"),
+        cwd: Some(created.path.clone()),
+        busy: true,
+        hook: HookOutcome::Continue,
+        fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
+    });
+    worktree(&root).run("rm fix", &said, busy).await.unwrap();
+    assert!(said.text().contains("A turn is running"), "{}", said.text());
+    assert!(said.titles().is_empty());
+    assert!(created.path.exists());
+}
+
+/// A session in the worktree it removes, with the fields a test needs.
+fn inside(cwd: &Path, set: impl FnOnce(&mut Session)) -> Arc<Session> {
+    let mut session = Session {
+        id: SessionId::new("me"),
+        cwd: Some(cwd.to_path_buf()),
+        busy: false,
+        hook: HookOutcome::Continue,
+        fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
+    };
+    set(&mut session);
+    Arc::new(session)
+}
+
+#[tokio::test]
+async fn worktree_remove_keeps_what_was_written_after_the_person_was_shown() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    fs::write(created.path.join("scratch"), "x").unwrap();
+    let late = created.path.join("late");
+    let said = Said::new(Manager::new(&root)).confirming();
+    let session = inside(&repo, |session| session.writes = Some(late.clone()));
+    worktree(&root).run("rm fix", &said, session).await.unwrap();
+    assert!(
+        said.text().contains("changed after you confirmed"),
         "{}",
         said.text()
     );
-    assert!(said.text().contains("/new"), "{}", said.text());
+    assert!(said.manager.removed.lock().unwrap().is_empty());
+    assert!(late.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_of_this_sessions_own_worktree_stops_for_a_turn_that_started() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let said = Said::new(Manager::new(&root)).confirming();
+    let session = inside(&created.path, |session| session.wakes = true);
+    worktree(&root).run("rm fix", &said, session).await.unwrap();
+    assert!(said.text().contains("A turn started"), "{}", said.text());
+    assert!(said.manager.steps.lock().unwrap().is_empty());
     assert!(created.path.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_keeps_the_worktree_when_the_session_left_does_not_close() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let mut manager = Manager::new(&root);
+    manager.cannot_close = true;
+    let said = Said::new(manager).confirming();
+    let session = inside(&created.path, |session| {
+        session.ended = Some(TurnReason::Error);
+    });
+    worktree(&root).run("rm fix", &said, session).await.unwrap();
+    assert!(
+        said.text().contains("the worktree is kept"),
+        "{}",
+        said.text()
+    );
+    assert_eq!(
+        *said.manager.steps.lock().unwrap(),
+        ["open", "close me error"],
+        "closed as its last turn ended, and nothing removed"
+    );
+    assert!(created.path.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_refuses_a_locked_worktree_before_asking_or_leaving() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    run(
+        &repo,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "on a drive",
+            &created.path.to_string_lossy(),
+        ],
+    );
+    let said = Said::new(Manager::new(&root)).confirming();
+    worktree(&root)
+        .run("rm fix", &said, Session::at("me", &created.path))
+        .await
+        .unwrap();
+    let text = said.text();
+    assert!(text.contains("is locked (on a drive)"), "{text}");
+    assert!(said.titles().is_empty());
+    assert!(said.manager.steps.lock().unwrap().is_empty());
+    assert!(created.path.exists());
+}
+
+#[tokio::test]
+async fn worktree_remove_opens_a_long_report_on_a_page_before_asking() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let said = Said::new(Manager::new(&root)).picking(0);
+    fs::write(created.path.join("one"), "x").unwrap();
+    worktree(&root)
+        .run("rm fix", &said, Session::at("me", &repo))
+        .await
+        .unwrap();
+    assert!(said.paged.lock().unwrap().is_empty(), "a short one fits");
+
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h", "i"] {
+        fs::write(created.path.join(name), "x").unwrap();
+    }
+    let said = Said::new(Manager::new(&root)).picking(0);
+    worktree(&root)
+        .run("rm fix", &said, Session::at("me", &repo))
+        .await
+        .unwrap();
+    assert_eq!(
+        *said.paged.lock().unwrap(),
+        ["What removing this worktree takes"]
+    );
+    assert_eq!(said.titles(), ["Remove worktree agents/fix?"]);
 }
 
 #[tokio::test]
@@ -956,16 +1265,69 @@ async fn worktree_remove_without_a_name_offers_a_pick_and_a_cancel_removes_nothi
         .run("rm", &said, Session::at("me", &repo))
         .await
         .unwrap();
+    assert_eq!(said.titles(), ["Remove which worktree?"]);
+    assert_eq!(said.rows()[0].1, "agents/fix");
     assert!(created.path.exists());
-    assert!(said.asked.lock().unwrap().is_empty());
 
-    let mut said = Said::new(Manager::new(&root)).answering("yes");
-    said.pick = Some(0);
+    // This session's own worktree is offered too, and marked.
+    let said = Said::new(Manager::new(&root));
+    worktree(&root)
+        .run("rm", &said, Session::at("me", &created.path))
+        .await
+        .unwrap();
+    assert_eq!(said.rows()[0].1, "agents/fix, this session");
+
+    let said = Said::new(Manager::new(&root)).picking(0).confirming();
     worktree(&root)
         .run("rm", &said, Session::at("me", &repo))
         .await
         .unwrap();
     assert!(!created.path.exists());
+}
+
+#[tokio::test]
+async fn worktree_auto_writes_the_setting_and_bare_turns_it_on() {
+    let (_temp, repo, root) = tree();
+    let said = Said::new(Manager::new(&root));
+    for line in ["auto", "auto off", "auto on"] {
+        worktree(&root)
+            .run(line, &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+    }
+    let written = said.manager.written.lock().unwrap().clone();
+    let values: Vec<&str> = written.iter().map(|(_, value)| value.as_str()).collect();
+    assert_eq!(values, ["true", "false", "true"]);
+    assert!(written.iter().all(|(key, _)| key == "worktree.auto"));
+    let text = said.text();
+    assert!(text.contains("Automatic worktrees are on"), "{text}");
+    assert!(text.contains("Automatic worktrees are off"), "{text}");
+}
+
+#[tokio::test]
+async fn worktree_auto_refuses_another_word_and_reports_a_write_that_failed() {
+    let (_temp, repo, root) = tree();
+    let said = Said::new(Manager::new(&root));
+    worktree(&root)
+        .run("auto maybe", &said, Session::at("me", &repo))
+        .await
+        .unwrap();
+    assert!(said.text().contains("takes on or off"), "{}", said.text());
+    assert!(said.manager.written.lock().unwrap().is_empty());
+
+    let mut manager = Manager::new(&root);
+    manager.cannot_write = true;
+    let said = Said::new(manager);
+    let error = worktree(&root)
+        .run("auto off", &said, Session::at("me", &repo))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("read only"), "{error}");
+    assert!(
+        !said.text().contains("Automatic worktrees"),
+        "{}",
+        said.text()
+    );
 }
 
 #[tokio::test]
@@ -977,7 +1339,8 @@ async fn worktree_with_an_unknown_verb_names_its_usage() {
         .await
         .unwrap();
     assert!(
-        said.text().contains("[new [name] | ls | rm [name]]"),
+        said.text()
+            .contains("[new [name] | ls | rm [name] | auto [on|off]]"),
         "{}",
         said.text()
     );
@@ -1039,6 +1402,9 @@ async fn branch_refuses_while_a_turn_runs() {
         busy: true,
         hook: HookOutcome::Continue,
         fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
     });
     BranchCommand::default()
         .run("feature", &said, busy)
@@ -1060,7 +1426,7 @@ async fn branch_refuses_a_branch_another_worktree_holds_naming_its_session() {
     let text = said.text();
     assert!(text.contains("is checked out in"), "{text}");
     assert!(text.contains("session main-session (process 5)"), "{text}");
-    assert_eq!(git::branch_at(&created.path).as_deref(), Some("servo/fix"));
+    assert_eq!(git::branch_at(&created.path).as_deref(), Some("agents/fix"));
 }
 
 #[tokio::test]
@@ -1088,6 +1454,9 @@ async fn a_session_that_cannot_name_its_directory_uses_the_host_directory() {
         busy: false,
         hook: HookOutcome::Continue,
         fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
     };
     let host = tempfile::tempdir().unwrap();
     let fallback = fs::canonicalize(host.path()).unwrap();
@@ -1108,9 +1477,13 @@ async fn commands_use_the_host_working_directory_for_an_unstarted_session() {
         busy: false,
         hook: HookOutcome::Continue,
         fired: Arc::new(Mutex::new(Vec::new())),
+        writes: None,
+        wakes: false,
+        ended: None,
     });
     WorktreeCommand {
         root: Some(root),
+        prefix: "agents".to_owned(),
         home: None,
         cwd: Some(repo.clone()),
     }
@@ -1133,7 +1506,7 @@ async fn commands_show_paths_under_the_host_home() {
         .with_home(home.clone())
         .with_cwd(repo.clone());
     let said = Said::new(Manager::new(&root));
-    WorktreeCommand::from_host(Some(root.clone()), &host)
+    WorktreeCommand::from_host(Some(root.clone()), "agents".to_owned(), &host)
         .run("", &said, Session::at("me", &repo))
         .await
         .unwrap();
@@ -1151,6 +1524,7 @@ async fn commands_show_paths_under_the_host_home() {
 fn the_command_documents_each_form_as_a_subcommand() {
     let forms: Vec<String> = WorktreeCommand {
         root: None,
+        prefix: String::new(),
         home: None,
         cwd: None,
     }
@@ -1160,7 +1534,7 @@ fn the_command_documents_each_form_as_a_subcommand() {
     .collect();
     assert_eq!(
         forms,
-        ["/new [name]", "/ls", "/rm [name]"],
+        ["/new [name]", "/ls", "/rm [name]", "/auto [on|off]"],
         "the forms it takes are documented"
     );
 }
@@ -1195,7 +1569,7 @@ fn truncated_counts_and_ignored_notes_say_they_are_lower_bounds() {
     });
     assert_eq!(
         one,
-        "\n\nIt also has 1 ignored entry, which git removes with the worktree."
+        "It also has 1 ignored entry, which git removes with the worktree."
     );
     let cut = ignored_note(&git::Changes {
         ignored_count: 12,
@@ -1203,15 +1577,58 @@ fn truncated_counts_and_ignored_notes_say_they_are_lower_bounds() {
         ..git::Changes::default()
     });
     assert!(cut.contains("at least 12 ignored entries"), "{cut}");
+}
 
-    let blocked = removal_blocker(
+#[test]
+fn a_removal_says_what_it_takes_and_forces_only_for_what_is_not_committed() {
+    let none: [String; 0] = [];
+    let clean = plan_removal(
         "/tmp/tree",
+        Some("agents/fix"),
+        &git::Changes::default(),
+        &none,
+    );
+    assert!(!clean.force);
+    assert!(clean.notes.is_empty());
+    assert_eq!(clean.effect, "deletes the checkout");
+
+    // Cut off status output cannot prove the tree clean.
+    let cut = plan_removal(
+        "/tmp/tree",
+        Some("agents/fix"),
         &git::Changes {
             truncated: true,
             ..git::Changes::default()
         },
-    )
-    .expect("truncated status cannot prove the tree is clean");
-    assert!(blocked.contains("too many entries"), "{blocked}");
-    assert!(removal_blocker("/tmp/tree", &git::Changes::default()).is_none());
+        &none,
+    );
+    assert!(cut.force);
+    assert!(cut.notes[0].contains("may be changes this does not list"));
+
+    let detached = plan_removal(
+        "/tmp/tree",
+        None,
+        &git::Changes {
+            dirty: vec!["?? a".to_owned()],
+            dirty_count: 5_000,
+            truncated: true,
+            ..git::Changes::default()
+        },
+        &["one".to_owned(), "two".to_owned()],
+    );
+    assert_eq!(
+        detached.effect,
+        "deletes at least 5000 uncommitted files and 2 commits"
+    );
+}
+
+#[tokio::test]
+async fn a_session_left_mid_turn_closes_as_interrupted_without_waiting_for_it() {
+    let here = Path::new("/");
+    let busy = inside(here, |session| session.busy = true);
+    assert_eq!(ended_as(&*busy).await, EndReason::Interrupted);
+    let failed = inside(here, |session| session.ended = Some(TurnReason::Error));
+    assert_eq!(ended_as(&*failed).await, EndReason::Error);
+    let fresh = inside(here, |_| {});
+    assert_eq!(ended_as(&*fresh).await, EndReason::Completed);
 }

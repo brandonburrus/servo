@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0066: Provider APIs are built into core"
+title: "ADR-0089: Provider APIs are built into core"
 description: "Servo's own provider APIs live in core beside chat_completions and share its transport, redaction, and frozen encoders; a plugin can still add another."
 tags: [spec, adr, providers]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
 ---
 
-# ADR-0066: Provider APIs are built into core
+# ADR-0089: Provider APIs are built into core
 
 **Status**: Accepted
 **Date**: 2026-12-23

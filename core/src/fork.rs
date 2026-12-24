@@ -249,6 +249,9 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
             })
             .collect(),
         EventPayload::DeveloperMessage { .. }
+        | EventPayload::AgentReport { .. }
+        | EventPayload::AgentQueued { .. }
+        | EventPayload::AgentEnded { .. }
         | EventPayload::ModelChanged { .. }
         | EventPayload::ReasoningChanged { .. }
         | EventPayload::SessionRenamed { .. }
@@ -256,6 +259,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ThinkingDropped { .. }
         | EventPayload::ModelRetry { .. }
         | EventPayload::ModelError { .. }
+        | EventPayload::ModelSideRequest { .. }
         | EventPayload::ToolStarted { .. }
         | EventPayload::ToolFinished { .. }
         | EventPayload::ToolVetoed { .. }
@@ -274,9 +278,15 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::CommandFinished { .. }
         | EventPayload::ApprovalRequested { .. }
         | EventPayload::ApprovalResolved { .. }
+        | EventPayload::PermissionRequested { .. }
+        | EventPayload::PermissionResolved { .. }
+        | EventPayload::PermissionRemembered { .. }
+        | EventPayload::PermissionForgotten { .. }
+        | EventPayload::PermissionModeChanged { .. }
         | EventPayload::QuestionRequested { .. }
         | EventPayload::QuestionResolved { .. }
         | EventPayload::Warning { .. }
+        | EventPayload::RunResult { .. }
         | EventPayload::PluginEvent { .. }
         | EventPayload::Unknown { .. } => Vec::new(),
         EventPayload::Transient(_) => Vec::new(),

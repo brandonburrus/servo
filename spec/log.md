@@ -17,19 +17,120 @@
   no `Api-Revision` header, which replaces the fixed revision. [Provider APIs](tech/provider-apis.md#interactions)
   now also covers how files, endings, and calls from other providers are sent, checked against
   Google's documentation, and which settings are refused.
+- On the new APIs what agents answered goes out as plain user text, a compaction summary is asked
+  for with the model's output limit, and `context` counts the thinking they are sent back.
 - A reply from an API other than `chat_completions` records `reasoning_field: "native"`, so its
   thinking is not sent to a `chat_completions` endpoint that names no shape for it
   ([providers](tech/providers.md)).
+- The full gate runs only in CI. `task verify:changed` answers a build or gate input with the audits
+  and invariants instead of `task verify` ([quality](tech/quality.md#testing-strategy)).
+- `servo run --no-session` keeps no session of the run or its agents, also after a crash
+  (`S291`), which completes the headless flags (`F91`). Servo deletes a session by moving it to
+  `<servo home>/deleted/` first ([visibility](tech/visibility.md#runs-that-are-not-saved)).
+- `servo run` takes `--max-requests`, `--max-tokens`, and `--max-cost`, which cover what that run
+  spends and nothing from before it (`S290`,
+  [visibility](tech/visibility.md#limits)).
+- `servo run --output-schema` returns an answer that fits a JSON Schema, or exits `6` (`S292`).
+  The new `run.result` event ends the log and `--json`, with its sequence and time like every
+  committed event ([visibility](tech/visibility.md#structured-answers)).
 
 ## 2026-12-23
 
-- Provider APIs are built into core and not plugins ([ADR-0066](adr/0066-provider-apis-are-built-into-core.md)),
+- Provider APIs are built into core and not plugins ([ADR-0089](adr/0089-provider-apis-are-built-into-core.md)),
   which supersedes ADR-0004. It covers `messages`, `responses`, `interactions`, `generate_content`,
   and `systemone`. `S23` takes the thinking rule for `messages` from `S554`.
 - Nothing in the plan tests against a real provider. `S555` and `task test:live` are gone, and the
   owner tries each API by hand.
 - Core speaks the Anthropic Messages API (`messages`, `S23`). [Provider APIs](tech/provider-apis.md#messages)
   now also says how it sends calls that another provider's model made and which settings it refuses.
+- Shipped command permissions (`F38`), all but questions from an agent (`S516`) and allowing an untagged
+  MCP tool by name for a read-only agent (`S590`). An agent follows the permissions of the session that
+  started it, and what would ask is refused in it. [ADR-0054](adr/0054-command-permissions.md) is
+  accepted. Building it settled what the design left open, now in
+  [permissions](tech/permissions.md): what else makes a line unreadable, which repositories take
+  `git` off the read-only list, that a token counts only from a process its call started, and that a
+  nested run is held to its caller's guarded files in both checkouts. Each call, job, and `!` command
+  has a token of its own, which replaces the part [ADR-0074](adr/0074-person-commands-and-learned-secrets.md)
+  added to the session's token. The event log moves to schema 6.
+- Agents in use (`F54`). `agent wake` says which agents to wait for, and a wake on agents holds
+  their answers instead of starting a second turn. A definition's `skills` are read before the
+  agent starts. A file in an agents folder that is no definition, and a field Servo does not have,
+  are no longer warned about, by the owner's decision. The transcript draws an answer as a command
+  block and counts agents started and completed in the Transcript Rollup
+  ([subagents](tech/subagents.md), [design](DESIGN.md#what-an-agent-answered)).
+- Under the macOS sandbox a session is no longer resumed or reloaded when its directory, or a
+  folder above it, has been replaced by a link, which had let it write wherever the link led
+  ([ADR-0080](adr/0080-a-directory-that-became-a-link-is-refused.md)).
+- A session in a worktree at the default `worktree.root` can write in it under the macOS
+  sandbox, which had denied every write there since 0.11.0 along with the rest of the Servo
+  home ([ADR-0079](adr/0079-a-session-writes-in-its-own-worktree.md)). The rest of the home,
+  other worktrees included, stays read-only.
+- A sandboxed command on macOS can no longer read the arguments or environment of a process it did
+  not start, which held Servo's provider keys and a `!` command's token
+  ([ADR-0078](adr/0078-a-command-reads-only-its-own-processes.md)). `lsof` there lists only the command's own processes,
+  and `launchctl print` is refused.
+- `/system-prompt` and `servo session inspect --system-prompt` show the real prompt between two
+  lines and name each contribution's block at the right. The page dims everything that is not the
+  prompt and keeps the name at the top while a block is scrolled through. The prompt report and
+  `--json` gain `sections`, and a page can be text in parts ([surfaces](tech/surfaces.md)). The
+  page did not show where one contribution ended and the next began.
+- The system prompt no longer states the date or the shell, and `PromptEnv` has no `date`
+  field ([ADR-0076](adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). The model
+  can ask for both, and a session resumed on a later day sent a different prefix for the date
+  alone.
+- The config files have a JSON Schema at `getservo.dev/config.json` (`F152`,
+  [ADR-0077](adr/0077-generated-config-schema.md)), generated from core's key tree and from
+  `Plugin::config_schema`. [Configuration](tech/config.md#json-schema) says what it checks.
+- Small terminal fixes (`F145`). `--help` or `-h` right after a slash command prints its help page
+  instead of running it, every box takes the mouse wheel, `diff` fences and footnotes are drawn, and
+  a config file may name a `$schema` without asking a project for trust.
+- The transcript reads at a glance (`F146`, in part): a `!` line is drawn as a turn, real command
+  names are coloured, MCP calls are counted, web and mail links are clickable, and a `mermaid` fence
+  is drawn as a diagram only where every label survives
+  ([ADR-0070](adr/0070-mermaid-drawn-or-shown-as-source.md)).
+- A command's short answer is a muted `✦` feedback message, and `/reload` is one line that warns only
+  about weaker containment, an ignored setting, or a cleared reasoning effort. Its cache and plugin
+  notes stay in the report and are no longer shown.
+- `/resume` opens a session from words of its title, from any checkout of the repository, command
+  help is a lead and bullets, and a slash command can complete its arguments, as `/resume` and
+  `/help` do (`F147`).
+- What a sandboxed command may not read can no longer be taken to a readable path. The `macos`
+  profile refuses to clone a folder above a protected or read-denied path, and to move or remove a
+  read-denied path or a folder above it. A symbolic link on the way to either kind of path stays in
+  place too. [Executors](tech/executors.md) has the rules and the limits that stay, and
+  [ADR-0015](adr/0015-macos-containment-policy-and-egress.md) the rule order.
+- A refused `/dev/tty` no longer raises the escalation question. `bash` opens it as it starts, so
+  since v0.11.0 every command that failed, even `false`, asked to leave the sandbox. It stays
+  unwritable. [Executors](tech/executors.md) says which refusals count.
+- The session connection (`F65`) is built: a session can be driven from another process over a private
+  Unix socket, and its [contract](tech/protocols.md#session-connection) is in the protocols spec. No
+  released build opens one until sessions have a host (`F136`). By owner decision, creating, opening,
+  and listing sessions (`S249` to `S251`) are not on it, since a host has one session, and are
+  covered by `F136`. The offer to restart an older host moves to `S571`, and logging queued messages
+  stays in `S573`. The `@` files and skills of a typed prompt, and `ui.edit`, wait for `F136` and for a
+  command that needs them.
+- The session keeps the reply in progress and a list of its queue, which
+  [ADR-0052](adr/0052-sdk-contract-shape.md) had left to the terminal (`ARCH-14`). `queue.changed` is a
+  new broadcast event, and the session handle gains `watch`, `history`, `take_queued`, `activity`, and
+  `title`.
+- A message sent while a turn runs has its files checked and stored before it is acknowledged, as a
+  steered one does. They were checked when its turn came up, and a refused file then lost the message.
+- The terminal surface no longer waits in its loop for a sent turn to start. A send is answered at
+  `turn.started`, which a locked keychain holds back, so the wait froze the surface and
+  `Waiting for OS Keychain...` never drew. [Surfaces](tech/surfaces.md) and the
+  [plugin system](tech/plugin-system.md) now say so.
+- Compaction keeps the conversation by default and summarizes the work between messages. It asks the
+  summarizer directly instead of through a child session
+  ([ADR-0066](adr/0066-compaction-keeps-the-conversation.md)). One summary of everything lost what
+  the person had asked for, and a child put a session id on the screen for one request.
+- Automatic compaction starts at 90% by default, and the context meter warns the model at 85%, so the
+  model can choose what goes first.
+- Subagents (`F54`) are built, and [subagents](tech/subagents.md) describes what ships.
+  [ADR-0056](adr/0056-subagents-are-background-jobs.md) is accepted and amends ADR-0015 too, for the
+  read-only form of the `macos` executor. By owner decision an answer is a message kind of its own,
+  each ending is recorded as `agent.ended`, `/quit` asks before it stops work, and allowing an
+  untagged MCP tool by name moved to `F38` as `S590`. `agents.project_dirs` takes only folders that
+  trust covers.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root
   ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or

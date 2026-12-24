@@ -26,7 +26,7 @@ fn the_manifest_asks_for_a_long_hook_timeout_and_the_policy_declares_what_it_wra
 }
 
 #[test]
-fn by_default_it_adds_the_policy_and_the_slash_command_and_no_hook() {
+fn it_adds_the_policy_the_slash_command_the_status_and_the_turn_start_hook() {
     let contributions = registered(serde_json::json!({})).expect("registers");
 
     let policies: Vec<&str> = contributions
@@ -45,17 +45,13 @@ fn by_default_it_adds_the_policy_and_the_slash_command_and_no_hook() {
         .map(|registered| registered.item().name())
         .collect();
     assert_eq!(slash, ["compact"]);
-    assert!(
-        contributions.hooks().is_empty(),
-        "a build that never asked for auto compaction watches nothing"
-    );
-}
-
-#[test]
-fn turning_auto_on_adds_the_turn_start_hook() {
-    let contributions = registered(serde_json::json!({"auto": true, "auto_threshold_percent": 70}))
-        .expect("registers");
-
+    let statuses: Vec<&str> = contributions
+        .statuses()
+        .iter()
+        .map(|registered| registered.item().id())
+        .collect();
+    assert_eq!(statuses, ["compacting"]);
+    // Whatever `auto` is, because `/compact auto` can turn it on mid-session.
     let points: Vec<HookPoint> = contributions
         .hooks()
         .iter()

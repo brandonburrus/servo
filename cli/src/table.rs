@@ -81,18 +81,19 @@ pub(crate) fn printable_bidi(text: &str) -> String {
     spell(text, is_bidi)
 }
 
-/// JSON with its bidirectional controls written as `\uXXXX`.
+/// JSON with its bidirectional controls, DEL, and C1 controls written as `\uXXXX`.
 ///
 /// JSON leaves them as they are, and `--json` output is read on terminals too.
 /// They can only stand inside a string, so the escape changes no value a parser
-/// reads.
+/// reads. The controls JSON takes outside one are whitespace, which is its layout.
 pub(crate) fn printable_json(json: String) -> String {
-    if !json.chars().any(is_bidi) {
+    let unsafe_char = |ch: char| is_bidi(ch) || (ch.is_control() && !ch.is_ascii_whitespace());
+    if !json.chars().any(unsafe_char) {
         return json;
     }
     let mut escaped = String::with_capacity(json.len());
     for ch in json.chars() {
-        if is_bidi(ch) {
+        if unsafe_char(ch) {
             let _ = write!(escaped, "\\u{:04x}", ch as u32);
         } else {
             escaped.push(ch);

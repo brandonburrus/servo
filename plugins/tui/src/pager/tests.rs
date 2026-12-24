@@ -354,7 +354,7 @@ fn a_chord_is_not_the_plain_key() {
 fn text_scrolls_by_line_and_by_page_and_stops_at_the_ends() {
     let mut pager = reading(100);
     let shape = pager.measure(Rect::new(0, 0, 80, 22));
-    assert_eq!((shape.rows, shape.lines), (20, 100));
+    assert_eq!((shape.rows, shape.furthest), (20, 80));
     press(&mut pager, KeyCode::Up);
     assert_eq!(pager.scroll, 0, "no scrolling above the first line");
     press(&mut pager, KeyCode::Down);
@@ -524,4 +524,246 @@ fn a_ragged_table_draws_what_it_has() {
     let bare = Page::table("Bare", Vec::<String>::new(), vec![PageRow::new(["x"])]);
     let drawn = frame(&Pager::new(bare, 24), 40, 10);
     assert_eq!(drawn.len(), 10, "{drawn:?}");
+}
+
+fn of_parts(parts: Vec<PagePart>) -> Pager {
+    Pager::new(Page::parts("System prompt", parts), 24)
+}
+
+/// A part named `marker` of `count` numbered lines.
+fn marked(marker: &str, count: usize) -> PagePart {
+    PagePart::Text {
+        text: numbered(count),
+        marker: Some(marker.to_owned()),
+    }
+}
+
+/// The rows inside the box, without its edges and the space beside them.
+fn inside(pager: &Pager, width: u16, height: u16) -> Vec<String> {
+    let drawn = frame(pager, width, height);
+    drawn[1..drawn.len() - 1]
+        .iter()
+        .map(|row| {
+            let cells = row.chars().count();
+            let inner: String = row.chars().skip(2).take(cells - 4).collect();
+            inner.trim_end().to_owned()
+        })
+        .collect()
+}
+
+/// `left` with `marker` at the end of a row of `width` cells.
+fn at_right(left: &str, marker: &str, width: usize) -> String {
+    let gap = width - left.chars().count() - marker.chars().count();
+    format!("{left}{}{marker}", " ".repeat(gap))
+}
+
+#[test]
+fn a_page_of_parts_draws_lines_across_and_names_each_part_at_the_right() {
+    let pager = of_parts(vec![
+        PagePart::Note {
+            text: "about it".to_owned(),
+        },
+        PagePart::Rule,
+        PagePart::Text {
+            text: "You are servo.\n".to_owned(),
+            marker: Some("[core.base]".to_owned()),
+        },
+        PagePart::Text {
+            text: "Commands".to_owned(),
+            marker: Some("[core.index]".to_owned()),
+        },
+        PagePart::Rule,
+    ]);
+    let rule = "─".repeat(30);
+    assert_eq!(
+        inside(&pager, 34, 8),
+        [
+            "about it".to_owned(),
+            rule.clone(),
+            at_right("You are servo.", "[core.base]", 30),
+            String::new(),
+            at_right("Commands", "[core.index]", 30),
+            rule,
+        ]
+    );
+}
+
+/// A first line with no room for the name keeps every cell of its own: the name
+/// takes a row above it.
+#[test]
+fn a_name_with_no_room_on_the_first_row_takes_a_row_above_it() {
+    let pager = of_parts(vec![PagePart::Text {
+        text: "a line that leaves no room at all".to_owned(),
+        marker: Some("[core.base]".to_owned()),
+    }]);
+    assert_eq!(
+        inside(&pager, 34, 5),
+        [
+            at_right("", "[core.base]", 30),
+            "a line that leaves no room at".to_owned(),
+            "all".to_owned(),
+        ]
+    );
+}
+
+/// Scrolled into a part, its name holds the top row and hides no line: every line
+/// is still reached, the last one included.
+#[test]
+fn a_part_scrolled_through_keeps_its_name_at_the_top() {
+    let mut pager = of_parts(vec![marked("[one]", 3), marked("[two]", 20)]);
+    let row = |left: &str, marker: &str| at_right(left, marker, 26);
+    let named = |marker: &str| row("", marker);
+    assert_eq!(
+        inside(&pager, 30, 8),
+        [
+            row("line 1", "[one]"),
+            "line 2".to_owned(),
+            "line 3".to_owned(),
+            row("line 1", "[two]"),
+            "line 2".to_owned(),
+            "line 3".to_owned(),
+        ]
+    );
+
+    press(&mut pager, KeyCode::Down);
+    assert_eq!(
+        inside(&pager, 30, 8)[..3],
+        [named("[one]"), "line 2".to_owned(), "line 3".to_owned()]
+    );
+
+    // At a part's own first row there is no held name: the row carries it.
+    press(&mut pager, KeyCode::Down);
+    press(&mut pager, KeyCode::Down);
+    assert_eq!(inside(&pager, 30, 8)[0], row("line 1", "[two]"));
+
+    press(&mut pager, KeyCode::End);
+    let end = inside(&pager, 30, 8);
+    assert_eq!(end[0], named("[two]"));
+    assert_eq!(end[1], "line 16");
+    assert_eq!(end[5], "line 20");
+    assert!(frame(&pager, 30, 8)[7].contains("19–23 of 23"));
+
+    press(&mut pager, KeyCode::Down);
+    assert_eq!(inside(&pager, 30, 8), end, "the end is the end");
+}
+
+/// A page key moves a page less one line of overlap, whether or not a name is
+/// holding a row.
+#[test]
+fn a_page_of_parts_moves_a_screen_with_one_line_of_overlap() {
+    let mut pager = of_parts(vec![marked("[one]", 3), marked("[two]", 20)]);
+    inside(&pager, 30, 8);
+    press(&mut pager, KeyCode::PageDown);
+    let second = inside(&pager, 30, 8);
+    assert_eq!(
+        (second[1].as_str(), second[5].as_str()),
+        ("line 3", "line 7")
+    );
+    press(&mut pager, KeyCode::PageDown);
+    let third = inside(&pager, 30, 8);
+    assert_eq!(
+        (third[1].as_str(), third[5].as_str()),
+        ("line 7", "line 11")
+    );
+    press(&mut pager, KeyCode::PageUp);
+    assert_eq!(inside(&pager, 30, 8), second);
+}
+
+#[test]
+fn parts_and_their_names_are_drawn_with_control_characters_spelled() {
+    let pager = of_parts(vec![
+        PagePart::Text {
+            text: "a\u{1b}b".to_owned(),
+            marker: Some("[x\u{202e}]".to_owned()),
+        },
+        PagePart::Note {
+            text: "n\u{1b}".to_owned(),
+        },
+    ]);
+    let drawn = inside(&pager, 40, 5);
+    assert_eq!(drawn[0], at_right("a\\u{1b}b", "[x\\u{202e}]", 36));
+    assert_eq!(drawn[1], "n\\u{1b}");
+}
+
+/// What is being read is in the page's ink; the words about it and its names are
+/// dimmed, and a line across is faint.
+#[test]
+fn only_what_is_being_read_is_in_the_pages_own_ink() {
+    let pager = of_parts(vec![
+        PagePart::Note {
+            text: "about".to_owned(),
+        },
+        PagePart::Rule,
+        PagePart::Text {
+            text: "read".to_owned(),
+            marker: Some("[m]".to_owned()),
+        },
+    ]);
+    let mut terminal = Terminal::new(TestBackend::new(30, 5)).expect("a buffer");
+    terminal
+        .draw(|frame| draw(frame, frame.area(), &pager, palette()))
+        .expect("the frame renders");
+    let buffer = terminal.backend().buffer();
+    let ink = |x: u16, y: u16| buffer[(x, y)].fg;
+    let of = |role| palette().style(role).fg.expect("a colour");
+    assert_eq!(ink(2, 1), of(Role::Dim), "words about it");
+    assert_eq!(ink(2, 2), of(Role::Faint), "the line across");
+    assert_eq!(ink(2, 3), of(Role::Prose), "what is read");
+    assert_eq!(ink(25, 3), of(Role::Dim), "its name");
+}
+
+/// A name on a row of its own looks like the name held over the text below, so a
+/// line step goes past the position under it instead of drawing one screen twice.
+#[test]
+fn every_line_step_changes_what_is_on_screen() {
+    let text = format!("{}\n{}", "x".repeat(24), numbered(20));
+    let mut pager = of_parts(vec![
+        marked("[one]", 3),
+        PagePart::Text {
+            text,
+            marker: Some("[two]".to_owned()),
+        },
+    ]);
+    let walk = |pager: &mut Pager, code| {
+        let mut seen = vec![inside(pager, 30, 8)];
+        loop {
+            press(pager, code);
+            let now = inside(pager, 30, 8);
+            if seen.last() == Some(&now) {
+                return seen;
+            }
+            seen.push(now);
+        }
+    };
+
+    let down = walk(&mut pager, KeyCode::Down);
+    let last = down.last().expect("a screen");
+    assert_eq!(last[5], "line 20", "{last:?}");
+
+    let mut up = walk(&mut pager, KeyCode::Up);
+    up.reverse();
+    assert_eq!(up, down, "the way back is the way there");
+}
+
+#[test]
+fn the_wheel_moves_a_table_a_row_and_stops_at_its_ends() {
+    let mut pager = listing(3);
+    pager.wheel(false, 2);
+    assert_eq!(pager.cursor.picked, 0, "no wrap to the last row");
+    pager.wheel(true, 2);
+    assert_eq!(pager.cursor.picked, 1);
+    pager.wheel(true, 2);
+    pager.wheel(true, 2);
+    assert_eq!(pager.cursor.picked, 2, "no wrap to the first row");
+}
+
+#[test]
+fn the_wheel_scrolls_a_page_of_text_within_its_ends() {
+    let mut pager = reading(100);
+    let _ = frame(&pager, 80, 24);
+    pager.wheel(true, 2);
+    assert_eq!(pager.scroll, 2);
+    pager.wheel(false, 2);
+    pager.wheel(false, 2);
+    assert_eq!(pager.scroll, 0);
 }

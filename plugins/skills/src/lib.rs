@@ -2,13 +2,14 @@
 //! them, found by the [Agent Skills specification](https://agentskills.io/specification).
 //!
 //! The prompt lists each skill by name and description. The model runs
-//! `skill load <name>` to read one, and a person types `/<name>` to hand one to it.
+//! `skill <name>` to read one, and a person types `/<name>` to hand one to it.
 //! Skills come from the user's own directories and from the project's, and the
 //! project's are read only when the project is trusted.
 
 mod catalog;
 mod command;
 mod load;
+mod preload;
 mod prompt;
 mod settings;
 mod skill;
@@ -22,7 +23,8 @@ use servo_agent_sdk::{
 
 use crate::catalog::{Catalog, Skill, discover};
 pub use crate::command::Audience;
-use crate::command::SkillCommand;
+use crate::command::{Form, SkillCommand};
+pub use crate::preload::preload;
 use crate::prompt::SkillsIndex;
 use crate::settings::Dirs;
 use crate::slash::SkillSlash;
@@ -47,7 +49,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 /// a skill that is held back from it.
 pub fn skill_command(config: &PluginConfig, audience: Audience) -> Result<Arc<dyn Command>> {
     let catalog = Arc::new(discover(&Dirs::resolve(config)?));
-    Ok(Arc::new(SkillCommand::new(catalog, audience)))
+    Ok(Arc::new(SkillCommand::new(catalog, audience, Form::Cli)))
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -91,9 +93,15 @@ impl Plugin for Skills {
             registry.command(Arc::new(SkillCommand::new(
                 Arc::new(catalog),
                 Audience::Model,
+                Form::Model,
             )));
         }
         Ok(())
+    }
+
+    #[cfg(feature = "schema")]
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(servo_agent_sdk::settings_schema::<settings::Settings>())
     }
 }
 

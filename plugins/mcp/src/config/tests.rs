@@ -190,6 +190,27 @@ fn names_are_lower_case_words_that_fit_a_command_name() {
 }
 
 #[test]
+fn a_key_written_as_null_holds_a_wrong_value_rather_than_being_left_out() {
+    for (entry, key) in [
+        (
+            json!({ "command": "x", "args": null }),
+            "mcp.servers.github.args",
+        ),
+        (
+            json!({ "command": "x", "start": null }),
+            "mcp.servers.github.start",
+        ),
+        (
+            json!({ "type": "http", "url": "https://example.com", "oauth": null }),
+            "mcp.servers.github.oauth",
+        ),
+    ] {
+        let problem = problem(parse(entry));
+        assert!(problem.contains(key), "{key}: {problem}");
+    }
+}
+
+#[test]
 fn a_bad_server_name_is_refused_with_the_rule() {
     let error =
         parse_server("Bad_Name", &json!({ "command": "x" }), "config.json").expect_err("refused");
@@ -817,4 +838,59 @@ fn a_stand_in_layer_with_no_file_parent_leaves_relative_paths_alone() {
         "{:?}",
         resolved.servers["github"]
     );
+}
+
+/// A linked worktree is handed its main checkout's approvals, which were given
+/// for paths under the checkout: a server with a relative command is approved
+/// there too, and runs the worktree's own copy. An approval the worktree was
+/// given itself is never read as the checkout would read the definition.
+#[test]
+fn an_approval_inherited_from_the_main_checkout_covers_relative_paths() {
+    let settings = json!({ "servers": { "local": { "command": "./bin/server", "cwd": "work" } } });
+    let resolve_in = |root: &str, host: servo_agent_sdk::HostContext| {
+        let layers = vec![layer(
+            ConfigScope::Project,
+            &format!("{root}/.servo.json"),
+            settings.clone(),
+        )];
+        resolve(
+            &PluginConfig::new(Map::new())
+                .with_extension(layers)
+                .with_host(host),
+        )
+        .expect("resolves")
+    };
+    let trusted = |root: &str| servo_agent_sdk::HostContext::new().with_project(root, true);
+    let digest = resolve_in("/main", trusted("/main")).servers["local"]
+        .def
+        .definition_sha256();
+    let given = servo_agent_sdk::ProjectApproval::new("mcp", "local", digest);
+
+    let inherited = resolve_in(
+        "/worktree",
+        trusted("/worktree").with_approval(given.clone().given_in("/main")),
+    );
+    assert!(inherited.servers["local"].approved);
+    assert!(
+        matches!(&inherited.servers["local"].def.transport,
+                Transport::Stdio { command, .. } if command == "/worktree/bin/server"),
+        "{:?}",
+        inherited.servers["local"].def
+    );
+
+    // The same digest, recorded for the worktree itself, approves nothing: what
+    // would run is the worktree's file, which nobody approved.
+    let own = resolve_in(
+        "/worktree",
+        trusted("/worktree").with_approval(given.clone()),
+    );
+    assert!(!own.servers["local"].approved);
+
+    let untrusted = resolve_in(
+        "/worktree",
+        servo_agent_sdk::HostContext::new()
+            .with_project("/worktree", false)
+            .with_approval(given.given_in("/main")),
+    );
+    assert!(!untrusted.servers["local"].approved);
 }

@@ -7,6 +7,189 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-24
+
+### Added
+
+- Hand work to agents. Each has one task and a conversation of its own, and its
+  answer comes back to your session. Ask for them in your prompt, or start one
+  with `/agents start <task>`. Up to eight work at once
+  (`agents.max_running`), and agents can start agents of their own, two levels
+  deep (`agents.max_depth`).
+- Watch agents with `/agents`: see each one's state and cost, open its
+  conversation, send it a message, or stop it. A count above the prompt shows
+  how many agents and background jobs are at work.
+- Give an agent a git worktree of its own with `--worktree`. It starts from what
+  you have now, uncommitted files included, and its answer names the branch and
+  the command that applies its changes. `--read-only` takes away write access to
+  the project. Only the macOS sandbox can enforce that, so elsewhere a read-only
+  agent is refused unless you set `agents.allow_unenforced_read_only`.
+- Save an agent as a Markdown file in `~/.servo/agents/` or a project's
+  `.servo/agents/`, with its own instructions, model, skills, commands, and
+  limits. Servo also finds agents written for Claude Code, Gemini, OpenCode, and
+  Copilot. `servo run --agent <name>` runs one from a script.
+- Choose which commands run, ask first, or are refused with
+  `permissions.commands`, such as `"git push": "ask"`. An entry also matches
+  inside a longer line, such as `cd api && git push`. You can answer no, once,
+  for this session, or always. With no entries set, every command runs as
+  before.
+- Protect files with `permissions.files`. Servo checks the paths written in a
+  command before it runs, and the macOS sandbox blocks the same files while it
+  runs, so a script is stopped too.
+- Be asked about every command that does more than read with the `manual`
+  permission mode. Set it with `permissions.mode`, `--permissions manual`,
+  `/permissions manual`, or `Ctrl+P`. `/permissions` lists the mode, entries, and
+  answers, and `/permissions forget` takes an answer back.
+- A project's `.servo.json` can add `ask` and `deny` entries and choose `manual`,
+  but it cannot loosen your permissions.
+- In `servo run`, a command that needs permission is refused and listed at the
+  end. `--on-ask fail` ends the run at the first one with exit code `5`. A
+  `permission_request` hook in your user config can answer instead.
+- Cap what one `servo run` and its agents spend with `--max-requests`,
+  `--max-tokens`, and `--max-cost`. A run that reaches a limit exits `4`.
+- Get the answer of `servo run` as JSON that fits a JSON Schema with
+  `--output-schema <file>`. Exit code `6` means no fitting answer was given. The
+  model must be known to support structured output.
+- Run without keeping the session with `servo run --no-session`.
+- See your permission mode and entries in `servo doctor`.
+
+### Changed
+
+- **Breaking:** session logs use a new format. This release still opens older
+  sessions, but 0.11.3 and earlier cannot read sessions it writes.
+- **Breaking:** trust now covers agent definition files, so a project that has
+  any, such as in `.claude/agents/`, must be trusted again.
+- **Breaking:** the model loads a skill with `skill <name>` instead of
+  `skill load <name>`, and its `skill ls` is gone. Update instructions that name
+  the old commands. `servo skill ls` and `servo skill load <name>` still work.
+- Plugins and applications built against `servo-agent-sdk` 0.11 need to depend on
+  0.12 and be rebuilt to work with this release.
+- Request, token, and cost budgets now cover the sessions a session starts, and
+  compaction requests count toward a running session's budget at once.
+- Context files such as `AGENTS.md` are shown up to 3500 tokens or 200 lines by
+  default (was 1500 tokens or 300 lines). A longer file is cut after a whole
+  line, and the note says how many lines were shown.
+- The system prompt size warning starts at 10,000 tokens by default (was 4,000).
+- Quitting asks first while a turn, a command, an agent, or a background job is
+  still running.
+- `/jobs` lists agents too, with a new Kind column. `--only agents` or
+  `--only commands` shows one kind.
+- While an approval question is up, `PageUp` and `PageDown` scroll its command
+  when it does not fit the box.
+
+### Fixed
+
+- Compaction summaries no longer miss how a long command ended, such as a failed
+  test run. The summarizer now sees the start and the end of long output, and
+  the reply that ended the work.
+- `context`, `/inspect`, and the size reported after a compaction count the
+  reasoning sent back to the model, so sizes are larger for models that use it.
+- `servo secret set` refuses names under `mcp/`, which are reserved for MCP
+  logins, so it can no longer overwrite one.
+
+## [0.11.3] - 2026-12-24
+
+### Added
+
+- Choose what `/compact` summarizes. `/compact messages` summarizes only the
+  work between your messages, and `/compact full` folds everything before the
+  last turn into one summary. The new `compaction.strategy` setting picks what a
+  plain `/compact` does.
+- Turn automatic compaction on or off with `/compact auto [on|off]`, for the
+  project or, with `-g`, for all your projects.
+- Read or search the manual built into Servo with `servo docs`, offline and for
+  the version you run. The agent can read it too.
+- Check `config.json` and `.servo.json` in your editor against the JSON Schema
+  at `https://getservo.dev/config.json`. Servo adds `$schema` to config files it
+  creates.
+- A command you type with `!` is no longer refused the `servo` commands reserved
+  for you. `!servo secret get` pipes a stored secret into another program while
+  your screen, the model, and the session log see `[redacted]`. The sandbox
+  still applies, so on macOS Servo first asks to run that line without it.
+- Name the current session with `servo session rename --current`, from a `!`
+  command or a command the model runs.
+- Turn automatic worktrees on or off with `/worktree auto [on|off]`, and remove
+  the worktree you are in with `/worktree rm`.
+- Complete the arguments of slash commands such as `/resume` and `/help`, and
+  open a session with `/resume` by words from its title.
+- See `mermaid` diagrams drawn, `diff` blocks coloured, footnotes rendered, and
+  links made clickable in the transcript. The mouse wheel now scrolls boxes and
+  pages.
+- Show a slash command's help with `--help` or `-h` right after its name,
+  without running it.
+- List every tool of an MCP server with `mcp-<server> --all`. A `--grep` that
+  matches nothing now suggests close names.
+
+### Changed
+
+- **Breaking:** new worktree branches are named `<prefix>/<name>`, such as
+  `agents/fix-login`, instead of `servo/<name>`, and `worktree.default_prefix`
+  now applies to names you choose too. Update anything that matches `servo/*`.
+- **Breaking:** plugins and applications built against `servo-agent-sdk` 0.11.2
+  need source updates for 0.11.3.
+- **Breaking:** installing 0.11.0, 0.11.1, or 0.11.2 with `cargo install` now
+  needs `--locked`. Without it, the build fails against the 0.11.3 libraries.
+- Compaction now keeps your messages and the model's answers, and summarizes the
+  work between them. It folds in older messages only when that would not free
+  enough. It shows a progress line and reports the context size before and
+  after.
+- Compaction asks the `summarizer` model directly instead of starting a child
+  session. `servo usage` counts those requests at once, but a running session's
+  budget counts them only after a resume or `/reload`.
+- Automatic compaction starts at 90% of the context window by default (was 80%),
+  and the model is warned from 85% (was 90%).
+- A linked worktree of a trusted project is trusted, and has its MCP server
+  approvals, while its `.servo.json` and `SKILL.md` files match the main
+  checkout's. An approved server that runs a script from the repository runs the
+  worktree branch's copy of it.
+- `/worktree rm` and `/undo` ask you to confirm from a list that starts on
+  **Keep**. After you confirm, `/worktree rm` can remove a worktree with
+  uncommitted changes, which deletes them.
+- `/resume` lists sessions from the whole repository, worktrees included, and
+  `/new` starts in the directory your session works in.
+- The transcript shows `!` lines as your own turns, colours command names,
+  counts MCP calls in the condensed view, and mutes short command answers.
+- `/reload` answers with one line, and warns only when commands are confined
+  differently, a setting is ignored, or your reasoning effort was cleared.
+- The system prompt no longer states the date or the shell, so resuming on a
+  later day keeps the provider's prompt cache.
+- `/system-prompt` and `servo session inspect --system-prompt` mark where the
+  prompt starts and ends and name what each block comes from. The `--json`
+  report gains `sections`.
+
+### Fixed
+
+- On macOS, a session in a worktree at the default `worktree.root` can write its
+  files again. The sandbox had denied every write there since 0.11.0.
+- On macOS, a failed command no longer asks to leave the sandbox only because
+  the shell was refused `/dev/tty`.
+- A message sent while a turn runs has its attached files checked when you send
+  it, so a refused file no longer loses the message.
+
+### Security
+
+- On macOS, a sandboxed command can no longer read the arguments or environment
+  of processes it did not start, including Servo's provider keys. `lsof` now
+  lists only the command's own processes, and `launchctl print` is refused.
+- On macOS, a command can no longer move or clone a protected or `read_deny`
+  path to a place where it can be read.
+- With the macOS sandbox, Servo refuses to resume or reload a session whose
+  directory, or a folder above it, was replaced by a symbolic link.
+
+## [0.11.2] - 2026-12-23
+
+### Fixed
+
+- Changing the user config with `servo config set`, `servo config unset`,
+  `/config set`, or `/config unset` now refuses an edit whose result the config
+  parser cannot read, such as a number out of range like `1e999`, and leaves the
+  file as it was. Before, the edit could write a file Servo then failed to load.
+- A sent turn that has not started yet no longer freezes the terminal. While the
+  turn waits, for example for a locked OS keychain to be unlocked, the surface
+  keeps drawing and answering keys, shows the wait, and lets Ctrl+C stop the turn
+  before the model is asked. A turn that cannot start is now reported above the
+  prompt.
+
 ## [0.11.1] - 2026-12-23
 
 ### Fixed
@@ -807,7 +990,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/brandonburrus/servo/compare/v0.11.3...v0.12.0
+[0.11.3]: https://github.com/brandonburrus/servo/compare/v0.11.2...v0.11.3
+[0.11.2]: https://github.com/brandonburrus/servo/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/brandonburrus/servo/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/brandonburrus/servo/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/brandonburrus/servo/compare/v0.9.0...v0.10.0

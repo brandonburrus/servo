@@ -53,6 +53,11 @@ allow = [
   "Unlicense",
   "Zlib",
 ]
+exceptions = [
+  # MIT without the attribution clause. Comes with `boon`, the JSON Schema checker
+  # behind `servo run --output-schema`.
+  { allow = ["MIT-0"], crate = "borrow-or-share" },
+]
 confidence-threshold = 0.9
 
 [sources]

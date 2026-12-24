@@ -30,6 +30,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 two-face.workspace = true
 unicode-width.workspace = true
+vt-mermaid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Opening a mentioned file without following a link and without waiting on a pipe,
@@ -37,7 +38,7 @@ unicode-width.workspace = true
 nix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-servo-agent-sdk = { workspace = true, features = ["host"] }
+servo-agent-sdk = { workspace = true, features = ["host", "testing"] }
 insta.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

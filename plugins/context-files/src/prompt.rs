@@ -33,7 +33,7 @@ impl PromptContribution for RootFiles {
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         let root = Path::new(&env.workspace_root);
         let found = files::root_files(root, &self.0.files, self.0.limits);
-        let nested = files::has_nested(root, &self.0.nested_names);
+        let nested = self.0.read_nested && files::has_nested(root, &self.0.nested_names);
         if found.is_empty() && !nested {
             return None;
         }
@@ -42,20 +42,15 @@ impl PromptContribution for RootFiles {
         for (label, excerpt) in &found {
             loaded.push(
                 InstructionSource::new(label.clone(), "files", "context_file", excerpt.total)
-                    .with_truncated((excerpt.text.len() as u64) < excerpt.total),
+                    .with_truncated(excerpt.truncated()),
             );
             out.push_str(&section(label, excerpt));
         }
         if nested {
-            out.push_str(&format!(
-                "\nMore context files ({}) exist in subdirectories. {}\n",
-                self.0.nested_names.join(", "),
-                if self.0.read_nested {
-                    "They are attached to a command's output the first time it touches that directory."
-                } else {
-                    "Read the one in a directory before working there."
-                }
-            ));
+            out.push_str(
+                "\nContext files in subdirectories are auto-attached to a bash command's output \
+                 the first time it touches that directory.\n",
+            );
         }
         Some(PromptBlock::new(out).with_instructions(loaded))
     }
@@ -87,10 +82,11 @@ impl PromptContribution for Rules {
             .iter()
             .filter(|rule| matches!(rule.mode, Mode::Always))
         {
-            let excerpt = files::cap_of(&rule.body, self.0.limits, rule.body_total);
+            let excerpt =
+                files::cap_of(&rule.body, self.0.limits, rule.body_total, rule.body_lines);
             inlined.push(
                 InstructionSource::new(rule.path.clone(), "rules", "rule", rule.body_total)
-                    .with_truncated((excerpt.text.len() as u64) < excerpt.total),
+                    .with_truncated(excerpt.truncated()),
             );
             out.push_str(&section(&rule.path, &excerpt));
         }

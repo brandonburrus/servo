@@ -14,7 +14,7 @@ command available in your build, including commands added by plugins.
 | Command | Action |
 |---|---|
 | `/new` | Start a new session in the current directory and switch to it (`/clear` is an alias) |
-| `/resume [session-id]` | Pick a previous session from this directory, or resume one by ID prefix |
+| `/resume [title \| session-id]` | Pick a previous session of this repository, or open one by words from its title or an ID prefix |
 | `/fork [turn]` | Copy this session up to a finished turn into a new session and switch to it |
 | `/rename <name>` | Give this session a name, which listings show in place of its first message |
 | `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
@@ -25,10 +25,11 @@ command available in your build, including commands added by plugins.
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
 | `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
-| `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
-| `/jobs [list\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs, read one's log, or kill one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
+| `/compact` | Summarize older work to free the context window, or turn doing it automatically on or off (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
+| `/jobs [list\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs and agents, read a job's log, or stop one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
+| `/agents [list\|start [options] <task>\|send <id> <message>\|stop <id>]` | Watch the agents working for this session, start one, message one, or stop one (from the [agents plugin](/reference/built-in-plugins/agents/)) |
 | `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
-| `/permissions [ls\|list]` | Show who answers for a refused command, the headless policy, and what this session was granted |
+| `/permissions [command]` | Show what decides a command before it runs (`ls` or `list`, the default), set the mode with `all` or `manual`, or take back an answer with `forget` |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
 | `/system-prompt` | Show the system prompt the model reads, with the size of each part of it |
 | `/inspect` | Look through the session's messages and the records behind them |
@@ -59,8 +60,14 @@ explains the `list` subcommand; that view spells the command's full usage. A
 command with subcommands lists them in a **Subcommands** table with each full
 spelling, so `/help jobs` shows `list`, `logs`, and `kill` directly.
 
+`--help` or `-h` right after a command opens the same page without running it, as
+in `/new --help` or `/jobs kill -h`. Further along a line the two are ordinary
+text, so `/btw what does --help do` asks the model.
+
 `/quit` exits the terminal interface and closes the session the same way a
 finished turn does, so you can resume it later. `/exit` and `/q` are aliases.
+While a turn, an agent, or a background job is still running, it
+[asks first](/reference/configuration/keybinds/#question-before-leaving).
 
 ## `/reload` and `/plugin`
 
@@ -98,6 +105,7 @@ new surface.
 - [`/btw`](/reference/slash-commands/btw/)
 - [`/compact`](/reference/slash-commands/compact/)
 - [`/jobs`](/reference/slash-commands/jobs/)
+- [`/agents`](/reference/slash-commands/agents/)
 - [`/plugin`](/reference/slash-commands/plugin/)
 - [`/permissions`](/reference/slash-commands/permissions/)
 - [`/sandbox`](/reference/slash-commands/sandbox/)

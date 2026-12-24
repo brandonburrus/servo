@@ -232,6 +232,13 @@ pub enum Message {
     Developer {
         content: String,
     },
+    /// What agents this session started answered. It goes out in the `user` role,
+    /// because an agent may have read hostile text and must not speak with the
+    /// harness's authority, and it is a role of its own here because it is never
+    /// the owner speaking.
+    Report {
+        content: String,
+    },
     Assistant {
         blocks: Vec<AssistantBlock>,
         /// The structured form of the reasoning, verbatim from the endpoint.
@@ -302,6 +309,15 @@ impl<'de> Deserialize<'de> for Message {
                         serde_json::from_value(value).map_err(serde::de::Error::custom)
                     })?;
                 Ok(Self::Developer { content })
+            }
+            "report" => {
+                let content = object
+                    .remove("content")
+                    .ok_or_else(|| serde::de::Error::missing_field("content"))
+                    .and_then(|value| {
+                        serde_json::from_value(value).map_err(serde::de::Error::custom)
+                    })?;
+                Ok(Self::Report { content })
             }
             "assistant" => {
                 let reasoning_details = optional(&mut object, "reasoning_details");
@@ -397,6 +413,13 @@ impl Message {
     }
 
     #[must_use]
+    pub fn report(text: impl Into<String>) -> Self {
+        Self::Report {
+            content: text.into(),
+        }
+    }
+
+    #[must_use]
     pub fn assistant(text: impl Into<String>) -> Self {
         Self::Assistant {
             blocks: vec![AssistantBlock::text(text)],
@@ -441,7 +464,10 @@ impl Message {
     pub fn blocks(&self) -> &[AssistantBlock] {
         match self {
             Self::Assistant { blocks, .. } => blocks,
-            Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => &[],
+            Self::User { .. }
+            | Self::Developer { .. }
+            | Self::Report { .. }
+            | Self::Tool { .. } => &[],
         }
     }
 
@@ -478,7 +504,10 @@ impl Message {
             Self::Assistant {
                 reasoning_details, ..
             } => reasoning_details.as_deref(),
-            Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => None,
+            Self::User { .. }
+            | Self::Developer { .. }
+            | Self::Report { .. }
+            | Self::Tool { .. } => None,
         }
     }
 
@@ -486,15 +515,16 @@ impl Message {
     ///
     /// A blank name is absent: an endpoint refuses an empty one, and a name that
     /// is only whitespace says nothing a reader could use. A tool message never
-    /// has one, because the endpoint takes none there, and a developer message is
-    /// the harness's own words, which have no speaker to name.
+    /// has one, because the endpoint takes none there, a developer message is the
+    /// harness's own words, which have no speaker to name, and a report names its
+    /// agents in its text.
     #[must_use]
     pub fn name(&self) -> Option<&str> {
         match self {
             Self::User { name, .. } | Self::Assistant { name, .. } => {
                 name.as_deref().filter(|name| !name.trim().is_empty())
             }
-            Self::Developer { .. } | Self::Tool { .. } => None,
+            Self::Developer { .. } | Self::Report { .. } | Self::Tool { .. } => None,
         }
     }
 
@@ -512,7 +542,7 @@ impl Message {
                     | ContentPart::Audio { .. } => None,
                 })
                 .collect(),
-            Self::Developer { content } => content.clone(),
+            Self::Developer { content } | Self::Report { content } => content.clone(),
             Self::Assistant { blocks, .. } => blocks
                 .iter()
                 .filter_map(|block| match block {

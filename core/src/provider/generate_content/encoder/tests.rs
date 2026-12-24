@@ -318,6 +318,16 @@ fn everything_between_two_replies_is_one_user_message_with_the_results_first() {
     assert!(developer.ends_with("a job finished"));
 }
 
+/// An agent's answer is not Servo speaking, so nothing says it is.
+#[test]
+fn what_agents_answered_is_plain_user_text() {
+    let req = request(vec![user("go"), Message::report("agent 1: done")]);
+    assert_eq!(
+        body(&req)["contents"],
+        json!([{"role": "user", "parts": [{"text": "go"}, {"text": "agent 1: done"}]}])
+    );
+}
+
 #[test]
 fn a_developer_message_can_open_the_conversation_or_a_turn() {
     let developer = || Message::Developer {

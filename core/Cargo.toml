@@ -24,6 +24,7 @@ fuzz = []
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
+brush-parser.workspace = true
 futures.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
@@ -56,6 +57,7 @@ tokio-util = { workspace = true, features = ["rt"] }
 criterion.workspace = true
 insta.workspace = true
 proptest.workspace = true
+servo-agent-sdk = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
@@ -64,6 +66,15 @@ workspace = true
 
 [[bench]]
 name = "encode"
+harness = false
+
+[[bench]]
+name = "permissions"
+harness = false
+required-features = ["fuzz"]
+
+[[bench]]
+name = "connection"
 harness = false
 
 [[bench]]

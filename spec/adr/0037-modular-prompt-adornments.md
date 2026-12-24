@@ -62,7 +62,7 @@ under the prompt field, hidden while `/keybinds` is open.
 
 The TUI owns the built-in `BackgroundJobs` adornment: id `background-jobs`, slot
 `AboveRight`, order `0`. While `background_jobs > 0` it draws an accent wedge spinner and
-dim `Background Job(s): N`, so it is visible with the spinner turning while the session is
+dim `Background Jobs: N`, so it is visible with the spinner turning while the session is
 idle and absent at zero jobs. The TUI merges built-in adornments before plugin adornments
 regardless of whether the jobs plugin is loaded.
 

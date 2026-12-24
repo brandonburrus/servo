@@ -110,6 +110,17 @@ impl Mock {
         self.lock().requests.clone()
     }
 
+    /// The requests of the session one of whose user messages holds `text`.
+    #[must_use]
+    pub fn requests_to(&self, text: &str) -> Vec<Value> {
+        self.lock()
+            .requests
+            .iter()
+            .filter(|request| was_told(request, text))
+            .cloned()
+            .collect()
+    }
+
     /// Answer a request for a session title with `title` instead of nothing.
     ///
     /// The summarizer is the default model on this endpoint, so a title request
@@ -199,6 +210,59 @@ async fn chat_completions(
     handle(script, headers, body, answer).await
 }
 
+/// Whether the session that sent `request` was told `text`.
+fn was_told(request: &Value, text: &str) -> bool {
+    request
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+        .filter_map(|message| message.get("content"))
+        .any(|content| match content {
+            Value::String(content) => content.contains(text),
+            // The words themselves: the parts as JSON would escape them and hold `type`.
+            parts => parts
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|part| part.get("text").and_then(Value::as_str))
+                .any(|words| words.contains(text)),
+        })
+}
+
+impl Script {
+    /// The reply `request` gets: one that names its session, else one that names
+    /// nobody.
+    fn next_reply(&mut self, request: &Value) -> Option<Reply> {
+        let named = self
+            .replies
+            .iter()
+            .position(|reply| reply.to.as_deref().is_some_and(|to| was_told(request, to)));
+        let index = named.or_else(|| self.replies.iter().position(|reply| reply.to.is_none()))?;
+        self.replies.remove(index)
+    }
+}
+
+/// Wait until the endpoint has received `count` requests, for as long as a scenario
+/// is given at most.
+async fn arrived(script: &Mutex<Script>, count: usize) {
+    let give_up = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < give_up {
+        if script.lock().expect("the mock's lock").requests.len() >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    script
+        .lock()
+        .expect("the mock's lock")
+        .failures
+        .push(format!(
+            "a reply waited for request {count}, which never came"
+        ));
+}
+
 /// One request: record it, check it, then answer it.
 async fn handle(
     script: Arc<Mutex<Script>>,
@@ -230,7 +294,7 @@ async fn handle(
         }
         let previous = state.requests.last().cloned();
         state.requests.push(request.clone());
-        let Some(reply) = state.replies.pop_front() else {
+        let Some(reply) = state.next_reply(&request) else {
             state
                 .failures
                 .push(format!("request {number} arrived with no reply left"));
@@ -257,6 +321,9 @@ async fn handle(
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    if reply.after_requests > 0 {
+        arrived(&script, reply.after_requests).await;
+    }
     let delay = Duration::from_millis(reply.delay_ms);
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;

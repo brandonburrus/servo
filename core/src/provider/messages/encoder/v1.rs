@@ -280,6 +280,7 @@ impl Conversation {
                 self.said
                     .extend(text_block(&format!("{DEVELOPER_PREFIX}\n\n{content}")));
             }
+            Message::Report { content } => self.said.extend(text_block(content)),
             Message::Tool {
                 tool_call_id,
                 content,

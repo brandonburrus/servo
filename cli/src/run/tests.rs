@@ -1,31 +1,34 @@
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
+use servo_agent_core::{BLOBS_DIR, LastReply, NewSession, SessionStore, SinkError, TuiConfig};
 use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
 
-use crate::args::Task;
+use crate::args::{Access, Task};
 use crate::assemble::store_prompt;
 
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    BackgroundWakeEvent, EndReason, Input, OpenOptions, SessionHandle, WorktreeChoice,
+    BackgroundWakeEvent, ChildSpec, EndReason, Input, OpenOptions, SessionHandle, WorktreeChoice,
 };
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
 use crate::manager::Manager;
+use crate::manager::tests::fresh;
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 
 use super::{
-    Conversation, CtrlC, Finished, Pending, StoreError, Wake, check_declared_parts, command_level,
-    encode_pending, end_reason, exit_code, failure_lines, merge_verdict, next_wake, on_ctrl_c,
-    pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
-    report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
-    worktree_choice,
+    AnswerError, AnswerResult, AnswerSchema, Conversation, CtrlC, Finished, Heard, Pending,
+    StoreError, caller_permissions, check_declared_parts, checked, command_level, defined_worktree,
+    delivered, encode_pending, end_reason, exit_code, failure_lines, merge_verdict, misfit_lines,
+    on_ctrl_c, pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
+    refused_lines, report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
+    unless_cancelled, worktree_choice, write_answer,
 };
-use servo_agent_sdk::TurnReason;
+use servo_agent_sdk::{PermissionMode, TurnReason};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
@@ -656,7 +659,7 @@ fn an_untagged_or_unknown_stop_exits_clean() {
         ),
     ] {
         assert_eq!(exit_code(TurnReason::Stopped, Some(&stop)), 0, "{stop:?}");
-        assert!(stop_lines(TurnReason::Stopped, Some(&stop)).is_empty());
+        assert!(stop_lines(TurnReason::Stopped, Some(&stop), true).is_empty());
     }
 }
 
@@ -676,7 +679,7 @@ fn a_stop_kind_only_means_something_on_a_stopped_turn() {
     assert_eq!(exit_code(TurnReason::Error, Some(&limit)), 1);
     assert_eq!(exit_code(TurnReason::Interrupted, Some(&limit)), 3);
     assert_eq!(exit_code(TurnReason::Completed, Some(&limit)), 0);
-    assert!(stop_lines(TurnReason::Error, Some(&limit)).is_empty());
+    assert!(stop_lines(TurnReason::Error, Some(&limit), true).is_empty());
 }
 
 /// A limit stop says what was reached, which is already worded as the plugin's
@@ -690,7 +693,7 @@ fn a_limit_stop_says_its_reason_and_the_hint_it_came_with() {
         Some("try again after `06:00`"),
     );
     assert_eq!(
-        stop_lines(TurnReason::Stopped, Some(&reached)),
+        stop_lines(TurnReason::Stopped, Some(&reached), true),
         [
             "Error: curfew reached: 22:00",
             "Hint: try again after 06:00"
@@ -698,7 +701,7 @@ fn a_limit_stop_says_its_reason_and_the_hint_it_came_with() {
     );
     let unadvised = tagged("curfew", StopKind::LIMIT, "curfew reached: 22:00", None);
     assert_eq!(
-        stop_lines(TurnReason::Stopped, Some(&unadvised)),
+        stop_lines(TurnReason::Stopped, Some(&unadvised), true),
         ["Error: curfew reached: 22:00"]
     );
 }
@@ -714,7 +717,7 @@ fn a_hook_fault_says_which_plugin_faulted_and_how_to_go_on() {
         None,
     );
     assert_eq!(
-        stop_lines(TurnReason::Stopped, Some(&faulted)),
+        stop_lines(TurnReason::Stopped, Some(&faulted), true),
         [
             "Error: the hook faulted: the hook panicked: boom",
             "Hint: check what the guard plugin reported, then resume the session with servo run -r",
@@ -722,12 +725,41 @@ fn a_hook_fault_says_which_plugin_faulted_and_how_to_go_on() {
     );
 }
 
+/// A session that is deleted when the run ends cannot be resumed.
+#[test]
+fn a_run_that_is_not_saved_is_not_told_to_resume() {
+    let budget = "raise or remove the limit under budgeting.limits in your config, then \
+                  resume the session with servo run -r";
+    for (kind, hint, said) in [
+        (
+            StopKind::HOOK_FAULT,
+            None,
+            "Hint: check what the guard plugin reported, then run it again",
+        ),
+        (
+            StopKind::LIMIT,
+            Some(budget),
+            "Hint: raise or remove the limit under budgeting.limits in your config, then run \
+             it again",
+        ),
+        (
+            StopKind::LIMIT,
+            Some("try again after six"),
+            "Hint: try again after six",
+        ),
+    ] {
+        let stop = tagged("guard", kind, "stopped", hint);
+        let lines = stop_lines(TurnReason::Stopped, Some(&stop), false);
+        assert_eq!(lines, ["Error: stopped", said]);
+    }
+}
+
 /// No stop, or a turn that ended another way, adds nothing here: each has its own
 /// account of itself.
 #[test]
 fn a_turn_with_no_stop_adds_no_lines() {
-    assert!(stop_lines(TurnReason::Stopped, None).is_empty());
-    assert!(stop_lines(TurnReason::Completed, None).is_empty());
+    assert!(stop_lines(TurnReason::Stopped, None, true).is_empty());
+    assert!(stop_lines(TurnReason::Completed, None, true).is_empty());
 }
 
 /// A log that could not be closed over a budget stop is still a budget stop:
@@ -936,17 +968,6 @@ fn a_verdict_that_cannot_be_stored_stops_the_pass_and_says_so() {
     );
 }
 
-#[tokio::test]
-async fn a_wake_wait_ends_on_interrupt_instead_of_hanging() {
-    let (_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let cancel = tokio_util::sync::CancellationToken::new();
-    cancel.cancel();
-    assert!(matches!(
-        next_wake(&mut rx, true, &cancel).await,
-        Wake::Cancelled
-    ));
-}
-
 #[test]
 fn a_stopped_or_failed_turn_does_not_keep_waiting_for_wakes() {
     assert_eq!(
@@ -1114,7 +1135,7 @@ impl Held {
             .create_prepared(
                 opening,
                 crate::assemble::tests::prepared_with(&base, &config),
-                WorktreeChoice::Off,
+                fresh(WorktreeChoice::Off),
                 OpenOptions::headless().with_forward(relay),
                 |_| panic!("nothing is prepared again"),
             )
@@ -1146,7 +1167,8 @@ impl Held {
             session: &self.session,
             sink: &self.sink,
             cancel: &self.cancel,
-            json: true,
+            draws: false,
+            saved: true,
         }
     }
 
@@ -1154,17 +1176,28 @@ impl Held {
     async fn hold(&self, wakes: usize, waiting: bool) -> Finished {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         for _ in 0..wakes {
-            send.send(BackgroundWakeEvent::new(Vec::new()))
-                .expect("open");
+            send.send(wake()).expect("open");
         }
+        self.hold_with(&mut receive, || waiting).await
+    }
+
+    async fn hold_with(
+        &self,
+        hears: &mut UnboundedReceiver<Heard>,
+        waiting: impl Fn() -> bool,
+    ) -> Finished {
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
             self.conversation()
-                .hold(Input::new("do it"), &mut receive, || waiting),
+                .hold(Input::new("do it"), hears, waiting),
         )
         .await
         .expect("the conversation ends")
     }
+}
+
+fn wake() -> Heard {
+    Heard::Wake(BackgroundWakeEvent::new(Vec::new()))
 }
 
 fn finished(code: u8, reason: EndReason) -> Finished {
@@ -1194,6 +1227,41 @@ async fn a_settled_job_is_heard_in_a_developer_turn_of_its_own() {
     let asked = asked.lock().expect("the requests");
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert!(asked[1].contains("developer"), "{}", asked[1]);
+}
+
+/// A wake stops being waited for by being heard, so one can be on its way to the run
+/// at the very moment nothing is waited for any more.
+#[tokio::test]
+async fn a_job_that_settles_as_the_run_looks_is_still_heard() {
+    let (url, asked) = model(vec![says("armed"), says("seen")]);
+    let held = Held::on(&url).await;
+    let (send, mut hears) = tokio::sync::mpsc::unbounded_channel();
+    let send = std::cell::Cell::new(Some(send));
+
+    let ended = held
+        .hold_with(&mut hears, || {
+            if let Some(send) = send.take() {
+                send.send(wake()).expect("open");
+            }
+            false
+        })
+        .await;
+    assert_eq!(ended, finished(0, EndReason::Completed));
+    assert_eq!(asked.lock().expect("the requests").len(), 2);
+}
+
+#[tokio::test]
+async fn an_answer_a_turn_has_read_already_starts_no_other() {
+    let (url, asked) = model(vec![says("done"), says("never")]);
+    let held = Held::on(&url).await;
+    let (send, mut hears) = tokio::sync::mpsc::unbounded_channel();
+    send.send(Heard::Answer).expect("open");
+
+    assert_eq!(
+        held.hold_with(&mut hears, || false).await,
+        finished(0, EndReason::Completed)
+    );
+    assert_eq!(asked.lock().expect("the requests").len(), 1);
 }
 
 #[tokio::test]
@@ -1293,7 +1361,7 @@ async fn auto_placed(
         .create_prepared(
             opening,
             crate::assemble::tests::prepared_with(dir, &config),
-            WorktreeChoice::Auto,
+            fresh(WorktreeChoice::Auto),
             OpenOptions::headless(),
             |_| panic!("nothing is prepared again"),
         )
@@ -1516,4 +1584,227 @@ fn a_run_with_nothing_to_do_asks_the_model_nothing() {
     );
 
     assert!(asked.lock().expect("requests").is_empty());
+}
+
+#[test]
+fn a_run_ended_for_want_of_permission_has_a_code_and_a_way_on() {
+    let mut stop = StoppedBy::new(
+        "permissions".to_owned(),
+        "`git push` needs the owner's permission".to_owned(),
+    );
+    stop.kind = Some(StopKind::new(StopKind::PERMISSION));
+    stop.hint = Some("change the entry or mode that asked for it".to_owned());
+
+    assert_eq!(exit_code(TurnReason::Stopped, Some(&stop)), 5);
+    let lines = stop_lines(TurnReason::Stopped, Some(&stop), true).join("\n");
+    assert!(lines.contains("needs the owner's permission"), "{lines}");
+    assert!(lines.contains("change the entry or mode"), "{lines}");
+}
+
+#[test]
+fn what_a_run_went_without_is_listed_under_one_warning() {
+    assert!(refused_lines(&[]).is_empty());
+
+    let one = refused_lines(&["npm install (permission mode manual)".to_owned()]).join("\n");
+    assert!(one.contains("1 command needed permission"), "{one}");
+    assert!(
+        one.contains("  npm install (permission mode manual)"),
+        "{one}"
+    );
+
+    let two = refused_lines(&["a".to_owned(), "b".to_owned()]).join("\n");
+    assert!(two.contains("2 commands needed permission"), "{two}");
+    assert!(two.contains("change the entry or mode"), "{two}");
+}
+
+#[test]
+fn only_a_run_a_session_with_permissions_started_asks_it_for_them() {
+    let env = |vars: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| std::ffi::OsString::from(value))
+        }
+    };
+    let marked = env(&[("SERVO_PERMISSIONS", "1")]);
+    assert!(
+        caller_permissions(Access::Human, None, marked)
+            .expect("a person's run")
+            .is_none()
+    );
+    assert!(
+        caller_permissions(Access::AgentBash, None, env(&[]))
+            .expect("a session that sets none")
+            .is_none()
+    );
+
+    // A caller with permissions that cannot be asked is not a caller with none.
+    assert!(caller_permissions(Access::AgentBash, None, marked).is_err());
+    let gone = env(&[
+        ("SERVO_PERMISSIONS", "1"),
+        ("SERVO_SOCKET", "/nowhere/servo.sock"),
+        ("SERVO_TOKEN", "t"),
+    ]);
+    let refused = caller_permissions(Access::AgentBash, Some(PermissionMode::Manual), gone);
+    assert!(refused.is_err());
+}
+
+/// What a definition says about a worktree, what the command line says, and who is
+/// asking each have their say, in that order from last to first.
+#[test]
+fn a_definition_decides_the_worktree_where_the_command_line_does_not() {
+    let plain = ChildSpec::new("");
+    let working = ChildSpec::new("").with_worktree(true);
+    let reading = ChildSpec::new("").with_read_only(true);
+    let named = || WorktreeChoice::New(Some("fix".to_owned()));
+    for (spec, choice, access, expected) in [
+        (
+            &plain,
+            WorktreeChoice::Auto,
+            Access::Human,
+            Some(WorktreeChoice::Auto),
+        ),
+        (&plain, named(), Access::Human, Some(named())),
+        (
+            &working,
+            WorktreeChoice::Auto,
+            Access::Human,
+            Some(WorktreeChoice::New(None)),
+        ),
+        (
+            &working,
+            WorktreeChoice::Off,
+            Access::Human,
+            Some(WorktreeChoice::Off),
+        ),
+        (&working, named(), Access::Human, Some(named())),
+        // A file is no way around what a bash tool call may not ask for.
+        (&working, WorktreeChoice::Auto, Access::AgentBash, None),
+        (
+            &working,
+            WorktreeChoice::Off,
+            Access::AgentBash,
+            Some(WorktreeChoice::Off),
+        ),
+        (
+            &reading,
+            WorktreeChoice::Auto,
+            Access::Human,
+            Some(WorktreeChoice::Off),
+        ),
+        (&reading, named(), Access::Human, None),
+    ] {
+        let settled = defined_worktree(spec, choice.clone(), access);
+        assert_eq!(settled.ok(), expected, "{choice:?} for {access:?}");
+    }
+}
+
+fn schema_for(value: &serde_json::Value) -> AnswerSchema {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("schema.json");
+    fs::write(&path, value.to_string()).expect("a schema");
+    AnswerSchema::read(&crate::answer::SchemaSource::File(path))
+        .unwrap_or_else(|fail| panic!("{fail}"))
+}
+
+#[test]
+fn a_misfit_is_said_with_its_reasons_and_the_answer() {
+    let result = AnswerResult::misfit(
+        vec![AnswerError::new("/n", "want number\u{1b}[31m")],
+        "{\"n\": \"x\u{202e}\"}",
+    );
+    let lines = misfit_lines(&result, false);
+    assert!(lines[0].contains("the answer does not fit --output-schema"));
+    assert_eq!(lines[1], "  at /n: want number");
+    assert_eq!(lines[2..], ["the answer was:", "{\"n\": \"x\"}"]);
+    assert_eq!(
+        misfit_lines(&result, true).len(),
+        2,
+        "the log on stdout has the answer"
+    );
+    let silent = AnswerResult::misfit(vec![AnswerError::new("", "nothing")], "");
+    assert_eq!(misfit_lines(&silent, false).len(), 2);
+    assert!(misfit_lines(&AnswerResult::fits(true.into()), false).is_empty());
+}
+
+/// `12` is a number, and so is what is left of `123` when it is cut off.
+#[tokio::test]
+async fn a_reply_that_was_cut_off_is_no_answer_even_when_it_fits() {
+    use servo_agent_core::EventSink as _;
+    let schema = schema_for(&serde_json::json!({"type": "integer"}));
+    let (url, _) = model(Vec::new());
+    let held = Held::on(&url).await;
+    assert!(checked(&schema, &reply("12"), &held.sink).valid);
+
+    let truncated = servo_agent_sdk::CommittedPayload::Warning {
+        code: "truncated".to_owned(),
+        message: "the reply was cut off".to_owned(),
+        hint: None,
+    };
+    held.sink
+        .write(servo_agent_sdk::Event::committed(1, "now", truncated))
+        .expect("written");
+    let result = checked(&schema, &reply("12"), &held.sink);
+    assert!(!result.valid);
+    assert_eq!(result.answer.as_deref(), Some("12"));
+}
+
+/// What is left of it fits, and is not what the model answered.
+#[tokio::test]
+async fn an_answer_that_had_a_secret_is_none() {
+    let schema = schema_for(&serde_json::json!({"type": "object"}));
+    let (url, _) = model(Vec::new());
+    let held = Held::on(&url).await;
+    let left = r#"{"key":"[redacted]"}"#;
+    assert!(checked(&schema, &reply(left), &held.sink).valid);
+    let result = checked(&schema, &LastReply::new(left, true), &held.sink);
+    assert!(!result.valid);
+    assert_eq!(result.answer.as_deref(), Some(left));
+    assert!(result.errors[0].message.contains("a secret"));
+}
+
+fn reply(text: &str) -> LastReply {
+    LastReply::new(text, false)
+}
+
+/// Every write to it fails.
+struct Full;
+
+impl Write for Full {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("no space left"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An escape stands for the same character, so a parser reads what the model wrote.
+#[test]
+fn the_answer_is_printed_whole_and_safe_for_a_terminal() {
+    let mut out = Vec::new();
+    write_answer(&mut out, "\n{\"a\": \"x\u{202e}y\"}\n").expect("written");
+    let printed = String::from_utf8(out).expect("UTF-8");
+    assert_eq!(printed, "{\"a\": \"x\\u202ey\"}\n");
+}
+
+#[test]
+fn a_run_whose_answer_was_not_written_does_not_end_clean() {
+    let written = write_answer(&mut Full, "{}").map_err(|error| error.to_string());
+    assert_eq!(written, Err("no space left".to_owned()));
+    assert_eq!(delivered(written), 1);
+    assert_eq!(delivered(Ok(())), 0);
+}
+
+#[tokio::test]
+async fn a_write_nobody_reads_ends_when_the_run_is_interrupted() {
+    let cancel = CancellationToken::new();
+    let written = unless_cancelled(|| Ok(()), &cancel).await;
+    assert!(written.is_some_and(|written| written.is_ok()));
+
+    let (_held, never) = std::sync::mpsc::channel::<()>();
+    cancel.cancel();
+    let stuck = move || never.recv().map_err(std::io::Error::other);
+    assert!(unless_cancelled(stuck, &cancel).await.is_none());
 }

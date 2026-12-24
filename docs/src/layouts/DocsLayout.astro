@@ -8,8 +8,10 @@ import Toc from '../components/Toc.astro';
 import { manifest } from '../lib/site';
 import {
   assertKnownVersion,
+  breadcrumbs,
   docsRsAvailable,
   docsRsUrl,
+  navPath,
   type NavGroup,
   type Section,
 } from '../lib/versioning';
@@ -43,6 +45,7 @@ const {
 
 const release = assertKnownVersion(manifest, version);
 const { previous, next } = neighbours(groups, slug);
+const parentTitle = navPath(groups, slug).at(-2)?.title;
 const showPager = slug !== 'home';
 const showDocsRs =
   (slug === 'reference/plugin-sdk' || slug.startsWith('reference/plugin-sdk/')) &&
@@ -51,12 +54,15 @@ const showDocsRs =
 
 <BaseLayout
   title={title}
+  parentTitle={parentTitle}
   description={description}
   version={version}
   options={options}
   activeArea={section}
   navGroups={groups}
   activeSlug={slug}
+  noindex={archived}
+  crumbs={archived ? [] : breadcrumbs(groups, section, slug)}
 >
   <div class="docs-shell">
     <Sidebar groups={groups} activeSlug={slug} section={section} />
