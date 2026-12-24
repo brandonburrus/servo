@@ -208,6 +208,10 @@ shows the same conversation.
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
 `ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`.
 
+The [canvases](canvases.md#how-it-fits-together) add calls of their own to the session connection, a block of the kind
+`canvas`, and for the [browser](browser.md#how-it-is-held-to-this) `wants` in the rows of `sessions.watch` and
+`browser.proxy`. They come with `F68` and `F164`.
+
 ## Security
 
 - **`servo rpc` is the owner.** It can approve commands, read every session, and change config. It

@@ -49,7 +49,7 @@ owner before it is built.
   does the button over the sidebar. Nothing is stored before the first message, as in the terminal.
 - **The conversation** is drawn from [blocks](rpc.md#the-conversation-as-blocks).
 - **The panel** on the right shows `Changes` and `Agents`, and can be closed. `Inspector` and
-  canvases join it later.
+  [canvases](canvases.md) join it later.
 - **The toolbar** has the title, folder, branch, model, effort, permission mode, and cost. Each
   opens its choices.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
@@ -234,6 +234,7 @@ reporting. A crash leaves a report on the Mac, and a menu item shows it.
 | Shortcuts, Spotlight, Siri (`S728`) | Start a session, send a message, ask what is running, and stop one, as actions for Shortcuts. Titles in Spotlight, never what was said. Speaking to Siri is offered where macOS supports it |
 | Finder and other apps (`S729`) | `New Servo session here` on a folder, a share extension for text, links, and pictures, a Service for selected text, and files that can be dragged out of `Changes` |
 | Inspector (`F67`) | Every event with the block it made, the prompt and its parts, each request with its check, and the [edits of `/inspect`](inspect-editing.md) |
+| [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes, a [browser](browser.md) that it drives, and panels from plugins, as tabs of the panel |
 | Later | The terminal's themes, keys, vim editing, [title and status rows](title-and-status-rows.md), and [voice](voice.md) |
 
 A widget and a share extension run in Apple's sandbox. They read a small file that the app keeps up

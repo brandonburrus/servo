@@ -92,3 +92,6 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0082 | [The Mac app is native, and every app reaches Servo through servo rpc](0082-native-mac-app-over-servo-rpc.md) | Accepted, amends 0005, 0050, 0081 | 2026-12-24 |
 | 0083 | [Automations run from a small service that holds no session](0083-automations-run-from-a-small-service.md) | Accepted | 2026-12-24 |
 | 0084 | [The web interface signs in with a key, not a cookie](0084-the-web-interface-signs-in-with-a-key.md) | Accepted | 2026-12-24 |
+| 0085 | [Pages and panels share one locked frame and one set of messages](0085-pages-and-panels-share-one-locked-frame.md) | Proposed | 2026-12-24 |
+| 0086 | [A browser the model drives asks for each site](0086-a-browser-the-model-drives-asks-for-each-site.md) | Proposed | 2026-12-24 |
+| 0087 | [Commands in the sandbox may listen on this computer](0087-commands-may-listen-on-this-computer.md) | Proposed, amends 0015 | 2026-12-24 |

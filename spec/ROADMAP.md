@@ -94,7 +94,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
 | M15 | Automations | open | `F100` |
 | M16 | Web interface | open | `F71` |
-| M17 | Canvases | open | `F68` |
+| M17 | Canvases | open | `F68`, `F164`, `F165`, `F166` |
 | M18 | Linux app | open | `F160` |
 | M19 | Plugin RPC and clients | open | `F53`, `F73`, `F80`, `F82`, `F83`, `F85` |
 | M20 | Workflows and review | open | `F56`, `F58`, `F59`, `F95` |
@@ -134,6 +134,7 @@ Every open feature, by priority, with deferred ones last:
 | [F76](roadmap/open/e10-release.md) | Self-update | P2 | M13 | `F75`, `F136` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
+| [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
 | [F155](roadmap/open/e03-tui.md) | Configurable title and status rows | P3 | M12 |  |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F66` |
@@ -146,7 +147,9 @@ Every open feature, by priority, with deferred ones last:
 | [F115](roadmap/open/e03-tui.md) | Diff review (proposed) | P3 | M16 | `F125` |
 | [F162](roadmap/open/e08-web.md) | Passkey sign-in | P3 | M16 | `F71` |
 | [F163](roadmap/open/e08-web.md) | Web changes and agents | P3 | M16 | `F71`, `F125`, `F100` |
-| [F68](roadmap/open/e07-desktop.md) | Extensions and canvases | P3 | M17 | `F66` |
+| [F68](roadmap/open/e07-desktop.md) | Canvases and pages | P3 | M17 | `F66`, `F71` |
+| [F164](roadmap/open/e07-desktop.md) | Browser canvas | P3 | M17 | `F68`, `F166` |
+| [F165](roadmap/open/e07-desktop.md) | Panels | P3 | M17 | `F68` |
 | [F160](roadmap/open/e07-desktop.md) | Linux app | P3 | M18 | `F71`, `F163` |
 | [F53](roadmap/open/e05-plugins.md) | External subprocess host | P3 | M19 | `F37`, `F81` |
 | [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
@@ -181,10 +184,10 @@ Each count links to the file that holds those features:
 | E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [25](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [13](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [10](roadmap/open/e03-tui.md) | [16](roadmap/delivered/e03-tui.md) |
-| E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
+| E4 | Execution Engine | [9](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
-| E7 | Desktop App | [6](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
+| E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
 | E10 | Release Tooling | [4](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |

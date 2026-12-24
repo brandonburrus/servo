@@ -29,7 +29,7 @@ The test of the seams is that a planned capability lands as a contribution rathe
 | Providers | Planned `anthropic`, `openai`, and `google` plugins for the `messages`, `responses`, `interactions`, and `generate_content` APIs (`F9`, [provider APIs](provider-apis.md)) |
 | Subagents, `/btw`, spend limits, cost, keychain | As in the Session API table. Spend limits are the `budgeting` plugin (`F12`); cost uses the model's `pricing`, else the models.dev catalog's price (`F118`), with its cache rates. Keychain through the `keyring` crate. |
 | Desktop | A native [Mac app](mac-app.md) first, and later the [web interface](web.md) in a window on Linux and Windows. Each reaches every session through one [`servo rpc`](rpc.md) process ([ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)). |
-| Canvases/extensions | Proposed `CanvasSpec` registry contribution (id, title, web entry) and `canvas.*` session connection operations. Interface details are open. |
+| Canvases | Planned `canvas` and `browser` plugins: pages that the model makes, Chromium that it drives in the Mac app, and panels from MCP servers and plugins, through `Registry::canvas` and `canvas.*` calls on the session connection ([canvases](canvases.md), [browser canvas](browser.md)). |
 | Inspector | Desktop view over events and request recipes, using the session connection's inspection operations |
 | Linux sandbox, Docker | Executor plugins. Docker keeps the loop on the host and runs `docker exec` with the socket bind-mounted. |
 | Web interface | A plugin that serves a page on loopback and carries the messages of [`servo rpc`](rpc.md) to it ([web interface](web.md)) |

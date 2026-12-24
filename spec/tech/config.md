@@ -832,6 +832,11 @@ Future domains, owned by existing roadmap slices, are:
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default
   ([automations](automations.md#limits)).
 - **Web interface** (`F71`): the user-only `web.port`, 5470 by default ([web interface](web.md#commands)).
+- **Canvases** (`F68`, `F164`, `F165`): `canvas.sites` and `browser.sites`, maps from a site to `allow` or `deny`, and
+  `canvas.panels.<name>` with `sites` and `sessions`. Only the user's own config can allow, and a project can deny
+  ([canvases](canvases.md#sites), [browser canvas](browser.md#which-sites)).
+- **Listening in the sandbox** (`F166`): `sandbox.network.listen`, `"local"` by default, which a project can turn `"off"`, and
+  the user-only `sandbox.network.local_ports` ([executors](executors.md#listening-on-this-computer)).
 - **TUI:** `tui.components.titleline`/`statusline`
   (`F155`, [title and status rows](title-and-status-rows.md)) and the user-only
   `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)); the dedicated

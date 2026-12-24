@@ -136,10 +136,13 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Send a turn, inspect the result, and interrupt it from the browser.
   - [ ] Answer a question from a phone.
   - [ ] Refuse everyone else who can reach the address.
-- [ ] **M17 — Canvases.** Show pages, a browser, and panels beside the conversation. **Requires:** `F68`.
-  It needs a design first, for the Mac app and the web interface together.
+- [ ] **M17 — Canvases.** Show pages, a browser, and panels beside the conversation. **Requires:** `F68`, `F164`, `F165`, `F166`.
+  The designs are [canvases](../tech/canvases.md) and the [browser canvas](../tech/browser.md). Their tests are the acceptance test. Pages come first, then the browser, then panels. Letting commands listen on this computer (`F166`) needs no app and can come at any time before.
   **Exit gate:**
-  - [ ] Open a page the model made, a browser the model drives, and a panel from a plugin.
+  - [ ] Open a page the model made, point at something on it, and have the model change it.
+  - [ ] Have the model start a dev server in the sandbox, open it, find an error, and fix it, and take over once.
+  - [ ] Use a panel of an MCP server and one of a plugin.
+  - [ ] Show that a page that tries to send something away cannot, in the Mac app.
 - [ ] **M18 — Linux app.** Put the web interface in an app of its own on Linux. **Requires:** `F160`.
   **Exit gate:**
   - [ ] Install the app on Linux, and work in a session with notifications.

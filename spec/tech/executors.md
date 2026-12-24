@@ -73,6 +73,36 @@ pub trait ExecChild: Send {
 - In `allowlist` mode the executor starts a loopback HTTP/CONNECT proxy on an ephemeral `127.0.0.1` port and sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and their lower-case forms to `http://servo:<token>@127.0.0.1:<port>`, replacing inherited values and removing every case variant of `no_proxy`/`NO_PROXY`. Each command gets a random credential, attributed to its `command_id`, revoked when the command exits or if spawning it fails; a request without a valid credential gets `407`. The broker caps active handlers at 128, returning `503` and closing beyond the cap, caps request headers at 32 KiB, applies a 30-second read/write timeout to handler I/O, enforces deny-before-allow per destination without resolving a refused name, and denies resolved loopback, link-local, private, shared, unspecified, multicast, and broadcast addresses by default unless an allow rule names that IP literal (or `localhost` for a loopback address), checks IP-literal deny rules against every resolved address of a permitted destination before connecting, requires an allow rule with an explicit port for `CONNECT`, and limits a tunnel to 30 minutes. Upstream connections share a 30-second dial deadline, dialled in short slices that observe shutdown. The accept loop retries transient accept errors with bounded 20ms–500ms backoff and stops on shutdown. `CONNECT` is refused with `403` and audited whenever the policy has any non-IP-literal deny rule, because a tunnel cannot inspect the hostname inside TLS. Plain HTTP accepts only `http://` absolute-form, origin-form, or `*` targets with a valid `Host`, rejects unsupported targets and malformed headers with `400`, validates authority, rewrites `Host` to the checked destination, strips hop-by-hop and proxy headers (including `Connection`-listed tokens), forwards `Content-Length` or chunked bodies, rejects conflicting or unsupported framing (`400`/`501`), supports `Expect: 100-continue` by sending the interim response before relaying the body while rejecting other expectations with `417` and stripping `Expect` upstream, handles one request per client connection with `Connection: close`, and relays the response body after the request body finishes. Broker shutdown stops accepting, tracks and shuts down active client/upstream streams, waits boundedly for handlers, clears credentials and listener state, and clears handler timeouts around the stream copy. Only proxy-aware HTTP/HTTPS clients can use the allowlist; other network traffic fails closed.
 - Network denials are recorded as metadata only: timestamp, optional session id, optional `command_id`, host, port, and reason. No payload is recorded. The plugin redacts the destination host, reason, and command id through the session's `TextRedactor` before either the session event or audit line is written. The broker appends a JSON line (`event: "sandbox.network.denied"`) to the host-wide `<servo_home>/logs/network-denials.jsonl`, creating the parent as a private `0700` directory, requiring the audit parent to be a real directory, opening the file `0600` with `O_NOFOLLOW`, and forcing `0600` permissions; it also emits `plugin.event` with plugin `sandbox`, kind `network.denied`, and fields `{ts_ms, session_id?, command_id?, host, port, reason}`. A failed audit append reports a redacted warning through `AuditSink::warning` (the CLI commits a `session.warning` event with code `sandbox.audit`); a sink-less executor writes it to stderr instead of dropping it. The audit path defaults to that file under `<servo_home>/logs/`.
 
+## Listening on this computer
+
+Planned (`F166`), decided in [ADR-0087](../adr/0087-commands-may-listen-on-this-computer.md), waiting for the owner's
+approval. Today the modes `off` and `allowlist` refuse to let a command listen, so a dev server cannot start in the sandbox.
+
+- **Every sandboxed command may listen** in both modes, through `(allow network-bind (local ip "localhost:*"))` and
+  `(allow network-inbound (local ip "localhost:*"))`. `sandbox.network.listen` is `"local"` by default, and `"off"` keeps
+  today's behavior. A project can only turn it off.
+- **That rule does not keep others out.** On macOS 26.6 a program under it could listen on every address and on the
+  network's own, and was reached there. So while a command of a session runs, Servo looks once a second at what the
+  session's programs listen on. It knows them by their process group, and by `SERVO_SESSION_ID` in their environment when
+  their shell is gone.
+- **A program that listens beyond loopback is ended**, first asked to and after 2 seconds killed. The call's result gets
+  `Stopped: it listened on every address (port 3000), so others on your network could reach it. Start it on 127.0.0.1.` For
+  a job it is the reason the job ended. When the command is a well-known one, the option is named, as
+  `next dev -H 127.0.0.1`.
+- **Connecting to this computer stays refused.** `sandbox.network.local_ports`, a list such as `[3000, 5173]`, allows it for
+  those ports. It is for the user's own config only, and empty by default. A refusal is offered for a rerun as today.
+- **Servo's own port is refused both ways** in every mode and also when it is on that list, by the rules of the
+  [web interface](web.md#security).
+- **In the mode `open`** nothing changes: a command may listen anywhere, and nothing is ended.
+- **Without a sandbox** nothing is checked.
+- `Posture` reports `listen` and `local_ports`, and `servo doctor` names them.
+
+| Area | Cases for its tests |
+|---|---|
+| Listening | `127.0.0.1`, `::1`, every address in both forms, the network's address; port 0; Servo's port in each spelling; in a job, a call, and a program that left its shell; each mode; a project that turns it off and one that tries to turn it on |
+| Ending | A server that listens again; one that ignores being asked; one of another session, and the owner's own, which are left alone; the message in a call and in a job |
+| Connecting | A listed port, one that is not, Servo's port on the list, `::ffff:127.0.0.1` |
+
 ## Escalation on denial
 
 [ADR-0018](../adr/0018-sandbox-escalation-in-the-tool-path.md). The executor detects refusals and enforces grants; the core tool path asks and reruns. A `permission_request` hook can allow what was offered, or refuse, before anyone is asked.

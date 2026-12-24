@@ -328,10 +328,11 @@ tried on a real one before it is promised.
 2. The folders of Chrome, Edge, Brave, Arc, Firefox, and Safari are in the default
    `sandbox.read_deny`, since a key can be copied from them. They hold cookies as well, so this is
    worth having before the web interface.
-3. In `open` network mode the port can be neither listened on nor connected to. The rule is for
-   every address (`*:<port>`), because one for `localhost` was tried and lets `::ffff:127.0.0.1`
-   through. It covers the port in the config and those in `~/.servo/web`, read for each command. In
-   `allowlist` mode the broker refuses them, also when `localhost` is allowed.
+3. In every network mode the port can be neither listened on nor connected to. That matters in
+   `open`, and in the others once commands [may listen](executors.md#listening-on-this-computer).
+   The rule is for every address (`*:<port>`), because one for `localhost` was tried and lets
+   `::ffff:127.0.0.1` through. It covers the port in the config and those in `~/.servo/web`, read
+   for each command. In `allowlist` mode the broker refuses them, also when `localhost` is allowed.
 
 **Whoever answers at the port while Servo does not can keep the page.** This was tried: a page that
 another program served there once stayed in the browser, through a service worker, after the real
@@ -406,8 +407,10 @@ More rules:
 - **Agents**, as a tree, each of which can be opened, messaged, and stopped, and the background jobs.
 - **[Automations](automations.md)**, listed beside the sessions, once they are there (`F100`).
 
-Canvases (`F68`) get their own design. A browser inside a canvas is for the apps, since a page cannot
-hold one.
+[Canvases](canvases.md) (`F68`, `F165`) come after that: pages that the model makes and panels from
+plugins, in the same place as in the Mac app. What a [browser canvas](browser.md) did is listed in
+the conversation and not shown, since a page cannot hold a browser. They add one file, `/frame`,
+whose `frame-ancestors` is `'self'`.
 
 ## Failure modes
 

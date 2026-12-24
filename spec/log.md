@@ -87,6 +87,12 @@
 - `servo run --output-schema` returns an answer that fits a JSON Schema, or exits `6` (`S292`).
   The new `run.result` event ends the log and `--json`, with its sequence and time like every
   committed event ([visibility](tech/visibility.md#structured-answers)).
+- Drafted [canvases](tech/canvases.md) (`F68`, `F165`) and the [browser canvas](tech/browser.md) (`F164`), with
+  [ADR-0085](adr/0085-pages-and-panels-share-one-locked-frame.md) and
+  [ADR-0086](adr/0086-a-browser-the-model-drives-asks-for-each-site.md), and letting sandboxed commands
+  [listen on this computer](tech/executors.md#listening-on-this-computer) (`F166`,
+  [ADR-0087](adr/0087-commands-may-listen-on-this-computer.md)). The owner made the choices named in them and has not approved
+  the drafts. The frame of a page and the sandbox rule were tried on macOS 26.6. Nothing is built.
 
 ## 2026-12-23
 

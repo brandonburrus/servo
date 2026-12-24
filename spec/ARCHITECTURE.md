@@ -181,6 +181,6 @@ session connection has a loopback suite in one process and an end-to-end one acr
 
 ## Technical open questions
 
-- **Canvas and extension interfaces:** deferred to their design. They depend on how the plugin interfaces hold up.
+- **Canvas interfaces:** designed and not built ([canvases](tech/canvases.md), [browser canvas](tech/browser.md)). The contract for a plugin's own panel is tried on built-in plugins before external ones get it.
 - **Linux sandbox backend** (Landlock + seccomp vs bubblewrap): decide based on kernel support on the owner's machines.
 - **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins prove too slow or hard to distribute.
