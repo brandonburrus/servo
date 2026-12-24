@@ -38,7 +38,7 @@ pub(super) trait Decoder: Default + Send + 'static {
 
     /// The deltas of an answer the API refused to give, when it says so with the
     /// body of a failed response.
-    fn refusal(_body: &str) -> Option<Vec<ModelDelta>> {
+    fn refusal(_body: &str, _secrets: &EndpointSecrets) -> Option<Vec<ModelDelta>> {
         None
     }
 }
@@ -116,15 +116,15 @@ pub(super) async fn send<D: Decoder>(
         // almost always the URL. Name it here, where it is known.
         let url = secrets.scrub(&servo_agent_sdk::redacted_url(url));
         let raw = String::from_utf8_lossy(&body);
-        if let Some(deltas) = D::refusal(&raw) {
+        if let Some(deltas) = D::refusal(&raw, secrets) {
             return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok))));
         }
         let parsed = serde_json::from_str::<Value>(&raw).ok();
         let detail = parsed
             .as_ref()
             .and_then(|body| body.get("error")?.get("message")?.as_str())
-            .map(|message| excerpt(redact_error_text(secrets, message).as_bytes()))
-            .unwrap_or_else(|| excerpt(redact_error_text(secrets, &raw).as_bytes()));
+            .map(|message| error_excerpt(message, secrets))
+            .unwrap_or_else(|| error_excerpt(&raw, secrets));
         let detail = detail.trim();
         return Err(Error::Status {
             status: status.as_u16(),
@@ -735,6 +735,11 @@ pub(super) fn redact_error(error: Error, secrets: &EndpointSecrets) -> Error {
         Error::Other(text) => Error::Other(clean(&text)),
         _ => error,
     }
+}
+
+/// The start of what an endpoint said went wrong, without its credentials.
+pub(super) fn error_excerpt(text: &str, secrets: &EndpointSecrets) -> String {
+    excerpt(redact_error_text(secrets, text).as_bytes())
 }
 
 fn excerpt(body: &[u8]) -> String {

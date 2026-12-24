@@ -333,16 +333,6 @@ fn thinking_and_call_signatures_go_back_only_where_the_request_says_so() {
 }
 
 #[test]
-fn a_summary_kept_as_it_came_goes_back_as_it_came() {
-    let step = json!({"type": "thought", "signature": "s", "summary": [
-        {"type": "text", "text": "a"}, {"type": "text", "text": "b"}
-    ]});
-    let mut req = request(vec![assistant(vec![thought("ab", step.clone())])]);
-    req.replay_thinking = BTreeSet::from([0]);
-    assert_eq!(body(&req)["input"][0], step);
-}
-
-#[test]
 fn thinking_without_this_apis_signature_is_never_sent() {
     let mut req = request(vec![assistant(vec![
         AssistantBlock::reasoning("cut off", None),

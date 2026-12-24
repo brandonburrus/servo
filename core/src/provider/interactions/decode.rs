@@ -140,7 +140,7 @@ impl WireError {
             "api_error" => 500,
             "unimplemented" => 501,
             "service_unavailable" => 503,
-            "deadline_exceeded" => 504,
+            "deadline_exceeded" | "gateway_timeout" => 504,
             _ => return None,
         })
     }
@@ -197,16 +197,11 @@ impl Decoder {
                 }
             }
             Step::Thought { summary, signature } => {
+                // Only its text is kept, as from a stream. Anything else would sit
+                // beside the signature, where redaction does not look.
                 let text: String = summary.iter().map(text_of).collect();
                 thought(index, &text, None, out);
-                // The text is stored once, in the block. Only a summary that one
-                // text part cannot give back is kept beside it.
-                let kept = match summary.as_slice() {
-                    [] => None,
-                    [part] if *part == json!({ "type": "text", "text": text }) => None,
-                    _ => Some(summary),
-                };
-                sign(index, signature.as_deref(), kept, out);
+                sign(index, signature.as_deref(), out);
             }
             Step::FunctionCall {
                 id,
@@ -231,7 +226,7 @@ impl Decoder {
         match delta["type"].as_str() {
             Some("text") => self.text(index, text_of(delta), out),
             Some("thought_summary") => thought(index, text_of(&delta["content"]), None, out),
-            Some("thought_signature") => sign(index, delta["signature"].as_str(), None, out),
+            Some("thought_signature") => sign(index, delta["signature"].as_str(), out),
             Some("arguments_delta") => {
                 let arguments = delta["arguments"].as_str().unwrap_or_default();
                 if !arguments.is_empty() {
@@ -273,19 +268,11 @@ fn thought(index: u32, text: &str, opaque: Option<Value>, out: &mut Vec<ModelDel
     }
 }
 
-fn sign(
-    index: u32,
-    signature: Option<&str>,
-    summary: Option<Vec<Value>>,
-    out: &mut Vec<ModelDelta>,
-) {
+fn sign(index: u32, signature: Option<&str>, out: &mut Vec<ModelDelta>) {
     let Some(signature) = signature.filter(|signature| !signature.is_empty()) else {
         return;
     };
-    let mut step = json!({ "type": "thought", "signature": signature });
-    if let Some(summary) = summary {
-        step["summary"] = Value::Array(summary);
-    }
+    let step = json!({ "type": "thought", "signature": signature });
     thought(index, "", Some(step), out);
 }
 
@@ -331,7 +318,14 @@ impl http::Decoder for Decoder {
             }
             ("completed", _) => FinishReason::STOP.to_owned(),
             ("requires_action", _) => FinishReason::TOOL_CALLS.to_owned(),
-            (_, Some(error)) => return Err(error.in_stream()),
+            (status, Some(error)) => match error.in_stream() {
+                // Google does not say whether it names a limit it stopped at, so
+                // a code nothing is known about leaves the answer cut off.
+                ProviderError::Decode(_) if status == "incomplete" => {
+                    FinishReason::LENGTH.to_owned()
+                }
+                error => return Err(error),
+            },
             ("incomplete" | "requires_continuation", None) => FinishReason::LENGTH.to_owned(),
             ("" | "cancelled" | "failed", None) => return Err(WireError::default().in_stream()),
             (other, None) => label(other),
@@ -369,8 +363,9 @@ impl http::Decoder for Decoder {
     }
 
     /// Google does not say whether a blocked answer is an event or a response.
-    fn refusal(body: &str) -> Option<Vec<ModelDelta>> {
-        let error = error_of(body).filter(WireError::is_refusal)?;
+    fn refusal(body: &str, secrets: &EndpointSecrets) -> Option<Vec<ModelDelta>> {
+        let mut error = error_of(body).filter(WireError::is_refusal)?;
+        error.message = http::error_excerpt(&error.message, secrets);
         let mut decoder = Self {
             ending: Some(refused(error)),
             spoke: false,

@@ -202,6 +202,16 @@ fn a_failed_reply_is_an_error_with_the_code_it_came_with() {
 }
 
 #[test]
+fn an_incomplete_reply_with_an_unknown_reason_is_cut_off() {
+    let errors = json!([{"code": "some_limit", "message": "too much"}]);
+    let (deltas, ended) = stream(&[completed(json!({"status": "incomplete", "errors": errors}))]);
+    ended.expect("ends");
+    assert_eq!(finish(&deltas).0, "length");
+    let (_, ended) = stream(&[completed(json!({"status": "failed", "errors": errors}))]);
+    assert!(matches!(ended, Err(ProviderError::Decode(_))), "{ended:?}");
+}
+
+#[test]
 fn a_blocked_answer_is_a_refusal_wherever_it_is_said() {
     for code in [
         "safety",
@@ -218,15 +228,16 @@ fn a_blocked_answer_is_a_refusal_wherever_it_is_said() {
             stream(&[failure(code)]).0,
             stream(&[completed(ending.clone())]).0,
             Decoder::body(ending.to_string().as_bytes()).expect("an answer"),
-            Decoder::refusal(&body).expect("a refusal"),
+            Decoder::refusal(&body, &EndpointSecrets::default()).expect("a refusal"),
         ] {
             assert_eq!(deltas[0], ModelDelta::Text(TextDelta::new("no")), "{code}");
             assert_eq!(finish(&deltas).0, "refusal", "{code}");
         }
     }
-    assert!(Decoder::refusal("<html>").is_none());
+    let secrets = EndpointSecrets::default();
+    assert!(Decoder::refusal("<html>", &secrets).is_none());
     let other = json!({"error": {"code": "invalid_request", "message": "no"}});
-    assert!(Decoder::refusal(&other.to_string()).is_none());
+    assert!(Decoder::refusal(&other.to_string(), &secrets).is_none());
 }
 
 #[test]
@@ -352,15 +363,23 @@ fn a_whole_reply_decodes_like_a_streamed_one() {
     assert!(Decoder::body(b"<html>").is_err());
 }
 
+/// Redaction reads a block's text and not its provider data, and a summary can nest
+/// deeper than a log can be read back.
 #[test]
-fn a_summary_in_several_parts_is_kept_as_it_came() {
+fn only_the_text_of_a_summary_is_kept() {
     let step = json!({"type": "thought", "signature": "sig", "summary": [
-        {"type": "text", "text": "a"}, {"type": "text", "text": "b"}
+        {"type": "text", "text": "a", "note": "n"},
+        {"type": "image", "data": "aGk=", "mime_type": "image/png"},
+        {"type": "text", "text": "b"},
+        [[["deep"]]],
     ]});
+    let signed = Some(json!({"type": "thought", "signature": "sig"}));
+    let expected = [thinking(0, "ab", None), thinking(0, "", signed)];
     let body = json!({"status": "completed", "steps": [step]}).to_string();
-    let deltas = Decoder::body(body.as_bytes()).expect("decodes");
-    assert_eq!(deltas[0], thinking(0, "ab", None));
-    assert_eq!(deltas[1], thinking(0, "", Some(step)));
+    let whole = Decoder::body(body.as_bytes()).expect("decodes");
+    assert_eq!(whole[..2], expected);
+    let start = json!({"event_type": "step.start", "index": 0, "step": step});
+    assert_eq!(stream(&[start]).0, expected);
 }
 
 #[test]

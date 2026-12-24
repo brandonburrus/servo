@@ -152,7 +152,8 @@ async fn a_bad_key_is_reported_without_it_and_a_busy_api_is_tried_again() {
 
 #[tokio::test]
 async fn an_answer_blocked_with_a_status_is_a_refusal() {
-    let body = json!({"error": {"code": "safety", "message": "Blocked."}});
+    let message = "Blocked, key-test.";
+    let body = json!({"error": {"code": "safety", "message": message}});
     let (base_url, _server) =
         serve_once("400 Bad Request", "application/json", body.to_string()).await;
     let deltas: Vec<_> = send(&subject(&base_url), json!({}))
@@ -161,7 +162,11 @@ async fn an_answer_blocked_with_a_status_is_a_refusal() {
         .into_iter()
         .collect::<Result<_>>()
         .expect("no error");
-    assert_eq!(deltas[0], ModelDelta::Text(TextDelta::new("Blocked.")));
+    let ModelDelta::Text(said) = &deltas[0] else {
+        panic!("{deltas:?}")
+    };
+    assert!(said.text.starts_with("Blocked, "), "{said:?}");
+    assert!(!said.text.contains("key-test"), "{said:?}");
     assert_eq!(reason(&deltas), FinishReason::REFUSAL);
 }
 

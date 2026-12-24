@@ -306,15 +306,13 @@ fn wire_arguments(raw: &str) -> Value {
     }
 }
 
-/// One thought as it came. `None` for thinking that is not this API's.
+/// One thought with its signature. `None` for thinking that is not this API's.
 fn wire_thought(thought: &ReasoningBlock) -> Option<Value> {
     let mut step = thought.opaque.as_ref()?.value().as_object()?.clone();
     if step.get("type")? != "thought" {
         return None;
     }
-    if !step.contains_key("summary")
-        && let Some(part) = text_part(&thought.text)
-    {
+    if let Some(part) = text_part(&thought.text) {
         step.insert("summary".to_owned(), json!([part]));
     }
     Some(Value::Object(step))

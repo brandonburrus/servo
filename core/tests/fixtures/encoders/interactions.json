@@ -59,17 +59,7 @@
         "text": "ab",
         "opaque": {
          "type": "thought",
-         "signature": "s2",
-         "summary": [
-          {
-           "type": "text",
-           "text": "a"
-          },
-          {
-           "type": "text",
-           "text": "b"
-          }
-         ]
+         "signature": "s2"
         }
        },
        {
@@ -121,7 +111,7 @@
    },
    "expected": {
     "1": {
-     "body": "{\"generation_config\":{\"thinking_level\":\"high\",\"thinking_summaries\":\"auto\"},\"input\":[{\"content\":[{\"text\":\"look\",\"type\":\"text\"}],\"type\":\"user_input\"},{\"signature\":\"s1\",\"summary\":[{\"text\":\"hm\",\"type\":\"text\"}],\"type\":\"thought\"},{\"content\":[{\"text\":\"Looking.\",\"type\":\"text\"}],\"type\":\"model_output\"},{\"arguments\":{\"command\":\"ls\"},\"id\":\"call_1\",\"name\":\"bash\",\"signature\":\"c1\",\"type\":\"function_call\"},{\"call_id\":\"call_1\",\"name\":\"bash\",\"result\":[{\"text\":\"a.txt\",\"type\":\"text\"}],\"type\":\"function_result\"},{\"signature\":\"s2\",\"summary\":[{\"text\":\"a\",\"type\":\"text\"},{\"text\":\"b\",\"type\":\"text\"}],\"type\":\"thought\"},{\"arguments\":{\"command\":\"cat a.txt\"},\"id\":\"call_2\",\"name\":\"bash\",\"type\":\"function_call\"},{\"call_id\":\"call_2\",\"is_error\":true,\"name\":\"bash\",\"result\":[{\"text\":\"no such file\",\"type\":\"text\"}],\"type\":\"function_result\"}],\"model\":\"test-model\",\"store\":false,\"stream\":true,\"system_instruction\":\"You are servo.\",\"tools\":[{\"description\":\"Run a command.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"},\"type\":\"function\"}]}"
+     "body": "{\"generation_config\":{\"thinking_level\":\"high\",\"thinking_summaries\":\"auto\"},\"input\":[{\"content\":[{\"text\":\"look\",\"type\":\"text\"}],\"type\":\"user_input\"},{\"signature\":\"s1\",\"summary\":[{\"text\":\"hm\",\"type\":\"text\"}],\"type\":\"thought\"},{\"content\":[{\"text\":\"Looking.\",\"type\":\"text\"}],\"type\":\"model_output\"},{\"arguments\":{\"command\":\"ls\"},\"id\":\"call_1\",\"name\":\"bash\",\"signature\":\"c1\",\"type\":\"function_call\"},{\"call_id\":\"call_1\",\"name\":\"bash\",\"result\":[{\"text\":\"a.txt\",\"type\":\"text\"}],\"type\":\"function_result\"},{\"signature\":\"s2\",\"summary\":[{\"text\":\"ab\",\"type\":\"text\"}],\"type\":\"thought\"},{\"arguments\":{\"command\":\"cat a.txt\"},\"id\":\"call_2\",\"name\":\"bash\",\"type\":\"function_call\"},{\"call_id\":\"call_2\",\"is_error\":true,\"name\":\"bash\",\"result\":[{\"text\":\"no such file\",\"type\":\"text\"}],\"type\":\"function_result\"}],\"model\":\"test-model\",\"store\":false,\"stream\":true,\"system_instruction\":\"You are servo.\",\"tools\":[{\"description\":\"Run a command.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"},\"type\":\"function\"}]}"
     }
    }
   },
