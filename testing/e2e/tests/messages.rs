@@ -90,7 +90,10 @@ fn a_session_keeps_its_thinking_recovers_from_a_refusal_and_can_be_inspected() {
             reasoning: Some("look first".to_owned()),
             tool_calls: vec![ToolCall {
                 name: "bash".to_owned(),
-                arguments: json!({"command": "echo from-the-shell"}),
+                arguments: json!({
+                    "command": "echo from-the-shell",
+                    "description": "Print a word",
+                }),
             }],
             ..Reply::default()
         },
@@ -140,6 +143,12 @@ fn a_session_keeps_its_thinking_recovers_from_a_refusal_and_can_be_inspected() {
         "the thought comes before the call it led to: {second}"
     );
     assert_eq!(second["messages"][2]["content"][0]["type"], "tool_result");
+    let result = &second["messages"][2]["content"][0];
+    assert_ne!(result["is_error"], true, "{result}");
+    assert!(
+        result["content"].to_string().contains("from-the-shell"),
+        "the command ran: {result}"
+    );
     let marker = json!({"type": "ephemeral", "ttl": "1h"});
     assert_eq!(second["cache_control"], marker);
     assert_eq!(second["system"][0]["cache_control"], marker);
