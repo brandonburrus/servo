@@ -357,7 +357,8 @@ Failure never allows.
   `TEMP`, `USER`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `SYSTEMROOT`, `PATHEXT`).
   Exit 0 parses JSON stdout (blank or non-JSON stdout is success); exit 2 on a
   block-capable event blocks with a bounded stderr reason, and any other exit is
-  a non-blocking handler error. HTTP handlers POST the redacted payload to an
+  a non-blocking handler error. A handler may answer without reading the payload
+  ([ADR-0090](../adr/0090-a-hook-may-answer-without-reading-its-input.md)). HTTP handlers POST the redacted payload to an
   `https` URL or a loopback `http` URL with only configured headers, ignore proxy
   environment variables and redirects, parse JSON on 2xx, and treat non-2xx or
   transport failures as non-blocking handler errors. `headers` values are either

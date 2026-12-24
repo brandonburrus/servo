@@ -51,7 +51,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Accepted, builds on 0036 | 2026-12-21 |
 | 0038 | [Publish the jobs plugin](0038-publish-the-jobs-plugin.md) | Accepted, amends 0013, amended by 0040 | 2026-12-21 |
 | 0039 | [Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain](0039-lazy-keychain-and-plugin-statuses.md) | Accepted | 2026-12-21 |
-| 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Accepted, amends 0013, 0017, 0038 | 2026-12-21 |
+| 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Accepted, amends 0013, 0017, 0038, amended by 0090 | 2026-12-21 |
 | 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Accepted, amends 0011, amended by 0053 | 2026-12-18 |
 | 0042 | [The workspace manifests define the published crate set](0042-published-set-from-manifests.md) | Accepted | 2026-12-20 |
 | 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056, 0065, 0072 | 2026-12-21 |
@@ -96,3 +96,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0086 | [A browser the model drives asks for each site](0086-a-browser-the-model-drives-asks-for-each-site.md) | Accepted | 2026-12-24 |
 | 0087 | [A job may listen on a port that the owner allowed](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md) | Accepted, amends 0015 | 2026-12-24 |
 | 0088 | [The Linux app is Electron, and starts servo rpc instead of a server](0088-the-linux-app-is-electron-and-needs-no-server.md) | Accepted, amends 0081 | 2026-12-24 |
+| 0090 | [A hook may answer without reading its input](0090-a-hook-may-answer-without-reading-its-input.md) | Accepted, amends 0040 | 2026-12-24 |

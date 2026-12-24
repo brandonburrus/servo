@@ -96,6 +96,8 @@
   [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)). The frame of a page and the sandbox rule were tried on macOS 26.6. Nothing is built.
 - The owner approved the [Linux app](tech/linux-app.md) (`F160`, `F167`) with [ADR-0088](adr/0088-the-linux-app-is-electron-and-needs-no-server.md): Electron,
   a `.deb` without a signature, and no server. Nothing was tried on Linux.
+- A command hook that exits without reading its input is judged by its exit code and output, so its block or deny is no
+  longer dropped at random ([ADR-0090](adr/0090-a-hook-may-answer-without-reading-its-input.md)).
 
 ## 2026-12-23
 

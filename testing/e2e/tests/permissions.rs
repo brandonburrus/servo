@@ -648,14 +648,13 @@ fn a_bad_entry_stops_the_start_and_names_its_key() {
 #[test]
 fn a_hook_can_refuse_or_allow_once_and_a_projects_cannot_allow() {
     let handler = |decision: &str| {
-        // The handler reads its input first. One that exits without reading can close
-        // the pipe before Servo has written to it, which is an error and no answer.
+        // It answers without reading its input, which must not cost it the answer.
         json!({"hooks": {"handlers": [{
             "event": "permission_request",
             "type": "command",
             "command": "/bin/sh",
             "args": ["-c", format!(
-                "cat >/dev/null; echo '{{\"hookSpecificOutput\":{{\"permissionDecision\":\"{decision}\",\
+                "echo '{{\"hookSpecificOutput\":{{\"permissionDecision\":\"{decision}\",\
                  \"permissionDecisionReason\":\"the hook says so\"}}}}'"
             )],
         }]}})
@@ -686,7 +685,7 @@ fn a_hook_can_refuse_or_allow_once_and_a_projects_cannot_allow() {
     let fails = World::new(
         &with(json!({"hooks": {"handlers": [{
             "event": "permission_request", "type": "command", "command": "/bin/sh",
-            "args": ["-c", "cat >/dev/null; exit 1"],
+            "args": ["-c", "exit 1"],
         }]}})),
         &["touch made"],
     );
