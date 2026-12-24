@@ -50,6 +50,15 @@
   each new API and how each API's errors become kinds, five of them new. Without a decision needed: a
   fork is trusted as any linked worktree is, trimming spares what `/diff` compares with, and
   `--on-ask wait` needs `--detach`.
+- Drafted [distribution and updates](tech/distribution.md) (`F75`, `F76`, with `S711` and `S712`) and
+  [ADR-0081](adr/0081-release-binaries-built-in-ci.md). CI builds four binaries from the release tag into
+  a draft that `/release` checks and publishes, a script installs one, `servo update` replaces it after
+  checking the release's checksums, and the terminal looks for a newer version once a day. Nothing is
+  built.
+- Drafted a [GitHub Action](tech/github-action.md) (`F156`, `S713` to `S716`, no priority set). It runs a task
+  in a workflow with the Servo of the same version, refuses a run that an outsider started or whose code is not
+  the repository's own, and returns outputs and a patch that a second job without a model can post. A built-in
+  pull request review, `@servo` in comments, and a Marketplace repository are parked.
 
 ## 2026-12-23
 

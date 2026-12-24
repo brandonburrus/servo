@@ -221,6 +221,8 @@ ref. It builds `docs/dist` and publishes it with GitHub Pages actions to the
 `github-pages` environment. The custom domain comes from `docs/public/CNAME`;
 repository Pages settings must keep `getservo.dev` as the custom domain.
 
+The site will also serve `install.sh` (`F75`, [distribution and updates](distribution.md#the-install-script)).
+
 ## Out of scope
 
 - Auto-generated Rust API docs in the site; the SDK reference is hand-curated

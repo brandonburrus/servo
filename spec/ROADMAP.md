@@ -129,7 +129,7 @@ Every open feature, by priority, with deferred ones last:
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F64](roadmap/open/e06-evals.md) | Performance evidence | P2 | M13 |  |
 | [F75](roadmap/open/e10-release.md) | Distribution and first run | P2 | M13 |  |
-| [F76](roadmap/open/e10-release.md) | Self-update | P2 | M13 | `F75` |
+| [F76](roadmap/open/e10-release.md) | Self-update | P2 | M13 | `F75`, `F136` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F155](roadmap/open/e03-tui.md) | Configurable title and status rows | P3 | M12 |  |
@@ -163,6 +163,7 @@ Every open feature, by priority, with deferred ones last:
 | [F57](roadmap/open/e05-plugins.md) | Language-server integration (deferred) |  |  |  |
 | [F116](roadmap/open/e03-tui.md) | Plan mode (deferred) |  |  |  |
 | [F134](roadmap/open/e04-execution.md) | Interactive programs (deferred) |  |  |  |
+| [F156](roadmap/open/e10-release.md) | GitHub Action |  |  | `F75`, `F91` |
 <!-- /generated:open -->
 
 Each count links to the file that holds those features:
@@ -179,7 +180,7 @@ Each count links to the file that holds those features:
 | E7 | Desktop App | [4](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [1](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [4](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->
@@ -218,6 +219,9 @@ decision before it becomes a feature.
 - **Provider model variants.** A `#variant` model suffix is not adopted. One
   reasoning level per turn (`F87`) carries this intent; a provider-specific
   preset list is not planned.
+- **More from the GitHub Action.** The action (`F156`) runs a task and has no priority yet. A built-in
+  pull request review is parked, and so are answering `@servo` in comments and a repository of its
+  own for GitHub's Marketplace. The owner wants the last one later.
 - **Shell completions and feedback upload.** Not scheduled. `F90` covers
   diagnostics only.
 - **Standing goals.** A `/goal`-style objective that keeps working across turns

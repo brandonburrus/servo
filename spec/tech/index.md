@@ -40,5 +40,7 @@ the topic that owns the contract you are changing.
 
 ## Delivery
 
+* [Distribution and updates](distribution.md) - The planned release binaries, install script, servo update command, and daily version check: how each file is built, checked, and put in place, and what is never replaced.
+* [GitHub Action](github-action.md) - The planned GitHub Action: running a Servo task in a workflow, who may start it, what it can reach on a runner, and how its answer and changes get back to the repository.
 * [Quality gates](quality.md) - Performance targets, failure modes and recovery, security posture, testing strategy, and rollout with observability.
 * [Documentation site](docs-site.md) - The public docs site at getservo.dev: content model, versioned archives, search, validation, and GitHub Pages deployment.
