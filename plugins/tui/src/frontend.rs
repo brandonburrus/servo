@@ -1591,7 +1591,7 @@ async fn attending<T>(shared: &Shared, label: &str, work: impl Future<Output = T
             tick.tick().await;
             {
                 let mut app = shared.app();
-                if began.elapsed() >= NOTICE {
+                if began.elapsed() >= NOTICE && !shared.asking() {
                     app.activity.get_or_insert_with(|| label.to_owned());
                 }
                 app.spin();
