@@ -208,7 +208,7 @@ impl Worktrees {
             return Err(Fail::new(
                 format!("session {id} (process {pid}) works in {}", path.display()),
                 "close that session first; to remove this session's own worktree, \
-                 switch away with /new",
+                 switch away with /worktree new or /resume",
             ));
         }
         let dirty = git::dirty_files(&path, true).map_err(refused)?;
@@ -305,8 +305,7 @@ impl Worktrees {
         let root = self.root()?;
         // Read before anything is created: a trust store that cannot be read
         // fails closed, and it should fail before it leaves a checkout behind.
-        let source_content = ProjectContent::resolve(source).map_err(trust_fail)?;
-        let trusted = self.trust.status(&source_content).map_err(trust_fail)?;
+        self.trust.roots().map_err(trust_fail)?;
         // The plugin is known enabled here: `self.root()` above already refused
         // a disabled one, so the settings this falls back from are never read.
         let prefix = self
@@ -322,8 +321,14 @@ impl Worktrees {
                 return Ok(None);
             };
             // Inheritance covers a worktree of a trusted main checkout without a
-            // grant. A source that is itself a granted worktree does not reach it.
-            if trusted && target.digest() == source_content.digest() {
+            // grant. A source granted for itself does not reach it, and only that
+            // grant is copied: read now, since it may have been revoked while git
+            // ran, and never an inherited decision, which would outlive a revoke
+            // of the checkout it came from.
+            let source = ProjectContent::resolve(source)?;
+            if target.digest() == source.digest()
+                && self.trust.standing(&source)? == Standing::Granted
+            {
                 self.trust.grant(&target)?;
                 return Ok(None);
             }

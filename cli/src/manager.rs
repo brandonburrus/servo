@@ -943,9 +943,11 @@ impl Manager {
                 "set the reasoning effort again in the new worktree session, then retry",
             ));
         }
+        let note = made.lines().join("\n");
+        opened.warnings.extend(made.untrusted);
         Ok(Move::Moved {
             opened: Box::new(opened),
-            note: made.lines().join("\n"),
+            note,
         })
     }
 }

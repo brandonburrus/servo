@@ -5023,6 +5023,46 @@ fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// An automatic worktree that does not come out trusted says which file differs,
+/// as the one `/worktree new` makes does: here the checkout's skill has an edit
+/// that was trusted but never committed.
+#[test]
+fn an_automatic_worktree_that_is_not_trusted_says_why() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    let skill = repo.join(".agents/skills/hello");
+    for directory in [&home.join(".servo"), &skill] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{ "worktree": { "auto": true } }"#,
+    )
+    .expect("a user config");
+    let write = |body: &str| {
+        let skill_file = format!("---\nname: hello\ndescription: Say hello.\n---\n{body}\n");
+        std::fs::write(skill.join("SKILL.md"), skill_file).expect("a skill");
+    };
+    write("Say hello.");
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git_in(&repo, &["add", ".agents"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    write("Say hello twice.");
+    let mock = Mock::start(vec![saying("answered in the worktree")]);
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "hello", "answered in the worktree");
+    // One word of the warning, which no wrap can split.
+    surface.wait_for("differs");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// With `worktree.auto` on, a command typed before the first prompt settles where
 /// the session belongs first: it runs in the worktree, and the prompt that follows
 /// is sent in the same session, so the model is told what the command printed.
