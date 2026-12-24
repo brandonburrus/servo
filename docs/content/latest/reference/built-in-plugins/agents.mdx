@@ -144,6 +144,11 @@ When the agent ends:
    for a follow-up until the session ends, when the worktree is removed and the
    branch kept.
 
+The command is a `git cherry-pick`. It is a `git apply` when the agent started from
+uncommitted changes, or merged or rewrote commits. It names commits by their whole
+IDs and turns off git's replacement refs, because an agent can write tags, branches,
+and refs that would make a shorter form point at something else.
+
 A worktree that holds an ignored file, such as `.env`, is kept and named, because no
 commit has that file. A directory that is ignored as a whole, such as `target/`,
 counts as build output and does not keep it. The commit the agent started from

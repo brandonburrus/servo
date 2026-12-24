@@ -61,7 +61,7 @@ your request. To start one without the model, write the task yourself:
 </Prompt>
 
 It then works like any other agent. You can
-[follow and redirect it](/docs/use/agents/#follow-and-redirect-them) in `/agents`,
+[watch and message it](/docs/use/agents/#watch-and-message-agents) in `/agents`,
 and its answer arrives in your conversation.
 
 ## Choose what it can do
@@ -163,7 +163,7 @@ stopped it.
 | Your agent is not in `/agents list` | Servo could not use the file. The warning at startup names the file and the problem. For a project's agent, trust the project first. |
 | `no agent definition is called ...` | The message lists the names there are. Servo goes by the `name` field and ignores the file's name. |
 | `... asks for the model sonnet, which has no provider` | Add the short name to `agents.models`, or write `provider/model` in the file. |
-| A read-only agent is refused | Nothing on this system can enforce it, which is the case on Linux. See [Let one look without touching](/docs/use/agents/#let-one-look-without-touching). |
+| A read-only agent is refused | Nothing on this system can enforce it, which is the case on Linux. See [Take away write access](/docs/use/agents/#take-away-write-access). |
 | The model never picks it | Say when to use it in the description, or ask for it by name. |
 
 ## Recap
