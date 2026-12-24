@@ -159,7 +159,7 @@
       "description": "Soft limits that warn.",
       "properties": {
         "system_prompt_warn_limit": {
-          "default": 4000,
+          "default": 10000,
           "description": "Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed.",
           "minimum": 0,
           "type": "integer"
@@ -315,7 +315,7 @@
           "type": "object"
         },
         "max_context_read_lines": {
-          "description": "The most lines of one file that are read. Default: 300.",
+          "description": "The most lines of one file that are read. Default: 200.",
           "format": "uint",
           "minimum": 1,
           "type": [
@@ -324,7 +324,7 @@
           ]
         },
         "max_context_read_tokens": {
-          "description": "The most of one file that is read, in estimated tokens. Default: 1500.",
+          "description": "The most of one file that is read, in estimated tokens. Default: 3500.",
           "format": "uint",
           "minimum": 1,
           "type": [

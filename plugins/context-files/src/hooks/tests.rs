@@ -527,6 +527,7 @@ proptest! {
             Excerpt {
                 text: body.clone(),
                 total: body.len() as u64,
+                cut: None,
             },
         )];
         let rendered = render(&output, root, &fresh, &[]);

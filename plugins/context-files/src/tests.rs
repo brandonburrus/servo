@@ -30,8 +30,8 @@ fn defaults_load_the_five_files_and_both_rule_directories() {
         ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md"]
     );
     assert!(resolved.read_nested);
-    assert_eq!(resolved.limits, Limits::new(1500, 300));
-    assert_eq!(resolved.limits.bytes, 6000);
+    assert_eq!(resolved.limits, Limits::new(3500, 200));
+    assert_eq!(resolved.limits.bytes, 14_000);
     assert_eq!(resolved.rule_directories, [".cursor/rules"]);
     assert_eq!(resolved.instruction_directories, [".github/instructions"]);
 }

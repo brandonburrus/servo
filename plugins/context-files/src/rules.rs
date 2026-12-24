@@ -58,6 +58,8 @@ pub(crate) struct Rule {
     pub(crate) body: String,
     /// How long the whole body is, so a cut one can say so.
     pub(crate) body_total: u64,
+    /// How many lines the whole body has, for the same reason.
+    pub(crate) body_lines: u64,
 }
 
 impl Rule {
@@ -102,13 +104,17 @@ pub(crate) fn load(root: &Path, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<
                 path,
                 reason: "not readable text".to_owned(),
             }),
-            Some((text, total)) => match parse(&text, kind) {
-                Ok((mode, body, front)) => rules.push(Rule {
-                    path,
-                    mode,
-                    body,
-                    body_total: total.saturating_sub(front as u64),
-                }),
+            Some((text, total, lines)) => match parse(&text, kind) {
+                Ok((mode, body, front)) => {
+                    let front_lines = text[..front.min(text.len())].lines().count() as u64;
+                    rules.push(Rule {
+                        path,
+                        mode,
+                        body,
+                        body_total: total.saturating_sub(front as u64),
+                        body_lines: lines.saturating_sub(front_lines),
+                    });
+                }
                 Err(reason) => problems.push(Problem { path, reason }),
             },
         }

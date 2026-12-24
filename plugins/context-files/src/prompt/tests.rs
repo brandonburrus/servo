@@ -48,26 +48,30 @@ async fn the_nested_line_follows_read_nested() {
         .await
         .unwrap()
         .text;
-    assert!(on.contains("exist in subdirectories"));
-    assert!(on.contains("attached to a command's output"));
-    let off = RootFiles(config(serde_json::json!({ "read_nested": false })))
-        .render(&env(dir.path()))
-        .await
-        .unwrap()
-        .text;
-    assert!(off.contains("Read the one in a directory"));
+    assert!(on.contains(
+        "Context files in subdirectories are auto-attached to a bash command's output \
+         the first time it touches that directory."
+    ));
+    assert_eq!(
+        RootFiles(config(serde_json::json!({ "read_nested": false })))
+            .render(&env(dir.path()))
+            .await,
+        None,
+        "no nested hint when nothing attaches"
+    );
 }
 
 #[tokio::test]
 async fn an_oversize_file_says_where_the_rest_is() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("AGENTS.md"), "y".repeat(9000)).unwrap();
+    let long: String = (1..=300).map(|n| format!("line {n}\n")).collect();
+    fs::write(dir.path().join("AGENTS.md"), long).unwrap();
     let text = RootFiles(config(serde_json::json!({})))
         .render(&env(dir.path()))
         .await
         .unwrap()
         .text;
-    assert!(text.contains("[truncated: shown 6000 of 9000 bytes; read AGENTS.md for the rest]"));
+    assert!(text.contains("[truncated: shown 200 of 300 lines; read AGENTS.md for the rest]"));
 }
 
 #[tokio::test]
@@ -143,14 +147,17 @@ async fn no_rules_contributes_nothing() {
 #[tokio::test]
 async fn a_block_names_the_context_files_it_loaded() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("AGENTS.md"), "y".repeat(9000)).unwrap();
+    fs::write(dir.path().join("AGENTS.md"), "y".repeat(20_000)).unwrap();
     let block = RootFiles(config(serde_json::json!({})))
         .render(&env(dir.path()))
         .await
         .unwrap();
     assert_eq!(
         block.instructions,
-        [InstructionSource::new("AGENTS.md", "files", "context_file", 9000).with_truncated(true)]
+        [
+            InstructionSource::new("AGENTS.md", "files", "context_file", 20_000)
+                .with_truncated(true)
+        ]
     );
 }
 
