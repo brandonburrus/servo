@@ -93,8 +93,8 @@ item rather than being ignored or mistaken for plugin ids. For example:
 }
 ```
 
-`providers.openai.credential` is refused with a hint pointing to credential
-references (`F13`/`S362`); `caching.mode` is read (`F102`/`S348`) and so are the
+`providers.openai.credential` is refused with a hint naming `api_key_env` and
+`api_key_secret`, the two ways to name a provider's key; `caching.mode` is read (`F102`/`S348`) and so are the
 cache rates beside it (`F118`/`S468`). `jobs` is a top-level plugin entry owned by
 the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 
@@ -742,8 +742,8 @@ Future domains, owned by existing roadmap slices, are:
   `permissions.rules` list, which today's build still names in its hint.
 - **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
   plugin entry, described in [voice input](voice.md).
-- **Providers and models** (`F13`/`F87`/`F112`/`F118`): credential
-  references. Explicit provider and model
+- **Providers and models** (`F13`/`F87`/`F112`/`F118`): no credential key is planned
+  beyond `api_key_env` and `api_key_secret`, which ship. Explicit provider and model
   `pricing` already ships (`F12`/`S31`): user-only, USD per million tokens, both
   rates required, with cache rates beside `caching.mode` (`F118`/`S468`).
   Reasoning defaults and `capabilities.reasoning.efforts` already ship (`F87`):

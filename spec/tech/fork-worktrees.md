@@ -97,6 +97,13 @@ record files and one to restore them.
   merged, and could commit a decrypted file.
 - **It runs in the session's sandbox**, able to write only to that store. Git runs the repository's
   configured filters, and one could be a script in the project that the model has changed.
+- **The store is in the plugin's own state folder**, which the sandbox lets no command write
+  ([executors](executors.md#macos-containment)). So a spawn that a plugin starts itself may name one folder
+  inside that plugin's state folder as writable, for that spawn only. The host checks that the folder is
+  the plugin's own, a `bash` call cannot ask for one, and it is never offered when a refused command is
+  asked about. This is an addition to `SpawnSpec` and to the `macos` profile.
+- **It needs to be told that a turn ended.** Only the hooks a user configures have that point today. The
+  typed hook comes with [agent visibility](visibility.md) (`F125`), which takes its own snapshots then.
 - The next command waits for it. After 10 seconds it is given up, and that turn is not known.
 - Only top-level sessions take them. A fork copies those of the turns it keeps, so it can be forked at
   an old turn too.

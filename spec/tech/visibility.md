@@ -209,7 +209,7 @@ delays, and wording.
 
 | Event | Fires when |
 |---|---|
-| `needs_you` | A question, a permission request, or a sandbox rerun waits for an answer, from this session or an agent |
+| `needs_you` | A question or a permission request waits for an answer, from this session or an agent, or a sandbox rerun from this session. An agent's sandbox rerun never waits: the headless policy answers it ([subagents](subagents.md)) |
 | `error` | A turn fails, or a limit or a hook fault stops it |
 | `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work since the owner's last message took at least `min_work_s` |
 

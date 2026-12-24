@@ -97,7 +97,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Run in `auto`, with an ordinary model and with a decision model, and see which commands were held back or asked about and why.
   - [x] Accept images and PDFs. ([E2E](../../testing/e2e/tests/attach.rs))
 - [ ] **M12 — Session management.** Find, inspect, and steer sessions, and write prompts faster. **Requires:** `F8`, `F23`, `F26`, `F34`, `F90`, `F93`, `F128`, `F135`.
-  The designs so far are [fork worktrees](../tech/fork-worktrees.md), [named shells](../tech/named-shells.md), [storage and memory limits](../tech/storage.md), and the [session library](../tech/session-library.md). Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it.
+  The designs so far are [fork worktrees](../tech/fork-worktrees.md), [named shells](../tech/named-shells.md), [storage and memory limits](../tech/storage.md), the [session library](../tech/session-library.md), and [voice input](../tech/voice.md). Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it.
   **Exit gate:**
   - [ ] Search past prompts and sessions, and export, archive, and delete a session.
   - [ ] Edit what the model sees from `/inspect`.

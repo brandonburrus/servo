@@ -17,9 +17,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
   - [ ] **S559** — Choose a provider's API and URL by model, with `api_by_model` and `base_url_by_api`, so a gateway serves each model over its maker's API.
   - [ ] **S360** — Provide `servo provider ls|show|add|rm|test` for scripts, asking nothing and never printing a key or taking one as an argument.
-  - [ ] **S361** — Give the surface the same operations with `/provider`, applying a change to the open session.
+  - [ ] **S361** — List providers and add, remove, and test one with `/provider`, applying a change to the open session at once.
   - [ ] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
-  - [ ] **S363** — Refuse provider definitions lacking a build implementation or colliding with configured names.
+  - [ ] **S363** — Refuse a scripted `servo provider add` whose API no enabled plugin implements or whose name is already configured, and offer `<name>-2` in the guided setup.
   - [ ] **S364** — Open a searchable picker with `/model`, grouped by provider, with window, price, and effort levels, and nothing guessed.
 - [ ] **F23 — Session library** (M12) (P2) (after `F19`, `F37`, `F139`) ([spec](../../tech/session-library.md))
   - [ ] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/sessions`, and open a session at the match, with no index.

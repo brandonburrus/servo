@@ -44,7 +44,7 @@ decide it.
 | `PERF-1`, I/O on the runtime thread (what is left) | The runtime waits on each log append (about 0.003 ms an event, plus one 4.6 ms flush a turn). | Waiting keeps commit-before-broadcast. | No trigger was recorded. |
 | `PERF-7`, request copies (what is left) | Each request hook copies the request (estimated 5 to 15 ms at 10,000 messages). | Changing it breaks the SDK. | No trigger of its own was recorded; [ADR-0052](0052-sdk-contract-shape.md) holds the one for the other copies. |
 | `PERF-12`, repeated startup work (what is left) | Each child session still reads config and registers the plugins (26 to 31 ms a spawn). | Plugins hold session state, so a child cannot share its parent's set. | No trigger was recorded. |
-| `BLD-1`, advisory CI jobs (what is left) | The `Dependency audit`, `macOS`, and `Docs` CI jobs stay advisory: the ruleset on `main` requires only `Format`, `Lint`, `Test`, and `End-to-end`. | The owner decided on 2026-12-20 to leave them advisory. | The owner decides otherwise; no other trigger was recorded. |
+| `BLD-1`, advisory CI jobs (what is left) | The `Dependency audit` CI job stays advisory: the ruleset on `main` requires `Format`, `Lint`, `Spec`, `Test`, `End-to-end`, `macOS`, `Docs`, and `CodeQL`. | The owner decided on 2026-12-20 to leave it advisory; `macOS` and `Docs`, advisory then, are required since. | The owner decides otherwise; no other trigger was recorded. |
 | `BLD-12`, no evaluation baseline | No baseline is committed, so roadmap slice `S173` stays open. | It takes a paid live model run, which the owner will do later. | The owner runs it. |
 
 `PERF-16` (nothing in the transcript was virtualized) is fixed: only the units a

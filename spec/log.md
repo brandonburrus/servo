@@ -20,6 +20,17 @@
   providers milestone the order is the provider APIs (`F9`), discovery (`F126`), then provider
   management (`F103`), so every preset works and setup can list models, and `S525` no longer waits
   for `F103`. No milestone was renumbered.
+- Settled the contradictions the review found between planned designs, by owner decision. A turn
+  snapshot ([fork worktrees](tech/fork-worktrees.md)) is written in the sandbox by a spawn that may
+  write one folder of its own plugin's state, an addition to `SpawnSpec`, and waits for the typed
+  turn-end hook of `F125`. An agent's sandbox rerun is answered by the headless policy and never
+  waits for the owner. `/provider` and `servo provider` follow [provider setup](tech/provider-setup.md):
+  `rm`, a change applied at once, and a taken name refused by the scripted command and offered as
+  `<name>-2` by the guided setup. No credential key is planned beyond `api_key_env` and
+  `api_key_secret`. The session connection's `answer` call carries a permission answer with `F136`.
+  [ADR-0050](adr/0050-accepted-review-risks.md) and [ADR-0063](adr/0063-provider-apis-and-thinking.md)
+  say what the ruleset and the SDK now do, and golden log fixtures are stated as they exist, from
+  0.9.0 and without 0.11.0.
 
 ## 2026-12-23
 

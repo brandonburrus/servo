@@ -174,7 +174,7 @@ dropping signatures there would fail the next request. Both keep all of their th
 
 | Change | Why |
 |---|---|
-| `AssistantBlock::Text` can carry provider data | `phase` on `responses` and a signature on `generate_content` arrive on text. Today only reasoning and tool calls can carry it |
+| `AssistantBlock::Text` can carry provider data | `phase` on `responses` and a signature on `generate_content` arrive on text, as they could already on reasoning and tool calls |
 | `ModelDelta::Text` can carry provider data, and text and reasoning deltas name their block | Claude can send several thinking blocks in a row, each with its own signature. Joined into one, they keep only the last signature, which Claude then rejects |
 | `ModelRequest` marks which thinking to send, and carries the output limit, cache lifetime, and cache key | The encoder reads only the request |
 | `model.request` records those and the digest, and `thinking.dropped` is a new event | A resume has to decide the same way |

@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 - [ ] **F8 — Forked workspace isolation** (M12) (P2) (after `F7`, `F101`) ([ADR-0059](../../adr/0059-forks-get-a-worktree.md), [spec](../../tech/fork-worktrees.md))
   - [ ] **S21** — Give a fork its own worktree and branch by default, with `--here` to share the source's folder, and tell its model which folder and files it has.
-  - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out.
+  - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out, written in the sandbox to a store only that spawn may write (after `F125`).
   - [ ] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`.
   - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
 - [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`, `F91`, `F154`) ([ADR-0062](../../adr/0062-a-session-has-its-own-host.md), [spec](../../tech/detached-sessions.md))
@@ -23,7 +23,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S573** — Let several terminals use one session at once, each able to type and to answer, with a queued message in the log and shown as not sent when its host ended first.
   - [ ] **S574** — Let questions wait while nobody is attached, or refuse them at once or after a time with `session.on_ask_detached`, and tell the owner with a system notification.
   - [ ] **S575** — Start a session and leave it with `servo run -d|--detach`, and wait for its result with `servo session wait`, with its limits and outcome in the log.
-  - [ ] **S576** — Send a message to a running or saved session with `servo session send`, marking text from elsewhere with `--from` so that it never counts as the owner speaking.
+  - [ ] **S576** — Send a message to a running or saved session with `servo session send`, marking text from elsewhere with `--from`, also on `servo run`, so that it never counts as the owner speaking.
   - [ ] **S579** — Move the slash commands that act on a session out of the terminal's crate into a plugin of their own.
 - [ ] **F137 — Attach over SSH (proposed)** (M15) (P3) (after `F136`)
   - [ ] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login.

@@ -83,9 +83,8 @@ project is not trusted, or its config has changed since, that is asked first, as
 there. The check has to take any folder, where today it covers only the one Servo was started in.
 
 **Switching never stops anything and never asks.** The session that was left goes on, as after
-`/detach`, and an empty one ends by itself after 10 minutes. This replaces the rule in
-[detached sessions](detached-sessions.md#leaving-and-coming-back) that leaving through `/resume` asked
-as `/quit` does. `/new` and `/fork` leave a session the same way, also during a turn.
+`/detach`, and an empty one ends by itself after 10 minutes, as
+[detached sessions](detached-sessions.md#leaving-and-coming-back) says of `/sessions`. `/new` and `/fork` leave a session the same way, also during a turn.
 
 - **A line says what was left running**, such as `Rate limiter goes on: 1 turn, 1 job. /sessions`.
 - **Unsent text and attachments stay with their session** for as long as the terminal is open, and are
