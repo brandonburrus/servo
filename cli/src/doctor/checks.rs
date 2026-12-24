@@ -140,7 +140,7 @@ fn config_error_line(error: &ConfigError) -> String {
 fn config_skip_line(gate: &ProjectTrustGate) -> String {
     let keys = match gate.keys() {
         [] => "all trust-gated settings".to_owned(),
-        keys => keys.join(", "),
+        _ => gate.named_keys(),
     };
     format!(
         "project config at {} is untrusted; skipped: {keys}",

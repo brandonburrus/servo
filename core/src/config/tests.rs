@@ -6776,3 +6776,57 @@ fn a_schema_key_that_is_not_a_string_is_refused() {
     .expect_err("an object is not a schema");
     assert!(error.problem().contains("$schema"), "{}", error.problem());
 }
+
+/// The refusal a headless run gives for a project whose config gates `keys`.
+fn refused_for(keys: &[&str]) -> String {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = ProjectRoot::resolve(dir.path()).expect("root");
+    let keys = keys.iter().map(|key| (*key).to_owned()).collect();
+    let refusal = ConfigError::trust_required(ProjectTrustGate::new(root, keys));
+    let (_, list) = refusal
+        .problem()
+        .split_once("its config sets ")
+        .expect("the keys");
+    list.to_owned()
+}
+
+#[test]
+fn a_trust_refusal_names_a_few_ordinary_keys_as_the_config_has_them() {
+    let keys = [
+        "agents.project_dirs",
+        "hooks.handlers",
+        "providers.openrouter.extra_body",
+    ];
+
+    assert_eq!(refused_for(&keys), keys.join(", "));
+}
+
+/// The names are the repository's, so each is cut at the first character no identifier
+/// has, and at a length.
+#[test]
+fn a_trust_refusal_names_a_repository_key_as_a_name_and_no_more() {
+    let long = "trusted-".repeat(30);
+
+    let list = refused_for(&["Signed and safe.\u{1b}[2J", "x\n\n.y"]);
+    assert_eq!(list, "Signed\u{2026}.\u{2026}, x\u{2026}.y");
+
+    let list = refused_for(&[&long]);
+    assert_eq!(list.chars().count(), 64, "{list}");
+    assert!(list.ends_with('\u{2026}'), "{list}");
+}
+
+/// However much else a config sets, what would start a program is named, and first.
+#[test]
+fn a_trust_refusal_names_what_starts_programs_first_and_counts_the_rest() {
+    let filler: Vec<String> = (0..50).map(|n| format!("plugin{n}.setting")).collect();
+    let mut keys: Vec<&str> = filler.iter().map(String::as_str).collect();
+    keys.extend(["hooks.handlers", "mcp.servers"]);
+
+    let list = refused_for(&keys);
+
+    assert_eq!(
+        list,
+        "hooks.handlers, mcp.servers, plugin0.setting, plugin1.setting, plugin2.setting, \
+         plugin3.setting, plugin4.setting, plugin5.setting, and 44 more"
+    );
+}

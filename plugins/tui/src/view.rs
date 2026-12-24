@@ -2322,6 +2322,18 @@ fn plain_startup(
     // reader who cannot see the choices would be choosing blind.
     let mut over = lines.len().saturating_sub(rows).min(detail);
     lines.drain(detail - over..detail);
+    // What is left says that it is not the whole: the last row of the detail that is
+    // kept, or the question when none is.
+    if over > 0 {
+        let (row, said) = match detail - over {
+            0 => (0, format!("\u{2026} {}", lines[0].0)),
+            kept => (
+                kept - 1,
+                format!("{} \u{2026}", lines[kept - 1].0.trim_end()),
+            ),
+        };
+        lines[row].0 = clip(&said, inner);
+    }
     if lines.len() > rows {
         lines.remove(air - over);
         over += 1;

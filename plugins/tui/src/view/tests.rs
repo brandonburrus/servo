@@ -5086,6 +5086,41 @@ fn a_long_detail_gives_up_rows_before_the_question_and_choices_do() {
     assert!(drawn.contains("Esc Deny"), "{drawn}");
 }
 
+/// Rows the box gives up are said to be: nobody must take what is left for the whole.
+#[test]
+fn a_detail_that_gives_up_rows_says_so() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let question = StartupQuestion::new(
+        format!("Its config sets {}.", "word ".repeat(400)),
+        "Trust this project?",
+        vec!["Trust".to_owned(), "Decline".to_owned()],
+    );
+    let mut view = view(&blocks, &status);
+    view.startup = Some(&question);
+    let row_above = |drawn: &str| {
+        let rows: Vec<&str> = drawn.lines().collect();
+        let asked = rows
+            .iter()
+            .position(|row| row.contains("Trust this project?"))
+            .expect("the question");
+        rows[asked - 1].trim_matches(['│', ' ']).to_owned()
+    };
+    for height in [24, 12] {
+        let drawn = drawn_at(&view, 80, height);
+        assert!(row_above(&drawn).ends_with("word \u{2026}"), "{drawn}");
+        assert!(drawn.contains("  Decline"), "{drawn}");
+    }
+    // No row of the detail is left to say it, so the question does.
+    let drawn = drawn_at(&view, 80, 10);
+    assert!(drawn.contains("\u{2026} Trust this project?"), "{drawn}");
+    assert!(drawn.contains("  Decline"), "{drawn}");
+
+    let whole = StartupQuestion::new("Its config sets x.", "Trust this project?", Vec::new());
+    view.startup = Some(&whole);
+    assert!(!drawn_at(&view, 80, 24).contains('\u{2026}'));
+}
+
 #[test]
 fn the_box_says_how_many_choices_it_could_draw() {
     let blocks = Vec::new();

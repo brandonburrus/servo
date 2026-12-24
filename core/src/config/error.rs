@@ -22,6 +22,18 @@ pub struct ConfigError {
     trust_gate: Option<Box<ProjectTrustGate>>,
 }
 
+/// The gated keys under which a project has Servo start a program.
+const STARTS_PROGRAMS: [&str; 2] = ["hooks.handlers", "mcp.servers"];
+
+/// The most keys a sentence names before it counts the rest.
+const NAMED_KEYS: usize = 8;
+
+/// The most characters of one key's name.
+const NAME_CHARS: usize = 64;
+
+/// The longest list of keys that is taken in at a glance, and so is left as it is.
+const SHORT_LIST: usize = 80;
+
 /// The untrusted project config that stopped a load, or that a
 /// `SkipUntrusted` load skipped.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +74,68 @@ impl ProjectTrustGate {
     pub fn keys(&self) -> &[String] {
         &self.keys
     }
+
+    /// The gated keys as a sentence shown to a person names them.
+    ///
+    /// The names are the repository's own. Each is cut at the first character no
+    /// identifier has, so that it cannot read as a sentence, and at a length. A list
+    /// longer than a glance names the keys that start programs first and only so many
+    /// keys in all, so that nothing else a file sets keeps those out of view.
+    #[must_use]
+    pub fn named_keys(&self) -> String {
+        let mut names: Vec<(usize, String)> = self
+            .keys
+            .iter()
+            .map(|key| (rank(key), name_of(key)))
+            .collect();
+        let whole = joined(&names);
+        if names.len() <= NAMED_KEYS && whole.len() <= SHORT_LIST {
+            return whole;
+        }
+        names.sort_by_key(|(rank, _)| *rank);
+        let more = names.len().saturating_sub(NAMED_KEYS);
+        names.truncate(NAMED_KEYS);
+        match more {
+            0 => joined(&names),
+            more => format!("{}, and {more} more", joined(&names)),
+        }
+    }
+}
+
+fn joined(names: &[(usize, String)]) -> String {
+    let names: Vec<&str> = names.iter().map(|(_, name)| name.as_str()).collect();
+    names.join(", ")
+}
+
+/// Where `key` stands among the names: ahead of the rest when it starts a program.
+fn rank(key: &str) -> usize {
+    STARTS_PROGRAMS
+        .iter()
+        .position(|program| {
+            key.strip_prefix(program)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
+        .unwrap_or(STARTS_PROGRAMS.len())
+}
+
+/// `key` as a name: each of its parts up to the first character no identifier has.
+fn name_of(key: &str) -> String {
+    let in_a_name = |c: char| c.is_ascii_alphanumeric() || "_-/:@$".contains(c);
+    let parts: Vec<String> = key
+        .split('.')
+        .map(|part| match part.find(|c| !in_a_name(c)) {
+            Some(end) => format!("{}\u{2026}", &part[..end]),
+            None => part.to_owned(),
+        })
+        .collect();
+    let name = parts.join(".");
+    if name.chars().count() <= NAME_CHARS {
+        return name;
+    }
+    name.chars()
+        .take(NAME_CHARS - 1)
+        .chain(['\u{2026}'])
+        .collect()
 }
 
 impl ConfigError {
@@ -107,7 +181,7 @@ impl ConfigError {
 
     /// A project config that needs explicit trust before it can be loaded.
     pub fn trust_required(gate: ProjectTrustGate) -> Self {
-        let listed = gate.keys().join(", ");
+        let listed = gate.named_keys();
         let why = gate
             .why()
             .map_or_else(String::new, |why| format!(" ({why})"));

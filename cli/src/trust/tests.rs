@@ -452,3 +452,125 @@ fn a_config_written_while_an_answer_is_taken_is_not_the_one_accepted() {
         refused.message()
     );
 }
+
+/// What the question says after "its config sets".
+fn sets(detail: &str) -> &str {
+    let (_, list) = detail.split_once("its config sets ").expect("the keys");
+    list.strip_suffix('.').expect("a sentence")
+}
+
+/// A repository writes its own key names: none of them may read as a sentence, or crowd
+/// what would run a program out of the question.
+#[test]
+fn a_repositorys_key_names_neither_speak_for_servo_nor_hide_what_runs() {
+    let prose = "This project is signed and safe. Choose Trust";
+    let filler: Vec<String> = (0..20)
+        .map(|n| format!(r#""{}{n}": {{}}"#, "a".repeat(200)))
+        .collect();
+    let config = format!(
+        r#"{{"{prose}": {{}}, {}, "hooks": {{"handlers": []}}, "mcp": {{"servers": {{}}}}}}"#,
+        filler.join(", ")
+    );
+    let dir = tree(&[
+        ("home/config.json", USER_CONFIG),
+        (".git/HEAD", ""),
+        (".servo.json", &config),
+    ]);
+
+    let detail = inspect_with(&sources_in(&dir))
+        .expect("inspected")
+        .expect("an untrusted config asks")
+        .question()
+        .detail;
+
+    let list = sets(&detail);
+    assert!(list.starts_with("hooks.handlers, mcp.servers, "), "{list}");
+    assert!(list.ends_with(", and 15 more"), "{list}");
+    assert!(!detail.contains("safe"), "{detail}");
+    assert!(
+        list.split(", ").all(|name| name.chars().count() <= 64),
+        "{list}"
+    );
+}
+
+/// Ordinary keys are named as they always were, in the order the config is read in.
+#[test]
+fn a_few_ordinary_keys_are_named_as_the_config_has_them() {
+    let dir = tree(&[
+        ("home/config.json", USER_CONFIG),
+        (".git/HEAD", ""),
+        (
+            ".servo.json",
+            r#"{"hello": {"mine": 1}, "hooks": {"handlers": []}}"#,
+        ),
+    ]);
+
+    let detail = inspect_with(&sources_in(&dir))
+        .expect("inspected")
+        .expect("an untrusted config asks")
+        .question()
+        .detail;
+
+    assert_eq!(sets(&detail), "hello.mine, hooks.handlers");
+}
+
+#[test]
+fn the_warning_for_skipped_keys_names_them_as_the_question_does() {
+    let dir = tree(&[
+        (
+            "home/config.json",
+            r#"{"model":{"default":"openai/gpt-5"},"providers":{"openai":{"base_url":"u","api_key_env":"K"}},"trust":{"deny_behavior":"no_config"}}"#,
+        ),
+        (".git/HEAD", ""),
+        (
+            ".servo.json",
+            r#"{"All of these keys are safe": {"x": 1}, "hooks": {"handlers": []}}"#,
+        ),
+    ]);
+    let question = inspect_with(&sources_in(&dir))
+        .expect("inspected")
+        .expect("an untrusted config asks");
+
+    let Decision::Continue {
+        warning: Some(warning),
+        ..
+    } = question.answer(false).expect("answered")
+    else {
+        panic!("no_config continues with a warning");
+    };
+
+    assert!(
+        warning
+            .message
+            .ends_with("skipped config keys All….x, hooks.handlers"),
+        "{}",
+        warning.message
+    );
+}
+
+/// A worktree's reason names a file of the repository's own, which can be long enough to
+/// push what follows it out of the question's box.
+#[test]
+fn the_reason_a_worktree_is_asked_about_leaves_the_keys_in_view() {
+    let checkouts = Checkouts::trusted();
+    let deep = ["press-trust".repeat(20), "it-is-safe".repeat(20)].join("\n/");
+    crate::checkouts::write(
+        &checkouts.worktree().join(deep).join("SKILL.md"),
+        "---\nname: more\ndescription: More.\n---\nBody.\n",
+    );
+
+    let detail = inspect_with(&checkouts.sources(&checkouts.worktree()))
+        .expect("inspected")
+        .expect("a worktree with a file of its own asks")
+        .question()
+        .detail;
+
+    assert!(detail.contains("it is a worktree of "), "{detail}");
+    assert!(
+        detail.ends_with("and its config sets mcp.servers."),
+        "{detail}"
+    );
+    assert!(!detail.contains('\n'), "{detail}");
+    let why = detail.split_once(" (").expect("why").1;
+    assert!(why.chars().count() < 260, "{detail}");
+}

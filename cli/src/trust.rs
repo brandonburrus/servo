@@ -8,8 +8,8 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use servo_agent_core::{
-    LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, Sources, Standing,
-    TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
+    LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, ProjectTrustGate, Sources,
+    Standing, TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
     project_config_files,
 };
 use servo_agent_sdk::{StartupQuestion, Warning};
@@ -114,7 +114,7 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                     loaded,
                 });
             };
-            let why = because(why.as_deref());
+            let why = because(why.as_deref().map(briefly).as_deref());
             Ok(Inspection {
                 question: Some(Question {
                     sources: sources.clone(),
@@ -135,8 +135,8 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
             };
             let root = gate.root().clone();
             let review = reviewed.review().map_err(trust_fail)?;
-            let keys = gate.keys().join(", ");
-            let why = because(gate.why());
+            let keys = gate.named_keys();
+            let why = because(gate.why().map(briefly).as_deref());
             let skipped_sources = reviewed
                 .clone()
                 .with_project_config(ProjectConfigPolicy::SkipUntrusted);
@@ -185,7 +185,7 @@ fn decline(
             } else {
                 format!(
                     "project {root} is not trusted: skipped config keys {}",
-                    listed.join(", ")
+                    ProjectTrustGate::new(root.clone(), listed).named_keys()
                 )
             };
             Ok(Decision::Continue {
@@ -266,6 +266,22 @@ fn run_with(
     }
     out.flush().map_err(write_error)?;
     Ok(0)
+}
+
+/// The longest reason the question carries.
+const WHY_CHARS: usize = 200;
+
+/// `why` as the question carries it: on one line, and cut in the middle when it is long.
+/// It names a file of the repository's own, and what follows it has to stay in view.
+fn briefly(why: &str) -> String {
+    let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = why.chars().count();
+    if count <= WHY_CHARS {
+        return why;
+    }
+    let head: String = why.chars().take(WHY_CHARS / 2).collect();
+    let tail: String = why.chars().skip(count - WHY_CHARS / 2 + 1).collect();
+    format!("{head}\u{2026}{tail}")
 }
 
 /// `why` as it follows "not trusted" in a sentence.
