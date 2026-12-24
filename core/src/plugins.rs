@@ -2340,6 +2340,7 @@ impl Plugin for CorePlugin {
         registry.executor(std::sync::Arc::new(crate::exec::LocalExecutorFactory));
         registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
         registry.provider(std::sync::Arc::new(crate::provider::MessagesFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::InteractionsFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));

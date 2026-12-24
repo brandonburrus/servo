@@ -35,6 +35,12 @@ pub(super) trait Decoder: Default + Send + 'static {
     fn api_error(_status: u16, body: &str, secrets: &EndpointSecrets) -> Option<Box<ApiError>> {
         api_error_of(body, secrets)
     }
+
+    /// The deltas of an answer the API refused to give, when it says so with the
+    /// body of a failed response.
+    fn refusal(_body: &str) -> Option<Vec<ModelDelta>> {
+        None
+    }
 }
 
 /// The error for a stream that closed before it said how the reply ended.
@@ -110,6 +116,9 @@ pub(super) async fn send<D: Decoder>(
         // almost always the URL. Name it here, where it is known.
         let url = secrets.scrub(&servo_agent_sdk::redacted_url(url));
         let raw = String::from_utf8_lossy(&body);
+        if let Some(deltas) = D::refusal(&raw) {
+            return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok))));
+        }
         let parsed = serde_json::from_str::<Value>(&raw).ok();
         let detail = parsed
             .as_ref()

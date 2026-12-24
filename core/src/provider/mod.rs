@@ -1,10 +1,11 @@
 //! The encoders for the built-in endpoints: the OpenAI-compatible Chat Completions
-//! dialect and the Anthropic Messages API.
+//! dialect, the Anthropic Messages API, and the Google Interactions API.
 
 mod chat_completions;
 #[cfg(test)]
 mod golden;
 mod http;
+mod interactions;
 mod messages;
 
 use std::collections::BTreeMap;
@@ -15,7 +16,7 @@ use servo_agent_sdk::{
     SecretValue,
 };
 
-use crate::config::{CacheMode, Config, Endpoint, KeySource, MESSAGES_API};
+use crate::config::{CacheMode, Config, Endpoint, INTERACTIONS_API, KeySource, MESSAGES_API};
 use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
@@ -32,6 +33,7 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             chat_completions::OWN_HEADERS_HINT,
         ),
         MESSAGES_API => (messages::OWN_HEADERS, messages::OWN_HEADERS_HINT),
+        INTERACTIONS_API => (interactions::OWN_HEADERS, interactions::OWN_HEADERS_HINT),
         _ => (&[], "it belongs to the HTTP connection"),
     }
 }
@@ -163,6 +165,37 @@ impl ProviderFactory for MessagesFactory {
     }
 }
 
+/// The built-in factory for the Google Interactions API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InteractionsFactory;
+
+impl ProviderFactory for InteractionsFactory {
+    fn api(&self) -> &str {
+        INTERACTIONS_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1".to_owned()),
+            key: KeySource::Env("GEMINI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(interactions::Interactions::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(interactions::encoder::ENCODER_VERSION)
+    }
+}
+
 pub(crate) use chat_completions::EncodeError;
 #[cfg(test)]
 pub(crate) use chat_completions::{SUPPORTED_ENCODER_VERSIONS, encode_body_at};
@@ -197,6 +230,11 @@ pub(crate) fn frozen_encoders(api: &str) -> Option<FrozenEncoders> {
             current: messages::encoder::ENCODER_VERSION,
             supported: messages::encoder::SUPPORTED_ENCODER_VERSIONS,
             encode_at: messages::encoder::encode_body_at,
+        }),
+        INTERACTIONS_API => Some(FrozenEncoders {
+            current: interactions::encoder::ENCODER_VERSION,
+            supported: interactions::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: interactions::encoder::encode_body_at,
         }),
         _ => None,
     }
@@ -405,6 +443,9 @@ impl ConfiguredProviders {
         }
         if endpoint.api == MESSAGES_API {
             messages::refuse_removed_params(&endpoint.extra_body)?;
+        }
+        if endpoint.api == INTERACTIONS_API {
+            interactions::refuse_params(&endpoint.extra_body)?;
         }
         self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();

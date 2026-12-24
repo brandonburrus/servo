@@ -9,6 +9,8 @@ pub const DEFAULT_API: &str = "chat_completions";
 
 /// The Anthropic Messages API.
 pub(crate) const MESSAGES_API: &str = "messages";
+/// The Google Interactions API.
+pub(crate) const INTERACTIONS_API: &str = "interactions";
 
 /// The unconfined sandbox mode.
 pub const DEFAULT_SANDBOX_MODE: &str = "none";
@@ -32,7 +34,7 @@ pub fn default_sandbox_mode() -> &'static str {
 pub(crate) const DEFAULT_OUTPUT_LIMIT: u64 = 8_192;
 
 /// What a `model` string may name as its encoder.
-pub const AVAILABLE_APIS: &[&str] = &[DEFAULT_API, MESSAGES_API];
+pub const AVAILABLE_APIS: &[&str] = &[DEFAULT_API, MESSAGES_API, INTERACTIONS_API];
 
 /// Headers that frame the connection. They belong to the transport, so no
 /// provider may be configured with one. An encoder reserves its own on top of
