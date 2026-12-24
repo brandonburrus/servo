@@ -145,23 +145,25 @@ impl<'a> ModelRound<'a> {
     }
 
     /// Mark the replies whose thinking goes back, and answer the digest that says
-    /// what this request's own reply is made from. Only the Messages API ties
-    /// thinking to its conversation.
+    /// what this request's own reply is made from, where the API's rule needs one.
     async fn mark_thinking(
         &self,
         mut request: ModelRequest,
     ) -> Result<(ModelRequest, Option<Sha256Hex>)> {
         request.replay_thinking.clear();
-        if self.session.settings.api != MESSAGES_API {
+        if thinking_rule(&self.session.settings.api).is_none() {
             return Ok((request, None));
         }
         let memory = Arc::clone(&self.session.thinking);
+        let api = self.session.settings.api.clone();
         let provider = self.session.settings.provider.clone();
+        let model = self.session.settings.model.clone();
         let encoder_version = self.session.provider.encoder_version();
         blocking(move || {
             let to = Recipient {
-                api: MESSAGES_API,
+                api: &api,
                 provider: &provider,
+                model: &model,
                 encoder_version,
             };
             let digest = memory
@@ -169,7 +171,7 @@ impl<'a> ModelRound<'a> {
                 .expect("no holder of the memory panics")
                 .mark(&mut request, &to)
                 .map_err(|error| Error::Invalid(format!("the request is not json: {error}")))?;
-            Ok((request, Some(digest)))
+            Ok((request, digest))
         })
         .await
     }
@@ -428,7 +430,7 @@ impl<'a> ModelRound<'a> {
             cache_ttl: built.request.cache_ttl,
             thinking_digest: built.thinking_digest.clone(),
         };
-        if built.thinking_digest.is_some() {
+        if thinking_rule(&settings.api).is_some() {
             self.session
                 .thinking
                 .lock()
@@ -721,11 +723,18 @@ impl Session {
             }
             // The signatures are for what the model said, and this reply no longer
             // says it.
-            if self.settings.api == MESSAGES_API && reply.blocks() != said {
+            if thinking_rule(&self.settings.api).is_some() && reply.blocks() != said {
                 for block in &mut reply.blocks {
-                    if let ReplyBlock::Reasoning { opaque, .. } = block {
-                        *opaque = None;
+                    match block {
+                        ReplyBlock::Text { opaque, .. } if signs_text(&self.settings.api) => {
+                            *opaque = None;
+                        }
+                        ReplyBlock::Reasoning { opaque, .. } => *opaque = None,
+                        _ => {}
                     }
+                }
+                for call in reply.calls.values_mut() {
+                    call.opaque = None;
                 }
             }
         }

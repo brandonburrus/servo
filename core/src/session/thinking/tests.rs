@@ -8,6 +8,7 @@ use super::*;
 const TO: Recipient<'static> = Recipient {
     api: "messages",
     provider: "anthropic",
+    model: "claude-opus-5-6",
     encoder_version: 1,
 };
 
@@ -63,13 +64,21 @@ fn answered(req_id: &str, blocks: Vec<AssistantBlock>) -> EventPayload {
     }
 }
 
+/// Send `messages` as the request `req_id` and remember it.
+fn send(memory: &mut ThinkingMemory, req_id: &str, messages: &[Message], to: &Recipient<'_>) {
+    let digest = memory.mark(&mut request(messages), to).expect("json");
+    let origin = Origin::of(to.api, to.provider, to.model, digest.as_ref());
+    memory
+        .sent
+        .insert(ReqId::from(req_id), origin.expect("the api has a rule"));
+}
+
 /// A memory of one request after another, each answered by the next reply.
 fn remembered(to: &Recipient<'_>, replies: &[&str]) -> (ThinkingMemory, Vec<Message>) {
     let mut memory = ThinkingMemory::default();
     let mut messages = vec![Message::user("go")];
     for name in replies {
-        let digest = memory.mark(&mut request(&messages), to).expect("json");
-        memory.sent.insert(ReqId::from(*name), digest);
+        send(&mut memory, name, &messages, to);
         memory.apply(&answered(name, reply(name)));
         messages.push(Message::assistant_blocks(reply(name)));
         messages.push(result(name));
@@ -160,8 +169,7 @@ fn a_reply_with_an_unsigned_thought_or_none_is_not_marked() {
     for blocks in [cut_off, vec![AssistantBlock::text("hello")]] {
         let mut memory = ThinkingMemory::default();
         let mut messages = vec![Message::user("go")];
-        let digest = memory.mark(&mut request(&messages), &TO).expect("json");
-        memory.sent.insert(ReqId::from("r"), digest);
+        send(&mut memory, "r", &messages, &TO);
         memory.apply(&answered("r", blocks.clone()));
         messages.push(Message::assistant_blocks(blocks));
         assert!(marks(&memory, request(&messages), &TO).is_empty());
@@ -178,8 +186,7 @@ fn a_reply_made_without_an_earlier_thought_goes_back_only_without_it() {
         through: MsgId::from("msg_a"),
     });
     assert_eq!(memory.newest(), None);
-    let digest = memory.mark(&mut request(&messages), &TO).expect("json");
-    memory.sent.insert(ReqId::from("b"), digest);
+    send(&mut memory, "b", &messages, &TO);
     memory.apply(&answered("b", reply("b")));
     messages.push(Message::assistant_blocks(reply("b")));
     assert_eq!(marks(&memory, request(&messages), &TO), [3]);
@@ -192,10 +199,7 @@ fn a_reply_made_without_an_earlier_thought_goes_back_only_without_it() {
 #[test]
 fn each_reply_to_a_request_that_was_sent_twice_can_go_back() {
     let (mut memory, mut messages) = remembered(&TO, &["a"]);
-    let digest = memory
-        .mark(&mut request(&messages[..1]), &TO)
-        .expect("json");
-    memory.sent.insert(ReqId::from("again"), digest);
+    send(&mut memory, "again", &messages[..1], &TO);
     memory.apply(&answered("again", reply("z")));
     assert_eq!(marks(&memory, request(&messages), &TO), [1]);
     messages[1] = Message::assistant_blocks(reply("z"));
@@ -208,4 +212,77 @@ fn a_reply_whose_request_recorded_no_digest_is_not_remembered() {
     memory.apply(&answered("old", reply("a")));
     assert!(memory.replies.is_empty());
     assert_eq!(memory.newest(), None);
+}
+
+/// One entry can speak two APIs, and the data one of them signed means nothing to
+/// the other.
+#[test]
+fn a_producer_is_its_api_its_entry_and_where_it_matters_its_model() {
+    let by = |api: &'static str| Recipient { api, ..TO };
+    let messages = [Message::user("go"), Message::assistant_blocks(reply("a"))];
+    for (from, to, goes_back) in [
+        (by("responses"), by("responses"), true),
+        (by("responses"), by("generate_content"), false),
+        (by("generate_content"), by("interactions"), false),
+        (by("messages"), by("responses"), false),
+        (by("responses"), by("messages"), false),
+        (
+            by("responses"),
+            Recipient {
+                encoder_version: 9,
+                ..by("responses")
+            },
+            true,
+        ),
+        (
+            by("responses"),
+            Recipient {
+                model: "another",
+                ..by("responses")
+            },
+            false,
+        ),
+        (
+            by("interactions"),
+            Recipient {
+                model: "another",
+                ..by("interactions")
+            },
+            true,
+        ),
+        (
+            by("interactions"),
+            Recipient {
+                provider: "work",
+                ..by("interactions")
+            },
+            false,
+        ),
+    ] {
+        let mut memory = ThinkingMemory::default();
+        send(&mut memory, "r", &messages[..1], &from);
+        memory.apply(&answered("r", reply("a")));
+        let marked = marks(&memory, request(&messages), &to);
+        assert_eq!(!marked.is_empty(), goes_back, "{} to {}", from.api, to.api);
+    }
+}
+
+#[test]
+fn a_reply_without_any_provider_data_is_not_marked_for_its_producer() {
+    let to = Recipient {
+        api: "responses",
+        ..TO
+    };
+    let blocks = vec![
+        AssistantBlock::reasoning("cut", None),
+        AssistantBlock::text("hello"),
+    ];
+    let messages = [
+        Message::user("go"),
+        Message::assistant_blocks(blocks.clone()),
+    ];
+    let mut memory = ThinkingMemory::default();
+    send(&mut memory, "r", &messages[..1], &to);
+    memory.apply(&answered("r", blocks));
+    assert!(marks(&memory, request(&messages), &to).is_empty());
 }
