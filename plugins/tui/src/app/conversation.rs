@@ -67,6 +67,9 @@ pub(crate) struct Conversation {
     pub(crate) person: Option<CallId>,
     /// The notes that say a compaction is running, until each says how it went.
     pub(crate) compacting: Compacting,
+    /// The failed request this turn has said, so the session's record of the turn
+    /// failing for that reason is not drawn as a second problem.
+    pub(crate) model_failure: Option<String>,
 }
 
 /// What the log has said about one agent.
@@ -200,6 +203,7 @@ impl Conversation {
             mention_notes: Vec::new(),
             person: None,
             compacting: Compacting::default(),
+            model_failure: None,
         }
     }
 
@@ -828,6 +832,7 @@ impl Conversation {
                     problem: format!("the model failed: {message}"),
                     hint: crate::error_hint::model_error(&error_kind, status).into(),
                 });
+                self.model_failure = Some(message);
                 true
             }
             EventPayload::ToolStarted {
@@ -933,6 +938,13 @@ impl Conversation {
             EventPayload::SteerRefused { turn_id } => {
                 self.refused_steer(&turn_id);
                 true
+            }
+            // The session's own record of a failure that `model.error` already put on
+            // the screen. A turn that failed for any other reason still says so.
+            EventPayload::Warning { code, message, .. }
+                if code == "turn.failed" && self.model_failure.as_ref() == Some(&message) =>
+            {
+                false
             }
             EventPayload::Warning {
                 code,
@@ -1178,6 +1190,7 @@ impl Conversation {
         // the first byte of anything, because that wait is the one a
         // person is sitting through.
         self.set_status(Status::Working);
+        self.model_failure = None;
         self.turn = Some(turn_id);
         self.turn_start = self.blocks.len();
         self.turn_since = Some(Instant::now());
