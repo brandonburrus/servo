@@ -65,6 +65,8 @@
   so every surface shows the same one. The milestone for desktop and web became four, and those after it were renumbered: Mac app
   (`M14`), automations (`M15`, as before), web interface (`M16`), canvases (`M17`), Linux app (`M18`), plugin RPC (`M16` to
   `M19`), workflows (`M17` to `M20`), and platforms (`M18` to `M21`). `F69` is folded into `F66`. `/usage` (`S330`) has a design.
+- Chose embedded Chromium (CEF) for the browser canvas (`F68`), downloaded by the app and signed by the release
+  workflow, by owner decision. The [open questions](product/open-questions.md) say what a prototype has to show.
 
 ## 2026-12-23
 

@@ -34,4 +34,4 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F68 — Extensions and canvases** (M17) (P3) (after `F66`)
   - [ ] **S185** — Design and document the extension/canvas contribution boundary.
   - [ ] **S186** — Open a canvas through that boundary and manage it independently of the session turn.
-  - [ ] **S187** — Deliver a first browser canvas distinct from browser access to Servo itself.
+  - [ ] **S187** — Deliver a browser canvas on embedded Chromium (CEF) that the model drives and the owner can take over, distinct from browser access to Servo itself.
