@@ -41,7 +41,7 @@ The owner first chose to let every command listen without a question, and change
 5. **A server that others could reach is ended**, about a second after it began to listen.
 6. **Connecting to this computer stays refused**, except for the ports that the user's own config lists.
 
-## Options Considered
+## Alternatives Considered
 
 - **Every command may listen, without a question.** Nothing to name. A package could take the place of a server of the
   owner's, stay reachable from the network where Servo could not find it, and hand what it knows to a page in the owner's
@@ -68,3 +68,7 @@ The owner first chose to let every command listen without a question, and change
 - macOS can hold a program to this computer.
 - Another executor can, such as one with a network of its own on Linux.
 - Owners ask for commands of the same session to reach its servers.
+
+## Related
+
+[ADR-0015](0015-macos-containment-policy-and-egress.md) · [ADR-0084](0084-the-web-interface-signs-in-with-a-key.md) · [ADR-0086](0086-a-browser-the-model-drives-asks-for-each-site.md)

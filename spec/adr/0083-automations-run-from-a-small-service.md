@@ -30,7 +30,7 @@ something. Servo has no process that outlives its sessions, on purpose. ADR-0062
 5. **What started a run is never the owner speaking**, and a run is never approved by itself.
 6. **Dispatch is one question with a fixed set of answers**, not a session with commands.
 
-## Options Considered
+## Alternatives Considered
 
 - **Only the system's scheduler**, with an entry for each automation. No service of Servo's. It cannot run a check every few minutes without starting
   Servo each time, remembers nothing between, and keeps no line or daily limit.
@@ -49,3 +49,7 @@ something. Servo has no process that outlives its sessions, on purpose. ADR-0062
 
 - Something the owner needs cannot wait for the next check. That is the case for a webhook.
 - Automations should run on a machine that is always on, which `servo rpc` over SSH (`F137`) brings closer.
+
+## Related
+
+[ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md) · [ADR-0062](0062-a-session-has-its-own-host.md)

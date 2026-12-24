@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0088](0088-the-linux-app-is-electron-and-needs-no-server.md)
+**Amended by**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0088](0088-the-linux-app-is-electron-and-needs-no-server.md)
 **Amends**: [ADR-0014](0014-local-releases-with-the-release-skill.md)
 
 ## Context
@@ -36,7 +36,7 @@ command that installs them (`F76`) raise two questions: where the binaries are b
 
 The details are in [distribution and updates](../tech/distribution.md).
 
-## Options Considered
+## Alternatives Considered
 
 - **Building on the owner's machine**, in the release skill. No CI change, but the files would depend on
   that machine's state, and nobody else could tell what they were built from.
@@ -63,3 +63,7 @@ The details are in [distribution and updates](../tech/distribution.md).
 - Someone cannot install because of the missing Apple signature, or the repeated keychain question
   becomes a complaint.
 - GitHub's hosted runners stop building one of the four targets.
+
+## Related
+
+[ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0088](0088-the-linux-app-is-electron-and-needs-no-server.md)

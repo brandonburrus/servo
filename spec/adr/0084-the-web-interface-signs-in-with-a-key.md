@@ -40,7 +40,7 @@ The owner wants to use it from a phone and other computers as well.
 5. **Nothing else counts as proof**: not coming from this machine, and not the name that Tailscale adds.
 6. **Passkeys come later** (`F162`) and are then meant to become the default.
 
-## Options Considered
+## Alternatives Considered
 
 - **A password.** Works without a terminal. It can be guessed and typed into a false page, and it still needs a cookie or
   a stored token afterwards.
@@ -73,3 +73,7 @@ The owner wants to use it from a phone and other computers as well.
 - Passkeys are built, and become the default.
 - Browsers keep cookies apart by port.
 - People without Tailscale ask for a phone, which would bring the relay back.
+
+## Related
+
+[ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0082](0082-native-mac-app-over-servo-rpc.md)

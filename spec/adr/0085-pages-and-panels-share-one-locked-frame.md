@@ -37,7 +37,7 @@ has become the standard for pages that come with a tool, and several coding agen
    it no looser mode than the session that it is in.
 6. **Such a panel runs only scripts that came with the plugin.**
 
-## Options Considered
+## Alternatives Considered
 
 - **Only MCP Apps.** One contract, and no more work. A plugin could not follow a session or act on it. The owner wanted more.
 - **Only a format of Servo's own.** Free to change, and no existing panel would work.
@@ -61,3 +61,7 @@ has become the standard for pages that come with a tool, and several coding agen
 - MCP Apps has a new stable version, or guidance for native apps.
 - Browsers let a site turn off WebRTC in a frame.
 - Owners allow the same few sites for every page.
+
+## Related
+
+[ADR-0054](0054-command-permissions.md) · [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0086](0086-a-browser-the-model-drives-asks-for-each-site.md)

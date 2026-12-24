@@ -46,7 +46,7 @@ On 2026-12-24 the state was:
    its own. It takes no argument, and finds, fetches, and checks the package by itself.
 5. **The browser canvas follows**, on the Chromium that is already there.
 
-## Options Considered
+## Alternatives Considered
 
 - **Tauri with the system's web view.** Small, and in Rust. Its safety would depend on the distribution, which for the most
   common ones is no longer enough, and it has no Chromium for the browser canvas.
@@ -77,3 +77,7 @@ On 2026-12-24 the state was:
 - WebKitGTK is updated again in Ubuntu's and Debian's stable releases, or Tauri with Chromium is stable.
 - More people install the app than the owner knows, which makes a signing key worth keeping.
 - The Windows app is started, which is meant to be the same one.
+
+## Related
+
+[ADR-0081](0081-release-binaries-built-in-ci.md) · [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0084](0084-the-web-interface-signs-in-with-a-key.md)

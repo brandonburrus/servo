@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md) · [ADR-0074](0074-person-commands-and-learned-secrets.md)
-**Amended by**: [ADR-0064](0064-auto-refuses-first.md)
+**Amended by**: [ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0064](0064-auto-refuses-first.md)
 
 ## Context
 
@@ -138,8 +138,7 @@ The command still runs under `bash` from the original string.
 - **"Always" writes an `allow` entry** to the user config.
 - **A child's question goes to the surface that owns its top session**, labelled with the
   child.
-- **With nobody to ask**, as in `servo run`, `ask` is `deny`. A session with a host of its own waits for its owner
-  instead ([ADR-0062](0062-a-session-has-its-own-host.md)).
+- **With nobody to ask**, `ask` is `deny`.
 - **Commands the owner types with `!` are not checked.** They are the owner's.
 
 ### How `auto` decides

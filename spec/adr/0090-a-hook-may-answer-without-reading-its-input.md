@@ -33,7 +33,7 @@ handler error. Any other failure to write stays a handler error.
 
 This holds for `allow` too. A project's handler still cannot allow a command.
 
-## Options Considered
+## Alternatives Considered
 
 - **Count only refusals from such a handler.** An `allow` would still be dropped or not by timing, and most would count, as
   before.
@@ -48,3 +48,7 @@ This holds for `allow` too. A project's handler still cannot allow a command.
 ## Revisit When
 
 - An answer has to prove which event it is for.
+
+## Related
+
+[ADR-0040](0040-user-hooks-and-mcp-elicitation.md)

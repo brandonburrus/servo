@@ -37,10 +37,10 @@ Chromium made for embedding, about 106 MB, and follows Chrome's fixes by days.
 5. **A page of the session's own server loads only from sites that were allowed for that**, since the model could have
    written it. A yes to open a site is not a yes to load from it.
 6. **The logic is in a plugin** that speaks Chromium's developer protocol through the app. The model never sends it.
-7. **Only a command that the model itself wrote can drive it.** What runs inside the sandbox, a package's script for one,
-   is refused, since every command there can reach Servo's own commands.
+7. **Only a call that the model itself wrote can drive it.** What runs inside the sandbox, a package's script for one,
+   can make no other, since every command there can reach Servo's own commands.
 
-## Options Considered
+## Alternatives Considered
 
 - **Following the permission mode.** Nothing new to learn. In `all`, any site would open.
 - **Any site.** The best for research, and no boundary at all.
@@ -66,3 +66,7 @@ Chromium made for embedding, about 106 MB, and follows Chrome's fixes by days.
 - The prototype shows that Chromium cannot be kept beside the app, or behaves badly in it.
 - CEF supports being shared or updated by itself on macOS.
 - Owners answer the question about a site without reading it.
+
+## Related
+
+[ADR-0015](0015-macos-containment-policy-and-egress.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0087](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)

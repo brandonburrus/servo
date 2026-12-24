@@ -37,7 +37,7 @@ into what a person reads are in the terminal's crate.
    certificate is in a protected environment of the release workflow that opens only for a release tag after the owner
    approves the run. This changes ADR-0081, whose workflow held no secret and whose binaries had no Apple signature.
 
-## Options Considered
+## Alternatives Considered
 
 - **One Tauri app for all three systems.** One interface to build. The Mac integrations would be a second, Swift program
   inside it, and the window would never quite feel like a Mac app.
@@ -62,3 +62,7 @@ into what a person reads are in the terminal's crate.
 - Apple lets a store app run developer tools outside its container.
 - The web interface turns out good enough on a Mac that the native app is not worth its second set of screens.
 - Someone else wants to build on `servo rpc`, which then needs a promise of stability.
+
+## Related
+
+[ADR-0005](0005-process-per-session.md) · [ADR-0050](0050-accepted-review-risks.md) · [ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0081](0081-release-binaries-built-in-ci.md)
