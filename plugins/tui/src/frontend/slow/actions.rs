@@ -1,5 +1,7 @@
 //! One test for each [`Action`]: what it asks of the harness, stuck.
 
+use std::sync::Arc;
+
 use crossterm::event::KeyCode;
 use servo_agent_sdk::AgentState;
 
@@ -8,27 +10,26 @@ use super::host::Call;
 use crate::agents::fake::agent;
 use crate::app::Action;
 
-/// The test that keeps what `action` asks for stuck. An action added without a row does not
-/// compile.
+/// The test that keeps what `action` asks for stuck. An action added without a row, and a
+/// row without its test, do not compile.
 const _: fn(&Action) -> fn() = |action| match action {
     Action::None => a_key_is_drawn_and_frames_come,
     Action::Send(_) => a_prompt_does_not_hold_the_surface,
-    Action::Agents(_) => stopping_an_agent_does_not_hold_the_surface,
+    Action::Steer(_) => a_steer_does_not_hold_the_surface,
+    Action::Shell(_) => a_shell_command_does_not_hold_the_surface,
     // The loop waits for these where they are asked for, so that a test of one would fail.
-    Action::Steer(_)
-    | Action::Slash(_)
-    | Action::InlineSkills { .. }
-    | Action::Shell(_)
-    | Action::Interrupt
-    | Action::Quit
-    | Action::Resolve(..)
-    | Action::ResolveQuestion(..)
-    | Action::ResolvePermission(..)
-    | Action::CyclePermissions
-    | Action::ForceStop => || (),
+    Action::Slash(_) | Action::InlineSkills { .. } => || (),
     // The terminal is the editor's while it runs, so this is the one that has to hold the
     // surface: a frame would be drawn over the editor, and a key would be taken from it.
     Action::Edit => || (),
+    Action::Interrupt => an_interrupt_does_not_hold_the_surface,
+    Action::Quit => leaving_does_not_hold_the_surface,
+    Action::Resolve(..) => an_approval_does_not_hold_the_surface,
+    Action::ResolveQuestion(..) => an_answer_does_not_hold_the_surface,
+    Action::ResolvePermission(..) => a_permission_does_not_hold_the_surface,
+    Action::CyclePermissions => a_permission_mode_does_not_hold_the_surface,
+    Action::ForceStop => stopping_jobs_does_not_hold_the_surface,
+    Action::Agents(_) => stopping_an_agent_does_not_hold_the_surface,
 };
 
 /// The check these tests rest on: with nothing stuck it finds a key drawn and frames.
@@ -64,6 +65,96 @@ async fn a_prompt_does_not_hold_the_surface() {
     desk.gates.let_go(Call::Send);
     desk.lands_once("fix it").await;
     assert_eq!(desk.host.did(), ["send fix it"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Steer).await;
+    desk.stays_up_during(Call::Steer).await;
+
+    desk.gates.let_go(Call::Steer);
+    desk.lands_once("use tabs").await;
+    assert_eq!(desk.host.did(), ["send fix it", "steer use tabs"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_shell_command_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Shell).await;
+    desk.stays_up_during(Call::Shell).await;
+
+    desk.gates.let_go(Call::Shell);
+    desk.lands_once("make all").await;
+    assert_eq!(desk.host.did(), ["run make all"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Interrupt).await;
+    desk.stays_up_during(Call::Interrupt).await;
+
+    desk.gates.let_go(Call::Interrupt);
+    desk.does_once(&["send fix it", "interrupt"]).await;
+    assert!(!desk.shared.app().status.busy(), "{}", desk.screen());
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Outcome).await;
+    desk.stays_up_during(Call::Outcome).await;
+
+    desk.gates.let_go(Call::Outcome);
+    let host = Arc::clone(&desk.host);
+    assert_eq!(desk.ends().await, 0);
+    assert_eq!(host.did(), ["close session-0"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_approval_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Approval).await;
+    desk.stays_up_during(Call::Approval).await;
+
+    desk.gates.let_go(Call::Approval);
+    desk.does_once(&["send fix it", "apr_1 deny"]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Question).await;
+    desk.stays_up_during(Call::Question).await;
+
+    desk.gates.let_go(Call::Question);
+    desk.does_once(&["send fix it", "q_1 Answered(\"8080\")"])
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_permission_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Permission).await;
+    desk.stays_up_during(Call::Permission).await;
+
+    desk.gates.let_go(Call::Permission);
+    desk.does_once(&["send fix it", "perm_1 Deny { reason: None }"])
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_permission_mode_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::PermissionMode).await;
+    desk.stays_up_during(Call::PermissionMode).await;
+
+    desk.gates.let_go(Call::PermissionMode);
+    desk.lands_once("Manual permissions").await;
+    assert_eq!(desk.host.did(), ["mode manual"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_jobs_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::StopJobs).await;
+    desk.stays_up_during(Call::StopJobs).await;
+
+    desk.gates.let_go(Call::StopJobs);
+    desk.does_once(&["stop jobs"]).await;
+    assert_eq!(desk.shared.app().background_jobs, 0);
 }
 
 /// What is typed goes to the field of the agent that is open, which the screen of the
