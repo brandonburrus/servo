@@ -7,6 +7,7 @@ import {
   assertKnownVersion,
   appendPluginSdkApiLink,
   baseForVersion,
+  breadcrumbs,
   changelogAnchor,
   compareVersions,
   docsRsAvailable,
@@ -15,6 +16,7 @@ import {
   DOC_GROUP_ORDER,
   docRouteSlug,
   groupNav,
+  navPath,
   nestNavEntries,
   parseDocKey,
   parseVersionedEntryId,
@@ -404,4 +406,40 @@ test('tables wrap in a focusable horizontal scroll region', () => {
   assert.equal(tree.children[0].properties.class, 'table-scroll');
   assert.equal(tree.children[0].properties.tabindex, '0');
   assert.equal(tree.children[0].children[0].tagName, 'table');
+});
+
+const page = (slug, title, children) => ({ slug, title, href: `/${slug}/`, children });
+const referenceNav = [
+  {
+    area: 'reference',
+    label: 'Reference',
+    items: [
+      page('reference/architecture', 'Architecture', [page('reference/architecture/agent-loop', 'Agentic Loop')]),
+      page('reference/plugin-sdk', 'Plugin SDK', [page('reference/plugin-sdk/hooks', 'Hooks')]),
+    ],
+  },
+];
+
+test('breadcrumbs lead from the section through the parent to the page', () => {
+  assert.deepEqual(breadcrumbs(referenceNav, 'reference', 'reference/plugin-sdk/hooks'), [
+    { name: 'Reference', href: '/reference/architecture/' },
+    { name: 'Plugin SDK', href: '/reference/plugin-sdk/' },
+    { name: 'Hooks', href: '/reference/plugin-sdk/hooks/' },
+  ]);
+});
+
+test('breadcrumbs never list one address twice', () => {
+  assert.deepEqual(
+    breadcrumbs(referenceNav, 'reference', 'reference/architecture/agent-loop').map(({ name }) => name),
+    ['Architecture', 'Agentic Loop'],
+  );
+  assert.deepEqual(
+    breadcrumbs(referenceNav, 'reference', 'reference/architecture').map(({ name }) => name),
+    ['Architecture'],
+  );
+});
+
+test('a page the nav hides has no path and no breadcrumbs', () => {
+  assert.deepEqual(navPath(referenceNav, 'reference/help'), []);
+  assert.deepEqual(breadcrumbs(referenceNav, 'reference', 'reference/help'), []);
 });
