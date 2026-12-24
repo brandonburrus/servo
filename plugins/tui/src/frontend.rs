@@ -2132,4 +2132,6 @@ pub(crate) fn here() -> Result<PathBuf> {
 mod permission;
 
 #[cfg(test)]
+mod slow;
+#[cfg(test)]
 pub(crate) mod tests;
