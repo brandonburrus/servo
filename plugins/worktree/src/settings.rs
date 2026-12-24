@@ -5,15 +5,12 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::{Error, PluginConfig, Result};
+use servo_agent_sdk::{Error, PluginConfig, Result, WORKTREES_DIR};
 
 use crate::git;
 
 /// The plugin id, which is also the config entry its settings live under.
 pub const ID: &str = "worktree";
-
-/// The directory under the Servo home that worktrees go in when `root` is unset.
-const DEFAULT_ROOT: &str = "worktrees";
 
 /// The leading path segment a worktree's name gets when `default_prefix` is unset.
 const DEFAULT_PREFIX: &str = "agents";
@@ -82,7 +79,7 @@ impl Settings {
     /// A `root` under `~/` when no home directory is known.
     pub fn root_dir(&self, home: Option<&Path>, servo_home: &Path) -> Result<PathBuf> {
         match self.root.as_deref() {
-            None => Ok(servo_home.join(DEFAULT_ROOT)),
+            None => Ok(servo_home.join(WORKTREES_DIR)),
             Some(root) => match root.strip_prefix("~/") {
                 Some(rest) => home.map(|home| home.join(rest)).ok_or_else(|| {
                     Error::Invalid(format!(

@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-14T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-14
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0078](0078-a-command-reads-only-its-own-processes.md)
+**Amended by**: [ADR-0078](0078-a-command-reads-only-its-own-processes.md) · [ADR-0079](0079-a-session-writes-in-its-own-worktree.md)
 
 ## Context
 
@@ -78,7 +78,8 @@ temp directory only when it overlaps nothing protected or writable, and only
 cannot reach the frontend terminal; `/dev/random` and `/dev/urandom` are
 readable). Shared temporary directories such as `/private/tmp` are never
 writable. The whole Servo home is write-denied except the session's `tmp/`
-carve-out, and the session's other entries stay write-denied and are never
+carve-out and, under [ADR-0079](0079-a-session-writes-in-its-own-worktree.md),
+the session's own worktree, and the session's other entries stay write-denied and are never
 grantable. Profile order emits broad writable allows, grant writes, `/dev/null`,
 protected read/write denies, an own-session read allow, write-only subpath
 denies, literal entry denies, scratch write allows, regex denies, read denies,

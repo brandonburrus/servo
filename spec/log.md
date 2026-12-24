@@ -2,6 +2,10 @@
 
 ## 2026-12-23
 
+- A session in a worktree at the default `worktree.root` can write in it under the macOS
+  sandbox, which had denied every write there since 0.11.0 along with the rest of the Servo
+  home ([ADR-0079](adr/0079-a-session-writes-in-its-own-worktree.md)). The rest of the home,
+  other worktrees included, stays read-only.
 - A sandboxed command on macOS can no longer read the arguments or environment of a process it did
   not start, which held Servo's provider keys and a `!` command's token
   ([ADR-0078](adr/0078-a-command-reads-only-its-own-processes.md)). `lsof` there lists only the command's own processes,

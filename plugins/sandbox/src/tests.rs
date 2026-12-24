@@ -46,6 +46,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
             own_session: None,
+            own_worktree: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -118,6 +119,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
             own_session: None,
+            own_worktree: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -169,6 +171,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             protected: Vec::new(),
             read_deny: Vec::new(),
             own_session: None,
+            own_worktree: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -488,6 +491,7 @@ fn executor_with_broker() -> MacosExecutor {
                 protected: Vec::new(),
                 read_deny: Vec::new(),
                 own_session: None,
+                own_worktree: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
@@ -1550,6 +1554,179 @@ fn a_git_file_the_repository_does_not_point_back_at_opens_nothing() {
         !writable.iter().any(|path| path.starts_with(&main)),
         "{writable:?}"
     );
+}
+
+/// A repository, and two worktrees of it where `worktree.root` puts them by
+/// default: inside the Servo home of [`executor_in`].
+#[cfg(target_os = "macos")]
+fn servo_home_worktrees(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let main = repository(
+        root,
+        &[
+            "../home/.servo/worktrees/main/agents/own",
+            "../home/.servo/worktrees/main/agents/other",
+        ],
+    );
+    let servo_home = main.parent().expect("root").join("home/.servo");
+    let agents = servo_home.join("worktrees/main/agents");
+    (servo_home, agents.join("own"), agents.join("other"))
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_worktree_under_the_servo_home_can_be_worked_and_committed_in() {
+    let root = home_scratch("servo-worktree");
+    let (_, own, _) = servo_home_worktrees(root.path());
+    let below = own.join("src");
+    std::fs::create_dir_all(&below).expect("dir");
+
+    let executor = executor_in(root.path(), &own);
+    let (ok, output) = shell(
+        &executor,
+        &own,
+        "echo ok > made && git add made && git commit -qm made && git switch -qc next",
+    )
+    .await;
+    assert!(ok, "{output}");
+
+    let executor = executor_in(root.path(), &below);
+    let (ok, output) = shell(&executor, &below, "echo ok > made").await;
+    assert!(ok, "{output}");
+    let (ok, output) = shell(&executor, &below, "echo ok > ../outside").await;
+    assert!(!ok, "only the workspace itself: {output}");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_worktree_under_the_servo_home_opens_nothing_else_there() {
+    let root = home_scratch("servo-worktree-only");
+    let (servo_home, own, other) = servo_home_worktrees(root.path());
+    let session = servo_home.join("sessions/s");
+    std::fs::create_dir_all(&session).expect("dir");
+    let kept = [
+        servo_home.join("config.json"),
+        servo_home.join("trust.json"),
+        servo_home.join("secrets.json"),
+        session.join("events.jsonl"),
+        other.join("file"),
+    ];
+    for path in &kept {
+        std::fs::write(path, "kept").expect("write");
+    }
+    let executor = executor_in(root.path(), &own);
+    let (own_at, other_at, home_at) = (own.display(), other.display(), servo_home.display());
+
+    let mut commands = Vec::new();
+    for path in &kept {
+        let path = path.display();
+        commands.push(format!("echo x >> {path}"));
+        commands.push(format!("ln -s {path} soft && echo x >> soft"));
+        commands.push(format!("ln {path} hard && echo x >> hard"));
+    }
+    for folder in [
+        "",
+        "/worktrees",
+        "/worktrees/main",
+        "/worktrees/main/agents",
+    ] {
+        commands.push(format!("echo x > {home_at}{folder}/planted"));
+    }
+    commands.extend([
+        format!("echo x > {other_at}/planted"),
+        format!("mv {other_at} taken"),
+        // A link left where the worktree was would lead a resumed session elsewhere.
+        format!("mv {own_at} \"$TMPDIR/aside\""),
+        "echo /tmp > .git".to_owned(),
+    ]);
+    for command in commands {
+        let (ok, output) = shell(&executor, &own, &command).await;
+        assert!(!ok, "{command}: {output}");
+        let _ = std::fs::remove_file(own.join("soft"));
+    }
+
+    for path in &kept {
+        assert_eq!(std::fs::read_to_string(path).expect("kept"), "kept");
+    }
+    assert!(!other.join("planted").exists() && own.join(".git").is_file());
+}
+
+/// A session's own commands cannot move its workspace, but one rooted above it
+/// can, and leave a link there for a resumed session to follow.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_workspace_reached_through_a_link_is_not_excepted() {
+    let root = home_scratch("servo-linked-workspace");
+    let (_, own, other) = servo_home_worktrees(root.path());
+    let below = own.join("docs");
+    std::fs::create_dir_all(&below).expect("dir");
+    let above = executor_in(root.path(), &own);
+    let (ok, output) = shell(&above, &own, "mv docs docs.real && ln -s ../other docs").await;
+    assert!(ok, "{output}");
+    // What a command in the main checkout can leave behind.
+    let from_checkout = root.path().join("main/docs");
+    std::os::unix::fs::symlink(&other, &from_checkout).expect("link");
+
+    for workspace in [below, from_checkout] {
+        let executor = executor_in(root.path(), &workspace);
+        let (ok, output) = shell(&executor, &workspace, "echo x > planted").await;
+        assert!(!ok, "{}: {output}", workspace.display());
+    }
+    assert!(!other.join("planted").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_servo_home_that_is_a_link_still_excepts_the_worktree() {
+    let root = home_scratch("servo-home-link");
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("dir");
+    std::fs::create_dir_all(root.path().join("home")).expect("dir");
+    std::os::unix::fs::symlink(&elsewhere, root.path().join("home/.servo")).expect("link");
+    let (_, own, _) = servo_home_worktrees(root.path());
+    // A session records where its directory resolves to.
+    let own = std::fs::canonicalize(own).expect("canonical");
+
+    let executor = executor_in(root.path(), &own);
+    let (ok, output) = shell(&executor, &own, "echo ok > made").await;
+
+    assert!(ok, "{output}");
+}
+
+/// The exception is for a worktree, not for whatever a session is started in.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn only_a_linked_worktree_under_the_worktrees_directory_is_excepted() {
+    let root = home_scratch("servo-not-worktree");
+    let (servo_home, own, _) = servo_home_worktrees(root.path());
+    let main = root.path().join("main");
+    host_git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "stray",
+            "../home/.servo/stray",
+        ],
+    );
+    // A copy of a real worktree's pointer, which the repository does not know.
+    let forged = servo_home.join("worktrees/forged");
+    std::fs::create_dir_all(&forged).expect("dir");
+    std::fs::copy(own.join(".git"), forged.join(".git")).expect("copy");
+
+    for workspace in [
+        servo_home.clone(),
+        servo_home.join("worktrees"),
+        servo_home.join("worktrees/main"),
+        servo_home.join("worktrees/main/agents"),
+        servo_home.join("stray"),
+        forged,
+    ] {
+        let executor = executor_in(root.path(), &workspace);
+        let (ok, output) = shell(&executor, &workspace, "echo x > planted").await;
+        assert!(!ok, "{}: {output}", workspace.display());
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -2881,6 +3058,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             ],
             read_deny: Vec::new(),
             own_session: Some(own_session.clone()),
+            own_worktree: None,
             scratch: vec![own_session.join("tmp")],
             write_denied: vec![own_session.join("run"), events.clone()],
             write_denied_entries: vec![own_session.clone(), events.clone()],
@@ -2975,6 +3153,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 protected: Vec::new(),
                 read_deny: Vec::new(),
                 own_session: None,
+                own_worktree: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),

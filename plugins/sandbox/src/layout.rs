@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     ExecutorContext, PROJECT_FILE, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR,
+    SESSION_TMP_DIR, SESSIONS_DIR, WORKTREES_DIR,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -15,6 +15,8 @@ pub(crate) struct Layout {
     pub(crate) protected: Vec<PathBuf>,
     pub(crate) read_deny: Vec<PathBuf>,
     pub(crate) own_session: Option<PathBuf>,
+    /// The workspace, when a deny in `write_denied` that holds it must stop short of it.
+    pub(crate) own_worktree: Option<PathBuf>,
     pub(crate) write_denied: Vec<PathBuf>,
     pub(crate) write_denied_entries: Vec<PathBuf>,
     pub(crate) write_denied_patterns: Vec<String>,
@@ -192,6 +194,25 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
     denied
 }
 
+/// The workspace, when it is in a linked worktree under the Servo home's
+/// `worktrees` directory: the one part of the Servo home a session may write
+/// besides its scratch. Without the worktree test, a session started in
+/// `worktrees` itself would open every checkout there.
+///
+/// Not when the `recorded` path differs from where it resolves. The pin on a
+/// workspace binds only that session's commands: one rooted higher up can put a
+/// link where a subdirectory session started, and a resume would follow it into
+/// another worktree.
+fn own_worktree(recorded: &Path, servo_home: &Path) -> Option<PathBuf> {
+    let workspace = normalized(recorded);
+    let root = normalized(&servo_home.join(WORKTREES_DIR));
+    let linked = workspace
+        .ancestors()
+        .take_while(|dir| *dir != root && dir.starts_with(&root))
+        .any(|dir| !linked_worktree_writes(dir).is_empty());
+    (linked && workspace == recorded).then_some(workspace)
+}
+
 /// The project file in each directory Servo reads one from for a session in
 /// `workspace`: every directory from the nearest repository root down to
 /// `workspace`, or `workspace` alone outside a repository. This is the rule of
@@ -356,7 +377,11 @@ impl Layout {
         }
         // The whole servo home holds host-owned state, including trust, keybinds,
         // session logs, and the runtime socket directory. Only the session's own
-        // scratch directory is writable, and nothing under it is ever granted.
+        // scratch directory and worktree are writable, and nothing under it is
+        // ever granted.
+        let own_worktree = servo_home
+            .as_ref()
+            .and_then(|home| own_worktree(&context.workspace, home));
         if let Some(servo_home) = &servo_home {
             let servo_home = normalized(servo_home);
             write_denied.push(servo_home.clone());
@@ -432,6 +457,7 @@ impl Layout {
             protected,
             read_deny,
             own_session,
+            own_worktree,
             write_denied,
             write_denied_entries,
             write_denied_patterns,

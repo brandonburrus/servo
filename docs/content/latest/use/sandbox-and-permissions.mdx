@@ -45,8 +45,9 @@ directory, `history`, and `logs`. The resolved config file protects its path
 wherever it points. A protected path is denied even when it does not exist yet.
 
 Nothing else in your Servo home is writable either, apart from the session's
-`tmp/`. That includes the cached model prices a cost limit uses, so a command
-cannot zero a price.
+`tmp/` and, in a [worktree](/docs/use/worktrees/) at the default location, the
+worktree you are working in. That includes the cached model prices a cost limit
+uses, so a command cannot zero a price.
 
 Commands cannot write git metadata such as hooks and configuration in your
 workspace, nested repositories, or a linked worktree's data. In a linked
