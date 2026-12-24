@@ -20,7 +20,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 |---|---|
 | `servo [--permissions all\|manual]` | Start a new interactive session in the TUI, in the permission mode the flag names ([permissions](permissions.md#modes)). The flag before a command is refused, because it would name no session |
 | `servo [-r\|--resume [SESSION]] [-m\|--model M] [--effort LEVEL] [--worktree[=NAME]\|--no-worktree]` | Planned: open the terminal on a session, or on a new one with these choices ([starting and resuming](starting-sessions.md)). Refused under `SERVO_BASH` |
-| `servo --cwd DIR [command]`, `servo run --cwd DIR` | Planned: act as if Servo had been started in that folder ([starting and resuming](starting-sessions.md#--cwd)) |
+| `servo --cwd DIR [command]`, `servo run --cwd DIR` | Planned: act as if Servo had been started in that folder ([starting and resuming](starting-sessions.md#--cwd)). Under `SERVO_BASH` only the form after `run` is taken |
 | `servo -s\|--sessions [--cwd DIR]` | Planned: open the [sessions screen](sessions-screen.md#getting-there). Refused under `SERVO_BASH` |
 | `servo app` | Planned: open the [Mac app](mac-app.md) or the [Linux app](linux-app.md) on the current folder, or say where to get it. Refused under `SERVO_BASH` |
 | `servo rpc` | Planned: serve an app over standard input and output, for every session ([servo rpc](rpc.md)). Refused under `SERVO_BASH` |

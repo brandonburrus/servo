@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
+**Amends**: [ADR-0027](0027-settle-descendants-on-resume.md)
 
 ## Context
 
@@ -21,11 +22,13 @@ nothing from a subfolder of the project. `/resume` covers the whole repository w
 
 ## Decision
 
-- **Without an ID, a session is looked for in the checkout**: the nearest folder that holds `.git`, and
-  everything below it. A linked worktree is a checkout of its own. Outside Git it is the exact folder.
+- **Without an ID, a session is looked for in the checkout**: sessions whose nearest folder that holds
+  `.git` is the same one. A linked worktree is a checkout of its own. Outside Git it is the exact folder.
+  ADR-0027 said "in the directory"; that agents' sessions are never the latest still holds.
 - **`servo -r`, `servo session resume`, and `servo session attach` are one operation.**
 - **`--cwd DIR` is a global option** that makes Servo act as if it had started in that folder. It is
-  refused with a named session, because a session keeps its own.
+  refused when it would continue a named session, because a session keeps its own. From a `bash` call it
+  is taken only after `run`, so it cannot hide a command from a permission entry.
 
 [Starting and resuming sessions](../tech/starting-sessions.md) has the contract.
 
@@ -46,4 +49,4 @@ nothing from a subfolder of the project. `/resume` covers the whole repository w
 
 ## Related
 
-[ADR-0028](0028-worktree-plugin.md) · [ADR-0062](0062-a-session-has-its-own-host.md)
+[ADR-0027](0027-settle-descendants-on-resume.md) · [ADR-0028](0028-worktree-plugin.md) · [ADR-0062](0062-a-session-has-its-own-host.md)

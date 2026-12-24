@@ -178,7 +178,7 @@ it, and the next start of Servo finishes what was not done. The folders go in th
 | A log from a newer Servo | It is not searched, and named after the results |
 | The export's file exists, or cannot be written | Nothing is written, and the message names it |
 | Part of a deletion fails | The session is gone from every list. What is left is tried again at the next start, and named |
-| The folder of a found session is gone | It opens as `servo session resume` handles it today |
+| The folder of a found session is gone | It is [refused, and named](starting-sessions.md#when-the-folder-is-gone) |
 
 ## Performance targets
 

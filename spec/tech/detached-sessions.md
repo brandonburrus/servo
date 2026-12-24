@@ -65,7 +65,7 @@ servo session stop <id>... | --all
 
 - **`/detach`** leaves at once and prints how to come back. The session goes on.
 - **`servo session attach`** connects to a running session, or opens a saved one. Without an ID it
-  takes the running session of this [checkout](starting-sessions.md#which-session-is-the-latest), asks
+  takes the running session of this [checkout](starting-sessions.md#which-session-is-taken-without-an-id), asks
   when there are several, and falls back to the latest saved one. It is an alias of `servo session
   resume`, and `servo -r` is the short form of both, so nobody has to know which state a session is in.
 - **[`/sessions`](sessions-screen.md)** shows every running session and this project's saved ones, and
