@@ -78,6 +78,8 @@
   from then on, because browsers send a `localhost` cookie to every port, the owner's dev servers included. Changes
   and agents (`F163`) come in a second release, which the Linux app waits for, and passkeys (`F162`) are planned
   as the later default. [`servo rpc`](tech/rpc.md) gains `folders.list` and a way to change how a session is open.
+- The full gate runs only in CI. `task verify:changed` answers a build or gate input with the audits
+  and invariants instead of `task verify` ([quality](tech/quality.md#testing-strategy)).
 - `servo run --no-session` keeps no session of the run or its agents, also after a crash
   (`S291`), which completes the headless flags (`F91`). Servo deletes a session by moving it to
   `<servo home>/deleted/` first ([visibility](tech/visibility.md#runs-that-are-not-saved)).

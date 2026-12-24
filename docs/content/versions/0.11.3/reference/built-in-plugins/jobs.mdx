@@ -1,0 +1,113 @@
+---
+title: Jobs
+description: "The jobs built-in plugin: the job command, /jobs, session hooks, per-job metadata, and the max_log_bytes setting."
+order: 30
+---
+
+`jobs` gives the model the `job` command, gives a person `/jobs`, and keeps
+per-job metadata for the session's background jobs. The host itself supervises
+the processes: it starts them through the session's executor, writes their logs
+and guards, and stops them when the session ends. The default build links the
+plugin. Setting `jobs.disabled: true` in user config removes its contributions,
+but the host still supervises background jobs and reconciles their guards on
+resume.
+
+## Contributions
+
+- The model-facing `job` command: `job start`, `list`, `logs`, `wake`, and
+  `kill` for this session's background jobs. The start form is
+  `job start [--name NAME] -- <command...>`; the arguments after `--` run as the
+  exact argv without a shell unless the argv names one, in the caller's working
+  directory, with null standard input.
+- The person-facing [`/jobs`](/reference/slash-commands/jobs/) slash command:
+  list jobs, read a job's log, or kill one. It never starts a job.
+- A `session_start` hook that applies the configured log cap, reconciles the
+  plugin's records with the host, and warns about any unverified job the host
+  has not already reported.
+- A `session_end` hook that stops outstanding jobs when the session is really
+  ending, refreshes the metadata, and warns when cleanup or a guard could not be
+  settled. A `/reload` does not stop live jobs.
+- Per-job metadata under `<session>/plugins/jobs/<id>.json`.
+- The [`jobs.max_log_bytes`](#settings) setting.
+
+The plugin's hooks have a 30-second timeout so a session end can stop several
+jobs.
+
+## Jobs and metadata
+
+How a job is started, limited, and stopped is covered in the
+[background jobs concept](/docs/use/background-jobs/). The plugin adds
+bookkeeping on top of the host's service:
+
+- Job ids are whole numbers assigned in increasing order (`1`, `2`, `3`, ...).
+  Each job's record lives at `<session>/plugins/jobs/<id>.json`, with directory
+  mode `0700` and file mode `0600`, written atomically. It records the id,
+  optional name, argv, start and end times, status, truncation flag, exit code
+  or signal, and an unverified reason when there is one.
+- The host's live status always wins over the recorded status. When the host has
+  no live process for a record that says `running`, a remaining guard in
+  `jobs/run/` makes the job unverified with a reason, while no guard means the
+  job is recorded as killed. Once ended, a job keeps its terminal record.
+- `job list` and `job logs` read this metadata and the host's status; unknown
+  ids are errors. `job logs` reads the host-owned log under `<session>/jobs/`.
+- `job wake` arms a non-blocking watch on running jobs. When the selected jobs
+  settle, the host wakes the session with a developer message that reports their
+  final statuses so the model can read their logs and continue, and the terminal
+  shows a primary cyan `↵` activation note
+  (`Servo activated from N background job(s) completing`) in italic dim text
+  instead of a user message. Unverified jobs cannot be woken on, and an already
+  stopped job prints its final status instead of arming a watch.
+- The `job` help, and its line in the model's command index, say to prefer a
+  background job over `sleep`.
+
+## Settings
+
+```jsonc title="~/.servo/config.json"
+{
+  "jobs": { "max_log_bytes": 52428800 }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_log_bytes` | `52428800` | The largest log each background job keeps, in bytes: a whole number from `0` through the largest unsigned 64-bit integer. Output past the cap is discarded and the job is marked `truncated`. Setting `0` keeps no output. |
+
+An absent key or `max_log_bytes: null` uses the default. A negative, fractional,
+or non-numeric value, including a string, boolean, array, or object, stops
+startup with an error naming `jobs.max_log_bytes`; any other key stops startup
+naming `max_log_bytes`.
+
+The cap is applied as a job writes output and is not retroactive to an
+already-started job. Setting `max_log_bytes` takes effect for jobs started after
+the config is loaded or after `/reload`. The host-owned `jobs.disabled` also
+applies. A project `.servo.json` may set the entry only when the project root is
+trusted, like any plugin entry.
+
+## Disabling the plugin
+
+With `jobs.disabled: true` or `servo plugin disable jobs`, the plugin is not
+loaded: the `job` command and `/jobs` are unknown, the lifecycle hooks do not
+run, and new per-job metadata is not written. The host's background process
+service is separate and keeps running: it starts jobs for any other caller,
+stops a session's jobs when the session ends, and reconciles guards on resume.
+Existing job files stay in the session directory until the session is removed.
+
+## Sandbox protection
+
+Background jobs run through the session's selected executor and get its sandbox.
+The host owns job logs under `<session>/jobs/` and guards under
+`<session>/jobs/run/`; the plugin owns metadata under `<session>/plugins/jobs/`
+. Under the `macos` executor, commands the model runs cannot write, rename, or
+remove anything in `jobs/` or `plugins/`, so a job cannot alter its own guard,
+another job's log, or the plugin's records. A job's process group is signalled
+through the executor that started it.
+
+## Related
+
+- [Background jobs](/docs/use/background-jobs/) explains the service and
+  lifecycle.
+- [`/jobs`](/reference/slash-commands/jobs/)
+- [Session files](/reference/session-files/)
+- [Sandboxing](/docs/use/sandbox-and-permissions/)
+- [Built-in plugins](/reference/built-in-plugins/)
+- [Configuration](/reference/configuration/config-json/#jobs)

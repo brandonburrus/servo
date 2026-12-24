@@ -8,8 +8,9 @@ nextest for that set only. Formatting stays unconditional because it costs less
 than checking whether it is needed.
 
 Anything that can change how every crate is built (manifests, the lockfile, the
-toolchain, the Taskfile, the CI workflow, this directory) selects the full
-``task verify`` instead.
+toolchain, the Taskfile, the CI workflow, this directory) adds the audits and
+the cheap invariants, which also type-check the CLI and so all it links. Linting
+and testing the whole workspace stays with CI even then.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import subprocess
 from pathlib import Path
 
 # Paths that change the build or the gates themselves. A change to any of them
-# falls back to `task verify`.
+# also runs `GATE_TASKS`.
 GLOBAL_PATHS = (".cargo/", ".github/", "scripts/")
 GLOBAL_FILES = (
     "Cargo.toml",
@@ -33,6 +34,9 @@ GLOBAL_FILES = (
     "deny.toml",
     "ruff.toml",
 )
+
+# The parts of `task verify` that read those paths and build little.
+GATE_TASKS = ("deny", "machete", "deps:rule", "invariants")
 
 # `servo-agent` compiles these in, for `servo docs` and the test that holds its
 # Markdown to the site's, so a change to them is a change to it.
@@ -125,11 +129,13 @@ def select(
     for path in paths:
         text = path.as_posix()
         absolute = (root / path).resolve()
-        if text in GLOBAL_FILES or text.startswith(GLOBAL_PATHS) or absolute in manifests:
-            # `cargo deny` and `task deps:rule` read every workspace manifest, so a
-            # member manifest is a gate input, not just that crate's business.
+        if text in GLOBAL_FILES or text.startswith(GLOBAL_PATHS):
             global_change = True
             continue
+        if absolute in manifests:
+            # `cargo deny` and `task deps:rule` read every workspace manifest, so a
+            # member manifest is a gate input as well as that crate's business.
+            global_change = True
         if text.startswith(EMBEDDED_PATHS):
             selected.add(EMBEDDING_CRATE)
             continue
@@ -155,9 +161,9 @@ def with_dependents(selected: set[str], dependents: dict[str, set[str]]) -> set[
 
 def plan(global_change: bool, direct: set[str], selected: set[str]) -> list[list[str]]:
     """Return the commands that verify ``selected``, the changed crates and their dependents."""
-    if global_change:
-        return [["task", "verify"]]
     commands = [["cargo", "fmt", "--all", "--check"]]
+    if global_change:
+        commands += [["task", name] for name in GATE_TASKS]
     if not selected:
         return commands
     packages = [flag for name in sorted(selected) for flag in ("-p", name)]
@@ -191,7 +197,7 @@ def main() -> int:
     global_change, direct = select(root, paths, dirs, manifests)
     selected = with_dependents(direct, dependents)
     if global_change:
-        print("verify:changed: a build or gate input changed; running the full gate")
+        print("verify:changed: a build or gate input changed; adding the audits and invariants")
     else:
         print(
             f"verify:changed: {len(selected)} crate(s) affected: "

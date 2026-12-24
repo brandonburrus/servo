@@ -5,6 +5,15 @@
   "hooks": {
     "SessionStart": [
       {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test -z \"$CLAUDE_ENV_FILE\" || test ! -x \"$HOME/.cargo/bin/cargo\" || echo 'export PATH=\"$HOME/.cargo/bin:$PATH\"' >> \"$CLAUDE_ENV_FILE\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "startup|resume",
         "hooks": [
           {
