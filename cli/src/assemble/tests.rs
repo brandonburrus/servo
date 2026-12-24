@@ -238,6 +238,16 @@ fn an_effort_is_warned_about_where_the_api_would_read_it() {
             "reasoning.effort",
             r#""reasoning": {"effort": "high"}"#,
         ),
+        (
+            "generate_content",
+            "generationConfig.thinkingConfig.thinkingLevel",
+            r#""generationConfig": {"thinkingConfig": {"thinkingLevel": "high"}}"#,
+        ),
+        (
+            "interactions",
+            "generation_config.thinking_level",
+            r#""generation_config": {"thinking_level": "high"}"#,
+        ),
     ] {
         let setting = format!("providers.mine.extra_body.{setting}");
         assert_eq!(
@@ -260,6 +270,14 @@ fn an_effort_is_warned_about_where_the_api_would_read_it() {
         ("responses", r#"{"reasoning": null}"#),
         ("responses", r#"{"reasoning": {"summary": null}}"#),
         ("responses", r#"{"reasoning": {"effort": null}}"#),
+        (
+            "generate_content",
+            r#"{"generationConfig": {"thinkingConfig": {"thinkingBudget": 1024}}}"#,
+        ),
+        (
+            "interactions",
+            r#"{"generation_config": {"thinking_summaries": "none"}}"#,
+        ),
     ] {
         assert!(warned(api, nothing_dropped).is_empty(), "{nothing_dropped}");
     }

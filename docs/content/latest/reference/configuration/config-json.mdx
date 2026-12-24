@@ -291,7 +291,8 @@ The same settings apply as for `chat_completions`, with these differences:
   and without one the model uses its own default. A
   `generationConfig.thinkingConfig` object in `extra_body` is merged with what Servo
   sends, and `null` there sends none, for a model that does not think. A
-  `thinkingLevel` in it is never sent: set the effort instead.
+  `thinkingLevel` in it is never sent, and Servo warns about one at startup: set the
+  effort instead.
 - **Older Gemini models** that take a token budget refuse a level. Declare no efforts
   for them, and set `generationConfig.thinkingConfig.thinkingBudget` in `extra_body`.
 - **Output limit**: sent only when `request.max_completion_tokens` is set. Google stops
@@ -345,8 +346,9 @@ The same settings apply as for `chat_completions`, with these differences:
   set an effort. `"generation_config": { "thinking_summaries": "none" }` in
   `extra_body` turns the summary off.
 - **`extra_body.generation_config`** is merged field by field with the settings Servo
-  sends there, and Servo's win. A `thinking_level` there is never sent. Set the level
-  with `/effort`, `--effort`, or `default_reasoning_effort`.
+  sends there, and Servo's win. A `thinking_level` there is never sent, and Servo
+  warns about one at startup. Set the level with `/effort`, `--effort`, or
+  `default_reasoning_effort`.
 - **Output limit**: `request.max_completion_tokens` counts thinking as well as the
   answer. Unset, Servo sends none and Google's own limit applies.
 - **Prompt caching** is automatic. A `caching.mode` of `markers` and a `caching.ttl`

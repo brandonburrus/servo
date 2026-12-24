@@ -37,7 +37,9 @@ It also lists warnings, none of which stops the reload:
   its budget, a command that shadows one on your `PATH`, and an ignored
   `extra_body.reasoning_effort`, or the API's own setting for it:
   `extra_body.output_config.effort` on `messages`, `extra_body.reasoning.effort` on
-  `responses`;
+  `responses`, `extra_body.generationConfig.thinkingConfig.thinkingLevel` on
+  `generate_content`, and `extra_body.generation_config.thinking_level` on
+  `interactions`;
 - the reasoning effort you chose with `/effort` being cleared;
 - the provider's prompt cache being invalidated in full, because the system
   prompt changed or the cache markers were turned on or off (never said when the

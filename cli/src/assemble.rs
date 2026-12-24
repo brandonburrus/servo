@@ -1005,6 +1005,8 @@ fn effort_setting(api: &str) -> Option<&'static str> {
     Some(match api {
         "messages" => "output_config.effort",
         "responses" => "reasoning.effort",
+        "generate_content" => "generationConfig.thinkingConfig.thinkingLevel",
+        "interactions" => "generation_config.thinking_level",
         _ => return None,
     })
 }
