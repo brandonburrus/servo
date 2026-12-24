@@ -136,6 +136,15 @@ impl Desk {
         self
     }
 
+    /// The same for a session that says nothing of the commands it runs.
+    pub(super) async fn opened_without_a_word_of_commands(self) -> Self {
+        self.gates.hold(Call::Shell);
+        let desk = self.opened().await;
+        *desk.session().tree.exits.lock().expect("not poisoned") = None;
+        desk.gates.let_go(Call::Shell);
+        desk
+    }
+
     fn start(clock: Clock) -> Self {
         let gates = Arc::new(Gates::default());
         gates.hold(Call::Open);
@@ -385,6 +394,35 @@ impl Desk {
     /// the prompt.
     pub(super) async fn lands_once(&self, text: &str) {
         self.says_once(text).await;
+        self.keeps_what_was_typed();
+    }
+
+    /// Wait until `did` is what went through, and see that nothing goes through again.
+    pub(super) async fn does_once(&self, did: &[&str]) {
+        self.until(&format!("{did:?}"), |desk| desk.host.did() == did)
+            .await;
+        self.settles().await;
+        assert_eq!(self.host.did(), did);
+        self.keeps_what_was_typed();
+    }
+
+    /// Wait for the turn of `follow /okf here`, and see that `way` is how it went and that
+    /// it went once.
+    pub(super) async fn sends_the_skill_once(&self, way: &str) {
+        let turns = |desk: &Self| {
+            let mut did = desk.host.did();
+            did.retain(|did| did.contains("the okf skill"));
+            did
+        };
+        self.until("the skill's turn", |desk| !turns(desk).is_empty())
+            .await;
+        self.settles().await;
+        let turns = turns(self);
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        assert!(
+            turns[0].starts_with(way) && turns[0].contains("follow /okf here"),
+            "{turns:?}"
+        );
         self.keeps_what_was_typed();
     }
 
