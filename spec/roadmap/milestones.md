@@ -71,23 +71,23 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Approve commands in `manual`, and find a session's answers in force after a resume.
   - [ ] Answer a child's question at the parent's surface.
   - [ ] Refuse a project file that loosens a permission.
-- [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F136`, `F139`.
-  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. It comes before the screens for visibility and providers, so they are built once, over the session connection.
+- [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F91`, `F136`, `F139`, `F154`.
+  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`) and notifications (`F154`) come first, because a detached run takes those flags and tells the owner through those notifications ([agent visibility](../tech/visibility.md)). It comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**
   - [ ] Close the terminal in the middle of a turn, and attach again to find it finished.
   - [ ] Use one session from two terminals.
   - [ ] Start a run with `servo run --detach`, answer its question later, and read its result.
   - [ ] Send a message to a session from a script.
   - [ ] See which of several running sessions needs an answer, and answer it from the list.
-- [ ] **M10 — Agent visibility.** Show what running agents cost, changed, and need. **Requires:** `F91`, `F125`.
-  The design is [agent visibility](../tech/visibility.md). Its end-to-end tests are the acceptance test.
+  - [ ] Be told outside the terminal that a turn finished or needs an answer.
+  - [ ] Limit a headless run, get a structured answer from one, and leave nothing behind.
+- [ ] **M10 — Agent visibility.** Show what running agents cost and changed. **Requires:** `F125`.
+  The design is [agent visibility](../tech/visibility.md). Its end-to-end tests are the acceptance test. Its screens are built over the session connection (`F136`).
   **Exit gate:**
   - [ ] See what the last turn changed, comment on it, and send the comments.
   - [ ] Read what a session and its agents cost, with no total when a price is unknown.
-  - [ ] Be told outside the terminal that a turn finished or needs an answer.
-  - [ ] Limit a headless run, get a structured answer from one, and leave nothing behind.
 - [ ] **M11 — Providers.** Set up any provider with little typing, over five APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`.
-  The designs are [provider setup](../tech/provider-setup.md), [provider APIs](../tech/provider-apis.md), and [auto permissions](../tech/auto-permissions.md). Their end-to-end tests are the acceptance test. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass (`F122`) has landed. What the new encoders still need from the SDK is in [provider APIs](../tech/provider-apis.md#contract-changes).
+  The designs are [provider setup](../tech/provider-setup.md), [provider APIs](../tech/provider-apis.md), and [auto permissions](../tech/auto-permissions.md). Their end-to-end tests are the acceptance test. The provider APIs (`F9`) come first, then discovery (`F126`), then provider management (`F103`), so that every preset works and setup can list models on the day it ships. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass (`F122`) has landed. What the new encoders still need from the SDK is in [provider APIs](../tech/provider-apis.md#contract-changes).
   **Exit gate:**
   - [ ] Run a session through each of the five APIs, with per-session preferences.
   - [ ] Edit the context and switch APIs in a session that holds thinking, with no request rejected.

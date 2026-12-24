@@ -16,7 +16,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out.
   - [ ] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`.
   - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
-- [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`) ([ADR-0062](../../adr/0062-a-session-has-its-own-host.md), [spec](../../tech/detached-sessions.md))
+- [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`, `F91`, `F154`) ([ADR-0062](../../adr/0062-a-session-has-its-own-host.md), [spec](../../tech/detached-sessions.md))
   - [ ] **S570** — Run each interactive session in a process of its own that has no terminal, found from files and locks with no central service, and undisturbed by an update of Servo.
   - [ ] **S571** — Leave a session with `/detach` and come back with `servo session attach`, find running ones with `servo session ls`, end one with `servo session stop`, ask on `/quit` when work is running, and offer to stop and open again a session whose host is too old.
   - [ ] **S572** — Keep a session working when its terminal is lost, unless the owner sets otherwise.
@@ -37,9 +37,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S554** — Send a model's thinking back only to one that can read it, and on `messages` only while the conversation before it is what was sent, by a digest in the log.
   - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
   - [ ] **S555** — Check each API against its real provider with `task test:live`, on request and never in CI.
-- [ ] **F126 — Model and capability discovery** (M11) (P2) (after `F112`) ([ADR-0053](../../adr/0053-discover-models-and-capabilities.md))
+- [ ] **F126 — Model and capability discovery** (M11) (P2) (after `F112`, `F9`) ([ADR-0053](../../adr/0053-discover-models-and-capabilities.md))
   - [ ] **S524** — Read undeclared effort levels and image and PDF input from the models.dev catalog. Refuse a level that a source rules out, and send one with a warning when no source lists any.
-  - [ ] **S525** — List the models an endpoint publishes when the owner adds or tests a provider, refreshes the picker, or opens it with a list over a day old (after `F103`).
+  - [ ] **S525** — List the models an endpoint publishes, through each API's provider, and keep the list for a day, so that adding or testing a provider and the model picker (`F103`) can show it and ask for a new one.
   - [ ] **S526** — Settle each value by its own rule when a declaration, the endpoint, and the catalog disagree, and name the source wherever a value is shown.
   - [ ] **S527** — Probe an endpoint with paid requests only on an explicit owner command, and record only what a rejection proves.
 - [ ] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))

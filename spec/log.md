@@ -11,6 +11,15 @@
   [providers](tech/providers.md) and [protocols](tech/protocols.md) specs no longer list delivered
   slices as planned, the plugin table marks the plugins that are not built, and the CLI table gains
   `servo trust` and `servo mcp approve`.
+- Reordered three sets of features after the same review, by owner decision. The headless run flags
+  (`F91`) and notifications, now their own feature (`F154`, with `S522` and `S523` from `F125`), come
+  before detached sessions (`F136`), which use both, so they join the detached-sessions milestone;
+  `/diff` and `/cost` (`F125`) follow `F136` and are built over the session connection. Detached
+  sessions no longer wait for storage limits (`F135`): a host removes the program copies nobody
+  holds when it starts, and the sessions screen keeps what was seen in a file of its own. In the
+  providers milestone the order is the provider APIs (`F9`), discovery (`F126`), then provider
+  management (`F103`), so every preset works and setup can list models, and `S525` no longer waits
+  for `F103`. No milestone was renumbered.
 
 ## 2026-12-23
 

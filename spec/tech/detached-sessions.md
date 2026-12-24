@@ -371,7 +371,8 @@ running, so any client can at least say what a host is and end it.
   suddenly run the new one, or nothing. So each version of the program that is in use is kept once, as
   a copy in Servo's own folder, where the sandbox lets no command write, and sessions link to that. A
   copy is 33 MB and took 4 ms as a clone on macOS and 55 ms in full. Every process that uses one holds
-  a lock on it, and the [daily pass](storage.md#everything-else) removes those that nobody holds.
+  a lock on it, and a host that starts removes the copies that nobody holds. [Storage](storage.md#everything-else)
+  counts them.
 
 ### The environment
 

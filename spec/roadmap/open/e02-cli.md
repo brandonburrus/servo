@@ -11,7 +11,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
 
-- [ ] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`) ([spec](../../tech/provider-setup.md))
+- [ ] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`, `F9`, `F126`) ([spec](../../tech/provider-setup.md))
   - [ ] **S557** — Open a guided setup when no model is configured, and with `/provider add`: provider, key, check, and model, writing nothing until the end.
   - [ ] **S528** — Ship fifteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
   - [ ] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
@@ -38,7 +38,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S338** — Support recurring and one-time triggers with enabled/disabled state, and show the last outcome and the next run time.
   - [ ] **S339** — Add `servo automation` and `/automation` lifecycle commands, recording every run as session events.
   - [ ] **S340** — Bound automation permissions, limits, and missed-run reporting, requiring an ADR for timer-driven wakes.
-- [ ] **F91 — Headless run contract extensions** (M10) (P1) (after `F18`) ([spec](../../tech/visibility.md#headless-runs))
+- [ ] **F91 — Headless run contract extensions** (M9) (P1) (after `F18`, `F54`) ([spec](../../tech/visibility.md#headless-runs))
   - [ ] **S290** — Limit what one `servo run` spends, agents included, with `--max-requests`, `--max-tokens`, and `--max-cost`, exiting `4`, and refused without the `budgeting` plugin (after `F12`).
   - [ ] **S291** — `servo run --no-session` runs without keeping a session, cleans up after a crash, and refuses to combine with `--resume`.
   - [ ] **S292** — Return an answer that fits `--output-schema` on models whose provider enforces it, refusing others before anything is sent, and exit `6` when the answer does not fit.

@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 # Agent visibility
 
 **Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
 something needs them, without watching the terminal. This spec covers that, and the flags
@@ -201,7 +201,11 @@ Servo can tell the owner that something happened while they are in another windo
 }
 ```
 
-The keys are user-only.
+The keys are user-only. [Detached sessions](detached-sessions.md#while-nobody-is-attached) add one more,
+`detached`, for a session that nobody is attached to.
+
+Notifications are their own feature (`F154`). They ship before detached sessions, which use these events,
+delays, and wording.
 
 | Event | Fires when |
 |---|---|
@@ -349,7 +353,7 @@ Each is additive, and every struct and enum is open to new fields and variants.
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `F125` and `F91`.
+End-to-end tests must cover every row. They are the acceptance test for `F125`, `F154`, and `F91`.
 
 | Area | Cases |
 |---|---|

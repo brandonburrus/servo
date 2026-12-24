@@ -169,7 +169,10 @@ file.
   stored sessions. A host file also holds the session's line and its number of agents, redacted. A
   change of state is written at once, and a change of the line at most once a second. The screen reads
   the folder every second while it is open.
-- **What was seen is kept** in the session's `storage.json`, as a time.
+- **What was seen is kept** in the session's folder, as a time in a file of its own, `seen`. The surface that
+  opens the session or marks it writes the file whole, by a rename, without the session's lock: it is not part
+  of the log, so a host that still holds the session is not disturbed. Commands cannot write it, and a fork does
+  not copy it. [Storage](storage.md) may later keep it in `storage.json`.
 - **Only the preview connects to a host**, one at a time, after the selection has rested for 150
   ms. So a list of fifty sessions opens no connections. Only then can it be known that a host does
   not answer, and the panel says so.

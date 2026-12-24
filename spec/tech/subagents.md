@@ -561,5 +561,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-Approval questions from agents come with `F38`. Notifications, `/cost`, and `/diff` come
-with `F125`.
+Approval questions from agents come with `F38`. Notifications come with `F154`, and `/cost` and
+`/diff` with `F125`.
