@@ -12,6 +12,8 @@ use servo_agent_sdk::{
 use super::*;
 use crate::{NewSession, OpenSession, SessionStore};
 
+mod generate_content;
+
 type Attempt = Vec<super::super::Result<ModelDelta>>;
 
 /// Encodes as the Messages API and answers from a script.
@@ -165,6 +167,22 @@ impl Run {
     }
 
     fn on(api: &str, attempts: impl IntoIterator<Item = Attempt>) -> Self {
+        let encoder: Arc<dyn Provider> = if api == "messages" {
+            let endpoint = ProviderEndpoint::new(api).with_api_key(Some("k".to_owned()));
+            crate::MessagesFactory
+                .create(&endpoint, "claude-opus-5-6")
+                .expect("builds")
+        } else {
+            Arc::new(WritesMarked)
+        };
+        Self::encoded_by(encoder, api, attempts)
+    }
+
+    fn encoded_by(
+        encoder: Arc<dyn Provider>,
+        api: &str,
+        attempts: impl IntoIterator<Item = Attempt>,
+    ) -> Self {
         let dir = tempfile::tempdir().expect("a temp dir");
         let store = SessionStore::at(dir.path().join("sessions"));
         let open = store
@@ -177,14 +195,6 @@ impl Run {
             })
             .expect("a session directory");
         let open = Arc::new(open);
-        let encoder: Arc<dyn Provider> = if api == "messages" {
-            let endpoint = ProviderEndpoint::new(api).with_api_key(Some("k".to_owned()));
-            crate::MessagesFactory
-                .create(&endpoint, "claude-opus-5-6")
-                .expect("builds")
-        } else {
-            Arc::new(WritesMarked)
-        };
         let provider = Arc::new(Signs {
             encoder,
             attempts: Mutex::new(attempts.into_iter().collect()),
