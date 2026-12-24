@@ -27,6 +27,8 @@ pub(crate) enum Kind {
     Ask,
     /// The mode a line runs in, so one that is sent after it waits as well.
     Mode,
+    /// Starting a command for the person's shell, which a line sent after it comes after.
+    Shell,
 }
 
 /// What a call came to.
@@ -43,6 +45,10 @@ pub(crate) enum Came {
         done: Result<()>,
         hint: &'static str,
     },
+    /// A command for the person's shell started, or could not.
+    Shell(Result<()>),
+    /// The background jobs were told to end, and did or did not.
+    Stopped(Result<()>),
     /// The answer to a permission question was taken, or not.
     Permitted(Result<()>),
     /// An "always" answer was written and given, with what went wrong on the way.
@@ -132,7 +138,7 @@ impl Calls {
 
     /// Whether a line sent to `session` now has to wait for what was asked before it.
     pub(crate) fn hold_lines(&self, session: &Arc<dyn SessionHandle>) -> bool {
-        self.any(session, |kind| kind == Kind::Mode)
+        self.any(session, |kind| matches!(kind, Kind::Mode | Kind::Shell))
     }
 
     fn any(&self, session: &Arc<dyn SessionHandle>, is: impl Fn(Kind) -> bool) -> bool {

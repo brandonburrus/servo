@@ -1,6 +1,7 @@
 //! The whole surface on a session that takes its time to answer.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{
@@ -421,4 +422,82 @@ async fn the_mode_of_a_session_that_was_put_away_is_not_shown() {
     session.answers("permissions", Ok(()));
     settled().await;
     assert_eq!(desk.shared.app().mode, PermissionMode::All);
+}
+
+/// A surface on a session that has nothing to do.
+async fn resting() -> Desk {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    desk.host.goes_on();
+    desk.ready().await;
+    desk
+}
+
+/// The shell can take a while to start a command. What is typed meanwhile is for after it.
+#[tokio::test(start_paused = true)]
+async fn a_command_for_the_shell_starts_without_holding_the_loop() {
+    let desk = resting().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("!make");
+    desk.sends("!make");
+    desk.asks("!make").await;
+    desk.is_live("then this").await;
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    settled().await;
+    assert!(took(&session).is_empty(), "{:?}", took(&session));
+    desk.shows("then this").await;
+
+    session.answers("!make", Ok(()));
+    desk.until("both", |_| took(&session) == ["!make", "then this"])
+        .await;
+    settled().await;
+    assert_eq!(asked(&session, "!make"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_sent_behind_a_shell_command_that_did_not_start_comes_back() {
+    let desk = resting().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("!make");
+    desk.sends("!make");
+    desk.asks("!make").await;
+    desk.sends("then this");
+    desk.sends("!touch mark");
+    desk.until("both wait", |desk| desk.waiting() == 2).await;
+
+    session.answers("!make", Err(Error::Other("there is no shell".to_owned())));
+    desk.shows("there is no shell").await;
+    desk.draft_is("then this").await;
+    settled().await;
+    assert!(took(&session).is_empty(), "{:?}", took(&session));
+    assert!(desk.recall().contains(&"!touch mark".to_owned()));
+}
+
+/// Jobs are given time to end before they are killed, and nobody waits for that.
+#[tokio::test(start_paused = true)]
+async fn jobs_are_stopped_without_holding_the_loop() {
+    for (answer, left) in [
+        (Ok(()), 0),
+        (Err(Error::Other("one would not die".to_owned())), 2),
+    ] {
+        let desk = resting().await;
+        let session = Arc::clone(desk.host.session());
+        session.jobs.store(2, Ordering::SeqCst);
+        desk.until("counted", |desk| desk.shared.app().background_jobs == 2)
+            .await;
+        session.sits_on("stop jobs");
+        desk.press(KeyCode::Esc, KeyModifiers::NONE);
+        settled().await;
+        desk.press(KeyCode::Enter, KeyModifiers::NONE);
+        desk.asks("stop jobs").await;
+        desk.is_live("half a line").await;
+
+        let refused = answer.is_err();
+        session.answers("stop jobs", answer);
+        settled().await;
+        assert_eq!(desk.shared.app().background_jobs, left);
+        let screen = desk.screen();
+        assert_eq!(screen.contains("could not force-stop"), refused, "{screen}");
+        assert_eq!(asked(&session, "stop jobs"), 1);
+    }
 }

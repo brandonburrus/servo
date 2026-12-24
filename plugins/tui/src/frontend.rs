@@ -613,6 +613,31 @@ impl Attended<'_> {
                 done: Err(error),
                 hint,
             } => failed(&self.shared, &error, hint),
+            // Its block comes from the events the session commits for it, and there is no
+            // turn to watch: the command ending is what returns the surface to idle.
+            Came::Shell(Ok(())) => return,
+            Came::Shell(Err(error)) => {
+                let hint = crate::error_hint::hint(
+                    &error,
+                    "check the command and try again; /quit closes the session if commands cannot run",
+                );
+                let mut app = self.shared.app();
+                app.report(error.to_string(), hint);
+                app.give_back(None);
+            }
+            Came::Stopped(stopped) => {
+                if let Err(error) = stopped {
+                    let hint = crate::error_hint::hint(
+                        &error,
+                        "run /jobs to see what is still running, then try force-stop again",
+                    );
+                    self.shared.app().report(
+                        format!("could not force-stop background jobs: {error}"),
+                        hint,
+                    );
+                }
+                refresh_background(&self.shared, &**self.session);
+            }
             Came::Permitted(taken) => self.permitted(taken),
             Came::Saved(warnings) => {
                 for warning in warnings {
@@ -709,20 +734,11 @@ impl Attended<'_> {
                 self.dirty = true;
             }
             Action::ForceStop => {
-                let background = self.session.background();
-                if let Some(background) = background
-                    && let Err(error) = background.stop_all().await
-                {
-                    let hint = crate::error_hint::hint(
-                        &error,
-                        "run /jobs to see what is still running, then try force-stop again",
-                    );
-                    self.shared.app().report(
-                        format!("could not force-stop background jobs: {error}"),
-                        hint,
-                    );
+                if let Some(background) = self.session.background() {
+                    self.call(Kind::Ask, |_| async move {
+                        Came::Stopped(background.stop_all().await)
+                    });
                 }
-                refresh_background(&self.shared, &**self.session);
                 self.dirty = true;
             }
         }
@@ -862,10 +878,6 @@ impl Attended<'_> {
 
     /// Run a `!` line the person typed.
     async fn run_line(&mut self, command: String) -> Result<()> {
-        // Its block comes from the events the session commits
-        // for it, and there is no turn to watch: the command
-        // ending is what returns the surface to idle.
-        //
         // Where the session belongs is settled first, as a
         // first prompt would: a command run in the checkout
         // the surface started in, before a first prompt moved
@@ -885,14 +897,10 @@ impl Attended<'_> {
             }
             Settled::Kept | Settled::AlreadyPlaced => true,
         };
-        if placed && let Err(error) = self.session.run_shell(&command).await {
-            let hint = crate::error_hint::hint(
-                &error,
-                "check the command and try again; /quit closes the session if commands cannot run",
-            );
-            let mut app = self.shared.app();
-            app.report(error.to_string(), hint);
-            app.give_back(None);
+        if placed {
+            self.call(Kind::Shell, |session| async move {
+                Came::Shell(session.run_shell(&command).await.map(drop))
+            });
         }
         self.dirty = true;
         Ok(())
