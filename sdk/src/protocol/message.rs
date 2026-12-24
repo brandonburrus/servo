@@ -890,8 +890,8 @@ pub struct ModelRequest {
     /// means the provider's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtl>,
-    /// The messages, by index, whose reasoning goes back to the provider, for an
-    /// API that rejects reasoning which no longer follows what it was made from.
+    /// The messages, by index, whose signed or encrypted reasoning goes back to
+    /// the provider, for an API that has a rule for when that is allowed.
     ///
     /// The session decides it last, after every hook, so a value a hook writes is
     /// replaced. An encoder for another kind of API ignores it.
