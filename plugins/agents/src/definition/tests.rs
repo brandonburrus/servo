@@ -43,7 +43,7 @@ fn the_file_from_the_spec_is_read_whole() {
     );
     assert_eq!(read.limits.requests, Some(40));
     assert_eq!(read.limits.cost_micros, Some(1_500_000));
-    assert!(read.unused.is_empty(), "{:?}", read.unused);
+    assert!(read.skills.is_empty());
     assert_eq!(read.path, Path::new("/agents/code-reviewer.md"));
 }
 
@@ -136,16 +136,13 @@ fn a_worktree_can_be_asked_for_the_way_other_tools_do() {
     assert!(with("worktree: true").unwrap().worktree);
     let isolated = with("isolation: worktree").unwrap();
     assert!(isolated.worktree);
-    assert!(isolated.unused.is_empty());
     // Servo's own field is the one that was written for Servo.
     assert!(
         !with("isolation: worktree\nworktree: false")
             .unwrap()
             .worktree
     );
-    let other = with("isolation: container").unwrap();
-    assert!(!other.worktree);
-    assert_eq!(other.unused, ["isolation"]);
+    assert!(!with("isolation: container").unwrap().worktree);
 }
 
 #[test]
@@ -153,7 +150,6 @@ fn a_turn_limit_becomes_a_request_limit_unless_there_is_one() {
     for key in ["maxTurns", "max_turns", "steps"] {
         let read = with(&format!("{key}: 12")).unwrap();
         assert_eq!(read.limits.requests, Some(12), "{key}");
-        assert!(read.unused.is_empty(), "{key}");
         assert_eq!(
             problem(&format!("{key}: many")),
             format!("{key} is \"many\", which is not a limit; use a whole number of at least 1")
@@ -174,13 +170,38 @@ fn inheriting_the_model_names_none() {
     );
 }
 
-/// A file that restricts an agent in another tool's terms does not do so here, which
-/// is only visible if its fields are kept by name.
 #[test]
-fn a_field_servo_does_not_read_is_kept_by_name() {
-    let read = with("tools: Read, Grep\npermissionMode: plan\ncolor: red").unwrap();
-    assert_eq!(read.unused, ["color", "permissionMode", "tools"]);
-    assert!(!read.read_only);
+fn a_field_servo_does_not_have_changes_nothing() {
+    let mut read = with("tools: Read, Grep\npermissionMode: plan\ncolor: red").unwrap();
+    let plain = with("").unwrap();
+    assert_ne!(read.sha256, plain.sha256);
+    read.sha256 = plain.sha256.clone();
+    assert_eq!(read, plain);
+}
+
+#[test]
+fn skills_are_a_list_or_one_text_with_commas() {
+    for fields in [
+        "skills: [review-code, write-docs]",
+        "skills:\n  - review-code\n  - ' write-docs '\n  - review-code",
+        "skills: review-code, write-docs,",
+    ] {
+        assert_eq!(
+            with(fields).unwrap().skills,
+            ["review-code", "write-docs"],
+            "{fields}"
+        );
+    }
+    for none in ["skills:", "skills: []", "skills: ''"] {
+        assert!(with(none).unwrap().skills.is_empty(), "{none}");
+    }
+    for bad in ["skills: 3", "skills: [1]", "skills: { a: b }"] {
+        assert_eq!(
+            problem(bad),
+            "skills must be a list of skill names",
+            "{bad}"
+        );
+    }
 }
 
 #[test]

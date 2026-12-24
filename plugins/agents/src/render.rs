@@ -6,12 +6,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use servo_agent_sdk::{AgentInfo, display_safe, format_usd, read_only_mark};
 
+use crate::definition::Definition;
+
 /// What the host scrubs from text before anyone reads it.
 pub(crate) type Redact<'a> = &'a (dyn Fn(&str) -> String + Send + Sync);
 
 /// The header and divider of the `/agents` table.
 pub(crate) const TABLE_HEADER: &str = "| ID | Agent | State | Requests | Cost | Time | Notes |\n\
                                        |---|---|---|---|---|---|---|";
+
+/// The header and divider of the table of definitions.
+pub(crate) const DEFINITIONS_HEADER: &str = "| Name | Model | Description | Commands |\n\
+                                             |---|---|---|---|";
+
+/// The most letters of a description the table shows. Files written for a model to
+/// choose from go on for a paragraph, which would leave a table of one row a screen.
+const DESCRIPTION_MAX: usize = 120;
 
 /// One line for `agent list`, with its fields separated by tabs.
 pub(crate) fn line(info: &AgentInfo, now_ms: u64, redact: Redact<'_>) -> String {
@@ -35,6 +45,42 @@ pub(crate) fn table_row(info: &AgentInfo, now_ms: u64, redact: Redact<'_>) -> St
         .map(|cell| cell.replace('|', "\\|"))
         .collect();
     format!("| {} |", cells.join(" | "))
+}
+
+/// One row of the table of definitions. `model` is the one the agent is started with,
+/// or `None` for that of the session.
+pub(crate) fn definition_row(
+    definition: &Definition,
+    model: Option<&str>,
+    redact: Redact<'_>,
+) -> String {
+    let commands = match &definition.commands {
+        None => "all".to_owned(),
+        Some(globs) if globs.is_empty() => "none".to_owned(),
+        Some(globs) => globs.join(", "),
+    };
+    let cells = [
+        &definition.name,
+        model.unwrap_or("inherit"),
+        &sentence(&one_line(&definition.description, redact)),
+        &commands,
+    ]
+    .map(|cell| one_line(cell, redact).replace('|', "\\|"));
+    format!("| {} |", cells.join(" | "))
+}
+
+/// The first sentence of `text`, cut at a word when it goes on for too long.
+fn sentence(text: &str) -> String {
+    let first = match text.find(". ") {
+        Some(end) => &text[..=end],
+        None => text,
+    };
+    if first.chars().count() <= DESCRIPTION_MAX {
+        return first.to_owned();
+    }
+    let kept: String = first.chars().take(DESCRIPTION_MAX).collect();
+    let kept = kept.rsplit_once(' ').map_or(&*kept, |(kept, _)| kept);
+    format!("{}...", kept.trim_end_matches([',', ';', ':', '(']))
 }
 
 /// One object of `agent list --json`.

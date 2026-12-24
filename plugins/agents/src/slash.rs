@@ -9,7 +9,7 @@ use servo_agent_sdk::{
 };
 
 use crate::command::{listed, parse_ids, send, stop};
-use crate::render::{self, TABLE_HEADER, one_line};
+use crate::render::{self, DEFINITIONS_HEADER, TABLE_HEADER, one_line};
 use crate::start::{Agents, Options};
 
 const SUMMARY: &str = "List the agents working for this session, start one, message one, or stop \
@@ -17,7 +17,7 @@ const SUMMARY: &str = "List the agents working for this session, start one, mess
 const USAGE: &str = "[list | start [options] <task> | send <id> <message> | stop <id>]";
 const DETAILS: &str = "Lists, starts, messages, and stops this session's agents.\n\n\
      - `/agents` lists every agent below this session, those that agents started included, and \
-     the definition files one can be started from\n\
+     the definitions one can be started from, with their model, description, and commands\n\
      - `/agents start [options] <task>` starts one without the model; its answer arrives in the \
      conversation\n\
      - `/agents send <id> <message>` tells one something\n\
@@ -61,37 +61,32 @@ impl AgentsSlash {
 
     async fn list(&self, session: &dyn SessionHandle) -> Result<String> {
         let redact = |text: &str| session.redact_text(text);
-        let agents = listed(session, true).await?;
-        let mut out = if agents.is_empty() {
-            NONE.to_owned()
-        } else {
-            let rows = agents
-                .iter()
-                .map(|info| render::table_row(info, render::now_ms(), &redact));
-            std::iter::once(TABLE_HEADER.to_owned())
-                .chain(rows)
-                .collect::<Vec<_>>()
-                .join("\n")
+        let table = |header: &str, rows: Vec<String>| {
+            (!rows.is_empty()).then(|| format!("{header}\n{}", rows.join("\n")))
         };
-        let definitions = &self.agents.catalog.definitions;
-        if !definitions.is_empty() {
-            out.push_str("\n\n| Definition | File | Fields not used |\n|---|---|---|");
-            for definition in definitions {
-                // A file that lists tools reads as a restriction, and is none here.
-                let unused = if definition.unused.is_empty() {
-                    "-".to_owned()
-                } else {
-                    definition.unused.join(", ")
-                };
-                out.push_str(&format!(
-                    "\n| {} | {} | {} |",
-                    definition.name,
-                    definition.path.display().to_string().replace('|', "\\|"),
-                    unused.replace('|', "\\|")
-                ));
-            }
-        }
-        Ok(out)
+        let agents = listed(session, true).await?;
+        let agents = agents
+            .iter()
+            .map(|info| render::table_row(info, render::now_ms(), &redact));
+        let definitions = self.agents.catalog.definitions.iter().map(|definition| {
+            // A short name nobody has set is shown as the file has it.
+            let model = definition
+                .model
+                .as_deref()
+                .map(|model| self.agents.placed(model).unwrap_or(model));
+            render::definition_row(definition, model, &redact)
+        });
+        let tables: Vec<String> = [
+            table(TABLE_HEADER, agents.collect()),
+            table(DEFINITIONS_HEADER, definitions.collect()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        Ok(match tables.is_empty() {
+            true => NONE.to_owned(),
+            false => tables.join("\n\n"),
+        })
     }
 }
 

@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::testing::Capture;
 use super::*;
 use crate::catalog::{Scope, Shadowed, Skipped, Withheld};
+use crate::preload::Capture;
 
 fn skill_on_disk(root: &Path, name: &str, scope: Scope) -> Skill {
     let dir = root.join(name);

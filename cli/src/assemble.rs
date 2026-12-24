@@ -794,6 +794,16 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             "drop --agent to continue it",
         ));
     }
+    let run_as_role = match &run_as {
+        Some(spec) => Some(RunAs::of(spec, &prepared)?),
+        None => None,
+    };
+    for problem in run_as_role.iter().flat_map(|run_as| &run_as.missing) {
+        warnings.push(Warning::new(
+            format!("{problem}, so the session works without it"),
+            "fix the skills in the agent definition, or add the skill",
+        ));
+    }
     let role = match &resumed {
         Some(resumed) => crate::plan::Role::Child {
             base: resumed.base.clone(),
@@ -803,10 +813,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         },
         None => crate::plan::Role::Top {
             owner: owner_questions,
-            run_as: match &run_as {
-                Some(spec) => Some(RunAs::of(spec, &prepared)?),
-                None => None,
-            },
+            run_as: run_as_role,
         },
     };
 

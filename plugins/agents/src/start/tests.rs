@@ -147,6 +147,7 @@ fn a_definition_sets_the_agent_up() {
     reviewer.effort = Some(ReasoningEffort::parse("low").unwrap());
     reviewer.commands = Some(vec!["mcp-*".to_owned()]);
     reviewer.read_only = true;
+    reviewer.skills = vec!["review".to_owned()];
     let agents = agents(json!({"allow_unenforced_read_only": true}), vec![reviewer]);
     let spec = agents
         .spec(
@@ -156,6 +157,7 @@ fn a_definition_sets_the_agent_up() {
         )
         .unwrap();
     assert_eq!(spec.instructions.as_deref(), Some("Work as reviewer."));
+    assert_eq!(spec.skills, ["review"]);
     assert_eq!(spec.model.as_deref(), Some("a/b"));
     assert_eq!(
         spec.effort.as_ref().map(ReasoningEffort::as_str),
@@ -230,6 +232,20 @@ fn a_short_model_name_is_looked_up_and_never_guessed() {
     // A model named by hand is asked, so what the definition says does not matter.
     let named = unknown.defined("helper", Some("a/b".to_owned())).unwrap();
     assert_eq!(named.model.as_deref(), Some("a/b"));
+}
+
+#[test]
+fn a_file_that_is_no_definition_says_so_when_it_is_asked_for() {
+    let mut some = agents(json!({}), vec![definition("one")]);
+    some.catalog.ignored = vec![crate::catalog::Ignored {
+        path: "/agents/typo.md".into(),
+        problem: "read_only must be true or false".to_owned(),
+        name: None,
+    }];
+    assert_eq!(
+        refusal(some.defined("typo", None)),
+        "/agents/typo.md is not an agent definition: read_only must be true or false"
+    );
 }
 
 #[test]

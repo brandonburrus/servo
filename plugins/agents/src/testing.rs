@@ -64,8 +64,8 @@ pub(crate) fn definition(name: &str) -> Definition {
         read_only: false,
         worktree: false,
         commands: None,
+        skills: Vec::new(),
         limits: SpendLimits::default(),
-        unused: Vec::new(),
         sha256: Sha256Hex::new("abc"),
         path: PathBuf::from(format!("/agents/{name}.md")),
     }

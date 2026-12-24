@@ -64,6 +64,10 @@ pub struct ChildSpec {
     /// it: what a definition says about the job.
     #[serde(default)]
     pub instructions: Option<String>,
+    /// The skills an agent has read when it starts, by name. The host puts what they say
+    /// in its system prompt, before the instructions.
+    #[serde(default)]
+    pub skills: Vec<String>,
     /// The effort the child's requests ask for, when it is not its model's default.
     #[serde(default)]
     pub effort: Option<ReasoningEffort>,
@@ -114,6 +118,7 @@ impl ChildSpec {
             cwd: None,
             max_depth: DEFAULT_MAX_DEPTH,
             instructions: None,
+            skills: Vec::new(),
             effort: None,
             label: None,
             definition: None,
@@ -129,6 +134,7 @@ impl ChildSpec {
 
     with_fields!(
         with_instructions => instructions: Option<String>,
+        with_skills => skills: Vec<String>,
         with_effort => effort: Option<ReasoningEffort>,
         with_label => label: Option<String>,
         with_definition => definition: Option<AgentDefinition>,

@@ -1626,10 +1626,10 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                 .to_owned(),
         ));
     }
-    if spec.instructions.is_some() {
+    if spec.instructions.is_some() || !spec.skills.is_empty() {
         return Err(Error::Invalid(
-            "only an agent takes instructions beside the base prompt; start one with start_child, \
-             or give the child a system_prompt"
+            "only an agent takes instructions or skills beside the base prompt; start one with \
+             start_child, or give the child a system_prompt"
                 .to_owned(),
         ));
     }
@@ -1815,6 +1815,11 @@ pub(crate) fn spec_json(
         .instructions
         .as_deref()
         .map(|instructions| redaction.redact_text(instructions));
+    logged.skills = spec
+        .skills
+        .iter()
+        .map(|name| redaction.redact_text(name))
+        .collect();
     logged.effort.clone_from(&spec.effort);
     logged.definition.clone_from(&spec.definition);
     logged.fork = spec.fork;
@@ -1830,6 +1835,7 @@ pub(crate) fn spec_from(recorded: &ChildSpawnSpec, task: String) -> ChildSpec {
         .with_commands(recorded.commands.clone())
         .with_max_depth(recorded.max_depth)
         .with_instructions(recorded.instructions.clone())
+        .with_skills(recorded.skills.clone())
         .with_effort(recorded.effort.clone())
         .with_definition(recorded.definition.clone())
         .with_fork(recorded.fork)

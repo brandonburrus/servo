@@ -1740,6 +1740,9 @@ pub struct ChildSpawnSpec {
     /// Instructions added after the base prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    /// The skills it has read when it starts, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<crate::ReasoningEffort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1783,6 +1786,7 @@ impl ChildSpawnSpec {
             cwd: None,
             max_depth: crate::DEFAULT_MAX_DEPTH,
             instructions: None,
+            skills: Vec::new(),
             effort: None,
             definition: None,
             fork: false,

@@ -160,28 +160,27 @@ fn a_depth_of_zero_turns_agents_off() {
 #[test]
 fn what_was_left_out_is_reported_once_with_what_to_do() {
     let workspace = Workspace::new();
-    workspace.write("home/.claude/agents/bad.md", "Bad Name", "");
+    let binary = workspace.path("home/.claude/agents/binary.md");
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::fs::write(&binary, [0xff, 0xfe]).unwrap();
     workspace.write("home/.agents/agents/ours.md", "ours", "");
+    // Neither is news: a file that is no definition, and fields of another tool.
+    workspace.write("home/.claude/agents/bad.md", "Bad Name", "");
     workspace.write("home/.claude/agents/a.md", "a", "tools: Read\ncolor: red\n");
-    workspace.write("home/.claude/agents/b.md", "b", "tools: Read\n");
     let contributions = register(&workspace.config(true, json!({}))).unwrap();
     let path = |path: &str| workspace.path(path).display().to_string();
     assert_eq!(
         warnings(&contributions),
         [
             format!(
-                "the agent definition {} was not loaded: name may only use lowercase letters, \
-                 digits, - and _",
-                path("home/.claude/agents/bad.md")
+                "no agent was loaded from {}: it is not valid UTF-8",
+                binary.display()
             ),
             format!(
                 "two agent definitions are called ours: {} is used and {} is not",
                 path("project/.servo/agents/ours.md"),
                 path("home/.agents/agents/ours.md")
             ),
-            "agent definitions have fields Servo does not use: color, tools; /agents list says \
-             which files"
-                .to_owned(),
         ]
     );
     assert!(

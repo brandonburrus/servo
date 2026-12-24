@@ -108,23 +108,46 @@ async fn only_a_list_with_something_in_it_is_printed() {
     }
 }
 
-/// A file that lists tools restricts an agent where it was written for and not here.
 #[tokio::test]
-async fn the_list_marks_a_definition_whose_fields_were_not_used() {
-    let mut other = definition("other");
-    other.unused = vec!["permissionMode".to_owned(), "tools".to_owned()];
-    let slash = AgentsSlash::new(Arc::new(agents(json!({}), vec![definition("mine"), other])));
-    let listed = typed_with(&slash, "", &session()).await;
-    assert!(
-        listed.starts_with("No agents\n\n| Definition |"),
-        "{listed}"
+async fn the_list_says_what_each_definition_is_for_and_what_it_runs_with() {
+    let mut full = definition("full");
+    full.model = Some("sonnet".to_owned());
+    full.description = "Reviews a diff | finds bugs. Use it after a change.".to_owned();
+    full.commands = Some(vec!["mcp-github".to_owned(), "skill*".to_owned()]);
+    let mut long = definition("long");
+    long.model = Some("haiku".to_owned());
+    long.description = "word, ".repeat(60);
+    long.commands = Some(Vec::new());
+    let settings = json!({"models": {"sonnet": "anthropic/claude-sonnet-5-6"}});
+    let slash = AgentsSlash::new(Arc::new(agents(
+        settings,
+        vec![definition("mine"), full, long],
+    )));
+    let session = session();
+    let listed = typed_with(&slash, "", &session).await;
+    let rows: Vec<&str> = listed.lines().collect();
+    assert_eq!(
+        rows[..4],
+        [
+            "| Name | Model | Description | Commands |",
+            "|---|---|---|---|",
+            "| mine | inherit | The mine. | all |",
+            "| full | anthropic/claude-sonnet-5-6 | Reviews a diff \\| finds bugs. | mcp-github, \
+             skill* |",
+        ]
     );
+    // A name nobody has set is as the file has it, and says so once an agent starts.
+    let cut = rows[4]
+        .strip_prefix("| long | haiku | word, word, ")
+        .and_then(|row| row.strip_suffix(", word... | none |"))
+        .unwrap_or_else(|| panic!("{}", rows[4]));
+    assert!(cut.len() < 120, "{cut}");
+
+    typed("start Fix it", &session).await;
+    let listed = typed_with(&slash, "", &session).await;
+    assert!(listed.starts_with(TABLE_HEADER), "{listed}");
     assert!(
-        listed.contains("\n| mine | /agents/mine.md | - |"),
-        "{listed}"
-    );
-    assert!(
-        listed.contains("\n| other | /agents/other.md | permissionMode, tools |"),
+        listed.contains("\n\n| Name | Model | Description |"),
         "{listed}"
     );
 }

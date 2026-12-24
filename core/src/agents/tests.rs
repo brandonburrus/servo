@@ -1278,6 +1278,7 @@ async fn a_child_that_is_no_agent_is_refused_what_only_agents_get() {
         ChildSpec::new("x").with_fork(true),
         ChildSpec::new("x").with_worktree(true),
         ChildSpec::new("x").with_instructions(Some("be brief".to_owned())),
+        ChildSpec::new("x").with_skills(vec!["review".to_owned()]),
     ] {
         let refused = top.model.spawn(spec).await.expect_err("refused");
         assert!(refused.to_string().contains("only an agent"), "{refused}");
@@ -1618,6 +1619,7 @@ async fn read_only_and_limits_are_recorded_and_passed_down() {
     let top = Top::new().await;
     let mut spec = ChildSpec::new("start 1: small")
         .with_read_only(true)
+        .with_skills(vec!["review".to_owned()])
         .with_limits(SpendLimits::default().with_requests(Some(9)));
     spec.commands = CommandFilter::Globs(vec!["mcp-*".to_owned()]);
     top.model.start_child(spec).await.expect("started");
@@ -1634,6 +1636,9 @@ async fn read_only_and_limits_are_recorded_and_passed_down() {
         })
         .expect("a record");
     assert!(recorded.read_only);
+    // It is opened from the record, now and after it has ended.
+    let opened = spec_from(&recorded, "again".to_owned());
+    assert_eq!(opened.skills, ["review"]);
     assert_eq!(
         recorded.commands,
         CommandFilter::Globs(vec!["mcp-*".to_owned()])

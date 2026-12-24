@@ -520,6 +520,13 @@
         "read_only": {
           "type": "boolean"
         },
+        "skills": {
+          "description": "The skills it has read when it starts, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "system_prompt": {
           "type": [
             "string",

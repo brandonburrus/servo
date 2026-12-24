@@ -35,7 +35,14 @@ first.
 - **`agents.global_dirs` is user-only, and `agents.project_dirs` takes only folders that
   trust covers** (`settings.rs`). A definition is instructions, so a project may not
   name a place where one could change without ending its trust.
-- `definition.rs` takes each field it reads out of the frontmatter map, and what is
-  left is reported as not used. Read a new field with `remove`, or it is reported.
+- **A file that is no definition and a field Servo does not have are no news**, by the
+  owner's decision: these folders are shared with other tools. `Catalog::ignored` keeps why,
+  for `--agent` with that name. Only a file that cannot be read is a warning.
+- The CLI loads a definition's `skills` (`cli/src/agent.rs`), through the `skill` command of
+  the agent's own session, so this crate never depends on the skills plugin.
 - The command summary, help, and prompt block say what agents do and never when to
-  use one. That is a decision of the spec, not an omission.
+  use one. That is a decision of the spec, not an omission. The hint to prefer
+  `agent wake` over `sleep` is about waiting, and the one exception.
+- **`agent wake` sends nothing.** Answers start turns already, so core holds them until the
+  agents it names have ended (`core/src/agents/mail.rs`). A wake event beside them would
+  start a second turn for the same news.

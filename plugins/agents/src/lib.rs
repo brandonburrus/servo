@@ -55,7 +55,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 }
 
 /// The definition called `name`, as the setup of a session that runs as it:
-/// instructions, model, effort, commands, limits, `read_only`, `worktree`, and
+/// instructions, skills, model, effort, commands, limits, `read_only`, `worktree`, and
 /// whether the user lets it be read-only where nothing enforces that. The task is
 /// empty, and `agents.limits` is not in it, because that is what every agent may
 /// spend and not what this definition says.
@@ -106,7 +106,9 @@ impl Plugin for AgentsPlugin {
     }
 }
 
-/// Tell the person which definition files were not used, or not used whole.
+/// Tell the person which definition files could not be read or lost their name. A file
+/// that is not a definition is no news, and neither is a field Servo does not have:
+/// the same directories hold files written for other tools.
 fn report(registry: &mut Registry, dirs: &[String], catalog: &Catalog) {
     for warning in dirs {
         registry.warning(
@@ -128,7 +130,7 @@ fn report(registry: &mut Registry, dirs: &[String], catalog: &Catalog) {
     for skipped in &catalog.skipped {
         registry.warning(
             format!(
-                "the agent definition {} was not loaded: {}",
+                "no agent was loaded from {}: {}",
                 skipped.path.display(),
                 skipped.problem
             ),
@@ -144,23 +146,6 @@ fn report(registry: &mut Registry, dirs: &[String], catalog: &Catalog) {
                 shadowed.path.display()
             ),
             "rename one of them",
-        );
-    }
-    let mut unused: Vec<&str> = catalog
-        .definitions
-        .iter()
-        .flat_map(|definition| definition.unused.iter().map(String::as_str))
-        .collect();
-    unused.sort_unstable();
-    unused.dedup();
-    if !unused.is_empty() {
-        registry.warning(
-            format!(
-                "agent definitions have fields Servo does not use: {}; /agents list says which files",
-                unused.join(", ")
-            ),
-            "an agent has the commands and permissions of the session that starts it; narrow one \
-             with commands or read_only",
         );
     }
 }

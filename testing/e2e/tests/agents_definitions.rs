@@ -171,77 +171,111 @@ fn editing_a_projects_definition_takes_its_trust_away() {
     assert!(prompt(&mock, "as it is agreed").contains("- ours: The second text."));
 }
 
+/// Notes and files for other tools live in these folders, so one that is no definition
+/// is no news until somebody asks for it.
 #[test]
-fn a_file_that_cannot_be_used_is_named_and_stops_nothing() {
+fn a_file_that_is_no_definition_is_passed_over_until_it_is_asked_for() {
     let workspace = Workspace::new();
     workspace.define("good", "", "Work.");
     let folder = workspace.home.join("agents");
-    let header = "name: bad\ndescription: Bad.\n";
-    let files: [(&str, String, &str); 7] = [
-        (
-            "bare.md",
-            "# Just notes\n".to_owned(),
-            "the file does not open with a --- frontmatter line",
-        ),
-        (
-            "open.md",
-            format!("---\n{header}"),
-            "the frontmatter is not closed by a --- line",
-        ),
-        (
-            "nameless.md",
-            "---\ndescription: Bad.\n---\n".to_owned(),
-            "name is missing or empty",
-        ),
-        (
-            "silent.md",
-            "---\nname: bad\n---\n".to_owned(),
-            "description is missing or empty",
-        ),
-        (
-            "shouting.md",
-            "---\nname: Bad One\ndescription: Bad.\n---\n".to_owned(),
-            "name may only use lowercase letters, digits, - and _",
-        ),
-        (
-            "typo.md",
-            format!("---\n{header}read_only: ture\n---\n"),
-            "read_only must be true or false",
-        ),
-        (
-            "torn.md",
-            "---\nname: [bad\n---\n".to_owned(),
-            "the frontmatter is not valid YAML",
-        ),
-    ];
-    for (file, text, _) in &files {
-        write(&folder.join(file), text);
-    }
+    write(&folder.join("notes.md"), "# Just notes\n");
+    write(
+        &folder.join("typo.md"),
+        "---\nname: typo\ndescription: Bad.\nread_only: ture\n---\n",
+    );
     let gone = folder.join("gone.md");
     std::os::unix::fs::symlink("nowhere.md", &gone).expect("a link to nothing");
     let mock = Mock::start(vec![
-        runs("agent run --agent good hi"),
+        runs("agent run --agent good hi; agent start --agent typo hi"),
         says("hi"),
         says("done"),
     ]);
     let output = workspace.succeeds(&mock, &["run", "the session"]);
 
     let said = stderr(&output);
-    let named = |path: &Path, problem: &str| {
-        let warning = format!(
-            "the agent definition {} was not loaded: {problem}",
-            path.display()
-        );
-        assert!(said.contains(&warning), "{warning}: {said}");
-    };
-    for (file, _, problem) in &files {
-        named(&folder.join(file), problem);
-    }
-    named(&gone, "it could not be read");
+    let warned: Vec<&str> = said
+        .lines()
+        .filter(|line| line.starts_with("warning: agents"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{said}");
+    let unread = format!(
+        "no agent was loaded from {}: it could not be read",
+        gone.display()
+    );
+    assert!(warned[0].contains(&unread), "{said}");
     let prompt = prompt(&mock, "the session");
     assert!(prompt.contains("\n- good: "), "{prompt}");
-    assert!(!prompt.contains("\n- bad: "), "{prompt}");
+    assert!(!prompt.contains("\n- typo: "), "{prompt}");
+    let result = printed(&mock, "the session");
+    assert!(
+        result.contains("typo.md is not an agent definition: read_only must be true or false"),
+        "{result}"
+    );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
+}
+
+/// Write the skill `name` to the user's own.
+fn skill(workspace: &Workspace, name: &str, fields: &str, body: &str) {
+    write(
+        &workspace.home.join(format!("skills/{name}/SKILL.md")),
+        &format!("---\nname: {name}\ndescription: The {name} skill.\n{fields}---\n{body}\n"),
+    );
+}
+
+#[test]
+fn an_agent_starts_with_the_skills_its_definition_names() {
+    let workspace = Workspace::new();
+    workspace.define(
+        "reviewer",
+        "skills: [review, nowhere, held]\n",
+        "Use the review skill, which is above.",
+    );
+    skill(&workspace, "review", "", "Read the diff first.");
+    skill(&workspace, "other", "", "Nobody asked for this.");
+    skill(
+        &workspace,
+        "held",
+        "disable-model-invocation: true\n",
+        "For a person.",
+    );
+    let mock = Mock::start(vec![
+        to(
+            "the session",
+            runs("agent run --agent reviewer 'look at it'"),
+        ),
+        to("look at it", says("fine")),
+        to("the session", says("done")),
+        to("the whole run", says("done")),
+    ]);
+    workspace.succeeds(&mock, &["run", "the session"]);
+    let mine = prompt(&mock, "the session");
+    assert!(!mine.contains("Read the diff first."), "{mine}");
+
+    let whole = workspace.succeeds(&mock, &["run", "--agent", "reviewer", "the whole run"]);
+    for task in ["look at it", "the whole run"] {
+        let prompt = prompt(&mock, task);
+        let at = |text: &str| {
+            prompt
+                .find(text)
+                .unwrap_or_else(|| panic!("{task}: {text}: {prompt}"))
+        };
+        let skill = at("<skill name=\"review\">\nRead the diff first.\n");
+        assert!(skill < at("Use the review skill, which is above."));
+        assert!(!prompt.contains("Nobody asked"), "{prompt}");
+        assert!(!prompt.contains("For a person."), "{prompt}");
+    }
+
+    let result = printed(&mock, "the session");
+    for problem in [
+        "no skill named nowhere, so the agent works without it",
+        "the skill held can only be run by the user, so the agent works without it",
+    ] {
+        assert!(result.contains(problem), "{problem}: {result}");
+    }
+    assert!(
+        stderr(&whole).contains("no skill named nowhere, so the session works without it"),
+        "{whole:?}"
+    );
 }
 
 #[test]
@@ -364,16 +398,14 @@ fn a_short_model_name_nobody_placed_starts_nothing_and_names_its_key() {
     assert_eq!(mock.requests().len(), 2);
 }
 
-/// A tool list reads as a restriction and is none here, so the person has to hear of it.
 #[test]
-fn fields_servo_does_not_use_are_reported_once_and_restrict_nothing() {
+fn fields_of_other_tools_restrict_nothing_and_are_no_news() {
     let workspace = Workspace::new();
     workspace.define(
         "planner",
         "tools: Read, Grep\npermissionMode: plan\n",
         "Plan.",
     );
-    workspace.define("reviewer", "tools: [Read]\ncolor: red\n", "Review.");
     let mock = Mock::start(vec![
         to(
             "the session",
@@ -387,14 +419,8 @@ fn fields_servo_does_not_use_are_reported_once_and_restrict_nothing() {
         to("the session", says("done")),
     ]);
     let said = stderr(&workspace.succeeds(&mock, &["run", "the session"]));
-
-    let lines: Vec<&str> = said
-        .lines()
-        .filter(|line| line.contains("fields Servo does not use"))
-        .collect();
-    assert_eq!(lines.len(), 1, "{said}");
     assert!(
-        lines[0].contains("not use: color, permissionMode, tools;"),
+        !said.contains("tools") && !said.contains("permissionMode"),
         "{said}"
     );
     let result = printed(&mock, "look around");

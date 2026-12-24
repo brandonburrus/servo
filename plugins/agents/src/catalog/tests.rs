@@ -94,7 +94,7 @@ fn a_project_that_is_not_trusted_is_counted_and_not_read() {
     tree.agent("home/.agents/agents/c.md", "cat", "d");
     let catalog = tree.discover(false);
     assert_eq!(names(&catalog), ["cat"]);
-    assert!(catalog.skipped.is_empty(), "nothing of it was parsed");
+    assert!(catalog.ignored.is_empty(), "nothing of it was parsed");
     let withheld = catalog.withheld.unwrap();
     assert_eq!(withheld.found, 2);
     assert_eq!(withheld.root, tree.path("repo"));
@@ -102,9 +102,13 @@ fn a_project_that_is_not_trusted_is_counted_and_not_read() {
 }
 
 #[test]
-fn a_bad_file_is_left_out_by_name_and_the_others_load() {
+fn a_file_that_is_no_definition_is_passed_over_and_one_that_cannot_be_read_is_reported() {
     let tree = Tree::new();
-    let bad = tree.write("servo/agents/bad.md", "no frontmatter");
+    tree.write("servo/agents/README.md", "no frontmatter");
+    let typo = tree.write(
+        "servo/agents/typo.agent.md",
+        "---\nname: typo\ndescription: d\nread_only: ture\n---\n",
+    );
     let binary = tree.path("servo/agents/binary.md");
     fs::write(&binary, [0xff, 0xfe]).unwrap();
     let huge = tree.write(
@@ -122,11 +126,36 @@ fn a_bad_file_is_left_out_by_name_and_the_others_load() {
     assert_eq!(
         skipped,
         [
-            (&bad, "the file does not open with a --- frontmatter line"),
             (&binary, "it is not valid UTF-8"),
             (&huge, "it is larger than 1 MiB"),
         ]
     );
+    assert_eq!(catalog.ignored.len(), 2);
+    let ignored = catalog.ignored("typo").unwrap();
+    assert_eq!(ignored.path, typo);
+    assert_eq!(ignored.problem, "read_only must be true or false");
+    assert!(catalog.ignored("README").is_some() && catalog.ignored("good").is_none());
+}
+
+/// A project's file that restricts an agent and has a mistake in it may not hand the name
+/// to the user's file, which has no such restriction.
+#[test]
+fn a_broken_file_keeps_its_name_from_the_ones_after_it() {
+    let tree = Tree::new();
+    let broken = "---\nname: same\ndescription: d\nread_only: ture\n---\n";
+    let first = tree.write("repo/.servo/agents/x.md", broken);
+    tree.agent("servo/agents/same.md", "same", "global");
+    let catalog = tree.discover(true);
+    assert!(catalog.find("same").is_none() && catalog.shadowed.is_empty());
+    assert_eq!(catalog.ignored("same").unwrap().path, first);
+
+    // One that comes later takes nothing away, and neither does a note with that name.
+    let tree = Tree::new();
+    tree.write("repo/.servo/agents/same.md", "# Notes");
+    tree.agent("repo/.claude/agents/same.md", "same", "first");
+    tree.write("servo/agents/x.md", broken);
+    let catalog = tree.discover(true);
+    assert_eq!(catalog.find("same").unwrap().description, "first");
 }
 
 #[test]

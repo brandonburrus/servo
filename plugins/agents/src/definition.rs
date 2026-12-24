@@ -2,8 +2,7 @@
 //! it how to work.
 //!
 //! Other tools write files of the same shape with other fields. What can be
-//! translated is, and every field that is not used is kept by name, so a file whose
-//! restrictions Servo does not apply is never taken for one whose are.
+//! translated is, and the rest is passed over.
 
 use std::path::{Path, PathBuf};
 
@@ -33,9 +32,9 @@ pub(crate) struct Definition {
     pub(crate) worktree: bool,
     /// Globs of the commands it is offered. Absent for the parent's.
     pub(crate) commands: Option<Vec<String>>,
+    /// The skills it has read when it starts, in the order of the file.
+    pub(crate) skills: Vec<String>,
     pub(crate) limits: SpendLimits,
-    /// The fields of the file that did nothing, sorted.
-    pub(crate) unused: Vec<String>,
     /// The hash of the file's text.
     pub(crate) sha256: Sha256Hex,
     pub(crate) path: PathBuf,
@@ -43,10 +42,9 @@ pub(crate) struct Definition {
 
 /// Read the definition `text`, which came from `path`.
 ///
-/// The problem is a phrase that completes "this definition was not loaded: ...".
+/// The problem is a phrase that completes "this file is not a definition: ...".
 pub(crate) fn parse(text: &str, path: &Path) -> Result<Definition, String> {
     let (yaml, body) = split(text)?;
-    // Every field that is read is taken out, and what is left was not used.
     let mut front = frontmatter(yaml)?;
 
     let name = text_field(&mut front, "name")?.unwrap_or_default();
@@ -61,14 +59,12 @@ pub(crate) fn parse(text: &str, path: &Path) -> Result<Definition, String> {
         .transpose()?;
     let read_only = flag(&mut front, "read_only")?.unwrap_or(false);
     let isolated = front.get("isolation").and_then(Value::as_str) == Some("worktree");
-    if isolated {
-        front.remove("isolation");
-    }
     let worktree = flag(&mut front, "worktree")?.unwrap_or(isolated);
     if read_only && worktree {
         return Err("an agent cannot be read_only and have a worktree".to_owned());
     }
     let commands = front.remove("commands").map(globs).transpose()?;
+    let skills = field(&mut front, "skills").map_or_else(|| Ok(Vec::new()), names)?;
     let mut limits = match field(&mut front, "limits") {
         Some(value) => limits::read("limits", &value)?,
         None => SpendLimits::default(),
@@ -90,11 +86,17 @@ pub(crate) fn parse(text: &str, path: &Path) -> Result<Definition, String> {
         read_only,
         worktree,
         commands,
+        skills,
         limits,
-        unused: front.into_iter().map(|(key, _)| key).collect(),
         sha256: hash(text),
         path: path.to_path_buf(),
     })
+}
+
+/// The name a file gives itself, when that much of it can be read.
+pub(crate) fn name_of(text: &str) -> Option<String> {
+    let mut front = frontmatter(split(text).ok()?.0).ok()?;
+    text_field(&mut front, "name").ok()?
 }
 
 fn hash(text: &str) -> Sha256Hex {
@@ -167,6 +169,31 @@ fn globs(value: Value) -> Result<Vec<String>, String> {
             _ => Err(problem().to_owned()),
         })
         .collect()
+}
+
+/// The `skills` names, as a list or as one text with commas, which are the two ways
+/// other tools write them. One that is there twice is read once.
+fn names(value: Value) -> Result<Vec<String>, String> {
+    let problem = || "skills must be a list of skill names".to_owned();
+    let written = match value {
+        Value::String(text) => text.split(',').map(str::to_owned).collect(),
+        Value::Array(entries) => entries
+            .into_iter()
+            .map(|entry| match entry {
+                Value::String(name) => Ok(name),
+                _ => Err(problem()),
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => return Err(problem()),
+    };
+    let mut names: Vec<String> = Vec::new();
+    for name in written {
+        let name = name.trim();
+        if !name.is_empty() && !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    Ok(names)
 }
 
 /// The text between the opening `---` line and the next one, and what follows.

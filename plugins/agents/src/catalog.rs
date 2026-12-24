@@ -29,6 +29,15 @@ pub(crate) struct Skipped {
     pub(crate) problem: String,
 }
 
+/// A file that is not a definition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Ignored {
+    pub(crate) path: PathBuf,
+    pub(crate) problem: String,
+    /// What it calls itself, when that much of it can be read.
+    pub(crate) name: Option<String>,
+}
+
 /// Project definitions that exist but were not read, because the project is not
 /// trusted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +53,9 @@ pub(crate) struct Catalog {
     pub(crate) definitions: Vec<Definition>,
     pub(crate) shadowed: Vec<Shadowed>,
     pub(crate) skipped: Vec<Skipped>,
+    /// Files that are not definitions. Notes and files for other tools live in the same
+    /// directories, so this is only said when one is asked for by name.
+    pub(crate) ignored: Vec<Ignored>,
     pub(crate) withheld: Option<Withheld>,
 }
 
@@ -53,11 +65,24 @@ impl Catalog {
             .iter()
             .find(|definition| definition.name == name)
     }
+
+    /// The file that is not a definition and calls itself `name`, or is `name.md` or
+    /// `name.agent.md`.
+    pub(crate) fn ignored(&self, name: &str) -> Option<&Ignored> {
+        let stem = |ignored: &Ignored| {
+            let stem = ignored.path.file_stem()?.to_str()?;
+            Some(stem.strip_suffix(".agent").unwrap_or(stem) == name)
+        };
+        self.ignored
+            .iter()
+            .find(|ignored| ignored.name.as_deref() == Some(name))
+            .or_else(|| self.ignored.iter().find(|&file| stem(file) == Some(true)))
+    }
 }
 
 /// Search the directories, project first and then global, each in the order given.
 ///
-/// A name belongs to the first file found with it. The same file reached twice,
+/// A name belongs to the first file found with it, also when that file is no use. The same file reached twice,
 /// through a link or two listed paths, is one definition and not a conflict. Project
 /// directories are only read when the project is trusted: a definition is
 /// instructions a session follows.
@@ -83,13 +108,28 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
         .chain(dirs.global.iter().map(|dir| (None, dir)));
     for (within, dir) in searches {
         for path in files(dir, &mut catalog.skipped) {
-            let found = match open(&path, within) {
+            let text = match open(&path, within) {
                 Ok((canonical, _)) if !seen.insert(canonical.clone()) => continue,
-                Ok((_, text)) => definition::parse(&text, &path),
-                Err(problem) => Err(problem),
+                Ok((_, text)) => text,
+                Err(problem) => {
+                    catalog.skipped.push(Skipped { path, problem });
+                    continue;
+                }
             };
-            match found {
-                Err(problem) => catalog.skipped.push(Skipped { path, problem }),
+            match definition::parse(&text, &path) {
+                Err(problem) => catalog.ignored.push(Ignored {
+                    path,
+                    problem,
+                    name: definition::name_of(&text),
+                }),
+                // The name is not passed on to the next file with it: a project's reviewer
+                // with a misspelled `read_only` would become the user's, which can write.
+                Ok(definition)
+                    if !by_name.contains_key(&definition.name)
+                        && catalog
+                            .ignored
+                            .iter()
+                            .any(|ignored| ignored.name.as_ref() == Some(&definition.name)) => {}
                 Ok(definition) => match by_name.get(&definition.name) {
                     Some(winner) => catalog.shadowed.push(Shadowed {
                         name: definition.name,

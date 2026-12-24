@@ -145,6 +145,7 @@ impl Agents {
         };
         let mut spec = ChildSpec::new("")
             .with_instructions(definition.instructions.clone())
+            .with_skills(definition.skills.clone())
             .with_effort(definition.effort.clone())
             .with_definition(Some(AgentDefinition::new(name, definition.sha256.clone())))
             .with_worktree(definition.worktree)
@@ -159,6 +160,13 @@ impl Agents {
     }
 
     fn unknown(&self, name: &str) -> String {
+        if let Some(ignored) = self.catalog.ignored(name) {
+            return format!(
+                "{} is not an agent definition: {}",
+                ignored.path.display(),
+                ignored.problem
+            );
+        }
         let known: Vec<&str> = self
             .catalog
             .definitions
@@ -181,14 +189,8 @@ impl Agents {
         let Some(model) = &definition.model else {
             return Ok(None);
         };
-        if model.contains('/') {
-            return Ok(Some(model.clone()));
-        }
-        self.settings
-            .models
-            .get(model)
-            .cloned()
-            .map(Some)
+        self.placed(model)
+            .map(|model| Some(model.to_owned()))
             .ok_or_else(|| {
                 Error::Invalid(format!(
                     "the agent definition {} asks for the model {model}, which has no provider; \
@@ -196,6 +198,14 @@ impl Agents {
                     definition.name
                 ))
             })
+    }
+
+    /// `model` with its provider, or `None` for a short name that has not been set.
+    pub(crate) fn placed<'a>(&'a self, model: &'a str) -> Option<&'a str> {
+        match model.contains('/') {
+            true => Some(model),
+            false => self.settings.models.get(model).map(String::as_str),
+        }
     }
 
     /// The whole setup of an agent that `session` starts to do `task`.

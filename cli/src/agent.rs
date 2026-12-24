@@ -16,10 +16,11 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use servo_agent_core::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, DiscardEvents, Emitter, FANOUT_CAPACITY,
-    Fanout, HostBlock, LOGGING_WARNING_CODE, LockedDir, OpenSession, OpenedAgent,
+    Fanout, HostBlock, LOGGING_WARNING_CODE, LockedDir, OpenSession, OpenedAgent, PluginSet,
     ProjectConfigPolicy, ResumeFindings, SandboxConfig, SessionStore, StoreError,
     TELEMETRY_WARNING_CODE,
 };
+use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
 use servo_agent_sdk::{
     ChildSpawnSpec, ChildSpec, Command, CommandFilter, CommandIo, CommandSpec, Error, EventPayload,
     Invocation, RegisteredCommand, Result as PluginResult, SessionId, Warning,
@@ -28,6 +29,7 @@ use tokio::io::AsyncWriteExt as _;
 
 use crate::app;
 use crate::args::Fail;
+use crate::blocking::block_on;
 use crate::child::{ChildSessions, commit_startup_warnings, resolved};
 use crate::plan::{PlanInput, Role, Scope, SessionPlan, Socket};
 use crate::sessions;
@@ -35,8 +37,12 @@ use crate::sessions;
 /// The sandbox settings of the run, kept current by whatever reloads its config.
 pub(crate) type RunSandbox = Arc<Mutex<SandboxConfig>>;
 
-/// Where an agent's own instructions go: right after the base prompt.
-const INSTRUCTIONS_ORDER: i32 = 1;
+/// Where the skills an agent starts with go: before its instructions, which speak of
+/// them as what is above.
+const SKILLS_ORDER: i32 = 1;
+
+/// Where an agent's own instructions go: before everything a plugin adds.
+const INSTRUCTIONS_ORDER: i32 = 2;
 
 /// Where an agent is told what it is: after everything a plugin adds, right before
 /// the closing line.
@@ -45,6 +51,8 @@ const ABOUT_ORDER: i32 = 1_000;
 /// What an agent's prompt has that no other session's does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AgentPrompt {
+    /// What the skills say that its definition has it start with.
+    pub(crate) skills: Option<String>,
     /// What its definition says about the job.
     pub(crate) instructions: Option<String>,
     /// What being an agent means for it.
@@ -57,6 +65,7 @@ impl AgentPrompt {
     /// The blocks it adds to the prompt of the session.
     pub(crate) fn blocks(&self) -> Vec<HostBlock> {
         [
+            ("agent.skills", SKILLS_ORDER, &self.skills),
             ("agent.instructions", INSTRUCTIONS_ORDER, &self.instructions),
             ("agent.about", ABOUT_ORDER, &self.about),
         ]
@@ -72,11 +81,42 @@ impl AgentPrompt {
     }
 }
 
+/// The skills `names` as a block of the prompt of a session with `plugins`, and why each
+/// of the others is not in it.
+async fn preloaded(plugins: &PluginSet, names: &[String]) -> (Option<String>, Vec<String>) {
+    let command = plugins
+        .commands()
+        .iter()
+        .find(|registered| registered.plugin() == SKILLS)
+        .map(RegisteredCommand::command);
+    let mut loaded = Vec::new();
+    let mut missing = Vec::new();
+    for name in names {
+        let skill = match &command {
+            Some(command) => preload(command.as_ref(), name).await,
+            None => Err(format!("no skill named {name}")),
+        };
+        match skill {
+            Ok(text) => loaded.push(text),
+            Err(problem) => missing.push(problem),
+        }
+    }
+    let block = (!loaded.is_empty()).then(|| {
+        format!(
+            "These skills are loaded already, so do not load them again.\n\n{}",
+            loaded.join("\n\n")
+        )
+    });
+    (block, missing)
+}
+
 /// A definition as a whole run is held to it, which starts no agent.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RunAs {
     pub(crate) commands: CommandFilter,
     pub(crate) prompt: AgentPrompt,
+    /// Why skills it names were not loaded.
+    pub(crate) missing: Vec<String>,
 }
 
 impl RunAs {
@@ -88,13 +128,16 @@ impl RunAs {
         } else {
             None
         };
+        let (skills, missing) = block_on(preloaded(&prepared.plugins, &spec.skills));
         Ok(Self {
             commands: spec.commands.clone(),
             prompt: AgentPrompt {
+                skills,
                 instructions: spec.instructions.clone(),
                 about,
                 verbatim: None,
             },
+            missing,
         })
     }
 }
@@ -268,6 +311,12 @@ impl ChildSessions {
             crate::assemble::validate_reasoning(&prepared, &reasoning, effort)?;
         }
         let mut setup = AgentSetup::default();
+        let (_, missing) = preloaded(&prepared.plugins, &spec.skills).await;
+        setup.notes.extend(
+            missing
+                .into_iter()
+                .map(|problem| format!("{problem}, so the agent works without it")),
+        );
         if spec.read_only {
             setup.unenforced = check_read_only(&prepared, spec.allow_unenforced_read_only)?;
         }
@@ -282,7 +331,7 @@ impl ChildSessions {
                 .start_worktree(&dir, request.parent_cwd, label, &request.parent)
                 .await?;
             setup.worktree = worktree;
-            setup.notes = notes;
+            setup.notes.extend(notes);
         }
         Ok(setup)
     }
@@ -404,6 +453,7 @@ impl ChildSessions {
             }
         } else {
             AgentPrompt {
+                skills: preloaded(&prepared.plugins, &request.spec.skills).await.0,
                 instructions: request.spec.instructions.clone(),
                 about: Some(place.about.clone()),
                 verbatim: None,
