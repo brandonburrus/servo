@@ -163,6 +163,8 @@ One lets the model go there. The other lets a page send there what it holds, wit
 - **A page of the session's own server** reaches that server and the sites that it may load from.
   Everything else is blocked and listed under the page, with `Allow`, as for [a page the model
   made](canvases.md#sites). The model wrote that page or could have, so it is no better than one.
+  **A yes is for one server of the session**, its host and port, and not for its other servers. Pages
+  of one server can read each other, so a yes for only one of them would hold nothing back.
   `canvas.sites` settles it in config, and a site that the model may open is not on that list by
   itself.
 - **When such a page goes to another site by itself**, without a click or a key in the 2 seconds
@@ -201,7 +203,7 @@ The question about the site is where that is decided, so it says so.
 - **Meanwhile the model waits.** A step that it tries says that the owner has the browser. It cannot
   read or take a picture either, and `console` and `network` record nothing, so a password or a code
   that the owner sent is not there afterwards. What the page shows when it is given back, the model
-  sees.
+  sees, but for what is in such fields.
 - **It goes back** with `Give back` or with the next message to the session. Nothing else gives it
   back: a pause can be the owner looking for a password.
 - **`browser hand-over "Sign in to GitHub"`** asks for it. The owner gets a card and a notification,
@@ -215,11 +217,13 @@ The question about the site is where that is decided, so it says so.
 **For other sites, each project has a browser of its own**: its cookies and sign-ins are shared by the
 sessions of that project, and apart from the owner's browser and from other projects.
 
-**For its own servers, each session has another**, that goes with the session. Every server on this
+**Each of a session's own servers has another**, that goes with the session. Every server on this
 computer shares cookies with the others, and what a page once left there can answer for the next
-server on that port. So nothing is carried from one session to the next.
+server on that port. So nothing is carried from one session to the next, and what one server's pages
+may load does not open for another's. A page that calls a second server, such as an API, does so in
+its own.
 
-- **A tab moves between the two** when it goes from one to the other, as a sign-in through another
+- **A tab moves between them** when it goes from one to the other, as a sign-in through another
   site does. A form that is sent across, and a popup that talks to the page that opened it, do not
   survive that. The owner is told when it happens.
 - **They are in `~/.servo/browser/`**, by the project's root and by session, which no command can
@@ -249,20 +253,21 @@ model -- bash -- browser plugin -- session connection -- Mac app -- Chromium
   it is started with `<-loopback>` in its list of exceptions, which takes that away. The proxy looks
   a name up itself, checks the address, and connects to that same address, so a name cannot change
   in between.
-- **Each profile has a proxy**: one for each project's other sites, and one for each session's own
-  servers with the sites that its pages may load from. The plugin sends the lists, and again when one
-  changes.
+- **Each profile has a proxy** with an address and a password of its own: one for each project's other
+  sites, and one for each of a session's own servers, with the sites that its pages may load from. So
+  the proxy knows by the password whose request it is, and never has to take a page's word. The
+  plugin sends the lists, and again when one changes.
 - **Two checks agree on a site**: the plugin before each step and each change of address, and the
   proxy for each connection.
 - **Direct connections (WebRTC)** are limited to what goes through the proxy.
 
 | New | Holds | Answer |
 |---|---|---|
-| `browser.tab`, from the host | `action` (`open`, `close`, `show`), `tab?`, `profile` (`own` or `web`), `address?` | `tab` |
+| `browser.tab`, from the host | `action` (`open`, `close`, `show`), `tab?`, `profile` (`own` or `web`), `server?` (with `own`), `address?` | `tab` |
 | `browser.cdp`, from the host | `tab`, `method`, `params` | What Chromium says |
 | `browser.cdp_event`, from the app | `tab`, `method`, `params` | None |
 | `browser.control`, from both | `tab`, `who` (`owner` or `model`), `why?` | `{}` |
-| `browser.proxy`, of [`servo rpc`](rpc.md) | `project`, `session?`, `profile`, `allow`, `ports` | `address`, `password` |
+| `browser.proxy`, of [`servo rpc`](rpc.md) | `project`, `session?`, `server?`, `profile`, `allow`, `ports` | `address`, `password` |
 | A question of the kind `site` | The site, the whole address, and why it is asked | One of the choices. [`ask_site`](canvases.md#between-a-session-and-a-surface) |
 
 The first four are calls of the [session connection](protocols.md#session-connection). In the sandbox,
@@ -278,6 +283,11 @@ command ran in, and is stored as an attached file is.
   pictures there, and right after the result where it does not.
 - **At most 4 for each call**, each made smaller to fit 1,568 pixels. More are refused with a line
   that says so.
+- **Fields for passwords, cards, and one-time codes are covered**, as `read` leaves them out, before
+  the picture is kept or sent. The same holds for the picture in a [note](canvases.md#notes). Servo
+  looks up where they are before and after it takes the picture, and takes it again when they moved.
+  After the third time the command fails and says why. What a page shows as ordinary text cannot be
+  told apart, here or in `read`.
 - **A model that cannot see** gets an error that names `browser read`.
 - **It is not only for this**: any plugin's command can use it, but not in a job, whose result is a
   file of text.
@@ -298,7 +308,8 @@ the browser and can come sooner.
 - **It is signed by the owner's team**, because macOS loads nothing else into the app. A workflow
   looks for a new stable CEF once a day, and the owner approves its signing as they do a release. It
   is published in this repository as `browser-<version>`, notarized, with a signature that the app
-  checks before it unpacks anything.
+  checks before it unpacks anything. Such a release is never marked as the latest (`make_latest:
+  false`), because the install script and `servo update` take the one that is.
 - **The app looks once a day**, and says when a new one is there. It is used after the app starts
   again, since Chromium can be loaded once in a process.
 - **It is behind Chrome.** On 2026-12-24 the newest stable CEF was 10 days old, and Chrome had fixed
@@ -319,7 +330,8 @@ The prototype has to answer:
 2. Whether typing in Japanese, VoiceOver, drag, menus, and scrolling work as in a browser, and what
    a crash of Chromium does to the app.
 3. Whether every request reaches the proxy: to this computer, from sockets and workers, name
-   lookups, and direct connections.
+   lookups, and direct connections. Whether each profile keeps to its own proxy and password, with
+   several open at once.
 4. Whether a click through CDP counts as a real one, and whether the app can tell the owner's input
    from the model's.
 5. What it takes in memory and on disk.
@@ -364,12 +376,12 @@ part is tested in the app.
 | Reading | Frames, shadow DOM, a list of 10,000, a menu, a dialog, a canvas element, another script than Latin; cut and gone on; a stale name; text that tells the model what to do, and that it is marked |
 | Input | Each step on ordinary, covered, disabled, moving, and hidden elements; a page that listens for real input; an editor that is not a field |
 | Sites | Each row, and each answer, in every permission mode; `browser` from a script, a job, and a line that cannot be read; a rule, a hook, and a reviewer that allow; redirects by server, script, form, and meta; a click that opens a window; a name that leads to a private address, and one that changes; another session's server; Servo's own port; `file:` by each way in; a frame of another site; nobody there; the config of a project that allows |
-| Own pages | A site that may be opened and not loaded from, and the other way round; a page that goes elsewhere by itself; a service worker of an earlier session; every way out of [the frame's test](canvases.md#testing), here through the proxy |
+| Own pages | A site that may be opened and not loaded from, and the other way round; two servers of one session where only one may load from a site, open at once and one in a frame of the other; a page that goes elsewhere by itself; a service worker of an earlier session; every way out of [the frame's test](canvases.md#testing), here through the proxy |
 | The owner's | Each row of the table, on an own server and elsewhere; a password field that changes its type; `eval` with hidden characters; an upload of a guarded file; a download larger than it said |
 | Taking over | A sign-in, and nothing of it in `network` afterwards; during a click, while typing, and while loading; steps, `read`, and `picture` meanwhile; given back by a message; `hand-over` answered with no, and with nobody there; the owner typing in the message field while the model types in the page |
 | Profiles | Two projects; two sessions of one; a sign-in that goes to another site and comes back; cleared; a command that reads the folder |
-| Pictures | From a pipe; from a job, refused; the 5th; a model that cannot see; each provider API; after a resume and a fork |
-| Delivery | The first download, broken off, with a wrong signature, and an older one than is there; an update while tabs are open |
+| Pictures | Each covered field, in a frame, and on a page that moves while the picture is taken; from a pipe; from a job, refused; the 5th; a model that cannot see; each provider API; after a resume and a fork |
+| Delivery | `releases/latest` still leads to Servo after a new Chromium; the first download, broken off, with a wrong signature, and an older one than is there; an update while tabs are open |
 
 ## Decisions
 
@@ -385,7 +397,7 @@ part is tested in the app.
 | Text of the page, with short names | It costs a small part of the HTML, and names are what a click needs |
 | The logic is in a plugin and not in the app | One place for the rules, tested without a Mac app, and there for Linux |
 | A proxy in place of Chromium's own hooks | The hooks do not see every socket and worker |
-| A profile for each project, and one for each session's own servers | A sign-in lasts, and stays with the work that it is for. What a server left behind does not |
+| A profile for each project, and one for each of a session's own servers | A sign-in lasts, and stays with the work that it is for. What a server left behind does not |
 | Only the model's own line can use it | A package in the sandbox could otherwise act on the owner's sites |
 | Loading from a site is not opening it | A yes for the model to look something up is not a yes for a page to send things there |
 

@@ -99,8 +99,8 @@ $ job start --port 5173 -- npm run dev
   With nobody there, it follows [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached), and a plain
   `servo run` refuses what is not on the list.
 - **The model's own line has to name it.** A script or a program in the sandbox that runs `job start --port` is refused, also
-  for a port that is allowed, so a package cannot take the port for itself. How the two are told apart is in
-  [permissions](permissions.md#how-a-command-is-decided).
+  for a port that is allowed. It could only make the very call that the model wrote on the same line, once, and the
+  model's own is then refused. How the two are told apart is in [permissions](permissions.md#how-a-command-is-decided).
 - **A port that something else listens on is refused**, and so are ports under 1024 and Servo's own (`web.port`, 5470).
   Without this, a command could answer in the place of a server of the owner's: that was tried, and one on `127.0.0.1` gets
   the connections of one that listens on every address.
@@ -108,7 +108,10 @@ $ job start --port 5173 -- npm run dev
   listen on every address, and was reached at the computer's own. So while the job runs, Servo looks once a second at which
   address its ports are listened on. When it is not loopback, the job is killed at once, and its reason says `It listened on
   every address, so others on your network could reach it. Start it on 127.0.0.1`, with the option for a few well-known
-  servers, such as `next dev -H 127.0.0.1`. It is reachable for about a second until then.
+  servers, such as `next dev -H 127.0.0.1`. It is reachable for about a second until then. **Two things get past
+  this**, and no way to close them on macOS is known: a listener that is gone again before the next look, and a program
+  that left the job's process group, which ending the job does not reach. So Servo looks once more after it ended the
+  job. When the port is still open to others, the owner is told which program holds it.
 - **A command that is refused for listening** gets a hint with the port from the refusal: `Hint: job start --port 3000 --
   <command>`.
 - **Connecting to this computer stays refused**, except to the ports in `sandbox.network.connect`, a list for the user's own

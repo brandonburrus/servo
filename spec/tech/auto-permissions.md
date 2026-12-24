@@ -326,8 +326,14 @@ row.
 
 A review is a side request, as compaction's is: it is priced, counted through the whole tree of
 agents, and logged as `model.side_request` with the purpose `review`. The model hooks do not run for
-it, so none can stop or change it. A limit takes effect at the next model request, so a session can
-pass its limit by one review.
+it, so none can stop or change it. Today every side request counts as a request, in core's own count and in
+`budgeting`'s. Both leave out those with the purpose `review`, and go on counting their tokens and cost.
+
+**Every limit on tokens and cost is checked before each review**, the session's own and those of the sessions
+above it, as before any other request. When one is reached, the review is not sent, the command does not run, and
+the turn stops. One `bash` call can need many reviews, because a script can call many Servo commands, so waiting for
+the next request of the working model would let all of them through. Only reviews that are already on their way can
+pass a limit.
 
 A provider that reports a request's cost is believed. Otherwise the price is the config's, the
 catalog's, or the one the `typesafe` preset ships.
@@ -418,7 +424,7 @@ End-to-end tests with a scripted reviewer must cover every row. They are the acc
 | Flagged | The same line again, asked without a review; the same kind; three in a row; ten in total; several in one reply; unreadable twice; after a no, the same line and another of its kind; a turn started by a job keeps the counts, and an owner's message clears them; a resume; a refused line handed to an agent |
 | Failures | Each row above |
 | Headless | Refused twice; `--on-ask fail` at the second; the reviewer down |
-| Cost | Counted in cost and tokens and not in requests; a limit reached during a review |
+| Cost | Counted in cost and tokens and not in requests, live, after a resume, and in `servo usage`; a limit reached during a review; a script whose second Servo command would pass a limit, the session's own and its parent's |
 
 `task test:live` gains a review with Jev and one with a small ordinary model.
 

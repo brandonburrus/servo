@@ -111,9 +111,12 @@ sandbox is on. `servo run --attach` is unchanged and reads any path.
 - **One character in the pasted-text purple.** The cursor crosses `[Image: shot.png]` in one step, and
   `Backspace` or `Delete` removes it and drops the file. It goes in at the cursor, several pasted
   paths with one space between them. A name over 40 characters is cut with `…` in the label only.
+- **No two labels of a line are the same.** A file whose label is already there gets a number, as in
+  `[Image: shot.png 2]`, also when only the cut names are the same. The number stays with the file and is not given
+  again on that line, so a label always means one file.
   The bytes are read then and held in memory, so a file that changes later is sent as it was read.
 - **`Ctrl+E` writes each placeholder as its label.** When the editor returns, each held file is
-  matched to the first unmatched occurrence of its label and becomes a placeholder there. A file
+  matched to the first occurrence of its label and becomes a placeholder there. A file
   whose label is gone is dropped, and a label typed by hand is text.
 - **History keeps the text only.** A recalled line has no placeholder and no label.
 - **The queue dock shows the line with its labels**, in the same purple. A queued message carries
@@ -203,7 +206,7 @@ End-to-end tests must cover every row. They are the acceptance test for `S229`.
 | Clipboard key | A fake tool for each platform gives a PNG; a JPEG on Linux; no image; another type; no tool; a tool that hangs; SSH; a second press; the key rebound; names count up; no read without the key; no file on disk before the send |
 | Pasted path | A bare path; one with `\ `; quoted; a `file://` URL; `~/`; three paths; a relative word; a path in a sentence; a text file; a missing file; 11 paths; a denied path; a 33 MiB image; a paste in a question box; a name with spaces and no escapes; an unmatched quote; a denied file reached through a link and through a second spelling; a percent-encoded line break in a name |
 | `@path` | An image in the workspace; one outside it; under `~/`; quoted; a text file outside; a denied path; a pasted `@`; the same file twice; a file swapped for a link while read; an outside path in a recalled line, an edited line, and a refused line, each with the `@` typed and pasted |
-| Placeholder | The cursor crosses it; `Backspace` removes it; `Ctrl+E` keeps, moves, and deletes a label; history recall; the queue dock; a `/`, a `!`, and a skill line; a conversation with an agent; the cursor moved, `Enter`, and a session switch while the clipboard is read |
+| Placeholder | The cursor crosses it; `Backspace` removes it; `Ctrl+E` keeps, moves, and deletes a label; two files of one name and two whose cut names are the same, with either label deleted and with both swapped; history recall; the queue dock; a `/`, a `!`, and a skill line; a conversation with an agent; the cursor moved, `Enter`, and a session switch while the clipboard is read |
 | Sending | Files before text in the log; files alone; steer; queue; the same bytes twice; a model declared without `image`; the refused line returns with its files; resume shows the rows; a client in another process uploads, sends, and reuses the ids after a refusal |
 
 ## Decisions

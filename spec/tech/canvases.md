@@ -84,7 +84,10 @@ canvas close <name>
 - **Servo keeps a copy**, so the page stays as it was shown when the file changes or goes. `show` with
   the same name replaces it in place, and the owner can go back through the last 10.
 - **Every file is read by the rules for [attachments](terminal-attachments.md)**, since the command
-  runs outside the sandbox: a path that a command may not read is refused here too.
+  runs outside the sandbox: a path that a command may not read is refused here too. The owner's
+  [`permissions.files`](permissions.md#file-rules) hold as well, for the page and for each file that
+  is put into it: `deny` refuses, and `ask` asks before anything is read, once for all of them.
+  Servo checks this itself, so it holds without a sandbox too.
 - **It answers when the page has been drawn**, not when it was sent, or after 5 seconds:
 
   ```
@@ -381,7 +384,7 @@ passes them on.
 |---|---|
 | A page has an error | The model gets the first 5 in the answer of `show`, and all in `read`. The owner sees a mark on the tab |
 | A page hangs or uses too much | After 10 seconds without an answer, or over 1 GB, it is unloaded, with a button that loads it again. The app goes on |
-| The file is too large, not HTML, or names a file it may not | `show` fails and names it. Nothing is replaced |
+| The file is too large, not HTML, or names a file it may not, also one that `permissions.files` guards | `show` fails and names it. Nothing is replaced |
 | Two surfaces show the same canvas | Each has its own copy of the page. What is saved is shared, and the later one wins |
 | The owner sends while a page is attaching | What is there goes, and what comes later waits for the next message |
 | An MCP server ends while its panel is open | The panel stays as it is, says so, and its calls fail until the server is back |

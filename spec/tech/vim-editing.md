@@ -91,6 +91,9 @@ other value is an error: `tui.editing_mode is <value>, which is not an editing m
 - **100 steps are kept**, and the oldest is dropped. A new change discards what could be redone.
   The history is cleared whenever the field returns to INSERT by itself, as listed above, and when
   a history walk replaces the line.
+- **What only the history and the register still hold is at most 128 MiB**, files and pasted text together, as much as
+  the [files of one line](terminal-attachments.md). A file counts once, however many steps name it. Past that, the
+  steps farthest from the text as it is now go first, each as a whole. What is in the field is never dropped.
 - **`.` repeats the last command that changed text**, `x`, `p`, and `P` included: its count,
   operator, and motion or object, and the text typed if it entered INSERT. It does not repeat a
   motion, a yank, `u`, or `Ctrl+R`.
@@ -192,7 +195,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F93` (`
 | Setting | Off by default; `vim`; a bad value; a project file that sets it; a change applies to the next session |
 | Commands | Every row of the table, on one line and on several, with a count, at both ends of the field, and on an empty field; a command with nothing to act on changes nothing |
 | Placeholders | Each command across a held paste; a yank and put of one; a sent line carries the full text; a pasted `/` put at the start is not a command |
-| Undo and repeat | A command, an INSERT stay with a paste in it, a paste in NORMAL, and an editor return as steps; the 101st step; redo after a new change; each clearing event; `.` after `cw`, `x`, and `p` |
+| Undo and repeat | A command, an INSERT stay with a paste in it, a paste in NORMAL, and an editor return as steps; the 101st step; pasting and deleting large images until the oldest steps go, and undoing what is left; redo after a new change; each clearing event; `.` after `cw`, `x`, and `p` |
 | `Esc` | Each row of the order; after each unfinished command (`2`, `d`, `g`, `f`, `di`) with a turn running; in a conversation with an agent; a running turn needs two presses from INSERT and one `Ctrl+C`; `Esc` then a letter with and without keyboard enhancement; `Ctrl+[` |
 | Around the field | A paste in NORMAL; the list hidden in NORMAL; `j` and `k` into the history; steering from NORMAL; the owner question box unchanged; a line put back after a refusal; one register shared with a conversation with an agent |
 | Cursor shape | Each mode; restored on exit, on a panic, and around the editor; never written when off |

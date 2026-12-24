@@ -68,9 +68,12 @@ Its second phase gets a new order. Today the crates are published first and the 
 - **The apps add files to this.** The [Mac app](mac-app.md#getting-and-updating-it) is planned to add one and the
   [Linux app](linux-app.md#getting-and-updating-it) two, built and checked in the same way. The skill then waits for
   all of them.
-- **The workflow holds no secret.** Only its last job may write: `contents: write` for the upload,
-  and `id-token: write` with `attestations: write` for the attestation. Every action is pinned to a
-  commit.
+- **The workflow holds no secret** until the [Mac app](mac-app.md#getting-and-updating-it) ships.
+  From then on it signs the macOS files with the owner's certificate, which is in a protected
+  environment that opens only for a release tag, after the owner approved the run
+  ([ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)).
+- **Only its last job may write**: `contents: write` for the upload, and `id-token: write` with
+  `attestations: write` for the attestation. Every action is pinned to a commit.
 - **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
   under Rosetta. Each Linux file on a runner of its own processor.
 - **The `dist` profile changes to thin LTO with 16 codegen units**, so that each job stays under the
@@ -132,7 +135,7 @@ their contents.
 2. It downloads `SHA256SUMS` and the archive for the target this binary was built for, checks the
    archive, and reads the one regular file named `servo` out of it. Any other entry is ignored, and
    one over 200 MiB is refused. The file is written next to the running binary under a random name
-   that must not exist yet, readable and writable by the owner only.
+   that must not exist yet, and only the owner can read, write, and run it.
 3. It runs the new binary's `--version` for at most 10 seconds and compares the answer.
 4. It gives the new file the old one's permissions and renames it into place.
 
@@ -152,11 +155,12 @@ their contents.
 | Installed by | How Servo knows | What it says |
 |---|---|---|
 | Cargo | The folder above the binary's has a `.crates.toml` that lists `servo-agent` | `Servo was installed with cargo. Update it with: cargo install servo-agent --locked`. The command names `--version` when one was given, and `--root` when the folder is not Cargo's own. A second line says to repeat any feature options used before |
+| The [Mac app](mac-app.md#carrying-servo) (planned) | The file that the links lead to is inside the app. Changing it would break the app's signature | `This servo belongs to the Servo app. Update the app` |
 | The [Linux app](linux-app.md) (planned) | It is in the app's folder | `This servo belongs to the Servo app. Update the app` |
 | A build from source, or a copy of what Cargo installed | No release mark | `This servo was built from source, so there is nothing to update` |
 | Anything, in a folder Servo cannot write | The folder refuses a temporary file | `Servo cannot write to <folder>. Update it the way it was installed` |
 
-Cargo is checked first. `--check` answers for all three as it does for any other, and names what to
+Cargo is checked first. `--check` answers for all of them as it does for any other, and names what to
 run. Without it each exits `2` and changes nothing.
 
 ## The daily check
@@ -224,7 +228,7 @@ local server in place of GitHub, through a build of the test binary and never th
 | A release | The whole order on a release candidate; a resume at each step, also with a draft that lacks files; the workflow: five files, each checksum, each attestation, each static binary starting in a bare container; a job that fails and is run again; the skill refusing a draft that lacks a file, and publishing with immutable releases off |
 | The script | Each of the four targets; Rosetta; `--version` and `--dir`; a wrong checksum; no checksum tool; a folder Cargo installed to; a cut-off script; a folder not on `PATH`; another `servo` first on `PATH`; `dash` and `bash` |
 | `servo update` | Newer, current, older with yes, no, and nobody to ask, and a release candidate; `--check` and `--json` in each; a link; a redirect to another host; an archive with other entries, a link, or a path in place of `servo`; in a `!` command; every row of Failure modes leaves the old binary running; an open session goes on |
-| Not replaced | Cargo in its default folder and in another root, with the right command; a copied binary; a build from source; a folder that cannot be written; refused for the agent |
+| Not replaced | The Mac app's copy, through the link in `~/.local/bin`; Cargo in its default folder and in another root, with the right command; a copied binary; a build from source; a folder that cannot be written; refused for the agent |
 | The daily check | Once in 24 hours, also when it fails, with two terminals, and after the clock went back; the line once a day; off in config; refused in a project file; none in `servo run`; `servo doctor` makes no request |
 
 ## Decisions

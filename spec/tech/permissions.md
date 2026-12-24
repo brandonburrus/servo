@@ -165,10 +165,15 @@ them. Such a command says so (`Command::model_only`), and then:
 - A line that names it is parsed in every mode, `all` without rules included.
 - When it is invoked, its name and all of its arguments have to be those of a command on the line of the
   running `bash` call. Anything else is refused, and so is every call from a job.
+- **Each place on the line allows one invocation.** A second one with the same arguments is refused, so a loop
+  has to be written out.
 - An argument that is only known when the line runs, such as `"$URL"` or `$(cat address)`, cannot be
   compared, so the command is refused with a hint to write it out.
 
-A script in the same call can at most repeat what the model wrote.
+**This does not prove who called.** A script on the same line that knows the arguments can make the call before
+the model's own command does. It gets that one call, exactly as the model wrote it, and the model's own is then
+refused with `This was already used on this line`, so it shows. A process that left the call's shell cannot be
+traced back with certainty, so no check could tell the two apart every time.
 
 **A token counts as running only from a process its call started.** It travels in the environment,
 which one process can read of another on macOS outside the sandbox
@@ -522,6 +527,7 @@ for `F38`.
 | Headless | Refused and listed; `--on-ask fail`; a nested run takes the parent's mode and rules; each loosening is refused |
 | Agents | Entries, the mode, and answers hold two levels deep, after a restart, and in a worktree with a config of its own; what would ask is refused. With `S516`: two waiting questions; typing is not interrupted; one answer settles both; stop while waiting |
 | Hooks | Deny, allow, failure, no effect on `deny`, and `allow` from a project handler ignored |
+| Model's own line | `browser` and `job start --port` from a script, with other arguments, with the same before and after the model's own, twice on one line, in a loop, from a job, and with an argument from a variable |
 | Owner's commands | `!` is not asked about or stopped by a file rule; a background loop cannot use its token |
 | Parser | A corpus of real commands; deep nesting, open and hidden, never ends the process |
 

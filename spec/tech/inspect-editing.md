@@ -45,9 +45,10 @@ A change to one goes back to the owner before it is built.
   `turn.finished`. Its messages are the ones that opened it and every message committed after it.
   What opened it is the `user.message`, or the `developer.message` and the `agent.report` after it,
   committed since the turn before it finished. A turn can open with none.
-- **The page is read-only, as today,** when the context policy in force is `identity`, since no edit
-  would apply, or `context()` is refused. `ContextInfo` gains `policy`, the id in force, because no
-  command can read it today.
+- **The page is read-only, as today,** when the context policy in force does not apply edits, or `context()` is
+  refused. `ContextInfo` gains `applies_edits`, because no command can tell today. The host sets it when that policy
+  is `core.edits` or wraps it, itself or through others, as `compaction` does. `identity` and a plugin's policy that
+  wraps nothing do not count: the model would go on getting a message that the page says was dropped.
 
 ## The box
 
@@ -183,7 +184,8 @@ pub struct PageChoice {
     pub marked: bool,     // whether `rows` were marked
     pub cursor: usize,
 }
-async fn page(&self, page: Page) -> Result<Option<PageChoice>>; // FrontendServices; today Result<()>
+// FrontendServices. The default shows the page without its actions, through `page`.
+async fn page_choice(&self, page: Page) -> Result<Option<PageChoice>>;
 
 pub fn preview_edit(info: &ContextInfo, edit: &ContextEdit) -> EditPreview;
 pub struct EditPreview {
@@ -195,11 +197,12 @@ pub struct EditPreview {
 }
 ```
 
-- **`page` answers `None`** when the page is closed with no action, and always for a page with no
-  actions. The default still refuses. The three callers in the build discard the value.
+- **`page_choice` answers `None`** when the page is closed with no action, and always for a page with no
+  actions. **`page` stays as it is**, because frontends outside this repository implement it. A surface that has only
+  `page` shows the page and offers no action.
 - **A key is a letter or a digit**, and not `j` or `k`. A surface with no keyboard draws the label.
 - The new structs are `#[non_exhaustive]`. `InspectedMessage` gains `running: bool`, and
-  `ContextInfo` gains `policy: String`.
+  `ContextInfo` gains `applies_edits: bool`.
 
 ## Failure modes
 
@@ -215,7 +218,7 @@ End-to-end tests must cover every row. They are the acceptance test for `S332` a
 
 | Area | Cases |
 |---|---|
-| The page | `Space` marks and unmarks; `Enter` opens; a table without marks and a page of text behave as today; each state and each pair of states; the key line and the status row at 80 and 60 columns; a session of only a summary; read-only under the `identity` policy; marks and actions through `ui.page`, an answer of `{}`, and a client that leaves at the box |
+| The page | `Space` marks and unmarks; `Enter` opens; a table without marks and a page of text behave as today; each state and each pair of states; the key line and the status row at 80 and 60 columns; a session of only a summary; read-only under the `identity` policy and under one that wraps nothing; a surface that has only `page`; marks and actions through `ui.page`, an answer of `{}`, and a client that leaves at the box |
 | Drop, pin, unpin | One row and several; `p` on pinned, unpinned, and mixed rows; each form of the effect row (window known, window unset, an edit since the last reply, cache on and off, a file, 60 columns); `Keep` and `Esc` commit nothing |
 | Summarize | The page text and saving; `y` commits; `Esc` commits nothing; the input limit; a stalled model ends at 60 seconds and is not counted; `y` typed while it waits applies nothing; a long message; a file; a kept message in between; the side request is recorded with `purpose` `inspect` and counted, also when declined; a secret in the summary is redacted on the page and in the log |
 | Refusals | Every row of the table, idle and while a turn runs; the first failing row is named; marks are kept; a message committed since the last publish; a turn that starts while the box is open |
@@ -230,7 +233,7 @@ End-to-end tests must cover every row. They are the acceptance test for `S332` a
 | An edit cannot be undone, and there is no restore operation | The owner decided it. The box says so before a drop or a summary |
 | Actions are on the page, not in arguments | The owner decided it. A person picks from the rows they are reading |
 | The summarizer writes the summary and the person confirms | The owner decided it. `ui.edit`, which typing one would need, is not built |
-| `page` returns the choice, with no second method | One way to show a page. A page with no actions answers `None`, and no caller reads the value today |
+| `page_choice` beside `page` | Changing what `page` returns would break every frontend that implements it |
 | Drop and pin are confirmed in the picker, with `Keep` first | [DESIGN](../DESIGN.md#picker) confirms a destructive step there |
 | A summary is confirmed on its own page with `y` | A picker row is one line, and the summary must be read whole. `y` is not the key that opened it |
 | State comes from `context()`, and `running` from `inspect()` | The edits are read from the log either way. Only the log knows a turn that has started |

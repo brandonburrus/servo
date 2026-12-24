@@ -165,7 +165,8 @@ shows the same conversation.
 | `command` | The description, the command, its folder and shell, its state (`writing`, `running`, `ok`, `failed`, `stopped`, or `refused`), exit code, time, the first and last lines of its output, and whether there is more. An MCP call has the server and tool, and a Servo command its name |
 | `shell` | A `!` command, as `command` |
 | `agents` | Agents that started or ended, with how each ended and what it said |
-| `question`, `permission`, `sandbox` | The request's ID, what is asked, its folder, the agent and rule behind it, the choices, and later the answer. Who gave it is `user`, `policy`, or `hook`, and other clients are told the name of the surface |
+| `question` | The request's ID, what is asked, the agent behind it, the choices, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
+| `permission`, `sandbox` | The request's ID, what is asked, its folder, the agent and rule behind it, the choices, and later the answer. Who gave it is `user`, `policy`, or `hook`, and other clients are told the name of the surface |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
 | `warning`, `failure` | The text, its hint, and whether it can be tried again |
 | `turn_end` | How the turn ended, its time, tokens, and cost |

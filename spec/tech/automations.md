@@ -192,6 +192,9 @@ not start.
 - **A run sets its whole `cost` aside** from the day when it starts, and gives back what it did not
   use at its end. So a day costs no more than its limit, but for what the requests in flight use. A
   run that waits keeps its share.
+- **Midnight does not free that share.** What a run spends counts for the day on which it is spent. What the
+  runs that have not ended may still spend is set aside from the new day before any other starts, for
+  the automation and for all of them. `day_runs` counts a run on the day it started.
 - **One run at a time** for each automation. Others wait in line, at most 10, and the oldest goes
   when an eleventh comes, which its log says. A run that waits for the owner does not hold up the
   line. At most 5 can wait like that, and until one ends no other starts.
@@ -333,7 +336,7 @@ clock that the test moves.
 | Ready-made | Each event of GitHub, from someone who can write and someone who cannot; a stranger's issue that a member labels; a run that comments, pushes to the branch it watches, and changes the files it watches; a session that pauses and one that ends; `gh` logged out; a branch, files, and a session that ends; a session of an automation starts nothing |
 | Where it goes | Each `goes_to`; dispatch to a session, to a new one, to none, and with an answer that is not allowed; an item that tells the dispatcher what to do; a session that is working, and one that waits for the owner; a session where the owner allowed something before; a session of the owner's with a looser mode |
 | Nobody there | `wait` answered later, from the terminal and from a notification; `wait` that runs out; `refuse`; an agent that asks |
-| Limits | Each one; a day that five waiting runs and one more would pass; an agent and a job that outlive the run; a turn after the run that nobody asked for; the eleventh in line; the sixth that waits; the 101st dispatch; a model with no price |
+| Limits | Each one; a day that five waiting runs and one more would pass; a run that waits over midnight, and what may still start then; an agent and a job that outlive the run; a turn after the run that nobody asked for; the eleventh in line; the sixth that waits; the 101st dispatch; a model with no price |
 | Making one | Proposed and approved, saved, and refused; files that change while the page is open; a link; hidden characters; every setting on the page; a changed agent definition; without a sandbox; from an agent, from a run, and headless; a script that changed after approval |
 | Service | Items in line through an update and a restart; a `state.json` that is missing, broken, or written twice; installed and removed; killed during a run and during a check; a restart; a second one; an update |
 

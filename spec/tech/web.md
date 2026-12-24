@@ -334,6 +334,13 @@ tried on a real one before it is promised.
    `::ffff:127.0.0.1` through. It covers the port in the config and those in `~/.servo/web`, read
    for each command. In `allowlist` mode the broker refuses them, also when `localhost` is allowed.
 
+   **A command that already runs does not get the rule for a port that is chosen later.** So before
+   Servo listens on a port that was not covered, it writes the port down and looks at the records of
+   running commands, which gain the ports that each may listen on. While one of them could take the
+   port, `servo web` refuses, names the job or the session, and says to end it or to use another
+   port. A command that ran out of its process group is not in these records. `--port 0` is let
+   through, since no later run uses the port or the keys of an earlier one.
+
 **Whoever answers at the port while Servo does not can keep the page.** This was tried: a page that
 another program served there once stayed in the browser, through a service worker, after the real
 server was back. It could then use the owner's key. No header of Servo's can undo that, since its
@@ -417,6 +424,7 @@ whose `frame-ancestors` is `'self'`.
 | What happens | What the owner sees |
 |---|---|
 | The port is taken | `servo web` names the port and the setting, and exits `1` |
+| A command that started before could take a newly chosen port | `servo web` names it and exits `1` |
 | Tailscale is missing, signed out, or refuses at the start | What to do, and exit `1`. As a service, or later on, Servo keeps serving this computer and `status` says what is wrong |
 | The connection is lost | A line in the page. It tries again after 1, 2, 5, and then every 10 seconds, and at once when it is shown. An attempt that hangs for 5 seconds is dropped. What was loaded can be read, and the field can be typed in |
 | `servo web` ends, or is killed | The same. Sessions go on |
@@ -450,7 +458,7 @@ End-to-end tests run a real `servo web` with a scripted model, and a real browse
 | Journey | From `servo web` in a terminal to a signed-in page, a new session, a message, a steer, an answer, an interrupt, and the same session in the terminal, on a wide screen and on a phone's |
 | Sign-in | A code used twice, after 5 minutes, after a newer one, and guessed; two tabs at once; a signature for another address, another server, another port, and an old challenge; a key used at another address than its own; anything sent before signing in; a forgotten browser with an open page, and one that it had let in; no secret in any log, address, or argument |
 | Reach | Each wrong `Host` and `Origin`; one of the two loopback addresses taken, and no IPv6; a rebinding name; Funnel on; forged Tailscale headers; `servo web` killed while Tailscale serves; the default port over SSH |
-| Sandbox | A command that reads `~/.servo/web` or a browser's folder, writes a browser to it, connects to the port, and listens on it, in every network mode, with `localhost` allowed, through `::ffff:127.0.0.1`, and with a port given only by `--port` |
+| Sandbox | A command that reads `~/.servo/web` or a browser's folder, writes a browser to it, connects to the port, and listens on it, in every network mode, with `localhost` allowed, through `::ffff:127.0.0.1`, and with a port given only by `--port`; a port chosen while a job runs that may listen on it, by the mode `open` and by name |
 | Content | HTML, script, SVG, and style in a reply, a title, a file name, and a command; links of each kind; a picture from the network; hidden and direction characters |
 | Connection | Lost in the middle of a send, an answer, and an upload; the same message sent again after 10 seconds, after 10 minutes, and after `servo web` was killed; two messages with the same text; a slow phone; an update while something is typed; a page hidden for 30 seconds and for 2 minutes with a question, for each `on_ask_detached` and `on_disconnect` |
 | Commands | Each with one running and none, as a service and not; a second start with other flags; after a restart of the machine; Tailscale missing, signed out, and with its port in use |

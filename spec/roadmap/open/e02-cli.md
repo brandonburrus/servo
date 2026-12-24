@@ -48,5 +48,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S720** — Offer config, providers, prompt history, usage, storage, and diagnosis over the same process.
   - [ ] **S721** — Name every event, block, and call in the schema, and generate Swift and TypeScript types from it.
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
-  - [ ] **S269** — Route bare `servo`, `servo app`, and, with `F71`, `servo web` to their surfaces, reporting unavailable surfaces with fixes.
+  - [ ] **S269** — Route bare `servo` and `servo app` to their surfaces, reporting unavailable surfaces with fixes.
   - [ ] **S358** — Open the Mac app on the current folder with `servo app`, and say where to get it when there is none.
