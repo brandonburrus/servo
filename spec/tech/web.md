@@ -39,8 +39,8 @@ servo web forget <browser> | --all                 sign a browser out for good
 
 ```
 $ servo web
-Servo is at http://localhost:7437
-Sign in:    http://localhost:7437/#7K3M-Q9TX-4HBC
+Servo is at http://localhost:5470
+Sign in:    http://localhost:5470/#7K3M-Q9TX-4HBC
             Works once, for 5 minutes. Run servo web again for another.
 Ctrl+C ends it. Your sessions go on.
 ```
@@ -70,7 +70,7 @@ Ctrl+C ends it. Your sessions go on.
   sessions started from a phone find the owner's tools and keys. After an update of Servo it starts
   again by itself, and pages connect again.
 
-`"web": { "port": 7437 }` sets the port. It is user-only, and `--port` goes over it. A browser keeps
+`"web": { "port": 5470 }` sets the port. It is user-only, and `--port` goes over it. A browser keeps
 its sign-in for one address, so the port stays the same. When it is taken, `servo web` says so,
 names the setting, and exits `1`. It never takes another by itself. `--port 0` takes any free one,
 for a [shared computer](#security).
@@ -79,7 +79,7 @@ for a [shared computer](#security).
 
 | From | How | Address |
 |---|---|---|
-| This computer | Always | `http://localhost:7437` |
+| This computer | Always | `http://localhost:5470` |
 | The owner's devices on Tailscale | `--tailscale` | `https://<machine>.<tailnet>.ts.net` |
 | Another computer, over SSH | A tunnel, below | `http://localhost:<port of that machine>` |
 
@@ -470,6 +470,7 @@ End-to-end tests run a real `servo web` with a scripted model, and a real browse
 | One WebSocket for everything | Browsers allow six ordinary connections to a server across all tabs, and a cookie would be the only way to guard a picture's address |
 | Hidden pages are previews | A tab that is open behind others would otherwise keep a question waiting as if someone were there |
 | A message has an ID, and nothing is replayed | One small addition makes a phone safe after any break. Keeping the connection's state would cover only short ones |
+| Port 5470 | The owner's choice. It is below the ports that macOS and Linux hand out for a while, where another program could be given it by chance |
 | The port stays the same | The owner signs in once. The risk is another account on the same computer, which has `--port 0` |
 | Notifications only through push | One way for every device, in place of a second that works only while a page is open |
 

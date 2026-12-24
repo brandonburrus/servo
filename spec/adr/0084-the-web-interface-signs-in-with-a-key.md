@@ -23,7 +23,7 @@ WebSocket, and OpenClaw trusted whatever came from the machine itself.
 
 Servo has a case of its own: it starts dev servers. Cookies [are not kept apart by
 port](https://www.rfc-editor.org/rfc/rfc6265#section-8.5), so a page on `localhost:3000` is sent the cookie of
-`localhost:7437`. `SameSite`, `Secure`, and `__Host-` do not change that. The prompts that Chrome and Firefox now show
+`localhost:5470`. `SameSite`, `Secure`, and `__Host-` do not change that. The prompts that Chrome and Firefox now show
 before a site reaches the local machine do not cover one local port reaching another, and no release of Safari was found
 that has them.
 

@@ -831,7 +831,7 @@ Future domains, owned by existing roadmap slices, are:
   ([distribution and updates](distribution.md#the-daily-check)).
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default
   ([automations](automations.md#limits)).
-- **Web interface** (`F71`): the user-only `web.port`, 7437 by default ([web interface](web.md#commands)).
+- **Web interface** (`F71`): the user-only `web.port`, 5470 by default ([web interface](web.md#commands)).
 - **TUI:** `tui.components.titleline`/`statusline`
   (`F155`, [title and status rows](title-and-status-rows.md)) and the user-only
   `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)); the dedicated
