@@ -2201,7 +2201,7 @@ impl SlashCommand for Loads {
 }
 
 /// A skill command that cannot load its file.
-struct Unloadable(&'static str);
+pub(crate) struct Unloadable(pub(crate) &'static str);
 
 #[async_trait]
 impl SlashCommand for Unloadable {
@@ -3235,7 +3235,7 @@ async fn agents_with_nothing_after_it_opens_the_screen() {
 
 /// How a command that says it is compacting goes on.
 #[derive(Clone, Copy)]
-enum Goes {
+pub(crate) enum Goes {
     /// To the end.
     Through,
     /// Nowhere: it waits to be cancelled.
@@ -3244,9 +3244,11 @@ enum Goes {
     OnAfterwards,
     /// To a return with no word of how the compaction went.
     Silent,
+    /// To a compaction that failed, which is said and is no error of the command's.
+    Fails,
 }
 
-struct Compacts(Goes);
+pub(crate) struct Compacts(pub(crate) Goes);
 
 #[async_trait]
 impl SlashCommand for Compacts {
@@ -3273,6 +3275,10 @@ impl SlashCommand for Compacts {
         match self.0 {
             Goes::Waits => std::future::pending::<()>().await,
             Goes::Silent => return Ok(()),
+            Goes::Fails => {
+                services.warn(&Warning::new("compaction failed", "retry /compact"));
+                return Ok(());
+            }
             Goes::Through | Goes::OnAfterwards => {}
         }
         services.notice(kind, "Compaction complete");
@@ -3426,4 +3432,131 @@ async fn a_wait_too_short_to_notice_is_not_named() {
     })
     .await;
     assert_eq!(seen, None);
+}
+
+/// A line waiting in `shared`, as it was typed.
+fn hold(shared: &Shared, text: &str) {
+    shared.app().waiting.push(crate::held::Line {
+        draft: crate::input::Draft {
+            text: text.to_owned(),
+            pasted: Vec::new(),
+        },
+        alternate: false,
+    });
+}
+
+/// What the field holds, what still waits, and what Up would bring back, newest last.
+fn given_back(shared: &Shared) -> (String, Vec<String>, Vec<String>) {
+    let app = shared.app();
+    (
+        app.input.text().to_owned(),
+        app.waiting.texts().map(str::to_owned).collect(),
+        app.history.entries().to_vec(),
+    )
+}
+
+/// What a command or a skill sends waits for the session's place as a prompt does, and
+/// what was sent after it must not go ahead of it.
+#[tokio::test]
+async fn what_waits_behind_a_turn_with_no_place_to_go_comes_back() {
+    let failing = || Where::placing(vec![Err(Error::Other("git failed".to_owned()))]);
+    let line = "/okf the notes";
+    let manager = failing();
+    let shared = surface(&manager, None);
+    let original = Taking::named("original");
+    let mut session: Arc<dyn SessionHandle> = original.clone();
+    shared.app().slashed(line);
+    hold(&shared, "then this");
+
+    send_command_turns(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        vec!["turn".to_owned()],
+        line,
+    )
+    .await
+    .expect("reported on the surface");
+
+    let (field, waiting, history) = given_back(&shared);
+    assert_eq!((field.as_str(), waiting.len()), ("then this", 0));
+    assert_eq!(history, [line]);
+    assert!(original.sent().is_empty());
+
+    let line = "use /okf on it";
+    let manager = failing();
+    let shared = surface(&manager, None);
+    let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+    shared.app().slashed_with(line, Vec::new());
+    hold(&shared, "then this");
+
+    send_inline_skill_turn(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        InlineSkillTurn {
+            turn: "turn".to_owned(),
+            line,
+            files: Vec::new(),
+            steer: false,
+        },
+    )
+    .await
+    .expect("reported on the surface");
+
+    let (field, waiting, _) = given_back(&shared);
+    assert_eq!(
+        (field.as_str(), waiting.len()),
+        ("use /okf on it\nthen this", 0),
+        "both are words, so both are in the field in their order"
+    );
+}
+
+/// A `!` line the session would not run, and a line whose skill would not load, are each
+/// a line that failed: what was sent after them stays unsent.
+#[tokio::test]
+async fn what_waits_behind_a_line_that_was_refused_comes_back() {
+    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+    let mut attended = attended(&mut session, Signals::none());
+    attended.shared.app().placed = true;
+    hold(&attended.shared, "then this");
+    attended
+        .act(Action::Shell("make".to_owned()))
+        .await
+        .expect("refused on the surface");
+    let (field, waiting, _) = given_back(&attended.shared);
+    assert_eq!((field.as_str(), waiting.len()), ("then this", 0));
+
+    attended.shared.app().input.take();
+    attended
+        .shared
+        .replace_slash_commands(vec![skill(Unloadable("okf"))]);
+    hold(&attended.shared, "and this");
+    attended
+        .act(Action::InlineSkills {
+            line: "use /okf".to_owned(),
+            skills: vec!["okf".to_owned()],
+            steer: false,
+        })
+        .await
+        .expect("refused on the surface");
+    let (field, waiting, _) = given_back(&attended.shared);
+    assert_eq!((field.as_str(), waiting.len()), ("and this", 0));
+
+    // The keys screen is the surface's own, and here it has no keys to read.
+    attended.shared.app().input.take();
+    attended
+        .shared
+        .replace_slash_commands(vec![skill(Quiet("keybinds"))]);
+    attended
+        .shared
+        .read_with(crate::terminal::Keyboard::reading(Some(
+            futures::stream::empty().boxed(),
+        )));
+    hold(&attended.shared, "last");
+    slash(&attended.shared, attended.session, "/keybinds").await;
+    let (field, waiting, _) = given_back(&attended.shared);
+    assert_eq!((field.as_str(), waiting.len()), ("last", 0));
 }

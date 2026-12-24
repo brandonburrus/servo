@@ -66,6 +66,8 @@ pub(crate) struct Ready {
     commands: Option<Vec<Arc<SlashCommandEntry>>>,
     adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
     statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+    /// Whether the person declined what the start asked, and it goes on all the same.
+    declined: bool,
 }
 
 impl Ready {
@@ -101,6 +103,10 @@ impl Ready {
         }
         app.blocks.extend(shared.take_since(0));
         shared.replace(app);
+        // What was sent ahead of the answer was written for the project with its config.
+        if self.declined {
+            shared.app().give_back(None);
+        }
         shared.app().waiting.unbar();
         // The first frame of the session says how long its replay waited for one.
         shared.folded_at(self.folded);
@@ -344,11 +350,13 @@ async fn prepare(
     // The first fenced block of a reply must not pay for the syntax set on a frame's
     // path, and building it overlaps with the rest of this.
     let warming = tokio::task::spawn_blocking(crate::markdown::warm_syntaxes);
-    let answer = match caps.control.as_deref() {
+    let settled = match caps.control.as_deref() {
         Some(control) => settle(control, &news, &mut left).await?,
-        None => Some(StartupAnswer::proceed()),
+        None => Some((StartupAnswer::proceed(), false)),
     };
-    let Some(answer) = answer.filter(|answer| answer.proceed && still_awaited(&mut left)) else {
+    let Some((answer, declined)) =
+        settled.filter(|(answer, _)| answer.proceed && still_awaited(&mut left))
+    else {
         return Ok(None);
     };
     let _ = news.send(News::Settled);
@@ -375,6 +383,7 @@ async fn prepare(
     // The session's own plugins are what its first frame must show. A host that cannot
     // say leaves what settling the project came to, and that leaves what was installed.
     let surfaces = caps.surfaces.as_deref();
+    ready.declined = declined;
     let session = &ready.session;
     ready.commands = surfaces
         .and_then(|surfaces| surfaces.slash_commands(session))
@@ -388,20 +397,20 @@ async fn prepare(
     Ok(Some(Box::new(ready)))
 }
 
-/// Decide what the project may bring, asking the person when the host has to. `None` when
-/// they are not there to answer.
+/// Decide what the project may bring, asking the person when the host has to, and say
+/// whether they declined. `None` when they are not there to answer.
 async fn settle(
     control: &dyn SessionControl,
     news: &mpsc::UnboundedSender<News>,
     left: &mut oneshot::Receiver<()>,
-) -> Result<Option<StartupAnswer>> {
+) -> Result<Option<(StartupAnswer, bool)>> {
     let step = tokio::select! {
         biased;
         _ = left => return Ok(None),
         step = control.startup() => step?,
     };
     let question = match step {
-        StartupStep::Ready(answer) => return Ok(Some(answer)),
+        StartupStep::Ready(answer) => return Ok(Some((answer, false))),
         StartupStep::Ask(question) => question,
         // It may be something a person has to agree to, so no session is opened.
         _ => {
@@ -413,7 +422,7 @@ async fn settle(
     let (answer, answered) = oneshot::channel();
     let _ = news.send(News::Asked(question, answer));
     match answered.await {
-        Ok(accept) => control.answer_startup(accept).await.map(Some),
+        Ok(accept) => Ok(Some((control.answer_startup(accept).await?, !accept))),
         Err(_) => Ok(None),
     }
 }
@@ -463,6 +472,7 @@ async fn read(
         commands: None,
         adornments: None,
         statuses: None,
+        declined: false,
     })
 }
 

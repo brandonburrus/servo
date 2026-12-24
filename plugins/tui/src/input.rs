@@ -22,7 +22,7 @@ const HELD_CHARS: usize = 1000;
 
 /// What the field holds, as it is sent: every placeholder replaced by the text it
 /// stands for, and the bytes that were pasted marked.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Draft {
     pub(crate) text: String,
     /// Byte ranges of `text` that arrived as a paste, in order.

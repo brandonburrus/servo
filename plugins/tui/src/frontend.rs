@@ -677,7 +677,9 @@ impl Attended<'_> {
                 .await?
             }
             _ => {
-                self.shared.app().discard_mention_notes(&line);
+                let mut app = self.shared.app();
+                app.discard_mention_notes(&line);
+                app.give_back(None);
                 None
             }
         };
@@ -763,7 +765,9 @@ impl Attended<'_> {
                 &error,
                 "check the command and try again; /quit closes the session if commands cannot run",
             );
-            self.shared.app().report(error.to_string(), hint);
+            let mut app = self.shared.app();
+            app.report(error.to_string(), hint);
+            app.give_back(None);
         }
         self.dirty = true;
         Ok(())
@@ -1262,8 +1266,7 @@ async fn send_command_turns(
             Some(next)
         }
         Ok(Settled::Held { problem, hint }) => {
-            shared.app().discard_mention_notes(line);
-            shared.app().failed(problem, hint);
+            shared.app().unsent(line.to_owned(), problem, hint);
             return Ok(None);
         }
         Ok(Settled::Kept | Settled::AlreadyPlaced) => None,
@@ -1328,8 +1331,7 @@ async fn send_inline_skill_turn(
             None
         }
         Ok(Settled::Held { problem, hint }) => {
-            shared.app().discard_mention_notes(line);
-            shared.app().failed(problem, hint);
+            shared.app().unsent(line.to_owned(), problem, hint);
             return Ok(None);
         }
         Err(error) => {
@@ -1384,10 +1386,14 @@ async fn slash(
         return None;
     }
     let Some(command) = shared.find(&name) else {
-        shared.app().failed(
-            format!("there is no /{name}"),
-            "/help lists what this build has",
-        );
+        {
+            let mut app = shared.app();
+            app.failed(
+                format!("there is no /{name}"),
+                "/help lists what this build has",
+            );
+            app.give_back(None);
+        }
         let _ = shared.draw();
         return None;
     };
@@ -1406,17 +1412,26 @@ async fn slash(
                 &error,
                 "check the keybindings file it names, fix the reported entry, then run /reload",
             );
+            shared.app().give_back(None);
         }
         let _ = shared.draw();
         return None;
     }
     let before = shared.app().blocks.len();
+    shared.take_warned();
     let failure = caught(&name, command.run(args, shared, Arc::clone(session))).await;
     shared.app().compaction_abandoned();
+    // A command that can be cancelled does work of its own, as a compaction does, and
+    // says as a warning that the work failed.
+    let warned = shared.take_warned() && command.cancellable();
+    let failed = failure.is_some() || warned;
     if let Some(said) = failure {
         shared.app().failed(said.problem, said.hint);
         // A command that failed has sent nothing, whatever it asked for first.
         shared.take_submitted();
+    }
+    if failed {
+        shared.app().give_back(None);
     }
     // A command can be the thing that changed the model, and the session is asked
     // rather than the log: a switch made before the first turn commits no
@@ -1615,6 +1630,7 @@ async fn cancelled(
             };
             app.feedback(format!("/{name} was cancelled; {outcome}"));
         }
+        app.give_back(None);
     }
     let moved = match opened {
         Some(unshown) if leaving => {

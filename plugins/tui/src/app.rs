@@ -1256,6 +1256,8 @@ pub(crate) struct App {
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
+    /// The line read last, as it was typed: what goes back when it cannot be sent.
+    sending: Option<Line>,
     /// The directory the session runs in, which is where mentions are read from.
     /// Empty until the session says, and while it is nothing is scanned.
     pub(crate) workspace: PathBuf,
@@ -1424,6 +1426,7 @@ impl App {
             attached: None,
             skill_marks: Vec::new(),
             unsent: None,
+            sending: None,
             workspace: PathBuf::new(),
             scan: None,
             scanned: None,
@@ -1497,6 +1500,7 @@ impl App {
         self.history = std::mem::replace(&mut from.history, History::at(None));
         self.input = std::mem::take(&mut from.input);
         self.unsent = from.unsent.take();
+        self.sending = from.sending.take();
         self.closed = from.closed;
         self.waiting = std::mem::take(&mut from.waiting);
         self.held = std::mem::take(&mut from.held);
@@ -1900,6 +1904,7 @@ impl App {
                 "there is no command after the !",
                 "type the command after it, as in !ls",
             );
+            self.give_back(None);
             return Action::None;
         }
         if self.status.busy() {
@@ -2012,7 +2017,9 @@ impl App {
     }
 
     /// Turn a line into what it asks for, as the session it goes to now reads it.
-    fn read_line(&mut self, Line { draft, alternate }: Line) -> Action {
+    fn read_line(&mut self, line: Line) -> Action {
+        self.sending = Some(line.clone());
+        let Line { draft, alternate } = line;
         // A line that opens with a slash is the surface's, not the model's:
         // it runs here, and the session never hears about it. A slash that was
         // pasted is not a command the person typed: a path pasted into the field is
@@ -2131,15 +2138,12 @@ impl App {
         self.push_block(Block::Output(markdown.to_owned()));
     }
 
-    /// A prompt the surface did not send, put back in the field with the reason
-    /// printed above it, so Enter tries it again.
+    /// A line the surface could not send, given back to be tried again, with the reason
+    /// printed above it.
     ///
     /// The failure is printed as [`App::failed`] prints one, but no line on screen
     /// is marked with it: the prompt never became a turn, and the last line that
     /// did run is not the one that failed.
-    ///
-    /// What was waiting behind it comes back with it, or it would be sent ahead of it,
-    /// and all of it goes ahead of what has been typed since.
     pub(crate) fn unsent(
         &mut self,
         line: String,
@@ -2153,15 +2157,38 @@ impl App {
             problem: problem.into(),
             hint: hint.into(),
         });
-        let line = Draft {
-            text: line,
-            pasted: Vec::new(),
-        };
-        let line = match self.waiting.take_back() {
-            Some(waiting) => line.then(waiting),
-            None => line,
-        };
-        self.input.restore_ahead(line);
+        // As it was typed, with what was pasted into it still marked, where `line` is
+        // only the words made of it.
+        let failed = self.sending.take().unwrap_or_else(|| Line {
+            draft: Draft {
+                text: line,
+                pasted: Vec::new(),
+            },
+            alternate: false,
+        });
+        self.give_back(Some(failed));
+    }
+
+    /// Give back what will not be sent: `failed`, when a line did not go, and every line
+    /// waiting behind it, which would otherwise be sent ahead of it or without it. What
+    /// goes to the field goes ahead of what has been typed since ([`Held::take_back`]).
+    pub(crate) fn give_back(&mut self, failed: Option<Line>) {
+        let back = self.waiting.take_back(failed, self.input.is_empty());
+        if let Some(draft) = back.field {
+            // A walk through the history left armed would put its next entry over this.
+            self.history.reset();
+            self.input.restore_ahead(draft);
+        }
+        for command in &back.history {
+            self.history.push(command).ok();
+        }
+        match back.history.len() {
+            0 => {}
+            1 => self.feedback("1 command was not run and is in input history; Up brings it back"),
+            count => self.feedback(format!(
+                "{count} commands were not run and are in input history; Up brings them back"
+            )),
+        }
     }
 
     /// The answer an ask was given, and the walk that recalled it.

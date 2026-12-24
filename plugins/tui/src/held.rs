@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use crate::input::Draft;
 
 /// A line, and which of the two submit keys sent it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Line {
     pub(crate) draft: Draft,
     pub(crate) alternate: bool,
@@ -21,6 +21,21 @@ impl Line {
     pub(crate) fn runs_a_command(&self) -> bool {
         self.draft.typed_at(0) && self.draft.text.starts_with('!')
     }
+
+    /// Whether `Enter` runs it instead of sending it: a `/` or a `!` that was typed
+    /// opens it.
+    pub(crate) fn is_command(&self) -> bool {
+        self.draft.typed_at(0) && self.draft.text.starts_with(['/', '!'])
+    }
+}
+
+/// Where lines that will not be sent go back to.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Back {
+    /// What goes to the field, as one draft.
+    pub(crate) field: Option<Draft>,
+    /// The commands that go to the input history, oldest first.
+    pub(crate) history: Vec<String>,
 }
 
 /// The lines that are waiting, oldest first.
@@ -62,10 +77,22 @@ impl Held {
         self.lines.iter().map(|line| line.draft.text.as_str())
     }
 
-    /// Everything that waits, as one draft with a line for each.
-    pub(crate) fn take_back(&mut self) -> Option<Draft> {
-        let drafts = self.lines.drain(..).map(|line| line.draft);
-        drafts.reduce(Draft::then)
+    /// Take back everything that waits, behind `failed` when a line did not go.
+    ///
+    /// The field is read by its first character, so lines put in it together would all be
+    /// what the first one is: the words after a `!` line would be run by the shell. One
+    /// line with nothing to put it with goes back as it was typed. Otherwise only words
+    /// go to the field, and each command to the history, to be recalled by itself.
+    pub(crate) fn take_back(&mut self, failed: Option<Line>, field_is_empty: bool) -> Back {
+        let lines: Vec<Line> = failed.into_iter().chain(self.lines.drain(..)).collect();
+        let whole = field_is_empty && lines.len() == 1;
+        let (commands, words): (Vec<Line>, Vec<Line>) = lines
+            .into_iter()
+            .partition(|line| !whole && line.is_command());
+        Back {
+            field: words.into_iter().map(|line| line.draft).reduce(Draft::then),
+            history: commands.into_iter().map(|line| line.draft.text).collect(),
+        }
     }
 }
 

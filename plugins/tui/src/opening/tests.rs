@@ -7,16 +7,16 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{
-    CommandLevel, CommittedPayload, CreateOpts, Event, FrontendHost, ListFilter, Listing,
+    CommandLevel, CommittedPayload, CreateOpts, Event, FrontendHost, ListFilter, Listing, Placed,
     Presentation, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, ResumeOpts,
-    SessionId, SessionSurfaces, Sessions,
+    SessionId, SessionSurfaces, Sessions, SlashCommand,
 };
 use tokio::sync::Notify;
 
 use super::*;
 use crate::agents::fake::{FakeTree, event};
 use crate::app::SETTLE;
-use crate::frontend::tests::{Fixed, Quiet, entry};
+use crate::frontend::tests::{Compacts, Fixed, Goes, Quiet, Unloadable, entry};
 use crate::terminal::Keyboard;
 
 /// Something the host is asked for, which takes until the test says what it came to.
@@ -65,6 +65,8 @@ struct Host {
     /// Whether the person agreed, each time they were asked.
     agreed: Mutex<Vec<bool>>,
     open: Step<Result<()>>,
+    /// Why the next session asked about has no place to go, when it has none.
+    unplaced: Mutex<Option<Error>>,
     session: OnceLock<Arc<FakeTree>>,
     closed: Mutex<Vec<(SessionId, EndReason)>>,
     /// The surface, and how many frames it had drawn when it asked for the project.
@@ -151,6 +153,13 @@ impl SessionControl for Host {
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
         self.agreed.lock().expect("not poisoned").push(accept);
         self.answered.ask().await
+    }
+
+    async fn before_first_send(&self, _: &Arc<dyn SessionHandle>) -> Result<Placed> {
+        match self.unplaced.lock().expect("not poisoned").take() {
+            Some(why) => Err(why),
+            None => Ok(Placed::Kept { note: None }),
+        }
     }
 }
 
@@ -677,6 +686,202 @@ async fn what_was_installed_stays_when_nothing_replaces_it() {
 
     assert!(desk.shared.find("installed").is_some());
     desk.shows("installed-edge").await;
+}
+
+const KEPT: &str = "1 command was not run and is in input history; Up brings it back";
+
+/// The lines are sent before there is a session, and the session's place cannot be made
+/// when the first one is released.
+async fn released_with_no_place(lines: &[&str]) -> Desk {
+    let desk = Desk::new();
+    *desk.host.unplaced.lock().expect("not poisoned") =
+        Some(Error::Other("the worktree could not be made".to_owned()));
+    for line in lines {
+        desk.sends(line);
+    }
+    desk.host.goes_on();
+    desk.shows("the worktree could not be made").await;
+    desk
+}
+
+/// The field runs what it holds by its first character, so two lines that came back as one
+/// after `!` would both run in the shell. The commands go to the history instead, one by
+/// one, and the words to the field.
+#[tokio::test(start_paused = true)]
+async fn commands_that_come_back_go_to_the_history_and_words_to_the_prompt() {
+    let desk = released_with_no_place(&["!echo one", "touch X"]).await;
+    desk.draft_is("touch X").await;
+    desk.shows(KEPT).await;
+    assert!(desk.host.took().is_empty(), "nothing ran and nothing went");
+
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("sent", |desk| !desk.host.took().is_empty())
+        .await;
+    assert_eq!(desk.host.took(), ["touch X"], "as words to the model");
+
+    desk.press(KeyCode::Up, KeyModifiers::NONE);
+    desk.press(KeyCode::Up, KeyModifiers::NONE);
+    desk.draft_is("!echo one").await;
+}
+
+/// One line with nothing else in the field cannot be run together with anything, so it
+/// comes back as it was typed.
+#[tokio::test(start_paused = true)]
+async fn a_single_line_comes_back_as_it_was_typed() {
+    let desk = released_with_no_place(&["!  echo one"]).await;
+    desk.draft_is("!  echo one").await;
+    assert!(!desk.screen().contains(KEPT), "{}", desk.screen());
+}
+
+/// Text that was pasted is the model's to read, and still is once it has come back.
+#[tokio::test(start_paused = true)]
+async fn a_pasted_slash_is_still_words_when_it_comes_back() {
+    for behind in [None, Some("more")] {
+        let desk = Desk::new();
+        *desk.host.unplaced.lock().expect("not poisoned") =
+            Some(Error::Other("the worktree could not be made".to_owned()));
+        desk.typed
+            .send(Ok(Input::Paste("/x".to_owned())))
+            .expect("the surface reads keys");
+        desk.press(KeyCode::Enter, KeyModifiers::NONE);
+        if let Some(line) = behind {
+            desk.sends(line);
+        }
+        desk.host.goes_on();
+        desk.shows("the worktree could not be made").await;
+        let field = behind.map_or_else(|| "/x".to_owned(), |line| format!("/x\n{line}"));
+        desk.draft_is(&field).await;
+        assert!(!desk.shared.app().input.typed_at(0), "{behind:?}");
+
+        desk.press(KeyCode::Enter, KeyModifiers::NONE);
+        desk.until("sent", |desk| !desk.host.took().is_empty())
+            .await;
+        assert_eq!(desk.host.took(), [field], "{behind:?}");
+    }
+}
+
+/// A project that goes on without its config is not the one the lines were written for.
+#[tokio::test(start_paused = true)]
+async fn lines_sent_before_a_declined_answer_come_back_unsent() {
+    let desk = Desk::new();
+    desk.sends("!make");
+    desk.sends("fix it");
+    desk.host.startup.comes_to(Ok(question()));
+    desk.shows("Trust this project?").await;
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.host.answered.comes_to(Ok(StartupAnswer::proceed()));
+    desk.host.open.comes_to(Ok(()));
+    desk.ready().await;
+
+    desk.draft_is("fix it").await;
+    desk.shows(KEPT).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+    assert_eq!(desk.shared.app().history.entries(), ["!make"]);
+}
+
+/// What the command runs under the lines that wait behind it, and whether they go.
+async fn behind(command: Arc<SlashCommandEntry>) -> Desk {
+    let desk = Desk::new();
+    desk.sends("/nightly");
+    desk.sends("then this");
+    desk.host
+        .settles(StartupAnswer::proceed().with_commands(Some(vec![command])));
+    desk.host.open.comes_to(Ok(()));
+    desk
+}
+
+/// A warning is how a command that can be cancelled says its work failed. One from
+/// another command, or from before the command ran, says no such thing.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_command_that_does_its_work_is_sent() {
+    for (command, warned_before) in [
+        (entry(Quiet("nightly")), false),
+        (entry(Nightly(Goes::Through, true)), true),
+        (entry(Nightly(Goes::Fails, false)), false),
+    ] {
+        let desk = Desk::new();
+        if warned_before {
+            desk.shared
+                .warn(&Warning::new("an earlier warning", "read it"));
+        }
+        desk.sends("/nightly");
+        desk.sends("then this");
+        desk.host
+            .settles(StartupAnswer::proceed().with_commands(Some(vec![command])));
+        desk.host.open.comes_to(Ok(()));
+        desk.until("sent", |desk| !desk.host.took().is_empty())
+            .await;
+        assert_eq!(desk.host.took(), ["then this"]);
+        assert_eq!(desk.shared.app().input.text(), "");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_command_that_fails_is_not_sent() {
+    for (command, said) in [
+        (entry(Unloadable("nightly")), "the skill file is missing"),
+        (entry(Quiet("other")), "there is no /nightly"),
+        (entry(Nightly(Goes::Fails, true)), "compaction failed"),
+    ] {
+        let desk = behind(command).await;
+        desk.shows(said).await;
+        desk.draft_is("then this").await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(desk.host.took().is_empty(), "{said}");
+        assert!(desk.shared.app().waiting.texts().next().is_none(), "{said}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_command_that_is_cancelled_is_not_sent() {
+    let desk = behind(entry(Nightly(Goes::Waits, true))).await;
+    desk.shows("Compaction is running").await;
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.draft_is("then this").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(desk.host.took().is_empty());
+}
+
+/// A command that goes as a compaction does, under the name the lines were sent to, and
+/// that can be cancelled when the flag says so.
+struct Nightly(Goes, bool);
+
+#[async_trait]
+impl SlashCommand for Nightly {
+    fn name(&self) -> &str {
+        "nightly"
+    }
+
+    fn summary(&self) -> &str {
+        "compacts"
+    }
+
+    fn cancellable(&self) -> bool {
+        self.1
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        Compacts(self.0).run(args, services, session).await
+    }
+}
+
+/// A `!` with nothing after it is refused, and is a line that failed like any other.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_an_empty_shell_line_is_not_sent() {
+    let desk = Desk::new();
+    desk.sends("!");
+    desk.sends("then this");
+    desk.host.goes_on();
+    desk.shows("there is no command after the !").await;
+    desk.draft_is("then this").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(desk.host.took().is_empty());
 }
 
 /// Ctrl+C on an empty prompt, and the word for it. The terminal is the person's again

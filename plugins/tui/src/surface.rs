@@ -235,6 +235,8 @@ pub(crate) struct Shared {
     opening: AtomicBool,
     /// Set while `ask` waits for the person.
     asking: AtomicBool,
+    /// Set by a warning from a command, until the loop has looked.
+    warned: AtomicBool,
     /// Turns a command asked to send, held until the command has returned.
     submitted: Submitted,
     /// The reply a command floated a box for, held until the command has returned.
@@ -278,6 +280,7 @@ impl Shared {
             switched: Mutex::new(None),
             opening: AtomicBool::new(false),
             asking: AtomicBool::new(false),
+            warned: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
@@ -584,6 +587,11 @@ impl Shared {
     /// Whether a command is waiting on a typed answer.
     pub(crate) fn asking(&self) -> bool {
         self.asking.load(Ordering::Acquire)
+    }
+
+    /// Whether a warning was given since this was last asked.
+    pub(crate) fn take_warned(&self) -> bool {
+        self.warned.swap(false, Ordering::AcqRel)
     }
 
     /// Close a session a command opened that will never be shown.
@@ -941,6 +949,7 @@ impl FrontendServices for Shared {
     }
 
     fn warn(&self, warning: &Warning) {
+        self.warned.store(true, Ordering::Release);
         // The command being run is the only one that can have said it is compacting,
         // and one that has warns only to say that failed.
         self.app().compaction_failed(

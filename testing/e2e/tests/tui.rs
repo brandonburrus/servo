@@ -3790,6 +3790,56 @@ fn a_declined_project_with_no_config_starts_and_names_the_skipped_keys() {
     );
 }
 
+/// Lines sent ahead of the trust question were written for a project that has its
+/// config. Declining leaves the surface running without it, so none of them go: the
+/// words are back in the prompt, and the command is in the history, where it cannot be
+/// run together with them.
+#[test]
+fn lines_sent_before_a_project_is_declined_come_back_and_nothing_runs() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project.join(".git")] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    let lookup = Unsettled::at(&home);
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{"trust": {"deny_behavior": "no_config"}}"#,
+    )
+    .expect("a user config");
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a project config");
+    let mock = Mock::start(vec![saying("understood")]);
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    let pipe = lookup.asked();
+    surface.wait_for(SETTLED);
+    surface.type_at("!touch ran-unasked\r");
+    surface.wait_for("!touch ran-unasked");
+    surface.type_at("explain this\r");
+    surface.wait_for("explain this");
+    lookup.settle(pipe);
+    surface.wait_for("Trust this project and load its config?");
+    surface.type_at("\u{1b}");
+    surface.wait_until_ready();
+    surface.wait_for("1 command was not run");
+    surface.settle(Duration::from_millis(500));
+    assert_eq!(mock.received(), 0, "nothing was sent");
+    assert!(!project.join("ran-unasked").exists(), "nothing ran");
+
+    // The words go when the person says so, and the command is there to be asked for.
+    surface.type_at("\r");
+    surface.wait_for("understood");
+    surface.wait_until_idle();
+    surface.type_at("\u{1b}[A\u{1b}[A");
+    surface.wait_for("!touch ran-unasked");
+    assert!(!project.join("ran-unasked").exists(), "recalled, not run");
+    assert_eq!(mock.received(), 1);
+
+    surface.type_at("\u{3}\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A child session in the same untrusted workspace inherits the surface's
 /// `no_config` decision instead of demanding its own trust decision.
 #[test]

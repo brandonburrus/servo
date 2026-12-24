@@ -8589,3 +8589,43 @@ fn enter_runs_typed_arguments_and_takes_a_row_only_once_it_was_moved_to() {
     pressed(&mut app, KeyCode::Tab);
     assert_eq!(app.input.text(), "/resume 01AAA");
 }
+
+/// What came back must still be there after the keys that walk the history, which were
+/// left part of the way through it.
+#[test]
+fn a_walk_through_the_history_does_not_put_its_next_entry_over_what_came_back() {
+    let mut app = app();
+    app.history.push("older").unwrap();
+    app.history.push("newer").unwrap();
+    app.waiting.bar();
+    chars(&mut app, "held");
+    pressed(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Up);
+    key(&mut app, KeyCode::Up);
+
+    app.give_back(None);
+    let back = app.input.text().to_owned();
+    assert!(back.starts_with("held\n"), "{back:?}");
+    key(&mut app, KeyCode::Down);
+
+    assert_eq!(app.input.text(), back);
+}
+
+/// A command can move the session, and the surface with it, before what it sends finds
+/// no place to go: the line still comes back with what was pasted into it.
+#[test]
+fn the_line_that_is_being_sent_moves_to_the_surface_that_takes_over() {
+    let mut old = app();
+    chars(&mut old, "see ");
+    old.paste("@notes.txt");
+    let Action::Send(line) = pressed(&mut old, KeyCode::Enter) else {
+        panic!("a line is sent");
+    };
+    let mut new = app();
+    new.take_over(&mut old);
+
+    new.unsent(line, "it could not be placed", "press Enter");
+
+    assert_eq!(new.input.text(), "see @notes.txt");
+    assert!(!new.input.typed_at(4), "a paste is still a paste");
+}
