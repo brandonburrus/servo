@@ -1047,7 +1047,8 @@ job kill <id>                         SIGTERM group, configured grace, then SIGK
   jobs are running`. It refuses an unverified job id rather than claiming its
   outcome; `all` and `any` skip unverified jobs when a verified job runs and refuse
   when none is verified. When the selected jobs settle, the session's wake listener
-  receives their statuses (an unverified settlement is reported as unverified) and
+  receives their statuses (an unverified settlement is reported as unverified; agents alone
+  send none, because [their answers](subagents.md#results) start the turn) and
   the host wakes the model with a developer message carrying a `WakeTrigger`
   telling it to continue with `job list` and `job logs`, or `agent transcript` for an
   agent; a wake waits behind a

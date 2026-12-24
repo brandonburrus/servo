@@ -2,6 +2,12 @@
 
 ## 2026-12-23
 
+- Agents in use (`F54`). `agent wake` says which agents to wait for, and a wake on agents holds
+  their answers instead of starting a second turn. A definition's `skills` are read before the
+  agent starts. A file in an agents folder that is no definition, and a field Servo does not have,
+  are no longer warned about, by the owner's decision. The transcript draws an answer as a command
+  block and counts agents started and completed in the Transcript Rollup
+  ([subagents](tech/subagents.md), [design](DESIGN.md#what-an-agent-answered)).
 - Under the macOS sandbox a session is no longer resumed or reloaded when its directory, or a
   folder above it, has been replaced by a link, which had let it write wherever the link led
   ([ADR-0080](adr/0080-a-directory-that-became-a-link-is-refused.md)).

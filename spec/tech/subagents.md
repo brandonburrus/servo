@@ -80,7 +80,9 @@ An agent is a job, so everything that works on a job works on an agent:
 - **Session end** stops both.
 
 The one difference is delivery. A command reports back only if the model armed `job wake`.
-An agent always reports back.
+An agent always reports back, so a wake on agents sends no message of its own. It decides
+which of them have to end before an answer starts a turn ([results](#results)). A
+`job wake all` that selects commands as well reports everything it selected, as before.
 
 A command that an agent leaves running stops when the agent ends, because a session's jobs
 end with it. `agent --help` says so, since a server an agent starts for its parent would
@@ -93,6 +95,7 @@ agent start [options] "<task>"     start an agent in the background, print its I
 agent run   [options] "<task>"     start one, wait, and print its answer
 agent list  [--all] [--json]       this session's agents; --all adds agents below them
 agent send  <id> "<message>"       redirect a running agent, or continue one that ended
+agent wake  [all | any | <id>]     say which agents to wait for; does not block
 agent stop  <id>...                stop agents and everything they started
 agent transcript <id> [--tail N] [--full]
 ```
@@ -115,6 +118,13 @@ failure. `agent run` also exits `1` when its agent failed or someone else stoppe
 - **`agent run` pauses the shell's timeout** while it waits, as `ask-user` does. When the
   call is interrupted, the agent it waits on stops.
 - **`agent start` returns at once**, also when the agent has to queue.
+- **`agent wake` is `job wake --only agents`** without the `jobs` plugin. It prints
+  `wake armed for agent 1, agent 2`, `no agents are running`, or the state of an agent that
+  has ended. An agent below the caller's own is refused, because it answers the agent that
+  started it. Nothing arms it but a call: without one, each answer starts a turn.
+- **The command's summary and help say what agents do and never when to use one.** How to wait
+  for one is the exception: both prefer `agent wake` over `sleep`, as `job` does, because a
+  session that sleeps holds its turn open for nothing.
 - **An ID reaches only the caller's own agents** and those below them. Any other ID is
   unknown.
 - `servo` verbs and these commands do not overlap: `agent` exists only inside a session.
@@ -156,8 +166,8 @@ locked, and `agent send` says so.
 
 ## What an agent starts with
 
-- **A fresh agent** gets Servo's base prompt, the definition's instructions after it, the
-  project's instruction files, its command index, one block saying that its last message is
+- **A fresh agent** gets Servo's base prompt, the definition's skills and then its
+  instructions after it, the project's instruction files, its command index, one block saying that its last message is
   its answer and that nobody can answer questions, and its task.
 - **`--fork`** gives it the parent's messages, leaving out the reply whose `agent` call is
   still running. It keeps the parent's system prompt byte for byte, with the same model, so
@@ -186,7 +196,11 @@ When an agent leaves `running` for any other state, its parent is told, once per
   and the agent's last message in full up to the inline limit for command output. A longer
   answer is shortened and the whole text saved under the parent's `outputs/`.
 - **When:** at the parent's next model request if a turn is running, otherwise as a new
-  turn. Results that are ready together arrive in one message.
+  turn. Results that are ready together arrive in one message. After `agent wake`, no answer
+  starts a turn before the agents it named have ended: all that were live, or the one with
+  the ID. One that ends without an answer of its own, because it was stopped, counts as
+  ended. The last call decides, `any` lifts the wait, and a turn that is running reads what
+  is there in any case. The wait is not stored, so a restart lifts it as well.
 - **How:** as two things with different authority. A developer message, written by Servo,
   holds only facts it knows: IDs, states, counts, branches. The answers follow in their own
   message kind, sent in the `user` role, each between delimiters with a random token the
@@ -414,6 +428,7 @@ Read the diff first. Report only problems you can explain with a failing case.
 | `model`, `effort` | Default to the parent's model and that model's own default effort |
 | `read_only`, `worktree` | As the options. Default `false` |
 | `commands` | Globs of the Servo commands offered to it, such as `mcp-*`. Left out, it gets the parent's |
+| `skills` | Names of skills it has read when it starts, as a list or one text with commas |
 | `limits` | `requests`, `tokens`, `cost` |
 
 **Where they are read from**, first match wins: `agents/` under `.servo`, `.agents`,
@@ -422,10 +437,21 @@ same names in the home directory. Project folders are read only when the project
 A name found twice is reported with both paths. `agents.project_dirs` may name only an `agents/`
 folder under one of these names, anywhere in the project but `.git`, `worktrees`, and `.worktrees`,
 because trust covers only those. A file that cannot be read is a warning
-naming it, and never stops a session.
+naming it, and never stops a session. A file that is no definition, because its frontmatter
+is missing or a field in it cannot be read, is passed over without a word: notes and files for
+other tools live in the same folders. `--agent` with the name of such a file is refused and says
+what is wrong with it. A file that gives a name and is broken otherwise keeps that name from the
+files after it, so a project's `read_only: ture` never starts the user's agent of the same name.
+
+**Skills** are what `skill load <name>` prints, in the same `<skill>` block that `/<name>`
+sends, and go before the instructions, which speak of them as what is above. They are the ones
+the agent could load itself: found from the directory it works in, the project's only when it is
+trusted, and without those that `disable-model-invocation` holds back. The start records their
+names, and each opening reads them again. A skill that cannot be loaded stops nothing.
+`agent start` and `agent run` say which one and why on stderr, and `servo run --agent` warns.
 
 **Files written for other tools** use the same shape but not the same fields. No shared
-standard exists, so Servo translates what it can and says what it did not use:
+standard exists, so Servo translates what it can:
 
 | Their field | In Servo |
 |---|---|
@@ -433,12 +459,12 @@ standard exists, so Servo translates what it can and says what it did not use:
 | `maxTurns`, `max_turns`, `steps` | `limits.requests` |
 | `model: inherit` | The parent's model |
 | `model` with a short name, such as `sonnet` | Looked up in `agents.models`; if missing, starting it is refused and names that key |
-| Anything else, tool lists and permission fields included | Not used, and listed once as unsupported |
+| Anything else, tool lists and permission fields included | Not used, and nothing says so |
 
 Tool lists are not translated. They name another harness's tools, and Servo has one. What an
 agent may run comes from `read_only` when the file sets it, and from the owner's command
-permissions, which it will inherit once `F38` ships. `/agents list` names the fields of each file that were not
-used, so a restriction that does nothing is seen.
+permissions, which it will inherit once `F38` ships. The owner decided that an unused field is
+no news: most files in these folders were written for another tool and have some.
 
 **In the prompt**, the `agent` line is followed by each definition's name and description,
 shortened to 60 words. The block is left out when the session has no `agent` command or
@@ -448,6 +474,9 @@ there are no definitions.
 
 **`/agents`** opens a screen over the transcript. The terminal frontend draws it itself, as
 it does `/keybinds`, from what the session reports; another surface gets the list as text.
+`/agents list` prints that text anywhere: the agents of this session when there are any, then the
+name, model, description, and commands of each definition. The model is the one the agent would be
+started with, or `inherit`, and the description is cut to its first sentence and 120 characters.
 
 
 - It lists every agent in the tree with its state, label, requests, cost, elapsed time, and

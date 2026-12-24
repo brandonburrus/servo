@@ -752,7 +752,7 @@ inferred from the words, and the kinds never trade places.
 
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
-| `✦` | feedback message | `DIM` | The harness talking: what a slash command did or why it did nothing, a session started, a leftover command stopped, or a legacy warning with no stored hint. Agents whose end was read by a turn already running are one too, as `✦ N agents ended`: that news activated nothing. No label. True, and not news. |
+| `✦` | feedback message | `DIM` | The harness talking: what a slash command did or why it did nothing, a session started, a leftover command stopped, or a legacy warning with no stored hint. Agents that started or ended have none: the command that started one is in the transcript, and its answer has [a block of its own](#what-an-agent-answered). No label. True, and not news. |
 | `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing` or `Servo activated from N agent(s) ending`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `▰` | compaction note | `DIM` | A compaction that is running, or an outcome that needs no action: what was compacted, that it was cancelled, or that there was nothing to do. No label and no hint. |
@@ -784,15 +784,21 @@ inferred from the words, and the kinds never trade places.
 
 ### What an agent answered
 
-- **It looks like nobody else's words.** `Agent 3 (reviewer) said` in `PROSE` in the
-  body's column, and the words under it in `DIM`, two cells further in, where a
-  command's output sits. There is no mark, no band, and no role hue: the owner's `◆` and
-  this session's `●` would each claim the words for someone who did not say them.
-- **It folds as output does.** One clipped row, the first that says something, with
-  `(+ N lines)` against the right edge. `Ctrl+O` opens it, laid out as markdown in
-  `DIM` with the role colours stripped, as a thought is.
-- **One block for each agent**, in the order the message names them, under the note
-  that says they ended.
+- **It is a command block with no command in it**, because to the reader an agent is work
+  that was started and came back. The `$` row says `reviewer agent completed` in `PROSE`,
+  with the mark and the time it took against the right edge as a command has them, and the
+  words are under it in `DIM`, where output sits. An agent without a name of its own is
+  `Agent 3 completed`. The owner's `◆` and this session's `●` stay off it: each would claim
+  the words for someone who did not say them.
+- **The row says how it ended.** `completed` with `✓`, `failed` with `✗` and its words in
+  the alert tone, and `was stopped`, `was stopped by a limit`, or `was cut off when Servo
+  exited` with `■`. Where the log does not say, as in a copy of a conversation, it is
+  `answered`, with no mark.
+- **It folds as output does.** One clipped row with `(+ N lines)` against the right edge.
+  `Ctrl+O` opens it, laid out as markdown in `DIM` with the role colours stripped, as a
+  thought is. In condensed mode a completed one also folds into the
+  [Transcript Rollup](#transcript-verbosity), and any other stays.
+- **One block for each agent**, in the order the message names them.
 - **`🝔` stays unused here.** Its purple would be a second job for `PASTE` or a new role
   in every theme, and that is a decision of its own.
 
@@ -1366,15 +1372,15 @@ at the size of the band, so the two read as one kind of object.
   described above. Condensed keeps the reader on the work rather than every step:
   a long turn of thinking and successful commands should read as a short account
   of what was done, while the answer and anything that went wrong stay in full.
-- **What groups:** contiguous pure-thinking replies (reasoning with no prose) and
-  commands that are composing, running, or finished successfully fold into one
-  unit. Model prose, notes, slash output, user turns, and failed or stopped
-  commands stay visible and split groups; a failure is never hidden behind a
+- **What groups:** contiguous pure-thinking replies (reasoning with no prose),
+  commands that are composing, running, or finished successfully, and the answers
+  of agents that completed fold into one unit. Model prose, notes, slash output,
+  user turns, and failed or stopped commands and agents stay visible and split groups; a failure is never hidden behind a
   summary, because the failure is the news.
 - **The current action stays normal.** While a turn is in flight, a group at the
   tail of the turn keeps its newest active member rendered as it always is; when
-  the next action arrives, the previous one rolls into the Transcript Rollup. A
-  closed or idle turn, and every group from a prior turn, folds whole. A settled
+  the next action arrives, the previous one rolls into the Transcript Rollup. An
+  agent's answer that has just arrived stays the same way. A closed or idle turn, and every group from a prior turn, folds whole. A settled
   trailing pure-thinking member also folds into the Transcript Rollup immediately
   rather than waiting for the next action. When prose answers a group after a
   closed thought, that thought folds into the preceding group's Transcript Rollup
@@ -1384,8 +1390,8 @@ at the size of the band, so the two read as one kind of object.
   Rollup at the group's head in the thought heading's `DIM` italic style behind
   `◌`, with no clock, naming only the Transcript Rollup components there are:
   `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
-  `asked <N> questions`, `loaded <N> skills`, and `called <N> MCP tools`, each
-  component singular at one.
+  `asked <N> questions`, `loaded <N> skills`, `called <N> MCP tools`,
+  `started <N> agents`, and `<N> agents completed`, each component singular at one.
   Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
   run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
   jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when
@@ -1395,14 +1401,16 @@ at the size of the band, so the two read as one kind of object.
   ran 2 commands` would read as three parts where the row names two: the count
   stays on a thought line the group does not fold and on the title row. Commands
   counts settled successes that did not load a skill, ask a question, start a
-  background job, or call an MCP tool, background jobs counts successful
-  `job start` invocations attached to those successes, questions counts the
+  background job or an agent, or call an MCP tool, background jobs counts successful
+  `job start` invocations attached to those successes, agents started counts
+  successful `agent start` invocations the same way, agents completed counts the
+  answers in the group and successful `agent run` invocations, questions counts the
   `question.requested` events attached to those successes, skills counts the ones
   loaded, by slash command or by the model's `skill load`, and MCP tools counts
   the successful tool calls of `mcp-<server>` commands attached to those
   successes; when no component is drawable no row is drawn. A failed or unclosed
   `job start` is not counted as a job, and listing a server's tools, `--grep`, and
-  `--help` call no tool. A call that only started jobs or called tools is not also
+  `--help` call no tool. A call that only started jobs or agents or called tools is not also
   counted as a command. Grouping never crosses a visible block, so the transcript
   keeps its ordering.
 - **Expanding a group:** `Ctrl+O` opens one group at a time to its Transcript

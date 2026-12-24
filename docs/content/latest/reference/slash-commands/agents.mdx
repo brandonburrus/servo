@@ -60,15 +60,25 @@ once, because it may be waiting for that one.
 
 ## As text
 
-`/agents list`, or `/agents ls`, prints a table instead of opening the screen, and
-other surfaces print it for a bare `/agents` too:
+`/agents list`, or `/agents ls`, prints tables instead of opening the screen, and
+other surfaces print them for a bare `/agents` too. The first lists the session's
+agents, and is left out when there are none:
 
 | ID | Agent | State | Requests | Cost | Time | Notes |
 |---|---|---|---|---|---|---|
 
 The notes say when an agent is read-only, which branch it works on, and what it is
-doing or why it ended. A second table lists the definition files that agents can be
-started from, with the fields of each that Servo does not use.
+doing or why it ended. The second lists the
+[definitions](/reference/built-in-plugins/agents/#definition-files) an agent can be
+started from:
+
+| Name | Model | Description | Commands |
+|---|---|---|---|
+
+`inherit` is the model of the session that starts the agent. A short name is shown as the
+model it stands for in `agents.models`, or as it is when it is missing there. The
+description is cut to its first sentence and at most 120 characters. The commands are
+`all` when the definition does not narrow them.
 
 ## When agents are off
 

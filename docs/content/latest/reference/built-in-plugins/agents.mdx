@@ -16,8 +16,9 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
 
 ## Contributions
 
-- The model-facing `agent` command: `start`, `run`, `list`, `send`, `stop`, and
-  `transcript`.
+- The model-facing `agent` command: `start`, `run`, `list`, `send`, `wake`, `stop`,
+  and `transcript`. Its help, and its line in the model's command index, say to
+  prefer `agent wake` over `sleep`.
 - The person-facing [`/agents`](/reference/slash-commands/agents/) slash command.
 - A prompt block, `agents.definitions`, that lists each definition's name and
   description, cut to 60 words. It is left out when there are no definitions or
@@ -34,6 +35,7 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
 | `agent run [options] "<task>"` | Start one, wait until it ends, and print its answer. The `bash` call's timeout does not run meanwhile. Interrupting the call stops the agent. |
 | `agent list [--all] [--json]` | List this session's agents. `--all` adds the ones they started. |
 | `agent send <id> "<message>"` | Redirect a running agent, add to the task of a queued one, or continue one that ended. |
+| `agent wake [all \| any \| <id>]` | Say which agents have to end before an [answer](#answers) starts a turn. Does not block. |
 | `agent stop <id>...` | Stop agents and everything they started. |
 | `agent transcript <id> [--tail N] [--full]` | Print an agent's messages, its commands with shortened output, and the agents it started. `--tail` keeps the last `N` of those, and `--full` shortens nothing. |
 
@@ -87,7 +89,7 @@ started with, also after a restart and after its definition file changed.
 
 ## What an agent starts with
 
-A new agent gets Servo's base prompt, the definition's instructions, the project's
+A new agent gets Servo's base prompt, the definition's skills and instructions, the project's
 [context files](/reference/built-in-plugins/context-files/), its command list, a
 note that its last message is its answer, and its task. It does not see the
 conversation of the session that started it. `--fork` gives it that conversation
@@ -106,6 +108,11 @@ When an agent ends, the session that started it is told once:
 
 - At its next model request when a turn is running, and otherwise as a new turn.
   Agents that end together arrive in one message.
+- After `agent wake`, no answer starts a turn before the agents it named have
+  ended, and then one turn reads them all. `all`, the default, names every agent
+  queued or working at that moment, and an ID names one. `any` goes back to a turn
+  for each answer. A turn that is already running reads what is there. The last
+  call counts, and a restart ends the wait.
 - Servo's own message holds only facts it knows: the ID, state, requests, tokens,
   cost, and branch. The agent's words follow in a separate message, between lines
   marked with a random token the agent never saw.
@@ -113,6 +120,10 @@ When an agent ends, the session that started it is told once:
   is saved in the session's `outputs/` directory.
 - An answer is never treated as yours. It runs no `user_message` hook and does not
   name the session.
+
+The terminal shows an answer as it shows a command: a line such as `reviewer agent
+completed` with the time it took, and the first line of the answer. `Ctrl+O` opens the
+rest.
 
 Nothing is delivered for an agent `agent run` waited on, or for one the session
 stopped itself before it finished. `servo run` stays until no agent is working and
@@ -203,14 +214,26 @@ Read the diff first. Report only problems you can explain with a failing case.
 | `effort` | A reasoning effort level the model declares. |
 | `read_only`, `worktree` | `true` or `false`, default `false`. They cannot both be `true`. |
 | `commands` | A list of command names it is offered, where `*` stands for any text, as in `mcp-*`. |
+| `skills` | Names of [skills](/reference/built-in-plugins/skills/) to load before the agent starts, as a list or one text with commas. |
 | `limits` | `requests`, `tokens`, and `cost` in US dollars. |
 
 Servo reads the Markdown files directly in `agents/` under `.servo`, `.agents`,
 `.claude`, `.gemini`, `.opencode`, `.github`, and `.copilot`: first in the project,
 when it is trusted, and then in your home directory. The first file with a name
-wins, and a second one is reported with both paths. A file that cannot be used is a
-warning that names it, and the session starts without it. Files are read when a
-session starts and on `/reload`.
+wins, and a second one is reported with both paths. Files are read when a session
+starts and on `/reload`.
+
+A file is a definition only when its frontmatter has the required fields and every
+field in the table above has a value Servo can read. Any other file is passed over
+without a warning. Asking for one by name, as in `--agent notes` for `notes.md`, is
+refused with the reason. A broken file still has its `name`, so a later file with the
+same one is not used in its place. A file that cannot be read at all is a warning.
+
+The skills are the ones the agent could load itself with `skill load`, from the
+directory it works in, and they come before the instructions in its prompt. A skill
+with `disable-model-invocation: true` is not loaded. Each skill that could not be
+loaded is named on standard error by `agent start` and `agent run`, and in a warning by
+`servo run --agent`, and the agent starts without it.
 
 ### Files written for other tools
 
@@ -220,7 +243,7 @@ session starts and on `/reload`.
 | `maxTurns`, `max_turns`, `steps` | `limits.requests` |
 | `model: inherit` | The model of the session that starts it. |
 | `model` with a short name, such as `sonnet` | Looked up in `agents.models`. Starting it is refused when the name is missing there. |
-| Anything else, such as `tools` | Not used. A warning at startup names these fields, and `/agents list` says which file has them. |
+| Anything else, such as `tools` | Ignored. |
 
 A tool list in such a file restricts nothing here, because it names another
 program's tools. Use `commands` and `read_only` to restrict an agent.
