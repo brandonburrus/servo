@@ -6,9 +6,9 @@ order: 40
 
 The terminal interface uses different keys depending on what has focus: the
 prompt, the transcript, the command completion list, a picker, a page, the
-approval question, the permission question, the owner question, the answer box,
-the force-stop question, or the list of agents. This page lists every built-in
-binding. To change one, run
+approval question, the permission question, the trust question, the owner
+question, the answer box, the force-stop question, or the list of agents. This
+page lists every built-in binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
 [Customize keybinds](#customize-keybinds).
 
@@ -16,7 +16,7 @@ binding. To change one, run
 
 | Key | Action |
 |---|---|
-| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status row says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. |
+| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status row says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. Before the session is open, the line is [held until it is](/reference/built-in-plugins/tui/#lines-sent-early). |
 | `Ctrl+Enter` | Submit the prompt without accepting a selected row. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
 | `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status row names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |
@@ -59,7 +59,7 @@ it moves the box instead:
 - A side answer takes it while there is more of the answer to show.
 - A question, approval, or permission box takes it over its own rows. Above the
   box, the wheel still scrolls the transcript. It never changes the choice in an
-  approval or permission question.
+  approval, permission, or trust question.
 
 Servo has no click or drag actions. While it holds the mouse, most terminals still let you select
 text with `Shift` held (`Option` on some macOS terminals); `/copy` copies the
@@ -161,6 +161,22 @@ and every other key does nothing. Several questions wait in order, oldest first.
 An approval question and the
 [question before leaving](#question-before-leaving) come ahead of them, and they
 come ahead of an owner question.
+
+## Trust question
+
+When you open a project that is not trusted, the
+[trust question](/reference/commands/trust/#prompts-and-denial) takes the
+prompt's place. It uses the `approval` keys. No choice is marked when it opens.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Mark the choice above or below, wrapping at the ends. With none marked, `Down` marks the first and `Up` the last. Ignored for the first half second the question is up. |
+| `Enter` | Take the marked choice. Does nothing while none is marked, and is ignored for the first half second. |
+| `Esc` / `Ctrl+C` | Decline. Works at once. |
+| Characters, paste, `Shift+Enter`, `Backspace`, `Delete`, `Ctrl+W`, <Kbd>←</Kbd> / <Kbd>→</Kbd>, `Home` / `End`, `Ctrl+A` | Edit the prompt, which is not on screen while the question is up and is back once you answer. |
+
+Letters and `Space` are text here, so they never mark or take a choice. Every
+other key, and the mouse wheel, does nothing.
 
 ## Owner question
 
@@ -532,9 +548,6 @@ changed: naming it in the file is a warning.
 
 #### `picker`
 
-These keys also answer the project trust question Servo can ask before the first
-session opens.
-
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
 | `previous` | `up`, `k` | | Move the selection up one row. |
@@ -544,7 +557,8 @@ session opens.
 
 #### `approval`
 
-These keys answer both the approval question and the permission question.
+These keys answer the approval question, the permission question, and the
+[trust question](#trust-question). The trust question has no pages to scroll.
 
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|

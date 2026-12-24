@@ -93,6 +93,43 @@ can be turned off with `tui.disabled`.
   by the `/keybinds` screen, which applies a change at once. See
   [Customize keybinds](/reference/configuration/keybinds/#customize-keybinds).
 
+## Opening a session
+
+The interface draws before the project is checked, with your theme, the prompt,
+and the folder. The branch, model, and reasoning effort appear once the session
+is open. When you resume a session, its folder appears then too.
+
+A wait of more than 200 ms is named above the prompt: `Checking project trust`,
+then `Opening the session`. An untrusted project gets the
+[trust question](/reference/commands/trust/#prompts-and-denial) in place of the
+prompt.
+
+Until the session opens, the slash commands, prompt adornments, and live statuses
+are those your user config enables. The project's own arrive with the session.
+
+### Lines sent early
+
+A line you send before the session is open is held under `Queued Messages`, as you
+typed it. Its `@` files are read, and its skills and commands are looked up, when
+it goes out. Held lines go out in the order you sent them, and a line you send
+while others are still held joins the end. `/quit` is not held: it leaves at once.
+
+Each held line waits for the work ahead of it:
+
+| How the work ahead ends | Held lines |
+|---|---|
+| The turn completes, the `!` command exits 0, or the `/` command does what it was asked | The next one goes out. |
+| The `!` command exits with an error, or a signal you did not send ends it | `!` and `/` lines go to the input history and are not run. Text still goes out. |
+| Anything else, such as a failed turn, a cancelled command, a timeout, or a refusal | All of them come back unsent. |
+
+Held lines also come back when you decline to trust the project and
+`trust.deny_behavior` is `no_config`.
+
+A single line that comes back to an empty prompt is there as you typed it.
+Otherwise text returns to the prompt, ahead of what you have typed since, and each
+`!` or `/` line goes to the input history, where `Up` recalls it. A line still held
+when Servo exits is dropped.
+
 ## Settings
 
 The `tui` config block is shared with the `servo run` stream. See

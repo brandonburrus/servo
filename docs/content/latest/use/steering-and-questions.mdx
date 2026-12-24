@@ -22,6 +22,26 @@ Queued messages wait until the turn ends, then each runs as a turn of its own.
 
 Set `tui.submit_while_running` to `"queue"` to swap the two keys.
 
+## Send before Servo is ready
+
+You can type as soon as the prompt appears, while Servo is still checking the
+project and opening the session. A line you send then waits under
+`Queued Messages` and goes out once the session is ready.
+
+Several lines go out in order, each when the work ahead of it has succeeded:
+
+- If that work fails or you cancel it, the lines behind it come back unsent.
+- If a `!` shell command exits with an error, the `!` and `/` lines behind it are
+  not run and go to your input history. Your messages to the model still go out.
+- If you decline to trust the project and Servo carries on without its settings,
+  every waiting line comes back unsent.
+
+What comes back is in the prompt again, ready to edit and send. When there is more
+than one line, or you have typed something since, the `!` and `/` lines go to your
+input history instead. Press `Up` to find them.
+
+If you quit before a waiting line goes out, it is not sent.
+
 ## Interrupt or scroll
 
 Press `Esc` or `Ctrl+C` to stop a running turn.
@@ -115,6 +135,7 @@ while keeping your draft, chosen options, and context.
 
 - Press `Enter` while a turn runs to steer it at the next step.
 - Press `Ctrl+Enter` to queue a message for the next turn.
+- Send a line before the session is ready and it waits its turn.
 - Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also answers no when a command
   needs your permission or a rerun.
 - Press `Ctrl+P` to have Servo ask before commands run, and again to stop.
