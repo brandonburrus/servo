@@ -21,11 +21,11 @@ a row or hand a whole row to one program. The two rows beside the prompt field a
 
 ```jsonc
 "tui": { "components": {
-  // The defaults. They draw what the two rows draw today.
+  // The defaults. They draw what the two rows draw today, and the vim mode when it is on.
   "titleline":  { "left": ["cwd", "branch"], "center": [], "right": ["tokens"] },
-  "statusline": { "left": ["model", "effort", "preview"], "center": [], "right": ["hints"] }
+  "statusline": { "left": ["model", "effort", "mode", "preview"], "center": [], "right": ["hints"] }
   // An entry is a built-in's name, or a program:
-  //   { "command": "/usr/local/bin/git-state", "args": ["--short"], "refresh_s": 5, "timeout_s": 2 }
+  //   { "command": "/usr/local/bin/git-state", "args": ["--short"], "refresh_s": 5, "every_s": 30, "timeout_s": 2 }
   // One program can take a whole row in place of the three lists:
   //   "statusline": { "command": "/usr/local/bin/my-status", "args": [] }
 } }
@@ -35,19 +35,28 @@ a row or hand a whole row to one program. The two rows beside the prompt field a
   empties it, and a row with three empty groups is drawn blank and keeps its place.
 - **Limits.** A group holds at most 8 entries, and the two rows together hold at most 4 programs. A
   built-in appears once across both rows. A program may repeat. `refresh_s` is 1 to 3600, default 5,
-  and `timeout_s` is 1 to 30, default 2, both in whole seconds. `args` defaults to `[]`.
+  `every_s` is 1 to 3600 and unset by default, and `timeout_s` is 1 to 30, default 2, all in whole
+  seconds. `args` defaults to `[]`.
+- **Layers.** The nearest file that sets a group wins it whole. A name set by one file is taken out
+  of any group that a farther file or the default gave it, so a project's list never clashes with
+  the user's. Only one file naming a component twice is an error, and it names that file.
 - **A project file may arrange built-ins, and only user config may name a program.** A list of
   names only chooses what is drawn, as the other `tui` rendering keys do. [Security](#security).
 - **A change applies after `/reload`.** The other `tui` keys wait for the next session, because they
   change how a transcript already drawn is folded. A row holds nothing from before.
-- **A box keeps its keys.** While a list, a question, a page, or `/keybinds` has the keyboard and
-  neither row holds `hints`, the status row draws its default layout, where those keys are taught.
+- **A box keeps its keys.** While anything but the prompt field has the keyboard, or a command that
+  can be cancelled is at work, and neither row holds `hints`, the status row draws its default
+  layout, where those keys are taught.
+- **The microphone is not a component.** While [voice input](voice.md) is listening its sign leads
+  the status row whatever config says, also over a program's row.
 
 | Config error | Message, after the file's name | Hint |
 |---|---|---|
 | An unknown name | `sets tui.components.titleline.left[1] to "modle", which is not a component` | `use cwd, branch, tokens, model, effort, preview, hints, title, session, context, sandbox, jobs, or mode, or an entry with command` |
 | A name used twice | `sets tui.components.statusline.left[2] to "model", which tui.components.titleline.left[0] already draws` | `a component is drawn once; remove one` |
 | A program in a project file | `sets tui.components.statusline.right[0].command, which only user config may set` | `move the entry to ~/.servo/config.json; a cloned repository must not be able to run a program on your machine` |
+| A number out of range | `sets tui.components.statusline.right[0].timeout_s to 90` | `use 1 to 30 seconds`, or `use 1 to 3600 seconds` |
+| An object with no `command`, or a key it does not have | `sets tui.components.statusline.right[0], which names no program` | `an entry is a component's name, or an object with command, args, refresh_s, every_s, and timeout_s` |
 | A relative `command` | `sets tui.components.statusline.command to "status.sh"` | `expected an absolute program path` |
 | `command` beside a list, a ninth entry, or a fifth program | `sets tui.components.statusline to more than it holds` | `a row is three lists or one program; a list holds 8 entries and the rows hold 4 programs` |
 
@@ -61,17 +70,22 @@ a row or hand a whole row to one program. The two rows beside the prompt field a
 | `model` | The model the next turn asks | `Prose` | Never |
 | `effort` | The reasoning effort, capitalized, such as `High` | `Dim` | No effort is in force |
 | `preview` | `…` and the last line of the reply being written, at most 40 cells | `Dim` | No reply is being written |
-| `hints` | Up to 4 pairs of a key and a verb for whatever has the keyboard, each pair its own piece | Keys `Prose`, verbs `Dim` | No taught action has a key |
-| `title` | The session's title (`SessionRef::title`), at most 40 cells, cut with `…` | `Dim` | The session has no title yet |
-| `session` | The session ID, all 26 characters | `Faint` | Never |
-| `context` | The last request's input tokens as a percent of the model's window, such as `24%` | `Dim`, and `Warn` from 80% | The window is unknown, or no reply has reported input tokens |
+| `hints` | Up to 5 pairs of a key and a verb for whatever has the keyboard, each pair its own piece | Keys `Prose`, verbs `Dim` | No taught action has a key |
+| `title` | The session's title (`SessionRef::title`), at most 40 cells, cut with `…` | `Dim` | The session has no title yet, or none is open |
+| `session` | The session ID, all 26 characters | `Faint` | No session is open, as at the startup question |
+| `context` | The last request's input tokens as a percent of the model's window, such as `24%` | `Dim`, and `Warn` from 80% | The window is unknown, no reply has reported input tokens, or the context was edited or compacted since the last reply, as `ContextInfo::measured_edits` tells |
 | `sandbox` | The executor's ID, such as `macos`, or `No sandbox` | `Dim`, and `Warn` for `No sandbox` | The session cannot report its posture |
 | `jobs` | Running background jobs, `1 job` or `3 jobs` | `Dim` | None is running |
-| `mode` | The editing mode's name, as [vim editing](vim-editing.md) writes it (`S300`) | `Dim` | Vim editing is off |
+| `mode` | `NORMAL` or `INSERT` ([vim editing](vim-editing.md), `S300`) | `Dim` | Vim editing is off |
 
 `cost` and `lines` arrive with [visibility](visibility.md#the-title-row) (`S552`), `permission_mode`
 and `agents_waiting` with [permissions](permissions.md#modes) (`F38`). Those specs add them to the
-default lists. Until then each is refused with a hint naming the ID. `context` is read when a reply ends.
+default lists. Until then each is refused with a hint naming the ID. `context` is read when a reply
+ends.
+
+**Every string a component draws is made safe first** (`display_safe`), a title, a branch, and a
+script's line included: control characters and the marks that reverse the direction of text are
+removed, by the side that draws.
 
 ## Script components
 
@@ -91,17 +105,19 @@ the `hooks` plugin ([plugin system](plugin-system.md#hooks)). The program reads 
 |---|---|
 | What it reads | The JSON above. `title`, `branch`, `effort`, `tokens`, `reasoning_tokens`, and `context` are `null` when the matching built-in would draw nothing. No message, command, output, or preview is included. Every string passes through the session's redaction (`SessionRef::redact_text`), which writes `[redacted]` in place of a secret, as a hook's payload does |
 | How it runs | `command` is an absolute path, run directly with no shell, in its own process group, with the session's folder as its working folder. The environment is cleared and then given only `PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP`, `USER`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `SYSTEMROOT`, and `PATHEXT`, the list a hook handler gets |
-| When it runs | Once after the first frame, then whenever its input differs from the input of its last run, at most once per `refresh_s`. An entry never has two runs at once. A run that passes `timeout_s` is killed with its process group |
+| When it runs | Once after the first frame of an open session, so never while the trust question is up, then whenever its input differs from the input of its last run. With `every_s` it also runs when that many seconds have passed since its last run, for a clock or `git status`, for as long as the terminal is open. Neither runs it sooner than `refresh_s` after its last run. An entry never has two runs at once. A run that passes `timeout_s` is killed with its process group |
 | Never while drawing | Runs happen on a background task. A frame draws the last line the entry printed, and a new line asks for one frame |
 | What it prints | The first line of standard output, read as UTF-8, at most 200 characters, and the rest of the line is cut. Servo keeps 4 KiB of output, drains the rest, and discards standard error. Control characters and every escape sequence except colour codes are removed, a tab becomes one space, and a line that is empty after that draws nothing |
 | Colours choose a role | 30 `Faint`, 90 `Dim`, 31 and 91 `Alert`, 32 and 92 `User`, 33 and 93 `Warn`, 34 and 94 `Steer`, 35 and 95 `Paste`, 36 and 96 `Accent`, 37 and 97 `Prose`, and 0, 39, or no code `Dim`. Code 1 is bold until 22 or 0. `38;5;n` from 0 to 15 is read as the matching code. `38;5;n` from 16 to 255, 24-bit `38;2;r;g;b`, every background code, and faint, italic, underline, blink, reverse, and strike are dropped, and the text keeps the tone it had |
-| A whole row | `command`, `args`, `refresh_s`, and `timeout_s` in place of the three lists hand the row to one program, counted as 1 of the 4. It reads the same JSON with `"group": null` and prints one line of at most 500 characters, drawn from the left edge and cut at the row's width. `command` beside `left`, `center`, or `right` in one row is an error |
+| A whole row | `command`, `args`, `refresh_s`, `every_s`, and `timeout_s` in place of the three lists hand the row to one program, counted as 1 of the 4. It reads the same JSON with `"group": null` and prints one line of at most 500 characters, drawn from the left edge and cut at the row's width. `command` beside `left`, `center`, or `right` in one row is an error |
 
 ## Narrow terminals
 
-Pieces in a group are 2 cells apart, and so are groups. A script is one piece, and `hints` is one
-piece for each pair. A row that does not fit gives up whole pieces in this order, which is today's
-order with the center put in front, so the defaults give up what they give up today:
+Pieces on the status row are 2 cells apart, and so are its groups. On the title row the groups are
+at least 1 cell apart, as today, and the pieces of one group are joined by ` · `, except that
+`branch` is 1 cell after `cwd`. A script is one piece, and `hints` is one piece for each pair. A row
+that does not fit gives up whole pieces in this order, which is today's order with the center put in
+front, so the defaults give up what they give up today:
 
 1. The center group, from its last entry to its first. The center is drawn centered on the row, and
    a piece of it also goes when it would come within 2 cells of the left or the right group.
@@ -117,12 +133,12 @@ that with no priority field, and cost sits at the edge.
 
 | Rule | What it means |
 |---|---|
-| A program runs outside the sandbox, as the owner | Like a hook handler. That is why only user config may name one: in a project file `command` is the standard user-only error, whether or not the project is trusted |
+| A program runs outside the sandbox, as the owner | Like a hook handler. That is why only user config may name one: in a project file `command` is refused, whether or not the project is trusted |
 | A row the user hands to a program stays that program's | A project's lists for that row are ignored |
 | It is given no secrets | No ambient environment (provider keys, proxies, and `SERVO_*` variables stay out), no conversation text, and only redacted strings |
 | What it prints goes to the screen only | Never to the model, the session log, or a plugin. It cannot block, approve, or change anything, so the feature adds no record |
 | Where it differs from hooks | A trusted project may add hook handlers and may not add a script. The default timeout is 2 seconds, not 30. Servo keeps 4 KiB of output, not 1 MiB |
-| The client runs every program | When the session is in another process ([detached sessions](detached-sessions.md#the-connection)), the client draws both rows. The host sends, with the other display settings in `state`, only the groups a project file set, which are lists of names. The client fills every other group from the user config it read itself, so a program path never crosses the connection and a host never runs one. A client that read no user config runs none. The host redacts the title before it sends it, because redaction is not offered on the connection |
+| The client runs every program | When the session is in another process ([detached sessions](detached-sessions.md#the-connection)), the client draws both rows. The host sends, with the other display settings in `state`, only the groups a project file set, which are lists of names. The client fills every other group from the user config it read itself, so a program path never crosses the connection and a host never runs one. A client that read no user config runs none. `state` also carries the context figures that `context` and a script read, which it does not today. The host redacts the title before it sends it, because redaction is not offered on the connection |
 
 ## SDK additions
 
@@ -132,8 +148,11 @@ pub struct Rows { pub titleline: RowLayout, pub statusline: RowLayout }
 pub enum RowLayout { Program(RowScript),
     Groups { left: Vec<RowEntry>, center: Vec<RowEntry>, right: Vec<RowEntry> } }
 pub enum RowEntry { Builtin(RowComponent), Script(RowScript) } // RowComponent: the built-in names
-pub struct RowScript { pub command: PathBuf, pub args: Vec<String>, pub refresh_s: u32, pub timeout_s: u32 }
+pub struct RowScript { pub command: PathBuf, pub args: Vec<String>, pub refresh_s: u32,
+    pub every_s: Option<u32>, pub timeout_s: u32 }
 // `FrontendStart` gains `rows: Rows`. `SessionSurfaces` gains `fn rows(&self, cwd: &Path) -> Rows`.
+// `StartupAnswer` gains `rows: Option<Rows>`, so a project that was just trusted brings its lists.
+// The connection's `State` gains `rows` (the project's groups) and `context` (used, window, edits).
 ```
 
 ## Failure modes
@@ -159,9 +178,8 @@ pub struct RowScript { pub command: PathBuf, pub args: Vec<String>, pub refresh_
 
 | Where | Today | Becomes |
 |---|---|---|
-| [config](config.md#configuration), the trust rule | A project may set "future `tui.components`" | A project may set the lists of built-in names in `tui.components`, and an entry that names a program is user-only. The hint for the old `title_left` and `status_left` keys stays, and the hint that `components` is planned goes |
-| config, the planned block and the key list | Cite `F114`, `S393`, `S430`, `S433`, `F76`, and `F117`, which are transcript features and self-update | Cite `F155` |
-| [DESIGN](../DESIGN.md#the-readout-the-title-row-and-the-status-row) | "The six `tui.components.*` keys"; the title row's colour going "to the retry or stop state"; "usage has no progress bar because the protocol carries no context window" | Two keys; the title row draws no such state, and a retry is on the readout; `ContextInfo::limit` carries the window. What it says each row holds is the default layout |
+| [config](config.md#configuration), the hints for `tui` keys | `components` is refused as planned | The key is read. The hint for the old `title_left` and `status_left` keys stays |
+| [DESIGN](../DESIGN.md#the-readout-the-title-row-and-the-status-row) | What each row holds is fixed | What it says each row holds is the default layout |
 | [surfaces](surfaces.md#frontends) | Both rows are "a left group and a right group" | They gain the center group |
 
 ## Testing
@@ -170,9 +188,9 @@ End-to-end tests must cover every row. They are the acceptance test for `F155`.
 
 | Area | Cases |
 |---|---|
-| Layout | No config draws both rows as today, at 120, 60, and 20 columns; each built-in in each group of each row; an empty group and an empty row; a center that fits and one that does not; a change applied by `/reload` and not before |
+| Layout | A name in a project's list and in the user's; a project's list after the startup question is accepted; the microphone over a program's row; no config draws both rows as today, at 120, 60, and 20 columns; each built-in in each group of each row; an empty group and an empty row; a center that fits and one that does not; a change applied by `/reload` and not before |
 | Built-ins | Each one's nothing case; `context` at 79% and at 80%; `No sandbox`; `mode` with vim editing on and off |
-| Scripts | Each mapped colour, bold, a 256-colour and a 24-bit code, a tab, an escape, 201 characters, two lines; the JSON it reads, with a secret in the title; no rerun on unchanged input; one rerun per `refresh_s` while input changes. A whole row: one program for each row; the cut at the row's width; the default layout before its first line and after it is turned off |
+| Scripts | Each mapped colour, bold, a 256-colour and a 24-bit code, a tab, an escape, 201 characters, two lines; the JSON it reads, with a secret in the title; no rerun on unchanged input; one rerun per `refresh_s` while input changes; `every_s` on unchanged input, and shorter than `refresh_s`. A whole row: one program for each row; the cut at the row's width; the default layout before its first line and after it is turned off |
 | Failures | Each row of Failure modes, with the warning shown once; each row of the config errors table, in a user file and a project file |
 | Boxes and speed | A picker, a question, a page, and `/keybinds` with `hints` on neither row; 4 programs sleeping 10 s while keys are typed |
 | Another process | A client with user config; a client without; a project's lists through `state` |
@@ -188,7 +206,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F155`.
 | A script's colours choose roles, and other colours are dropped | Nothing on the surface picks a colour behind a role's back, and a fixed colour is unreadable on some theme |
 | Programs run in the client | It holds the user config, and a path a host sent is never run |
 | A program is turned off after 3 failures | A broken one would otherwise start again every `refresh_s` |
-| A program runs only when its input changed | The owner's choice. A clock or a battery level is redrawn when the session next changes |
+| A program runs when its input changed, and on a timer only when `every_s` asks for one | The owner's choice. A clock and `git status` work, and an idle Servo starts no program that did not ask for it |
 | `model` and `hints` may be removed | Full customization was asked for. The defaults keep them, and a box still gets its keys |
 
 ## Out of scope

@@ -687,7 +687,7 @@ planned keys beside it have their place.
     // PLANNED F155 — what each row draws. These are the defaults.
     "components": {
       "titleline": { "left": ["cwd", "branch"], "center": [], "right": ["tokens"] },
-      "statusline": { "left": ["model", "effort", "preview"], "center": [], "right": ["hints"] }
+      "statusline": { "left": ["model", "effort", "mode", "preview"], "center": [], "right": ["hints"] }
     }
   },
 

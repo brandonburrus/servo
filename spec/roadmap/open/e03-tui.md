@@ -17,14 +17,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S583** — Preview a session without changing it, and from there send it a message, answer its question, and approve its command, never with a part of the command out of view.
   - [ ] **S584** — Start a session in the background from the screen, in this folder or another.
 - [ ] **F94 — Session preferences** (M11) (P2) (after `F87`, `F92`) ([spec](../../tech/session-preferences.md))
-  - [ ] **S301** — Show effective delivery and reasoning values as read-only when sourced from configuration.
+  - [ ] **S301** — Say where the effective model, reasoning effort, and delivery come from, read-only when that is configuration.
   - [ ] **S302** — Report which session values changed and when they take effect.
 - [ ] **F26 — Interactive inspection and controls** (M12) (P2) ([page](../../../plugins/tui/src/pager.rs), [prompt report](../../../core/src/session.rs), [inspection](../../../core/src/inspect.rs), [E2E](../../../testing/e2e/tests/tui.rs))
   - [x] **S71** — Show the rendered prompt and sizes through `/system-prompt` (after `F21`). It opens a page with the session's own prompt, exactly as the next request carries it, the size of each contribution and tool, and the budget warning when over; a hook's rewrite of one request is not in it.
   - [x] **S72** — Show background job state in a prompt adornment while running and offer force-stop when idle. ([view](../../../plugins/tui/src/view.rs), [test](../../../plugins/tui/src/view.rs))
   - [x] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
   - [x] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
-  - [ ] **S229** — Attach an image from the TUI, pasted or named by path, and show what will be submitted with the next turn (after `F14`). ([spec](../../tech/terminal-attachments.md))
+  - [ ] **S229** — Attach an image, a PDF, or a recording from the TUI, from the clipboard, a pasted path, or an `@` mention, and show what will be submitted with the next turn (after `F14`). ([spec](../../tech/terminal-attachments.md))
   - [ ] **S330** — `/usage` shows the current session's totals and toggles to the aggregate (`S328`), naming the scope in view (after `F12`).
   - [x] **S331** — `/inspect` opens a page listing every committed message at a glance with its role, token size, source event, and the commands it ran. Any message drills down to the records about it (its own, each call's start and end, the commands those invoked, their approvals, and the context edits naming it), each as the log's own line, verbatim and untruncated except that a character a terminal would act on, or that draws as nothing, is shown spelled out, and a missing record or a damaged log is reported rather than rendered empty (after `F22`).
   - [ ] **S332** — Allow `/inspect` to drop, summarize, or pin messages through context edits with prompt-size preview. ([spec](../../tech/inspect-editing.md))
@@ -39,8 +39,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S300** — Offer vim-style modal editing in the prompt field. ([spec](../../tech/vim-editing.md))
 - [ ] **F155 — Configurable title and status rows** (M12) (P3) ([spec](../../tech/title-and-status-rows.md))
   - [ ] **S706** — Lay out the title row and the status row from `tui.components.titleline` and `tui.components.statusline`, each with `left`, `center`, and `right` lists of named components, with today's rows as the default.
-  - [ ] **S707** — Add the `title`, `session`, `context`, `sandbox`, `jobs`, and `mode` components, each drawing nothing when it has nothing to show.
-  - [ ] **S708** — Run a program as a component, given the session's state as JSON and never run while a frame is drawn, and show the one line it prints with its colours mapped to the theme.
+  - [ ] **S707** — Add the `title`, `session`, `context`, `sandbox`, and `jobs` components, and `mode` once `S300` has shipped, each drawing nothing when it has nothing to show.
+  - [ ] **S708** — Run a program as a component, given the session's state as JSON, run when that changes or on a timer and never while a frame is drawn, and show the one line it prints with its colours mapped to the theme.
   - [ ] **S709** — Hand a whole row to one program with `command`, and refuse that beside the lists.
   - [ ] **S710** — Let a trusted project arrange built-in components, and refuse an entry that names a program anywhere but in user config.
 - [ ] **F154 — Notifications** (M9) (P1) (after `F54`) ([spec](../../tech/visibility.md#notifications))

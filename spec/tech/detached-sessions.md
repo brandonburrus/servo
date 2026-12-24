@@ -259,7 +259,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
 | Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take` |
-| `@` files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate |
+| `@` text files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate. An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, reload, and *later* the mode | Host | `interrupt`, `shell`, `set`, `reload` |
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |

@@ -14,8 +14,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 The prompt field today has a cursor and a few editing keys: no word motions, no undo, no register,
 and no modes. This adds an opt-in vim mode to it: INSERT and NORMAL, a fixed set of commands, one
-register, undo, and repeat. It applies to the prompt field and the one-line asks that reuse it,
-and with the setting off nothing below applies.
+register, undo, and repeat. It applies to the prompt field, the one-line asks that reuse it, and
+the field of a conversation opened from `/agents`. With the setting off nothing below applies.
 
 ## Turning it on
 
@@ -27,11 +27,14 @@ other value is an error: `tui.editing_mode is <value>, which is not an editing m
 ## Modes
 
 - **The field starts in INSERT**, where every key does what it does today. It returns to INSERT
-  when a line is sent or run, when `Ctrl+C` clears it, when an ask opens or closes, and when the
-  surface switches sessions. `Enter` submits in both modes, through the keymap.
+  whenever Servo itself clears or replaces the line: when it is sent or run, put back after a
+  refusal, cleared with `Ctrl+C`, cleared by a box or a page, or changed with the session, and when
+  an ask opens or closes. A history walk and `Ctrl+E` keep the mode. `Enter` submits in both modes,
+  through the keymap.
 - **In NORMAL a plain character is a command or nothing.** One that is not in the table, `Space`
-  included, inserts nothing, moves nothing, and drops a pending count or operator. A pending
-  command has no timeout: the next key finishes it or drops it.
+  included, inserts nothing, moves nothing, and drops an unfinished command: a count, an operator,
+  `g`, `f`, `t`, `i`, or `a` that waits for its next key. The character after `f` or `t` is what to
+  find, `Space` included. An unfinished command has no timeout.
 - **The cursor in NORMAL sits on a character**, never after the last one of a line that has any.
   Leaving INSERT moves it one character left unless it is at the start of its line.
 - **A paste is always text.** In NORMAL it goes in at the cursor as it does in INSERT, the mode
@@ -65,6 +68,12 @@ other value is an error: `tui.editing_mode is <value>, which is not an editing m
   `j`, `k`, `gg`, and `G` take whole lines. `dw` on the last word of a line stops at the line's
   end, and `j` and `k` never walk the history.
 
+- **Where the cursor ends.** After `p` and `P`, on the last character put, or at the first
+  non-blank character of the first whole line put. After `y`, at the start of what was yanked.
+  After `u` and `Ctrl+R`, at the start of the text that changed.
+- **`aw` with no space after the word** takes the space before it. `i"` and `a"` with the cursor
+  outside quotes take the next pair on the line, and an object that is not found does nothing.
+
 ## The register, undo, and repeat
 
 - **One register.** `x`, `d`, `c`, `y`, and their line forms write it, and `p` and `P` read it. It
@@ -73,11 +82,12 @@ other value is an error: `tui.editing_mode is <value>, which is not an editing m
 - **It is never the system clipboard**, which `/copy` and the terminal's paste keep. It lives in
   memory for the life of the surface, across sends and session switches, and never on disk.
 - **One undo step** is one NORMAL command with its count, or one stay in INSERT from the key that
-  entered it (the `c` included) to the key that left it. A paste, a keymap action that changes
-  text in NORMAL, and what `Ctrl+E` brings back are each a step. Placeholders come back whole.
+  entered it (the `c` included) to the key that left it, pastes included. A paste in NORMAL, a
+  keymap action that changes text in NORMAL, and what `Ctrl+E` brings back are each a step.
+  Placeholders come back whole.
 - **100 steps are kept**, and the oldest is dropped. A new change discards what could be redone.
-  The history is cleared when the line is sent or run, when `Ctrl+C` clears it, when a history
-  walk replaces it, when an ask opens or closes, and on a session switch.
+  The history is cleared whenever the field returns to INSERT by itself, as listed above, and when
+  a history walk replaces the line.
 - **`.` repeats the last command that changed text**, `x`, `p`, and `P` included: its count,
   operator, and motion or object, and the text typed if it entered INSERT. It does not repeat a
   motion, a yank, `u`, or `Ctrl+R`.
@@ -88,11 +98,11 @@ The first row that applies takes the key. Rows 3 and 4 are new, and the rest is 
 
 | Row | When | `Esc` |
 |---|---|---|
-| 1 | A box or screen has the keyboard: the approval box, then the owner question, the force-stop question, an aside, a picker, a page, the `/keybinds` screen, or a slash command at work | What it does today: deny, decline, close, or cancel |
+| 1 | A box or screen has the keyboard: the approval box, then the question before leaving, the owner question, the `/agents` list, the force-stop question, an aside, a picker, a page, the `/keybinds` screen, or a slash command at work | What it does today: deny, keep, decline, close, or cancel |
 | 2 | The completion list is open | Closes the list and keeps the line. The field stays in INSERT |
 | 3 | The field is in INSERT | Goes to NORMAL. It never interrupts, and it does nothing else |
-| 4 | NORMAL, with a count or operator pending | Drops it |
-| 5 | NORMAL, otherwise | In an ask, answers with nothing. Else interrupts a running turn. Else, with background jobs running, opens the force-stop question. Else collapses expanded output |
+| 4 | NORMAL, with an unfinished command | Drops it |
+| 5 | NORMAL, otherwise | In an ask, answers with nothing. In a conversation opened from `/agents`, goes back to the list. Else interrupts a running turn. Else, with background jobs running, opens the force-stop question. Else collapses expanded output |
 
 `Ctrl+C` is unchanged in both modes: it interrupts a running turn, clears a line that has text,
 and leaves on an empty one. With a turn running and the field in INSERT, `Esc` twice or `Ctrl+C`
@@ -127,11 +137,15 @@ INSERT: it never closes, cancels, or interrupts. `Ctrl+[` is `Esc` when nothing 
   `/keybinds` search) is drawn with `CSI 0 SP q`, the terminal's own shape.
 - **It is given back** with `CSI 0 SP q` wherever the terminal is given back today: on exit,
   before a panic message prints, and while the editor has the terminal. With `"default"` no shape
-  sequence is ever written. A terminal that ignores the sequence keeps its cursor, and the `mode`
-  component of the status row ([title and status rows](title-and-status-rows.md)) still says it.
+  sequence is ever written.
+- **The status row says it too.** The `mode` component draws `NORMAL` or `INSERT` after the effort,
+  and is in the default layout ([title and status rows](title-and-status-rows.md)). A terminal that
+  ignores the sequence still shows the mode there. Until `F155` ships, the status row draws the
+  same word in the same place.
 - **With a [detached session](detached-sessions.md#the-connection)** the mode, the register, the
-  undo history, and the cursor shape are the client's. The host sends the setting with the other
-  display settings in `state` and receives only the finished line, through `send` and `steer`.
+  undo history, and the cursor shape are the client's, and so is the setting: a client reads it from
+  the user config it holds, as it does its rows, and not from the host. The host receives only the
+  finished line, through `send` and `steer`.
 
 ## What changes elsewhere
 
@@ -175,9 +189,9 @@ End-to-end tests must cover every row. They are the acceptance test for `F93` (`
 | Setting | Off by default; `vim`; a bad value; a project file that sets it; a change applies to the next session |
 | Commands | Every row of the table, on one line and on several, with a count, at both ends of the field, and on an empty field; a command with nothing to act on changes nothing |
 | Placeholders | Each command across a held paste; a yank and put of one; a sent line carries the full text; a pasted `/` put at the start is not a command |
-| Undo and repeat | A command, an INSERT stay, a paste, and an editor return as steps; the 101st step; redo after a new change; each clearing event; `.` after `cw`, `x`, and `p` |
-| `Esc` | Each row of the order; a running turn needs two presses from INSERT and one `Ctrl+C`; `Esc` then a letter with and without keyboard enhancement; `Ctrl+[` |
-| Around the field | A paste in NORMAL; the list hidden in NORMAL; `j` and `k` into the history; steering from NORMAL; the owner question box unchanged |
+| Undo and repeat | A command, an INSERT stay with a paste in it, a paste in NORMAL, and an editor return as steps; the 101st step; redo after a new change; each clearing event; `.` after `cw`, `x`, and `p` |
+| `Esc` | Each row of the order; after each unfinished command (`2`, `d`, `g`, `f`, `di`) with a turn running; in a conversation with an agent; a running turn needs two presses from INSERT and one `Ctrl+C`; `Esc` then a letter with and without keyboard enhancement; `Ctrl+[` |
+| Around the field | A paste in NORMAL; the list hidden in NORMAL; `j` and `k` into the history; steering from NORMAL; the owner question box unchanged; a line put back after a refusal; one register shared with a conversation with an agent |
 | Cursor shape | Each mode; restored on exit, on a panic, and around the editor; never written when off |
 
 ## Decisions
@@ -191,6 +205,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F93` (`
 | One register, never the clipboard, and it keeps paste marks | The owner's choice. A yank must not replace what was copied elsewhere, and pasted text is never a command, whatever route it takes back |
 | An unbound `Alt` character is `Esc` then the character, on every terminal | One rule a person can learn. That `Esc` cannot interrupt, so a real `Alt` press costs nothing |
 | The list shows only in INSERT | Its keys and the vim keys would compete, and nothing is typed in NORMAL |
+| A conversation with an agent has it | It is the same field for the same hands. `Esc` in NORMAL goes back there, as `Esc` does today |
 | The owner question box is left out | Its `Esc` is `question.decline`, which is fixed, and its choices already use plain `j`, `k`, and `Space` |
 
 ## Out of scope

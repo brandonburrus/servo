@@ -29,43 +29,54 @@ messages on the `/inspect` page and drop, summarize, or pin them. Every change i
 - **`d` drops, `s` summarizes, `p` pins or unpins.** A key acts on the marked rows, or on the row
   under the cursor when none is marked. `p` unpins when every row it acts on is pinned. Otherwise it
   pins the ones that are not.
-- **The key line** on the top edge reads
-  `↑↓ move · Space mark · Enter open · d drop · s summarize · p pin · Esc close`. Action keys are
-  the command's and are not in `keybinds.json`. The status row names move, open, and close.
+- **The key line** on the top edge reads `Space mark · Enter open · Esc close`, and the status row
+  teaches `d Drop`, `s Summarize`, and `p Pin`. A top edge that does not fit drops its keys whole, and
+  one line with all of them needs 106 columns. Action keys are the command's and are not in
+  `keybinds.json`.
+- **A summary in force has no row of its own.** It stands in for messages that are listed as
+  `summary`, so `/inspect` cannot drop, pin, or summarize it again.
 - **State is read from two places.** `inspect()` gives the rows and `running`, a new field of
   `InspectedMessage`. `pinned_ids`, `removed_ids`, and `summaries` over the edits `context()`
   reports give the rest. Those edits come from the log, so they are never behind the rows.
 - **The turn that is running** is the one whose `turn.started` is in the log with no
-  `turn.finished`. Its messages are the `user.message` or `developer.message` that opened it (the
-  last one before that `turn.started` that was not steered) and every message committed after it.
-- **The page is read-only, as today,** when the context policy in force is `identity`
-  (`PluginRuntimeView::context_policy`), since no edit would apply, or `context()` is refused.
+  `turn.finished`. Its messages are the ones that opened it and every message committed after it.
+  What opened it is the `user.message`, or the `developer.message` and the `agent.report` after it,
+  committed since the turn before it finished. A turn can open with none.
+- **The page is read-only, as today,** when the context policy in force is `identity`, since no edit
+  would apply, or `context()` is refused. `ContextInfo` gains `policy`, the id in force, because no
+  command can read it today.
 
 ## The box
 
 Nothing is applied before a person says yes. Drop, pin, and unpin ask in a
 [picker](../DESIGN.md#picker), through `FrontendServices::pick`. The first row keeps, so the key
-that opened the box cannot confirm it. `Esc` keeps too.
+that opened the box cannot confirm it. `Esc` keeps too. The box, and any page with actions, discards
+what was typed before its first frame, so nothing unseen is confirmed.
 
 | Action | Question | Rows |
 |---|---|---|
-| Drop | `Drop 4 messages? This cannot be undone` | `Keep` · `nothing is changed`, then `Drop` · `~12.3k tokens smaller, 41% to ~29% of the window · cache rewritten from msg_12` |
+| Drop | `Drop 4 messages? This cannot be undone` | `Keep` · `nothing is changed`, then `Drop` · `~12.3k tokens smaller, 41% to ~29% · cache rewritten from msg_12` |
 | Pin | `Pin 2 messages?` | `Keep` · `nothing is changed`, then `Pin` · `a later drop, summary, or compaction leaves them in view` |
 | Unpin | `Unpin 2 messages?` | `Keep` · `nothing is changed`, then `Unpin` · `they can be dropped or summarized again` |
 
 - One message reads `1 message`. Token counts read `820`, `1.2k`, or `34.5k`.
-- **`, 41% to ~29% of the window`** is shown only when the last reply reported its input tokens, no
-  edit has been made since, and the model's window is set. Otherwise the row gives the saving alone.
+- **`, 41% to ~29%`** is the share of the model's window. It is shown only when the last reply
+  reported its input tokens, no edit has been made since, and the window is set. Otherwise the row
+  gives the saving alone.
 - **` · cache rewritten from <id>`** names the first message the edit takes out, and is shown only
   when `ContextInfo::prompt_cache` is set ([providers](providers.md), `S351`).
-- **A refusal is the same box**: the reason as its question, and one row, `Back` ·
-  `nothing was changed`.
+- **A detail that does not fit** gives up its cache part first, then the percentages.
+- **A file counts as nothing.** Servo sizes text only, so a message with an image adds
+  ` · 1 file not counted` to the detail.
+- **A refusal is a page of text**, `Nothing was changed`, with the reason wrapped under it, because a
+  picker's title is one line. `Esc` goes back to the list.
 - **The preview is one SDK function**, `preview_edit`, so the command needs only the SDK when it
   moves to the `commands` plugin ([detached sessions](detached-sessions.md#slash-commands-move)).
   The saving is the bytes of the messages the edit newly takes out of view, less the summary's
-  bytes, at 4 bytes a token, always marked `~`. Before is `last_input_tokens` when
-  `edits.len() <= measured_edits`. After is before less the saving, capped at that text's share of
-  the count, as [compaction](plugin-system.md#compaction-plugin) reports. Percentages round down.
+  bytes, at 4 bytes a token, always marked `~`. Sizes come from `context()`. Before is
+  `last_input_tokens` when `edits.len() <= measured_edits`. The saving is capped at that text's
+  share of the count, as [compaction](plugin-system.md#compaction-plugin) reports, and after is
+  before less the capped saving, so the two always agree. Percentages round down.
 
 ## Summarize
 
@@ -75,13 +86,18 @@ that opened the box cannot confirm it. `Esc` keeps too.
 3. A page of text, `Summary of 6 messages`, shows a note, a rule, and the summary. The note reads
    `Replaces 6 messages with this summary. ~9.8k tokens smaller, 41% to ~31% of the window. The
    provider cache is rewritten from msg_12. This cannot be undone.`, with the same two optional
-   parts as the box. Its one action is `y`, labelled `apply`. `Esc` closes it and changes nothing.
+   parts as the box. It adds, when true, `Each long message was read only in part`, `2 files are not
+   in the summary`, and `The messages kept between them will follow it`. Its one action is `y`,
+   labelled `apply`. `Esc` closes it and changes nothing.
 4. `y` commits one `summarize` edit. The summary stands where the first of the messages stood.
 
 - **The input is at most 2 bytes for each token of the summarizer's window**
   (`ContextInfo::summarizer_limit`), and never less than 8,192 bytes. An unknown window takes
-  everything. More than that is refused, not shortened.
-- **The request counts against budgets** and `servo usage`, also when the person closes the page.
+  everything. It is measured on the text `context_text` returns, which cuts each part of a message
+  to 4,000 characters, as it does for the model. Over the limit is refused.
+- **A request that was answered counts against budgets** and `servo usage`, also when the person
+  closes the page. One that timed out or failed reported no usage, so it is not counted, as with
+  compaction.
 - **The text is redacted.** `ask_summarizer` redacts what is sent and what comes back, so the page
   shows redacted text, and `edit_context` redacts the summary again before it commits it, as
   [ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md) requires.
@@ -96,10 +112,12 @@ and again on yes. The first row in table order that fails is named.
 | A row that is out of view | `d`, `s`, `p` when it would pin | `msg_3 is out of view; an edit does not bring it back` |
 | A pinned row | `d`, `s` | `msg_7 is pinned; unpin it first with p` |
 | A row of the running turn | `d`, `s` | `msg_41 is part of the turn that is running; edit it when the turn has ended` |
+| The notice that agents ended, while the agents' answers after it stay in view | `d`, `s` | `msg_12 tells the model that msg_13 is an agent's words and not yours; mark msg_13 as well` |
 | An edit that leaves no message and no summary in view | `d` | `This would leave the model no messages; keep one in view` |
 | More than the summarizer takes | `s` | `These messages are too large to summarize at once (~52.0k tokens, the summarizer takes ~32.0k); mark fewer` |
 | No usable summary | `s` | `The summarizer gave no usable summary: <reason>`: `no answer in 60 seconds`, `it was cut off`, `it refused`, `it was empty`, or the request's error |
 | A summary that saves nothing | `s` | `The summary is no shorter than the messages it would replace` |
+| A pin on a message the session has not published yet | `p` | `msg_41 was only just added; pin it when the turn has ended` |
 | The session's own refusal, or a log that cannot be written | all | `The session refused the edit: <error>` |
 
 - **A tool result goes with its call.** It has no row. Its size is in the row of the assistant
@@ -108,7 +126,9 @@ and again on yes. The first row in table order that fails is named.
 - **What `inspect` lists and what `edit_context` accepts can differ.** `inspect` reads the log.
   `edit_context` checks ids against what the session last published, which it refreshes before each
   call runs and when a turn ends. A message in between is always part of the running turn, so the
-  running-turn refusal is what the person reads, never `<id> is not a message in this session`.
+  person reads the running-turn refusal, or for a pin that it was only just added, and never `<id>
+  is not a message in this session`.
+- **These hold for `/inspect` only.** The model's `context` command can still remove any of them.
 
 ## What the edit is
 
@@ -136,8 +156,10 @@ the session, checks the refusals, computes the preview, asks the summarizer, and
 The client draws the page and the box, keeps the marks, and answers with what was chosen.
 
 - **`ui.page`** gains `marks?`, `actions?` (each `id`, `key`, `label`), `cursor?`, and `marked?`.
-  Its answer, empty today, gains `action?`, `rows?`, `marked?`, and `cursor?`, all absent when the
-  page was closed with no action.
+  Its answer, empty today, becomes a type of its own with `action?`, `rows?`, `marked?`, and
+  `cursor?`, all absent when the page was closed with no action.
+- **The host checks the answer** as it does a pick: an action the page did not offer, or a row past
+  its end, is an error and commits nothing.
 - **The protocol version stays 1.** An older client draws the table without marks or actions and
   answers `{}`, which the host reads as closed. `page.detail` and `ui.pick` do not change.
 - **A client that leaves** while a page or a box is open answers nothing, which is a `Keep`.
@@ -173,14 +195,15 @@ pub struct EditPreview {
 - **`page` answers `None`** when the page is closed with no action, and always for a page with no
   actions. The default still refuses. The three callers in the build discard the value.
 - **A key is a letter or a digit**, and not `j` or `k`. A surface with no keyboard draws the label.
-- The new structs are `#[non_exhaustive]`. `InspectedMessage` gains `running: bool`.
+- The new structs are `#[non_exhaustive]`. `InspectedMessage` gains `running: bool`, and
+  `ContextInfo` gains `policy: String`.
 
 ## Failure modes
 
 | What happens | What Servo does |
 |---|---|
 | A turn starts or ends, or the model edits the same messages, while the page or the box is open | Checks again on yes, on a fresh read. A row that joined a running turn or left the view is refused |
-| The summarizer fails, refuses, is cut off, cannot be asked, or takes over 60 seconds | Shows the refusal and commits nothing. A request that was sent still counts |
+| The summarizer fails, refuses, is cut off, cannot be asked, or takes over 60 seconds | Shows the refusal and commits nothing. It counts only when a reply came back |
 | The client leaves, or an older client cannot draw actions | Nothing is committed |
 
 ## Testing
@@ -189,9 +212,9 @@ End-to-end tests must cover every row. They are the acceptance test for `S332` a
 
 | Area | Cases |
 |---|---|
-| The page | `Space` marks and unmarks; `Enter` opens; a table without marks and a page of text behave as today; each state and each pair of states; the key line at 60 columns; read-only under the `identity` policy; marks and actions through `ui.page`, an answer of `{}`, and a client that leaves at the box |
-| Drop, pin, unpin | One row and several; `p` on pinned, unpinned, and mixed rows; each form of the effect row (window known, window unset, an edit since the last reply, cache on and off); `Keep` and `Esc` commit nothing |
-| Summarize | The page text and saving; `y` commits; `Esc` commits nothing; the input limit; a stalled model ends at 60 seconds; the side request is recorded with `purpose` `inspect` and counted, also when declined; a secret in the summary is redacted on the page and in the log |
+| The page | `Space` marks and unmarks; `Enter` opens; a table without marks and a page of text behave as today; each state and each pair of states; the key line and the status row at 80 and 60 columns; a session of only a summary; read-only under the `identity` policy; marks and actions through `ui.page`, an answer of `{}`, and a client that leaves at the box |
+| Drop, pin, unpin | One row and several; `p` on pinned, unpinned, and mixed rows; each form of the effect row (window known, window unset, an edit since the last reply, cache on and off, a file, 60 columns); `Keep` and `Esc` commit nothing |
+| Summarize | The page text and saving; `y` commits; `Esc` commits nothing; the input limit; a stalled model ends at 60 seconds and is not counted; `y` typed while it waits applies nothing; a long message; a file; a kept message in between; the side request is recorded with `purpose` `inspect` and counted, also when declined; a secret in the summary is redacted on the page and in the log |
 | Refusals | Every row of the table, idle and while a turn runs; the first failing row is named; marks are kept; a message committed since the last publish; a turn that starts while the box is open |
 | Model view only | The bytes of the log before the edit are unchanged; a dropped message is still listed and opens; the conversation on screen is unchanged |
 | Replaying identically | After each kind of edit and one more turn: a resumed session shows the same states and sends the same messages as the live one; `servo session inspect request` recomputes the recorded `sha256` of that turn's `model.request`; its `context_edits` is the number of edits in the log |

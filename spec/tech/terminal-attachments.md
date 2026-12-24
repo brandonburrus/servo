@@ -43,8 +43,11 @@ A terminal sends nothing usable for a pasted image, so Servo fetches it. `prompt
   program runs and no file is written. On Linux the clipboard is asked for its types, and the first
   of `image/png`, `image/jpeg`, `image/gif`, and `image/webp` it offers is read. Others are refused.
 - **A tool has 5 seconds**, then it is killed and the key is refused. The read runs off the thread
-  that draws, typing continues, and a second press while one is running does nothing. Over SSH
-  (`SSH_CONNECTION` or `SSH_TTY`, as for `/copy`) the key is refused: it would read the wrong machine.
+  that draws. A placeholder, `[Reading the clipboard]`, takes the cursor's place at once and becomes
+  the file's, or goes away with the refusal. Typing continues, `Enter` waits for it, and removing
+  it, clearing the line, or switching sessions stops the read. A second press while one is running
+  does nothing. Over SSH (`SSH_CONNECTION` or `SSH_TTY`, as for `/copy`) the key is refused: it
+  would read the wrong machine.
 - **A clipboard image is named `Pasted image N.png`**, with the extension of its kind. `N` starts at 1
   when the terminal starts. Only image data is read: a file copied in a file manager is not.
 
@@ -53,13 +56,14 @@ A terminal sends nothing usable for a pasted image, so Servo fetches it. `prompt
 Dragging a file onto a terminal pastes its path. A paste attaches when the whole paste is paths and
 every path is a file that can be attached. The paste is read in this order:
 
-1. The ends are trimmed. The paste is split into items at line breaks, and at spaces that are not
-   inside quotes and not after a backslash. More than 10 items is text.
-2. In each item, a pair of single or double quotes around it is removed. Outside single quotes, a
-   backslash before a character stands for that character, so `My\ Shot.png` has a space. A
-   `file://` URL with no host or with `localhost` becomes its percent-decoded path, and a leading
-   `~/` is the home folder.
-3. Each item must then be an absolute path of a regular file, links followed, that
+1. The ends are trimmed. Each line is first tried whole, as it stands, so a name with spaces that
+   nothing escaped is found.
+2. If any line is not a file that way, the paste is split into words as a POSIX shell splits them:
+   at blanks and line breaks, with single quotes, double quotes, and backslashes read as a shell
+   reads them and nothing expanded. An unmatched quote makes the paste text.
+3. A `file://` URL with no host or with `localhost` becomes its percent-decoded path, and a leading
+   `~/` is the home folder. More than 10 items is text.
+4. Each item must then be an absolute path of a regular file, links followed, that
    [may be read](#which-paths-may-be-read) and whose first bytes are an accepted kind.
 
 **Anything else stays text**, exactly as today and without a warning: one item that fails any step
@@ -72,13 +76,17 @@ the paste stays text and the refusal is shown. A paste into a question's answer 
 - **A typed `@` that names an image, a PDF, or a recording attaches the file** when the line is sent.
   The path may be anywhere that may be read: relative to the session's folder, absolute, or under
   `~/`. `@"my shot.png"` names a path with spaces, and a pasted `@` names no file, as today.
+- **Outside the session's folder, only an `@` typed in the field for this line counts.** In a line
+  recalled from history or returned by the editor, an `@` reaches files inside the folder only, as
+  a text mention does. Those lines keep no record of what was pasted, so a web page's text could
+  otherwise name a file to send. A line put back after a refusal keeps its paste marks.
 - **The words stay in the message as typed**, and no `<file>` block is added: the file rides as a
   part of the message. A text mention is unchanged: its text follows the line, at most 256 KiB, and
   it must stay inside the workspace.
 - **The kind decides which it is.** A file whose first bytes are an accepted kind is attached. Any
   other file follows the text rules, so a text file outside the workspace is still refused.
-- **The file is opened once**, as a text mention is, and the path is checked again after the read.
-  One that cannot be attached does not stop the line: it is sent as typed with a warning, as today.
+- **One that cannot be attached does not stop the line**: it is sent as typed with a warning, as
+  today.
 
 ## Which paths may be read
 
@@ -86,9 +94,14 @@ A pasted path and an `@path` attachment may name any file the owner can read, ex
 one the sandbox always protects (`~/.ssh`, `~/.gnupg`, `~/Library/Keychains`, the user config file,
 and Servo's own state, see [executors](executors.md#macos-containment)) or under an entry of
 `sandbox.read_deny` ([configuration](config.md#configuration)). The rule holds whether or not the
-sandbox is on, and is applied to the path with links followed. `servo run --attach` is unchanged and
-reads any path. The session tells the surface the list (`SessionHandle::read_denied`). For a handle
-that cannot say, the surface resolves the SDK's protected names and default `read_deny` itself.
+sandbox is on. `servo run --attach` is unchanged and reads any path.
+
+- **The opened file is what is checked.** A pasted path and an `@path` are both opened once, as a
+  text mention is, and the bytes come from that open file. The file and each folder above it are
+  compared with the denied ones by device and inode, so a link, a second spelling such as
+  `/System/Volumes/Data/Users`, or a file swapped while it is read does not get past.
+- **The session gives the surface the list** (`SessionRef::read_denied`), with the owner's own
+  entries. When it cannot say, only files inside the session's folder are attached.
 
 ## The placeholder
 
@@ -99,13 +112,16 @@ that cannot say, the surface resolves the SDK's protected names and default `rea
 - **`Ctrl+E` writes each placeholder as its label.** When the editor returns, each held file is
   matched to the first unmatched occurrence of its label and becomes a placeholder there. A file
   whose label is gone is dropped, and a label typed by hand is text.
-- **History keeps the text only.** A recalled line has no placeholder and no label, and an `@path`
-  in it is read again when the line is sent.
-- **The queue dock shows the line with its labels**, in the same purple. A message taken back from
-  the queue returns its files (`SessionHandle::take_queued`) as placeholders at the start of the
-  line, in their order, with the text after them.
+- **History keeps the text only.** A recalled line has no placeholder and no label.
+- **The queue dock shows the line with its labels**, in the same purple. A queued message carries
+  its files until it is sent. The terminal has no key that takes one back today. When it has, the
+  files (`SessionDriver::take_queued`) return as placeholders at the start of the line.
 - **A command line carries no files.** On a line that starts with a typed `/` or `!`, an `@path` is
-  not read, as today. With a placeholder in it, `Enter` leaves the line in the field and warns.
+  not read, as today. With a placeholder in it, `Enter` leaves the line in the field and warns. A
+  line that names a skill anywhere is the same, and an `@path` in it that would attach is sent as
+  typed with a warning.
+- **A message to an agent carries no files.** In a conversation opened from `/agents` a pasted path
+  stays text and `Ctrl+V` is refused, because an agent is sent text only.
 
 ## Sending
 
@@ -114,12 +130,13 @@ that cannot say, the surface resolves the SDK's protected names and default `rea
   [sessions](sessions.md#filesystem-layout) already commits. The text is the line with each
   placeholder and one space after it removed. A line of placeholders alone is a message of files.
 - **One message never carries the same bytes twice.** A second copy is dropped without a warning.
-- **Steer and queue carry the files.** `SessionHandle::send` and `steer` take the same `Input`, and
+- **Steer and queue carry the files.** `SessionDriver::send` and `steer` take the same `Input`, and
   the terminal fills `Input::attachments`, which it leaves empty today.
 - **Whether the model takes a kind is known only at send.** The session checks `capabilities.parts`
   when it takes the message ([providers](providers.md#providers)), and the surface cannot ask
   earlier. A refused send puts the line and its files back in the field, in front of anything typed
-  since, with the session's reason. A model with no declaration is sent every kind, as today.
+  since, with its paste marks and the session's reason. A model with no declaration is sent every
+  kind, as today.
 - **Nothing leaves before the send.** The clipboard is read only on the key press: Servo never polls
   it and never reads it for a paste. Nothing is written to disk until the session stores a blob for
   each sent file. Redaction never reads a file, as today, so the placeholder is the warning.
@@ -131,22 +148,26 @@ a client, and the clipboard, the path, and the denied check are all handled ther
 sent the client uploads each file with the existing `attachment` call and names the ids in `send` or
 `steer` ([protocols](protocols.md#session-connection)). The host checks each file again and holds at
 most 128 MiB for a client. After a refused send the files stay uploaded, and the next send of that
-line uses the same ids. The host reports the denied list in the `session` group of `state`. Today
-both are one process and the calls are made in memory. The model gets no command for any of this.
+line uses the same ids. A file removed from the line is let go with `attachment.release`, which is
+new. Text mentions stay the host's. The host reports the denied list in the `session` group of
+`state`. Today both are one process and the calls are made in memory. The model gets no command for
+any of this.
 
 ## SDK additions
 
 ```rust
-pub trait SessionHandle {
+pub trait SessionRef {
     /// Paths a person's attachment may not be read from: the protected paths and the
     /// resolved `sandbox.read_deny`, whatever the executor. `None` when it cannot say.
     fn read_denied(&self) -> Option<Vec<PathBuf>> { None }
 }
 ```
 
-Nothing else changes: `Attachment`, `AttachmentError`, `Input`, and the `attachment` call are as
-built. There is no new event or field: a sent file is a part of its `user.message` and
-`queue.changed` lists its name, as `F14` defines. A file removed from the field leaves no record.
+On the connection, `attachment.release { attachment_id }` is new, and `StagedFile` and the files a
+`queue.changed` lists gain `kind`, `bytes`, and `sha256`, so a client can draw, count, and compare
+a file it did not read. `Attachment`, `AttachmentError`, `Input`, and the `attachment` call are as
+built. Nothing in the log changes: a sent file is a part of its `user.message` and
+`queue.changed` is not logged. A file removed from the field leaves no record.
 
 ## Failure modes
 
@@ -157,7 +178,9 @@ built. There is no new event or field: a sent file is a part of its `user.messag
 | No tool is on `PATH`, or the tool fails or takes over 5 seconds | `No clipboard tool was found` (hint: `install wl-clipboard or xclip, or name a file with @path`), `` `<tool>` could not read the clipboard: <its first line>``, or `` `<tool>` did not answer in 5 seconds`` (hint: `try again, or name a file with @path`) |
 | A file is over 32 MiB, or the line would pass 128 MiB | `<name> is <N> MiB, over the 32 MiB limit for one attachment` (hint: `attach a smaller file, or cut the pages you need into one`), or `<name> would put this line over 128 MiB of files` (hint: `send what is attached first`) |
 | An `@path` that is denied, empty, too large, or changed while read | `` `@x` was sent as typed: <reason>``. For a denied path the reason is `a protected path is never attached`, with the hint `copy the file elsewhere if it is meant to be sent` |
-| A placeholder on a `/` or `!` line | `A command line cannot carry a file`. Hint: `remove the file, or send the line as a message` |
+| A placeholder on a `/`, `!`, or skill line | `A command line cannot carry a file`. Hint: `remove the file, or send the line as a message` |
+| `Ctrl+V` in a conversation with an agent | `A message to an agent cannot carry a file`. Hint: `name the file's path in the message` |
+| An `@path` outside the folder in a recalled or edited line | `` `@x` was sent as typed: it is outside this folder, and this line was not typed here``. Hint: `type the @ again, or paste the path` |
 | The model does not take the kind, the session cannot keep the file, or the host's 128 MiB is full | The line and files return to the field, with the session's reason. Hint: `remove the file, or change the model with /model` |
 
 ## Performance targets
@@ -175,9 +198,9 @@ End-to-end tests must cover every row. They are the acceptance test for `S229`.
 | Area | Cases |
 |---|---|
 | Clipboard key | A fake tool for each platform gives a PNG; a JPEG on Linux; no image; another type; no tool; a tool that hangs; SSH; a second press; the key rebound; names count up; no read without the key; no file on disk before the send |
-| Pasted path | A bare path; one with `\ `; quoted; a `file://` URL; `~/`; three paths; a relative word; a path in a sentence; a text file; a missing file; 11 paths; a denied path; a 33 MiB image; a paste in a question box |
-| `@path` | An image in the workspace; one outside it; under `~/`; quoted; a text file outside; a denied path; a pasted `@`; the same file twice; a file swapped for a link while read |
-| Placeholder | The cursor crosses it; `Backspace` removes it; `Ctrl+E` keeps, moves, and deletes a label; history recall; the queue dock; a `/` and a `!` line |
+| Pasted path | A bare path; one with `\ `; quoted; a `file://` URL; `~/`; three paths; a relative word; a path in a sentence; a text file; a missing file; 11 paths; a denied path; a 33 MiB image; a paste in a question box; a name with spaces and no escapes; an unmatched quote; a denied file reached through a link and through a second spelling; a percent-encoded line break in a name |
+| `@path` | An image in the workspace; one outside it; under `~/`; quoted; a text file outside; a denied path; a pasted `@`; the same file twice; a file swapped for a link while read; an outside path in a recalled line, an edited line, and a refused line, each with the `@` typed and pasted |
+| Placeholder | The cursor crosses it; `Backspace` removes it; `Ctrl+E` keeps, moves, and deletes a label; history recall; the queue dock; a `/`, a `!`, and a skill line; a conversation with an agent; the cursor moved, `Enter`, and a session switch while the clipboard is read |
 | Sending | Files before text in the log; files alone; steer; queue; the same bytes twice; a model declared without `image`; the refused line returns with its files; resume shows the rows; a client in another process uploads, sends, and reuses the ids after a refusal |
 
 ## Decisions
@@ -196,5 +219,5 @@ End-to-end tests must cover every row. They are the acceptance test for `S229`.
 ## Out of scope
 
 - **Images in the terminal.** The field and the transcript name a file and never draw it.
-- **Files on a line that loads a skill.** A placeholder there is refused as on a command line.
+- **Files on a line that loads a skill, and in a message to an agent.**
 - **A client on another computer** (`F137`). Its denied list has to come from its own machine.

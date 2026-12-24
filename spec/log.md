@@ -31,6 +31,17 @@
   [ADR-0050](adr/0050-accepted-review-risks.md) and [ADR-0063](adr/0063-provider-apis-and-thinking.md)
   say what the ruleset and the SDK now do, and golden log fixtures are stated as they exist, from
   0.9.0 and without 0.11.0.
+- Five terminal features have a design, as drafts for the owner's review; nothing is built.
+  [Session preferences](tech/session-preferences.md) (`F94`) says where a session's model, effort,
+  and delivery come from and when a change applies, in the commands that exist.
+  [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
+  a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)
+  (`S332`, `S333`) drops, summarizes, and pins messages from the page.
+  [Vim-style editing](tech/vim-editing.md) (`S300`) adds modes to the prompt field.
+  [Title and status rows](tech/title-and-status-rows.md) (`F155`, new, with `S706` to `S710`) gives
+  the planned `tui.components` key an owner: named components, and programs as components from user
+  config only. `F94` no longer lists `S40`, which it never needed. The designs were reviewed against
+  `main` after subagents (`F54`) landed.
 
 ## 2026-12-23
 
