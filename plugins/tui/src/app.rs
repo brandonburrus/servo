@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
 use crate::files::Index;
-use crate::held::{Held, Line};
+use crate::held::{Ending, Held, Line, Work};
 use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -1481,6 +1481,12 @@ impl App {
     /// A box that was closed first has nothing to show it in: the loop drops the
     /// reply with the box, so this is only reached by one that raced the close.
     pub(crate) fn landed(&mut self, reply: servo_agent_sdk::Result<String>) {
+        // The command that floated the box has done its work once it is answered.
+        let ending = match reply {
+            Ok(_) => Ending::Done,
+            Err(_) => Ending::Failed,
+        };
+        self.ended(Work::Command, ending);
         if let Some(open) = &mut self.aside {
             open.answer(reply);
         }
@@ -1888,7 +1894,11 @@ impl App {
 
     /// Fold one stream item in.
     pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
-        self.conversation.apply(item)
+        let changed = self.conversation.apply(item);
+        if let Some((work, ending)) = self.conversation.ended.take() {
+            self.ended(work, ending);
+        }
+        changed
     }
     /// What a line that opens with `!` asks for: its words, run as a command.
     ///
@@ -2007,10 +2017,15 @@ impl App {
     }
 
     /// What the next line that was held asks for, once it can go. `idle` is whether the
-    /// session is at rest. Nothing goes while the person is leaving.
+    /// session is at rest. Nothing goes while the person is leaving, and nothing at all
+    /// once the line ahead has ended without saying it went well: they all come back.
     pub(crate) fn release(&mut self, idle: bool) -> Option<Action> {
         if self.leave || self.leaving.is_some() {
             return None;
+        }
+        if self.waiting.stalled(idle) {
+            self.give_back(None);
+            return Some(Action::None);
         }
         let line = self.waiting.next(idle)?;
         Some(self.read_line(line))
@@ -2179,10 +2194,21 @@ impl App {
             self.history.reset();
             self.input.restore_ahead(draft);
         }
-        for command in &back.history {
+        self.keep_to_recall(&back.history);
+    }
+
+    /// Say how `work` ended, for the lines that wait behind the one that started it.
+    pub(crate) fn ended(&mut self, work: Work, ending: Ending) {
+        let commands = self.waiting.ended(work, ending);
+        self.keep_to_recall(&commands);
+    }
+
+    /// Put commands that will not be run in the input history, and say so.
+    fn keep_to_recall(&mut self, commands: &[String]) {
+        for command in commands {
             self.history.push(command).ok();
         }
-        match back.history.len() {
+        match commands.len() {
             0 => {}
             1 => self.feedback("1 command was not run and is in input history; Up brings it back"),
             count => self.feedback(format!(
@@ -2287,6 +2313,7 @@ impl App {
     }
     /// The turn that is over, once it is.
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
+        self.ended(Work::Turn, Ending::of_turn(outcome.reason));
         self.last = Some(outcome.reason);
         self.turn = None;
         self.turn_start = self.blocks.len();
@@ -2300,6 +2327,7 @@ impl App {
     /// still running has one answer when it cannot be asked: the turn is not known
     /// to have gone well, and the exit code and the close reason say so.
     pub(crate) fn unreported(&mut self) {
+        self.ended(Work::Turn, Ending::Failed);
         self.last = Some(TurnReason::Error);
         self.turn = None;
         self.turn_start = self.blocks.len();

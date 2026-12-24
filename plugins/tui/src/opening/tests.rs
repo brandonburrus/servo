@@ -6,16 +6,19 @@ use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
 use servo_agent_sdk::palette::Role;
+use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    CommandLevel, CommittedPayload, CreateOpts, Event, FrontendHost, ListFilter, Listing, Placed,
-    Presentation, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, ResumeOpts,
-    SessionId, SessionSurfaces, Sessions, SlashCommand,
+    CommandLevel, CommittedPayload, CreateOpts, Event, FrontendHost, ListFilter, Listing,
+    NoticeKind, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
+    SlashCommand,
 };
 use tokio::sync::Notify;
 
 use super::*;
 use crate::agents::fake::{FakeTree, event};
 use crate::app::SETTLE;
+use crate::commands::tests::{ThemeManager, meta};
 use crate::frontend::tests::{Compacts, Fixed, Goes, Quiet, Unloadable, entry};
 use crate::terminal::Keyboard;
 
@@ -74,6 +77,10 @@ struct Host {
     frames: OnceLock<usize>,
     /// What the session says it has, when it can say.
     commands: Mutex<Option<Vec<Arc<SlashCommandEntry>>>>,
+    /// The sessions it has stored.
+    stored: Mutex<Vec<SessionMeta>>,
+    /// The session the next one opened is, when it is not the one it has.
+    other: Mutex<Option<Arc<FakeTree>>>,
     adornments: Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
     statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
 }
@@ -105,9 +112,9 @@ impl Host {
 
     async fn opened(&self) -> Result<Opened> {
         self.open.ask().await?;
-        Ok(Opened::new(
-            Arc::clone(self.session()) as Arc<dyn SessionHandle>
-        ))
+        let other = self.other.lock().expect("not poisoned").take();
+        let session = other.unwrap_or_else(|| Arc::clone(self.session()));
+        Ok(Opened::new(session as Arc<dyn SessionHandle>))
     }
 }
 
@@ -122,7 +129,9 @@ impl Sessions for Host {
     }
 
     async fn list(&self, _filter: ListFilter) -> Result<Listing> {
-        Ok(Listing::default())
+        let mut listing = Listing::default();
+        listing.entries = self.stored.lock().expect("not poisoned").clone();
+        Ok(listing)
     }
 
     fn models(&self) -> Vec<String> {
@@ -208,7 +217,8 @@ impl Desk {
         let signals = Arc::new(Signals::none());
         let shared = Arc::new(Shared::detached_with(
             app,
-            FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>),
+            FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>)
+                .with_config(Arc::new(ThemeManager::new())),
         ));
         let keys = futures::stream::poll_fn(move |cx| keys.poll_recv(cx)).boxed();
         shared.read_with(Keyboard::reading(Some(keys)));
@@ -792,13 +802,12 @@ async fn behind(command: Arc<SlashCommandEntry>) -> Desk {
 }
 
 /// A warning is how a command that can be cancelled says its work failed. One from
-/// another command, or from before the command ran, says no such thing.
+/// before the command ran says no such thing.
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_command_that_does_its_work_is_sent() {
     for (command, warned_before) in [
-        (entry(Quiet("nightly")), false),
+        (entry(Nightly(Goes::Through, false)), false),
         (entry(Nightly(Goes::Through, true)), true),
-        (entry(Nightly(Goes::Fails, false)), false),
     ] {
         let desk = Desk::new();
         if warned_before {
@@ -882,6 +891,404 @@ async fn what_waits_behind_an_empty_shell_line_is_not_sent() {
     desk.draft_is("then this").await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(desk.host.took().is_empty());
+}
+
+const KEPT_TWO: &str = "2 commands were not run and are in input history; Up brings them back";
+
+/// The lines are sent before there is a session, and the first of them is released into it.
+async fn released(lines: &[&str], set_up: impl FnOnce(&FakeTree)) -> Desk {
+    let desk = Desk::new();
+    set_up(desk.host.session());
+    for line in lines {
+        desk.sends(line);
+    }
+    desk.host.goes_on();
+    desk.until("released", |desk| !desk.host.took().is_empty())
+        .await;
+    desk
+}
+
+/// Give the surface time to send more than it should.
+async fn settled() {
+    tokio::time::sleep(Duration::from_secs(2)).await;
+}
+
+impl Desk {
+    fn recall(&self) -> Vec<String> {
+        self.shared.app().history.entries().to_vec()
+    }
+
+    fn waiting(&self) -> usize {
+        self.shared.app().waiting.texts().count()
+    }
+}
+
+/// A line waits for the one ahead of it to have done its work, a prompt behind a prompt
+/// included, and then goes.
+#[tokio::test(start_paused = true)]
+async fn each_held_line_goes_once_the_turn_ahead_of_it_completes() {
+    let desk = released(&["one", "two", "!make"], |_| {}).await;
+    settled().await;
+    assert_eq!(desk.host.took(), ["one"], "the turn is running");
+
+    desk.host.session().finish_turn(TurnReason::Completed);
+    desk.until("the second", |desk| desk.host.took().len() == 2)
+        .await;
+    settled().await;
+    assert_eq!(desk.host.took(), ["one", "two"]);
+
+    desk.host.session().finish_turn(TurnReason::Completed);
+    desk.until("the command", |desk| desk.host.took().len() == 3)
+        .await;
+    assert_eq!(desk.host.took(), ["one", "two", "!make"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_turn_that_does_not_complete_comes_back() {
+    for reason in [
+        TurnReason::Interrupted,
+        TurnReason::Error,
+        TurnReason::Stopped,
+    ] {
+        let desk = released(&["fix it", "!make", "and this"], |_| {}).await;
+        desk.host.session().finish_turn(reason);
+        desk.draft_is("and this").await;
+        settled().await;
+        assert_eq!(desk.host.took(), ["fix it"], "{reason:?}");
+        assert!(desk.recall().contains(&"!make".to_owned()), "{reason:?}");
+        assert_eq!(desk.waiting(), 0, "{reason:?}");
+        desk.shows(KEPT).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_prompt_the_session_would_not_take_comes_back() {
+    let desk = Desk::new();
+    *desk.host.session().refuses.lock().expect("not poisoned") =
+        Some("the session is full".to_owned());
+    desk.sends("fix it");
+    desk.sends("!make");
+    desk.host.goes_on();
+    desk.shows("the session is full").await;
+    desk.until("given back", |desk| desk.waiting() == 0).await;
+    settled().await;
+    assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+}
+
+/// A command of the person's that was cancelled, timed out, or could not run, and one
+/// whose end nobody reports, leave nothing to go on.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_shell_command_that_did_not_run_to_its_end_comes_back() {
+    let outcome = |exit: Option<i32>| ExecOutcome::new(1, "").with_exit_code(exit);
+    for (name, exits) in [
+        ("stopped", Some(outcome(Some(0)).with_interrupted(true))),
+        ("timed out", Some(outcome(None).with_timed_out(true))),
+        ("could not run", Some(outcome(None))),
+        ("nothing said of it", None),
+    ] {
+        let desk = released(&["!make", "!touch mark", "fix it"], |session| {
+            *session.exits.lock().expect("not poisoned") = exits;
+        })
+        .await;
+        desk.until(name, |desk| desk.shared.app().input.text() == "fix it")
+            .await;
+        settled().await;
+        assert_eq!(desk.host.took(), ["!make"], "{name}");
+        assert!(desk.recall().contains(&"!touch mark".to_owned()), "{name}");
+        assert_eq!(desk.waiting(), 0, "{name}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_shell_command_that_succeeds_is_sent() {
+    let desk = released(&["!make", "!touch mark", "fix it"], |_| {}).await;
+    desk.until("all sent", |desk| desk.host.took().len() == 3)
+        .await;
+    assert_eq!(desk.host.took(), ["!make", "!touch mark", "fix it"]);
+}
+
+/// A command that ran to a failing end of its own holds back the commands behind it, for
+/// good, and lets the words go.
+#[tokio::test(start_paused = true)]
+async fn a_shell_command_that_exits_non_zero_holds_commands_and_sends_words() {
+    let outcome = |exit: Option<i32>| ExecOutcome::new(1, "").with_exit_code(exit);
+    for exits in [outcome(Some(101)), outcome(None).with_signal(Some(9))] {
+        let desk = released(
+            &["!cargo test", "!git push", "fix the failures", "/nightly"],
+            |session| {
+                *session.exits.lock().expect("not poisoned") = Some(exits.clone());
+            },
+        )
+        .await;
+        desk.until("the words", |desk| desk.host.took().len() >= 2)
+            .await;
+        desk.shows(KEPT_TWO).await;
+        desk.host.session().finish_turn(TurnReason::Completed);
+        settled().await;
+        assert_eq!(
+            desk.host.took(),
+            ["!cargo test", "fix the failures"],
+            "{exits:?}"
+        );
+        assert_eq!(
+            desk.recall(),
+            ["!cargo test", "!git push", "/nightly", "fix the failures"],
+            "{exits:?}"
+        );
+        assert_eq!(desk.shared.app().input.text(), "", "{exits:?}");
+        assert_eq!(desk.waiting(), 0, "{exits:?}");
+    }
+}
+
+/// The words that go after a command failed are still held to their own turn.
+#[tokio::test(start_paused = true)]
+async fn words_sent_after_a_failed_command_are_held_to_their_own_turn() {
+    let desk = released(&["!false", "explain", "then this"], |session| {
+        *session.exits.lock().expect("not poisoned") =
+            Some(ExecOutcome::new(1, "").with_exit_code(Some(1)));
+    })
+    .await;
+    desk.until("the words", |desk| desk.host.took().len() >= 2)
+        .await;
+    desk.host.session().finish_turn(TurnReason::Interrupted);
+    desk.draft_is("then this").await;
+    settled().await;
+    assert_eq!(desk.host.took(), ["!false", "explain"]);
+}
+
+/// What a command of a plugin's does, as the surface sees it.
+#[derive(Clone, Copy, Debug)]
+enum Did {
+    Nothing,
+    Says,
+    Warns,
+    Prints,
+    WarnsAndPrints,
+    AsksAndPrints,
+    Floats(bool),
+}
+
+struct Does(Did);
+
+#[async_trait]
+impl SlashCommand for Does {
+    fn name(&self) -> &str {
+        "does"
+    }
+
+    fn summary(&self) -> &str {
+        "does"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let warning = Warning::new("it is not so", "try again");
+        match self.0 {
+            Did::Nothing => {}
+            Did::Says => services.notice(NoticeKind::Feedback, "nothing was changed"),
+            Did::Warns => services.warn(&warning),
+            Did::Prints => services.print("the report"),
+            Did::WarnsAndPrints => {
+                services.warn(&warning);
+                services.print("the report");
+            }
+            Did::AsksAndPrints => {
+                let rows = vec![PickItem::new("Keep"), PickItem::new("Remove")];
+                services.pick("Remove it?", rows).await?;
+                services.print("the report");
+            }
+            Did::Floats(answers) => {
+                let reply = async move {
+                    match answers {
+                        true => Ok("yes".to_owned()),
+                        false => Err(Error::Other("no answer came".to_owned())),
+                    }
+                };
+                services.aside("A side question", Box::pin(reply)).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A surface where `/does` and a line behind it were sent early.
+fn behind_does(did: Did) -> Desk {
+    let desk = Desk::new();
+    desk.sends("/does");
+    desk.sends("then this");
+    desk.host
+        .settles(StartupAnswer::proceed().with_commands(Some(vec![entry(Does(did))])));
+    desk.host.open.comes_to(Ok(()));
+    desk
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_command_seen_to_do_its_work_is_sent() {
+    for did in [Did::Prints, Did::WarnsAndPrints, Did::Floats(true)] {
+        let desk = behind_does(did);
+        desk.until("sent", |desk| !desk.host.took().is_empty())
+            .await;
+        assert_eq!(desk.host.took(), ["then this"], "{did:?}");
+    }
+}
+
+/// A command answers `Ok` when it refuses as well, so one that was not seen to do
+/// anything holds what waits behind it.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_command_not_seen_to_do_its_work_comes_back() {
+    for did in [Did::Nothing, Did::Says, Did::Warns, Did::Floats(false)] {
+        let desk = behind_does(did);
+        desk.draft_is("then this").await;
+        settled().await;
+        assert!(desk.host.took().is_empty(), "{did:?}");
+    }
+}
+
+/// A list left with `Esc`, and a command that asked before it printed what it kept.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_question_comes_back_unless_something_was_done() {
+    for key in [KeyCode::Esc, KeyCode::Enter] {
+        let desk = behind_does(Did::AsksAndPrints);
+        desk.shows("Remove it?").await;
+        desk.press(key, KeyModifiers::NONE);
+        desk.draft_is("then this").await;
+        settled().await;
+        assert!(desk.host.took().is_empty(), "{key:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_builtin_that_refuses_comes_back() {
+    for (line, said) in [
+        ("/resume nosuchsession", "There is no session"),
+        ("/fork", "This session has no finished turn to fork"),
+        ("/model no/such", "could not be switched"),
+        ("/theme bogus", "No theme is named bogus"),
+        ("/changelog", "No changelog is installed"),
+        ("/help nosuch", "There is no command named /nosuch"),
+    ] {
+        let desk = released_command(line);
+        desk.shows(said).await;
+        desk.until(line, |desk| desk.shared.app().input.text() == "then this")
+            .await;
+        settled().await;
+        assert!(desk.host.took().is_empty(), "{line}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_builtin_that_does_its_work_is_sent() {
+    for line in [
+        "/model",
+        "/effort",
+        "/help",
+        "/help quit",
+        "/sandbox",
+        "/permissions",
+        "/theme light",
+        "/agents",
+    ] {
+        let desk = released_command(line);
+        desk.until(line, |desk| !desk.host.took().is_empty()).await;
+        assert_eq!(desk.host.took(), ["then this"], "{line}");
+    }
+}
+
+fn released_command(line: &str) -> Desk {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    desk.sends(line);
+    desk.sends("then this");
+    desk.host.goes_on();
+    desk
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_list_left_with_escape_comes_back() {
+    for (line, title) in [("/resume", "Resume which session?"), ("/theme", "Theme")] {
+        let desk = Desk::new();
+        desk.shared.replace_slash_commands(Vec::new());
+        *desk.host.stored.lock().expect("not poisoned") =
+            vec![meta("01AAAAAAAAAAAAAAAAAAAAAAAA", Some("an old one"))];
+        desk.sends(line);
+        desk.sends("then this");
+        desk.host.goes_on();
+        desk.shows(title).await;
+        desk.press(KeyCode::Esc, KeyModifiers::NONE);
+        desk.draft_is("then this").await;
+        settled().await;
+        assert!(desk.host.took().is_empty(), "{line}");
+    }
+}
+
+/// A line sent behind a `/resume` is for the session it resumes, never the one left.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_resume_goes_to_the_resumed_session() {
+    let id = "01AAAAAAAAAAAAAAAAAAAAAAAA";
+    let resumed = FakeTree::of([]);
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    *desk.host.stored.lock().expect("not poisoned") = vec![meta(id, Some("an old one"))];
+    desk.sends(&format!("/resume {id}"));
+    desk.sends("then this");
+    desk.host.goes_on();
+    desk.ready().await;
+    *desk.host.other.lock().expect("not poisoned") = Some(Arc::clone(&resumed));
+    desk.host.open.comes_to(Ok(()));
+
+    desk.until("sent", |_| {
+        !resumed.took.lock().expect("not poisoned").is_empty()
+    })
+    .await;
+    assert_eq!(*resumed.took.lock().expect("not poisoned"), ["then this"]);
+    assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+}
+
+/// The box a side question floats can be closed before the answer is in.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_box_closed_before_its_answer_comes_back() {
+    let desk = Desk::new();
+    desk.sends("/does");
+    desk.sends("then this");
+    desk.host
+        .settles(StartupAnswer::proceed().with_commands(Some(vec![entry(Waits)])));
+    desk.host.open.comes_to(Ok(()));
+    desk.shows("A side question").await;
+    settled().await;
+    assert!(desk.host.took().is_empty(), "the answer is not in");
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.draft_is("then this").await;
+    settled().await;
+    assert!(desk.host.took().is_empty());
+}
+
+/// Floats a box whose answer never comes.
+struct Waits;
+
+#[async_trait]
+impl SlashCommand for Waits {
+    fn name(&self) -> &str {
+        "does"
+    }
+
+    fn summary(&self) -> &str {
+        "waits"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        services
+            .aside("A side question", Box::pin(std::future::pending()))
+            .await
+    }
 }
 
 /// Ctrl+C on an empty prompt, and the word for it. The terminal is the person's again

@@ -34,6 +34,9 @@ pub(crate) struct Conversation {
     pub(crate) turn: Option<TurnId>,
     pub(crate) turn_start: usize,
     pub(crate) last: Option<TurnReason>,
+    /// How the event just folded ended a turn or a command of the person's, for the app
+    /// to hand to the lines that wait on it. An event replayed from the log says none.
+    pub(crate) ended: Option<(Work, Ending)>,
     pub(crate) dirty: usize,
     /// Blocks before `dirty` whose own rows changed since the last draw.
     pub(crate) touched: Vec<usize>,
@@ -169,6 +172,7 @@ impl Conversation {
             turn: None,
             turn_start: 0,
             last: None,
+            ended: None,
             dirty: 0,
             touched: Vec::new(),
             reply: None,
@@ -1280,6 +1284,7 @@ impl Conversation {
     ) -> bool {
         let servo_agent_sdk::protocol::ExecOutcome {
             exit_code,
+            signal,
             timed_out,
             interrupted,
             duration_ms,
@@ -1290,6 +1295,10 @@ impl Conversation {
             binary,
             ..
         } = outcome;
+        if person && !self.replaying {
+            let ending = Ending::of_shell(exit_code, signal, timed_out, interrupted);
+            self.ended = Some((Work::Shell, ending));
+        }
         // A call that never started can still finish: malformed arguments
         // take that path, and what the executor said about them is the only
         // record of why the command did not run.
@@ -1460,6 +1469,9 @@ impl Conversation {
         // that started before this one finished is already streaming, and
         // closing its reply would split it in two.
         self.last = Some(reason);
+        if !self.replaying {
+            self.ended = Some((Work::Turn, Ending::of_turn(reason)));
+        }
         if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
             self.turn = None;
             self.turn_start = self.blocks.len();

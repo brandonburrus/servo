@@ -4379,6 +4379,7 @@ fn a_line_sent_before_there_is_a_session_waits_in_the_dock() {
     );
     app.finished(&over());
     assert_eq!(app.release(true), Some(Action::Send("fix it".to_owned())));
+    app.ended(Work::Turn, Ending::Done);
     assert_eq!(
         app.release(true),
         Some(Action::Send("then test it".to_owned()))
@@ -4404,6 +4405,7 @@ fn each_held_line_takes_its_own_files_from_the_session_it_goes_to() {
         assert_eq!(app.release(true), Some(Action::Send(line.to_owned())));
         let wire = app.wire(line);
         assert!(wire.contains(words), "{wire}");
+        app.ended(Work::Turn, Ending::Done);
     }
     assert_eq!(
         app.release(true),
@@ -4430,20 +4432,20 @@ fn a_held_line_is_read_as_the_session_it_goes_to_reads_it() {
             steer: false,
         })
     );
+    app.ended(Work::Turn, Ending::Done);
     assert_eq!(
         app.release(true),
         Some(Action::Slash("/model x".to_owned()))
     );
+    app.ended(Work::Command, Ending::Done);
     assert_eq!(app.release(true), Some(Action::Send("/x".to_owned())));
 }
 
 /// A command runs between turns, so one that was held waits for the turn before it, with
-/// everything sent after it. A line for the model joins the turn the way its key says.
+/// everything sent after it, and what is behind the command waits for it to succeed.
 #[test]
 fn a_held_command_waits_for_the_turn_before_it() {
     let mut app = holding(&["fix it", "!make", "and this"]);
-    chars(&mut app, "later");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
     app.waiting.unbar();
 
     assert_eq!(app.release(true), Some(Action::Send("fix it".to_owned())));
@@ -4451,17 +4453,25 @@ fn a_held_command_waits_for_the_turn_before_it() {
     assert_eq!(app.release(false), None, "the turn is running");
     app.finished(&over());
     assert_eq!(app.release(true), Some(Action::Shell("make".to_owned())));
+    assert_eq!(app.release(false), None, "the command is running");
+    app.ended(Work::Shell, Ending::Done);
+    assert_eq!(app.release(true), Some(Action::Send("and this".to_owned())));
+}
 
-    app.sent("another".to_owned());
-    assert_eq!(
-        app.release(false),
-        Some(Action::Steer("and this".to_owned()))
-    );
-    assert_eq!(
-        app.release(false),
-        Some(Action::Send("later".to_owned())),
-        "the alternate key still does the other thing"
-    );
+/// A line released while a turn runs joins it the way its key says.
+#[test]
+fn a_held_line_released_into_a_running_turn_joins_it_as_its_key_says() {
+    for (held, said) in [
+        (KeyModifiers::NONE, Action::Steer("and this".to_owned())),
+        (KeyModifiers::ALT, Action::Send("and this".to_owned())),
+    ] {
+        let mut app = holding(&[]);
+        chars(&mut app, "and this");
+        app.key(KeyEvent::new(KeyCode::Enter, held));
+        app.waiting.unbar();
+        app.sent("another".to_owned());
+        assert_eq!(app.release(false), Some(said));
+    }
 }
 
 /// Leaving waits for nothing, however it is spelled, and only when it is a command.

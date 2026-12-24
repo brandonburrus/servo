@@ -3560,3 +3560,20 @@ async fn what_waits_behind_a_line_that_was_refused_comes_back() {
     let (field, waiting, _) = given_back(&attended.shared);
     assert_eq!((field.as_str(), waiting.len()), ("last", 0));
 }
+
+/// Nothing is released while the person is being asked about leaving, so nothing waits on
+/// the stream for it either: every pass of the loop would, and each key behind it.
+#[tokio::test(start_paused = true)]
+async fn a_surface_asking_about_leaving_does_not_wait_for_how_a_line_ended() {
+    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+    let mut attended = attended(&mut session, Signals::none());
+    hold(&attended.shared, "one");
+    hold(&attended.shared, "two");
+    assert!(attended.shared.app().waiting.next(true).is_some());
+    attended.shared.app().leaving = Some(Leaving::new(Going::default()));
+
+    let began = tokio::time::Instant::now();
+    assert!(!attended.release().await.expect("nothing to send"));
+
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}

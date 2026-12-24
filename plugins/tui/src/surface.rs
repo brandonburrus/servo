@@ -46,6 +46,7 @@ use crate::keymap::{KeyAction, Keymap};
 use crate::menu::{Candidate, Kind};
 use crate::pager::{Control, Pager};
 use crate::picker::{self, Picker};
+use crate::seen;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
 
@@ -700,12 +701,17 @@ impl Shared {
         start: usize,
         preview: Option<&(dyn Fn(usize) + Send + Sync)>,
     ) -> Result<Option<usize>> {
+        seen::asked();
         if items.is_empty() {
+            seen::refused();
             return Ok(None);
         }
         let room = picker::room(self.height());
         self.app().picker = Some(Picker::new(title, items, room).at(start));
         let chosen = self.choosing(preview).await;
+        if !matches!(chosen, Ok(Some(_))) {
+            seen::refused();
+        }
         // The box comes down whatever ended it, and the frame that follows is the
         // surface the person was looking at before they were asked.
         self.app().picker = None;
@@ -944,6 +950,7 @@ pub(crate) fn named<'a>(
 #[async_trait]
 impl FrontendServices for Shared {
     fn print(&self, markdown: &str) {
+        seen::printed();
         self.app().said(markdown);
         let _ = self.draw();
     }
@@ -962,7 +969,11 @@ impl FrontendServices for Shared {
 
     fn notice(&self, kind: NoticeKind, message: &str) {
         match kind {
-            NoticeKind::Compaction => self.app().compacted(Compactor::Command, message),
+            NoticeKind::Compaction => {
+                // A compaction, or nothing to compact: either way the context is as asked.
+                seen::done();
+                self.app().compacted(Compactor::Command, message);
+            }
             NoticeKind::Feedback => self.app().feedback(message),
             _ => return,
         }
@@ -982,6 +993,7 @@ impl FrontendServices for Shared {
     /// asked says what it does with nothing, and `/model` with nothing changes
     /// nothing.
     async fn ask(&self, question: &str) -> Result<String> {
+        seen::asked();
         // The command is waiting on the person, so it is not reported as working.
         let _asking = Raised::new(&self.asking);
         self.app().activity = None;
@@ -1016,6 +1028,7 @@ impl FrontendServices for Shared {
                     let keymap = Arc::clone(&self.app().keymap);
                     match keymap.focus(&key) {
                         Some(KeyAction::Cancel | KeyAction::Interrupt) => {
+                            seen::refused();
                             return Ok(self.unanswered());
                         }
                         action if submits(action, &key) => return Ok(self.app().take_answer()),
@@ -1082,10 +1095,14 @@ impl FrontendServices for Shared {
         // surface the person was looking at before they asked.
         self.app().page = None;
         self.draw()?;
+        if shown.is_ok() {
+            seen::done();
+        }
         shown
     }
 
     fn submit(&self, text: String) -> Result<()> {
+        seen::done();
         self.submitted.push(text);
         Ok(())
     }
@@ -1098,6 +1115,7 @@ impl FrontendServices for Shared {
     /// The reply is parked for the loop instead, which polls it beside everything
     /// else and drops it when the box goes, and the box is drawn pending now.
     async fn aside(&self, title: &str, reply: BoxFuture<'static, Result<String>>) -> Result<()> {
+        seen::floated();
         self.app().float(title);
         let displaced = self
             .parked
@@ -1170,6 +1188,7 @@ impl FrontendServices for Shared {
         if let Some(unshown) = unshown {
             self.discard(unshown).await;
         }
+        seen::done();
         Ok(switched)
     }
 
@@ -1218,6 +1237,7 @@ impl FrontendServices for Shared {
     /// Ask to leave. The loop answers once the command that asked has returned: it
     /// has the session, which is what knows whether anything is still going.
     fn quit(&self) {
+        seen::done();
         self.app().leave = true;
     }
 }

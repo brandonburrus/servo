@@ -19,6 +19,10 @@ gotcha there unless it spans files.
 - **Pasted is not typed.** A pasted `/`, `!` or `@` is text (`Draft::typed_at`).
   Change `Input` only through `splice`, and send `draft()`, never `text()`, which
   holds a placeholder for a large paste.
+- **A held line holds the rest until its work says it went well** (`held.rs`);
+  saying nothing sends none of them. `SlashCommand::run` answers `Ok` for a refusal
+  too, so a built-in whose only sign of success is a word calls `seen::done`, or
+  the lines behind it come back.
 - **A new send path calls `App::wire` once**, or the mentioned files are lost.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
@@ -83,6 +87,7 @@ one:
   screen, which `frontend.rs` opens by name.
 - Composer: `input.rs`, `menu.rs` (completion), `files.rs` (workspace index),
   `mention.rs`, `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
+- `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
 - `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
   and turn a test starts and ends. `leaving.rs`: the question before quitting.

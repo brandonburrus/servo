@@ -4,10 +4,64 @@
 //! and goes in its turn. It is kept as it was typed and not as what it comes to, because
 //! that is only known once the session is open: which files its `@` names, whether a
 //! word is a skill, and what the sandbox protects. The app reads it when it goes.
+//!
+//! One that has gone holds the rest until its work is said to have done well. Anything
+//! else sends none of them, saying nothing included, so a way for work to end that nobody
+//! thought of is one that holds them back.
 
 use std::collections::VecDeque;
 
+use servo_agent_sdk::TurnReason;
+
 use crate::input::Draft;
+
+/// What a line that was let go started, which alone can say that it went well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Work {
+    /// A turn of the model's.
+    Turn,
+    /// A command for the person's shell.
+    Shell,
+    /// A `/` command of the surface or of a plugin.
+    Command,
+}
+
+/// How work came to an end, from the best to the worst.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Ending {
+    /// It did what it was for.
+    Done,
+    /// A command of the person's ran to a failing end of its own.
+    Exited,
+    /// It was cancelled, stopped, refused, or could not be done.
+    Failed,
+}
+
+impl Ending {
+    pub(crate) fn of_turn(reason: TurnReason) -> Self {
+        match reason {
+            TurnReason::Completed => Self::Done,
+            _ => Self::Failed,
+        }
+    }
+
+    /// How a command of the person's ended. `interrupted` is that the person stopped it.
+    pub(crate) fn of_shell(
+        exit: Option<i32>,
+        signal: Option<i32>,
+        timed_out: bool,
+        interrupted: bool,
+    ) -> Self {
+        match (exit, signal) {
+            _ if interrupted || timed_out => Self::Failed,
+            (Some(0), _) => Self::Done,
+            // A signal nobody here sent is its own end too.
+            (Some(_), _) | (None, Some(_)) => Self::Exited,
+            // It never ran.
+            (None, None) => Self::Failed,
+        }
+    }
+}
 
 /// A line, and which of the two submit keys sent it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +81,14 @@ impl Line {
     pub(crate) fn is_command(&self) -> bool {
         self.draft.typed_at(0) && self.draft.text.starts_with(['/', '!'])
     }
+
+    fn work(&self) -> Work {
+        match () {
+            () if self.runs_a_command() => Work::Shell,
+            () if self.is_command() => Work::Command,
+            () => Work::Turn,
+        }
+    }
 }
 
 /// Where lines that will not be sent go back to.
@@ -38,12 +100,28 @@ pub(crate) struct Back {
     pub(crate) history: Vec<String>,
 }
 
+/// The line that was let go while others waited behind it.
+#[derive(Debug)]
+struct Out {
+    work: Work,
+    /// The worst that has been said of how it ended, or nothing yet.
+    ending: Option<Ending>,
+}
+
+impl Out {
+    fn went_well(&self) -> bool {
+        matches!(self.ending, Some(Ending::Done | Ending::Exited))
+    }
+}
+
 /// The lines that are waiting, oldest first.
 #[derive(Debug, Default)]
 pub(crate) struct Held {
     lines: VecDeque<Line>,
     /// Whether nothing may go yet.
     barred: bool,
+    /// The line whose work the rest wait on.
+    out: Option<Out>,
 }
 
 impl Held {
@@ -67,9 +145,64 @@ impl Held {
 
     /// The line whose turn it is, if it can go. `idle` is whether the session is at rest,
     /// which a command for the shell has to wait for, and everything behind it with it.
+    /// Behind a line that has gone, the next one waits for it to have gone well too.
     pub(crate) fn next(&mut self, idle: bool) -> Option<Line> {
-        let waits = self.barred || (!idle && self.lines.front()?.runs_a_command());
-        if waits { None } else { self.lines.pop_front() }
+        let behind = self
+            .out
+            .as_ref()
+            .is_some_and(|out| !(idle && out.went_well()));
+        if self.barred || behind || (!idle && self.lines.front()?.runs_a_command()) {
+            return None;
+        }
+        let line = self.lines.pop_front()?;
+        self.out = (!self.lines.is_empty()).then(|| Out {
+            work: line.work(),
+            ending: None,
+        });
+        Some(line)
+    }
+
+    /// Whether the line that was let go is over with nothing to say that it went well, so
+    /// that nothing waiting is to be sent.
+    pub(crate) fn stalled(&self, idle: bool) -> bool {
+        idle && !self.lines.is_empty() && self.out.as_ref().is_some_and(|out| !out.went_well())
+    }
+
+    /// Whether lines wait and nothing has been said of how the one ahead of them ended.
+    pub(crate) fn unsaid(&self) -> bool {
+        !self.lines.is_empty() && self.out.as_ref().is_some_and(|out| out.ending.is_none())
+    }
+
+    /// The command that was let go sends a turn, which is what the rest now wait on.
+    pub(crate) fn sends_a_turn(&mut self) {
+        if let Some(out) = &mut self.out
+            && out.work == Work::Command
+        {
+            out.work = Work::Turn;
+            out.ending = out.ending.filter(|ending| *ending == Ending::Failed);
+        }
+    }
+
+    /// Say how `work` ended. Answers the commands that will now not be sent: behind a
+    /// command that exited with a failure only words still go.
+    #[must_use]
+    pub(crate) fn ended(&mut self, work: Work, ending: Ending) -> Vec<String> {
+        let Some(out) = &mut self.out else {
+            return Vec::new();
+        };
+        // Only the line's own work can say it went well. Anything that failed holds.
+        if out.work != work && ending != Ending::Failed {
+            return Vec::new();
+        }
+        out.ending = out.ending.max(Some(ending));
+        if ending != Ending::Exited {
+            return Vec::new();
+        }
+        let (commands, words): (VecDeque<Line>, VecDeque<Line>) = std::mem::take(&mut self.lines)
+            .into_iter()
+            .partition(Line::is_command);
+        self.lines = words;
+        commands.into_iter().map(|line| line.draft.text).collect()
     }
 
     /// What each line says, as the person typed it.
@@ -84,6 +217,7 @@ impl Held {
     /// line with nothing to put it with goes back as it was typed. Otherwise only words
     /// go to the field, and each command to the history, to be recalled by itself.
     pub(crate) fn take_back(&mut self, failed: Option<Line>, field_is_empty: bool) -> Back {
+        self.out = None;
         let lines: Vec<Line> = failed.into_iter().chain(self.lines.drain(..)).collect();
         let whole = field_is_empty && lines.len() == 1;
         let (commands, words): (Vec<Line>, Vec<Line>) = lines

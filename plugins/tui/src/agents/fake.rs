@@ -1,12 +1,13 @@
 //! A session with agents, jobs, and a turn, each going for as long as a test says.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, BackgroundProcesses,
     BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
@@ -157,6 +158,16 @@ pub(crate) struct FakeTree {
     pub(crate) took: Mutex<Vec<String>>,
     /// What a subscription replays before it goes quiet.
     pub(crate) log: Mutex<Vec<Event>>,
+    /// The streams of whoever watches it, for what is committed from here on.
+    watched: Mutex<Vec<mpsc::UnboundedSender<StreamItem>>>,
+    /// The `seq` of the next event committed from here on.
+    seq: AtomicU64,
+    /// How a turn that is over ended.
+    pub(crate) ends: Mutex<TurnReason>,
+    /// How a command of the person's ends, or none when nothing is said of it at all.
+    pub(crate) exits: Mutex<Option<ExecOutcome>>,
+    /// Why it takes no prompt, when it does not.
+    pub(crate) refuses: Mutex<Option<String>>,
 }
 
 impl FakeTree {
@@ -168,11 +179,42 @@ impl FakeTree {
             unlisted: Mutex::default(),
             took: Mutex::default(),
             log: Mutex::default(),
+            watched: Mutex::default(),
+            seq: AtomicU64::new(1000),
+            ends: Mutex::new(TurnReason::Completed),
+            exits: Mutex::new(Some(ExecOutcome::new(1, "").with_exit_code(Some(0)))),
+            refuses: Mutex::default(),
         };
         for info in agents {
             tree.add(info);
         }
         Arc::new(tree)
+    }
+
+    /// Commit `payload` to whoever watches.
+    pub(crate) fn commit(&self, payload: CommittedPayload) {
+        let event = event(self.seq.fetch_add(1, Ordering::SeqCst), payload);
+        for watched in lock(&self.watched).iter() {
+            let _ = watched.send(StreamItem::Event {
+                event: Box::new(event.clone()),
+                queued_at_unix_us: None,
+            });
+        }
+    }
+
+    /// End the turn that is running as `reason`.
+    pub(crate) fn finish_turn(&self, reason: TurnReason) {
+        *lock(&self.ends) = reason;
+        let turn_id = TurnId::new("turn");
+        self.commit(CommittedPayload::TurnStarted {
+            turn_id: turn_id.clone(),
+        });
+        self.commit(CommittedPayload::TurnFinished {
+            turn_id,
+            reason,
+            stopped_by: None,
+        });
+        self.turn.send_replace(false);
     }
 
     pub(crate) fn add(&self, info: AgentInfo) -> Arc<FakeAgent> {
@@ -258,6 +300,9 @@ impl SessionDriver for FakeTree {
     }
 
     async fn send(&self, input: servo_agent_sdk::Input) -> Result<TurnId> {
+        if let Some(why) = &*lock(&self.refuses) {
+            return Err(Error::Invalid(why.clone()));
+        }
         lock(&self.took).push(input.text);
         self.turn.send_replace(true);
         Ok(TurnId::new("turn"))
@@ -268,7 +313,22 @@ impl SessionDriver for FakeTree {
             return Err(Error::Other("a turn is running".into()));
         }
         lock(&self.took).push(format!("!{command}"));
-        Ok(CallId::new("shell"))
+        let shell_id = CallId::new(format!("shell-{}", lock(&self.took).len()));
+        let outcome = lock(&self.exits).clone();
+        if let Some(outcome) = outcome {
+            self.commit(CommittedPayload::ShellStarted {
+                shell_id: shell_id.clone(),
+                command: command.to_owned(),
+                timeout_s: 120,
+            });
+            self.commit(CommittedPayload::ShellFinished {
+                shell_id: shell_id.clone(),
+                msg_id: MsgId::from(format!("{}-said", shell_id.as_str())),
+                command: command.to_owned(),
+                outcome,
+            });
+        }
+        Ok(shell_id)
     }
 
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
@@ -279,9 +339,10 @@ impl SessionDriver for FakeTree {
                 event: Box::new(event),
                 queued_at_unix_us: None,
             });
-        Ok(Box::pin(
-            futures::stream::iter(replayed).chain(futures::stream::pending()),
-        ))
+        let (watched, mut events) = mpsc::unbounded_channel();
+        lock(&self.watched).push(watched);
+        let live = futures::stream::poll_fn(move |cx| events.poll_recv(cx));
+        Ok(Box::pin(futures::stream::iter(replayed).chain(live)))
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
@@ -295,11 +356,7 @@ impl SessionDriver for FakeTree {
 
     async fn wait_idle(&self) -> Result<TurnOutcome> {
         let _ = self.turn.subscribe().wait_for(|running| !running).await;
-        Ok(TurnOutcome::new(
-            TurnId::new("turn"),
-            TurnReason::Completed,
-            "",
-        ))
+        Ok(TurnOutcome::new(TurnId::new("turn"), *lock(&self.ends), ""))
     }
 
     async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {

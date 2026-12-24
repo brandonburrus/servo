@@ -36,12 +36,14 @@ use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use crate::app::{Action, App, Block, Compactor, NoteKind};
 use crate::commands;
 use crate::editor::Edited;
+use crate::held::{Ending, Work};
 use crate::history::{self, History};
 use crate::keymap_file;
 use crate::leaving::{Going, Leaving};
 use crate::notice;
 use crate::offers::Offers;
 use crate::opening::{self, Ended, Ready, Taken};
+use crate::seen;
 use crate::surface::{Shared, Signals, terminal_error};
 use crate::trace;
 
@@ -304,10 +306,11 @@ impl Attended<'_> {
                 break;
             }
             self.follow_turn().await;
+            // Ahead of the release, which waits for the answer a box was floated for.
+            self.reply.follow(&self.shared);
             if self.release().await? {
                 continue;
             }
-            self.reply.follow(&self.shared);
             self.agents.follow(&self.shared.app(), self.session);
             self.follow_offers();
             tokio::select! {
@@ -383,19 +386,48 @@ impl Attended<'_> {
         Ok(())
     }
 
-    /// Send the next line that was held, once it can go, and say whether one went.
-    ///
-    /// Idle is what the session says and not only what the screen does: a turn just sent
-    /// is not on the screen yet, and a command for the shell is refused beside one.
+    /// Send the next line that was held, once it can go, and say whether anything was
+    /// done about the lines that wait.
     async fn release(&mut self) -> Result<bool> {
-        let action = {
-            let mut app = self.shared.app();
-            let idle = !app.status.busy() && self.session.wait_idle().now_or_never().is_some();
-            app.release(idle)
-        };
+        if self.at_rest() {
+            self.hear().await;
+        }
+        let idle = self.at_rest();
+        let action = self.shared.app().release(idle);
         match action {
             Some(action) => self.act(action).await.map(|()| true),
             None => Ok(false),
+        }
+    }
+
+    /// Whether nothing is going on that a line could still be waiting for.
+    ///
+    /// Asked of the session and not only of the screen: a turn just sent is not on the
+    /// screen yet, and a command for the shell is refused beside one.
+    fn at_rest(&self) -> bool {
+        !self.shared.app().status.busy()
+            && self.monitor.sending.is_empty()
+            && self.monitor.watching.is_none()
+            && !self.reply.is_waiting()
+            && self.session.wait_idle().now_or_never().is_some()
+    }
+
+    /// Fold what the session has still to say of how the line that was let go ended,
+    /// until it is said or the stream goes quiet. A session is at rest as soon as it has
+    /// committed an ending, and a stream can answer that nothing is ready while it holds
+    /// it, so a line is not judged on what has been read by chance.
+    async fn hear(&mut self) {
+        // Nothing is released while the person is leaving, so there is nothing to judge,
+        // and a wait on every pass would hold back the keys that answer the question.
+        if self.shared.app().leaving.is_some() {
+            return;
+        }
+        let deadline = tokio::time::Instant::now() + SETTLE;
+        while self.shared.app().waiting.unsaid() {
+            let Some(item) = next_before(&mut self.stream, deadline).await else {
+                break;
+            };
+            self.fold(item);
         }
     }
 
@@ -1087,7 +1119,9 @@ pub(crate) fn pressed(shared: &Shared, key: KeyEvent) -> Action {
 /// Report a session or provider failure with the hint for its cause.
 fn failed(shared: &Shared, error: &Error, fallback: &str) {
     let hint = crate::error_hint::hint(error, fallback);
-    shared.app().failed(error.to_string(), hint);
+    let mut app = shared.app();
+    app.failed(error.to_string(), hint);
+    app.ended(Work::Turn, Ending::Failed);
 }
 
 /// What asking the manager where a session belongs settled on, the one time a
@@ -1260,6 +1294,7 @@ async fn send_command_turns(
     if submitted.is_empty() {
         return Ok(None);
     }
+    shared.app().waiting.sends_a_turn();
     let moved = match settle_placement(shared, session, caps).await {
         Ok(Settled::Moved(next)) => {
             *monitor = Monitor::default();
@@ -1383,6 +1418,7 @@ async fn slash(
     if name == commands::AGENTS && args.is_empty() {
         let mut app = shared.app();
         app.agents = Some(crate::agents::Screen::new(&app));
+        app.ended(Work::Command, Ending::Done);
         return None;
     }
     let Some(command) = shared.find(&name) else {
@@ -1400,26 +1436,34 @@ async fn slash(
     let docs = shared.slash_docs();
     if let Some(path) = commands::help_path(&docs, &name, args) {
         shared.print(&commands::help_page(&docs, &path));
+        shared.app().ended(Work::Command, Ending::Done);
         return None;
     }
     // The keybinds screen is the surface's own, so the surface runs it: a command
     // reaches the terminal only through `FrontendServices`, which has no screen to
     // open, and adding one would put this surface's view in the plugin contract.
     if name == commands::KEYBINDS {
-        if let Err(error) = shared.keybinds(args).await {
-            failed(
-                shared,
-                &error,
-                "check the keybindings file it names, fix the reported entry, then run /reload",
-            );
-            shared.app().give_back(None);
+        match shared.keybinds(args).await {
+            Ok(()) => shared.app().ended(Work::Command, Ending::Done),
+            Err(error) => {
+                failed(
+                    shared,
+                    &error,
+                    "check the keybindings file it names, fix the reported entry, then run /reload",
+                );
+                shared.app().give_back(None);
+            }
         }
         let _ = shared.draw();
         return None;
     }
     let before = shared.app().blocks.len();
     shared.take_warned();
-    let failure = caught(&name, command.run(args, shared, Arc::clone(session))).await;
+    let (failure, saw) = seen::watch(caught(
+        &name,
+        command.run(args, shared, Arc::clone(session)),
+    ))
+    .await;
     shared.app().compaction_abandoned();
     // A command that can be cancelled does work of its own, as a compaction does, and
     // says as a warning that the work failed.
@@ -1432,6 +1476,12 @@ async fn slash(
     }
     if failed {
         shared.app().give_back(None);
+    } else if !saw.waits_for_an_answer() {
+        let ending = match saw.did_its_work() {
+            true => Ending::Done,
+            false => Ending::Failed,
+        };
+        shared.app().ended(Work::Command, ending);
     }
     // A command can be the thing that changed the model, and the session is asked
     // rather than the log: a switch made before the first turn commits no

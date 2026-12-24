@@ -1,6 +1,8 @@
 use super::*;
 use std::ops::Range;
 
+use servo_agent_sdk::TurnReason;
+
 use crate::input::Input;
 
 fn typed(text: &str) -> Line {
@@ -37,7 +39,10 @@ fn lines_go_in_the_order_they_were_sent_once_they_may() {
     held.unbar();
     assert!(held.takes(), "a line sent now goes behind the ones waiting");
     assert_eq!(held.next(false), Some(typed("one")));
-    assert_eq!(held.next(false), Some(typed("two")));
+    assert_eq!(held.next(true), None, "nothing says the one ahead did well");
+    assert!(held.ended(Work::Turn, Ending::Done).is_empty());
+    assert_eq!(held.next(false), None, "nor has it come to rest");
+    assert_eq!(held.next(true), Some(typed("two")));
     assert_eq!(held.next(true), None);
     assert!(!held.takes());
 }
@@ -50,7 +55,8 @@ fn a_command_waits_for_the_session_to_rest_and_so_does_what_is_behind_it() {
     held.push(typed("fix it"));
     assert_eq!(held.next(false), None);
     assert_eq!(held.next(true), Some(typed("!make")));
-    assert_eq!(held.next(false), Some(typed("fix it")));
+    assert!(held.ended(Work::Shell, Ending::Done).is_empty());
+    assert_eq!(held.next(true), Some(typed("fix it")));
 
     // A `!` that was pasted is the model's to read.
     held.push(pasted("!make"));
@@ -147,5 +153,106 @@ fn no_field_made_of_two_lines_reads_as_a_command() {
                 );
             }
         }
+    }
+}
+
+/// Held `lines`, the first of which has been let go.
+fn behind(lines: &[&str]) -> Held {
+    let mut held = Held::default();
+    for line in lines {
+        held.push(typed(line));
+    }
+    assert_eq!(held.next(true), Some(typed(lines[0])));
+    held
+}
+
+fn texts(held: &Held) -> Vec<&str> {
+    held.texts().collect()
+}
+
+#[test]
+fn only_the_lines_own_work_can_say_that_it_went_well() {
+    for (line, own) in [
+        ("say", Work::Turn),
+        ("!make", Work::Shell),
+        ("/new", Work::Command),
+    ] {
+        for work in [Work::Turn, Work::Shell, Work::Command] {
+            let mut held = behind(&[line, "next"]);
+            assert!(held.ended(work, Ending::Done).is_empty());
+            assert_eq!(held.next(true).is_some(), work == own, "{line} {work:?}");
+            assert!(!held.stalled(true) || work != own, "{line} {work:?}");
+        }
+    }
+}
+
+/// Whatever failed, and whatever is said afterwards, nothing that waits is sent.
+#[test]
+fn a_failure_of_anything_holds_what_waits_for_good() {
+    for work in [Work::Turn, Work::Shell, Work::Command] {
+        let mut held = behind(&["!make", "next"]);
+        assert!(held.ended(work, Ending::Failed).is_empty());
+        assert!(held.ended(Work::Shell, Ending::Done).is_empty());
+        assert_eq!(held.next(true), None, "{work:?}");
+        assert!(held.stalled(true), "{work:?}");
+        assert!(!held.stalled(false), "it has not come to rest");
+    }
+}
+
+#[test]
+fn a_command_that_exited_with_a_failure_holds_the_commands_and_lets_the_words_go() {
+    let mut held = behind(&["!cargo test", "!git push", "fix it", "/compact", "then"]);
+    assert_eq!(
+        held.ended(Work::Shell, Ending::Exited),
+        ["!git push", "/compact"]
+    );
+    assert_eq!(texts(&held), ["fix it", "then"]);
+    // A turn that ends well in between changes nothing of what was held back.
+    assert!(held.ended(Work::Turn, Ending::Done).is_empty());
+    assert_eq!(held.next(true), Some(typed("fix it")));
+}
+
+#[test]
+fn a_command_that_sends_a_turn_leaves_the_rest_waiting_on_the_turn() {
+    let mut held = behind(&["/okf", "next"]);
+    assert!(held.ended(Work::Command, Ending::Done).is_empty());
+    held.sends_a_turn();
+    assert_eq!(held.next(true), None, "the turn has said nothing");
+    assert!(held.ended(Work::Turn, Ending::Done).is_empty());
+    assert_eq!(held.next(true), Some(typed("next")));
+}
+
+#[test]
+fn how_a_command_of_the_persons_ended() {
+    let of = |exit, signal, timed_out, interrupted| {
+        Ending::of_shell(exit, signal, timed_out, interrupted)
+    };
+    assert_eq!(of(Some(0), None, false, false), Ending::Done);
+    for exited in [
+        of(Some(1), None, false, false),
+        of(Some(130), None, false, false),
+        of(None, Some(9), false, false),
+    ] {
+        assert_eq!(exited, Ending::Exited);
+    }
+    for failed in [
+        of(Some(0), None, false, true),
+        of(Some(1), None, true, false),
+        of(None, Some(15), false, true),
+        of(None, None, false, false),
+    ] {
+        assert_eq!(failed, Ending::Failed);
+    }
+}
+
+#[test]
+fn only_a_completed_turn_did_its_work() {
+    assert_eq!(Ending::of_turn(TurnReason::Completed), Ending::Done);
+    for reason in [
+        TurnReason::Interrupted,
+        TurnReason::Error,
+        TurnReason::Stopped,
+    ] {
+        assert_eq!(Ending::of_turn(reason), Ending::Failed, "{reason:?}");
     }
 }

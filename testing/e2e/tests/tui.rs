@@ -1223,13 +1223,17 @@ impl Unsettled {
     }
 
     /// Say that nothing is trusted, so the surface has to ask.
-    fn settle(&self, mut pipe: std::fs::File) {
-        let nothing = r#"{"version": 2, "trusted": []}"#;
+    fn settle(&self, pipe: std::fs::File) {
+        self.settle_as(pipe, r#"{"version": 2, "trusted": []}"#);
+    }
+
+    /// Say that the store holds `trusted`.
+    fn settle_as(&self, mut pipe: std::fs::File, trusted: &str) {
         // Put in its place before the read ends: whoever reads the store next finds a file.
         let beside = self.store.with_extension("new");
-        std::fs::write(&beside, nothing).expect("a trust store");
+        std::fs::write(&beside, trusted).expect("a trust store");
         std::fs::rename(&beside, &self.store).expect("the store takes the pipe's place");
-        pipe.write_all(nothing.as_bytes()).expect("it is read");
+        pipe.write_all(trusted.as_bytes()).expect("it is read");
     }
 
     /// Whether the person was taken to have trusted the project.
@@ -3838,6 +3842,150 @@ fn lines_sent_before_a_project_is_declined_come_back_and_nothing_runs() {
 
     surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A surface on a trusted project that took as long to look up as it took to send
+/// `lines`, which wait for it. The project is `scratch/project`.
+fn sent_early(scratch: &Path, mock: &Mock, lines: &[&str]) -> Surface {
+    let home = scratch.join("home");
+    let project = scratch.join("project");
+    for directory in [&home, &project.join(".git")] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    headless(&project, &home, mock, &["trust", "grant"], "");
+    let store = home.join(".servo/trust.json");
+    let trusted = std::fs::read_to_string(&store).expect("the grant is stored");
+    std::fs::remove_file(&store).expect("the store makes way for a pipe");
+    let lookup = Unsettled::at(&home);
+    let mut surface = Surface::start_in(&project, &home, &[], mock);
+    let pipe = lookup.asked();
+    surface.wait_for(SETTLED);
+    for line in lines {
+        surface.type_at(&format!("{line}\r"));
+        surface.wait_for(line);
+    }
+    lookup.settle_as(pipe, &trusted);
+    surface
+}
+
+/// Wait for a command of the surface's to make `file`.
+fn made(surface: &mut Surface, file: &Path) {
+    let deadline = Instant::now() + PATIENCE;
+    while !file.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "{} was never made:\n{}",
+            file.display(),
+            surface.screen.text()
+        );
+        surface.settle(Duration::from_millis(20));
+    }
+}
+
+const TWO_KEPT: &str = "2 commands were not run";
+
+/// Leave a surface whose prompt is empty or holds a line, which exits as its last turn
+/// ended: `code`.
+fn leave_from(surface: &mut Surface, code: i32) {
+    surface.type_at("\u{3}\u{3}");
+    assert_eq!(surface.wait_for_exit(), code);
+}
+
+#[test]
+fn held_lines_behind_work_that_succeeds_run_in_order() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let project = scratch.path().join("project");
+    let mock = Mock::start(vec![saying("understood")]);
+
+    let lines = ["!touch first", "say it", "!touch last"];
+    let mut surface = sent_early(scratch.path(), &mock, &lines);
+    surface.wait_for("understood");
+    made(&mut surface, &project.join("last"));
+    assert!(project.join("first").exists());
+    assert_eq!(mock.received(), 1);
+    surface.wait_until_idle();
+    leave_from(&mut surface, 0);
+}
+
+#[test]
+fn held_commands_behind_a_cancelled_command_do_not_run() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let project = scratch.path().join("project");
+    let mock = Mock::start(Vec::new());
+
+    let lines = ["!touch started; sleep 30", "!touch one", "!touch two"];
+    let mut surface = sent_early(scratch.path(), &mock, &lines);
+    made(&mut surface, &project.join("started"));
+    surface.type_at("\u{3}");
+    surface.wait_for(TWO_KEPT);
+    surface.settle(Duration::from_millis(500));
+    assert!(!project.join("one").exists(), "nothing behind it ran");
+    assert!(!project.join("two").exists(), "nothing behind it ran");
+    leave_from(&mut surface, 0);
+}
+
+#[test]
+fn a_held_command_that_exits_non_zero_holds_commands_and_sends_words() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let project = scratch.path().join("project");
+    let mock = Mock::start(vec![saying("understood")]);
+
+    let lines = ["!exit 101", "!touch one", "explain it", "!touch two"];
+    let mut surface = sent_early(scratch.path(), &mock, &lines);
+    surface.wait_for("understood");
+    surface.wait_for(TWO_KEPT);
+    surface.wait_until_idle();
+    surface.settle(Duration::from_millis(500));
+    assert!(!project.join("one").exists(), "held back for good");
+    assert!(
+        !project.join("two").exists(),
+        "a turn that went well between"
+    );
+    assert_eq!(mock.received(), 1, "the words went");
+    leave_from(&mut surface, 0);
+}
+
+#[test]
+fn held_commands_behind_an_interrupted_turn_do_not_run() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let project = scratch.path().join("project");
+    let mock = Mock::start(vec![Reply {
+        delay_ms: 30_000,
+        ..saying("late")
+    }]);
+
+    let lines = ["take your time", "!touch one", "!touch two"];
+    let mut surface = sent_early(scratch.path(), &mock, &lines);
+    let deadline = Instant::now() + PATIENCE;
+    while mock.received() == 0 {
+        assert!(Instant::now() < deadline, "{}", surface.screen.text());
+        surface.settle(Duration::from_millis(20));
+    }
+    assert!(!project.join("one").exists(), "the turn is running");
+    surface.type_at("\u{1b}");
+    surface.wait_for(TWO_KEPT);
+    surface.settle(Duration::from_millis(500));
+    assert!(!project.join("one").exists(), "nothing behind it ran");
+    assert!(!project.join("two").exists(), "nothing behind it ran");
+    leave_from(&mut surface, 3);
+}
+
+#[test]
+fn held_commands_behind_a_failed_turn_do_not_run() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let project = scratch.path().join("project");
+    let mock = Mock::start(vec![Reply {
+        status: Some(400),
+        ..Reply::default()
+    }]);
+
+    let lines = ["hello there", "!touch one", "!touch two"];
+    let mut surface = sent_early(scratch.path(), &mock, &lines);
+    surface.wait_for(TWO_KEPT);
+    surface.settle(Duration::from_millis(500));
+    assert!(!project.join("one").exists(), "nothing behind it ran");
+    assert!(!project.join("two").exists(), "nothing behind it ran");
+    leave_from(&mut surface, 1);
 }
 
 /// A child session in the same untrusted workspace inherits the surface's
