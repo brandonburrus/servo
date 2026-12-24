@@ -227,9 +227,27 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                     Input::Key(key) => match pressed(shared, key) {
                         Action::Quit => return Ok(Over::Left),
                         Action::Edit => edit_line(shared).await,
-                        // Everything else a key asks for is asked of a session, and no
-                        // key asks for it while there is none: a line is held.
-                        _ => {}
+                        // Not remembered for the session: the mode is not on screen yet,
+                        // so the press could loosen one the person has not seen.
+                        Action::CyclePermissions => shared.app().warning(
+                            "The session is not open yet",
+                            "wait for the session to open, then change the permission mode",
+                        ),
+                        // No key asks for these yet: a line is held, and there is nothing
+                        // running to stop and no box to answer. Named one by one so that an
+                        // action a key can ask for is not dropped without a word.
+                        Action::None
+                        | Action::Send(_)
+                        | Action::Steer(_)
+                        | Action::Slash(_)
+                        | Action::InlineSkills { .. }
+                        | Action::Shell(_)
+                        | Action::Interrupt
+                        | Action::Resolve(..)
+                        | Action::ResolveQuestion(..)
+                        | Action::ResolvePermission(..)
+                        | Action::ForceStop
+                        | Action::Agents(_) => {}
                     },
                     Input::Paste(text) => shared.app().paste(&text),
                     _ => {}

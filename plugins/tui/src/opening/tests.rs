@@ -409,6 +409,41 @@ async fn lines_sent_early_go_to_the_session_in_order() {
     );
 }
 
+/// The mode is not on screen yet, so a press that was remembered could loosen one the
+/// person never saw. It is said to come later, and what was sent goes on under the mode
+/// the session has.
+#[tokio::test(start_paused = true)]
+async fn the_mode_key_says_that_the_mode_can_be_changed_once_the_session_is_open() {
+    let desk = Desk::new();
+    desk.sends("fix it");
+    desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    desk.shows("The session is not open yet").await;
+    desk.shows("wait for the session to open, then change the permission mode")
+        .await;
+
+    desk.host.goes_on();
+    desk.until("sent", |desk| !desk.host.took().is_empty())
+        .await;
+    settled().await;
+    assert_eq!(desk.host.took(), ["fix it"]);
+    // This session takes no mode, so a press kept for it would be refused out loud.
+    let screen = desk.screen();
+    assert!(!screen.contains("could not be changed"), "{screen}");
+}
+
+/// The question has every key while it is up, and a mode is no answer to it.
+#[tokio::test(start_paused = true)]
+async fn the_mode_key_is_no_answer_to_the_startup_question() {
+    let desk = Desk::new();
+    desk.host.startup.comes_to(Ok(question()));
+    desk.shows("Trust this project?").await;
+    desk.shared.app().read_the_startup_question();
+    desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    settled().await;
+    assert!(desk.shared.app().blocks.is_empty());
+    assert!(!desk.host.answered.asked());
+}
+
 /// Files are the workspace's, and so is what a slash means: neither is known before the
 /// session, so nothing is read or looked up before then.
 #[tokio::test(start_paused = true)]
