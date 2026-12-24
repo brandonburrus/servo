@@ -181,9 +181,11 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         alternate_held: false,
         keys: Keymap::standard(),
         keybinds: None,
+        agents: None,
         turn_ms: None,
         adornments: crate::adornments::builtin_slice(),
         background_jobs: 0,
+        live_agents: 0,
         force_stop: false,
         commands: CommandLevel::Command,
         menu: None,
@@ -194,6 +196,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         question: None,
         hide_timers: false,
         approving: false,
+        leaving: false,
         shown: None,
         approval: None,
         startup_pick: 0,
@@ -235,6 +238,8 @@ fn finished(output: &str) -> Tool {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     }
 }
 
@@ -4297,6 +4302,8 @@ fn a_call_is_drawn_while_it_is_being_written() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     })];
     let executing = Status::Executing;
     let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -4426,12 +4433,12 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         .find(|row| row.contains("Thinking"))
         .unwrap_or_else(|| panic!("the readout says what it is doing"));
     assert!(
-        readout.contains("Background Job(s): 2"),
+        readout.contains("Background Jobs: 2"),
         "the count is on the readout: {readout}"
     );
     let clock = readout.find("1m 05s").expect("the clock is on the row");
     let jobs = readout
-        .find("Background Job(s): 2")
+        .find("Background Jobs: 2")
         .expect("the count is on the row");
     assert!(jobs < clock, "the count sits before the clock: {readout}");
     assert_eq!(
@@ -4440,7 +4447,7 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         "the clock ends the row at the right edge: {readout}"
     );
     let mark = spinner(0);
-    assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
+    assert!(readout.contains(&format!("{mark} Background Jobs: 2")));
 
     running.adornment_ticks = WEDGE;
     let turned = probe_at(&running, 80, 24);
@@ -4449,13 +4456,13 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         .find(|row| row.contains("Thinking"))
         .expect("the readout is still drawn");
     let mark = spinner(1);
-    assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
+    assert!(readout.contains(&format!("{mark} Background Jobs: 2")));
 
     // The job count stays when the clock is shed to fit a narrow screen.
     let narrow = probe_at(&running, 36, 24);
     let readout = (1..23)
         .map(|y| narrow.row(y))
-        .find(|row| row.contains("Background Job(s): 2"))
+        .find(|row| row.contains("Background Jobs: 2"))
         .expect("the count stays on a narrow row");
     assert!(
         !readout.contains("1m 05s"),
@@ -4468,11 +4475,11 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
     let frame = probe_at(&resting, 80, 24);
     let readout = (1..23)
         .map(|y| frame.row(y))
-        .find(|row| row.contains("Background Job(s): 3"))
+        .find(|row| row.contains("Background Jobs: 3"))
         .unwrap_or_else(|| panic!("the idle row shows the count"));
     assert!(!readout.contains("Thinking"), "{readout}");
     assert_eq!(cells(readout), 80, "{readout}");
-    assert!(readout.contains(&format!("{} Background Job(s): 3", spinner(0))));
+    assert!(readout.contains(&format!("{} Background Jobs: 3", spinner(0))));
 }
 
 struct TestAdornment<F> {
@@ -6129,6 +6136,8 @@ fn a_summary_names_only_the_halves_it_has() {
                 skills,
                 background_jobs: 0,
                 mcp_calls: 0,
+                agents_started: 0,
+                agents_completed: 0,
             },
             false,
         )
@@ -6169,6 +6178,8 @@ fn a_summary_names_only_the_halves_it_has() {
                 background_jobs,
                 skills,
                 mcp_calls: 0,
+                agents_started: 0,
+                agents_completed: 0,
             },
             false,
         )
@@ -6189,6 +6200,29 @@ fn a_summary_names_only_the_halves_it_has() {
         "Thought for 500ms, loaded 1 skill, called 2 MCP tools"
     );
     assert_eq!(called(None, 0, 1), "Called 1 MCP tool");
+
+    let with_agents = |thought: Option<u64>, commands, agents_started, agents_completed| {
+        summary_text(
+            Summary {
+                thought: thought.map(Duration::from_millis),
+                commands,
+                agents_started,
+                agents_completed,
+                ..Summary::default()
+            },
+            false,
+        )
+    };
+    assert_eq!(with_agents(None, 0, 1, 0), "Started 1 agent");
+    assert_eq!(with_agents(None, 0, 0, 2), "2 agents completed");
+    assert_eq!(
+        with_agents(Some(320), 2, 0, 1),
+        "Thought for 320ms, ran 2 commands, 1 agent completed"
+    );
+    assert_eq!(
+        with_agents(Some(200), 0, 3, 1),
+        "Thought for 200ms, started 3 agents, 1 agent completed"
+    );
 
     assert_eq!(said_jobs(None, 0, 1, 0, 0), "Started 1 background job");
     assert_eq!(said_jobs(None, 0, 2, 0, 0), "Started 2 background jobs");
@@ -7425,6 +7459,13 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     let blocks = vec![
         pure_thought(1_200, "the quiet reasoning"),
         Block::Tool(failed),
+        Block::Report {
+            title: "reviewer agent completed".to_owned(),
+            words: "Fine.".to_owned(),
+            state: Some(AgentState::Finished),
+            took_ms: Some(3_240),
+            expanded: false,
+        },
         Block::Reply {
             reasoning: "more working".to_owned(),
             text: "working on it".to_owned(),
@@ -7447,6 +7488,9 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     assert!(before.contains("Thought for 1.2s"), "{before}");
     assert!(before.contains("(exit 101) 1.4s"), "{before}");
     assert!(before.contains("2.0s"), "{before}");
+    assert!(before.contains("✓ 3.2s"), "{before}");
+    // Nothing in the transcript changes from here on, only what may be shown of it.
+    screen.dirty = blocks.len();
 
     let q = owner_question("Which target", None, &["Staging"], false);
     screen.question = Some(&q);
@@ -7457,6 +7501,7 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     assert!(!hidden.contains("1.2s"), "{hidden}");
     assert!(!hidden.contains("1.4s"), "{hidden}");
     assert!(!hidden.contains("2.0s"), "{hidden}");
+    assert!(!hidden.contains("3.2s"), "{hidden}");
     assert!(hidden.contains("Thought"), "{hidden}");
     assert!(!hidden.contains("Thought for"), "{hidden}");
     assert!(hidden.contains("(exit 101)"), "{hidden}");
@@ -8133,6 +8178,86 @@ fn a_call_growing_above_unreached_units_leaves_a_following_view_at_the_end() {
     let after = screen_rows(&mut app, 61);
 
     assert_eq!(after, before);
+}
+
+/// An answer is a command's block without the command: the same mark, the same edge for
+/// how it went, and one row of what came back.
+#[test]
+fn an_agents_answer_is_drawn_as_a_commands_output_is() {
+    let ended = |title: &str, words: &str, state, expanded| Block::Report {
+        title: title.to_owned(),
+        words: words.to_owned(),
+        state,
+        took_ms: Some(3_240),
+        expanded,
+    };
+    let report = |expanded| {
+        ended(
+            "reviewer agent completed",
+            "## Findings\n\n- an overflow in `lex`\n- a leak",
+            Some(AgentState::Finished),
+            expanded,
+        )
+    };
+    let blocks = vec![
+        turn("review the parser"),
+        Block::Note {
+            kind: NoteKind::Wake,
+            text: "Servo activated from 1 agent ending".to_owned(),
+        },
+        report(false),
+        report(true),
+        ended("Agent 2 failed", "no key", Some(AgentState::Failed), false),
+        ended("Agent 3 was stopped", "", Some(AgentState::Stopped), false),
+        ended("Agent 4 answered", "Fine.", None, false),
+    ];
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 60, 30);
+    insta::assert_snapshot!(drawn);
+
+    let hidden = View {
+        hide_timers: true,
+        ..view(&blocks, &Status::Idle)
+    };
+    let drawn = drawn_at(&hidden, 60, 30);
+    assert!(drawn.contains('✓') && !drawn.contains("3.2s"), "{drawn}");
+    for width in [1, 6, 20] {
+        drawn_at(&view(&blocks, &Status::Idle), width, 24);
+    }
+}
+
+/// The surface behind the question about leaving, with that question up.
+fn leaving() -> App {
+    let mut app = App::new(
+        "claude-sonnet-5".to_owned(),
+        crate::history::History::at(None),
+    );
+    app.cwd = "~/src/servo".to_owned();
+    app.branch = Some("main".to_owned());
+    app.leaving = Some(crate::leaving::Leaving::new(crate::leaving::Going {
+        turns: 1,
+        commands: 0,
+        agents: 2,
+        jobs: 1,
+    }));
+    app
+}
+
+#[test]
+fn the_question_about_leaving_takes_the_fields_place() {
+    insta::assert_snapshot!(drawn_at(&View::from(&leaving()), 80, 24));
+}
+
+/// A short terminal gives up the air before the choices, and a choice that is not on
+/// screen cannot be taken.
+#[test]
+fn a_short_terminal_shows_the_choices_about_leaving_it_can() {
+    for (height, shown) in [(24, 2), (9, 2), (8, 1), (7, 0)] {
+        let app = leaving();
+        let frame = drawn_at(&View::from(&app), 80, height);
+        assert!(frame.contains("Still running: 1 turn"), "{height}: {frame}");
+        let leaving = app.leaving.as_ref().expect("the question");
+        assert_eq!(leaving.shown.get(), shown, "{height}: {frame}");
+    }
 }
 
 /// A command or a switch behind an idle session still says something is

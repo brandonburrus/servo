@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::testing::Capture;
 use super::*;
 use crate::catalog::{Scope, Shadowed, Skipped, Withheld};
+use crate::preload::Capture;
 
 fn skill_on_disk(root: &Path, name: &str, scope: Scope) -> Skill {
     let dir = root.join(name);
@@ -192,6 +192,35 @@ async fn load_prints_the_skill() {
         out,
         format!("Body of demo.\n\nFull skill path: {}\n", demo.dir.display())
     );
+}
+
+/// It is offered to a read-only session because a load only reads.
+#[tokio::test]
+async fn a_load_leaves_the_skill_directory_as_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let skill = skill_on_disk(tmp.path(), "deploy", Scope::Project);
+    let file = skill.dir.join("SKILL.md");
+    let before = (
+        fs::metadata(&skill.dir).unwrap().modified().unwrap(),
+        fs::metadata(&file).unwrap().modified().unwrap(),
+    );
+    let command = SkillCommand::new(
+        Arc::new(catalog_of(vec![skill.clone()])),
+        Audience::Model,
+        Form::Model,
+    );
+    assert!(command.honors_read_only());
+
+    let argv = vec!["deploy".to_owned()];
+    let invocation = Invocation::new(argv, tmp.path().to_path_buf()).with_read_only(true);
+    let io = CommandIo::new(Capture::default(), Capture::default());
+
+    assert_eq!(command.invoke(invocation, io).await.unwrap(), 0);
+    let after = (
+        fs::metadata(&skill.dir).unwrap().modified().unwrap(),
+        fs::metadata(&file).unwrap().modified().unwrap(),
+    );
+    assert_eq!(after, before);
 }
 
 #[tokio::test]

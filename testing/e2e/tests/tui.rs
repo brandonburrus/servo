@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use servo_agent_e2e::common::agents::{Workspace, runs, to, told};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
@@ -327,6 +328,48 @@ impl Surface {
         }
     }
 
+    /// Take `Stop` in the question before leaving, and say what the surface exited with.
+    ///
+    /// It ignores an `Enter` that comes soon after the question or another `Enter`, so
+    /// each press here is given longer than that to have worked before the next.
+    fn stop_and_leave(&mut self) -> i32 {
+        let deadline = Instant::now() + PATIENCE;
+        while self.child.try_wait().expect("the child's status").is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "the surface did not leave; it showed:\n{}",
+                self.screen.text()
+            );
+            self.type_at("\r");
+            let pressed = Instant::now();
+            while pressed.elapsed() < Duration::from_millis(700)
+                && self.child.try_wait().expect("the child's status").is_none()
+            {
+                self.settle(Duration::from_millis(20));
+            }
+        }
+        self.wait_for_exit()
+    }
+
+    /// Read until the row that holds `name` says all of `wanted` too, and return it. A
+    /// frame can arrive in pieces, so a name on screen is not yet its whole row.
+    fn wait_for_row(&mut self, name: &str, wanted: &[&str]) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let screen = self.screen.text();
+            if let Some(row) = screen.lines().find(|row| row.contains(name))
+                && wanted.iter().all(|wanted| row.contains(wanted))
+            {
+                return row.to_owned();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no row of `{name}` ever said {wanted:?}; the surface showed:\n{screen}"
+            );
+            self.settle(Duration::from_millis(20));
+        }
+    }
+
     /// Everything the surface printed, read out after it has exited.
     ///
     /// A pty hands over its last bytes before it closes, so a test that reads once
@@ -471,16 +514,23 @@ fn a_quit_straight_after_a_send_names_the_session_it_kept() {
     surface.wait_for(SETTLED);
 
     // Both lines in one write, so the quit is behind the send in the same batch
-    // and the turn it started is still running when the surface closes. Quitting
-    // on a running turn is an interruption, which is the status the surface owes.
+    // and asks about the turn it started. Stopping a running turn is an
+    // interruption, which is the status the surface owes.
     surface.type_at("say hello\r/quit\r");
-    assert_eq!(surface.wait_for_exit(), 3);
+    surface.wait_for("Still running: 1 turn");
+    assert_eq!(surface.stop_and_leave(), 3);
 
     let kept = only_session(scratch.path());
-    let printed = surface.printed();
+    // Read from the bytes: the test's screen does not put the cursor back where it was
+    // before the surface, as a terminal does, so the line has no one place on it.
+    surface.printed();
     assert!(
-        printed.contains(&format!("Resume with: servo session resume {kept}")),
-        "the run kept session {kept} and never said so; it printed:\n{printed}"
+        surface.raw.contains("Resume with: ")
+            && surface
+                .raw
+                .contains(&format!("servo session resume {kept}")),
+        "the run kept session {kept} and never said so; it wrote:\n{}",
+        surface.raw
     );
 }
 
@@ -530,6 +580,490 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+}
+
+/// A session with a job going asks before it ends it: a cancelled question leaves
+/// both alone, `/quit` and an idle Ctrl-C ask alike, and stopping ends the job too.
+#[test]
+fn quitting_with_a_job_running_asks_before_it_ends_it() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running_for(
+            "job start --name sleeper -- sh -c 'echo $$ > job.pid; exec sleep 300'",
+            "Start a job",
+        ),
+        saying("the job is up"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("start it\r");
+    surface.wait_for("the job is up");
+    surface.wait_until_idle();
+    surface.wait_for("Background Jobs: 1");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 1 job");
+    surface.wait_for("end everything and quit");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("Still running");
+    surface.wait_for("Background Jobs: 1");
+
+    surface.type_at("\u{3}");
+    surface.wait_for("Still running: 1 job");
+    // The second row is the one that stays.
+    surface.type_at("j\r");
+    surface.wait_until_gone("Still running");
+
+    let pid = std::fs::read_to_string(scratch.path().join("job.pid")).expect("the job's pid");
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("running kill")
+            .success()
+    };
+    assert!(alive(), "a cancelled question stopped nothing");
+    surface.type_at("\u{3}");
+    surface.wait_for("Still running: 1 job");
+    assert_eq!(surface.stop_and_leave(), 0);
+    assert!(!alive(), "the job went with the session");
+}
+
+/// Nobody is there to answer a question a signal would raise.
+#[test]
+fn a_termination_signal_with_a_job_running_does_not_ask() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running_for("job start --name sleeper -- sleep 300", "Start a job"),
+        saying("the job is up"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("start it\r");
+    surface.wait_for("Background Jobs: 1");
+    surface.wait_until_idle();
+
+    signal(&surface, "-TERM");
+    assert_eq!(surface.wait_for_exit(), 3);
+    surface.printed();
+    assert!(!surface.raw.contains("Still running"), "it left unasked");
+}
+
+/// `/agents` opens over a session that has started none, says so, and closes.
+#[test]
+fn the_agents_screen_opens_over_a_session_without_agents() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/agents\r");
+    surface.wait_for("No agent has been started in this session");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "looking spends no turn");
+}
+
+/// The surface over a workspace's project.
+fn over(workspace: &Workspace, args: &[&str], mock: &Mock) -> Surface {
+    let (project, home) = (&workspace.project, &workspace.home);
+    Surface::start_env("servo", project, home, args, mock, |command| {
+        command.env("SERVO_HOME", home);
+        command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    })
+}
+
+/// A command that says which process it is in `<name>.pid` and then never ends.
+fn stays(name: &str) -> Reply {
+    runs(&format!("echo $$ > {name}.pid; exec sleep 300"))
+}
+
+/// Wait until `ready`, which is something no screen shows.
+fn wait_until(surface: &Surface, what: &str, ready: impl Fn() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !ready() {
+        assert!(
+            Instant::now() < deadline,
+            "{what} never happened; the surface showed:\n{}",
+            surface.screen.text()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Whether the process that wrote `<name>.pid` in the project is there. One that has
+/// not written it yet is not.
+fn alive(workspace: &Workspace, name: &str) -> bool {
+    let file = workspace.project.join(format!("{name}.pid"));
+    let Ok(pid) = std::fs::read_to_string(file) else {
+        return false;
+    };
+    !pid.trim().is_empty()
+        && std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("running kill")
+            .success()
+}
+
+/// `/agents start` takes the options of `agent start` and needs no model to do it. The
+/// answer is a turn of the conversation, and the model is told who asked for it.
+#[test]
+fn an_agent_the_owner_starts_from_the_prompt_answers_in_the_conversation() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![
+        to("count the files", says("there are three")),
+        says("so it is three files"),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/agents start --name counter --model mock/other count the files\r");
+    surface.wait_for("Started agent 1 (counter)");
+    surface.wait_for("so it is three files");
+    surface.wait_until_idle();
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "the agent's, and the turn its answer is");
+    assert_eq!(requests[0]["model"], "other");
+    assert_eq!(told(&requests[0], "user"), ["count the files"]);
+    let facts = told(&requests[1], "developer").join("\n");
+    assert!(
+        facts.contains("The owner started agent 1 (counter): count the files"),
+        "{facts}"
+    );
+    assert!(facts.contains("agent 1 (counter) finished"), "{facts}");
+    let answers = told(&requests[1], "user").join("\n");
+    assert!(answers.contains("there are three"), "{answers}");
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0, "nothing is left to ask about");
+    surface.printed();
+    assert!(!surface.raw.contains("Still running"), "it left unasked");
+}
+
+/// The count beside the prompt is of jobs and agents apart, stays while the session is
+/// idle, and follows each as it ends.
+#[test]
+fn agents_at_work_are_counted_beside_the_prompt_as_jobs_are() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![
+        to(
+            "read the parser",
+            runs("until test -e go; do sleep 0.05; done"),
+        ),
+        to("read the parser", says("it is fine")),
+        runs(
+            "job start --name sleeper -- sh -c 'until test -e end; do sleep 0.05; done'; \
+             agent start --name reader 'read the parser'",
+        ),
+        says("both are up"),
+        says("noted"),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("look into it\r");
+    surface.wait_for("both are up");
+    surface.wait_until_idle();
+    surface.wait_for("Agents: 1 / Background Jobs: 1");
+
+    workspace.write("end", "");
+    surface.wait_until_gone("Background Jobs");
+    surface.wait_for("Agents: 1");
+
+    workspace.write("go", "");
+    surface.wait_for("noted");
+    surface.wait_until_gone("Agents: 1");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// The owner's whole journey over an agent the model started: see it in the list, open
+/// it while it works, tell it something, go back, and stop it. The model learns of both
+/// at its next request, which neither of them starts.
+#[test]
+fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![
+        to(
+            "read the parser",
+            runs("until test -e go; do sleep 0.05; done; echo went on"),
+        ),
+        to("read the parser", stays("reader")),
+        runs("agent start --name reader 'read the parser'"),
+        says("the reader is on it"),
+        says("noted"),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("look into it\r");
+    surface.wait_for("the reader is on it");
+    surface.wait_until_idle();
+
+    surface.type_at("/agents\r");
+    let row = surface.wait_for_row("1 reader", &["running", "work with an agent"]);
+    let cells: Vec<&str> = row.split_whitespace().skip(1).collect();
+    assert_eq!(cells[..3], ["1", "reader", "running"], "{row}");
+    // Its time, which is whatever it is, then its requests and what it does now.
+    assert_eq!(cells[4..6], ["1", "work"], "{row}");
+
+    surface.type_at("\r");
+    surface.wait_for("Agent 1 (reader)");
+    surface.wait_for("read the parser");
+    surface.wait_for("Executing");
+    surface.type_at("skip the tests\r");
+    surface.wait_for("Delivered: agent 1 reads it before its next request");
+    workspace.write("go", "");
+    wait_until(&surface, "the agent's second command", || {
+        alive(&workspace, "reader")
+    });
+    let second = mock
+        .requests_to("read the parser")
+        .pop()
+        .expect("a request");
+    assert_eq!(
+        told(&second, "user"),
+        ["read the parser", "skip the tests"],
+        "the message is on the agent's next request"
+    );
+    // The conversation is live: what the agent did next is on it without a key.
+    surface.wait_for("went on");
+    surface.wait_for("\u{25c6} skip the tests");
+
+    surface.type_at("\u{1b}");
+    surface.wait_for("1 reader");
+    surface.type_at("x");
+    surface.wait_for("Stop agent 1 (reader)?");
+    assert!(alive(&workspace, "reader"), "asking stops nothing");
+    surface.type_at("\r");
+    surface.wait_for("Agent 1 was stopped");
+    surface.wait_for_row("1 reader", &["stopped"]);
+    assert!(!alive(&workspace, "reader"), "its command went with it");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("and now\r");
+    surface.wait_for("noted");
+    surface.wait_until_idle();
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let asked = mock.requests_to("look into it");
+    assert_eq!(asked.len(), 3, "neither the message nor the stop asked");
+    let facts = told(&asked[2], "developer").join("\n");
+    assert!(
+        facts.contains("The owner told agent 1 (reader): skip the tests"),
+        "{facts}"
+    );
+    assert!(facts.contains("agent 1 (reader) was stopped"), "{facts}");
+    let words = told(&asked[2], "user");
+    assert!(words.contains(&"and now".to_owned()), "{words:?}");
+    assert!(
+        words
+            .iter()
+            .any(|text| text.contains("stopped by the owner")),
+        "{words:?}"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Everything the list marks, on one screen: an agent below an agent, one that waits for
+/// a slot, one with a branch of its own, and one that is only asked not to write.
+#[test]
+fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
+    let workspace = Workspace::repo();
+    workspace.configure(&serde_json::json!({
+        "agents": { "max_running": 1, "allow_unenforced_read_only": true },
+        "sandbox": { "mode": "none" },
+    }));
+    // The lead waits on the digger and holds no slot, so the digger has the only one.
+    let mock = Mock::start(vec![
+        to("lead the way", runs("agent run --name digger 'dig here'")),
+        to("dig here", stays("digger")),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("/agents start --name lead lead the way\r");
+    surface.wait_for("Started agent 1 (lead)");
+    wait_until(&surface, "the agent below the agent", || {
+        alive(&workspace, "digger")
+    });
+    surface.type_at("/agents start --name builder --worktree build it\r");
+    surface.wait_for("Started agent 2 (builder)");
+    surface.type_at("/agents start --name looker --read-only look at it\r");
+    surface.wait_for("Started agent 3 (looker)");
+
+    surface.type_at("/agents\r");
+    let lead = surface.wait_for_row("1 lead", &["running", "work with an agent"]);
+    let digger = surface.wait_for_row("1.1 digger", &["running", "work with an agent"]);
+    surface.wait_for_row("2 builder", &["queued", "agents/builder"]);
+    surface.wait_for_row("3 looker", &["queued", "read-only (not enforced)"]);
+    assert!(
+        digger.find("1.1 digger") > lead.find("1 lead"),
+        "it is set in under the agent that started it:\n{lead}\n{digger}"
+    );
+    for row in [lead, digger] {
+        assert!(
+            !row.contains("read-only") && !row.contains("agents/"),
+            "{row}"
+        );
+    }
+
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 4 agents");
+    assert_eq!(surface.stop_and_leave(), 0);
+    assert!(!alive(&workspace, "digger"));
+    assert_eq!(mock.received(), 2, "what was queued never started");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// Interrupting is about the turn: the agent the turn waits on goes with it, and one
+/// that was sent off to work by itself does not.
+#[test]
+fn interrupting_a_turn_stops_the_agent_it_waits_on_and_no_other() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![
+        to("work alone", stays("alone")),
+        to("be waited on", stays("waited")),
+        runs("agent start --name alone 'work alone'\nagent run --name waited 'be waited on'"),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("send two\r");
+    wait_until(&surface, "both agents at work", || {
+        alive(&workspace, "alone") && alive(&workspace, "waited")
+    });
+
+    surface.type_at("\u{3}");
+    surface.wait_until_idle();
+    wait_until(&surface, "the end of the agent it waited on", || {
+        !alive(&workspace, "waited")
+    });
+    surface.type_at("/agents\r");
+    surface.wait_for_row("2 waited", &["stopped"]);
+    surface.wait_for_row("1 alone", &["running"]);
+    assert!(alive(&workspace, "alone"));
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 1 agent");
+    assert_eq!(
+        surface.stop_and_leave(),
+        3,
+        "an interrupted session exits 3"
+    );
+    assert!(!alive(&workspace, "alone"));
+    assert_eq!(mock.received(), 3, "nothing asked the model again");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// Leaving with agents at work says how many and stops them only for a yes.
+#[test]
+fn quitting_with_agents_running_asks_before_it_ends_them() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![
+        to(
+            "first task",
+            runs("until test -e go; do sleep 0.05; done; echo went on"),
+        ),
+        to("first task", stays("first")),
+        to("second task", stays("second")),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/agents start first task\r");
+    surface.wait_for("Started agent 1");
+    surface.type_at("/agents start second task\r");
+    surface.wait_for("Started agent 2");
+    wait_until(&surface, "the second agent at work", || {
+        alive(&workspace, "second")
+    });
+
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 2 agents");
+    // The second row is the one that stays.
+    surface.type_at("j\r");
+    surface.wait_until_gone("Still running");
+    assert!(
+        alive(&workspace, "second"),
+        "a cancelled question ends nothing"
+    );
+    workspace.write("go", "");
+    wait_until(&surface, "the first agent going on", || {
+        alive(&workspace, "first")
+    });
+
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 2 agents");
+    assert_eq!(surface.stop_and_leave(), 0);
+    for name in ["first", "second"] {
+        assert!(!alive(&workspace, name), "{name} outlived the surface");
+    }
+    assert_eq!(mock.received(), 3, "no agent asked again");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// The Enter that sends `/quit` may still be down when the question comes up, and this
+/// terminal reports each repeat of it as a new press. `Stop` is the row it would take.
+#[test]
+fn holding_enter_on_quit_does_not_end_the_work() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![to("a long task", stays("agent"))]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/agents start a long task\r");
+    wait_until(&surface, "the agent at work", || alive(&workspace, "agent"));
+
+    surface.type_at("/quit");
+    let held = Instant::now();
+    while held.elapsed() < Duration::from_millis(1_200) {
+        surface.type_at("\r");
+        surface.settle(Duration::from_millis(40));
+    }
+    surface.wait_for("Still running: 1 agent");
+    assert!(alive(&workspace, "agent"));
+
+    assert_eq!(surface.stop_and_leave(), 0, "a press by itself is a yes");
+    assert!(!alive(&workspace, "agent"));
+}
+
+/// An agent of an earlier run is still there to be read, and is nothing to ask about.
+#[test]
+fn a_resumed_session_lists_its_ended_agents_and_opens_their_transcripts() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![
+        runs("agent run --name reader 'read the parser'"),
+        says("the parser is fine"),
+        says("all good"),
+    ]);
+    workspace.succeeds(&mock, &["run", "look into it"]);
+
+    let mut surface = over(&workspace, &["session", "resume"], &mock);
+    surface.wait_for("all good");
+    surface.type_at("/agents\r");
+    surface.wait_for_row("1 reader", &["finished"]);
+    surface.type_at("\r");
+    surface.wait_for("Agent 1 (reader)");
+    surface.wait_for("\u{25c6} read the parser");
+    surface.wait_for("the parser is fine");
+    surface.type_at("\u{1b}");
+    surface.wait_for("1 reader");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    surface.printed();
+    assert!(!surface.raw.contains("Still running"), "it left unasked");
+    assert_eq!(mock.received(), 3, "looking spends no turn");
 }
 
 /// Send an OS termination signal to the surface process, not a key to its pty.
@@ -981,7 +1515,8 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     surface.wait_for("Search by key, action, or context");
     surface.wait_for("Enter Rebind");
     surface.type_at("new line");
-    surface.wait_for("1 of ");
+    // The count once it is all typed: the field's row and the question's.
+    surface.wait_for(" 2 of ");
     assert!(
         !surface.screen.text().contains("Cursor left"),
         "typing narrowed the list:\n{}",
@@ -1885,6 +2420,46 @@ fn a_command_line_override_reaches_the_surface_its_child_and_a_reload() {
 
     assert_eq!(mock.received(), 4);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// A limit a `/reload` brings is judged by what the session and the child it started
+/// had sent by then, and raising it lets the session go on.
+#[test]
+fn a_budget_reaches_an_open_session_with_a_reload() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running("delegate look around"),
+        saying("the child looked"),
+        saying("the parent answered"),
+        saying("under the higher limit"),
+    ]);
+    let config = scratch.path().join(".servo/config.json");
+    let limit = |requests: u64| {
+        let text = format!(r#"{{"budgeting": {{"limits": {{"requests": {requests}}}}}}}"#);
+        std::fs::write(&config, text).expect("a changed user config");
+    };
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("start the child\r");
+    surface.wait_for("the parent answered");
+    surface.wait_for(SETTLED);
+
+    limit(3);
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("go on\r");
+    surface.wait_for("budget reached: 3 of 3 requests");
+    surface.wait_for(SETTLED);
+
+    limit(4);
+    surface.type_at("/reload\r");
+    surface.type_at("go on again\r");
+    surface.wait_for("under the higher limit");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 4);
 }
 
 /// The settings the surface reloads once the trust question is answered are the

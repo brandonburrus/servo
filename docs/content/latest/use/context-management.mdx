@@ -130,8 +130,8 @@ The `summarizer` model role writes the summaries, or the default model when you
 have not set one. Point `summarizer` at a cheaper model if you compact often.
 
 The first compaction of a long session can send several requests, one for each
-stretch of work. `servo usage` counts them at once. A running session's
-[budget](/docs/use/budgets/) counts them after you resume or reload it.
+stretch of work. `servo usage` and the session's [budget](/docs/use/budgets/)
+count them at once.
 
 The summarizer runs without tools, so a command that appears in the
 conversation text cannot be run through it.

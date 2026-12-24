@@ -152,6 +152,9 @@ pub enum CommandFilter {
     Only(Vec<String>),
     /// Every one but the named.
     Except(Vec<String>),
+    /// The ones a pattern names, where `*` stands for any run of characters. A
+    /// pattern that starts with `!` takes names away, whatever the others allow.
+    Globs(Vec<String>),
 }
 
 impl CommandFilter {
@@ -162,8 +165,40 @@ impl CommandFilter {
             Self::All => true,
             Self::Only(only) => only.iter().any(|allowed| allowed == name),
             Self::Except(except) => !except.iter().any(|denied| denied == name),
+            Self::Globs(globs) => {
+                let named = |negated: bool| {
+                    globs
+                        .iter()
+                        .filter_map(move |glob| match glob.strip_prefix('!') {
+                            Some(rest) => negated.then_some(rest),
+                            None => (!negated).then_some(glob.as_str()),
+                        })
+                        .any(|glob| glob_matches(glob, name))
+                };
+                named(false) && !named(true)
+            }
         }
     }
+}
+
+/// Whether `glob`, where `*` stands for any run of characters, is the whole of `name`.
+fn glob_matches(glob: &str, name: &str) -> bool {
+    let Some((head, rest)) = glob.split_once('*') else {
+        return glob == name;
+    };
+    let Some(mut name) = name.strip_prefix(head) else {
+        return false;
+    };
+    let mut pieces: Vec<&str> = rest.split('*').collect();
+    let tail = pieces.pop().unwrap_or_default();
+    for piece in pieces {
+        // The earliest match leaves the most for the pieces after it.
+        let Some(at) = name.find(piece) else {
+            return false;
+        };
+        name = &name[at + piece.len()..];
+    }
+    name.ends_with(tail)
 }
 
 /// Which of the configured model roles a child asks, when its spec names no model.

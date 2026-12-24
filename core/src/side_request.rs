@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    CommittedPayload, Error, FinishReason, Media, Message, ModelDelta, ModelRequest, Provider,
-    ReplyEnd, ReqId, Result, SummarizerReply, SummarizerRequest, Usage,
+    CommittedPayload, Error, FinishReason, Media, Message, ModelDelta, ModelRef, ModelRequest,
+    Provider, ReplyEnd, ReqId, Result, SummarizerReply, SummarizerRequest, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -19,6 +19,7 @@ use crate::events::Emitter;
 use crate::plugins::RedactionBoundary;
 use crate::retry::{RetryPolicy, attempt_with_retry};
 use crate::session::{CONTENT_FILTER_FINISH, Providers};
+use crate::tree::Bill;
 
 /// Who answers a session's side requests, and how hard a failed one is retried.
 #[derive(Clone, Debug)]
@@ -74,7 +75,7 @@ pub(crate) async fn send(provider: &dyn Provider, request: &ModelRequest) -> Res
     Ok(said)
 }
 
-/// Ask the summarizer role what `request` says, and record what it used.
+/// Ask the summarizer role what `request` says, record what it used, and tell `spent`.
 ///
 /// The model's own request knobs and default effort apply, as they would to a
 /// session on that model. What needs a tool does not: none is offered.
@@ -82,6 +83,7 @@ pub(crate) async fn ask_summarizer(
     summarizer: &Summarizer,
     redaction: &RedactionBoundary,
     emitter: &Emitter,
+    spent: impl FnOnce(Bill),
     request: SummarizerRequest,
 ) -> Result<SummarizerReply> {
     let (provider, choice, profile) = summarizer.providers.resolve_summarizer()?;
@@ -146,6 +148,10 @@ pub(crate) async fn ask_summarizer(
     } else {
         ReplyEnd::Complete
     };
+    spent(Bill {
+        model: ModelRef::new(&choice.provider, &choice.model),
+        usage: said.usage,
+    });
     emitter.commit(CommittedPayload::ModelSideRequest {
         req_id: ReqId::from(format!("side_{}", crate::id::new_id_string())),
         purpose: request.purpose,

@@ -2613,7 +2613,7 @@ fn no_encoder_version_sends_output_annotations() {
 fn the_encoder_version_is_pinned() {
     // Changing this without changing the bytes, or the other way round, makes
     // stored `body_sha256` values uninterpretable.
-    assert_eq!(subject(Map::new()).encoder_version(), 6);
+    assert_eq!(subject(Map::new()).encoder_version(), 7);
     assert_eq!(subject(Map::new()).id(), "chat_completions");
 }
 
@@ -3312,7 +3312,7 @@ mod dialect {
             String::from_utf8(wire.body).expect("utf-8"),
             r#"{"messages":[{"content":"You are servo.","role":"system"},{"content":"make notes.txt","role":"user"}],"model":"test-model","stream":true,"stream_options":{"include_usage":true}}"#
         );
-        assert_eq!(ENCODER_VERSION, 6);
+        assert_eq!(ENCODER_VERSION, 7);
     }
 
     #[test]

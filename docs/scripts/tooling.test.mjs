@@ -189,6 +189,13 @@ test('verifySite finds broken links and missing deployment artifacts', (t) => {
 
   writeFileSync(join(dist, 'docs', 'index.html'), '<a href="/">home</a>');
   assert.deepEqual(verifySite(dist, root).errors, []);
+
+  const copies = (text) => {
+    writeFileSync(join(dist, 'docs', 'index.html'), `<button data-copy-text="${text}">Copy</button>`);
+    return verifySite(dist, root).errors;
+  };
+  assert.deepEqual(copies("/agents start --max-cost 2 Don't stop..."), []);
+  assert.match(copies('/agents start \u2014max-cost 2 Go')[0], /typographic punctuation/);
 });
 
 test('verifySite wants an llms.txt whose pages were all built', (t) => {
@@ -210,6 +217,51 @@ test('verifySite wants an llms.txt whose pages were all built', (t) => {
   assert.deepEqual(about(), ['llms.txt: broken link "/docs/gone.md"']);
   writeFileSync(join(dist, 'docs', 'gone.md'), '');
   assert.deepEqual(about(), []);
+});
+
+function indexingErrors(t, files) {
+  const root = fixture();
+  cleanup(t, root);
+  const dist = join(root, 'dist');
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dist, path)), { recursive: true });
+    writeFileSync(join(dist, path), content);
+  }
+  return verifySite(dist, root).errors.filter((error) => /noindex|title|archived pages/.test(error));
+}
+
+const NOINDEX = '<meta name="robots" content="noindex">';
+
+test('verifySite accepts noindex archives that repeat current titles', (t) => {
+  const errors = indexingErrors(t, {
+    'docs/hooks/index.html': '<title>Hooks</title>',
+    'reference/hooks/index.html': '<title>Hooks | Plugin SDK</title>',
+    'v/0.1.0/docs/hooks/index.html': `${NOINDEX}<title>Hooks</title>`,
+    'sitemap-0.xml': '<loc>https://getservo.dev/docs/hooks/</loc>',
+  });
+  assert.deepEqual(errors, []);
+});
+
+test('verifySite rejects archives that search engines can index', (t) => {
+  const errors = indexingErrors(t, {
+    'v/0.1.0/index.html': '<title>Servo 0.1.0 docs</title>',
+    'sitemap-0.xml': '<loc>https://getservo.dev/docs/</loc><loc>https://getservo.dev/v/0.1.0/</loc>',
+  });
+  assert.deepEqual(errors, [
+    '/v/0.1.0/index.html: archived page must be noindex',
+    'sitemap-0.xml: lists 1 archived pages',
+  ]);
+});
+
+test('verifySite rejects a repeated title, except on pages kept out of the index', (t) => {
+  const errors = indexingErrors(t, {
+    'docs/hooks/index.html': '<title>Hooks</title>',
+    'docs/old/index.html': `${NOINDEX}<title>Hooks</title>`,
+    'reference/hooks/index.html': '<title>Hooks</title>',
+  });
+  assert.deepEqual(errors, [
+    '/reference/hooks/index.html: title "Hooks" is already used by /docs/hooks/index.html',
+  ]);
 });
 
 test('verifySite warns about missing archived release pages', (t) => {

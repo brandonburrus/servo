@@ -16,19 +16,21 @@ use servo_agent_core::{
     ProjectConfigPolicy, SessionStore, Started, StoredLog, TuiConfig,
 };
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome, HookPayload,
-    HookPoint, ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin, PluginRuntimeView,
-    Presentation, PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts,
-    ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
-    StartupAnswer, StartupQuestion, StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
-    WorktreeRemoved,
+    ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
+    HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin,
+    PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo,
+    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions,
+    SlashCommandEntry, StartupAnswer, StartupQuestion, StatusContribution, ThemeAdmin,
+    WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, Warning};
 use tokio::task::JoinHandle;
 
+use crate::agent::RunAs;
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::assemble::{self, Built, Installed, Opening, Request};
+use crate::child::check_limits_kept;
 use crate::config;
 use crate::logging::LoggingCell;
 use crate::plugins;
@@ -97,6 +99,8 @@ pub(crate) struct Manager {
     refreshes: Mutex<Vec<JoinHandle<()>>>,
     /// Whether `Auto` is settled before a session is stored.
     at_once: bool,
+    /// The definition the session it opens follows.
+    run_as: Option<Arc<ChildSpec>>,
     /// The handles [`Sessions::close`] is ending or has ended, so closing one
     /// again does nothing but wait for the first: a command that removes its own
     /// session's worktree closes it before the surface showing it does.
@@ -233,6 +237,7 @@ impl Manager {
     ) -> Self {
         Self {
             at_once: false,
+            run_as: None,
             closed: Mutex::new(Vec::new()),
             open: Mutex::new(BTreeMap::new()),
             telemetry: TelemetryCell::new(),
@@ -279,6 +284,12 @@ impl Manager {
         self
     }
 
+    /// The same manager, holding the session it opens to a definition.
+    pub(crate) fn running_as(mut self, definition: Option<ChildSpec>) -> Self {
+        self.run_as = definition.map(Arc::new);
+        self
+    }
+
     fn policy(&self) -> ProjectConfigPolicy {
         *self
             .policy
@@ -309,7 +320,8 @@ impl Manager {
         // A new session was checked before it was stored; a resumed one is
         // checked here, before anything is written to its log.
         if resuming {
-            accepted(&prepared, &open.attachments).map_err(Unopened::Refused)?;
+            accepted(&prepared, &open.attachments, self.run_as.as_deref())
+                .map_err(Unopened::Refused)?;
         }
         let plugin_warnings = prepared.plugins.warnings().to_vec();
         let built = assemble::build(Request {
@@ -334,6 +346,7 @@ impl Manager {
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),
             policy: self.policy(),
+            run_as: self.run_as.clone(),
         })
         .await
         .map_err(Unopened::Failed)?;
@@ -678,15 +691,16 @@ impl Manager {
         let attachments = open.attachments.clone();
         let asked = open.clone();
         let at_once = self.at_once;
+        let run_as = self.run_as.clone();
         let (prepared, deferred, notes, warnings) = tokio::task::spawn_blocking(move || {
             // Refused while nothing is stored: the worktree's own config decides
             // for a session made in one, and a worktree refused here is discarded.
             let arranged = arranged(prepared, worktree, at_once, &asked, |path| {
                 let next = prepare_in(path)?;
-                accepted(&next, &attachments)?;
+                accepted(&next, &attachments, run_as.as_deref())?;
                 Ok(next)
             })?;
-            accepted(&arranged.0, &attachments)?;
+            accepted(&arranged.0, &attachments, run_as.as_deref())?;
             Ok(arranged)
         })
         .await
@@ -1460,14 +1474,24 @@ fn replacement(open: &OpenOptions, path: &Path, model: String, effort: Option<&s
     }
 }
 
-/// Refuse a file of a kind the prepared model is declared not to take.
-fn accepted(prepared: &app::Prepared, attachments: &[Attachment]) -> std::result::Result<(), Fail> {
+/// Refuse a file of a kind the prepared model is declared not to take, and a
+/// definition this config cannot hold a run to.
+fn accepted(
+    prepared: &app::Prepared,
+    attachments: &[Attachment],
+    run_as: Option<&ChildSpec>,
+) -> std::result::Result<(), Fail> {
     run::check_declared_parts(
         &prepared.config.reasoning_profile(&prepared.config.model),
         &prepared.config.model.provider,
         &prepared.config.model.id,
         attachments,
-    )
+    )?;
+    let Some(spec) = run_as else {
+        return Ok(());
+    };
+    check_limits_kept(&prepared.plugins, !spec.limits.is_empty())?;
+    RunAs::of(spec, prepared).map(drop)
 }
 
 /// What [`arranged`] settled: what the session is built from, a deferral the

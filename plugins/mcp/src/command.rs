@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use rmcp::model::Tool;
 use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, Result};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -39,6 +40,23 @@ impl Outcome {
     }
 }
 
+/// Why a read-only session may not call `tool`, or `None` when it may.
+///
+/// The protocol gives `readOnlyHint` a default of false, so a tool without it counts as
+/// one that can change things. A tool tagged both read-only and destructive
+/// contradicts itself and is refused.
+pub(crate) fn read_only_refusal(tool: &Tool) -> Option<&'static str> {
+    let tags = tool.annotations.as_ref();
+    let read_only = tags.and_then(|tags| tags.read_only_hint);
+    let destructive = tags.and_then(|tags| tags.destructive_hint);
+    match (read_only, destructive) {
+        (_, Some(true)) => Some("is tagged destructiveHint: true"),
+        (Some(false), _) => Some("is tagged readOnlyHint: false"),
+        (None, _) => Some("has no readOnlyHint tag, so it may change things"),
+        (Some(true), _) => None,
+    }
+}
+
 /// One server's command.
 pub(crate) struct McpCommand {
     server: Arc<Server>,
@@ -53,13 +71,35 @@ impl McpCommand {
         }
     }
 
+    /// The server's tools. When their tags decide what may be called they are asked for
+    /// again, and the connection that listed them is given too.
+    async fn tools(
+        &self,
+        cwd: &Path,
+        read_only: bool,
+    ) -> std::result::Result<(Arc<Vec<Tool>>, Option<u64>), McpError> {
+        if read_only {
+            let (tools, connection) = self.server.current_tools(cwd).await?;
+            Ok((tools, Some(connection)))
+        } else {
+            Ok((self.server.tools(cwd).await?, None))
+        }
+    }
+
     /// The listing `--help` and a bare `mcp-<server>` print.
-    async fn listing(&self, cwd: &Path, with_usage: bool, narrow: render::Narrow<'_>) -> Outcome {
-        match self.server.tools(cwd).await {
-            Ok(tools) => Outcome::ok(render::tool_list_matching(
+    async fn listing(
+        &self,
+        cwd: &Path,
+        read_only: bool,
+        with_usage: bool,
+        narrow: render::Narrow<'_>,
+    ) -> Outcome {
+        match self.tools(cwd, read_only).await {
+            Ok((tools, _)) => Outcome::ok(render::tool_list_matching(
                 self.server.name(),
                 self.server.entry().def.transport.kind(),
                 &tools,
+                read_only,
                 with_usage,
                 narrow,
             )),
@@ -98,13 +138,21 @@ impl McpCommand {
     }
 
     /// Run the command line, returning what to print rather than printing it.
-    pub(crate) async fn run(&self, argv: &[String], stdin: Option<&[u8]>, cwd: &Path) -> Outcome {
+    pub(crate) async fn run(
+        &self,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+        cwd: &Path,
+        read_only: bool,
+    ) -> Outcome {
         let Some((name, rest)) = argv.split_first() else {
-            return self.listing(cwd, false, render::Narrow::default()).await;
+            return self
+                .listing(cwd, read_only, false, render::Narrow::default())
+                .await;
         };
         if name == "--grep" || name == "--all" {
             return match self.narrowing(argv) {
-                Ok(narrow) => self.listing(cwd, false, narrow).await,
+                Ok(narrow) => self.listing(cwd, read_only, false, narrow).await,
                 Err(error) => Outcome::failed(&error),
             };
         }
@@ -114,7 +162,7 @@ impl McpCommand {
                 format!("run mcp-{} to list the server's tools", self.server.name()),
             ));
         }
-        let tools = match self.server.tools(cwd).await {
+        let (tools, checked_on) = match self.tools(cwd, read_only).await {
             Ok(tools) => tools,
             Err(error) => return Outcome::failed(&error),
         };
@@ -127,11 +175,24 @@ impl McpCommand {
         if matches!(rest, [flag] if flag == "--help" || flag == "-h") {
             return Outcome::ok(render::tool_help(self.server.name(), tool));
         }
+        if read_only && let Some(why) = read_only_refusal(tool) {
+            return Outcome::failed(&McpError::usage(
+                format!("{name} is refused in this read-only session: it {why}"),
+                format!(
+                    "run mcp-{} to see which tools can be called",
+                    self.server.name()
+                ),
+            ));
+        }
         let arguments = match args::parse(&tool.input_schema, rest, stdin) {
             Ok(arguments) => arguments,
             Err(error) => return Outcome::failed(&error),
         };
-        match self.server.call(cwd, name, arguments).await {
+        let called = match checked_on {
+            Some(connection) => self.server.call_checked(connection, name, arguments).await,
+            None => self.server.call(cwd, name, arguments).await,
+        };
+        match called {
             Ok(result) => {
                 let rendered = render::result(&result);
                 Outcome {
@@ -165,13 +226,22 @@ impl Command for McpCommand {
         CommandSpec::new(name, def.summary(), help)
     }
 
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         self.connections
             .elicitation()
             .attach(invocation.session.clone());
         let cwd = self.connections.cwd_or(&invocation.cwd);
         let outcome = self
-            .run(&invocation.argv, invocation.stdin.as_deref(), &cwd)
+            .run(
+                &invocation.argv,
+                invocation.stdin.as_deref(),
+                &cwd,
+                invocation.read_only,
+            )
             .await;
         write(io.stdout(), &outcome.stdout).await?;
         write(io.stderr(), &outcome.stderr).await?;
@@ -184,7 +254,9 @@ impl Command for McpCommand {
             .elicitation()
             .attach(invocation.session.clone());
         let cwd = self.connections.cwd_or(&invocation.cwd);
-        let outcome = self.listing(&cwd, true, render::Narrow::default()).await;
+        let outcome = self
+            .listing(&cwd, invocation.read_only, true, render::Narrow::default())
+            .await;
         write(io.stdout(), &outcome.stdout).await?;
         write(io.stderr(), &outcome.stderr).await?;
         Ok(Some(outcome.exit_code))

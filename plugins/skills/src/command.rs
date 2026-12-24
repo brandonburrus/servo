@@ -286,6 +286,11 @@ impl Command for SkillCommand {
         }
     }
 
+    // It only reads.
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let argv: Vec<&str> = invocation.argv.iter().map(String::as_str).collect();
         let usage = match self.form {
@@ -331,45 +336,6 @@ async fn write(sink: &mut (dyn tokio::io::AsyncWrite + Send + Unpin), text: &str
     sink.write_all(text.as_bytes())
         .await
         .map_err(|error| Error::Other(format!("could not write the output: {error}")))
-}
-
-#[cfg(test)]
-pub(crate) mod testing {
-    use std::io;
-    use std::pin::Pin;
-    use std::sync::{Arc, Mutex};
-    use std::task::{Context, Poll};
-
-    use tokio::io::AsyncWrite;
-
-    /// A sink a test can read back, since `CommandIo` takes its writers by value.
-    #[derive(Clone, Debug, Default)]
-    pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl Capture {
-        pub(crate) fn text(&self) -> String {
-            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-        }
-    }
-
-    impl AsyncWrite for Capture {
-        fn poll_write(
-            self: Pin<&mut Self>,
-            _: &mut Context<'_>,
-            buf: &[u8],
-        ) -> Poll<io::Result<usize>> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Poll::Ready(Ok(buf.len()))
-        }
-
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-
-        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-    }
 }
 
 #[cfg(test)]

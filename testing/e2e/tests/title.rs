@@ -152,8 +152,13 @@ fn a_summarizer_that_answers_with_nothing_leaves_the_first_message_as_the_title(
     let output = run(scratch.path(), &mock, &["run", "first question"]);
 
     assert!(String::from_utf8_lossy(&output.stdout).contains("the answer"));
+    // More than one tool installs an `agent`, and where one did, the run says that
+    // servo's own command shadows it.
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        String::from_utf8_lossy(&output.stderr).is_empty(),
+        stderr
+            .lines()
+            .all(|line| line.starts_with("servo: the agent command shadows ")),
         "{output:?}"
     );
     let deadline = Instant::now() + PATIENCE;

@@ -7,9 +7,10 @@ order: 41
 `servo trust` manages the user trust decision for the current project. A trust
 identity is the canonical local project root (symlinks resolved, nearest
 ancestor with `.git`, or the canonical working directory outside a repository)
-plus a SHA-256 digest of the `.servo.json` and `SKILL.md` files below it,
-excluding `.git`, so editing the project's config or skills requires a new
-grant. It is stored outside config in `$SERVO_HOME/trust.json`
+plus a SHA-256 digest of the `.servo.json`, `SKILL.md`, and
+[agent definition](/reference/built-in-plugins/agents/#definition-files) files
+below it, excluding `.git`, so editing the project's config, skills, or agent
+definitions requires a new grant. It is stored outside config in `$SERVO_HOME/trust.json`
 (`~/.servo/trust.json` when `SERVO_HOME` is unset).
 
 ## Synopsis
@@ -71,8 +72,8 @@ worktree that inherits trust it says so and names the checkout to revoke.
 A linked worktree with no grant of its own is trusted when:
 
 - its repository's main checkout is trusted for its current files;
-- every `.servo.json` and `SKILL.md` in the worktree is at the same path in that
-  checkout, with the same contents.
+- every `.servo.json`, `SKILL.md`, and agent definition in the worktree is at the
+  same path in that checkout, with the same contents.
 
 Files only the main checkout has, such as a skill inside an ignored dependency,
 do not matter. Settings that exist only there do not apply in the worktree.

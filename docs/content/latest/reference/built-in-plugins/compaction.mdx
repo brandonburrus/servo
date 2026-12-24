@@ -119,9 +119,8 @@ the conversation text cannot be run through it.
 - Each request is recorded as a `model.side_request`
   [event](/reference/servo-events/), so
   [`servo usage`](/reference/commands/usage/) counts its tokens and cost.
-- The live totals of a running session do not include it until the session is
-  resumed or reloaded, so a [budget](/docs/use/budgets/) does not stop a
-  compaction.
+- It counts toward the session's [budget](/docs/use/budgets/) once it is
+  answered. A limit does not stop a compaction, only the requests after it.
 - The model is shown each summary as a user message that starts
   `[summary of earlier context]`.
 - The input is held to two bytes for each token of the summarizer's window, and

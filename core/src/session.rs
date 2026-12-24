@@ -50,9 +50,10 @@ use reasoning::ReasoningMemory;
 use turn_state::TurnState;
 
 use crate::Attachment;
+use crate::agents::{AgentTable, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
 use crate::background::{Background, BackgroundReconciliation};
-use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
+use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
@@ -63,7 +64,9 @@ use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
 use crate::side_request::Summarizer;
+use crate::spending::SessionSpending;
 use crate::steer::Steering;
+use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
 
 /// The version of the `events.jsonl` shape this core writes.
@@ -696,7 +699,11 @@ impl Drop for QuestionCleanup {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum TurnOrigin {
     User,
-    Developer { trigger: Option<WakeTrigger> },
+    Developer {
+        trigger: Option<WakeTrigger>,
+    },
+    /// What the session's agents answered, read from its mail.
+    Mail,
 }
 
 /// One running conversation.
@@ -753,6 +760,8 @@ pub struct Session {
     ids: Ids,
     /// Turn-scoped state and the steering inbox.
     turn: TurnState,
+    /// Where it sits in its tree, with the agents it started and its mail.
+    place: Place,
     /// The host-selected context policy shaping the messages each round sends.
     context_policy: Arc<dyn ContextPolicy>,
     /// Where this session publishes its context for the handle a command runs
@@ -903,6 +912,7 @@ impl Session {
             reasoning: ReasoningMemory::new(),
             ids: Ids::new(),
             turn: TurnState::new(),
+            place: Place::default(),
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_usage: None,
@@ -1114,6 +1124,28 @@ impl Session {
     #[must_use]
     pub fn background(&self) -> Option<Arc<crate::Background>> {
         self.shell.background()
+    }
+
+    /// Sit at `place`, which the session's [`Hosting`](crate::Hosting) names too.
+    pub fn join(&mut self, place: Place) {
+        if let Some(background) = self.shell.background() {
+            background.set_agents(place.agents.clone());
+        }
+        self.hooks.set_spending(Arc::new(SessionSpending::new(
+            place.tree.clone(),
+            self.settings.session_id.clone(),
+        )));
+        self.place = place;
+    }
+
+    /// Where the session sits.
+    pub(crate) fn place(&self) -> &Place {
+        &self.place
+    }
+
+    /// The agents this session started, and its mail.
+    pub(crate) fn agents(&self) -> &AgentTable {
+        &self.place.agents
     }
 
     /// The emitter this session's events go through.
@@ -2280,6 +2312,19 @@ impl Session {
         .await
     }
 
+    /// Read the session's mail as the turn `turn_id`: what its agents answered.
+    ///
+    /// Like a wake it runs no `UserMessage` hooks and does not name the session,
+    /// because nobody typed it.
+    pub(crate) async fn read_mail_as(
+        &mut self,
+        turn_id: TurnId,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        self.begin_turn(turn_id, "", Vec::new(), TurnOrigin::Mail, cancel)
+            .await
+    }
+
     async fn begin_turn(
         &mut self,
         turn_id: TurnId,
@@ -2508,6 +2553,9 @@ impl Session {
         // before its first turn can still be used afterwards, and its single
         // `session.start`/`session.end` pair must not be spent on a close that
         // never began anything.
+        // A driver stopped these already, while the log could still take the turns
+        // they were in. This is for a session that is driven without one.
+        self.agents().stop_all(StopAgents::ParentEnded).await;
         if !self.phase.announced() {
             // Nothing announced the session, so no hook pair is spent. Background
             // jobs are not commands a turn started: a plugin may have started one
@@ -2808,10 +2856,13 @@ impl Session {
     /// Commit `text` as a developer message: words the harness put in the
     /// conversation, such as a settled job's wake-up. Redacted and recorded like
     /// any other message, but not steered and with no attachments of its own.
+    ///
+    /// `steered` says it reached a turn that was already running.
     fn record_developer_message(
         &mut self,
         mut text: String,
         trigger: Option<WakeTrigger>,
+        steered: bool,
     ) -> String {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
@@ -2821,6 +2872,7 @@ impl Session {
             msg_id,
             content: text.clone(),
             trigger,
+            steered,
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
@@ -2976,6 +3028,47 @@ impl Session {
         ControlFlow::Continue(delivered)
     }
 
+    /// Commit everything in the session's mail, as one message from the harness and,
+    /// when agents answered, one with what they said.
+    ///
+    /// Two because they do not carry the same authority: the first holds only what
+    /// Servo knows, and the second goes out as words nobody vouches for. The notice
+    /// is written first, so an answer in the log is always one that was announced.
+    /// `steered` says a turn was already running.
+    async fn deliver_mail(&mut self, steered: bool) {
+        let Some(mut delivery) = self.agents().mail().take() else {
+            return;
+        };
+        for report in &mut delivery.reports {
+            if let Some(pass) = self.redaction.pass() {
+                pass.text(&mut report.words);
+            }
+            report.words = self.shell.shortened("agent", &report.words).await;
+        }
+        // Made now, so nothing an agent wrote can have it.
+        let token = crate::id::new_id_string().split_off(14).to_lowercase();
+        let count = delivery.reports.len();
+        let trigger = (count > 0).then_some(WakeTrigger::Agents { count });
+        self.record_developer_message(delivery.notice(&token), trigger, steered);
+        let Some(mut content) = delivery.answers(&token) else {
+            return;
+        };
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut content);
+        }
+        let payload = CommittedPayload::AgentReport {
+            msg_id: MsgId::from(self.mint("msg")),
+            content,
+            agents: delivery
+                .reports
+                .into_iter()
+                .map(|report| report.agent)
+                .collect(),
+        };
+        self.emitter.commit(payload.clone());
+        self.transcript.apply(&EventPayload::from(payload));
+    }
+
     async fn run_turn(
         &mut self,
         turn_id: TurnId,
@@ -3005,7 +3098,11 @@ impl Session {
         if let Some(turn) = self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
             return Ok(turn);
         }
-        self.record_input(text, attachments, origin);
+        if matches!(origin, TurnOrigin::Mail) {
+            self.deliver_mail(false).await;
+        } else {
+            self.record_input(text, attachments, origin);
+        }
 
         self.turn_started(&turn_id);
         let Some(preparation) = preparation else {
@@ -3016,7 +3113,7 @@ impl Session {
         // force a tool call.
         let mut opening = true;
         // Whether the last reply asked for no work, so that the turn goes on only for
-        // input that was steered into it.
+        // input that was steered into it, or for an agent's answer.
         let mut answered = false;
 
         loop {
@@ -3024,6 +3121,17 @@ impl Session {
             // must not be extended with a request built on top of the hole.
             if let Some(error) = self.emitter.failure() {
                 return Err(store_error(error));
+            }
+
+            // Here rather than inside the round, so a round that starts has its slot
+            // and what arrived while it waited for one is read below. A cancel ends
+            // the wait, and the round after it.
+            if let Some(seat) = self.place.seat.clone() {
+                tokio::select! {
+                    biased;
+                    () = seat.take(Turnstile::Returning) => {}
+                    () = cancel.cancelled() => {}
+                }
             }
 
             // The boundary between rounds: the first request has the opening
@@ -3034,8 +3142,11 @@ impl Session {
                 ControlFlow::Break(verdict) => {
                     return Ok(self.finish_stopped(&turn_id, &verdict).await);
                 }
-                // That input was taken back, so there is nothing to ask the model.
-                ControlFlow::Continue(false) if answered && !cancel.is_cancelled() => {
+                // That input was taken back, so there is nothing to ask the model, unless
+                // an agent's answer is what the turn goes on for.
+                ControlFlow::Continue(false)
+                    if answered && !cancel.is_cancelled() && !self.agents().mail().waiting() =>
+                {
                     if self.turn.steering.close_if_empty() {
                         return Ok(self.finish_completed(&turn_id).await);
                     }
@@ -3043,6 +3154,7 @@ impl Session {
                 }
                 ControlFlow::Continue(_) => {}
             }
+            self.deliver_mail(true).await;
 
             // A provider that could not be prepared fails the first round, with no
             // request sent: the input is in the log, and the turn says why.
@@ -3138,8 +3250,10 @@ impl Session {
                 }
             }
             TurnOrigin::Developer { trigger } => {
-                self.record_developer_message(text, trigger);
+                self.record_developer_message(text, trigger, false);
             }
+            // Read from the mail instead, by the caller.
+            TurnOrigin::Mail => {}
         }
     }
 
@@ -3235,7 +3349,10 @@ impl Session {
         // makes it the turn's last: from the moment the inbox is shut an input
         // queues instead, and until then one already accepted is read before
         // the turn may end. A reply with calls is never the last.
-        let last = reply.calls().is_empty() && self.turn.steering.close_if_empty();
+        // An agent's answer that is waiting keeps the turn going the same way.
+        let last = reply.calls().is_empty()
+            && !self.agents().mail().waiting()
+            && self.turn.steering.close_if_empty();
         let calls = self.record(reply, false, cancel).await?;
 
         // A cancel that arrived while the reply was being recorded — a
@@ -3466,12 +3583,10 @@ impl Session {
         // A plugin command invoked from inside this call is recorded against it.
         // The scope clears on every way out of the call, including the ones that
         // never reach an exit code.
-        let _scope = self
-            .settings
-            .dispatcher
-            .as_ref()
-            .map(|dispatcher| CallScope::for_model(Arc::clone(dispatcher), &call_id, cancel));
         let clock = self.call_clocks.register(&call_id);
+        let _scope = self.settings.dispatcher.as_ref().map(|dispatcher| {
+            CallScope::for_model(Arc::clone(dispatcher), &call_id, cancel, clock.shared())
+        });
         let _cleanup = QuestionCleanup {
             owner: Arc::clone(&self.approvals),
             call_id: call_id.clone(),

@@ -5,6 +5,8 @@
 //! binary, because git owns the rules for its own data and a second
 //! implementation of them would drift.
 
+pub mod agent;
+
 use std::fmt;
 use std::fs;
 use std::io::Read;
@@ -455,24 +457,37 @@ fn run_command_limited(
     })
 }
 
+/// What a git invocation runs with besides its arguments.
+#[derive(Clone, Copy, Default)]
+struct With<'a> {
+    /// Options that come before the subcommand, such as `-c key=value`.
+    settings: &'a [String],
+    /// What the environment says besides what it always does.
+    env: &'a [(&'a str, &'a str)],
+    /// How many bytes of standard output to keep.
+    stdout_limit: Option<usize>,
+}
+
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
-/// inner one is git's own refusal, by the first line it wrote.
+/// inner one is git's own refusal, by the line that says why. The flag is whether
+/// the output was cut off.
 ///
-/// With `stdout_limit`, reaching the limit counts as success even when closing
+/// With a `stdout_limit`, reaching the limit counts as success even when closing
 /// the pipe made git fail, because the partial output is what was asked for.
 ///
 /// The environment variables that would point git at some other repository are
 /// removed, so the directory alone decides which repository is meant, and the
 /// locale is fixed so the messages read back are the ones these parsers expect.
-fn run_git_limited(
+fn run_git_with(
     dir: &Path,
     args: &[&str],
-    stdout_limit: Option<usize>,
-) -> Result<Result<(String, bool), String>, Refusal> {
+    with: With<'_>,
+) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
     let mut command = Command::new("git");
     command
         .arg("-C")
         .arg(dir)
+        .args(with.settings)
         .args(args)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -481,8 +496,10 @@ fn run_git_limited(
         .env_remove("GIT_OBJECT_DIRECTORY")
         .env_remove("GIT_NAMESPACE")
         .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    let (output, truncated) = match run_command_limited(&mut command, GIT_TIMEOUT, stdout_limit) {
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .envs(with.env.iter().copied());
+    let run = run_command_limited(&mut command, GIT_TIMEOUT, with.stdout_limit);
+    let (output, truncated) = match run {
         Ok(RunOutcome::Completed { output, truncated }) => (output, truncated),
         Ok(RunOutcome::TimedOut) => {
             return Err(Refusal::hinted(
@@ -499,32 +516,35 @@ fn run_git_limited(
         }
     };
     if output.status.success() || truncated {
-        return Ok(Ok((
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            truncated,
-        )));
+        return Ok(Ok((output.stdout, truncated)));
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let said = stderr
-        .lines()
-        .map(|line| {
-            line.trim_start_matches("fatal: ")
-                .trim_start_matches("error: ")
-        })
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("it gave no reason")
-        .trim()
-        .to_owned();
     Ok(Err(format!(
-        "git {} failed: {said}",
-        args.first().unwrap_or(&"")
+        "git {} failed: {}",
+        args.first().unwrap_or(&""),
+        reason(&String::from_utf8_lossy(&output.stderr))
     )))
 }
 
+/// The line of what git printed that says why it failed: the first it marked as an
+/// error, else the first there is.
+fn reason(printed: &str) -> &str {
+    let mut lines = printed.lines().filter(|line| !line.trim().is_empty());
+    let marked = |line: &&str| line.starts_with("fatal: ") || line.starts_with("error: ");
+    lines
+        .clone()
+        .find(marked)
+        .or_else(|| lines.next())
+        .unwrap_or("it gave no reason")
+        .trim_start_matches("fatal: ")
+        .trim_start_matches("error: ")
+        .trim()
+}
+
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
-/// inner one is git's own refusal, by the first line it wrote.
+/// inner one is git's own refusal, by the line that says why.
 fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal> {
-    run_git_limited(dir, args, None).map(|result| result.map(|(output, _)| output))
+    run_git_with(dir, args, With::default())
+        .map(|result| result.map(|(output, _)| String::from_utf8_lossy(&output).into_owned()))
 }
 
 /// Run `git -C <dir> <args>` and return its standard output, or a refusal
@@ -572,29 +592,8 @@ pub fn add(
     prefix: &str,
 ) -> Result<Created, Refusal> {
     let _busy = ACTIVITY.adding();
-    let checkout = Checkout::detect(source).ok_or_else(|| {
-        Refusal::hinted(
-            format!("{} is not in a git checkout", source.display()),
-            "run it in a git repository, or without a worktree",
-        )
-    })?;
-    let base = match git(
-        source,
-        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-    ) {
-        Ok(sha) => sha.trim().to_owned(),
-        // A branch with no commit yet is the one case this falls back from; any
-        // other failure (a detached HEAD, which already names a commit, or a HEAD
-        // this could not even parse) is a real problem to report, not a reason to
-        // claim the repository has no commit when it may have plenty.
-        Err(_) if matches!(checkout.head, Some(Head::Branch(_))) => {
-            return Err(Refusal::hinted(
-                format!("{} has no commit to branch from", checkout.root.display()),
-                "commit something first",
-            ));
-        }
-        Err(refusal) => return Err(refusal),
-    };
+    let checkout = checkout_of(source)?;
+    let base = head_commit(&checkout, git(source, HEAD_COMMIT))?;
     let group = root.join(checkout.repo_name());
     let (path, branch) = match name {
         Some(name) => {
@@ -652,6 +651,35 @@ pub fn add(
             .map_or_else(|| "detached".to_owned(), str::to_owned),
         left_changes,
     })
+}
+
+/// The checkout `source` is in, or why there is none to make a worktree of.
+fn checkout_of(source: &Path) -> Result<Checkout, Refusal> {
+    Checkout::detect(source).ok_or_else(|| {
+        Refusal::hinted(
+            format!("{} is not in a git checkout", source.display()),
+            "run it in a git repository, or without a worktree",
+        )
+    })
+}
+
+/// What asks git for the commit `HEAD` is at.
+const HEAD_COMMIT: &[&str] = &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+
+/// The commit `checkout` is at, from what [`HEAD_COMMIT`] `said` there.
+fn head_commit(checkout: &Checkout, said: Result<String, Refusal>) -> Result<String, Refusal> {
+    match said {
+        Ok(sha) => Ok(sha.trim().to_owned()),
+        // A branch with no commit yet is the one case this falls back from; any
+        // other failure (a detached HEAD, which already names a commit, or a HEAD
+        // this could not even parse) is a real problem to report, not a reason to
+        // claim the repository has no commit when it may have plenty.
+        Err(_) if matches!(checkout.head, Some(Head::Branch(_))) => Err(Refusal::hinted(
+            format!("{} has no commit to branch from", checkout.root.display()),
+            "commit something first",
+        )),
+        Err(refusal) => Err(refusal),
+    }
 }
 
 fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, String), Refusal> {
@@ -731,7 +759,13 @@ pub struct Entry {
 ///
 /// `dir` is not in a repository, or git refused.
 pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
-    let out = git(dir, &["worktree", "list", "--porcelain", "-z"])?;
+    git(dir, LIST).map(|out| parse_entries(&out))
+}
+
+/// What asks git for the worktrees [`parse_entries`] reads.
+const LIST: &[&str] = &["worktree", "list", "--porcelain", "-z"];
+
+fn parse_entries(out: &str) -> Vec<Entry> {
     let mut entries = Vec::new();
     let mut entry = Entry {
         path: PathBuf::new(),
@@ -779,7 +813,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
             entry.locked = Some(reason.to_owned());
         }
     }
-    Ok(entries)
+    entries
 }
 
 /// The changed files in `dir`'s working tree, as `git status --porcelain` lines.
@@ -831,7 +865,7 @@ pub struct Changes {
 ///
 /// `dir` is not in a working tree, or git refused.
 pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
-    let (output, truncated) = run_git_limited(
+    let (output, truncated) = run_git_with(
         dir,
         &[
             "status",
@@ -840,10 +874,13 @@ pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
             "--untracked-files=all",
             "--ignored=matching",
         ],
-        Some(STATUS_OUTPUT_LIMIT),
+        With {
+            stdout_limit: Some(STATUS_OUTPUT_LIMIT),
+            ..With::default()
+        },
     )?
     .map_err(Refusal::new)?;
-    Ok(parse_changes(&output, truncated))
+    Ok(parse_changes(&String::from_utf8_lossy(&output), truncated))
 }
 
 /// One entry git reports as not committed, with the size and modification time

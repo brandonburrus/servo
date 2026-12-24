@@ -28,8 +28,10 @@ Build a block with `PromptBlock::new(text)`. A block loaded from instruction
 files names them with `with_instructions`, which is how the `InstructionsLoaded`
 hooks learn what was loaded.
 
-`PromptEnv` carries `os`, `arch`, and `workspace_root`, fixed while a process
-holds the session. The prompt renders at session start, on resume, and on
+`PromptEnv` carries `os`, `arch`, `workspace_root`, and the `commands` the
+session offers, fixed while a process holds the session. Check
+`env.offers("name")` before you describe a command, because an agent can be
+started without it. The prompt renders at session start, on resume, and on
 `/reload`, and is hashed into `session.created`, `session.resumed`, or
 `session.reloaded`. A `None` return omits the block silently.
 

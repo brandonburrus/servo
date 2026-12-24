@@ -1,0 +1,161 @@
+---
+title: Agents
+description: "Hand off parts of a task to agents that work at the same time and report back to you."
+order: 28
+---
+
+Hand a piece of work to an agent and you can keep going while it runs. Ask for several
+and they work at the same time. Each one has a task and a conversation of its own, and
+sends its answer to yours when it is done.
+
+This also saves room. An agent may read dozens of files to review one module, and only
+its answer lands in your conversation. That leaves more of your
+[context window](/docs/use/context-management/) for the rest of the work.
+
+## Ask for agents
+
+Say what you want done and how to split it:
+
+<Prompt>
+  Review the parser and the lexer for bugs. Use one agent for each
+</Prompt>
+
+You can carry on with something else while they work. When an agent finishes, the model
+reads its answer and goes on from there, so you do not have to check back.
+
+If you would rather have one result at the end than two along the way, say that too:
+
+<Prompt>
+  Use one agent each for the parser and the lexer. Wait for both, then rank the bugs
+</Prompt>
+
+## Tell an agent what it needs to know
+
+An agent starts with its task and your project's
+[context files](/docs/customize/instructions/). It cannot see your conversation. If you
+agreed on an approach ten messages ago, the agent has not heard about it. Put details
+like that in your prompt, and the model can pass them on.
+
+Some work depends on the whole discussion. Ask for an agent with a copy of it:
+
+<Prompt>
+  Have an agent with a copy of this conversation write up what we decided
+</Prompt>
+
+## Watch and message agents
+
+`/agents` lists your agents and what each one is doing. Pick one to:
+
+- watch it work;
+- send it a message, which it reads before its next step;
+- stop it with `x`, along with any agents it started.
+
+An agent that has finished still remembers its work. Send it a message and it
+continues from where it stopped. The agent that reviewed the parser can fix the bug
+it found without reading the file again.
+
+## Start one yourself
+
+Type the task after `/agents start`, with no quotes:
+
+<Prompt>
+  /agents start Check that every example in README.md runs
+</Prompt>
+
+The answer arrives in your conversation like any other. Options go before the task, such
+as `--worktree` and `--read-only` for the two setups below. The
+[`/agents` reference](/reference/slash-commands/agents/#starting-one) has the rest.
+
+## Keep edits apart with worktrees
+
+Agents normally work in the same folder as your session, so two of them editing one
+file can overwrite each other. Give an agent a [worktree](/docs/use/worktrees/) and it
+gets its own copy of the project, on its own branch:
+
+<Prompt>
+  Have an agent fix the off-by-one in src/parser.rs in its own worktree
+</Prompt>
+
+The copy includes your uncommitted and untracked files. Files that git ignores, such
+as `.env`, are left out. Nothing the agent edits there changes your own checkout.
+
+The agent's changes end up as commits on its branch. Its answer names the branch and
+gives you a git command that applies those changes and nothing else. Servo never merges
+for you, so look at the branch first if you like, and run the command when you want
+the work.
+
+When your session ends, Servo removes the worktree and keeps the branch. If the agent
+left a file there that git ignores, the worktree stays too, because no commit has a
+copy of that file.
+
+## Take away write access
+
+A reviewer only needs to read. Ask for that, and neither the agent nor any agent it
+starts can change your project:
+
+<Prompt>
+  Have a read-only agent review the diff on this branch
+</Prompt>
+
+On macOS the sandbox enforces this, and a command that tries to write to the project
+fails. Where no sandbox can, such as on Linux, Servo refuses to start the agent.
+
+To start it anyway, set `agents.allow_unenforced_read_only` to `true` in your own
+config. The agent is then asked not to write, and nothing stops it if it does.
+
+A read-only agent can use a tool from an [MCP server](/docs/customize/mcp/) only when
+the server marks that tool as read-only. It cannot have a worktree.
+
+## Reuse a setup
+
+If you often ask for the same kind of agent, save its instructions, model, skills, and
+limits in a file. Then ask for it by name:
+
+<Prompt>
+  Have the reviewer look at this branch
+</Prompt>
+
+[Write a custom agent](/docs/customize/agents/) shows how to make the file, and how to
+use agents you already have for Claude Code, Gemini, OpenCode, or Copilot.
+
+## Control the cost
+
+Each agent makes its own requests to the model, so every one you add costs more. A
+[budget](/docs/use/budgets/) on your session covers all of them, and they stop when it
+runs out.
+
+You can also cap a single agent. This one stops once it has spent two dollars:
+
+<Prompt>
+  /agents start --max-cost 2 Look for unused code in src/
+</Prompt>
+
+Two settings control how many agents there can be:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agents.max_running` | `8` | How many agents work at once. The rest wait their turn. |
+| `agents.max_depth` | `2` | How many levels of agents there can be. With `2`, your agents can start agents, and those cannot start more. |
+
+## If it does not work
+
+| What you see | Why, and what to do |
+|---|---|
+| The model never uses agents | The model decides when an agent is worth starting. Ask for agents in your prompt. |
+| An agent ends with a question | Agents cannot ask you anything while they work. Answer in a message to the agent, and it goes on. |
+| A server an agent started is gone | Whatever an agent leaves running stops when the agent ends. Ask for the server in your own session. |
+| An agent is `interrupted` | Servo exited while the agent was working. Agents do not start again by themselves when you [resume](/docs/use/sessions/) the session. Send the agent a message to go on. |
+
+## Recap
+
+- An agent does one task in its own conversation and sends you the answer.
+- It cannot see your conversation, so your prompt has to say what matters.
+- Use `/agents` to watch, message, or stop one, and `/agents start` to start one yourself.
+- An agent in a worktree puts its edits on a branch, and you choose when to apply them.
+- A read-only agent can look at the project and cannot change it.
+
+## Next
+
+- [Write a custom agent](/docs/customize/agents/)
+- [Worktrees](/docs/use/worktrees/)
+- [Agents reference](/reference/built-in-plugins/agents/)

@@ -95,8 +95,9 @@ not 90%. The model gets a chance to choose what goes before Servo does.
   leaves no session behind.
 - **Changed**: `model_request` hooks no longer see the summarizer's request, as
   they do not see a title's. The host's redaction still applies.
-- **Changed**: the summarizer has no budget of its own. A running session's limits
-  count a compaction only after a resume or `/reload` reads it from the log.
+- **Changed**: the summarizer has no budget of its own. What a compaction used counts
+  against the session's limits, and those above it, once each answer is in. No limit
+  is asked before a compaction, so one can pass it.
 - **Harder**: `per_message` frees less, so a session of long messages folds sooner
   or compacts more often. Every compaction misses the provider's prompt cache.
 - **Unchanged**: the last turn is never compacted, so one very long turn can still

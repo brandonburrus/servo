@@ -1,12 +1,15 @@
 //! Session budgets: stop further turns and model requests once a limit the owner
 //! configured is reached.
 //!
-//! The limits count the whole session (turns, requests, tokens, and cost), and a
-//! resumed session carries what it had used, because the totals are rebuilt from the
-//! session's own event log. The reply recorder runs even with no limit configured,
-//! so live usage and cache counts stay recorded and a surface can read them; the
-//! request and turn-start gates are registered only when a limit is set, so without
-//! one no turn or request is ever stopped and the log is not read.
+//! A limit on requests, tokens, or cost covers the session and everything below it, so
+//! an agent is held to its own limits and to those of each session above it. Turns are
+//! counted for each session alone. A resumed session carries what it had used, because
+//! the totals are rebuilt from the event logs. The reply recorder runs even with no
+//! limit configured, so live usage and cache counts stay recorded and a surface can
+//! read them. The request and turn-start gates are registered only when the config sets
+//! a limit, and for every session another one started: a limit above it can come with a
+//! reload while it runs, and without one the gates let everything through and read no
+//! log.
 //!
 //! The model is never told its budget: budgets are the owner's concern, and a stop
 //! ends the turn without adding anything to the conversation.
@@ -39,6 +42,9 @@ const UNPRICED_COST_PREFIX: &str = "budget cannot be checked: ";
 
 /// How a stop reason ends when a cost cap cannot be priced.
 const UNPRICED_COST_SUFFIX: &str = "for budgeting.limits.cost";
+
+/// The same, when the cap is one an agent was started with.
+const UNPRICED_GIVEN_SUFFIX: &str = "for the cost limit the agent was started with";
 
 /// Settings a project layer may only keep or tighten.
 const NARROW_RULES: &[NarrowRule] = &[
@@ -85,9 +91,15 @@ impl Plugin for Budgeting {
             prices: host.extension::<PriceTable>().cloned().unwrap_or_default(),
             servo_home: host.servo_home().map(ToOwned::to_owned),
         });
-        if shared.limits.any() {
+        registry.limit_spending(shared.limits.cap());
+        let gates = |registry: &mut Registry| {
             registry.hook_turn_start(Arc::new(CheckTurn(Arc::clone(&shared))));
             registry.hook_model_request(Arc::new(GateRequest(Arc::clone(&shared))));
+        };
+        if shared.limits.any() {
+            gates(registry);
+        } else {
+            registry.in_children(gates);
         }
         registry.hook_model_response(Arc::new(RecordReply(shared)));
         Ok(())

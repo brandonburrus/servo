@@ -8,8 +8,8 @@ Read `spec/index.md` first. It is the map: PRD, architecture, roadmap, topic
 specs, and decision records. Product truth is `spec/PRD.md`; the visual system
 of the terminal surfaces is `spec/DESIGN.md`. A subsystem with its own
 `AGENTS.md` (`cli/`, `core/src/connection/`, `plugins/tui/`, `plugins/mcp/`,
-`plugins/context-files/`) keeps its rules there; read it before working in that
-directory.
+`plugins/context-files/`, `plugins/agents/`) keeps its rules there; read it before
+working in that directory.
 
 ## Invariants
 

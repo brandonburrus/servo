@@ -16,7 +16,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S582** — Switch between sessions without stopping one or asking, and open the screen from plain `servo` when `tui.start` says so.
   - [ ] **S583** — Preview a session without changing it, and from there send it a message, answer its question, and approve its command, never with a part of the command out of view.
   - [ ] **S584** — Start a session in the background from the screen, in this folder or another.
-- [ ] **F94 — Session preferences** (M11) (P2) (after `S40`, `F87`, `F92`) ([spec](../../tech/session-preferences.md))
+- [ ] **F94 — Session preferences** (M11) (P2) (after `F87`, `F92`) ([spec](../../tech/session-preferences.md))
   - [ ] **S301** — Show effective delivery and reasoning values as read-only when sourced from configuration.
   - [ ] **S302** — Report which session values changed and when they take effect.
 - [ ] **F26 — Interactive inspection and controls** (M12) (P2) ([page](../../../plugins/tui/src/pager.rs), [prompt report](../../../core/src/session.rs), [inspection](../../../core/src/inspect.rs), [E2E](../../../testing/e2e/tests/tui.rs))

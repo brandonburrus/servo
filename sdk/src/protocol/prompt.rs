@@ -19,6 +19,10 @@ pub struct PromptEnv {
     pub arch: String,
     /// The root the session's commands run in.
     pub workspace_root: String,
+    /// The Servo commands the session offers, when the host said. A block about a
+    /// command leaves itself out of a session that does not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<String>>,
 }
 
 impl PromptEnv {
@@ -32,7 +36,23 @@ impl PromptEnv {
             os: os.into(),
             arch: arch.into(),
             workspace_root: workspace_root.into(),
+            commands: None,
         }
+    }
+
+    /// The commands the session offers.
+    #[must_use]
+    pub fn with_commands(mut self, commands: Vec<String>) -> Self {
+        self.commands = Some(commands);
+        self
+    }
+
+    /// Whether the session offers `command`. A host that did not say is taken to.
+    #[must_use]
+    pub fn offers(&self, command: &str) -> bool {
+        self.commands
+            .as_ref()
+            .is_none_or(|commands| commands.iter().any(|offered| offered == command))
     }
 }
 

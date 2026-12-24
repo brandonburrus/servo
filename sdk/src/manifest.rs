@@ -226,6 +226,9 @@ pub enum NarrowCheck {
     /// A safeguard that is on unless turned off. A project may leave it on or
     /// turn it on; it may not turn it off while the effective value is on.
     DefaultOn,
+    /// A setting only the owner may make. A project that sets it, to whatever
+    /// value, is refused.
+    UserOnly,
 }
 
 /// One setting's narrowing check, named by its dotted path inside the plugin's
@@ -237,6 +240,11 @@ pub struct NarrowRule {
     pub key: Cow<'static, str>,
     /// The check the host applies to project layers.
     pub check: NarrowCheck,
+    /// For a [`Limit`](NarrowCheck::Limit), the cap that holds when no layer sets
+    /// one. A rule without it lets a project set any number where the owner set
+    /// none, which is right only for a cap that is off by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<u64>,
 }
 
 impl NarrowRule {
@@ -246,6 +254,17 @@ impl NarrowRule {
         Self {
             key: Cow::Borrowed(key),
             check: NarrowCheck::Limit,
+            default: None,
+        }
+    }
+
+    /// A numeric cap that is `default` unless set, which a project may only lower.
+    #[must_use]
+    pub const fn limit_from(key: &'static str, default: u64) -> Self {
+        Self {
+            key: Cow::Borrowed(key),
+            check: NarrowCheck::Limit,
+            default: Some(default),
         }
     }
 
@@ -255,6 +274,17 @@ impl NarrowRule {
         Self {
             key: Cow::Borrowed(key),
             check: NarrowCheck::DefaultOn,
+            default: None,
+        }
+    }
+
+    /// A setting a project may not make at all.
+    #[must_use]
+    pub const fn user_only(key: &'static str) -> Self {
+        Self {
+            key: Cow::Borrowed(key),
+            check: NarrowCheck::UserOnly,
+            default: None,
         }
     }
 }

@@ -930,6 +930,35 @@ impl Fanout {
         record.transcript.snapshot()
     }
 
+    /// What the session is doing now, in a few words, from the last thing it
+    /// committed. `None` between turns.
+    #[must_use]
+    pub fn activity(&self) -> Option<String> {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record
+            .committed
+            .iter()
+            .rev()
+            .find_map(|recorded| match &recorded.event.payload {
+                EventPayload::TurnFinished { .. } => Some(None),
+                EventPayload::ToolStarted {
+                    command,
+                    description,
+                    ..
+                } => Some(Some(if description.trim().is_empty() {
+                    command.lines().next().unwrap_or_default().to_owned()
+                } else {
+                    description.clone()
+                })),
+                EventPayload::ToolFinished { .. }
+                | EventPayload::ModelRequest { .. }
+                | EventPayload::TurnStarted { .. } => Some(Some("thinking".to_owned())),
+                EventPayload::ModelRetry { .. } => Some(Some("retrying a request".to_owned())),
+                _ => None,
+            })
+            .flatten()
+    }
+
     /// Whether the session has let go of its log, which is the last thing it does.
     #[must_use]
     pub fn released(&self) -> bool {

@@ -752,8 +752,8 @@ inferred from the words, and the kinds never trade places.
 
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
-| `✦` | feedback message | `DIM` | The harness talking: what a slash command did or why it did nothing, a session started, a leftover command stopped, or a legacy warning with no stored hint. No label. True, and not news. |
-| `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
+| `✦` | feedback message | `DIM` | The harness talking: what a slash command did or why it did nothing, a session started, a leftover command stopped, or a legacy warning with no stored hint. Agents that started or ended have none: the command that started one is in the transcript, and its answer has [a block of its own](#what-an-agent-answered). No label. True, and not news. |
+| `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing` or `Servo activated from N agent(s) ending`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `▰` | compaction note | `DIM` | A compaction that is running, or an outcome that needs no action: what was compacted, that it was cancelled, or that there was nothing to do. No label and no hint. |
 | `▲` | warning | `▲ Warning:` in `WARN`; `✦ Hint:` in `DIM` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close, a compaction that failed. |
@@ -781,6 +781,26 @@ inferred from the words, and the kinds never trade places.
 - **`🝔` is reserved for agent/subagent messages.** The purple mark is recorded for
   that future surface and emitted by nothing today; no note kind or protocol value
   carries it yet.
+
+### What an agent answered
+
+- **It is a command block with no command in it**, because to the reader an agent is work
+  that was started and came back. The `$` row says `reviewer agent completed` in `PROSE`,
+  with the mark and the time it took against the right edge as a command has them, and the
+  words are under it in `DIM`, where output sits. An agent without a name of its own is
+  `Agent 3 completed`. The owner's `◆` and this session's `●` stay off it: each would claim
+  the words for someone who did not say them.
+- **The row says how it ended.** `completed` with `✓`, `failed` with `✗` and its words in
+  the alert tone, and `was stopped`, `was stopped by a limit`, or `was cut off when Servo
+  exited` with `■`. Where the log does not say, as in a copy of a conversation, it is
+  `answered`, with no mark.
+- **It folds as output does.** One clipped row with `(+ N lines)` against the right edge.
+  `Ctrl+O` opens it, laid out as markdown in `DIM` with the role colours stripped, as a
+  thought is. In condensed mode a completed one also folds into the
+  [Transcript Rollup](#transcript-verbosity), and any other stays.
+- **One block for each agent**, in the order the message names them.
+- **`🝔` stays unused here.** Its purple would be a second job for `PASTE` or a new role
+  in every theme, and that is a decision of its own.
 
 ### The line that names what to type
 
@@ -978,8 +998,26 @@ or previous line of a written answer, stopping at the ends. Anywhere above the b
 it still scrolls the transcript, which is what a person reads to answer. The
 approval box takes the wheel the same way, to scroll a command too long to show,
 and never to move the choice: a scroll nobody meant must not change what `Enter`
-grants. The startup question's two choices move under the wheel as under the
-arrows, without wrapping.
+grants. The startup question's two choices, and those of the question
+before leaving, move under the wheel as under the arrows, without wrapping.
+
+### Question before leaving
+
+- **It has the field's place**, in the same rounded frame, drawn and answered as the
+  startup question is: `Still running: 1 turn, 2 agents, 1 job` in `PROSE`, a blank row,
+  then `Stop     end everything and quit` and `Cancel`, the chosen row in `ACCENT`
+  behind `›`. It names only what there is, singular at one. A `!` command is `1 command`.
+- **The status row teaches** `j+k Move`, `Enter Choose`, `Esc Cancel`, from the picker's
+  keys. `Esc` and `Ctrl+C` both cancel, so a second `Ctrl+C` is never a yes. Any other key
+  is dropped, and so is a paste.
+- **Nothing unseen is confirmed.** `Enter` takes only a choice the last frame showed, and
+  a held Enter's repeats take nothing. Some terminals report a repeat as a new press, so
+  `Stop` also wants half a second without an `Enter` before the one that takes it. A short
+  terminal gives up the blank row first.
+- **The counts are live**, and once nothing is left the surface leaves: the person
+  already asked to, and there is nothing to ask about.
+- **An approval request goes over it** and gives the place back; an owner question waits
+  under it.
 
 ### Force-stop question
 
@@ -1014,12 +1052,12 @@ arrows, without wrapping.
   listens for text, and is gone while it waits for a key or an answer.
 - **The first row is the search.** `Search ` in `DIM`, then what is typed in
   `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
-  something is typed, `N of 51` (the rows matching, of all of them) is held against
+  something is typed, `N of 56` (the rows matching, of all of them) is held against
   the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
   binding matches that`.
 - **One row per action, in the order of the table** (the order the status row
   teaches: field, transcript, completion list, picker, approval, aside box,
-  question box, force-stop question), never the order the code branches. Four
+  question box, force-stop question, list of agents), never the order the code branches. Four
   cells, left to right: the keys, the context, the label,
   and `Fixed` against the right edge on an action that cannot move. The keys are
   spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: each key
@@ -1043,7 +1081,7 @@ arrows, without wrapping.
   nothing under the list moves when it fills.
 - **The bottom edge names the window** in `FAINT` when the list is longer than the
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
-  then `of` and the total: rows 1 to 17 of 51), and is bare otherwise.
+  then `of` and the total: rows 1 to 17 of 56), and is bare otherwise.
 - **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
   `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
   and `Esc Keep` while it asks about a conflict.
@@ -1057,6 +1095,35 @@ arrows, without wrapping.
   are not the defaults and nothing else on the screen; every key cap stays `KEY`.
 - `/keybinds` is this screen. The surface draws and moves it itself, as it does a
   picker, and the session's output waits until it closes.
+
+### Agents screen
+
+- **The `/keybinds` box over the same band**, `╭ Agents ─╮`. It lists every agent of the
+  tree, each under the one that started it, two cells further in per level. A session
+  with none is one `FAINT` row, `No agent has been started in this session`.
+- **A table with `FAINT` headings**, from the page's column code: `Agent` (id and label),
+  `State`, `Time`, `Requests`, `Cost` once any is known, and `Now`. `Now` is `read-only` or
+  `read-only (not enforced)`, the branch, and what the agent is doing or why it ended,
+  joined with ` · `. On a narrow terminal cost, then requests, then time are left out
+  before `Now` has less than 24 cells.
+- **The line under the list** is all of what the chosen row had no room for, with the
+  task; or the question `Stop agent 1 (reviewer) and the 2 agents below it?` in `PROSE`;
+  or what just happened, in `DIM`, or in `WARN` when it was refused.
+- **It keeps itself current**: rows change under the cursor, which stays on its agent. A
+  row's clock is whole seconds, and an unchanged list draws no frame.
+- **Enter opens one agent's conversation**: the transcript, activity row, and field of
+  this surface in one box, `╭ Agent 1 (reviewer)  running · 1m 20s · 12 requests ─╮`, with
+  the field as its foot (`├──┤` is the seam). The row above the field says what a message
+  would meet (`A message puts it back to work`) and what one did (`Delivered: agent 1
+  reads it before its next request`, `Not sent: ` and the reason in `WARN`, with the
+  words put back in the field).
+- **Keys** are the `agents` context in the list and the field's and transcript's own in a
+  conversation. The status row teaches `j+k Move`, `Enter Open`, `x Stop`, `Esc Close`;
+  `Enter Stop`, `Esc Keep`; and `Ctrl+O Expand`, `Enter Send`, `Esc Back`.
+  The wheel moves the cursor a row a notch, stopping at the ends, and scrolls a
+  conversation; it does nothing while the screen asks about its row.
+- **It steps aside** for an approval request or an owner question and comes back as it was.
+  The session behind it goes on being read.
 
 ### Page
 
@@ -1305,15 +1372,15 @@ at the size of the band, so the two read as one kind of object.
   described above. Condensed keeps the reader on the work rather than every step:
   a long turn of thinking and successful commands should read as a short account
   of what was done, while the answer and anything that went wrong stay in full.
-- **What groups:** contiguous pure-thinking replies (reasoning with no prose) and
-  commands that are composing, running, or finished successfully fold into one
-  unit. Model prose, notes, slash output, user turns, and failed or stopped
-  commands stay visible and split groups; a failure is never hidden behind a
+- **What groups:** contiguous pure-thinking replies (reasoning with no prose),
+  commands that are composing, running, or finished successfully, and the answers
+  of agents that completed fold into one unit. Model prose, notes, slash output,
+  user turns, and failed or stopped commands and agents stay visible and split groups; a failure is never hidden behind a
   summary, because the failure is the news.
 - **The current action stays normal.** While a turn is in flight, a group at the
   tail of the turn keeps its newest active member rendered as it always is; when
-  the next action arrives, the previous one rolls into the Transcript Rollup. A
-  closed or idle turn, and every group from a prior turn, folds whole. A settled
+  the next action arrives, the previous one rolls into the Transcript Rollup. An
+  agent's answer that has just arrived stays the same way. A closed or idle turn, and every group from a prior turn, folds whole. A settled
   trailing pure-thinking member also folds into the Transcript Rollup immediately
   rather than waiting for the next action. When prose answers a group after a
   closed thought, that thought folds into the preceding group's Transcript Rollup
@@ -1323,8 +1390,8 @@ at the size of the band, so the two read as one kind of object.
   Rollup at the group's head in the thought heading's `DIM` italic style behind
   `◌`, with no clock, naming only the Transcript Rollup components there are:
   `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
-  `asked <N> questions`, `loaded <N> skills`, and `called <N> MCP tools`, each
-  component singular at one.
+  `asked <N> questions`, `loaded <N> skills`, `called <N> MCP tools`,
+  `started <N> agents`, and `<N> agents completed`, each component singular at one.
   Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
   run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
   jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when
@@ -1334,14 +1401,16 @@ at the size of the band, so the two read as one kind of object.
   ran 2 commands` would read as three parts where the row names two: the count
   stays on a thought line the group does not fold and on the title row. Commands
   counts settled successes that did not load a skill, ask a question, start a
-  background job, or call an MCP tool, background jobs counts successful
-  `job start` invocations attached to those successes, questions counts the
+  background job or an agent, or call an MCP tool, background jobs counts successful
+  `job start` invocations attached to those successes, agents started counts
+  successful `agent start` invocations the same way, agents completed counts the
+  answers in the group and successful `agent run` invocations, questions counts the
   `question.requested` events attached to those successes, skills counts the ones
   loaded, by slash command or by the model's `skill <name>`, and MCP tools counts
   the successful tool calls of `mcp-<server>` commands attached to those
   successes; when no component is drawable no row is drawn. A failed or unclosed
   `job start` is not counted as a job, and listing a server's tools, `--grep`, and
-  `--help` call no tool. A call that only started jobs or called tools is not also
+  `--help` call no tool. A call that only started jobs or agents or called tools is not also
   counted as a command. Grouping never crosses a visible block, so the transcript
   keeps its ordering.
 - **Expanding a group:** `Ctrl+O` opens one group at a time to its Transcript
@@ -1365,8 +1434,8 @@ at the size of the band, so the two read as one kind of object.
   than as a label competing with the model. **One cell** separates the path from
   the glyph: two cells is the gap between two groups, and a path and the branch
   it is on are one answer to one question. The rest of the row's colour belongs
-  to the token counts on its right, and to the retry or stop state when there is
-  one. The counts read `820 in · 1.2k out`, and when the endpoint reported the
+  to the token counts on its right. A retry or a stop is on the readout, not here.
+  The counts read `820 in · 1.2k out`, and when the endpoint reported the
   tokens the model spent thinking, `· 420 reasoning` follows the output count:
   they are part of the output, so the line names them beside it and never adds
   them to it. A reply that reported none, or zero, draws the two counts alone.
@@ -1413,8 +1482,10 @@ at the size of the band, so the two read as one kind of object.
   scrolled to, because a transcript scrolled away from a live reply looks exactly
   like a surface doing nothing. While any background job runs, the built-in
   `BackgroundJobs` adornment shows an `ACCENT` wedge spinner and
-  `Background Job(s): N` in `DIM` in the above-right slot before the turn clock,
-  so the total session work clock stays visually last at the right edge; the row
+  `Background Jobs: N` in `DIM` in the above-right slot before the turn clock. `Agents: N`
+  comes before it for the agents queued or working, with a `FAINT` slash between the
+  two (`Agents: 2 / Background Jobs: 1`). The total session work clock stays visually
+  last at the right edge, and the row
   stays visible with its spinner turning even while the session is idle. On a
   narrow terminal the turn clock sheds first, then whole right-edge adornments
   from the front, then trailing left-row pieces while more than one remains, and
@@ -1483,10 +1554,9 @@ at the size of the band, so the two read as one kind of object.
   the status row gives up the preview before the effort segment and clips the
   model only when the row cannot hold it either, and the title row loses the
   branch before the checkout.
-- **Not on a row yet:** the session id is printed on exit, and usage has no
-  progress bar because the protocol carries no context window. The six
-  `tui.components.*` keys that will make these rows configurable are not
-  available yet.
+- **Not on a row yet:** the session id is printed on exit, and how full the
+  context window is. Both become components when `tui.components` makes these
+  rows configurable ([title and status rows](tech/title-and-status-rows.md)).
 
 ### Markdown
 

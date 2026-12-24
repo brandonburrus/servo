@@ -65,6 +65,17 @@ fn the_build_links_the_jobs_plugin() {
     assert!(ids().contains(&servo_agent_plugin_jobs::ID), "{:?}", ids());
 }
 
+/// The agents plugin is linked like the other shipped plugins, so the `agent`
+/// command and `/agents` exist in every build and `agents.disabled` works.
+#[test]
+fn the_build_links_the_agents_plugin() {
+    assert!(
+        ids().contains(&servo_agent_plugin_agents::PLUGIN_ID),
+        "{:?}",
+        ids()
+    );
+}
+
 /// The side-question plugin is linked like the other shipped plugins, so
 /// `/btw` exists in every build and `servo plugin` can switch it off.
 #[test]

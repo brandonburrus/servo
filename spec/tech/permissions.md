@@ -256,7 +256,8 @@ are written to its log and are in force again whenever it is resumed.
 | `/permissions <mode>` | This session, and its agents from their next command |
 | `Ctrl+P` in the prompt field | The same, moving to the next mode. It can be rebound |
 
-- The status row shows the mode unless it is `all`.
+- The status row shows the mode unless it is `all`. It is the `permission_mode` component of the
+  [status row](title-and-status-rows.md), and the count of waiting agents is `agents_waiting`.
 - The owner can choose a looser mode than a project asks for, in their own session. The
   status row and `/permissions` then name the project's mode as well.
 - A mode the owner chose is saved with the session. A resume uses it, unless

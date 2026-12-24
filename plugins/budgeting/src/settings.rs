@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
-use servo_agent_sdk::{Error, PluginConfig, Result};
+use servo_agent_sdk::{Error, PluginConfig, Result, SpendCap};
 
 use crate::cost;
 
@@ -23,10 +23,11 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
-    /// The cost cap in the units the spend is counted in, so that reaching it is a
-    /// comparison of whole numbers.
-    pub(crate) fn cost_units(&self) -> Option<u128> {
-        self.cost.map(cost::from_usd)
+    /// The limits that cover everything below the session too, with the cost in the
+    /// units the spend is counted in, so that reaching it is a comparison of whole
+    /// numbers.
+    pub(crate) fn cap(&self) -> SpendCap {
+        SpendCap::new(self.requests, self.tokens, self.cost.map(cost::from_usd))
     }
 
     /// Whether any dimension is capped. With none, the plugin has nothing to watch.

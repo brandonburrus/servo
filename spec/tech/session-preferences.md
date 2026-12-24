@@ -205,7 +205,6 @@ End-to-end tests must cover every row. They are the acceptance test for `F94` (`
 | A reload lists only what moved | A line on every reload for a session that used `/model` once would be noise |
 | Sources are not recorded | A path or a variable describes one process. After a resume the log is the source |
 | `servo config get` keeps its output | Scripts read its raw value and its exit code |
-| `F94` does not wait for `S40` | `S40` is trace content. Nothing here reads or exports it, so the roadmap's `after` entry can go |
 
 ## Out of scope
 

@@ -1,11 +1,13 @@
 //! What the command prints: tool listings, tool help, and call results.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use rmcp::model::{CallToolResult, ContentBlock, ResourceContents, Tool};
 use serde_json::{Value, json};
 
 use crate::args;
+use crate::command::read_only_refusal;
 use crate::escape::{escape, escape_json, escape_line};
 
 /// The longest description a listing line carries.
@@ -14,6 +16,8 @@ const LISTING_WIDTH: usize = 100;
 /// The most tool lines one listing prints before pointing at `--grep` and `--all`.
 const LISTING_LIMIT: usize = 40;
 
+/// What stands before the description of a tool a read-only session cannot call.
+const REFUSED: &str = "[refused]";
 /// How alike a `--grep` pattern and a tool's name, or one word of it, have to be for
 /// the name to be offered when nothing matches.
 const CLOSE_ENOUGH: f64 = 0.8;
@@ -70,7 +74,7 @@ pub(crate) fn tool_lines<'a>(
 #[cfg(test)]
 pub(crate) fn tool_list(server: &str, transport: &str, tools: &[Tool], with_usage: bool) -> String {
     let narrow = Narrow::default();
-    tool_list_matching(server, transport, tools, with_usage, narrow)
+    tool_list_matching(server, transport, tools, false, with_usage, narrow)
 }
 
 /// Which tools a listing shows.
@@ -106,10 +110,12 @@ fn close_names<'a>(pattern: &str, tools: &'a [Tool]) -> Vec<&'a str> {
 
 /// The listing, narrowed as `narrow` asks. Unless every tool was asked for, at most
 /// [`LISTING_LIMIT`] are printed, with the remaining count and how to see them after.
+/// `read_only` marks the tools a read-only session cannot call.
 pub(crate) fn tool_list_matching(
     server: &str,
     transport: &str,
     tools: &[Tool],
+    read_only: bool,
     with_usage: bool,
     narrow: Narrow<'_>,
 ) -> String {
@@ -140,14 +146,34 @@ pub(crate) fn tool_list_matching(
         (None, n) => format!("{n} tools"),
     };
     let _ = writeln!(out, "{server}: {transport} server, {count}");
+    let refused = |tool: &Tool| read_only && read_only_refusal(tool).is_some();
+    if matched.iter().take(shown).any(|tool| refused(tool)) {
+        let _ = writeln!(
+            out,
+            "{REFUSED} marks a tool this read-only session cannot call"
+        );
+    }
     if !matched.is_empty() {
         out.push('\n');
     }
+    let lines: Vec<(&str, Option<Cow<'_, str>>)> = matched
+        .iter()
+        .take(shown)
+        .map(|tool| {
+            let text = tool.description.as_deref();
+            let description = if refused(tool) {
+                let text = text.unwrap_or_default().trim_start();
+                Some(Cow::Owned(format!("{REFUSED} {text}")))
+            } else {
+                text.map(Cow::Borrowed)
+            };
+            (tool.name.as_ref(), description)
+        })
+        .collect();
     out.push_str(&tool_lines(
-        matched
+        lines
             .iter()
-            .take(shown)
-            .map(|tool| (tool.name.as_ref(), tool.description.as_deref())),
+            .map(|(name, description)| (*name, description.as_deref())),
     ));
     if matched.len() > shown {
         let _ = writeln!(

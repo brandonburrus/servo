@@ -8,12 +8,13 @@
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
 };
+use servo_agent_sdk::AgentState;
 use servo_agent_sdk::display_safe;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
     EventPayload, InvocationId, NetworkGrant, NoticeKind, QuestionId, QuestionReply, ReapOutcome,
-    StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
-    Warning,
+    ReportedAgent, StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
+    WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
@@ -30,6 +31,7 @@ use crate::files::Index;
 use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
+use crate::leaving::{Answer, Leaving};
 use crate::mention::{self, Mentioned};
 use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
@@ -185,6 +187,19 @@ pub(crate) enum Block {
     /// the way a finished thought is one line and not the reasoning. A skill the
     /// model loads itself is a [`Block::Tool`] that [`Tool::skill_load`] reads.
     Skill { name: String },
+    /// What an agent answered the session that started it.
+    ///
+    /// It is drawn as the command that did the work would be: the title says which agent
+    /// ended and how, and the words fold as a command's output does. They are the
+    /// agent's and nobody else's, so they have none of the marks of a turn or a reply.
+    Report {
+        title: String,
+        words: String,
+        /// How it ended, when its end was seen.
+        state: Option<AgentState>,
+        took_ms: Option<u64>,
+        expanded: bool,
+    },
     /// Markdown a slash command printed.
     ///
     /// It is drawn the way a reply is and is not part of the conversation: a
@@ -265,6 +280,10 @@ pub(crate) struct Tool {
     /// How many MCP tools this call ran cleanly, counted as
     /// [`Tool::background_jobs`] is.
     pub(crate) mcp_calls: usize,
+    /// How many agents this call started, counted as [`Tool::background_jobs`] is.
+    pub(crate) agents_started: usize,
+    /// How many agents this call started, waited for, and had an answer from.
+    pub(crate) agents_completed: usize,
 }
 
 /// How a command ended.
@@ -504,7 +523,7 @@ pub(crate) fn group_start_at(
 
 /// Whether a block belongs in a condensed working group.
 ///
-/// Only pure thinking and commands that are working or succeeded may be hidden:
+/// Only pure thinking, and commands and agents that are working or succeeded, may be hidden:
 /// prose is the answer the reader came for, a note or failure is news, and a
 /// stopped or failed command is what went wrong.
 pub(crate) fn groupable(block: &Block) -> bool {
@@ -520,6 +539,8 @@ pub(crate) fn groupable(block: &Block) -> bool {
                 )
         }
         Block::Skill { .. } => true,
+        // Any other end is news.
+        Block::Report { state, .. } => *state == Some(AgentState::Finished),
         _ => false,
     }
 }
@@ -541,8 +562,8 @@ fn active_member(block: &Block) -> bool {
 /// A closed group, or one in an idle transcript, folds entirely. A group at the
 /// tail of the turn in flight keeps its newest active member rendered normally:
 /// streaming thought and running commands stay visible until the next action
-/// arrives. A settled command stays as the current result until something takes
-/// its place; a settled thought has no result of its own and folds into the
+/// arrives. A settled command, or an agent's answer, stays as the current result until
+/// something takes its place; a settled thought has no result of its own and folds into the
 /// summary as soon as its clock closes.
 pub(crate) fn group_normal_start(
     blocks: &[Block],
@@ -558,7 +579,11 @@ pub(crate) fn group_normal_start(
                 (current..end)
                     .find(|&at| active_member(&blocks[at]))
                     .or_else(|| {
-                        matches!(blocks.get(end - 1), Some(Block::Tool(_))).then_some(end - 1)
+                        matches!(
+                            blocks.get(end - 1),
+                            Some(Block::Tool(_) | Block::Report { .. })
+                        )
+                        .then_some(end - 1)
                     })
                     .unwrap_or(end)
             } else {
@@ -591,7 +616,7 @@ pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
     /// How many commands finished cleanly, not counting the ones that loaded a
-    /// skill, asked the owner a question, or started background jobs.
+    /// skill, asked the owner a question, or started background jobs or agents.
     pub(crate) commands: usize,
     /// How many questions the model asked the owner through finished calls.
     pub(crate) questions: usize,
@@ -601,6 +626,10 @@ pub(crate) struct Summary {
     pub(crate) skills: usize,
     /// How many MCP tools were called cleanly.
     pub(crate) mcp_calls: usize,
+    /// How many agents were started cleanly and left to work.
+    pub(crate) agents_started: usize,
+    /// How many agents finished and gave their answer.
+    pub(crate) agents_completed: usize,
 }
 
 impl Summary {
@@ -612,6 +641,8 @@ impl Summary {
             || self.background_jobs > 0
             || self.skills > 0
             || self.mcp_calls > 0
+            || self.agents_started > 0
+            || self.agents_completed > 0
     }
 }
 
@@ -638,7 +669,8 @@ pub(crate) fn group_summary_stats(
 
 /// What a folded stretch of blocks adds up to: how long was thought, how many
 /// commands finished cleanly, how many background jobs were started, how many
-/// questions were asked, and how many skills were loaded.
+/// questions were asked, how many skills were loaded, and how many agents were started
+/// and completed.
 pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
     let mut summary = Summary::default();
@@ -666,11 +698,20 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                     summary.mcp_calls += tool.mcp_calls;
                     ordinary = false;
                 }
+                if tool.agents_started + tool.agents_completed > 0 {
+                    summary.agents_started += tool.agents_started;
+                    summary.agents_completed += tool.agents_completed;
+                    ordinary = false;
+                }
                 if ordinary {
                     summary.commands += 1;
                 }
             }
             Block::Skill { .. } => summary.skills += 1,
+            Block::Report {
+                state: Some(AgentState::Finished),
+                ..
+            } => summary.agents_completed += 1,
             _ => {}
         }
     }
@@ -680,7 +721,7 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
 
 /// Whether a block is one `Ctrl+O` can open.
 pub(crate) fn expandable(block: &Block) -> bool {
-    matches!(block, Block::Tool(_))
+    matches!(block, Block::Tool(_) | Block::Report { .. })
         || matches!(
             block,
             Block::Reply { reasoning, .. } if !reasoning.trim().is_empty()
@@ -794,7 +835,7 @@ pub(crate) enum Action {
     Edit,
     /// Stop the turn that is running.
     Interrupt,
-    /// Leave.
+    /// Leave, or ask first when that would end something.
     Quit,
     /// Answer the approval request on screen.
     Resolve(ApprovalId, ApprovalDecision),
@@ -802,6 +843,8 @@ pub(crate) enum Action {
     ResolveQuestion(QuestionId, QuestionReply),
     /// Stop every background job the session has running.
     ForceStop,
+    /// Do what the `/agents` screen asks of an agent.
+    Agents(crate::agents::Ask),
 }
 
 /// The refusals an approval box names, at most.
@@ -1201,7 +1244,15 @@ pub(crate) struct App {
     pub(crate) startup: Option<StartupQuestion>,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
+    /// Whether the surface is done.
     pub(crate) quit: bool,
+    /// Whether the person asked to leave, which the loop answers: only the session
+    /// knows what leaving would end.
+    pub(crate) leave: bool,
+    /// The question whether to end what is still going, while it waits.
+    pub(crate) leaving: Option<Leaving>,
+    /// The `/agents` screen, while it is over the surface.
+    pub(crate) agents: Option<crate::agents::Screen>,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How many ticks the transcript has seen while busy, for its spinners.
@@ -1223,15 +1274,56 @@ pub(crate) struct App {
 fn wake_caption(trigger: &WakeTrigger) -> String {
     match trigger {
         WakeTrigger::BackgroundJobs { count } => {
-            let jobs = if *count == 1 {
-                "background job"
-            } else {
-                "background jobs"
-            };
-            format!("Servo activated from {count} {jobs} completing")
+            format!("Servo activated from {} completing", jobs(*count))
+        }
+        WakeTrigger::Agents { count } => {
+            format!("Servo activated from {} ending", agents(*count))
         }
         _ => "Servo activated".to_owned(),
     }
+}
+
+/// The same news when a turn was already running to read it, or `None` when what comes
+/// next in the transcript says it better: each agent's answer has a block of its own.
+fn ended_caption(trigger: &WakeTrigger) -> Option<String> {
+    match trigger {
+        WakeTrigger::BackgroundJobs { count } => Some(format!("{} completed", jobs(*count))),
+        WakeTrigger::Agents { .. } => None,
+        _ => Some("Background work ended".to_owned()),
+    }
+}
+
+fn jobs(count: usize) -> String {
+    format!(
+        "{count} background job{}",
+        if count == 1 { "" } else { "s" }
+    )
+}
+
+fn agents(count: usize) -> String {
+    format!("{count} agent{}", if count == 1 { "" } else { "s" })
+}
+
+/// What each of `agents` said, out of the one message that carries their words.
+///
+/// Each answer stands between two lines that name its agent and carry a token made
+/// after it was written, which the message's first line gives. Splitting on those
+/// whole lines is what keeps an answer that copies the format inside its own block.
+/// `None` when the message is not in that shape.
+fn answers<'a>(content: &'a str, agents: &[ReportedAgent]) -> Option<Vec<(String, &'a str)>> {
+    let (token, _) = content.strip_prefix('[')?.split_once(' ')?;
+    let mut rest = content;
+    agents
+        .iter()
+        .map(|ReportedAgent { id, .. }| {
+            let (words, after) = rest
+                .trim_start()
+                .strip_prefix(&format!("[{token} agent {id} begins]\n"))?
+                .split_once(&format!("\n[{token} agent {id} ends]"))?;
+            rest = after;
+            Some((id.clone(), words))
+        })
+        .collect()
 }
 
 impl std::ops::Deref for App {
@@ -1291,6 +1383,9 @@ impl App {
             startup: None,
             startup_pick: 0,
             quit: false,
+            leave: false,
+            leaving: None,
+            agents: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             ticks: 0,
             adornment_ticks: 0,
@@ -1312,6 +1407,12 @@ impl App {
             self.force_stop_shown = false;
         }
         changed
+    }
+
+    /// Record how many agents below the session are queued or working. Says
+    /// whether the count changed.
+    pub(crate) fn set_live_agents(&mut self, count: usize) -> bool {
+        std::mem::replace(&mut self.live_agents, count) != count
     }
 
     /// Float a box for an answer that has not landed, in place of one that was open.
@@ -1479,8 +1580,12 @@ impl App {
         }
         changed |= self.clock();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
-        if self.background_jobs > 0 && self.adornment_ticks.is_multiple_of(WEDGE) {
+        if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
+        {
             changed = true;
+        }
+        if let Some(screen) = &mut self.agents {
+            changed |= screen.spin(crate::agents::now_ms());
         }
         if !self.status.busy() {
             // A plugin's live status, or the surface's own wait, spins on an idle
@@ -1536,6 +1641,9 @@ impl App {
             self.unseen = settled.unseen;
         }
         self.force_stop_shown = self.force_stop && settled.force_stop_shown;
+        if let Some(screen) = &mut self.agents {
+            screen.settle();
+        }
         self.answer_top = settled.answer_top;
         self.dirty = self.blocks.len();
         self.touched.clear();
@@ -1587,6 +1695,11 @@ impl App {
         let Some(down) = notch(event) else {
             return false;
         };
+        // A question goes over the `/agents` screen and gives the place back.
+        let asked = self.approval.is_some() || self.leaving.is_some() || self.question.is_some();
+        if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
+            return screen.wheel(event);
+        }
         if let Some(moved) = self.wheel_box(event.row, down) {
             return moved;
         }
@@ -1610,6 +1723,9 @@ impl App {
                 approval.scroll_by(if down { 1 } else { -1 } * WHEEL as isize);
                 approval.scroll() != before
             });
+        }
+        if let Some(leaving) = &mut self.leaving {
+            return over_answer.then(|| leaving.wheel(down));
         }
         if let Some(question) = &mut self.question {
             return over_answer.then(|| question.wheel(down)).flatten();
@@ -1694,7 +1810,7 @@ impl App {
     /// paste as its answer's draft; a floated answer alone is modal in the same way
     /// as approval, and a paste is no more a key it answers to than a letter is.
     pub(crate) fn paste(&mut self, text: &str) {
-        if self.approval.is_some() {
+        if self.approval.is_some() || self.leaving.is_some() {
             return;
         }
         if let Some(question) = &mut self.question {
@@ -1706,6 +1822,8 @@ impl App {
                 question.answer.paste(text);
                 question.blank = false;
             }
+        } else if let Some(screen) = &mut self.agents {
+            screen.paste(text);
         } else if self.aside.is_none() && !self.force_stop {
             self.input.paste(text);
         }
@@ -2091,8 +2209,27 @@ impl App {
                 _ => Action::None,
             };
         }
+        // A person who asked to leave answers that before a question that came after.
+        if let Some(leaving) = &mut self.leaving {
+            match leaving.key(&keymap, &key) {
+                Answer::Stay => {}
+                Answer::Stop => self.quit = true,
+                Answer::Cancel => self.leaving = None,
+            }
+            return Action::None;
+        }
         if self.question.is_some() {
             return self.question_key(&keymap, &key);
+        }
+        if let Some(screen) = &mut self.agents {
+            return match screen.key(&keymap, &key) {
+                crate::agents::Outcome::Stay => Action::None,
+                crate::agents::Outcome::Close => {
+                    self.agents = None;
+                    Action::None
+                }
+                crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
+            };
         }
         if self.force_stop {
             let action = keymap.force_stop(&key);
@@ -2451,7 +2588,9 @@ impl App {
         }
     }
 
-    fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+    /// What a key of the field or the transcript does, once nothing in front of
+    /// them has taken it.
+    pub(crate) fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
         // The list is in front of the field, so it takes the keys that move through
         // it and the keys that take a row first. Closing it comes before the
         // interrupt `Esc` would otherwise be: closing a list is not how a turn is
@@ -2629,7 +2768,12 @@ impl App {
             | KeyAction::QuestionNewline
             | KeyAction::QuestionDecline
             | KeyAction::ForceStopConfirm
-            | KeyAction::ForceStopCancel => {}
+            | KeyAction::ForceStopCancel
+            | KeyAction::AgentsPrevious
+            | KeyAction::AgentsNext
+            | KeyAction::AgentsOpen
+            | KeyAction::AgentsStop
+            | KeyAction::AgentsClose => {}
         }
         Action::None
     }
@@ -2637,8 +2781,8 @@ impl App {
     /// What ctrl-c does, which depends on what is happening.
     ///
     /// A busy session is interrupted, a line with text in it is thrown away, and
-    /// otherwise the surface leaves. Leaving is safe because the session is closed
-    /// the way a turn that completed is, and the id to resume it by is printed.
+    /// otherwise the person asked to leave, which `/quit` is the other way to say:
+    /// what is still going behind an idle prompt is asked about there.
     pub(crate) fn interrupt(&mut self) -> Action {
         if self.status.busy() {
             self.status = Status::Stopping;
@@ -2704,12 +2848,14 @@ impl App {
         };
         let open = match self.blocks.get(at) {
             Some(Block::Tool(tool)) => tool.expanded,
+            Some(Block::Report { expanded, .. }) => *expanded,
             Some(Block::Reply { .. }) => self.expanded_reply == Some(at),
             _ => false,
         };
         if open {
             match self.blocks.get_mut(at) {
                 Some(Block::Tool(tool)) => tool.expanded = false,
+                Some(Block::Report { expanded, .. }) => *expanded = false,
                 Some(Block::Reply { .. }) => self.expanded_reply = None,
                 _ => {}
             }
@@ -2730,6 +2876,7 @@ impl App {
                     tool.output_whole = read_whole;
                 }
             }
+            Some(Block::Report { expanded, .. }) => *expanded = true,
             Some(Block::Reply { .. }) => self.expanded_reply = Some(at),
             _ => {}
         }
@@ -2741,10 +2888,9 @@ impl App {
     fn collapse_expanded(&mut self) {
         let mut closed = Vec::new();
         for (at, block) in self.blocks.iter_mut().enumerate() {
-            if let Block::Tool(tool) = block
-                && tool.expanded
+            if let Block::Tool(Tool { expanded, .. }) | Block::Report { expanded, .. } = block
+                && std::mem::take(expanded)
             {
-                tool.expanded = false;
                 closed.push(at);
             }
         }

@@ -1,4 +1,228 @@
+use std::io;
+use std::path::Path;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+
+use servo_agent_sdk::AgentState;
+use tokio::io::AsyncWrite;
+
 use super::*;
+use crate::stubs::StubSession;
+
+/// A sink a test can read back, since `CommandIo` takes its writers by value.
+#[derive(Clone, Default)]
+struct Capture(Arc<Mutex<Vec<u8>>>);
+
+impl Capture {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl AsyncWrite for Capture {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// Run `job` with `argv` in `session`: its exit code, output, and errors.
+async fn job(session: &Arc<StubSession>, cwd: &Path, argv: &[&str]) -> (i32, String, String) {
+    let (out, err) = (Capture::default(), Capture::default());
+    let invocation = Invocation::new(
+        argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        cwd.to_path_buf(),
+    )
+    .with_session(Arc::clone(session) as Arc<dyn servo_agent_sdk::SessionOps>);
+    let command = JobCommand::new(Settings {
+        max_log_bytes: 1 << 20,
+    });
+    let code = command
+        .invoke(invocation, CommandIo::new(out.clone(), err.clone()))
+        .await
+        .unwrap();
+    (code, out.text(), err.text())
+}
+
+/// The first four fields of each row, which leaves out an age that moves.
+fn cells(listing: &str) -> Vec<Vec<&str>> {
+    listing
+        .lines()
+        .map(|line| line.split('\t').take(4).collect())
+        .collect()
+}
+
+#[tokio::test]
+async fn list_shows_commands_and_agents_by_number_or_one_kind() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, fake) = StubSession::new(temp.path());
+    let run = |argv: &'static [&'static str]| job(&session, temp.path(), argv);
+    assert_eq!(run(&["list"]).await.1, "no background jobs\n");
+    assert_eq!(run(&["list", "--only", "agents"]).await.1, "no agents\n");
+    assert_eq!(
+        run(&["list", "--only=commands"]).await.1,
+        "no background commands\n"
+    );
+
+    fake.put_agent("parser secret", AgentState::Running);
+    assert_eq!(
+        run(&["start", "--name", "web", "--", "serve"]).await,
+        (0, "2\n".to_owned(), String::new())
+    );
+    fake.put_agent("docs", AgentState::Queued);
+
+    let agent = ["1", "parser [redacted]", "running", "agent"];
+    let command = ["2", "web", "running", "command"];
+    let queued = ["3", "docs", "queued", "agent"];
+    let (code, all, _) = run(&["list"]).await;
+    assert_eq!(code, 0);
+    assert_eq!(cells(&all), [agent, command, queued]);
+    let (_, agents, _) = run(&["list", "--only", "agents"]).await;
+    assert_eq!(cells(&agents), [agent, queued]);
+    assert!(!agents.contains("bytes"), "{agents}");
+    let (_, commands, _) = run(&["list", "--only", "commands"]).await;
+    assert_eq!(cells(&commands), [command]);
+    assert!(commands.ends_with("13 bytes\n"), "{commands}");
+}
+
+#[tokio::test]
+async fn an_unknown_kind_is_a_usage_error() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, _) = StubSession::new(temp.path());
+    for argv in [
+        &["list", "--only", "jobs"][..],
+        &["list", "--only"],
+        &["wake", "--only="],
+        &["wake", "1", "--only", "agents"],
+    ] {
+        let (code, out, err) = job(&session, temp.path(), argv).await;
+        assert_eq!((code, out.as_str()), (2, ""), "{argv:?}");
+        assert!(err.starts_with("job: --only "), "{err}");
+        assert!(err.contains("usage: job start"), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn wake_names_the_agents_it_armed() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, fake) = StubSession::new(temp.path());
+    let run = |argv: &'static [&'static str]| job(&session, temp.path(), argv);
+    run(&["start", "--", "serve"]).await;
+    assert_eq!(
+        run(&["wake", "--only", "agents"]).await.1,
+        "no agents are running\n"
+    );
+    fake.put_agent("parser", AgentState::Running);
+    fake.put_agent("docs", AgentState::Limited);
+
+    assert_eq!(run(&["wake"]).await.1, "wake armed for 1, agent 2\n");
+    assert_eq!(
+        run(&["wake", "any", "--only", "agents"]).await.1,
+        "wake armed for agent 2\n"
+    );
+    assert_eq!(
+        run(&["wake", "all", "--only", "commands"]).await.1,
+        "wake armed for 1\n"
+    );
+    assert_eq!(run(&["wake", "2"]).await.1, "wake armed for agent 2\n");
+    assert_eq!(
+        run(&["wake", "3"]).await,
+        (0, "limited\n".to_owned(), String::new())
+    );
+    let (code, _, err) = run(&["wake", "9"]).await;
+    assert_eq!(code, 1);
+    assert_eq!(err, "job: Invalid: unknown background job 9\n");
+}
+
+#[tokio::test]
+async fn kill_stops_an_agent_through_its_handle_and_a_command_through_the_host() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, fake) = StubSession::new(temp.path());
+    let run = |argv: &'static [&'static str]| job(&session, temp.path(), argv);
+    fake.put_agent("parser", AgentState::Running);
+    run(&["start", "--", "serve"]).await;
+    fake.put_agent("docs", AgentState::Finished);
+
+    assert_eq!(
+        run(&["kill", "1"]).await,
+        (
+            0,
+            "stopped (the same as agent stop 1)\n".to_owned(),
+            String::new()
+        )
+    );
+    assert_eq!(
+        run(&["kill", "3"]).await.1,
+        "finished (the same as agent stop 3)\n"
+    );
+    assert!(fake.killed.lock().unwrap().is_empty());
+    assert_eq!(run(&["kill", "2"]).await.1, "killed\n");
+    assert_eq!(*fake.killed.lock().unwrap(), ["2"]);
+
+    let (code, out, err) = run(&["kill", "9"]).await;
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert_eq!(err, "job: Invalid: unknown background job 9\n");
+    let (code, _, err) = run(&["kill", "broken"]).await;
+    assert_eq!(code, 1);
+    assert_eq!(err, "job: [redacted] lookup failed\n");
+}
+
+#[tokio::test]
+async fn logs_refuses_an_agent_and_names_its_transcript() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, fake) = StubSession::new(temp.path());
+    let run = |argv: &'static [&'static str]| job(&session, temp.path(), argv);
+    fake.put_agent("parser", AgentState::Running);
+    run(&["start", "--", "serve"]).await;
+
+    let (code, out, err) = run(&["logs", "1"]).await;
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.contains("agent transcript 1"), "{err}");
+    assert_eq!(run(&["logs", "2"]).await.1, "hello\n[redacted]\n");
+    assert_eq!(run(&["logs", "9"]).await.0, 1);
+}
+
+#[tokio::test]
+async fn a_command_outside_a_session_is_refused() {
+    let (out, err) = (Capture::default(), Capture::default());
+    let command = JobCommand::new(Settings { max_log_bytes: 1 });
+    let code = command
+        .invoke(
+            Invocation::new(vec!["list".to_owned()], "/".into()),
+            CommandIo::new(out.clone(), err.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!((code, out.text().as_str()), (1, ""));
+    assert_eq!(err.text(), "job: no session is hosting this command\n");
+}
+
+#[test]
+fn a_read_only_session_is_offered_the_command() {
+    let command = JobCommand::new(Settings { max_log_bytes: 1 });
+    assert!(command.honors_read_only());
+    let spec = command.spec();
+    for told in [
+        "--only agents|commands",
+        "agent stop",
+        "agent\ntranscript <id>",
+    ] {
+        assert!(spec.help.contains(told), "{told}");
+    }
+}
 
 fn parse(args: &[&str]) -> std::result::Result<Request, String> {
     parse_command(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
@@ -61,6 +285,7 @@ fn wake_output_reports_armed_settled_and_unverified_without_false_claims() {
     let redact = |text: &str| text.replace("secret", "[redacted]");
     let outcome = manager::WakeOutcome::Armed {
         jobs: vec!["1".to_owned()],
+        agents: vec!["4".to_owned()],
         settled: vec![exited.clone()],
         unverified: vec![servo_agent_sdk::BackgroundUnverified::new(
             "3",
@@ -69,7 +294,7 @@ fn wake_output_reports_armed_settled_and_unverified_without_false_claims() {
     };
     assert_eq!(
         wake_output(outcome, &redact),
-        "wake armed for 1\nexited 0\nunverified background job 3 was not armed: [redacted] why\n"
+        "wake armed for 1, agent 4\nexited 0\nunverified background job 3 was not armed: [redacted] why\n"
     );
     exited.unverified = Some("token=secret".to_owned());
     let outcome = manager::WakeOutcome::Settled {
@@ -81,15 +306,34 @@ fn wake_output_reports_armed_settled_and_unverified_without_false_claims() {
         "unverified: token=[redacted]\n"
     );
     assert_eq!(
-        wake_output(manager::WakeOutcome::NothingRunning, &redact),
+        wake_output(manager::WakeOutcome::NothingRunning(None), &redact),
         "no background jobs are running\n"
     );
 }
 
 #[test]
-fn list_takes_no_arguments() {
-    assert_eq!(parse(&["list"]).unwrap(), Request::List);
-    assert!(parse(&["list", "x"]).is_err());
+fn list_takes_one_kind_and_nothing_else() {
+    let agents = Some(BackgroundKind::Agent);
+    let commands = Some(BackgroundKind::Command);
+    assert_eq!(parse(&["list"]).unwrap(), Request::List { only: None });
+    assert_eq!(
+        parse(&["list", "--only", "agents"]).unwrap(),
+        Request::List { only: agents }
+    );
+    assert_eq!(
+        parse(&["list", "--only=commands"]).unwrap(),
+        Request::List { only: commands }
+    );
+    for bad in [
+        vec!["list", "x"],
+        vec!["list", "--only", "agents", "x"],
+        vec!["list", "--only", "agents", "--only", "agents"],
+        vec!["list", "--only", "Agents"],
+        vec!["list", "--only"],
+        vec!["list", "--kind", "agents"],
+    ] {
+        assert!(parse(&bad).is_err(), "{bad:?}");
+    }
     assert!(parse(&[]).is_err());
     assert!(parse(&["bogus"]).is_err());
 }
@@ -181,12 +425,37 @@ fn wake_defaults_to_all_and_accepts_any_or_one_job_id() {
 }
 
 #[test]
+fn wake_narrows_all_and_any_to_one_kind_on_either_side_of_the_selector() {
+    let selector = |args: &[&str]| match parse(args).unwrap() {
+        Request::Wake { selector } => selector,
+        other => panic!("expected a wake, got {other:?}"),
+    };
+    let agents = BackgroundKind::Agent;
+    let commands = BackgroundKind::Command;
+    assert_eq!(
+        selector(&["wake", "--only", "agents"]),
+        BackgroundWake::AllOf(agents)
+    );
+    assert_eq!(
+        selector(&["wake", "--only", "commands", "all"]),
+        BackgroundWake::AllOf(commands)
+    );
+    assert_eq!(
+        selector(&["wake", "any", "--only=agents"]),
+        BackgroundWake::AnyOf(agents)
+    );
+}
+
+#[test]
 fn wake_refuses_extra_selectors_and_options() {
     for bad in [
         vec!["wake", "1", "2"],
         vec!["wake", "all", "1"],
         vec!["wake", "--bogus"],
         vec!["wake", "--timeout", "1"],
+        vec!["wake", "1", "--only", "commands"],
+        vec!["wake", "--only", "agents", "1"],
+        vec!["wake", "any", "--only", "1"],
     ] {
         assert!(parse(&bad).is_err(), "{bad:?}");
     }
@@ -205,8 +474,21 @@ fn kill_takes_exactly_one_id() {
 
 #[test]
 fn slash_lists_by_default_and_never_starts() {
-    assert_eq!(parse_slash_tokens(&[]).unwrap(), SlashRequest::List);
-    assert_eq!(parse_slash_tokens(&["list"]).unwrap(), SlashRequest::List);
+    assert_eq!(
+        parse_slash_tokens(&[]).unwrap(),
+        SlashRequest::List { only: None }
+    );
+    assert_eq!(
+        parse_slash_tokens(&["list"]).unwrap(),
+        SlashRequest::List { only: None }
+    );
+    assert_eq!(
+        parse_slash_tokens(&["list", "--only", "agents"]).unwrap(),
+        SlashRequest::List {
+            only: Some(BackgroundKind::Agent)
+        }
+    );
+    assert!(parse_slash_tokens(&["list", "--only", "1"]).is_err());
     assert_eq!(
         parse_slash_tokens(&["logs", "1", "--tail", "4"]).unwrap(),
         SlashRequest::Logs {

@@ -917,6 +917,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             no_stream: false,
             quiet: true,
             commands: None,
+            agent: None,
             model: Some("local/llama".to_owned()),
             effort: None,
             resume: None,
@@ -1301,6 +1302,29 @@ fn an_agent_bash_call_cannot_ask_for_a_worktree() {
     let human = help(HelpTopic::Run, Access::Human);
     assert!(human.contains("--worktree[=<name>]"), "{human}");
     assert!(human.contains("--no-worktree"), "{human}");
+}
+
+#[test]
+fn a_run_follows_one_agent_definition() {
+    assert_eq!(run_of(&["run", "x"]).agent, None);
+    for argv in [
+        &["run", "--agent", "reviewer", "x"][..],
+        &["run", "x", "--agent=reviewer"][..],
+    ] {
+        let args = run_of(argv);
+        assert_eq!(args.agent.as_deref(), Some("reviewer"));
+        assert_eq!(args.task, Task::Text("x".to_owned()));
+        assert!(Access::AgentBash.denied(&invoke(argv).unwrap()).is_none());
+    }
+    let twice = invoke(&["run", "--agent", "a", "--agent", "b", "x"]).unwrap_err();
+    assert!(
+        twice.to_string().contains("one agent definition"),
+        "{twice}"
+    );
+    assert!(
+        invoke(&["run", "x", "--agent"]).is_err(),
+        "a name is needed"
+    );
 }
 
 #[test]

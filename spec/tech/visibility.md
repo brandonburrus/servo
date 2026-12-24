@@ -185,6 +185,8 @@ The right side of the title row gains two figures, with cost last, at the edge:
 - **Line counts** are the session view's added and removed lines. They are left out when they
   are zero or when that view is not available. They are counted again after each command.
 - **When the row is narrow**, line counts go first, then the token counts, then cost.
+- They are the `lines` and `cost` components of the [title row](title-and-status-rows.md), and join its
+  default right group as `["lines", "tokens", "cost"]`.
 - Money is written as `servo usage` writes it: four places under a dollar, two from there up.
 
 ## Notifications

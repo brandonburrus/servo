@@ -1,0 +1,329 @@
+use serde_json::json;
+
+use super::*;
+use crate::testing::{Stage, agents, definition, fake};
+
+/// The options `args` are, each value taken from the next argument when it is not
+/// written after an `=`.
+fn options(args: &[&str]) -> Result<Options, String> {
+    let mut options = Options::default();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        options.take(arg, || args.next().map(|arg| (*arg).to_owned()))?;
+    }
+    options.check()?;
+    Ok(options)
+}
+
+fn refusal(result: Result<ChildSpec>) -> String {
+    match result {
+        Err(Error::Invalid(said)) => said,
+        other => panic!("{other:?} is not a refusal"),
+    }
+}
+
+#[test]
+fn every_option_is_read_in_both_spellings() {
+    let spaced = options(&[
+        "--agent",
+        "reviewer",
+        "--name",
+        "first look",
+        "--model",
+        "a/b",
+        "--effort",
+        "high",
+        "--read-only",
+        "--max-requests",
+        "3",
+        "--max-tokens",
+        "900",
+        "--max-cost",
+        "0.5",
+    ])
+    .unwrap();
+    let joined = options(&[
+        "--agent=reviewer",
+        "--name=first look",
+        "--model=a/b",
+        "--effort=high",
+        "--read-only",
+        "--max-requests=3",
+        "--max-tokens=900",
+        "--max-cost=0.5",
+    ])
+    .unwrap();
+    assert_eq!(spaced, joined);
+    assert_eq!(spaced.agent.as_deref(), Some("reviewer"));
+    assert_eq!(spaced.name.as_deref(), Some("first look"));
+    assert_eq!(spaced.model.as_deref(), Some("a/b"));
+    assert_eq!(spaced.effort, Some(ReasoningEffort::parse("high").unwrap()));
+    assert!(spaced.read_only && !spaced.worktree && !spaced.fork);
+    assert_eq!(spaced.limits.requests, Some(3));
+    assert_eq!(spaced.limits.tokens, Some(900));
+    assert_eq!(spaced.limits.cost_micros, Some(500_000));
+    assert!(options(&["--worktree"]).unwrap().worktree);
+    assert!(options(&["--fork"]).unwrap().fork);
+}
+
+#[test]
+fn an_option_that_cannot_be_read_says_which_and_why() {
+    for (args, said) in [
+        (vec!["--bogus"], "unknown option --bogus"),
+        (vec!["--name"], "--name needs a value"),
+        (vec!["--name="], "--name needs a value"),
+        (
+            vec!["--name", "a\nb"],
+            "--name cannot contain control characters",
+        ),
+        (
+            vec!["--agent=a", "--agent=b"],
+            "--agent may be given only once",
+        ),
+        (vec!["--worktree=fix"], "--worktree takes no value"),
+        (
+            vec!["--effort", "very high"],
+            "reasoning effort very high must be a single token without spaces",
+        ),
+        (
+            vec!["--max-requests", "0"],
+            "--max-requests is 0, which is not a whole number of at least 1",
+        ),
+        (
+            vec!["--max-tokens=1k"],
+            "--max-tokens is 1k, which is not a whole number of at least 1",
+        ),
+        (
+            vec!["--max-cost=-1"],
+            "--max-cost is -1, which is not an amount of US dollars above 0",
+        ),
+        (
+            vec!["--max-cost=inf"],
+            "--max-cost is inf, which is not an amount of US dollars above 0",
+        ),
+    ] {
+        assert_eq!(options(&args).unwrap_err(), said, "{args:?}");
+    }
+}
+
+#[test]
+fn options_that_contradict_each_other_are_refused() {
+    for with in ["--agent=a", "--model=a/b", "--effort=low"] {
+        let said = options(&["--fork", with]).unwrap_err();
+        assert!(said.starts_with("--fork keeps"), "{said}");
+    }
+    assert!(options(&["--fork", "--read-only", "--name=x"]).is_ok());
+    assert_eq!(
+        options(&["--worktree", "--read-only"]).unwrap_err(),
+        "--worktree cannot be combined with --read-only"
+    );
+}
+
+#[test]
+fn an_agent_with_no_options_gets_the_settings_and_its_parents_commands() {
+    let agents = agents(
+        json!({"max_depth": 3, "max_running": 5, "limits": {"requests": 9}}),
+        Vec::new(),
+    );
+    let spec = agents
+        .spec(&fake(0), Options::default(), "look".to_owned())
+        .unwrap();
+    assert_eq!(spec.task, "look");
+    assert_eq!(spec.max_depth, 3);
+    assert_eq!(spec.max_running, Some(5));
+    assert_eq!(spec.limits.requests, Some(9));
+    assert_eq!(spec.commands, CommandFilter::All);
+    assert_eq!(spec.label, None);
+    assert_eq!(spec.definition, None);
+    assert_eq!(spec.model, None);
+    assert!(!spec.fork && !spec.worktree && !spec.read_only);
+    assert!(!spec.allow_unenforced_read_only);
+}
+
+#[test]
+fn a_definition_sets_the_agent_up() {
+    let mut reviewer = definition("reviewer");
+    reviewer.model = Some("a/b".to_owned());
+    reviewer.effort = Some(ReasoningEffort::parse("low").unwrap());
+    reviewer.commands = Some(vec!["mcp-*".to_owned()]);
+    reviewer.read_only = true;
+    reviewer.skills = vec!["review".to_owned()];
+    let agents = agents(json!({"allow_unenforced_read_only": true}), vec![reviewer]);
+    let spec = agents
+        .spec(
+            &fake(0),
+            options(&["--agent=reviewer"]).unwrap(),
+            "look".to_owned(),
+        )
+        .unwrap();
+    assert_eq!(spec.instructions.as_deref(), Some("Work as reviewer."));
+    assert_eq!(spec.skills, ["review"]);
+    assert_eq!(spec.model.as_deref(), Some("a/b"));
+    assert_eq!(
+        spec.effort.as_ref().map(ReasoningEffort::as_str),
+        Some("low")
+    );
+    assert_eq!(
+        spec.commands,
+        CommandFilter::Globs(vec!["mcp-*".to_owned()])
+    );
+    assert!(spec.read_only && spec.allow_unenforced_read_only);
+    let recorded = spec.definition.unwrap();
+    assert_eq!(recorded.name, "reviewer");
+    assert_eq!(recorded.sha256.as_str(), "abc");
+}
+
+#[test]
+fn an_option_wins_over_the_definition_and_the_definition_over_the_settings() {
+    let mut worker = definition("worker");
+    worker.model = Some("a/b".to_owned());
+    worker.effort = Some(ReasoningEffort::parse("low").unwrap());
+    worker.limits.requests = Some(20);
+    worker.limits.tokens = Some(200);
+    let agents = agents(
+        json!({"limits": {"requests": 30, "tokens": 300, "cost": 3}}),
+        vec![worker],
+    );
+    let spec = agents
+        .spec(
+            &fake(0),
+            options(&[
+                "--agent=worker",
+                "--model=c/d",
+                "--effort=high",
+                "--max-requests=10",
+                "--worktree",
+                "--name=mine",
+            ])
+            .unwrap(),
+            "work".to_owned(),
+        )
+        .unwrap();
+    assert_eq!(spec.model.as_deref(), Some("c/d"));
+    assert_eq!(
+        spec.effort.as_ref().map(ReasoningEffort::as_str),
+        Some("high")
+    );
+    assert_eq!(spec.limits.requests, Some(10));
+    assert_eq!(spec.limits.tokens, Some(200));
+    assert_eq!(spec.limits.cost_micros, Some(3_000_000));
+    assert!(spec.worktree);
+    assert_eq!(spec.label.as_deref(), Some("mine"));
+}
+
+#[test]
+fn a_short_model_name_is_looked_up_and_never_guessed() {
+    let mut helper = definition("helper");
+    helper.model = Some("sonnet".to_owned());
+    let known = agents(
+        json!({"models": {"sonnet": "anthropic/claude-sonnet-5-6"}}),
+        vec![helper.clone()],
+    );
+    assert_eq!(
+        known.defined("helper", None).unwrap().model.as_deref(),
+        Some("anthropic/claude-sonnet-5-6")
+    );
+    let unknown = agents(json!({}), vec![helper]);
+    assert_eq!(
+        refusal(unknown.defined("helper", None)),
+        "the agent definition helper asks for the model sonnet, which has no provider; set \
+         agents.models.sonnet to a provider/model"
+    );
+    // A model named by hand is asked, so what the definition says does not matter.
+    let named = unknown.defined("helper", Some("a/b".to_owned())).unwrap();
+    assert_eq!(named.model.as_deref(), Some("a/b"));
+}
+
+#[test]
+fn a_file_that_is_no_definition_says_so_when_it_is_asked_for() {
+    let mut some = agents(json!({}), vec![definition("one")]);
+    some.catalog.ignored = vec![crate::catalog::Ignored {
+        path: "/agents/typo.md".into(),
+        problem: "read_only must be true or false".to_owned(),
+        name: None,
+    }];
+    assert_eq!(
+        refusal(some.defined("typo", None)),
+        "/agents/typo.md is not an agent definition: read_only must be true or false"
+    );
+}
+
+#[test]
+fn an_unknown_definition_is_refused_with_the_ones_there_are() {
+    let some = agents(json!({}), vec![definition("one"), definition("two")]);
+    assert_eq!(
+        refusal(some.defined("three", None)),
+        "no agent definition is called three; there is one, two"
+    );
+    assert_eq!(
+        refusal(agents(json!({}), Vec::new()).defined("three", None)),
+        "no agent definition is called three, and there are no others"
+    );
+}
+
+#[test]
+fn an_agent_at_the_depth_limit_is_not_offered_the_command() {
+    let mut globbed = definition("globbed");
+    globbed.commands = Some(vec!["*".to_owned()]);
+    let agents = agents(json!({"max_depth": 2}), vec![globbed]);
+    let commands = |depth: u8, args: &[&str]| {
+        agents
+            .spec(&fake(depth), options(args).unwrap(), "t".to_owned())
+            .unwrap()
+            .commands
+    };
+    assert!(commands(0, &[]).allows("agent"));
+    assert!(commands(0, &["--agent=globbed"]).allows("agent"));
+    for args in [&[][..], &["--agent=globbed"]] {
+        let commands = commands(1, args);
+        assert!(!commands.allows("agent"), "{args:?}");
+        assert!(commands.allows("skill"), "{args:?}");
+    }
+    // Its prompt is a copy that lists the command, so it is refused when it calls.
+    assert!(commands(1, &["--fork"]).allows("agent"));
+}
+
+#[test]
+fn a_session_at_the_depth_limit_cannot_start_one() {
+    let start = |settings, depth| {
+        agents(settings, Vec::new()).spec(&fake(depth), Options::default(), "t".to_owned())
+    };
+    assert_eq!(
+        refusal(start(json!({}), 2)),
+        "this session is 2 below the top one and agents.max_depth is 2, so it cannot start an \
+         agent"
+    );
+    assert!(refusal(start(json!({"max_depth": 0}), 0)).contains("agents.max_depth is 0"));
+    // The deepest a session can be, where one more would not fit in the count.
+    assert!(start(json!({"max_depth": 255}), 255).is_err());
+    assert!(start(json!({"max_depth": 255}), 254).is_ok());
+}
+
+#[test]
+fn a_read_only_agent_gets_no_worktree_however_each_was_asked_for() {
+    let mut isolated = definition("isolated");
+    isolated.worktree = true;
+    let agents = agents(json!({}), vec![isolated]);
+    let said = "a read-only agent cannot have a worktree";
+    let both = options(&["--agent=isolated", "--read-only"]).unwrap();
+    assert_eq!(refusal(agents.spec(&fake(0), both, "t".to_owned())), said);
+    let parent = Stage {
+        read_only: true,
+        ..Stage::default()
+    };
+    let inherited = options(&["--worktree"]).unwrap();
+    assert_eq!(
+        refusal(agents.spec(&parent, inherited, "t".to_owned())),
+        said
+    );
+}
+
+#[test]
+fn the_caution_starts_past_the_setting_and_counts_the_ones_still_queued() {
+    let agents = agents(json!({}), Vec::new());
+    assert_eq!(agents.caution(AgentLoad::new(4, 0)), None);
+    assert_eq!(
+        agents.caution(AgentLoad::new(4, 1)).as_deref(),
+        Some("5 agents are running or queued; each adds its own context and cost")
+    );
+}

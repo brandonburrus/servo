@@ -91,6 +91,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         servo_agent_plugin_worktree::plugin(),
         servo_agent_plugin_checkpoints::plugin(),
         servo_agent_plugin_jobs::plugin(),
+        servo_agent_plugin_agents::plugin(),
         servo_agent_plugin_btw::plugin(),
     ];
     plugins.extend(tui());

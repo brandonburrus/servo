@@ -115,7 +115,7 @@ impl SlashCommand for Help {
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and quit at
 /// the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 25] = [
+const LISTED: [&str; 26] = [
     "new",
     "resume",
     "fork",
@@ -127,6 +127,7 @@ const LISTED: [&str; 25] = [
     "worktree",
     "branch",
     "undo",
+    "agents",
     "btw",
     "compact",
     "plugin",
@@ -1871,6 +1872,20 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// The instant a stamp names, in milliseconds since the epoch, to take one from another.
+pub(crate) fn millis_of(stamp: &str) -> Option<i64> {
+    let (day, clock) = stamp.strip_suffix('Z')?.split_once('T')?;
+    let numbers = |text: &str, between: char| -> Option<[i64; 3]> {
+        let parts: Option<Vec<i64>> = text.split(between).map(|part| part.parse().ok()).collect();
+        parts?.try_into().ok()
+    };
+    let [year, month, date] = numbers(day, '-')?;
+    let (clock, millis) = clock.split_once('.')?;
+    let [hours, minutes, seconds] = numbers(clock, ':')?;
+    let seconds = days(year, month, date) * 86_400 + hours * 3_600 + minutes * 60 + seconds;
+    Some(seconds * 1_000 + millis.parse::<i64>().ok()?)
+}
+
 /// `/model`: which model this session asks.
 struct Model;
 
@@ -2054,6 +2069,10 @@ pub(crate) async fn running(session: &dyn SessionHandle) -> bool {
 
 /// The name `/keybinds` is routed by: the surface opens its own screen for it.
 pub(crate) const KEYBINDS: &str = "keybinds";
+
+/// The name `/agents` is routed by. With nothing after it the surface opens its own
+/// screen; with anything after it, the command a plugin registered answers.
+pub(crate) const AGENTS: &str = "agents";
 
 /// `/keybinds`: every key this surface answers, searchable and changeable.
 struct Keybinds;
@@ -2840,7 +2859,8 @@ impl SlashCommand for Quit {
     }
 
     fn details(&self) -> &str {
-        "Closes the session, so resuming it later picks up where you left off."
+        "Closes the session, so resuming it later picks up where you left off. While a turn, \
+         an agent, or a background job is still going, it asks first whether to stop them."
     }
 
     async fn run(

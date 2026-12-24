@@ -208,6 +208,28 @@ fn the_index_line_and_help_explain_the_window_and_the_meter_to_a_cold_reader() {
     }
 }
 
+/// Trimming its own context changes the session's log and nothing of the project.
+#[tokio::test]
+async fn a_read_only_session_can_edit_its_context() {
+    assert!(ContextCommand.honors_read_only());
+    let session = Holds::new(info());
+    let argv = ["drop", "msg_1"].map(str::to_owned).to_vec();
+    let invocation = Invocation::new(argv, PathBuf::from("/tmp"))
+        .with_session(session.clone())
+        .with_read_only(true);
+
+    let code = ContextCommand
+        .invoke(
+            invocation,
+            CommandIo::new(Capture::default(), Capture::default()),
+        )
+        .await
+        .expect("the command runs");
+
+    assert_eq!(code, 0);
+    assert_eq!(session.made().len(), 1);
+}
+
 #[tokio::test]
 async fn usage_reports_the_tokens_the_window_and_every_message() {
     let ran = run(&["usage"], Some(Holds::new(info()))).await;

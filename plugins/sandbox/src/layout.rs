@@ -321,6 +321,29 @@ pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
     patterns
 }
 
+/// What a read-only session may not write: the checkout `workspace` is in, and what
+/// it shares with the repository's other checkouts. For a linked worktree that is the
+/// main checkout, or the git directory alone when the repository is bare.
+///
+/// A `.git` file is only a claim about where that is, but a false one closes more.
+fn project_roots(workspace: &Path) -> Vec<PathBuf> {
+    let checkout = workspace
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(workspace);
+    let mut roots = vec![checkout.to_path_buf()];
+    for dir in git_write_roots(checkout) {
+        let root = match dir.parent() {
+            Some(main) if dir.ends_with(".git") => main.to_path_buf(),
+            _ => dir,
+        };
+        if !roots.iter().any(|known| root.starts_with(known)) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
 /// `path` and every folder above it, none of which may be renamed or removed: a
 /// rule names a path, so moving what holds it would take it out from under the
 /// rule. A grant can make any of those folders writable.
@@ -367,7 +390,11 @@ impl Layout {
         let redirected =
             (workspace != past_system_links(&context.workspace)).then(|| workspace.clone());
         let own_session = context.session_dir.as_ref().map(|path| normalized(path));
-        let history = linked_worktree_writes(&workspace);
+        let (history, project) = if context.read_only {
+            (Vec::new(), project_roots(&workspace))
+        } else {
+            (linked_worktree_writes(&workspace), Vec::new())
+        };
         let mut write_denied = Vec::new();
         let mut write_denied_entries = Vec::new();
         if let Some(session) = &own_session {
@@ -397,9 +424,10 @@ impl Layout {
         // The whole servo home holds host-owned state, including trust, keybinds,
         // session logs, and the runtime socket directory. Only the session's own
         // scratch directory and worktree are writable, and nothing under it is
-        // ever granted.
+        // ever granted. A read-only session writes no worktree either.
         let own_worktree = servo_home
             .as_ref()
+            .filter(|_| !context.read_only)
             .and_then(|home| own_worktree(&workspace, home));
         if let Some(servo_home) = &servo_home {
             let servo_home = normalized(servo_home);
@@ -411,6 +439,12 @@ impl Layout {
                 write_denied.push(path.clone());
             }
             push_entry_with_ancestors(&mut write_denied_entries, &path);
+        }
+        // Denied and not only left out of the writable paths: these denies come after
+        // any grant, and a grant is never offered inside one.
+        for path in project {
+            push_entry_with_ancestors(&mut write_denied_entries, &path);
+            write_denied.push(path);
         }
         // Pinning the directories keeps the working directory from being moved
         // away and back, which would swap the file under its rule.
@@ -464,7 +498,10 @@ impl Layout {
         }
         scratch.sort();
         scratch.dedup();
-        let mut writable = vec![workspace.clone()];
+        let mut writable = Vec::new();
+        if !context.read_only {
+            writable.push(workspace.clone());
+        }
         writable.extend(scratch.iter().cloned());
         writable.extend(history.iter().cloned());
         writable.dedup();

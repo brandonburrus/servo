@@ -25,6 +25,126 @@
       "description": "The JSON Schema an editor checks the file against.",
       "type": "string"
     },
+    "agents": {
+      "additionalProperties": false,
+      "description": "Subagents: the model's `agent` command, `/agents`, and agent definition files",
+      "properties": {
+        "allow_unenforced_read_only": {
+          "default": false,
+          "description": "Let an agent be read-only where nothing enforces it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "caution_at": {
+          "default": 4,
+          "description": "How many agents may be at work before starting one more says so.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "global_dirs": {
+          "description": "Folders of definition files for every project, absolute or under `~/`, searched in order. Replaces the default list; `[]` turns the scope off.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limits": {
+          "additionalProperties": false,
+          "description": "What an agent may spend when neither an option nor its definition says.",
+          "properties": {
+            "cost": {
+              "description": "Spend in USD.",
+              "exclusiveMinimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "requests": {
+              "description": "Model requests, one per round.",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tokens": {
+              "description": "Input plus output tokens, as the providers report them.",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "max_depth": {
+          "default": 2,
+          "description": "How far below the top session an agent may be. 0 turns agents off.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_running": {
+          "default": 8,
+          "description": "How many agents work at once. The rest wait in a queue.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "models": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The models that short names in definition files stand for, as `provider/model`.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "project_dirs": {
+          "description": "Folders of definition files within a project, relative to its root. Replaces the default list; `[]` turns the scope off.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "bash": {
       "additionalProperties": false,
       "description": "Limits for the `bash` tool.",
@@ -1419,7 +1539,7 @@
         },
         "transcript_verbosity": {
           "default": "condensed",
-          "description": "How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, and MCP tool calls fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible.",
+          "description": "How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible.",
           "enum": [
             "full",
             "condensed"

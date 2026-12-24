@@ -50,7 +50,7 @@ fn text_len(message: &Message) -> usize {
                 _ => 0,
             })
             .sum(),
-        Message::Developer { content } => content.len(),
+        Message::Developer { content } | Message::Report { content } => content.len(),
         Message::Assistant { blocks, .. } => blocks
             .iter()
             .map(|block| match block {
@@ -81,6 +81,7 @@ pub(crate) fn sized<'a>(
         let (role, bytes) = match message {
             Message::User { .. } => ("user", text_len(message)),
             Message::Developer { .. } => ("developer", text_len(message)),
+            Message::Report { .. } => ("report", text_len(message)),
             Message::Assistant { blocks, .. } => {
                 let mut arguments = 0;
                 for block in blocks {

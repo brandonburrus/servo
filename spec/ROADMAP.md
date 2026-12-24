@@ -84,7 +84,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M4 | Context and instructions | delivered | none |
 | M5 | Turn control and recovery | delivered | none |
 | M6 | Budgets and diagnostics | delivered | none |
-| M7 | Subagents | open | `F54` |
+| M7 | Subagents | delivered | none |
 | M8 | Permissions | open | `F38` |
 | M9 | Detached sessions | open | `F91`, `F136`, `F139`, `F154` |
 | M10 | Agent visibility | open | `F125` |
@@ -105,7 +105,6 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
-| [F54](roadmap/open/e05-plugins.md) | Subagents | P1 | M7 | `F5`, `F6` |
 | [F38](roadmap/open/e04-execution.md) | Command permissions | P1 | M8 | `F36`, `F37` |
 | [F91](roadmap/open/e02-cli.md) | Headless run contract extensions | P1 | M9 | `F18`, `F54` |
 | [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38`, `F91`, `F154` |
@@ -113,7 +112,7 @@ Every open feature, by priority, with deferred ones last:
 | [F154](roadmap/open/e03-tui.md) | Notifications | P1 | M9 | `F54` |
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54`, `F136` |
 | [F9](roadmap/open/e01-core.md) | Alternate providers | P2 | M11 | `S129` |
-| [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M11 | `S40`, `F87`, `F92` |
+| [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M11 | `F87`, `F92` |
 | [F98](roadmap/open/e05-plugins.md) | Local model provider plugin (proposed) | P2 | M11 |  |
 | [F103](roadmap/open/e02-cli.md) | Provider management | P2 | M11 | `F13`, `F89`, `F9`, `F126` |
 | [F124](roadmap/open/e04-execution.md) | Model-decided permissions | P2 | M11 | `F38` |
@@ -175,7 +174,7 @@ Each count links to the file that holds those features:
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [12](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [10](roadmap/open/e03-tui.md) | [16](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [4](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [1](roadmap/open/e08-web.md) | 0 |

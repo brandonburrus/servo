@@ -3,16 +3,16 @@ type: Architecture Decision Record
 title: "ADR-0056: A subagent is a background job backed by a child session, and budgets cover the whole tree"
 description: "The host's background service holds child sessions beside processes, so agents share job IDs, waking, stopping, and cleanup; agents always report back, and a session's limits cover everything it started."
 tags: [spec, adr, agents, jobs, budgets]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
 # ADR-0056: A subagent is a background job backed by a child session, and budgets cover the whole tree
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0029](0029-publish-the-budgeting-plugin.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
+**Amends**: [ADR-0015](0015-macos-containment-policy-and-egress.md) · [ADR-0029](0029-publish-the-budgeting-plugin.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
 
 ## Context
 
@@ -86,8 +86,15 @@ every session is budgeted alone, so a limit on the parent does not bound what it
   their format.
 - **The model can now cause host-side git commands**, so those run with repository hooks off,
   and those that run the repository's filters run in the sandbox.
-- The log's schema version goes up for the new event kinds.
-- A new published crate, `servo-agent-plugin-agents`, joins the set when it ships.
+- The log's schema version went up to 5 for the new event kinds.
+- A new published crate, `servo-agent-plugin-agents`, joins the set at the next release.
+- **Trust covers definitions.** The content digest of
+  [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md) takes in the Markdown files
+  directly in `agents/` under the tool folders a definition is read from. A project that has some
+  is asked to be trusted again once.
+- **The `macos` executor has a read-only form.** It denies writes to the whole checkout after every
+  grant, and for a linked worktree to the main checkout too, which
+  [ADR-0015](0015-macos-containment-policy-and-egress.md) does not describe.
 
 ## Revisit When
 

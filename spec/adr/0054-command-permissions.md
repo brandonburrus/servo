@@ -241,8 +241,8 @@ default changes.
   subagents have a defined way to ask.
 - **Harder**: a new step on every command, a parser in core, and in `auto` a model request
   before each command no rule settles.
-- **Order**: rules, `manual`, and a child's questions land with subagents (`F54`). `auto`
-  and Jev (`F124`) land after the provider work.
+- **Order**: rules, `manual`, and a child's questions land after subagents (`F54`), which
+  shipped without them. `auto` and Jev (`F124`) land after the provider work.
 
 ## Revisit When
 

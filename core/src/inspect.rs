@@ -100,7 +100,8 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
         };
         match &event.payload {
             EventPayload::UserMessage { msg_id, .. }
-            | EventPayload::DeveloperMessage { msg_id, .. } => {
+            | EventPayload::DeveloperMessage { msg_id, .. }
+            | EventPayload::AgentReport { msg_id, .. } => {
                 ledger.open(&held, msg_id, event, seq);
             }
             EventPayload::ShellFinished {

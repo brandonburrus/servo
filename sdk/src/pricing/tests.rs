@@ -644,3 +644,17 @@ fn cloning_a_catalog_shares_it_and_cloned_catalogs_compare_equal() {
     assert!(Arc::ptr_eq(&one.providers, &two.providers));
     assert_eq!(one, two);
 }
+
+/// The rates are the ones `cost_usd` uses, with the cache's share of the input at its
+/// own.
+#[test]
+fn a_usage_costs_each_part_of_it_at_its_own_rate_in_exact_units() {
+    let price = Pricing::new(rates(1.0, 10.0, Some(0.1), Some(2.0)));
+    // 0.5M fresh at $1, 0.4M cached at $0.10, 0.1M written at $2, and 0.1M out at $10.
+    let usage = Usage::new(1_000_000, 100_000, Some(400_000), Some(100_000));
+    assert_eq!(price.cost_of(usage), 1_740_000_000_000);
+    assert_eq!(price.cost_of(Usage::default()), 0);
+    // More cached than was sent is all of it cached.
+    let bad = Usage::new(1_000_000, 0, Some(9_000_000), Some(9_000_000));
+    assert_eq!(price.cost_of(bad), 100_000_000_000);
+}

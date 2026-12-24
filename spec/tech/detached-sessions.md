@@ -97,11 +97,13 @@ Still running: 1 turn, 2 agents, 1 job
 
 Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves.
 
+Today it asks whenever a turn, a `!` command, an agent, or a job is going, with Stop and Cancel. The
+Detach row comes with this design.
+
 ### When the terminal is lost
 
-A closed window, a dropped SSH connection, or a killed client is not a `/quit`. Today the hangup signal
-takes the same path as `/quit`, so it needs its own, or it would ask a question nobody sees. The user
-sets what happens, once no other surface is attached:
+A closed window, a dropped SSH connection, or a killed client is not a `/quit`, and never asks. Today
+it ends the session. The user sets what happens, once no other surface is attached:
 
 ```jsonc
 "session": { "on_disconnect": "detach" }   // "detach", "finish_turn", or "stop"
@@ -273,8 +275,9 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | Config, plugins, worktrees, and models, for slash commands | Host | Never offered |
 | Child sessions, hooks, plugin folders, redaction | Host | Never offered |
 
-- **Every call can name an agent** of the session, so `/agents` can open one, message it, and stop it. *Later*,
-  with agents (`F54`), and before the first host ships: an older host would take such a call for the session's own.
+- **Every call can name an agent** of the session, so `/agents` can open one, message it, and stop it. *Later*
+  (`F136`): agents exist (`F54`), and the connection does not carry them yet. It has to before the first host
+  ships, because an older host would take such a call for the session's own.
 - **The host reads status lines and decorations**, and sends one only when it changes. A client animates
   by itself.
 - **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,

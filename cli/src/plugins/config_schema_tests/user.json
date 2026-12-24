@@ -105,6 +105,16 @@
     "instruction_files": { "enabled": false }
   },
   "skills": { "global_dirs": ["~/skills"], "project_dirs": [".servo/skills"] },
+  "agents": {
+    "max_depth": 1,
+    "caution_at": 2,
+    "max_running": 4,
+    "limits": { "requests": 50, "tokens": 500000, "cost": 1.5 },
+    "models": { "small": "openai/gpt-5-mini" },
+    "allow_unenforced_read_only": false,
+    "global_dirs": ["~/agents"],
+    "project_dirs": [".servo/agents"]
+  },
   "mcp": {
     "servers": {
       "local": {

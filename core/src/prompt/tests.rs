@@ -474,6 +474,34 @@ async fn sections_say_where_each_block_stands() {
     assert_eq!(joined.join("\n\n"), prompt.text());
 }
 
+/// What the host adds for an agent is named like what a plugin adds.
+#[tokio::test]
+async fn a_block_the_host_added_has_a_section() {
+    let about = HostBlock {
+        id: "agent.about".to_owned(),
+        order: 1_000,
+        text: "You are an agent.".to_owned(),
+    };
+    let prompt = render_with_blocks(
+        &env(),
+        &Contributions::default(),
+        &[],
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Some("chosen"),
+        &[about],
+    )
+    .await;
+
+    assert_eq!(
+        blocks(&prompt),
+        [
+            (CORE_BASE, "chosen"),
+            ("agent.about", "You are an agent."),
+            (CORE_BASE, CLOSING)
+        ]
+    );
+}
+
 /// A block with nothing in it has no line to name, so it has no section.
 #[tokio::test]
 async fn a_block_with_no_text_has_no_section() {

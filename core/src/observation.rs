@@ -294,6 +294,36 @@ impl<'a> Observation<'a> {
                 .content(Some("content"), Some("servo.content.developer"), || {
                     content.as_str()
                 }),
+            EventPayload::AgentReport {
+                msg_id,
+                content,
+                agents,
+            } => new("agent.report", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("agent_count", agents.len() as u64)
+                .log("chars", content.chars().count() as u64)
+                .content(Some("content"), Some("servo.content.agent_report"), || {
+                    content.as_str()
+                }),
+            EventPayload::AgentQueued { id, label, spec } => new("agent.queued", LogLevel::Info)
+                .log("agent_id", id.as_str())
+                .content(Some("label"), None, || label.as_str())
+                .log("read_only", spec.read_only)
+                .log("fork", spec.fork)
+                .log("worktree", spec.worktree.is_some())
+                .content(Some("task"), None, || spec.task.as_str()),
+            EventPayload::AgentEnded {
+                id,
+                state,
+                child_id,
+                turn,
+                reported,
+            } => new("agent.ended", LogLevel::Info)
+                .log("agent_id", id.as_str())
+                .log("state", state.as_str())
+                .log("child_id", child_id.as_ref().map(|id| id.as_str()))
+                .log("turn_id", turn.as_ref().map(|id| id.as_str()))
+                .log("reported", *reported),
             // A name is something a person typed, so it is a count unless content
             // is allowed, as a user message is.
             EventPayload::SessionRenamed { title, .. } => new("session.renamed", LogLevel::Info)
