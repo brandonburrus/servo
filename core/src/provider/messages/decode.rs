@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
     ApiError, CallId, EndpointSecrets, FinishReason, ModelDelta, ProviderError, ProviderOpaque,
-    ReasoningDelta, Result, ServedBy, TextDelta, Usage,
+    ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
 };
 
 use crate::provider::http::{self, label};
@@ -309,6 +309,7 @@ fn thought(index: u32, text: String, opaque: Option<Value>, out: &mut Vec<ModelD
     if !text.is_empty() || opaque.is_some() {
         out.push(ModelDelta::Reasoning(
             ReasoningDelta::new(text)
+                .with_field(Some(ReasoningField::Native))
                 .with_block(Some(index))
                 .with_opaque(opaque.map(ProviderOpaque::new)),
         ));

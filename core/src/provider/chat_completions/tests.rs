@@ -3913,12 +3913,16 @@ mod dialect {
 
     /// A thought the endpoint sent as `reasoning`, as the transcript holds it.
     fn from_reasoning(text: &str) -> Message {
+        arrived(text, servo_agent_sdk::ReasoningField::Reasoning)
+    }
+
+    fn arrived(text: &str, field: servo_agent_sdk::ReasoningField) -> Message {
         let mut message = assistant(Some(text), None);
         if let Message::Assistant {
             reasoning_field, ..
         } = &mut message
         {
-            *reasoning_field = Some(servo_agent_sdk::ReasoningField::Reasoning);
+            *reasoning_field = Some(field);
         }
         message
     }
@@ -3935,6 +3939,27 @@ mod dialect {
                 "{text:?}"
             );
         }
+    }
+
+    /// Thinking from another API goes only to an endpoint that names a shape for it.
+    #[test]
+    fn a_thought_from_another_api_needs_a_declared_echo() {
+        let thought = || arrived("counting", servo_agent_sdk::ReasoningField::Native);
+        let echo_of = |echo| {
+            let mut dialect = Dialect::default();
+            dialect.reasoning_echo = echo;
+            let body = body(&with_assistant(thought(), dialect));
+            let message = &body["messages"][2];
+            ["reasoning_content", "reasoning", "reasoning_details"]
+                .map(|field| message.get(field).cloned())
+        };
+        let counting = Some(json!("counting"));
+        assert_eq!(echo_of(ReasoningEcho::Undeclared), [None, None, None]);
+        assert_eq!(
+            echo_of(ReasoningEcho::ReasoningContent),
+            [counting, None, None]
+        );
+        assert_eq!(echo_of(ReasoningEcho::None), [None, None, None]);
     }
 
     /// A request to a `reasoning_content` endpoint keeps the bytes it had.

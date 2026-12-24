@@ -765,15 +765,19 @@ pub enum ReasoningEcho {
     None,
 }
 
-/// The wire field a reply's reasoning text arrived in, recorded only when that
-/// was not `reasoning_content`. A log written before the field existed holds only
+/// Where a reply's reasoning text arrived, recorded only when that was not a
+/// `reasoning_content` field. A log written before this existed holds only
 /// `reasoning_content` text, so absent means exactly that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ReasoningField {
+    /// The `reasoning` field of Chat Completions.
     Reasoning,
+    /// The form an API other than Chat Completions has for its model's thinking.
+    /// It has no place in a request to an endpoint that names no shape for it.
+    Native,
 }
 
 /// The places the wire format of one API varies between endpoints, as the encoder
@@ -1155,7 +1159,7 @@ pub struct ReasoningDelta {
     /// endpoint that streams them beside the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Vec<Value>>,
-    /// The field `text` arrived in, when not `reasoning_content`.
+    /// Where `text` arrived, when not in `reasoning_content`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<ReasoningField>,
 }

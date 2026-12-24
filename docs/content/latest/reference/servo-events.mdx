@@ -240,6 +240,7 @@ the whole field left out when it sent none. `reasoning_details` is the endpoint'
 structured reasoning array, kept exactly as it arrived so a later request can echo it
 back unchanged, and present only when the reply had some. `reasoning_field` is
 `reasoning` when the thought arrived under that field instead of `reasoning_content`,
+`native` when it came from an API other than `chat_completions`, in that API's own form,
 and left out otherwise. A reply that ended in a refusal records the refusal as its
 text and `refusal` as `finish_reason`.
 

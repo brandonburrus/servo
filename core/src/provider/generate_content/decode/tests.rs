@@ -53,6 +53,7 @@ fn text(text: &str, block: u32, opaque: Option<ProviderOpaque>) -> ModelDelta {
 fn thought(text: &str, block: u32, opaque: Option<ProviderOpaque>) -> ModelDelta {
     ModelDelta::Reasoning(
         ReasoningDelta::new(text)
+            .with_field(Some(servo_agent_sdk::ReasoningField::Native))
             .with_block(Some(block))
             .with_opaque(opaque),
     )

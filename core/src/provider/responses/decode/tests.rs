@@ -131,7 +131,13 @@ fn a_reply_with_thinking_text_and_a_call_keeps_its_items_apart() {
     ]);
     ended.expect("ends");
     let opaque = |value: Value| Some(ProviderOpaque::new(value));
-    let thinks = |text: &str| ModelDelta::Reasoning(ReasoningDelta::new(text).with_block(Some(0)));
+    let thinks = |text: &str| {
+        ModelDelta::Reasoning(
+            ReasoningDelta::new(text)
+                .with_field(Some(servo_agent_sdk::ReasoningField::Native))
+                .with_block(Some(0)),
+        )
+    };
     let arguments = |text: &str| ModelDelta::ToolCall {
         index: 2,
         id: None,

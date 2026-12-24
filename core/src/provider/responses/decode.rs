@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use servo_agent_sdk::{
     ApiError, CallId, EndpointSecrets, FinishReason, ModelDelta, ProviderError, ProviderOpaque,
-    ReasoningDelta, Result, ServedBy, TextDelta, Usage,
+    ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
 };
 
 use crate::provider::http::{self, label};
@@ -249,7 +249,9 @@ impl Decoder {
         let text = format!("{}{text}", if opens_a_part { "\n\n" } else { "" });
         item.said.push_str(&text);
         out.push(ModelDelta::Reasoning(
-            ReasoningDelta::new(text).with_block(Some(index)),
+            ReasoningDelta::new(text)
+                .with_field(Some(ReasoningField::Native))
+                .with_block(Some(index)),
         ));
     }
 
@@ -324,7 +326,9 @@ impl Decoder {
                 if !rest.is_empty() {
                     self.items.entry(index).or_default().said.push_str(rest);
                     out.push(ModelDelta::Reasoning(
-                        ReasoningDelta::new(rest).with_block(Some(index)),
+                        ReasoningDelta::new(rest)
+                            .with_field(Some(ReasoningField::Native))
+                            .with_block(Some(index)),
                     ));
                 }
                 let said = self.items.get(&index).map_or("", |item| &item.said);

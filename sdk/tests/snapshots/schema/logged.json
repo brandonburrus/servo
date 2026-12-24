@@ -2421,10 +2421,18 @@
       "type": "string"
     },
     "ReasoningField": {
-      "description": "The wire field a reply's reasoning text arrived in, recorded only when that\nwas not `reasoning_content`. A log written before the field existed holds only\n`reasoning_content` text, so absent means exactly that.",
-      "type": "string",
-      "enum": [
-        "reasoning"
+      "description": "Where a reply's reasoning text arrived, recorded only when that was not a\n`reasoning_content` field. A log written before this existed holds only\n`reasoning_content` text, so absent means exactly that.",
+      "oneOf": [
+        {
+          "description": "The `reasoning` field of Chat Completions.",
+          "type": "string",
+          "const": "reasoning"
+        },
+        {
+          "description": "The form an API other than Chat Completions has for its model's thinking.\nIt has no place in a request to an endpoint that names no shape for it.",
+          "type": "string",
+          "const": "native"
+        }
       ]
     },
     "ReqId": {

@@ -17,6 +17,9 @@
   no `Api-Revision` header, which replaces the fixed revision. [Provider APIs](tech/provider-apis.md#interactions)
   now also covers how files, endings, and calls from other providers are sent, checked against
   Google's documentation, and which settings are refused.
+- A reply from an API other than `chat_completions` records `reasoning_field: "native"`, so its
+  thinking is not sent to a `chat_completions` endpoint that names no shape for it
+  ([providers](tech/providers.md)).
 
 ## 2026-12-23
 

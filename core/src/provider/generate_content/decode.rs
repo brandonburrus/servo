@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
     ApiError, CallId, EndpointSecrets, FinishReason, ModelDelta, ProviderError, ProviderOpaque,
-    ReasoningDelta, Result, ServedBy, TextDelta, Usage,
+    ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
 };
 
 use crate::provider::http::{self, label};
@@ -222,6 +222,7 @@ impl Decoder {
             out.push(if part.thought {
                 ModelDelta::Reasoning(
                     ReasoningDelta::new(text)
+                        .with_field(Some(ReasoningField::Native))
                         .with_block(number)
                         .with_opaque(opaque),
                 )

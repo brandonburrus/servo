@@ -101,14 +101,20 @@ fn a_reply_with_thinking_text_and_a_call_keeps_its_blocks_apart() {
     assert_eq!(
         deltas[..deltas.len() - 1],
         [
-            ModelDelta::Reasoning(ReasoningDelta::new("hm").with_block(Some(0))),
+            ModelDelta::Reasoning(
+                ReasoningDelta::new("hm")
+                    .with_field(Some(servo_agent_sdk::ReasoningField::Native))
+                    .with_block(Some(0))
+            ),
             ModelDelta::Reasoning(
                 ReasoningDelta::new("")
+                    .with_field(Some(servo_agent_sdk::ReasoningField::Native))
                     .with_block(Some(0))
                     .with_opaque(opaque(json!({"type": "thinking", "signature": "sig"})))
             ),
             ModelDelta::Reasoning(
                 ReasoningDelta::new("")
+                    .with_field(Some(servo_agent_sdk::ReasoningField::Native))
                     .with_block(Some(1))
                     .with_opaque(opaque(json!({"type": "redacted_thinking", "data": "xyz"})))
             ),
