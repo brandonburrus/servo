@@ -3931,6 +3931,46 @@ mod dialect {
         }
     }
 
+    /// What a message costs is what the encoder sends of it, so the rule that sizes
+    /// reasoning has to answer as this one does for every shape and every origin.
+    #[test]
+    fn reasoning_is_sized_as_it_is_sent() {
+        let messages = [
+            assistant(Some("counting"), None),
+            assistant(Some("counting"), Some(details())),
+            assistant(None, Some(details())),
+            assistant(None, None),
+            from_reasoning("counting"),
+        ];
+        for echo in [
+            ReasoningEcho::Undeclared,
+            ReasoningEcho::ReasoningContent,
+            ReasoningEcho::Reasoning,
+            ReasoningEcho::ReasoningDetails,
+            ReasoningEcho::None,
+        ] {
+            for message in &messages {
+                let sent = body(&with_assistant(message.clone(), echoing(echo)));
+                let sent = match echoed(&sent["messages"][2]) {
+                    (Some(text), None, None) | (None, Some(text), None) => {
+                        text.as_str().expect("a string").len()
+                    }
+                    // Every string in the entries of `details`.
+                    (None, None, Some(_)) => {
+                        "reasoning.textcountingsig".len() + "reasoning.encryptedopaque".len()
+                    }
+                    (None, None, None) => 0,
+                    other => panic!("one shape at most: {other:?}"),
+                };
+                assert_eq!(
+                    crate::fold::echoed_len(message, echo),
+                    sent,
+                    "{echo:?} {message:?}"
+                );
+            }
+        }
+    }
+
     /// A request to a `reasoning_content` endpoint keeps the bytes it had.
     #[test]
     fn an_undeclared_echo_of_reasoning_content_encodes_to_the_pinned_bytes() {
