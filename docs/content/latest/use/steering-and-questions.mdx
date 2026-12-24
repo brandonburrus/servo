@@ -1,6 +1,6 @@
 ---
 title: Steering and Answering Questions
-description: "Guide a running turn, interrupt it, approve a command, or answer the model."
+description: "Guide a running turn, interrupt it, answer for a command, or answer the model."
 order: 6
 ---
 
@@ -42,7 +42,8 @@ model. Common ones include:
 
 - `/new` or `/resume` to change sessions.
 - `/model` and `/effort` to change the model or reasoning effort between turns.
-- `/permissions` to see access granted beyond the sandbox.
+- `/permissions` to see what decides a command, switch the permission mode, or take
+  back an answer.
 - `/sandbox` to see what confines the session's commands.
 - `/theme` and `/keybinds` to change colors or keys.
 - `/system-prompt` to see the prompt the model reads.
@@ -51,6 +52,24 @@ model. Common ones include:
 
 The [slash commands reference](/reference/slash-commands/) covers every built-in
 command.
+
+## Answer for a command before it runs
+
+When a command needs your permission, a question shows the line before any of it
+runs. Pick an answer with the arrow keys and press `Enter`:
+
+- `No` refuses it. Press `Tab` first to type a reason, which the model reads.
+- `Once` runs this line.
+- `This session` and `Always` also stop Servo asking about that command, for this
+  session or from now on. You see what will be allowed and can edit it first.
+
+`Esc` answers no, and `Ctrl+C` stops the turn. Take your time: the command's time
+limit does not run while the question is up.
+
+Nothing asks until you set it up. Press `Ctrl+P` to switch the session to
+`manual`, which asks about every command that does more than read, or list the
+commands you care about in your config. See
+[Ask before a command runs](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
 
 ## Approve a refused command
 
@@ -89,14 +108,16 @@ and press `Enter` to submit.
 
 `Esc` declines, and `Ctrl+C` interrupts the turn and cancels the question.
 
-An approval or startup question takes precedence. It hides the model's question
+An approval, permission, or startup question takes precedence. It hides the model's question
 while keeping your draft, chosen options, and context.
 
 ## Recap
 
 - Press `Enter` while a turn runs to steer it at the next step.
 - Press `Ctrl+Enter` to queue a message for the next turn.
-- Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also denies a refused command.
+- Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also answers no when a command
+  needs your permission or a rerun.
+- Press `Ctrl+P` to have Servo ask before commands run, and again to stop.
 - Use `Tab` to add optional context to a choice question.
 - Slash commands such as `/model` and `/sandbox` change the session itself.
 

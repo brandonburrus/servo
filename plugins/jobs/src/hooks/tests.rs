@@ -54,10 +54,10 @@ async fn start_applies_the_cap_reconciles_and_warns_once_for_unverified_jobs() {
     );
     let work = temp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
-    manager::start(&host, &["echo".to_owned()], None, &work, 10)
+    manager::start(&host, &["echo".to_owned()], None, &work, None, 10)
         .await
         .unwrap();
-    manager::start(&host, &["echo".to_owned()], None, &work, 10)
+    manager::start(&host, &["echo".to_owned()], None, &work, None, 10)
         .await
         .unwrap();
 
@@ -114,7 +114,7 @@ async fn end_only_stops_and_reports_when_the_session_is_ending() {
     );
     let work = temp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
-    manager::start(&host, &["echo".to_owned()], None, &work, 10)
+    manager::start(&host, &["echo".to_owned()], None, &work, None, 10)
         .await
         .unwrap();
 
@@ -138,7 +138,7 @@ async fn end_only_stops_and_reports_when_the_session_is_ending() {
         Some(session2.clone()),
         Some(Arc::clone(&fake2) as Arc<dyn BackgroundProcesses>),
     );
-    manager::start(&host2, &["echo".to_owned()], None, &work, 10)
+    manager::start(&host2, &["echo".to_owned()], None, &work, None, 10)
         .await
         .unwrap();
     fake2.jobs.lock().unwrap().remove("1");

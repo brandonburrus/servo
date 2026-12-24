@@ -86,6 +86,76 @@ fn it_is_offered_to_a_read_only_session_and_says_what_the_spec_asks_of_it() {
     }
 }
 
+async fn effect(argv: &[&str]) -> CommandEffect {
+    let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+    let command = AgentCommand::new(Arc::new(agents(json!({}), Vec::new())));
+    assert_eq!(command.starts(&argv), None, "{argv:?}");
+    command.effect(&argv).await
+}
+
+#[tokio::test]
+async fn following_and_stopping_agents_only_touches_the_session() {
+    for argv in [
+        vec!["list"],
+        vec!["list", "--all", "--json"],
+        vec!["transcript", "1"],
+        vec!["transcript", "1.1", "--tail=2", "--full"],
+        vec!["wake"],
+        vec!["wake", "any"],
+        vec!["wake", "2"],
+        vec!["stop", "1", "2"],
+        vec!["--help"],
+        vec!["-h"],
+        // Whether there is such an agent changes nothing about it.
+        vec!["stop", "start"],
+    ] {
+        assert_eq!(effect(&argv).await, CommandEffect::Session, "{argv:?}");
+    }
+}
+
+#[tokio::test]
+async fn putting_a_model_to_work_acts() {
+    for argv in [
+        vec!["start", "Fix the parser"],
+        vec!["run", "Fix the parser"],
+        vec!["send", "1", "also this"],
+        // The task comes on standard input, which nothing here has seen.
+        vec!["start"],
+        // Read-only keeps it from the project, and it still spends.
+        vec!["run", "--read-only", "look around"],
+        // Words that name another verb, where they are not one.
+        vec!["start", "list"],
+        vec!["run", "--", "--help"],
+        vec!["send", "1", "stop"],
+    ] {
+        assert_eq!(effect(&argv).await, CommandEffect::Acts, "{argv:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_line_that_cannot_be_read_acts_unless_it_names_a_verb_that_does_not() {
+    for argv in [
+        vec![],
+        vec!["list", "--every"],
+        vec!["wake", "1", "2"],
+        vec!["stop"],
+        vec!["transcript", "1", "--tail"],
+    ] {
+        assert_eq!(effect(&argv).await, CommandEffect::Session, "{argv:?}");
+    }
+    for argv in [
+        vec!["start", "two", "tasks"],
+        vec!["run", "--bogus", "t"],
+        vec!["send", "1"],
+        vec!["spawn"],
+        vec!["LIST"],
+        vec![""],
+        vec!["--all", "list"],
+    ] {
+        assert_eq!(effect(&argv).await, CommandEffect::Acts, "{argv:?}");
+    }
+}
+
 #[tokio::test]
 async fn start_prints_the_id_and_hands_over_the_task() {
     let session = fake();

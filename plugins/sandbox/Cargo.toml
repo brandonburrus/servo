@@ -28,6 +28,13 @@ workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 insta.workspace = true
+regex.workspace = true
+servo-agent-sdk = { workspace = true, features = ["host"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "io-util"] }
+
+[[bench]]
+name = "file_rules"
+harness = false

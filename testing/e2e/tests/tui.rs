@@ -19,6 +19,9 @@ use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
 use servo_agent_e2e::common::screen::Screen;
 
+#[path = "tui/permissions.rs"]
+mod permissions;
+
 /// How long the surface has to reach a state before the test calls it stuck.
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up".
@@ -1515,7 +1518,8 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     surface.wait_for("Search by key, action, or context");
     surface.wait_for("Enter Rebind");
     surface.type_at("new line");
-    // The count once it is all typed: the field's row and the question's.
+    // The count once it is all typed, with the space so that the count of the whole
+    // list does not end with it: the field's row and the question's.
     surface.wait_for(" 2 of ");
     assert!(
         !surface.screen.text().contains("Cursor left"),
@@ -2151,10 +2155,10 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
 
     // A command is not the first line: the warning is still there to be read
     // after one, which is what a person looking into it would type. The command
-    // answers in one line so the warning stays on a 24-row screen until it is
+    // answers in a few lines so the warning stays on a 24-row screen until it is
     // cleared.
     surface.type_at("/permissions nope\r");
-    surface.wait_for("takes nothing, ls, or list");
+    surface.wait_for("does not take nope");
     assert!(
         surface.screen.text().contains("share a name"),
         "a command does not clear it:\n{}",

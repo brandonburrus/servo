@@ -17,7 +17,7 @@ Complete inventory of variables Servo reads or sets:
 | `SERVO_LOG_LEVEL` | Yes | Overrides `logging.level` for the local log only. Empty counts as unset; invalid values error. Never affects OTLP or `include_content`. |
 | `SERVO_THEME` | Yes | Overrides the `theme` key for one run: any built-in theme name, or the name of a file in the themes directory. Empty counts as unset. An unknown or unreadable name is a configuration error. A `-c theme=...` beats it. See [Themes](/reference/configuration/themes/). |
 | `SERVO_TUI_TRACE` | Yes | File receiving TUI frame timings; unset writes nothing. |
-| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns, and not on a command you run with `!`; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, `servo plugin disable`, `servo config`, `servo mcp add`, `servo mcp approve`, and the `-c` option, refuses `servo run --approve always` and `servo run --worktree`, and makes `servo run` ignore `worktree.auto`. An implicit guardrail, not a security boundary. |
+| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns, and not on a command you run with `!`; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, `servo plugin disable`, `servo config`, `servo mcp add`, `servo mcp approve`, and the `-c` option, refuses `servo run --approve always` and `servo run --worktree`, and makes `servo run` ignore `worktree.auto`. With `SERVO_PERMISSIONS` it also holds a nested `servo run` to the calling session's permissions. An implicit guardrail, not a security boundary. |
 
 Terminal conventions Servo observes: `NO_COLOR` (non-empty disables colour),
 `COLORTERM` (`truecolor` or `24bit` selects 24-bit colour, which is also what
@@ -55,11 +55,15 @@ inherited values:
 | `TMPDIR` | The session's private `tmp/` directory (in `bash` commands). |
 | `SERVO_SESSION_ID` | The session id. |
 | `SERVO_SOCKET` | The dispatcher's Unix socket; with `argv[0]` in the session `bin/`, selects shim mode. |
-| `SERVO_TOKEN` | The dispatcher's per-session token. |
+| `SERVO_TOKEN` | A token that names what started the process: each `bash` call, background job, and `!` command gets its own. Servo uses it to decide which permissions hold for a Servo command the process runs. |
+| `SERVO_PERMISSIONS` | `1` when the session has permissions that could refuse or ask about a command. A nested `servo run` that finds it takes the calling session's mode, entries, and answers, and does not start when it cannot reach that session. Unset otherwise, and in `!` commands. |
 | `PAGER`, `GIT_PAGER` | `cat` |
 | `TERM` | `dumb` |
 | `PATH` | Session `bin/` prepended. |
 | `SERVO_BASH` | `1`; injected after the strip list, so configuration cannot remove it. |
+
+While `SERVO_PERMISSIONS` is set, a line that sets, exports, or removes a
+`SERVO_` variable before it runs `servo` is refused.
 
 The test-only `servo-fixture` binary (not release binaries) always uses the
 file-backed test secret store instead of the OS keychain and reads

@@ -55,9 +55,16 @@ async fn jobs(session: &Arc<StubSession>, args: &str) -> String {
 
 async fn start(session: &StubSession, cwd: &Path) {
     let host = Host::for_session(session as &dyn SessionOps);
-    manager::start(&host, &["serve".to_owned()], Some("web"), cwd, 1 << 20)
-        .await
-        .unwrap();
+    manager::start(
+        &host,
+        &["serve".to_owned()],
+        Some("web"),
+        cwd,
+        None,
+        1 << 20,
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

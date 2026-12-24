@@ -260,6 +260,7 @@ fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
         run_as: None,
         at_once: false,
         refreshes: Mutex::new(Vec::new()),
+        start_permissions: Mutex::default(),
         closed: std::sync::Mutex::default(),
     };
     let panicked = std::thread::scope(|scope| {
@@ -303,6 +304,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         run_as: None,
         at_once: false,
         refreshes: Mutex::new(Vec::new()),
+        start_permissions: Mutex::default(),
         closed: std::sync::Mutex::default(),
     };
     let settled = Settled {
@@ -767,6 +769,7 @@ fn manager() -> Manager {
         run_as: None,
         at_once: false,
         refreshes: Mutex::new(Vec::new()),
+        start_permissions: Mutex::default(),
         closed: std::sync::Mutex::default(),
     }
 }

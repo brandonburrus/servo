@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rmcp::model::Tool;
-use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, Result};
+use servo_agent_sdk::{Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::args;
@@ -40,11 +40,28 @@ impl Outcome {
     }
 }
 
-/// Why a read-only session may not call `tool`, or `None` when it may.
+/// What a command line asks for.
+enum Request<'a> {
+    /// The tools, or those the listing is narrowed to.
+    List(render::Narrow<'a>),
+    /// A tool by name: its help when there are no `arguments`, a call otherwise.
+    Tool {
+        name: &'a str,
+        arguments: Option<&'a [String]>,
+    },
+}
+
+/// Why a read-only session may not call `tool`, or `None` when it may. The `manual`
+/// permission mode asks about the same tools.
 ///
 /// The protocol gives `readOnlyHint` a default of false, so a tool without it counts as
 /// one that can change things. A tool tagged both read-only and destructive
 /// contradicts itself and is refused.
+///
+/// The tags are the server's own word, and the protocol calls them hints. They
+/// are enough here because the owner configured the server, or approved it when a
+/// project did, and it already runs outside the sandbox. An `ask` or `deny` entry
+/// for the tool still holds.
 pub(crate) fn read_only_refusal(tool: &Tool) -> Option<&'static str> {
     let tags = tool.annotations.as_ref();
     let read_only = tags.and_then(|tags| tags.read_only_hint);
@@ -137,6 +154,26 @@ impl McpCommand {
         Ok(narrow)
     }
 
+    /// Read a command line, the same way whether it runs or is only judged.
+    fn read<'a>(&self, argv: &'a [String]) -> Result<Request<'a>, McpError> {
+        let Some((name, rest)) = argv.split_first() else {
+            return Ok(Request::List(render::Narrow::default()));
+        };
+        if name == "--grep" || name == "--all" {
+            return self.narrowing(argv).map(Request::List);
+        }
+        if name.starts_with('-') {
+            return Err(McpError::usage(
+                format!("{name} is not a tool name"),
+                format!("run mcp-{} to list the server's tools", self.server.name()),
+            ));
+        }
+        Ok(Request::Tool {
+            name,
+            arguments: (!is_help(rest)).then_some(rest),
+        })
+    }
+
     /// Run the command line, returning what to print rather than printing it.
     pub(crate) async fn run(
         &self,
@@ -145,36 +182,24 @@ impl McpCommand {
         cwd: &Path,
         read_only: bool,
     ) -> Outcome {
-        let Some((name, rest)) = argv.split_first() else {
-            return self
-                .listing(cwd, read_only, false, render::Narrow::default())
-                .await;
+        let (name, arguments) = match self.read(argv) {
+            Ok(Request::List(narrow)) => return self.listing(cwd, read_only, false, narrow).await,
+            Ok(Request::Tool { name, arguments }) => (name, arguments),
+            Err(error) => return Outcome::failed(&error),
         };
-        if name == "--grep" || name == "--all" {
-            return match self.narrowing(argv) {
-                Ok(narrow) => self.listing(cwd, read_only, false, narrow).await,
-                Err(error) => Outcome::failed(&error),
-            };
-        }
-        if name.starts_with('-') {
-            return Outcome::failed(&McpError::usage(
-                format!("{name} is not a tool name"),
-                format!("run mcp-{} to list the server's tools", self.server.name()),
-            ));
-        }
         let (tools, checked_on) = match self.tools(cwd, read_only).await {
             Ok(tools) => tools,
             Err(error) => return Outcome::failed(&error),
         };
-        let Some(tool) = tools.iter().find(|tool| tool.name == name.as_str()) else {
+        let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
             return Outcome::failed(&McpError::usage(
                 format!("{name} is not a tool of the {} server", self.server.name()),
                 format!("run mcp-{} to list its tools", self.server.name()),
             ));
         };
-        if matches!(rest, [flag] if flag == "--help" || flag == "-h") {
+        let Some(arguments) = arguments else {
             return Outcome::ok(render::tool_help(self.server.name(), tool));
-        }
+        };
         if read_only && let Some(why) = read_only_refusal(tool) {
             return Outcome::failed(&McpError::usage(
                 format!("{name} is refused in this read-only session: it {why}"),
@@ -184,7 +209,7 @@ impl McpCommand {
                 ),
             ));
         }
-        let arguments = match args::parse(&tool.input_schema, rest, stdin) {
+        let arguments = match args::parse(&tool.input_schema, arguments, stdin) {
             Ok(arguments) => arguments,
             Err(error) => return Outcome::failed(&error),
         };
@@ -206,6 +231,11 @@ impl McpCommand {
     }
 }
 
+/// Whether `argv` asks for help and nothing else.
+fn is_help(argv: &[String]) -> bool {
+    matches!(argv, [flag] if flag == "--help" || flag == "-h")
+}
+
 #[async_trait]
 impl Command for McpCommand {
     fn spec(&self) -> CommandSpec {
@@ -224,6 +254,35 @@ impl Command for McpCommand {
             summary = def.summary(),
         );
         CommandSpec::new(name, def.summary(), help)
+    }
+
+    /// Listing changes nothing, and a tool is what its tags say it is now, because a
+    /// server need not say that one changed. Reading them connects to the server as a
+    /// call would, so what fails here is remembered for the call that follows.
+    async fn effect(&self, argv: &[String]) -> CommandEffect {
+        if is_help(argv) {
+            return CommandEffect::Session;
+        }
+        let name = match self.read(argv) {
+            Ok(Request::Tool {
+                name,
+                arguments: Some(_),
+            }) => name,
+            Ok(_) => return CommandEffect::Session,
+            Err(_) => return CommandEffect::Acts,
+        };
+        let Some(cwd) = self.connections.known_cwd() else {
+            return CommandEffect::Acts;
+        };
+        let Ok((tools, _)) = self.server.current_tools(&cwd).await else {
+            return CommandEffect::Acts;
+        };
+        let tool = tools.iter().find(|tool| tool.name == name);
+        if tool.is_some_and(|tool| read_only_refusal(tool).is_none()) {
+            CommandEffect::Session
+        } else {
+            CommandEffect::Acts
+        }
     }
 
     fn honors_read_only(&self) -> bool {

@@ -1,6 +1,6 @@
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, CommittedPayload, Escalation, QueueId, ReqId, ToolCallDelta,
-    TurnId, TurnReason,
+    ApprovalBy, ApprovalDecision, CommittedPayload, Escalation, PermissionDecision, QueueId, ReqId,
+    ToolCallDelta, TurnId, TurnReason,
 };
 
 use super::*;
@@ -211,6 +211,39 @@ fn a_request_waits_until_it_is_answered() {
     assert!(matches!(
         &waiting[0].payload,
         EventPayload::ApprovalRequested { approval_id, .. } if approval_id.as_str() == "apr_2"
+    ));
+}
+
+#[test]
+fn a_permission_question_waits_until_it_is_answered() {
+    let mut live = Live::default();
+    for id in ["per_1", "per_2"] {
+        commit(
+            &mut live,
+            CommittedPayload::PermissionRequested {
+                permission_id: PermissionId::new(id),
+                call_id: None,
+                line: "git push".to_owned(),
+                items: Vec::new(),
+                unreadable: None,
+                rerun: false,
+            },
+        );
+    }
+    commit(
+        &mut live,
+        CommittedPayload::PermissionResolved {
+            permission_id: PermissionId::new("per_1"),
+            answer: PermissionDecision::Once,
+            by: ApprovalBy::User,
+            reason: None,
+        },
+    );
+    let waiting = live.waiting();
+    assert_eq!(waiting.len(), 1);
+    assert!(matches!(
+        &waiting[0].payload,
+        EventPayload::PermissionRequested { permission_id, .. } if permission_id.as_str() == "per_2"
     ));
 }
 

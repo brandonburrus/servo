@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
-use servo_agent_core::{ConfigOverride, TuiConfig};
+use servo_agent_core::{ConfigOverride, Inherited, TuiConfig};
 use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle};
-use servo_agent_sdk::{EndReason, Error, TurnOutcome, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Access, Fail, RunArgs, Task};
-use crate::assemble;
+use crate::assemble::{self, StartPermissions};
 use crate::manager::{Manager, Unopened};
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
@@ -60,9 +60,18 @@ pub(crate) async fn run(
         mut effort,
         resume,
         approve,
+        permissions,
+        end_on_ask,
         worktree,
         attach,
     } = args;
+    // Before the store is touched: a run that may not start leaves nothing behind.
+    let permissions = StartPermissions {
+        mode: permissions,
+        end_on_ask,
+        nested: access == Access::AgentBash,
+        parent: caller_permissions(access, permissions, |name| std::env::var_os(name))?,
+    };
     // `--no-stream` is one request knob, so it travels as one: in `params`, where
     // the encoder reads it and where the record of what was sent keeps it.
     let mut params = serde_json::Map::new();
@@ -122,7 +131,8 @@ pub(crate) async fn run(
     }
     let manager = Manager::with_startup(None, policy, None, None, overrides)
         .placing_at_once()
-        .running_as(run_as);
+        .running_as(run_as)
+        .permitting(permissions);
     let opened = if resuming {
         // A resumed session keeps its workspace, and its model unless `-m` asks
         // for another.
@@ -206,6 +216,10 @@ pub(crate) async fn run(
     if let Some(background) = &background {
         background.set_wake_listener(None);
     }
+    for line in refused_lines(&sink.refused()) {
+        eprintln!("{line}");
+    }
+
     for agent in session.agents().await.unwrap_or_default() {
         if agent.state.is_live() && !agent.id.contains('.') {
             eprintln!(
@@ -233,6 +247,71 @@ pub(crate) async fn run(
         finished.named && log_failure.is_some(),
         finished.code,
     ))
+}
+
+/// What the session whose command started this run allows it, when one did.
+///
+/// It may not be told to be looser, and a caller that has permissions to hand on
+/// but cannot be reached is a refusal, because this run would otherwise start
+/// with none.
+fn caller_permissions(
+    access: Access,
+    asked: Option<PermissionMode>,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Option<Inherited>, Fail> {
+    if access != Access::AgentBash || env("SERVO_PERMISSIONS").is_none() {
+        return Ok(None);
+    }
+    let token = env("SERVO_TOKEN").and_then(|token| token.into_string().ok());
+    let (Some(socket), Some(token)) = (env("SERVO_SOCKET"), token) else {
+        return Err(Fail::new(
+            "the session that started this run did not say where it is",
+            "run the command from the session, with its SERVO_ variables unchanged",
+        ));
+    };
+    let inherited = Inherited::from_session(Path::new(&socket), &token).map_err(|error| {
+        Fail::new(
+            error.to_string(),
+            "a run started from a session takes that session's permissions, so it has to be open",
+        )
+    })?;
+    if asked.is_some_and(|asked| asked < inherited.mode()) {
+        return Err(Fail::new(
+            format!(
+                "--permissions {} is looser than the session that started this run, which is in \
+                 {}",
+                asked.unwrap_or_default().as_str(),
+                inherited.mode().as_str()
+            ),
+            "drop the flag; the run takes the session's mode",
+        ));
+    }
+    Ok(Some(inherited))
+}
+
+/// What to say at the end about the commands nobody could give permission for.
+///
+/// Like a stop's, these are lines in words, so `-q` and `--json` keep them.
+fn refused_lines(refused: &[String]) -> Vec<String> {
+    if refused.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![style::stderr(format_args!(
+        "warning: {} permission, and nobody could give it:",
+        match refused.len() {
+            1 => "1 command needed".to_owned(),
+            many => format!("{many} commands needed"),
+        }
+    ))];
+    lines.extend(
+        refused
+            .iter()
+            .map(|line| style::stderr(format_args!("  {line}"))),
+    );
+    lines.push(style::hint(
+        "change the entry or mode that asked for it, or start servo without a command to be asked",
+    ));
+    lines
 }
 
 /// A line the run has to say about itself, apart from what the session says.
@@ -941,13 +1020,15 @@ fn report_teardown_failure(
 /// What a stop was for decides, never which plugin made it. A limit is its own
 /// outcome, `4`: it is the one stop a person fixes by raising a limit and
 /// resuming, so a script has to tell it from a clean finish. A hook fault is a
-/// failure, `1`. Any other stop ended the turn on purpose and exits `0`.
+/// failure, `1`. A command that needed permission, under `--on-ask fail`, is `5`:
+/// a script fixes it by allowing the command. Any other stop ended the turn on purpose and exits `0`.
 fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     match reason {
         TurnReason::Completed => 0,
         TurnReason::Stopped => match stopped_by.and_then(|stop| stop.kind.as_ref()) {
             Some(kind) if kind.as_str() == StopKind::LIMIT => 4,
             Some(kind) if kind.as_str() == StopKind::HOOK_FAULT => 1,
+            Some(kind) if kind.as_str() == StopKind::PERMISSION => 5,
             _ => 0,
         },
         TurnReason::Interrupted => 3,
@@ -967,7 +1048,7 @@ fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String>
         return Vec::new();
     };
     let hint = match stop.kind.as_ref().map(StopKind::as_str) {
-        Some(StopKind::LIMIT) => stop.hint.clone(),
+        Some(StopKind::LIMIT | StopKind::PERMISSION) => stop.hint.clone(),
         // The host made this stop, so there is no plugin's advice to pass on.
         Some(StopKind::HOOK_FAULT) => stop.hint.clone().or_else(|| {
             Some(format!(

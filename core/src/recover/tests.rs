@@ -361,6 +361,112 @@ fn a_pending_approval_is_denied_and_its_call_says_what_happened() {
     assert_eq!(recovery.last_counter, 7, "the id is not minted again");
 }
 
+fn permission_requested(id: &str, call_id: Option<&str>, rerun: bool) -> CommittedPayload {
+    CommittedPayload::PermissionRequested {
+        permission_id: PermissionId::from(id),
+        call_id: call_id.map(CallId::from),
+        line: "git push".to_owned(),
+        items: Vec::new(),
+        unreadable: None,
+        rerun,
+    }
+}
+
+fn permission_refused(id: &str) -> CommittedPayload {
+    CommittedPayload::PermissionResolved {
+        permission_id: PermissionId::from(id),
+        answer: PermissionDecision::Deny,
+        by: ApprovalBy::Policy,
+        reason: Some("servo ended before the owner answered".to_owned()),
+    }
+}
+
+fn numbered(payloads: Vec<CommittedPayload>) -> Vec<Event> {
+    payloads
+        .into_iter()
+        .enumerate()
+        .map(|(seq, payload)| committed(seq as u64 + 1, payload))
+        .collect()
+}
+
+#[test]
+fn a_line_that_was_waiting_for_permission_is_refused_as_never_started() {
+    let events = numbered(vec![
+        created(),
+        started("turn_1"),
+        user("msg_2"),
+        reply("req_3", "msg_4", &["call_1", "call_2"]),
+        permission_requested("perm_7", Some("call_1"), false),
+    ]);
+
+    let recovery = recovery(&events);
+
+    assert_eq!(recovery.repair[0], permission_refused("perm_7"));
+    assert_eq!(
+        recovery.repair[1],
+        CommittedPayload::ToolVetoed {
+            call_id: CallId::from("call_1"),
+            plugin: "permissions".to_owned(),
+            reason: UNANSWERED_PERMISSION_NOTE.to_owned(),
+        }
+    );
+    assert_eq!(
+        call_ids(&recovery.repair),
+        ["call_2"],
+        "the next is cut short"
+    );
+    assert_eq!(recovery.last_counter, 7, "the id is not minted again");
+}
+
+#[test]
+fn a_second_run_that_was_waiting_for_permission_says_the_first_one_happened() {
+    let events = numbered(vec![
+        created(),
+        started("turn_1"),
+        user("msg_2"),
+        reply("req_3", "msg_4", &["call_1"]),
+        tool_started("call_1"),
+        permission_requested("perm_7", Some("call_1"), true),
+    ]);
+
+    let recovery = recovery(&events);
+
+    assert_eq!(recovery.repair[0], permission_refused("perm_7"));
+    let (note, ..) = result_of(&recovery.repair, "call_1");
+    assert_eq!(note, UNANSWERED_APPROVAL_NOTE);
+}
+
+#[test]
+fn a_jobs_question_is_closed_after_its_turn_is_over_and_an_answered_one_is_not() {
+    let events = numbered(vec![
+        created(),
+        started("turn_1"),
+        user("msg_2"),
+        permission_requested("perm_6", None, false),
+        permission_refused("perm_6"),
+        finished("turn_1", TurnReason::Completed),
+        permission_requested("perm_7", None, false),
+    ]);
+
+    assert_eq!(recovery(&events).repair, [permission_refused("perm_7")]);
+}
+
+#[test]
+fn a_jobs_question_is_closed_even_when_a_later_turn_started() {
+    let events = numbered(vec![
+        created(),
+        started("turn_1"),
+        user("msg_2"),
+        permission_requested("perm_3", None, false),
+        finished("turn_1", TurnReason::Completed),
+        started("turn_4"),
+        user("msg_5"),
+        finished("turn_4", TurnReason::Completed),
+    ]);
+
+    assert_eq!(recovery(&events).repair, [permission_refused("perm_3")]);
+}
+
 fn call_ids(repair: &[CommittedPayload]) -> Vec<String> {
     repair
         .iter()

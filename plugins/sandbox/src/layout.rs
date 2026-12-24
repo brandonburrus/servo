@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     ExecutorContext, PROJECT_FILE, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR, WORKTREES_DIR,
+    SESSION_TMP_DIR, SESSIONS_DIR, WORKTREES_DIR, follow_links,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -47,41 +47,6 @@ pub(crate) fn normalized(path: &Path) -> PathBuf {
         resolved.push(part);
     }
     resolved
-}
-
-/// As many symbolic links as the kernel follows in one path.
-const MAX_LINKS: usize = 32;
-
-/// Where `path` leads, as [`normalized`] says it, and every symbolic link on the
-/// way there. A link that leads to nothing yet is followed all the same, since
-/// what is put there later is what the path will read.
-fn followed(path: &Path) -> (PathBuf, Vec<PathBuf>) {
-    let mut rest = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut reached = PathBuf::new();
-    let mut links = Vec::new();
-    loop {
-        let mut parts = rest.components();
-        let Some(part) = parts.next() else { break };
-        let after = parts.as_path().to_path_buf();
-        rest = match part {
-            Component::CurDir => after,
-            Component::ParentDir => {
-                reached.pop();
-                after
-            }
-            part => match std::fs::read_link(reached.join(part)) {
-                Ok(target) if links.len() < MAX_LINKS => {
-                    links.push(normalized(&reached).join(part));
-                    target.join(after)
-                }
-                _ => {
-                    reached.push(part);
-                    after
-                }
-            },
-        };
-    }
-    (normalized(&reached), links)
 }
 
 /// Whether `path` is a shared system temporary directory or below one, which
@@ -360,7 +325,7 @@ impl Layout {
         let servo_home = resolved_servo_home(context);
         let mut links = Vec::new();
         let mut follow = |path: &Path| {
-            let (path, on_the_way) = followed(path);
+            let (path, on_the_way) = follow_links(path);
             links.extend(on_the_way);
             path
         };

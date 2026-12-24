@@ -119,16 +119,26 @@ tasks:
 
   test:native:
     desc: Run the platform-gated native sandbox and CLI containment tests
+    vars:
+      # One selection for every step. Cargo turns on features for all it is asked
+      # to build, so a different set each time compiles most of the workspace
+      # again, which CI does not cache. `mcp` is here for its fixture.
+      SELECTED: >-
+        -p servo-agent-plugin-sandbox -p servo-agent -p servo-agent-core
+        -p servo-agent-e2e -p servo-agent-plugin-mcp --locked
     cmds:
-      - cargo nextest run -p servo-agent-plugin-sandbox --no-fail-fast --no-tests=pass --locked
-      - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass --locked -E 'test(/macos|agent::worktree/)'
+      # The binaries the end-to-end tests drive, built with the tests.
+      - cargo build {{.SELECTED}} --bins --examples --tests
+      - cargo nextest run {{.SELECTED}} --no-fail-fast --no-tests=pass -E 'package(servo-agent-plugin-sandbox)'
+      - cargo nextest run {{.SELECTED}} --no-fail-fast --no-tests=pass -E 'package(servo-agent) & test(/macos|agent::worktree/)'
+      # A command line is read before it runs, and the `bash` of macOS is an older one.
+      - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-core) & test(/^permissions::tests::/)'
       # The end-to-end containment tests need the real kernel and binary too:
       # escalation and when it must not ask, the mach-lookup allowlist, the refused
-      # terminal write, a session in a worktree, and read-only agents. One read-only
-      # test calls the MCP fixture.
-      - cargo build -p servo-agent --bin servo --locked
-      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
-      - cargo nextest run -p servo-agent-e2e --no-fail-fast --locked -E 'test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask/)'
+      # terminal write, a session in a worktree, read-only agents, the files permission
+      # entries guard, and reading with git in `manual`. One read-only test calls the
+      # MCP fixture.
+      - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-e2e) & test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|git_reads_without_a_question/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any

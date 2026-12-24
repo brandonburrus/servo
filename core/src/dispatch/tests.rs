@@ -8,6 +8,8 @@ use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
 
+mod checkpoint;
+
 use super::*;
 use crate::events::{DiscardEvents, EventSink, Fanout};
 
@@ -873,7 +875,7 @@ async fn a_command_whose_call_is_interrupted_is_stopped_while_its_shim_stays_con
         Arc::clone(&stopped),
     ))]);
     let cancel = CancellationToken::new();
-    let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+    let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
     let token = dispatcher.token().to_owned();
     // `call` keeps its end of the connection open until the answer is read,
     // so the shim never hangs up here.
@@ -938,8 +940,8 @@ async fn an_invocation_outside_any_call_runs_to_its_end_whatever_is_cancelled() 
         release: Arc::clone(&release),
     })]);
     let cancel = CancellationToken::new();
-    drop(CallScope::new(
-        Arc::clone(&dispatcher),
+    drop(CallScope::for_owner(
+        &dispatcher,
         &CallId::from("call_1"),
         &cancel,
     ));
@@ -972,7 +974,7 @@ async fn an_invocation_outside_any_call_runs_to_its_end_whatever_is_cancelled() 
 async fn a_call_interrupted_after_its_command_finished_keeps_the_commands_exit_code() {
     let (fanout, dispatcher) = recorded(vec![Arc::new(Echo)]);
     let cancel = CancellationToken::new();
-    let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+    let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
     let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
     assert_eq!(exit_of(&frames), 0);
 
@@ -998,8 +1000,8 @@ async fn a_command_that_outlives_its_call_survives_a_later_calls_interrupt() {
         started: Arc::clone(&started),
         release: Arc::clone(&release),
     })]);
-    let first = CallScope::new(
-        Arc::clone(&dispatcher),
+    let first = CallScope::for_owner(
+        &dispatcher,
         &CallId::from("call_1"),
         &CancellationToken::new(),
     );
@@ -1013,7 +1015,7 @@ async fn a_command_that_outlives_its_call_survives_a_later_calls_interrupt() {
         .expect("the command starts");
     drop(first);
     let later = CancellationToken::new();
-    let _second = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_2"), &later);
+    let _second = CallScope::for_owner(&dispatcher, &CallId::from("call_2"), &later);
 
     later.cancel();
     // Room for a dispatcher that wrongly read the token of the call in progress
@@ -1040,7 +1042,7 @@ async fn a_command_that_outlives_its_call_is_stopped_by_that_calls_interrupt() {
         Arc::clone(&stopped),
     ))]);
     let own = CancellationToken::new();
-    let first = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &own);
+    let first = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &own);
     let token = dispatcher.token().to_owned();
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
@@ -1050,8 +1052,8 @@ async fn a_command_that_outlives_its_call_is_stopped_by_that_calls_interrupt() {
         .await
         .expect("the command starts");
     drop(first);
-    let _second = CallScope::new(
-        Arc::clone(&dispatcher),
+    let _second = CallScope::for_owner(
+        &dispatcher,
         &CallId::from("call_2"),
         &CancellationToken::new(),
     );
@@ -1102,7 +1104,7 @@ async fn a_cancelled_call_signals_the_command_before_aborting_it() {
         stopped: Arc::clone(&stopped),
     })]);
     let cancel = CancellationToken::new();
-    let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+    let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
     let token = dispatcher.token().to_owned();
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
@@ -1195,7 +1197,7 @@ async fn a_command_invoked_by_an_already_interrupted_call_is_stopped_at_once() {
     ))]);
     let cancel = CancellationToken::new();
     cancel.cancel();
-    let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+    let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
 
     let frames = tokio::time::timeout(
         Duration::from_secs(5),
@@ -1855,8 +1857,8 @@ async fn help_does_not_run_the_command() {
 async fn a_call_in_flight_is_what_a_shutdown_can_name() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
     let dispatcher = Arc::new(dispatcher);
-    let scope = CallScope::new(
-        Arc::clone(&dispatcher),
+    let scope = CallScope::for_owner(
+        &dispatcher,
         &CallId::from("call_1"),
         &CancellationToken::new(),
     );
@@ -2469,6 +2471,22 @@ async fn the_dispatcher_replaces_session_wiring_the_caller_supplies() {
     );
 }
 
+/// The token the commands of `scope` hold.
+fn token_of(scope: &CallScope) -> String {
+    let [(name, token)] = scope.env() else {
+        panic!("one variable");
+    };
+    assert_eq!(name, "SERVO_TOKEN");
+    token.clone()
+}
+
+/// The clock of a call whose timeout is not what a test is about.
+fn any_clock() -> Arc<crate::shell::CallClock> {
+    Arc::new(CallClocks::default())
+        .register(&CallId::from("call_1"))
+        .shared()
+}
+
 /// The marker says what a command prints reaches a model, so an invocation from a
 /// person's own command goes without it, and every other one carries it. The
 /// person's command is told apart by the token it was given.
@@ -2484,15 +2502,12 @@ async fn only_a_persons_own_command_invokes_without_the_agent_marker() {
         let fields: Vec<&str> = line.split('|').collect();
         (fields[1].to_owned(), fields[3].to_owned())
     };
-    let marked = (session.clone(), "1".to_owned());
+    let marked = |token: &str| (token.to_owned(), "1".to_owned());
     let cancel = CancellationToken::new();
 
-    let person = CallScope::new(Arc::clone(&dispatcher), &CallId::from("shell_1"), &cancel);
-    let own = person
-        .person_token()
-        .expect("a token of its own")
-        .to_owned();
-    assert!(own.starts_with(&format!("{session}.")), "{own}");
+    let person = CallScope::for_owner(&dispatcher, &CallId::from("shell_1"), &cancel);
+    let own = token_of(&person);
+    assert_ne!(own, session);
     assert_eq!(
         seen(&own, &[]).await,
         (own.clone(), "-".to_owned()),
@@ -2500,32 +2515,37 @@ async fn only_a_persons_own_command_invokes_without_the_agent_marker() {
     );
     assert_eq!(
         seen(&session, &[]).await,
-        marked,
-        "a process the model left running has the session's token only"
+        marked(&session),
+        "the session's own token names no one"
     );
-    assert_eq!(
-        seen(&format!("{session}.forged"), &[]).await,
-        marked,
-        "a part that was not given out"
+    let forged = call(&dispatcher, "session-env", &[], &format!("{own}.forged")).await;
+    assert!(
+        outputs(&forged).is_empty(),
+        "a token that was not given out"
     );
     assert_eq!(
         seen(&own, &[("SERVO_BASH", "1")]).await,
-        marked,
+        marked(&own),
         "a caller that asks to be marked is"
     );
     drop(person);
 
-    assert_eq!(seen(&own, &[]).await, marked, "after the command ended");
+    assert_eq!(
+        seen(&own, &[]).await,
+        marked(&own),
+        "after the command ended"
+    );
     let model = CallScope::for_model(
-        Arc::clone(&dispatcher),
+        &dispatcher,
         &CallId::from("call_1"),
         &cancel,
-        Arc::new(CallClocks::default())
-            .register(&CallId::from("call_1"))
-            .shared(),
+        any_clock(),
+        Vec::new(),
+        Vec::new(),
     );
-    assert_eq!(model.person_token(), None);
-    assert_eq!(seen(&own, &[]).await, marked, "during a model's call");
+    let models = token_of(&model);
+    assert_eq!(seen(&models, &[]).await, marked(&models), "a model's call");
+    assert_eq!(seen(&own, &[]).await, marked(&own), "during a model's call");
 }
 
 #[tokio::test]
@@ -3180,10 +3200,12 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
     dispatcher.install_questions(Arc::clone(&requests), Arc::clone(&clocks), Ids::new());
     let cancel = CancellationToken::new();
     let _scope = CallScope::for_model(
-        Arc::clone(&dispatcher),
+        &dispatcher,
         &call_id,
         &cancel,
         registration.shared(),
+        Vec::new(),
+        Vec::new(),
     );
     let asking = {
         let dispatcher = Arc::clone(&dispatcher);
@@ -3263,10 +3285,12 @@ async fn a_command_that_waits_can_hold_off_the_timeout_of_its_call() {
         .arm(std::time::Duration::from_millis(100));
     let cancel = CancellationToken::new();
     let scope = CallScope::for_model(
-        Arc::clone(&dispatcher),
+        &dispatcher,
         &call_id,
         &cancel,
         registration.shared(),
+        Vec::new(),
+        Vec::new(),
     );
     let waited = call(&dispatcher, "waits", &[], dispatcher.token());
     tokio::select! {
@@ -3426,12 +3450,12 @@ fn hosting(
 
 /// A person's `!` command, running until the scope is dropped.
 fn persons_command(dispatcher: &Arc<Dispatcher>) -> (CallScope, String) {
-    let scope = CallScope::new(
-        Arc::clone(dispatcher),
+    let scope = CallScope::for_owner(
+        dispatcher,
         &CallId::from("shell_1"),
         &CancellationToken::new(),
     );
-    let token = scope.person_token().expect("a token of its own").to_owned();
+    let token = token_of(&scope);
     (scope, token)
 }
 
@@ -3534,19 +3558,44 @@ async fn only_a_running_persons_command_can_name_a_secret() {
 
     let (running, token) = persons_command(&dispatcher);
     refused(dispatcher.token()).await;
-    refused(&format!("{}.forged", dispatcher.token())).await;
     drop(running);
     refused(&token).await;
 
-    let _model = CallScope::for_model(
-        Arc::clone(&dispatcher),
+    let model = CallScope::for_model(
+        &dispatcher,
         &CallId::from("call_1"),
         &CancellationToken::new(),
-        Arc::new(CallClocks::default())
-            .register(&CallId::from("call_1"))
-            .shared(),
+        any_clock(),
+        Vec::new(),
+        Vec::new(),
     );
     refused(&token).await;
+    refused(&token_of(&model)).await;
+}
+
+/// On macOS a process can read the environment of another, so a token alone does
+/// not make its holder the person.
+#[tokio::test]
+async fn a_process_the_persons_command_did_not_start_cannot_name_a_secret() {
+    let (_home, dispatcher, boundary) = hosting(Arc::new(Nameable::default()));
+    let (running, token) = persons_command(&dispatcher);
+    let mut other = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("a process that is not the caller's parent");
+    let params = serde_json::json!({ "token": token, "name": "kept" });
+
+    running.root().started(Some(other.id()));
+    let answer = ask(&dispatcher, METHOD_SECRET_RESOLVED, params.clone()).await;
+    let message = answer["error"]["message"].as_str().expect("a refusal");
+    assert!(message.contains("only a `!` command"), "{answer}");
+    assert_eq!(boundary.redact_text("a plum orchard"), "a plum orchard");
+
+    running.root().started(Some(std::process::id()));
+    let answer = ask(&dispatcher, METHOD_SECRET_RESOLVED, params).await;
+    assert_eq!(answer["result"], serde_json::json!({}), "{answer}");
+    let _ = other.kill();
+    let _ = other.wait();
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 ---
 title: How Sandboxing and Trust Work
-description: "See why model commands are confined, what a project is allowed to change, and why trusting a repository is a separate decision."
+description: "See why model commands are confined, how permission differs from the sandbox, what a project is allowed to change, and why trusting a repository is a separate decision."
 order: 30
 ---
 
@@ -8,7 +8,29 @@ Servo runs commands that the model writes. Those commands can touch your files,
 your network, and anything else your user account can. Sandboxing limits what
 they can reach, and trust decides whether a repository's own settings and
 extensions are allowed to run. They are two separate decisions, and this page
-explains how each one works.
+explains how each one works, along with the permission check that can stop a
+command before either matters.
+
+## Permission comes first
+
+Before a command starts, Servo can hold it against the entries you wrote for
+commands and files, and against the permission mode. The command runs, waits for
+your answer, or is refused. With no entries and the default mode `all`, nothing
+is held.
+
+This check reads the line. It finds `git push` inside `cd api && git push`, and
+it cannot see what a script or a `make` target will do. The sandbox knows nothing
+about what a command is for, and it stops any program at the boundary, whoever
+started it.
+
+Use permission for actions the sandbox would let through, such as a push to an
+allowed host. Rely on the sandbox for what no reading of the line can show.
+Allowing a command never widens what it can reach.
+
+File entries use both. Servo checks the paths written in a line before it runs,
+and the macOS sandbox blocks the same files while it runs.
+[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) shows how to write
+entries and answer questions.
 
 ## The executor draws the line
 
@@ -23,7 +45,7 @@ the default is `none`, which runs commands with your ordinary user permissions.
 `servo sandbox status` shows which executor a directory would use.
 
 The same executor runs a command you type with `!`, so the boundary is the same
-for both.
+for both. Your permission entries do not apply to a line you typed.
 
 ## What the macOS sandbox allows
 
@@ -92,9 +114,9 @@ so Servo lets it change only a small set of keys and asks you before it can do
 more.
 
 A `.servo.json` may adjust presentation such as model, budgets, and verbosity,
-lower bash limits, narrow the sandbox, and tighten budgets. It may not set
-security-owned keys such as providers, telemetry, logging, trust, permissions,
-`bash.env_strip`, or the host-owned plugin `disabled` and `hook_timeout_s`. A
+lower bash limits, narrow the sandbox, restrict commands and files, and tighten
+budgets. It may not set security-owned keys such as providers, telemetry,
+logging, trust, `permissions.approval`, `bash.env_strip`, or the host-owned plugin `disabled` and `hook_timeout_s`. A
 project that sets one of those stops startup with an error naming the file and
 key.
 
@@ -162,6 +184,8 @@ can still read the environment of your other programs, Servo included.
 
 ## Recap
 
+- Permission decides whether a command runs, by reading the line. The sandbox
+  limits what it can reach once it runs.
 - An executor decides what a command can read, write, signal, and reach; on
   macOS the default confines commands, elsewhere the default is `none`.
 - Protected paths are denied, writes stay inside the workspace and the
@@ -169,8 +193,8 @@ can still read the environment of your other programs, Servo included.
   off by default.
 - A refused command can be approved to rerun once, with a narrow grant when it
   is safe to offer one.
-- A project can narrow the sandbox and tighten budgets but cannot weaken them or
-  set security-owned keys.
+- A project can narrow the sandbox, restrict commands, and tighten budgets but
+  cannot weaken them or set security-owned keys.
 - Project skills, MCP servers, hooks, and plugin settings wait for a trust
   grant tied to the files' contents; context files load without one.
 - MCP servers, hosted plugin commands, and approved reruns run outside the

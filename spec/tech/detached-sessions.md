@@ -263,7 +263,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, reload, and *later* the mode | Host | `interrupt`, `shell`, `set`, `reload` |
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
-| Answering a question or a permission | Host | `answer` |
+| Answering a question or an approval, and *later* a [permission question](permissions.md) | Host | `answer` |
 | Slash commands, and stopping one at work | Host | `slash.run`, `slash.cancel` |
 | What a slash command shows | Client draws | `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.switch`, and `ui.submit`, with which a skill sends its turn. *Later*, when a command needs it: `ui.edit` |
 | A page row whose detail is made when it is opened | Host | `page.detail` |
@@ -278,6 +278,8 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 - **Every call can name an agent** of the session, so `/agents` can open one, message it, and stop it. *Later*
   (`F136`): agents exist (`F54`), and the connection does not carry them yet. It has to before the first host
   ships, because an older host would take such a call for the session's own.
+- **Permission questions cannot be answered yet.** *Later* (`F136`): `permission.requested` arrives as any
+  event does and is in `waiting`, but `answer` cannot settle it, and `set` has no mode.
 - **The host reads status lines and decorations**, and sends one only when it changes. A client animates
   by itself.
 - **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,

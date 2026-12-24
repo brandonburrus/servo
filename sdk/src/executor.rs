@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{Capabilities, Denial, Grant, Result};
+use crate::{Capabilities, Denial, FileAccess, Grant, Result};
 
 /// How a child's standard input is wired at spawn time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,6 +45,9 @@ pub struct SpawnSpec {
     /// What this one spawn is allowed beyond the executor's policy, once it has
     /// been approved. An executor that cannot honor it stays confined.
     pub grant: Option<Grant>,
+    /// How the executor's file rules apply to this spawn. An executor that has
+    /// none ignores it.
+    pub files: FileAccess,
 }
 
 impl SpawnSpec {
@@ -59,6 +62,7 @@ impl SpawnSpec {
             stdin: Stdin::Null,
             command_id: None,
             grant: None,
+            files: FileAccess::default(),
         }
     }
 
@@ -68,6 +72,7 @@ impl SpawnSpec {
         with_stdin => stdin: Stdin,
         with_command_id => command_id: Option<String>,
         with_grant => grant: Option<Grant>,
+        with_files => files: FileAccess,
     );
 }
 
@@ -299,6 +304,15 @@ pub trait ExecChild: Send {
 
     /// Signal the whole group, so a shell's children go too.
     fn signal_group(&self, sig: Signal) -> Result<()>;
+
+    /// The number of the process that was started, which everything the command
+    /// runs descends from.
+    ///
+    /// The host tells by it whether a Servo command was invoked by the call it
+    /// claims. `None` where there is no such process, and then nothing is told.
+    fn process_id(&self) -> Option<u32> {
+        None
+    }
 
     /// A cloneable handle for signalling this child's group after ownership of
     /// [`wait`](ExecChild::wait) moves to another task.

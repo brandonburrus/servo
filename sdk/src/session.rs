@@ -20,16 +20,16 @@ use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
-    ContextInfo, DEFAULT_MAX_DEPTH, Event, ModelRole, QuestionId, QuestionReply, QueueId,
-    QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, StoppedBy, TurnId,
-    TurnReason,
+    ContextInfo, DEFAULT_MAX_DEPTH, Event, ModelRole, PermissionId, PermissionMode, QuestionId,
+    QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits,
+    StoppedBy, TurnId, TurnReason,
 };
 use async_trait::async_trait;
 
 use crate::warning::Warning;
 use futures::stream::BoxStream;
 
-use crate::Result;
+use crate::{PermissionAnswer, PermissionReport, Result};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -551,6 +551,38 @@ pub trait SessionDriver: SessionOps {
     ) -> Result<()> {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot resolve approval {approval_id}"
+        )))
+    }
+    /// What decides this session's commands: the mode, the entries, and what the
+    /// owner allowed for it.
+    async fn permissions(&self) -> Result<PermissionReport> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot report its permissions".to_owned(),
+        ))
+    }
+    /// Choose the permission mode for this session and the sessions it started,
+    /// from their next command. The choice is recorded, so a resume keeps it.
+    async fn set_permission_mode(&self, _mode: PermissionMode) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot change the permission mode".to_owned(),
+        ))
+    }
+    /// Take back what the owner allowed for this session: the answers spelled
+    /// `pattern`, or all of them. Says how many there were.
+    async fn forget_permission(&self, _pattern: Option<&str>) -> Result<usize> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot forget a permission".to_owned(),
+        ))
+    }
+    /// Answer the pending permission question named `permission_id`. One that is
+    /// not pending is refused, so a late or repeated answer allows nothing.
+    async fn resolve_permission(
+        &self,
+        permission_id: &PermissionId,
+        _answer: PermissionAnswer,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve permission {permission_id}"
         )))
     }
     /// Answer the pending owner question named `question_id`.

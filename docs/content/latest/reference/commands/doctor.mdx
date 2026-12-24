@@ -1,14 +1,15 @@
 ---
 title: servo doctor
-description: "Check the installation, configuration, credentials, trust, and terminal without changing anything, as a table, JSON, or a bug-report bundle."
+description: "Check the installation, configuration, credentials, trust, permissions, and terminal without changing anything, as a table, JSON, or a bug-report bundle."
 order: 51
 ---
 
 `servo doctor` answers what this installation is and what environment it runs
 in. It checks the executable, every configuration layer it can read, plugin
-registration, credential sources, project trust, terminal capability, Git, and
-the local diagnostic log. It is read-only: it never changes a file, starts a
-session or executor, enters raw terminal mode, or makes a network request.
+registration, credential sources, project trust, permission entries, terminal
+capability, Git, and the local diagnostic log. It is read-only: it never changes
+a file, starts a session or executor, enters raw terminal mode, or makes a
+network request.
 
 ## Synopsis
 
@@ -45,6 +46,7 @@ Checks always run in this fixed order:
 | `plugins` | Each compiled-in plugin's id, version, enabled state, and diagnostic issues, plus plugin errors, warnings, and the registered secret store id. Validation registers contributions without starting a session or executor. Skips when configuration could not be loaded. |
 | `credentials` | Configured providers and model roles, and the key source for each role. An environment-backed key passes when the named variable is set and non-empty and fails when it is missing or empty. A keychain-backed key warns as unverified when a secret store is available, because doctor never reads the keychain. A keychain-backed key fails when the `secrets` plugin is disabled or absent, or when no secret store registered. Skips when configuration failed or no providers or roles are configured. |
 | `trust` | The repository root and trust state. A trusted project passes, an untrusted project warns with the `servo trust grant` command to run in the root, and a malformed or unreadable trust store fails. Outside a Git repository, trust is skipped. |
+| `permissions` | The [permission](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs) mode a new session here starts in, and how many command and file entries apply, a project's included. Warns when there are file entries and `sandbox.mode` is `none`, because they are then checked only in the words of a command. Skips when configuration could not be loaded. JSON data has `mode`, `command_entries`, `file_entries`, and `files_enforced`. |
 | `terminal` | Read-only TTY state for stdin, stdout, and stderr; whether color is disabled by `NO_COLOR` or `TERM=dumb`; truecolor support from `COLORTERM`; and the terminal size when available. Piped output or missing capability is informational and never fails the check. Doctor does not enter raw mode or change terminal settings. |
 | `git` | `git --version` and the repository root from `git rev-parse --show-toplevel`, using bounded noninteractive probes. A working Git pass reports the version and says when the directory is not inside a repository. A missing or broken Git fails inside a repository and warns outside one; a repository that cannot be read fails. |
 | `log` | The active diagnostic log path, current byte size (zero when the file is absent), and the next local-midnight rotation as an RFC 3339 UTC timestamp. It resolves `<servo_home>/logs/servo.log`, where `SERVO_HOME` overrides `~/.servo`. It fails only when the Servo home cannot be resolved. It never creates the directory or log file and never initializes the logger. |
@@ -64,6 +66,7 @@ config       PASS  configuration loaded; model `openai/gpt-5-mini`
 plugins      PASS  14 plugins enabled
 credentials  PASS  the environment credential is set
 trust        PASS  project at /repo is trusted
+permissions  PASS  mode all, 2 command entries, 1 file entry
 terminal     PASS  stdin pipe, stdout pipe (color off), stderr pipe; no truecolor; size unavailable
 git          PASS  Git 2.47.1; repository at /repo
 log          PASS  active log `/home/you/.servo/logs/servo.log` is 0 bytes; next rotation at 2026-12-21T07:00:00.000Z

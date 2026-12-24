@@ -6,7 +6,8 @@ use async_trait::async_trait;
 use futures::future::join_all;
 use servo_agent_sdk::{
     AgentInfo, AgentSent, AgentState, BackgroundEntryState, BackgroundKind, BackgroundWake,
-    ChildHandle, Command, CommandIo, CommandSpec, Error, Invocation, Result, SessionOps,
+    ChildHandle, Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, Result,
+    SessionOps,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -104,6 +105,29 @@ impl Command for AgentCommand {
     /// What a read-only session starts is read-only, and nothing else here writes.
     fn honors_read_only(&self) -> bool {
         true
+    }
+
+    /// What puts a model to work acts, because an agent can change things and spends.
+    /// The rest reads the session's own agents, holds back their answers, or stops
+    /// them. A line that is refused prints how the command is used.
+    async fn effect(&self, argv: &[String]) -> CommandEffect {
+        match parse(argv) {
+            Ok(Request::Start { .. } | Request::Run { .. } | Request::Send { .. }) => {
+                CommandEffect::Acts
+            }
+            Ok(
+                Request::List { .. }
+                | Request::Wake { .. }
+                | Request::Stop { .. }
+                | Request::Transcript { .. },
+            ) => CommandEffect::Session,
+            Err(_) => match argv.first().map(String::as_str) {
+                None | Some("--help" | "-h" | "list" | "wake" | "stop" | "transcript") => {
+                    CommandEffect::Session
+                }
+                Some(_) => CommandEffect::Acts,
+            },
+        }
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {

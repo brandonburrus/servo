@@ -15,9 +15,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    AgentState, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundState,
-    BackgroundStatus, BackgroundUnverified, BackgroundWake, Error, JOBS_DIR, PLUGIN_STATE_DIR,
-    Result, SESSION_RUN_DIR, SessionCtx, SessionOps, without_escapes,
+    AgentState, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
+    BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake, CallId, Error,
+    JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR, SessionCtx, SessionOps, without_escapes,
 };
 use tokio::sync::Mutex;
 
@@ -631,12 +631,13 @@ async fn cleanup_started(
     (!problems.is_empty()).then(|| problems.join("; "))
 }
 
-/// Start one job and record it.
+/// Start one job for the call `origin` and record it.
 pub(crate) async fn start(
     host: &Host,
     argv: &[String],
     name: Option<&str>,
     cwd: &Path,
+    origin: Option<CallId>,
     log_cap: u64,
 ) -> Result<Record> {
     if argv.is_empty() {
@@ -650,7 +651,8 @@ pub(crate) async fn start(
     background.set_log_cap(log_cap);
     let highest = in_store(move || highest_recorded(&dir)).await?;
     let id = background.next_id(highest).await?;
-    let status = match background.start(&id, argv, cwd).await {
+    let job = BackgroundStart::new(&id, argv.to_vec(), cwd).with_origin(origin);
+    let status = match background.start_for(&job).await {
         Ok(status) => status,
         Err(error) => {
             let cleanup = cleanup_started(host, &background, &id).await;

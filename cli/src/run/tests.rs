@@ -20,13 +20,13 @@ use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 
 use super::{
-    Conversation, CtrlC, Finished, Heard, Pending, StoreError, check_declared_parts, command_level,
-    defined_worktree, encode_pending, end_reason, exit_code, failure_lines, merge_verdict,
-    on_ctrl_c, pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
-    report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
-    worktree_choice,
+    Conversation, CtrlC, Finished, Heard, Pending, StoreError, caller_permissions,
+    check_declared_parts, command_level, defined_worktree, encode_pending, end_reason, exit_code,
+    failure_lines, merge_verdict, on_ctrl_c, pending_outcomes, read_attachment, read_attachments,
+    read_task, reconcile, refused_lines, report_teardown_failure, same_pid, split_pending,
+    stop_lines, torn_log_warning, worktree_choice,
 };
-use servo_agent_sdk::TurnReason;
+use servo_agent_sdk::{PermissionMode, TurnReason};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
@@ -1552,6 +1552,69 @@ fn a_run_with_nothing_to_do_asks_the_model_nothing() {
     );
 
     assert!(asked.lock().expect("requests").is_empty());
+}
+
+#[test]
+fn a_run_ended_for_want_of_permission_has_a_code_and_a_way_on() {
+    let mut stop = StoppedBy::new(
+        "permissions".to_owned(),
+        "`git push` needs the owner's permission".to_owned(),
+    );
+    stop.kind = Some(StopKind::new(StopKind::PERMISSION));
+    stop.hint = Some("change the entry or mode that asked for it".to_owned());
+
+    assert_eq!(exit_code(TurnReason::Stopped, Some(&stop)), 5);
+    let lines = stop_lines(TurnReason::Stopped, Some(&stop)).join("\n");
+    assert!(lines.contains("needs the owner's permission"), "{lines}");
+    assert!(lines.contains("change the entry or mode"), "{lines}");
+}
+
+#[test]
+fn what_a_run_went_without_is_listed_under_one_warning() {
+    assert!(refused_lines(&[]).is_empty());
+
+    let one = refused_lines(&["npm install (permission mode manual)".to_owned()]).join("\n");
+    assert!(one.contains("1 command needed permission"), "{one}");
+    assert!(
+        one.contains("  npm install (permission mode manual)"),
+        "{one}"
+    );
+
+    let two = refused_lines(&["a".to_owned(), "b".to_owned()]).join("\n");
+    assert!(two.contains("2 commands needed permission"), "{two}");
+    assert!(two.contains("change the entry or mode"), "{two}");
+}
+
+#[test]
+fn only_a_run_a_session_with_permissions_started_asks_it_for_them() {
+    let env = |vars: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| std::ffi::OsString::from(value))
+        }
+    };
+    let marked = env(&[("SERVO_PERMISSIONS", "1")]);
+    assert!(
+        caller_permissions(Access::Human, None, marked)
+            .expect("a person's run")
+            .is_none()
+    );
+    assert!(
+        caller_permissions(Access::AgentBash, None, env(&[]))
+            .expect("a session that sets none")
+            .is_none()
+    );
+
+    // A caller with permissions that cannot be asked is not a caller with none.
+    assert!(caller_permissions(Access::AgentBash, None, marked).is_err());
+    let gone = env(&[
+        ("SERVO_PERMISSIONS", "1"),
+        ("SERVO_SOCKET", "/nowhere/servo.sock"),
+        ("SERVO_TOKEN", "t"),
+    ]);
+    let refused = caller_permissions(Access::AgentBash, Some(PermissionMode::Manual), gone);
+    assert!(refused.is_err());
 }
 
 /// What a definition says about a worktree, what the command line says, and who is

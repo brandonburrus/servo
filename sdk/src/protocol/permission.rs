@@ -1,0 +1,352 @@
+//! The vocabulary of a permission check: what a line would run or touch, what
+//! was decided about each part of it, and what a session remembers.
+//!
+//! These are separate from the approval types on purpose. An approval is about
+//! rerunning a command the sandbox refused; a permission is about whether a
+//! command may run at all (`spec/tech/permissions.md`).
+
+use serde::{Deserialize, Serialize};
+
+use crate::protocol::id_type;
+
+id_type! {
+    /// Identifies one permission question, so an answer applies to that question
+    /// and no other.
+    PermissionId
+}
+
+/// The `permission_request` hook kind for a command that would be asked about.
+pub const COMMAND_PERMISSION_KIND: &str = "command.permission";
+
+/// The name a refused command's `tool.vetoed` and a stop on a refusal carry in
+/// place of a plugin's.
+pub const PERMISSIONS_ID: &str = "permissions";
+
+/// What happens to a command that no entry decides.
+///
+/// Ordered from loosest to strictest, so the stricter of two is their maximum.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PermissionMode {
+    /// It runs.
+    #[default]
+    All,
+    /// The owner is asked.
+    Manual,
+}
+
+impl PermissionMode {
+    /// Every mode, in the order a surface steps through them.
+    pub const MODES: [Self; 2] = [Self::All, Self::Manual];
+
+    /// The mode spelled by a flag or a config value.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::MODES.into_iter().find(|mode| mode.as_str() == value)
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Manual => "manual",
+        }
+    }
+
+    /// The mode after this one, going round.
+    #[must_use]
+    pub fn next(self) -> Self {
+        let at = Self::MODES.iter().position(|mode| *mode == self);
+        Self::MODES[at.map_or(0, |at| (at + 1) % Self::MODES.len())]
+    }
+}
+
+/// What an entry says about what it matches.
+///
+/// Ordered from loosest to strictest: the strictest match wins, whatever order
+/// the entries were written in.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PermissionVerdict {
+    Allow,
+    Ask,
+    Deny,
+}
+
+impl PermissionVerdict {
+    /// The verdict spelled in config.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "allow" => Some(Self::Allow),
+            "ask" => Some(Self::Ask),
+            "deny" => Some(Self::Deny),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Ask => "ask",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+/// What a pattern or an item is about.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PermissionKind {
+    Command,
+    File,
+}
+
+impl PermissionKind {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Command => "command",
+            Self::File => "file",
+        }
+    }
+}
+
+/// What would be done to a file.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PermissionAccess {
+    Read,
+    Write,
+}
+
+impl PermissionAccess {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
+}
+
+/// A glob the owner allowed, for a command or for one kind of access to a file.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PermissionPattern {
+    pub kind: PermissionKind,
+    pub pattern: String,
+    /// Set for a file, absent for a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<PermissionAccess>,
+}
+
+impl PermissionPattern {
+    #[must_use]
+    pub fn command(pattern: impl Into<String>) -> Self {
+        Self {
+            kind: PermissionKind::Command,
+            pattern: pattern.into(),
+            access: None,
+        }
+    }
+
+    #[must_use]
+    pub fn file(pattern: impl Into<String>, access: PermissionAccess) -> Self {
+        Self {
+            kind: PermissionKind::File,
+            pattern: pattern.into(),
+            access: Some(access),
+        }
+    }
+}
+
+/// Why an item was decided the way it was.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PermissionCause {
+    /// An entry in config matched it.
+    #[non_exhaustive]
+    Entry {
+        /// The glob, as it is written.
+        entry: String,
+        /// The file that holds the entry, or `-c`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
+    /// No entry matched it, and the mode decided.
+    #[non_exhaustive]
+    Mode {
+        mode: PermissionMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
+    /// Servo refuses it whatever the entries say, for the reason given.
+    #[non_exhaustive]
+    Guard { reason: String },
+}
+
+impl PermissionCause {
+    #[must_use]
+    pub fn entry(entry: impl Into<String>, source: Option<String>) -> Self {
+        Self::Entry {
+            entry: entry.into(),
+            source,
+        }
+    }
+
+    #[must_use]
+    pub fn mode(mode: PermissionMode, source: Option<String>) -> Self {
+        Self::Mode { mode, source }
+    }
+
+    #[must_use]
+    pub fn guard(reason: impl Into<String>) -> Self {
+        Self::Guard {
+            reason: reason.into(),
+        }
+    }
+}
+
+/// One command in a line, or one file it names, and what was decided about it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PermissionItem {
+    pub kind: PermissionKind,
+    /// The command's words with quotes removed. A word that is only known when
+    /// the line runs, such as `$X`, is `null`. Empty for a file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Option<String>>,
+    /// The file, absolute. Absent for a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<PermissionAccess>,
+    /// Where the part that raised it starts in the recorded line, in bytes.
+    /// Absent when the part is not in the line as written, such as a command
+    /// inside a quoted `bash -c`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<usize>,
+    /// Where that part ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<usize>,
+    pub verdict: PermissionVerdict,
+    pub cause: PermissionCause,
+    /// The glob offered for "this session" and "always". Absent when no glob can
+    /// describe the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<String>,
+}
+
+impl PermissionItem {
+    /// A command made of `words`.
+    #[must_use]
+    pub fn command(
+        words: Vec<Option<String>>,
+        verdict: PermissionVerdict,
+        cause: PermissionCause,
+    ) -> Self {
+        Self {
+            kind: PermissionKind::Command,
+            words,
+            path: None,
+            access: None,
+            start: None,
+            end: None,
+            verdict,
+            cause,
+            suggested: None,
+        }
+    }
+
+    /// A file at `path`.
+    #[must_use]
+    pub fn file(
+        path: impl Into<String>,
+        access: PermissionAccess,
+        verdict: PermissionVerdict,
+        cause: PermissionCause,
+    ) -> Self {
+        Self {
+            kind: PermissionKind::File,
+            words: Vec::new(),
+            path: Some(path.into()),
+            access: Some(access),
+            start: None,
+            end: None,
+            verdict,
+            cause,
+            suggested: None,
+        }
+    }
+
+    /// The same item, found at `start..end` in the recorded line.
+    #[must_use]
+    pub fn at(mut self, start: usize, end: usize) -> Self {
+        self.start = Some(start);
+        self.end = Some(end);
+        self
+    }
+
+    /// The same item, offering `pattern` to be remembered.
+    #[must_use]
+    pub fn suggesting(mut self, pattern: impl Into<String>) -> Self {
+        self.suggested = Some(pattern.into());
+        self
+    }
+
+    /// Whether "always" can settle it. An `ask` entry still wins over an `allow`
+    /// one, and only commands are written to config.
+    #[must_use]
+    pub fn can_be_always(&self) -> bool {
+        self.kind == PermissionKind::Command
+            && self.suggested.is_some()
+            && matches!(self.cause, PermissionCause::Mode { .. })
+    }
+}
+
+/// How a permission question was answered.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PermissionDecision {
+    /// The line does not run.
+    Deny,
+    /// This line runs.
+    Once,
+    /// It runs, and the session remembers what was allowed.
+    Session,
+    /// It runs, and the user config holds an `allow` entry for it.
+    Always,
+}
+
+impl PermissionDecision {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Deny => "deny",
+            Self::Once => "once",
+            Self::Session => "session",
+            Self::Always => "always",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

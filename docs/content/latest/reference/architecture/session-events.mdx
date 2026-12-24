@@ -60,8 +60,9 @@ A later committed event captures the result: the parsed reply in `model.response
 and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
 replays token deltas or partial command output.
 
-Records name schema version `5` and carry the fields listed in the reference.
-Servo reads versions 1 through 5, upgrading older records on read.
+Records name schema version `6` and carry the fields listed in the reference.
+Servo reads versions 1 through 6, upgrading older records on read. Version 6 adds
+the `permission.*` events and changes nothing about how a version 5 log reads.
 Credentials are redacted before an event is written. Servo checks the schema
 in `session.created` before reading a log: a log written with a newer schema is
 refused with an error naming the schema version and writer, and the CLI tells
@@ -88,9 +89,10 @@ The default view maps each event to at most one message:
 | `developer.message` | A developer message with its content parts. The harness writes it, not the person: it starts a turn and encodes in the developer role without user hooks, attachments, mentions, skills, steering markers, or title derivation. A background wake carries an optional trigger (`background_jobs` with the settled count), which the terminal draws as a primary cyan `↵` activation note (`Servo activated from N background job(s) completing`) in italic dim text instead of a user message. When agents end, the same kind of message names them (`agents` with the count); it can also reach a turn that is already running. |
 | `agent.report` | What the agents named by the message before it answered, between markers none of them saw. The transcript keeps it as a role of its own, and it is sent to the model in the `user` role: an agent's words carry neither the harness's authority nor the owner's. |
 | `model.response` | An assistant message with the ordered `blocks` (text, reasoning with any provider `opaque` metadata, and tool calls). |
-| `tool.finished`, `tool.vetoed` | A tool result keyed by call ID, marked as an error when the command failed or a hook vetoed it. A vetoed call reads `denied by <plugin>: <reason>`. |
+| `tool.finished`, `tool.vetoed` | A tool result keyed by call ID, marked as an error when the command failed, a hook vetoed it, or it had no permission to run. A vetoed call reads `denied by <plugin>: <reason>`, where the plugin is `permissions` for a refused permission. |
 | `shell.finished` | A user message at the position of the event, `<shell command="…">` around the result, with the id the event carries. A command a person ran has no call to answer, so it is not a tool result. `shell.started` adds no message. |
 | `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. A `permission_request` hook may decide one with `by: "hook"`. |
+| `permission.requested`, `permission.resolved`, `permission.remembered`, `permission.forgotten`, `permission.mode_changed` | No message. These record whether a line may run, what the session was allowed, and its permission mode. A refused call's `tool.vetoed` tells the model. |
 | `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | No message. Hook outcomes, refused steers, and MCP elicitation records are bookkeeping. |
 | `question.requested`, `question.resolved` | No message. These record a model-authored question to the owner and its outcome on a plane separate from approvals; the answer and context reach the model only as the hosting command's output. |
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
@@ -145,7 +147,10 @@ sequence with `developer.message` in place of `user.message`:
    latency, and `reply_sha256`, the SHA-256 of the canonical parsed reply. Schema
    v1 through v3 stored the parsed reply as a `reply_blob` instead; those logs
    still read.
-5. Each requested tool call records `tool.started`, transient `tool.output`, and
+5. A call that needs permission first commits `permission.requested` and
+   `permission.resolved`, and one that is refused ends there with `tool.vetoed`.
+
+   Every other call records `tool.started`, transient `tool.output`, and
    a committed ending: `tool.finished` with exit details and bounded output,
    `tool.vetoed` when a hook denies the call, or `tool.finished` with the
    `interrupted` flag during recovery. When the command fails and the sandbox
@@ -258,6 +263,9 @@ turn:
 
 - every approval request with no resolution receives `approval.resolved` with
   `deny` by `policy`, and the result of its call says it was not rerun,
+- every permission question with no resolution receives `permission.resolved`
+  with `deny` by `policy`, and a call that had not started receives
+  `tool.vetoed`, which says that nothing on its line ran,
 - every question request with no resolution receives `question.resolved` with
   `cancelled`, and the result of its call says no answer was given,
 - every open MCP elicitation receives `mcp.elicitation.resolved` with action
@@ -358,6 +366,7 @@ therefore safe to inspect.
 | Reasoning effort | Stored as an override by `session.created`, `session.resumed`, and `reasoning.changed`; `model.request` records the canonical effort actually asked for. |
 | Request recipe | `model.request` holds enough to re-encode and verify a request; raw HTTP bodies are not stored. |
 | Reply hash | `model.response` carries `reply_sha256` over the canonical parsed reply (schema v1 through v3 cite a blob); raw wire bytes are not stored. |
+| Permission | Answers for the session and its mode are read back from `permission.remembered`, `permission.forgotten`, and `permission.mode_changed`. |
 | Recovery | Synthetic tool results and `turn.finished` close a crashed turn; `session.resumed` and `command.reaped` record the repair. |
 | Concurrency | One writer holds `lock`; readers inspect committed records without taking it. |
 
