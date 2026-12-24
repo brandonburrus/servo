@@ -551,9 +551,9 @@ does after the TUI's startup trust question is declined, and project layers reje
 ## Future config structure
 
 The shapes below are the agreed target. A key under a `PLANNED` comment has not
-shipped: it is rejected, and is not accepted
-early. A key a comment marks as shipped is read today, and is shown here so the
-planned keys beside it have their place.
+shipped: it is rejected, and is not accepted early. A key a comment marks as
+shipped is read today, and is shown here so the planned keys beside it have their
+place.
 
 ```jsonc
 {
