@@ -3,7 +3,7 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use serde_json::{Map, json};
-use servo_agent_core::{ChatCompletionsFactory, MessagesFactory};
+use servo_agent_core::{ChatCompletionsFactory, InteractionsFactory, MessagesFactory};
 use servo_agent_sdk::{
     AssistantBlock, CallId, ContentPart, Media, Message, ModelRequest, ProviderEndpoint,
     ProviderFactory, ProviderOpaque, ReasoningBlock, ToolCall,
@@ -13,7 +13,8 @@ use servo_agent_sdk::{
 const BYTES: usize = 800_000;
 
 /// Rounds of a thought, a command, and its output, until there are `BYTES` of them.
-fn conversation() -> Vec<Message> {
+/// `thinking` is what the API calls a signed thought.
+fn conversation(thinking: &str) -> Vec<Message> {
     let line = "lorem ipsum \"dolor\" sit amet,\tconsectetur adipiscing elit\n";
     let mut messages = vec![Message::User {
         content: vec![ContentPart::Text {
@@ -26,7 +27,7 @@ fn conversation() -> Vec<Message> {
         let call_id = CallId::from(format!("toolu_{round}"));
         let mut reasoning = ReasoningBlock::new(thought.clone());
         reasoning.opaque = Some(ProviderOpaque::new(
-            json!({"type": "thinking", "signature": "c2lnbmVk"}),
+            json!({"type": thinking, "signature": "c2lnbmVk"}),
         ));
         messages.push(Message::Assistant {
             blocks: vec![
@@ -54,20 +55,23 @@ fn conversation() -> Vec<Message> {
 }
 
 fn encode(c: &mut Criterion) {
-    let messages = conversation();
-    let mut request = ModelRequest::new(
-        "You are Servo.".to_owned(),
-        messages,
-        Vec::new(),
-        Map::new(),
-        None,
-        true,
-        Media::default(),
-    );
-    request.replay_thinking = (0..request.messages.len()).collect();
     let mut group = c.benchmark_group("encode");
-    let factories: [&dyn ProviderFactory; 2] = [&ChatCompletionsFactory, &MessagesFactory];
-    for factory in factories {
+    let factories: [(&dyn ProviderFactory, &str); 3] = [
+        (&ChatCompletionsFactory, "thinking"),
+        (&MessagesFactory, "thinking"),
+        (&InteractionsFactory, "thought"),
+    ];
+    for (factory, thinking) in factories {
+        let mut request = ModelRequest::new(
+            "You are Servo.".to_owned(),
+            conversation(thinking),
+            Vec::new(),
+            Map::new(),
+            None,
+            true,
+            Media::default(),
+        );
+        request.replay_thinking = (0..request.messages.len()).collect();
         let mut endpoint = ProviderEndpoint::new(factory.api());
         endpoint.base_url = Some("http://127.0.0.1/v1".to_owned());
         endpoint.api_key = Some("unused".to_owned());
