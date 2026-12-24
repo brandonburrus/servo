@@ -56,7 +56,7 @@ owner before it is built.
 | `permissions.auto.flag` | What to be careful about, in plain words | Add entries |
 | `flag_above`, on a model | The score at which a decision model's answer counts as risky, above 0 and at most 0.5 | Not set it |
 
-**A project cannot turn `auto` on.** The stricter mode a trusted project may ask for
+**A project cannot turn `auto` on.** The stricter mode a project may ask for
 ([permissions](permissions.md)) is `manual` only, over `all` or over `auto`. A project's `auto` is
 refused with a hint that names `manual`. Otherwise a repository could spend the owner's money and
 send their messages to another model.

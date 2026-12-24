@@ -69,6 +69,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "permission_line"
+path = "fuzz_targets/permission_line.rs"
+test = false
+doc = false
+bench = false
+
 # The fuzz crate has its own toolchain and lockfile and is deliberately outside
 # the workspace, so `cargo build`, `task verify`, and releases never compile it.
 [workspace]

@@ -1,0 +1,20 @@
+---
+source: plugins/sandbox/src/profile_snapshots.rs
+expression: plain
+---
+(deny file-read-data file-read-xattr file-write-unlink file-link (require-all (require-any (regex "^(/zz/(tmp|work)(/.*)?/[^/]*\\.pem)$"))) (with message "servo-t-0"))
+(deny file-write* file-link (require-all (require-any (regex "^(/zz/work/(db(/.*)?/[^/]*\\.sql|migrations/.*))$") (require-all (regex "^(/zz/(tmp|work)/.*)$") (require-not (subpath "/zz/tmp"))))) (with message "servo-t-0"))
+(deny file-write-unlink (require-all (regex "^(/zz(/(tmp|work(/(db|migrations))?))?)$")) (with message "servo-t-0"))
+(deny file-write-unlink (require-all (regex "^(/zz/work/db/.*)$") (vnode-type DIRECTORY)) (with message "servo-t-0"))
+(deny file-write-create (require-all (regex "^(/zz(/(tmp|work(/(db|migrations))?))?)$") (vnode-type SYMLINK)) (with message "servo-t-0"))
+
+with a path approved
+
+(deny file-read-data file-read-xattr file-write-unlink file-link (require-all (require-any (regex "^(/zz/(tmp|work)(/.*)?/[^/]*\\.pem)$"))) (with message "servo-t-0"))
+(deny file-write* file-link (require-all (require-any (regex "^(/zz/work/db(/.*)?/[^/]*\\.sql)$"))) (with message "servo-t-0"))
+(deny file-write-unlink (require-all (regex "^(/zz(/work(/db)?)?)$")) (with message "servo-t-0"))
+(deny file-write-unlink (require-all (regex "^(/zz/work/db/.*)$") (vnode-type DIRECTORY)) (with message "servo-t-0"))
+(deny file-write-create (require-all (regex "^(/zz(/work(/db)?)?)$") (vnode-type SYMLINK)) (with message "servo-t-0"))
+(deny file-write* file-link (require-all (require-any (regex "^(/zz/work/migrations/.*)$") (require-all (regex "^(/zz/(tmp|work)/.*)$") (require-not (subpath "/zz/tmp")))) (require-not (regex "^(/zz/work/migrations/1\\.sql(/.*)?)$"))) (with message "servo-t-0"))
+(deny file-write-unlink (require-all (regex "^(/zz(/(tmp|work(/migrations)?))?)$") (require-not (regex "^(/zz/work/migrations/1\\.sql(/.*)?)$"))) (with message "servo-t-0"))
+(deny file-write-create (require-all (regex "^(/zz(/(tmp|work(/migrations)?))?)$") (vnode-type SYMLINK) (require-not (regex "^(/zz/work/migrations/1\\.sql(/.*)?)$"))) (with message "servo-t-0"))

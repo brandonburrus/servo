@@ -1136,6 +1136,7 @@ impl Factory {
                 ApprovalReport::new(servo_agent_sdk::protocol::ApprovalPolicy::Never)
                     .with_asks(true),
             )),
+            Arc::default(),
             Arc::new(Mutex::new(servo_agent_core::SandboxConfig {
                 mode: "none".to_owned(),
                 ..servo_agent_core::SandboxConfig::default()

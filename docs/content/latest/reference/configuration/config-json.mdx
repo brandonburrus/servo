@@ -18,10 +18,10 @@ Later layers override earlier ones, key by key:
 | Order | Source | Applies to |
 |---|---|---|
 | 1 (lowest) | User file: `~/.servo/config.json` | Everything, including user-only keys. |
-| 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
+| 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` and `permissions` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
 | 4 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
-| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, and `--approve never\|always` on `servo run` | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), or the headless approval policy. |
+| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|manual` on `servo run`; `--permissions` on bare `servo` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo` for
 config, sessions, history, logs, the project trust store (`trust.json`), user
@@ -98,7 +98,7 @@ The published file describes the latest release.
 | `session` | No | object | `auto_title: true` |
 | `experimental` | Yes | object | reserved |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
-| `permissions` | Yes | object | `approval.headless: "never"` |
+| `permissions` | `approval` is user-only; the rest may only be kept or tightened | object | `mode: "all"`, no entries, `approval.headless: "never"` |
 | `<plugin id>` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
 
 A top-level key that is neither a core key nor an installed plugin id is an
@@ -637,17 +637,91 @@ with the workspace and no hosted boundary outside containment.
 
 ## `permissions`
 
-`permissions` is user-only; project layers reject every key under it.
+`mode`, `commands`, `files`, and `read_only_commands` decide whether a command may
+run at all. `approval` decides whether a command the sandbox refused is rerun
+when there is nobody to ask. See
+[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) for both.
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "mode": "all",
+    "commands": {
+      "rm": "deny",
+      "git push": "ask",
+      "cargo test": "allow"
+    },
+    "files": {
+      "migrations/**": "ask",
+      "**/*.pem": { "read": "deny", "write": "deny" }
+    },
+    "read_only_commands": true
+  }
+}
+```
 
 {/* config:permissions */}
 
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
+| `mode` | No, narrows only | `all` \| `manual` | `"all"` | What happens to a command no entry decides. `all` runs it, and `manual` asks you first. A project can choose `manual`, but not `all` when you chose `manual`. | after `/reload` |
+| `commands` | No, narrows only | object | `{}` | What happens to the commands a glob names: `allow`, `ask`, or `deny`. `"git push": "ask"` covers `git push` and whatever follows it, and `*` matches any characters. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
+| `files` | No, narrows only | object | `{}` | What happens to the files a glob names. `allow`, `ask`, or `deny` covers writing them, and an object with `read`, `write`, or both says each. `*` stays within one part of a path and `**` crosses them. A relative glob starts at the root of the checkout, and `~/` at your home directory. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
+| `read_only_commands` | No, narrows only | boolean | `true` | Whether `manual` runs a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on. | after `/reload` |
 | `approval.headless` | Yes | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with a narrow grant only when it lies within `approval.roots` and `approval.hosts`; it never opens the network or runs unsandboxed. `servo run --approve` overrides the policy for one run and still uses these bounds. | after `/reload` |
 | `approval.roots` | Yes | array of strings | `[]` | Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`. | after `/reload` |
 | `approval.hosts` | Yes | array of strings | `[]` | Destinations a headless `always` narrow network grant must be covered by. Empty covers nothing. Rules take the same `host`, `host:port`, and `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered host grants. An open network is never granted. | after `/reload` |
 
 {/* /config */}
+
+### Command and file globs
+
+A `commands` key is a command as you type it. The name is compared by its last
+path part, and without case on macOS. Any words may follow the glob, and `*` is
+the only wildcard. It cannot be empty or hold a control character.
+
+A `files` key names files:
+
+| Form | Starts from |
+|---|---|
+| `migrations/**` | The root of the checkout the command runs in. |
+| `~/notes/*.md` | Your home directory. |
+| `/etc/hosts` | The root of the file system. |
+| `**/*.pem` | The checkout and every other folder a command can write. |
+
+- `**` stands alone between slashes, as in `src/**/*.sql`, and `..` is refused.
+- A glob whose last part has no wildcard also covers everything under it.
+- Links are followed, and case is ignored on macOS.
+- An object value takes `read`, `write`, or both. One with neither is an error.
+- `allow` has no effect of its own on a file, because a file no entry names is
+  never asked about. It does not open a path the sandbox protects.
+
+### How layers combine
+
+The user file and `-c` merge like any other key. A project's entries are added
+beside yours with their own source and never replace one, so the strictest match
+wins across files. A project may:
+
+- add `ask` and `deny` entries;
+- set `mode` to one at least as strict as the one in force;
+- set `read_only_commands` to `false`.
+
+A project `allow` entry, a looser mode, or `read_only_commands: true` over your
+`false` is a configuration error that names the file and key, whether or not the
+project is trusted. The restrictions of an untrusted project apply too, unless
+you decline trust with `trust.deny_behavior: "no_config"`, which skips all of the
+project's settings.
+
+Your own `-c permissions.mode=all` and `-c permissions.read_only_commands=true`
+beat a project's stricter value. A `-c` entry replaces yours for the same glob
+and stands beside a project's. A mode chosen with `--permissions` or
+`/permissions` is saved with the session and beats `mode`.
+
+An [agent](/reference/built-in-plugins/agents/#permission) follows what decides the
+commands of the session that started it. The config of the directory it works in
+cannot loosen that.
+
+### Headless reruns
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -664,8 +738,11 @@ with the workspace and no hosted boundary outside containment.
 With these bounds, `permissions.approval.headless: "always"` and
 `servo run --approve always` automatically answer only narrow grants for those
 folders and hosts; any other refusal is denied. Widening the configured bounds is
-a user decision. `permissions.rules` is not accepted, and neither is any other
-key under `permissions`.
+a user decision. Neither answers for a command that needs permission.
+
+An invalid glob or value, and any other key under `permissions`, stops startup
+with an error that names the key. `permissions.rules` is refused with a hint to
+write each command as a key of `permissions.commands`.
 
 ## `bash`
 
@@ -1225,6 +1302,10 @@ left out below except where shown for the host-owned keys they still accept.
   },
 
   "permissions": {
+    "mode": "all",
+    "commands": {},
+    "files": {},
+    "read_only_commands": true,
     "approval": {
       "headless": "never"
     }

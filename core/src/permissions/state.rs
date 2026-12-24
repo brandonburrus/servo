@@ -1,0 +1,536 @@
+//! The policy a session and everything it started share, as the owner changes it.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use servo_agent_sdk::{
+    CommittedPayload, Event, EventPayload, FileRule, PathGlob, PermissionMode,
+    PermissionModeSource, PermissionPattern, PermissionReport, PermissionVerdict, Result,
+};
+
+use super::inherit::{Inherited, InheritedEntry, anchored, is_relative};
+use super::policy::{Allowed, Policy};
+use super::read_only;
+use crate::config::{CommandRule, PermissionsConfig};
+use crate::events::Emitter;
+use crate::plugins::RedactionBoundary;
+use crate::session::{Identity, Refusal, checkout_of};
+
+/// What a log says the owner chose for the session it belongs to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Remembered {
+    mode: Option<PermissionMode>,
+    answers: Vec<Allowed>,
+}
+
+impl Remembered {
+    /// Fold a log.
+    ///
+    /// Answers copied into a fork belong to the session they were given in, so
+    /// they are left out. The mode is kept: forking a `manual` session must not
+    /// loosen it.
+    pub(crate) fn from_events(events: &[Event]) -> Self {
+        let copied_through = events
+            .iter()
+            .find_map(|event| match &event.payload {
+                EventPayload::SessionCreated { forked_from, .. } => {
+                    Some(forked_from.as_ref().map_or(0, |from| from.seq))
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        let mut remembered = Self::default();
+        for event in events {
+            let own = event.seq().is_some_and(|seq| seq > copied_through);
+            match &event.payload {
+                EventPayload::PermissionModeChanged { mode } => remembered.mode = Some(*mode),
+                EventPayload::PermissionRemembered {
+                    kind,
+                    pattern,
+                    access,
+                } if own => {
+                    let mut spelled = PermissionPattern::command(pattern.clone());
+                    spelled.kind = *kind;
+                    spelled.access = *access;
+                    // One that cannot be read allows nothing.
+                    if let Ok(allowed) = Allowed::read(&spelled)
+                        && !remembered.answers.contains(&allowed)
+                    {
+                        remembered.answers.push(allowed);
+                    }
+                }
+                EventPayload::PermissionForgotten { pattern, .. } if own => match pattern {
+                    None => remembered.answers.clear(),
+                    Some(pattern) => remembered
+                        .answers
+                        .retain(|answer| answer.pattern().pattern != *pattern),
+                },
+                _ => {}
+            }
+        }
+        remembered
+    }
+
+    pub(crate) fn mode(&self) -> Option<PermissionMode> {
+        self.mode
+    }
+}
+
+/// Where the owner's choices are recorded: the log of the session a surface has
+/// open, whichever of its agents asked.
+#[derive(Clone)]
+struct Journal {
+    emitter: Emitter,
+    identity: Identity,
+    redaction: RedactionBoundary,
+}
+
+struct State {
+    /// What the session that started this run allows it, for a nested run. It is
+    /// a ceiling: nothing this run's own config, flags, or log say goes past it.
+    parent: Option<Inherited>,
+    /// What config asks for. A reload replaces it.
+    configured: Policy,
+    /// Entries the owner added with "always", in force until the next reload
+    /// reads them back from the file they were written to.
+    added: Vec<CommandRule>,
+    chosen: Option<PermissionMode>,
+    /// The mode was chosen before the session had a log to record it in.
+    unrecorded: bool,
+    answers: Vec<Allowed>,
+    journal: Option<Journal>,
+    /// All of the above as one, rebuilt when any of it changes.
+    policy: Arc<Policy>,
+}
+
+/// What decides the commands of a session and of every session it started.
+///
+/// They hold the same one, so a mode the owner picks and an answer they give
+/// apply to an agent that is already running from its next command.
+pub struct Permissions {
+    state: Mutex<State>,
+    /// Whether a question nobody can answer ends the run.
+    ends_run: AtomicBool,
+    /// The first one that did, from a command inside a call that is still running.
+    unanswered: Mutex<Option<Refusal>>,
+    /// The checkout of the session the owner has open. An agent of it can work in
+    /// another one, and its commands still reach this one.
+    checkout: OnceLock<PathBuf>,
+}
+
+impl fmt::Debug for Permissions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Permissions")
+            .field("policy", &self.policy())
+            .finish()
+    }
+}
+
+impl Default for Permissions {
+    fn default() -> Self {
+        Self::new(&PermissionsConfig::default())
+    }
+}
+
+impl Permissions {
+    /// What `config` asks for, before the owner has chosen anything.
+    #[must_use]
+    pub fn new(config: &PermissionsConfig) -> Self {
+        Self::starting(None, Policy::of(config))
+    }
+
+    /// What a nested run may do: what `parent` may, less whatever `config` asks
+    /// about or refuses.
+    pub fn under(parent: Inherited, config: &PermissionsConfig, workspace: &Path) -> Result<Self> {
+        let parent = parent.read_from(&checkout_of(workspace, workspace));
+        let configured = Policy::under(&parent, config)?;
+        Ok(Self::starting(Some(parent), configured))
+    }
+
+    fn starting(parent: Option<Inherited>, configured: Policy) -> Self {
+        Self {
+            state: Mutex::new(State {
+                parent,
+                policy: Arc::new(configured.clone()),
+                configured,
+                added: Vec::new(),
+                chosen: None,
+                unrecorded: false,
+                answers: Vec::new(),
+                journal: None,
+            }),
+            ends_run: AtomicBool::new(false),
+            unanswered: Mutex::new(None),
+            checkout: OnceLock::new(),
+        }
+    }
+
+    /// End the run at the first question nobody can answer, in place of refusing
+    /// the command and going on.
+    pub fn end_run_on_ask(&self) {
+        self.ends_run.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn ends_run(&self) -> bool {
+        self.ends_run.load(Ordering::Relaxed)
+    }
+
+    /// Hold a refusal that ends the run until the call it happened in returns.
+    pub(crate) fn note_unanswered(&self, refusal: Refusal) {
+        if refusal.unanswered && self.ends_run() {
+            self.unanswered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert(refusal);
+        }
+    }
+
+    /// The refusal that ends the run, if one was noted. It stays noted: a child's
+    /// ends its parent's turn as well.
+    pub(crate) fn unanswered(&self) -> Option<Refusal> {
+        self.unanswered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The policy as it stands.
+    pub(crate) fn policy(&self) -> Arc<Policy> {
+        Arc::clone(&self.state().policy)
+    }
+
+    /// Say which checkout the session the owner has open works in.
+    pub(crate) fn work_in(&self, checkout: PathBuf) {
+        let _ = self.checkout.set(checkout);
+    }
+
+    pub(crate) fn checkout(&self) -> Option<&Path> {
+        self.checkout.get().map(PathBuf::as_path)
+    }
+
+    /// Record the owner's choices in this session's log from now on.
+    pub(crate) fn record_in(
+        &self,
+        emitter: Emitter,
+        identity: Identity,
+        redaction: RedactionBoundary,
+    ) {
+        self.state().journal = Some(Journal {
+            emitter,
+            identity,
+            redaction,
+        });
+    }
+
+    /// Take up what the session's log says the owner chose.
+    pub(crate) fn restore(&self, remembered: Remembered) {
+        let mut state = self.state();
+        if state.parent.is_some() {
+            // Answers given in this session are not the caller's to use, and the
+            // stricter mode of the two holds.
+            state.chosen = remembered.mode.filter(|mode| *mode > state.configured.mode);
+        } else {
+            state.chosen = remembered.mode;
+            state.answers = remembered.answers;
+        }
+        state.rebuild();
+    }
+
+    /// Take what a reloaded config asks for.
+    pub fn configure(&self, config: &PermissionsConfig) {
+        let mut state = self.state();
+        let Ok(configured) = state.configured_by(config) else {
+            return;
+        };
+        state.configured = configured;
+        state.added.clear();
+        state.rebuild();
+    }
+
+    /// The files a sandbox guards for this session, as `config` would leave them.
+    #[must_use]
+    pub fn file_rules(&self, config: &PermissionsConfig) -> Vec<FileRule> {
+        self.state()
+            .configured_by(config)
+            .map(|policy| policy.file_rules())
+            .unwrap_or_default()
+    }
+
+    /// The files a sandbox guards for this session as it stands.
+    #[must_use]
+    pub fn current_file_rules(&self) -> Vec<FileRule> {
+        self.policy().file_rules()
+    }
+
+    /// The files a sandbox guards for an agent that works in `workspace`. One in a
+    /// checkout of its own is held to the relative entries there and in the
+    /// owner's.
+    pub fn agent_file_rules(&self, workspace: &Path) -> Result<Vec<FileRule>> {
+        let here = checkout_of(workspace, workspace);
+        let owners = self.checkout().filter(|owners| *owners != here);
+        let mut rules = self.current_file_rules();
+        rules.extend(self.rules_in(owners)?);
+        Ok(rules)
+    }
+
+    /// The files a sandbox guards while git fills a new checkout from the one at
+    /// `source`. The relative entries hold there and in the owner's, and not in the
+    /// new one, whose files git has to write.
+    pub fn file_rules_around_new_checkout(&self, source: &Path) -> Result<Vec<FileRule>> {
+        let source = checkout_of(source, source);
+        let owners = self.checkout().filter(|owners| *owners != source);
+        let mut rules = self.current_file_rules();
+        rules.retain(|rule| !is_relative(rule.pattern.as_str()));
+        rules.extend(self.rules_in([source.as_path()].into_iter().chain(owners))?);
+        Ok(rules)
+    }
+
+    /// The relative entries that ask or refuse, as entries about each of
+    /// `checkouts` alone.
+    fn rules_in<'a>(&self, checkouts: impl IntoIterator<Item = &'a Path>) -> Result<Vec<FileRule>> {
+        let mut rules = self.current_file_rules();
+        rules.retain(|rule| {
+            rule.verdict != PermissionVerdict::Allow && is_relative(rule.pattern.as_str())
+        });
+        let mut there = Vec::new();
+        for checkout in checkouts {
+            for rule in &rules {
+                let pattern = PathGlob::parse(&anchored(checkout, rule.pattern.as_str()))?;
+                there.push(FileRule::new(pattern, rule.access, rule.verdict));
+            }
+        }
+        Ok(there)
+    }
+
+    /// Whether anything could be refused or asked about.
+    #[must_use]
+    pub fn in_use(&self) -> bool {
+        self.policy().in_use()
+    }
+
+    /// What a nested run started from here may do.
+    pub(crate) fn inherited(&self, checkout: &Path) -> Inherited {
+        let policy = self.policy();
+        let owners = self.checkout().unwrap_or(checkout);
+        let mut inherited = Inherited {
+            mode: policy.mode,
+            entries: policy
+                .entries()
+                .into_iter()
+                .map(|entry| InheritedEntry {
+                    pattern: entry.pattern,
+                    verdict: entry.verdict,
+                    source: entry.source,
+                })
+                .collect(),
+            answers: policy.answers.iter().map(Allowed::pattern).collect(),
+            read_only_commands: policy.read_only_commands,
+            checkout: owners.to_path_buf(),
+        }
+        .read_from(checkout);
+        inherited.checkout = checkout.to_path_buf();
+        inherited
+    }
+
+    /// Choose the mode for this session, and record it.
+    pub fn choose(&self, mode: PermissionMode) -> Result<()> {
+        let mut state = self.state();
+        if state.chosen == Some(mode) {
+            return Ok(());
+        }
+        if state.parent.is_some() {
+            state.refuse_looser(mode)?;
+        }
+        state.chosen = Some(mode);
+        state.unrecorded = true;
+        state.rebuild();
+        state.record_mode()
+    }
+
+    /// Choose a mode for a run a command started, which can only tighten what it is
+    /// in: its caller's mode, a project's, or the one its own log holds.
+    pub fn choose_stricter(&self, mode: PermissionMode) -> Result<()> {
+        self.state().refuse_looser(mode)?;
+        self.choose(mode)
+    }
+
+    /// Record a mode that was chosen before the session had a log.
+    pub(crate) fn settle(&self) {
+        // The caller stops on a log that cannot be written, whoever found out.
+        let _ = self.state().record_mode();
+    }
+
+    /// Keep `patterns` for the rest of the session, and record them.
+    pub(crate) fn remember(&self, patterns: &[PermissionPattern]) -> Result<()> {
+        let mut state = self.state();
+        for pattern in patterns {
+            let allowed = Allowed::read(pattern)?;
+            if state.answers.contains(&allowed) {
+                continue;
+            }
+            state.answers.push(allowed);
+            state.commit(CommittedPayload::PermissionRemembered {
+                kind: pattern.kind,
+                pattern: state.redacted(&pattern.pattern),
+                access: pattern.access,
+            })?;
+        }
+        state.rebuild();
+        Ok(())
+    }
+
+    /// Allow what the owner has just written to config, without a reload.
+    pub(crate) fn add_entries(&self, patterns: &[PermissionPattern]) -> Result<()> {
+        let mut state = self.state();
+        for pattern in patterns {
+            let Allowed::Command(glob) = Allowed::read(pattern)? else {
+                continue;
+            };
+            state.added.push(CommandRule {
+                glob,
+                verdict: PermissionVerdict::Allow,
+                source: None,
+            });
+        }
+        state.rebuild();
+        Ok(())
+    }
+
+    /// Take back the answers spelled `pattern`, or all of them. Says how many
+    /// there were.
+    pub(crate) fn forget(&self, pattern: Option<&str>) -> Result<usize> {
+        let mut state = self.state();
+        let before = state.answers.len();
+        let gone: Vec<PermissionPattern> = match pattern {
+            None => std::mem::take(&mut state.answers)
+                .iter()
+                .map(Allowed::pattern)
+                .collect(),
+            Some(pattern) => {
+                let wanted = pattern.split_whitespace().collect::<Vec<_>>().join(" ");
+                let (gone, kept) = std::mem::take(&mut state.answers)
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|answer| {
+                        let spelled = answer.pattern().pattern;
+                        spelled == wanted || spelled == pattern
+                    });
+                state.answers = kept;
+                gone.iter().map(Allowed::pattern).collect()
+            }
+        };
+        if gone.is_empty() {
+            return Ok(0);
+        }
+        state.rebuild();
+        if pattern.is_none() {
+            state.commit(CommittedPayload::PermissionForgotten {
+                kind: None,
+                pattern: None,
+                access: None,
+            })?;
+        } else {
+            for pattern in &gone {
+                state.commit(CommittedPayload::PermissionForgotten {
+                    kind: Some(pattern.kind),
+                    pattern: Some(state.redacted(&pattern.pattern)),
+                    access: pattern.access,
+                })?;
+            }
+        }
+        Ok(before - state.answers.len())
+    }
+
+    /// What the owner is shown. `files_enforced` says whether a sandbox holds the
+    /// file rules while a command runs.
+    pub(crate) fn report(&self, files_enforced: bool) -> PermissionReport {
+        let policy = self.policy();
+        let mut report = PermissionReport::default();
+        report.mode = policy.mode;
+        report.mode_source = policy.mode_source.clone();
+        report.project_mode = policy
+            .project_mode
+            .clone()
+            .filter(|(mode, _)| *mode != policy.mode);
+        report.entries = policy.entries();
+        report.answers = policy.answers.iter().map(Allowed::pattern).collect();
+        if policy.read_only_commands {
+            report.read_only_commands = read_only::names();
+        }
+        report.files_enforced = files_enforced;
+        report
+    }
+}
+
+impl State {
+    fn refuse_looser(&self, mode: PermissionMode) -> Result<()> {
+        let current = self.policy.mode;
+        if mode >= current {
+            return Ok(());
+        }
+        Err(servo_agent_sdk::Error::Invalid(format!(
+            "this session is in {}, and a run started from another session cannot make it looser",
+            current.as_str()
+        )))
+    }
+
+    fn configured_by(&self, config: &PermissionsConfig) -> Result<Policy> {
+        match &self.parent {
+            Some(parent) => Policy::under(parent, config),
+            None => Ok(Policy::of(config)),
+        }
+    }
+
+    fn rebuild(&mut self) {
+        let mut policy = self.configured.clone();
+        if let Some(mode) = self.chosen {
+            policy.mode = mode;
+            policy.mode_source = PermissionModeSource::Session;
+        }
+        policy.commands.extend(self.added.iter().cloned());
+        policy.answers.extend(self.answers.iter().cloned());
+        self.policy = Arc::new(policy);
+    }
+
+    fn redacted(&self, text: &str) -> String {
+        self.journal.as_ref().map_or_else(
+            || text.to_owned(),
+            |journal| journal.redaction.redact_text(text),
+        )
+    }
+
+    fn record_mode(&mut self) -> Result<()> {
+        let Some(mode) = self.chosen.filter(|_| self.unrecorded) else {
+            return Ok(());
+        };
+        // A record must not land ahead of the one that names the session, so a
+        // mode chosen before the first message waits for it.
+        if !self
+            .journal
+            .as_ref()
+            .is_some_and(|journal| journal.identity.written())
+        {
+            return Ok(());
+        }
+        self.unrecorded = false;
+        self.commit(CommittedPayload::PermissionModeChanged { mode })
+    }
+
+    fn commit(&self, payload: CommittedPayload) -> Result<()> {
+        let Some(journal) = &self.journal else {
+            return Ok(());
+        };
+        journal.emitter.commit(payload);
+        match journal.emitter.failure() {
+            Some(error) => Err(servo_agent_sdk::Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+}

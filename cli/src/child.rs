@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
     AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, ConfigOverride,
-    DiscardEvents, Emitter, LOGGING_WARNING_CODE, NewSession, OpenedAgent, PluginSet,
+    DiscardEvents, Emitter, LOGGING_WARNING_CODE, NewSession, OpenedAgent, Permissions, PluginSet,
     ProjectConfigPolicy, RedactionBoundary, Session, SessionStore, commands_from, granted_from,
 };
 use servo_agent_sdk::{ApprovalReport, ChildSpawnSpec, SpendLimits};
@@ -66,6 +66,9 @@ pub(crate) struct ChildSessions {
     /// The branches of agents whose worktree could not be made, which stay for the
     /// changes they hold.
     pub(crate) unmade: Mutex<BTreeSet<String>>,
+    /// What decides the parent's commands decides its children's, answers and
+    /// later changes included.
+    pub(crate) permissions: Arc<Permissions>,
 }
 
 /// The approval policy and scope of the run, shared with whatever reloads its
@@ -86,6 +89,7 @@ impl ChildSessions {
         policy: ProjectConfigPolicy,
         overrides: Vec<ConfigOverride>,
         headless: HeadlessPolicy,
+        permissions: Arc<Permissions>,
         sandbox: RunSandbox,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -97,6 +101,7 @@ impl ChildSessions {
             policy,
             overrides,
             headless,
+            permissions,
             sandbox,
             unmade: Mutex::default(),
         })
@@ -302,6 +307,10 @@ impl ChildSessions {
             children: self.children.clone(),
             policy: self.policy,
             headless: Arc::clone(&self.headless),
+            permissions: crate::plan::SharedPermissions {
+                held: Arc::clone(&self.permissions),
+                own: false,
+            },
             sandbox: Arc::clone(&self.sandbox),
             place: request.place.clone(),
         })?;

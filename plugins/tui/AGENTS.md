@@ -24,11 +24,21 @@ gotcha there unless it spans files.
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
   no turn behind it: do not start the turn monitor for it, and call
   `settle_placement` before it runs.
-- **Boxes are modal.** While the answer box, the owner question, the force-stop
-  question or the one about leaving is up, `App::handle` gives it every key and `App::paste` keeps pastes
-  out of the prompt, so Ctrl+C never reaches the turn behind it. A new box needs
+- **Boxes are modal.** While the answer box, a permission or owner question, the
+  force-stop question or the one about leaving is up, `App::handle` gives it every key
+  and `App::paste` keeps pastes out of the prompt, so nothing but the box decides what
+  Ctrl+C does to the turn behind it. A new box needs
   both, and a `fixed` key that closes it. It also decides what the wheel does: in
   `App::wheel_box`, or in its own loop in `surface.rs`.
+- **Four boxes can want the field's place, in a fixed order**: the sandbox approval,
+  the question about leaving, permission questions oldest first, then the owner
+  question. `App::handle`, `App::paste`, `App::wheel_box` and `View::from` each encode
+  that order and must agree, and any of the four hides the `/agents` screen. Every path
+  that takes a box down restarts the wait of the next one (`stand_permission`,
+  `stand_leaving`), or the `Enter` that closed one box answers the next.
+- **A permission question always gets an answer.** Its box is gone before "always"
+  is written to the config, so that task (`frontend/permission.rs`) answers even
+  when the write fails: a question left open with no box holds its call for good.
 - **Say what changed in the transcript.** `mark(from)` when blocks come, go or
   move, `touch(at)` for one changed in place, and `preserve(at)` before changing
   a settled block that leaves the view frozen. A miss shows stale rows.
@@ -83,6 +93,10 @@ one:
   screen, which `frontend.rs` opens by name.
 - Composer: `input.rs`, `menu.rs` (completion), `files.rs` (workspace index),
   `mention.rs`, `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
+- Permissions, a module in each layer: `app/permission.rs` (the question, its queue
+  and keys), `app/permission/glob.rs`, `app/permission/spell.rs`,
+  `view/permission.rs` (the box), `frontend/permission.rs` (answers, the mode) and
+  `commands/permissions.rs`. The contract is `spec/tech/permissions.md`.
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
 - `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
   and turn a test starts and ends. `leaving.rs`: the question before quitting.

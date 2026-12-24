@@ -14,10 +14,10 @@ use servo_agent_sdk::ConfigScope;
 use super::files::{self, Origins};
 use super::model::ResolvedModel;
 use super::{
-    ConfigError, KeySource, OVERRIDE_SOURCE, ProjectConfigPolicy, ProjectRoot, ProjectTrust,
-    ProjectTrustGate, ProviderConfig, Sources, TrustStore, collect_leaf_keys, env_model, extract,
-    model, narrow_project_bash, narrow_project_sandbox, overridden_keys, override_layer,
-    trust_error,
+    ConfigError, KeySource, OVERRIDE_SOURCE, PermissionsConfig, ProjectConfigPolicy, ProjectRoot,
+    ProjectTrust, ProjectTrustGate, ProviderConfig, Sources, TrustStore, collect_leaf_keys,
+    env_model, extract, model, narrow_project_bash, narrow_project_permissions,
+    narrow_project_sandbox, overridden_keys, override_layer, trust_error,
 };
 
 /// What became of one candidate configuration source.
@@ -84,6 +84,9 @@ pub struct ConfigDiagnosisSettings {
     pub providers: Vec<ProviderDiagnosis>,
     /// Effective sandbox mode.
     pub sandbox_mode: String,
+    /// The permission mode, entries, and their sources, as a session starts with
+    /// them.
+    pub permissions: PermissionsConfig,
 }
 
 /// The result of reading configuration without resolving any credential.
@@ -250,6 +253,7 @@ pub fn diagnose(sources: &Sources) -> ConfigDiagnosis {
     for (index, mut layer) in project_layers {
         if let Err(error) = narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)
             .and_then(|()| narrow_project_bash(&mut layer.value, &merged, &layer.path))
+            .and_then(|()| narrow_project_permissions(&layer.value, &merged, &layer.path))
         {
             mark_invalid(&mut diagnosis.layers[index], &error);
             diagnosis.errors.push(error);
@@ -417,6 +421,7 @@ pub fn diagnose(sources: &Sources) -> ConfigDiagnosis {
             })
             .collect(),
         sandbox_mode: extracted.sandbox.mode,
+        permissions: extracted.permissions,
     });
     diagnosis
 }

@@ -909,7 +909,7 @@
     },
     "permissions": {
       "additionalProperties": false,
-      "description": "Approval preferences.",
+      "description": "Which commands and files need your permission.",
       "properties": {
         "approval": {
           "additionalProperties": false,
@@ -942,6 +942,74 @@
             }
           },
           "type": "object"
+        },
+        "commands": {
+          "additionalProperties": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "default": {},
+          "description": "What happens to the commands a glob names: `allow`, `ask`, or `deny`. `\"git push\": \"ask\"` covers `git push` and whatever follows it, and `*` matches any characters. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`.",
+          "type": "object"
+        },
+        "files": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allow",
+                  "ask",
+                  "deny"
+                ],
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "read": {
+                    "description": "What happens when a command reads them.",
+                    "enum": [
+                      "allow",
+                      "ask",
+                      "deny"
+                    ],
+                    "type": "string"
+                  },
+                  "write": {
+                    "description": "What happens when a command writes them.",
+                    "enum": [
+                      "allow",
+                      "ask",
+                      "deny"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "default": {},
+          "description": "What happens to the files a glob names. `allow`, `ask`, or `deny` covers writing them, and an object with `read`, `write`, or both says each. `*` stays within one part of a path and `**` crosses them. A relative glob starts at the root of the checkout, and `~/` at your home directory. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`.",
+          "type": "object"
+        },
+        "mode": {
+          "default": "all",
+          "description": "What happens to a command no entry decides. `all` runs it, and `manual` asks you first. A project can choose `manual`, but not `all` when you chose `manual`.",
+          "enum": [
+            "all",
+            "manual"
+          ],
+          "type": "string"
+        },
+        "read_only_commands": {
+          "default": true,
+          "description": "Whether `manual` runs a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on.",
+          "type": "boolean"
         }
       },
       "type": "object"

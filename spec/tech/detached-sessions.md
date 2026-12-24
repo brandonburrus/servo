@@ -280,6 +280,8 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 - **Every call can name an agent** of the session, so `/agents` can open one, message it, and stop it. *Later*
   (`F136`): agents exist (`F54`), and the connection does not carry them yet. It has to before the first host
   ships, because an older host would take such a call for the session's own.
+- **Permission questions cannot be answered yet.** *Later* (`F136`): `permission.requested` arrives as any
+  event does and is in `waiting`, but `answer` cannot settle it, and `set` has no mode.
 - **The host reads status lines and decorations**, and sends one only when it changes. A client animates
   by itself.
 - **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,

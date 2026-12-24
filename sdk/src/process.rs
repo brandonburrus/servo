@@ -277,6 +277,10 @@ impl ExecChild for ProcessChild {
         Box::new(self.output.take().expect("output is taken once"))
     }
 
+    fn process_id(&self) -> Option<u32> {
+        self.pgid.and_then(|pid| u32::try_from(pid.as_raw()).ok())
+    }
+
     fn signal_group(&self, signal: Signal) -> Result<()> {
         signal_pgid(self.pgid, signal)
     }

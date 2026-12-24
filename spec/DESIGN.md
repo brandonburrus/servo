@@ -921,9 +921,9 @@ inferred from the words, and the kinds never trade places.
 - **The status row teaches the box's key, not the field's.** While it is up the
   row ends with `Esc Close` and drops the keys the box swallows (`Newline`,
   `Expand`).
-- **It is modal, and says so to the end.** An approval question that arrives behind
-  it is answered only after the box closes: the first Esc or Enter closes the box,
-  and the second answers the question.
+- **It is modal, except to a question that holds a command.** A sandbox rerun or a
+  permission question that arrives while it is up is answered first, and the box is
+  still there after.
 - **The wheel scrolls the answer** while there is more of it than the box shows,
   and the transcript behind when the whole answer is in view.
 - **Closing before the answer lands cancels it.** The surface owns the future the
@@ -1001,6 +1001,36 @@ and never to move the choice: a scroll nobody meant must not change what `Enter`
 grants. The startup question's two choices, and those of the question
 before leaving, move under the wheel as under the arrows, without wrapping.
 
+### Permission box
+
+When a line needs permission before it runs, the box takes the prompt field's place in the
+same frame as a sandbox rerun, titled `Run this command?`, or `Run this command again?` when
+the line already ran once and was stopped at a guarded file.
+
+- **It shows the line, not a description of it.** `Command:` is followed by the whole line with
+  the part that raised the question underlined. Under it is one row for each command or file, with
+  the entry and its file, or the mode, that asked. The model's own description is never shown. A
+  call that names a folder to run in shows it on a `Folder:` row under the line.
+- **What cannot be seen is written out.** Control characters, unusual spaces, and zero-width
+  characters show as escapes, such as `\u{1b}`, so a line cannot hide or imitate anything.
+- **`No` comes first and is selected.** `Once`, `This session`, and `Always` follow, each only when
+  it can settle the question. Until the end of the text has been on screen, `No` is the only
+  answer, and `Enter` does nothing for the first 500 ms, so a key meant for the field cannot
+  approve.
+- **`Tab` from the answers takes a reason** for the model, on one line. `Esc` answers `No` from
+  anywhere.
+- **`This session` and `Always` ask for a glob for each command.** Each starts as a suggestion and
+  is edited in place, and the row under it says whether it still covers the command. `Always` also
+  shows the entry it will add. An invalid glob cannot be accepted. One that no longer covers the
+  command can, with the warning on screen.
+- **Several wait their turn**, oldest first, and the top edge counts them (`1 of 3`). A sandbox
+  rerun and the question before leaving come before them, and an owner question after. Whatever is
+  behind keeps what was typed into it.
+- **The wheel over the box scrolls the line** and what raised the question when they do not fit,
+  as in the approval box, and never moves the choice.
+- **An answer leaves one quiet line** in the transcript, such as
+  `Allowed for this session: git push`. A refused line reads as the reason the model was given.
+
 ### Question before leaving
 
 - **It has the field's place**, in the same rounded frame, drawn and answered as the
@@ -1016,8 +1046,8 @@ before leaving, move under the wheel as under the arrows, without wrapping.
   terminal gives up the blank row first.
 - **The counts are live**, and once nothing is left the surface leaves: the person
   already asked to, and there is nothing to ask about.
-- **An approval request goes over it** and gives the place back; an owner question waits
-  under it.
+- **An approval request goes over it** and gives the place back; a permission question and an
+  owner question wait under it.
 
 ### Force-stop question
 
@@ -1052,7 +1082,7 @@ before leaving, move under the wheel as under the arrows, without wrapping.
   listens for text, and is gone while it waits for a key or an answer.
 - **The first row is the search.** `Search ` in `DIM`, then what is typed in
   `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
-  something is typed, `N of 56` (the rows matching, of all of them) is held against
+  something is typed, `N of 57` (the rows matching, of all of them) is held against
   the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
   binding matches that`.
 - **One row per action, in the order of the table** (the order the status row
@@ -1081,7 +1111,7 @@ before leaving, move under the wheel as under the arrows, without wrapping.
   nothing under the list moves when it fills.
 - **The bottom edge names the window** in `FAINT` when the list is longer than the
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
-  then `of` and the total: rows 1 to 17 of 56), and is bare otherwise.
+  then `of` and the total: rows 1 to 17 of 57), and is bare otherwise.
 - **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
   `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
   and `Esc Keep` while it asks about a conflict.
@@ -1122,7 +1152,8 @@ before leaving, move under the wheel as under the arrows, without wrapping.
   `Enter Stop`, `Esc Keep`; and `Ctrl+O Expand`, `Enter Send`, `Esc Back`.
   The wheel moves the cursor a row a notch, stopping at the ends, and scrolls a
   conversation; it does nothing while the screen asks about its row.
-- **It steps aside** for an approval request or an owner question and comes back as it was.
+- **It steps aside** for an approval request, a permission question, or an owner question and comes
+  back as it was.
   The session behind it goes on being read.
 
 ### Page
@@ -1504,7 +1535,9 @@ at the size of the band, so the two read as one kind of object.
   where the eye already is while it waits, and a second one here was the same
   number said twice in two corners. The effort segment is omitted when no
   effort is in force so the row does not spend cells saying none, and the name
-  is clipped only when the row cannot hold it either.
+  is clipped only when the row cannot hold it either. The permission mode follows as
+  `Manual permissions`, and is left out in `all`. When a project asks for another mode
+  than the one in force, both are named, as in `All permissions (project: manual)`.
 - **The right side is `control_hints`, and it is chosen by focus.** Up to four
   key-and-verb pairs, each a bright key cap and a dim verb, separated from the
   left group by the group gap. They are read from what the surface is currently

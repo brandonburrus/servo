@@ -1,0 +1,18 @@
+---
+source: plugins/tui/src/view/permission/tests.rs
+expression: boxed(&screen)
+---
+╭─ Run this command again? ────────────────────────────────────────────────────╮
+│ Command: ./migrate.sh                                                        │
+│                                                                              │
+│ It already ran once and was stopped at a guarded file. The whole of it runs  │
+│ again, so anything it did happens twice.                                     │
+│ - writing /work/migrations/1.sql · asked by the entry "migrations/**" in     │
+│   /work/.servo.json                                                          │
+│                                                                              │
+│ › No                                                                         │
+│   Once                                                                       │
+│   This session                                                               │
+│                                                                              │
+│ Tab to give the model a reason.                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯

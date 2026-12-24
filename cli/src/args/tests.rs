@@ -6,7 +6,7 @@ fn parse_args(args: &[&str]) -> Result<Command, Fail> {
 
 #[test]
 fn no_arguments_is_the_interactive_session() {
-    assert_eq!(parse_args(&[]).unwrap(), Command::Tui);
+    assert_eq!(parse_args(&[]).unwrap(), Command::Tui { permissions: None });
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn overrides_come_before_the_command_in_order() {
         .collect();
     assert_eq!(keys, vec!["a=1".to_owned(), "b.c=\"two\"".to_owned()]);
     let bare = invoke(&["-c", "tui.bash_verbosity=output"]).unwrap();
-    assert_eq!(bare.command, Command::Tui);
+    assert_eq!(bare.command, Command::Tui { permissions: None });
     assert_eq!(bare.overrides.len(), 1);
     let glued = invoke(&["-ctui.bash_verbosity=output", "session"]).unwrap();
     assert_eq!(glued.overrides.len(), 1);
@@ -853,6 +853,51 @@ fn every_trust_help_topic_is_reachable() {
 }
 
 #[test]
+fn permissions_names_a_mode_for_a_session_or_a_run() {
+    use servo_agent_sdk::PermissionMode;
+    assert_eq!(
+        parse_args(&["--permissions", "manual"]).unwrap(),
+        Command::Tui {
+            permissions: Some(PermissionMode::Manual)
+        }
+    );
+    let Command::Run(args) = parse_args(&["run", "x", "--permissions=all"]).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(args.permissions, Some(PermissionMode::All));
+
+    for bad in [
+        &["--permissions", "auto"][..],
+        &["--permissions"][..],
+        &["run", "--permissions", "none", "x"][..],
+        // Before a command it would name no session, and saying nothing would
+        // leave someone believing it had been set.
+        &["--permissions", "manual", "run", "x"][..],
+        &["--permissions", "manual", "doctor"][..],
+    ] {
+        assert!(parse_args(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn on_ask_ends_the_run_only_when_it_is_told_to_fail() {
+    let ends = |flags: &[&str]| {
+        let mut line = vec!["run", "x"];
+        line.extend(flags);
+        match parse_args(&line) {
+            Ok(Command::Run(args)) => Ok(args.end_on_ask),
+            Ok(other) => panic!("not a run: {other:?}"),
+            Err(fail) => Err(fail),
+        }
+    };
+    assert!(!ends(&[]).unwrap());
+    assert!(!ends(&["--on-ask", "refuse"]).unwrap());
+    assert!(ends(&["--on-ask", "fail"]).unwrap());
+    assert!(ends(&["--on-ask", "ask"]).is_err());
+    assert!(ends(&["--on-ask"]).is_err());
+}
+
+#[test]
 fn approve_takes_a_policy_and_nothing_else() {
     let Command::Run(args) = parse_args(&["run", "--approve", "always", "x"]).unwrap() else {
         panic!("a run");
@@ -922,6 +967,8 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             effort: None,
             resume: None,
             approve: None,
+            permissions: None,
+            end_on_ask: false,
             worktree: WorktreeChoice::Auto,
             attach: Vec::new(),
         })

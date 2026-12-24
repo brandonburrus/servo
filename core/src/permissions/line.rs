@@ -1,0 +1,137 @@
+//! What a line holds, once it has been read.
+
+use std::path::PathBuf;
+
+use servo_agent_sdk::PermissionAccess;
+
+/// Where something is in the line, in bytes.
+pub(crate) type Span = (usize, usize);
+
+/// The folders a relative path may start from at one point of a line. `None` is
+/// one that is known only when the line runs.
+pub(crate) type Places = Vec<Option<PathBuf>>;
+
+/// What is known of a word before the line runs.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Text {
+    /// Exactly this, with its quotes removed.
+    Known(String),
+    /// A pattern bash matches against files. What was quoted in it is escaped
+    /// with a backslash.
+    Pattern(String),
+    /// One word nobody knows yet, that starts with this.
+    One(String),
+    /// One number nobody knows yet.
+    Number,
+    /// Any number of words, and any words.
+    Many,
+}
+
+/// One word of a command.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Word {
+    pub(crate) text: Text,
+    /// Where it is written in the line, when it is there as written.
+    pub(crate) at: Option<Span>,
+}
+
+impl Word {
+    pub(crate) fn new(text: Text, at: Option<Span>) -> Self {
+        Self { text, at }
+    }
+
+    pub(crate) fn known(&self) -> Option<&str> {
+        match &self.text {
+            Text::Known(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The text it certainly starts with, when it is certainly not several words
+    /// that each start differently. A pattern's words all start as it does.
+    pub(crate) fn lead(&self) -> &str {
+        match &self.text {
+            Text::Known(text) | Text::One(text) => text,
+            Text::Pattern(pattern) => {
+                &pattern[..pattern.find(['*', '?', '[', '\\']).unwrap_or(pattern.len())]
+            }
+            Text::Number | Text::Many => "",
+        }
+    }
+
+    /// Whether no program can take what this comes to for an option.
+    pub(crate) fn is_operand(&self) -> bool {
+        match &self.text {
+            Text::Known(text) => text == "-" || !text.starts_with('-'),
+            _ => !self.lead().is_empty() && !self.lead().starts_with('-'),
+        }
+    }
+
+    /// Whether it is certainly one word, whatever that turns out to be.
+    pub(crate) fn is_one(&self) -> bool {
+        matches!(self.text, Text::Known(_) | Text::One(_) | Text::Number)
+    }
+}
+
+/// One command of a line, or one that another command of it starts.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct LineCommand {
+    /// Its words, never none, the first of them known.
+    pub(crate) words: Vec<Word>,
+    pub(crate) places: Places,
+    /// Nothing it prints is sent to a file.
+    pub(crate) quiet: bool,
+    /// A `SERVO_` variable is changed or missing for it.
+    pub(crate) servo_env: bool,
+}
+
+impl LineCommand {
+    pub(crate) fn name(&self) -> &str {
+        self.words.first().and_then(Word::known).unwrap_or_default()
+    }
+
+    /// Its words as an entry is matched against them. `None` is one that is known
+    /// only when the line runs, and may turn out to be any number of words.
+    pub(crate) fn argv(&self) -> Vec<Option<String>> {
+        self.words
+            .iter()
+            .map(|word| word.known().map(str::to_owned))
+            .collect()
+    }
+
+    pub(crate) fn span(&self) -> Option<Span> {
+        let (start, first_end) = self.words.first()?.at?;
+        let end = self
+            .words
+            .iter()
+            .filter_map(|word| word.at)
+            .map(|(_, end)| end)
+            .max()
+            .unwrap_or(first_end);
+        (start <= end).then_some((start, end))
+    }
+}
+
+/// A file a line sends something to or takes something from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Redirect {
+    pub(crate) target: Word,
+    pub(crate) access: PermissionAccess,
+    pub(crate) places: Places,
+    /// It belongs to no command that could be asked about for it, as in `> file`.
+    pub(crate) bare: bool,
+}
+
+/// Everything read from a line. It holds what could be read even when some of it
+/// could not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reading {
+    pub(crate) commands: Vec<LineCommand>,
+    pub(crate) redirects: Vec<Redirect>,
+    /// The functions the line defines.
+    pub(crate) functions: Vec<String>,
+    /// The line sets a variable.
+    pub(crate) assigns: bool,
+    /// Why nobody can say everything the line runs.
+    pub(crate) unreadable: Option<String>,
+}

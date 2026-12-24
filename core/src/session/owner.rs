@@ -1,26 +1,40 @@
-//! The owner's desk: approvals to rerun a refused command and questions the
-//! model asks during a call.
+//! The owner's desk: approvals to rerun a refused command, permission to run one
+//! at all, and questions the model asks during a call.
 //!
-//! The two planes share this registry so both resolve and clean up the same
-//! way, while their identifiers, maps, and outcomes stay distinct. An answer
-//! to a question can never resolve an approval, or the other way around.
+//! The planes share this registry so they resolve and clean up the same way,
+//! while their identifiers, maps, and outcomes stay distinct. An answer to a
+//! question can never resolve an approval or a permission, or the other way
+//! around.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
-    QuestionId, QuestionOutcome, QuestionReply, Result, display_safe,
+    PermissionAnswer, PermissionId, QuestionId, QuestionOutcome, QuestionReply, Result,
+    display_safe,
 };
 use tokio::sync::oneshot;
 
 use crate::events::Emitter;
+use crate::permissions::Allowed;
 
 pub(crate) struct PendingApproval {
     /// Whether a narrow grant was offered, without which `allow_once` means
     /// nothing.
     offered: bool,
+    /// Whether running with no sandbox is on offer.
+    unsandboxed: bool,
     answer: oneshot::Sender<ApprovalDecision>,
+}
+
+pub(crate) struct PendingPermission {
+    /// Whether a glob can describe what was asked about, without which it can
+    /// only be refused or run once.
+    memorable: bool,
+    /// Whether an `allow` entry would settle it.
+    always: bool,
+    answer: oneshot::Sender<PermissionAnswer>,
 }
 
 /// The requests a session is waiting on, shared with the handle that answers
@@ -28,6 +42,7 @@ pub(crate) struct PendingApproval {
 pub(crate) struct OwnerRequests {
     report: Mutex<ApprovalReport>,
     approvals: Mutex<HashMap<ApprovalId, PendingApproval>>,
+    permissions: Mutex<HashMap<PermissionId, PendingPermission>>,
     questions: Mutex<HashMap<QuestionId, PendingQuestion>>,
 }
 
@@ -54,6 +69,7 @@ impl OwnerRequests {
         Self {
             report: Mutex::new(report),
             approvals: Mutex::default(),
+            permissions: Mutex::default(),
             questions: Mutex::default(),
         }
     }
@@ -89,10 +105,17 @@ impl OwnerRequests {
         &self,
         id: ApprovalId,
         offered: bool,
+        unsandboxed: bool,
     ) -> oneshot::Receiver<ApprovalDecision> {
         let (answer, receiver) = oneshot::channel();
-        self.approvals()
-            .insert(id, PendingApproval { offered, answer });
+        self.approvals().insert(
+            id,
+            PendingApproval {
+                offered,
+                unsandboxed,
+                answer,
+            },
+        );
         receiver
     }
 
@@ -108,9 +131,18 @@ impl OwnerRequests {
         decision: ApprovalDecision,
     ) -> Result<()> {
         let mut pending = self.approvals();
-        let Some(offered) = pending.get(id).map(|request| request.offered) else {
+        let Some((offered, unsandboxed)) = pending
+            .get(id)
+            .map(|request| (request.offered, request.unsandboxed))
+        else {
             return Err(Error::Invalid(format!("no approval {id} is pending")));
         };
+        if decision == ApprovalDecision::AllowUnsandboxed && !unsandboxed {
+            return Err(Error::Invalid(format!(
+                "approval {id} is about a guarded file, which running without the sandbox \
+                 would touch"
+            )));
+        }
         if decision == ApprovalDecision::AllowOnce && !offered {
             return Err(Error::Invalid(format!(
                 "approval {id} offers no narrow grant"
@@ -119,6 +151,69 @@ impl OwnerRequests {
         if let Some(request) = pending.remove(id) {
             // The waiting turn may have just been cancelled.
             let _ = request.answer.send(decision);
+        }
+        Ok(())
+    }
+
+    fn permissions(&self) -> MutexGuard<'_, HashMap<PermissionId, PendingPermission>> {
+        self.permissions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Register one permission question and return the receiver its answer
+    /// arrives on.
+    pub(crate) fn wait_for_permission(
+        &self,
+        id: PermissionId,
+        memorable: bool,
+        always: bool,
+    ) -> oneshot::Receiver<PermissionAnswer> {
+        let (answer, receiver) = oneshot::channel();
+        self.permissions().insert(
+            id,
+            PendingPermission {
+                memorable,
+                always,
+                answer,
+            },
+        );
+        receiver
+    }
+
+    /// Drop a pending permission question after its waiter has stopped reading.
+    pub(crate) fn forget_permission(&self, id: &PermissionId) {
+        self.permissions().remove(id);
+    }
+
+    /// Answer the permission question named `id`, and only that one.
+    pub(crate) fn resolve_permission(
+        &self,
+        id: &PermissionId,
+        answer: PermissionAnswer,
+    ) -> Result<()> {
+        let mut pending = self.permissions();
+        let Some(request) = pending.get(id) else {
+            return Err(Error::Invalid(format!("no permission {id} is pending")));
+        };
+        if let PermissionAnswer::Session(patterns) | PermissionAnswer::Always(patterns) = &answer {
+            if !request.memorable || patterns.is_empty() {
+                return Err(Error::Invalid(format!(
+                    "permission {id} can only be refused or allowed once"
+                )));
+            }
+            for pattern in patterns {
+                Allowed::read(pattern)?;
+            }
+            if matches!(answer, PermissionAnswer::Always(_)) && !request.always {
+                return Err(Error::Invalid(format!(
+                    "an allow entry would not settle permission {id}"
+                )));
+            }
+        }
+        if let Some(request) = pending.remove(id) {
+            // Whoever asked may have just been cancelled.
+            let _ = request.answer.send(answer);
         }
         Ok(())
     }

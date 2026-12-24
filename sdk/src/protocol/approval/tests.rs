@@ -10,14 +10,14 @@ fn a_request_is_recorded_with_its_denials_and_the_offered_grant() {
     let payload = EventPayload::ApprovalRequested {
         approval_id: ApprovalId::from("apr_1"),
         call_id: CallId::from("call_1"),
-        detail: Escalation {
-            exit_code: Some(1),
-            denials: vec![denial()],
-            grant: Some(Capabilities {
+        detail: Escalation::new(
+            Some(1),
+            vec![denial()],
+            Some(Capabilities {
                 write: vec!["/opt/out".to_owned()],
                 network: None,
             }),
-        },
+        ),
     };
 
     let json = serde_json::to_value(&payload).unwrap();

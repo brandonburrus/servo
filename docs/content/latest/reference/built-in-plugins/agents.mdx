@@ -99,8 +99,8 @@ Its commands are those of the session that started it, less what the definition'
 `commands` leaves out. It never gains one. It has no `ask-user`, and a sandbox
 refusal is answered by
 [`permissions.approval.headless`](/reference/configuration/config-json/#permissions).
-Its sandbox settings, trust policy, and redaction come from the session that
-started it.
+Its sandbox settings, trust policy, redaction, and [permissions](#permission) come
+from the session that started it.
 
 ## Answers
 
@@ -140,7 +140,9 @@ The agent starts from the current state of the checkout: `HEAD`, or a commit of
 your uncommitted changes. That commit holds staged, unstaged, and untracked files
 and leaves out ignored ones. Your checkout, index, and stash are not touched.
 `agent start` says how many untracked files were copied. They are in a commit on
-the agent's branch, so pushing that branch pushes them.
+the agent's branch, so pushing that branch pushes them. With the macOS sandbox, a start
+is refused when a [`permissions.files`](/docs/use/sandbox-and-permissions/) entry keeps
+the model from reading one of those files, because the commit would show it.
 
 The worktree is [trusted](/reference/commands/trust/#worktrees) as any other is. An
 ignored `.servo.json`, `SKILL.md`, or definition file is only in your checkout, so
@@ -185,7 +187,25 @@ Servo's own commands run outside the sandbox, so a read-only agent is offered on
 those that keep to the rule: `agent`, `context`, `job`, `skill`, and the
 `mcp-<server>` commands. An MCP tool is called only when its server tags it with
 `readOnlyHint: true` and not with `destructiveHint: true`. Tags are the server's
-own claim, so use a server you trust. The network is not affected.
+own claim, so use a server you trust. An `allow` permission entry does not open an
+untagged tool. The network is not affected.
+
+## Permission
+
+An agent follows the
+[permission mode, entries, and session answers](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+of the session that started it, and so does every agent below it.
+
+- They are read live. A change holds from the agent's next command, and for an
+  agent that is continued after a restart.
+- Neither a definition nor the config of the directory an agent works in, its own
+  worktree included, can loosen them.
+- Nobody can answer for an agent, so a command that would ask is refused and the
+  agent is told why.
+
+The `agent` command is checked like any other. In `manual`, `agent start`, `run`,
+and `send` need permission. `agent list`, `transcript`, `wake`, and `stop` touch
+only the session and run without a question.
 
 ## Definition files
 

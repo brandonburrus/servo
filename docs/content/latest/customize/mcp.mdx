@@ -57,6 +57,29 @@ still needs your approval. The
 [MCP plugin reference](/reference/built-in-plugins/mcp/#containment) has the
 full list of boundaries.
 
+## Ask before a tool runs
+
+Trusting a server lets its tools run. To be asked about some of them, add
+[permission entries](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+for the server's command, or for one tool:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "mcp-linear": "ask",
+      "mcp-github delete_repo": "deny"
+    }
+  }
+}
+```
+
+In the `manual` permission mode, Servo asks about every tool call no entry
+allows, with one exception. A tool that its server tags as read-only, and not as
+destructive, runs without a question, and so does listing tools or reading their
+help. The tag is the server's word, so add an `ask` entry for a tool you want to
+see each time.
+
 ## Add a stdio server
 
 Store the token a stdio server needs, then add it. The config then holds only
@@ -152,6 +175,8 @@ A pending request is cancelled when its connection drops or the session ends.
 - Remote servers may need `servo mcp login` before they show `ready`.
 - Server programs run outside the sandbox. A project's server needs trust and
   its own approval.
+- Permission entries such as `"mcp-linear": "ask"` decide which tool calls ask
+  you first.
 - Use `/reload` to pick up a new server in a running session.
 
 ## Next

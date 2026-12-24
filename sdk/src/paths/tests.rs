@@ -1,0 +1,70 @@
+use std::path::PathBuf;
+
+use super::*;
+
+/// A folder of the test's own with links in it, given as `(name, target)`.
+fn linked(links: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+    let tree = tempfile::tempdir().expect("temp dir");
+    let root = std::fs::canonicalize(tree.path()).expect("canonical");
+    std::fs::create_dir_all(root.join("real/inner")).expect("dir");
+    for (name, target) in links {
+        std::os::unix::fs::symlink(
+            target.replace("<root>", root.to_str().expect("utf-8")),
+            root.join(name),
+        )
+        .expect("link");
+    }
+    (tree, root)
+}
+
+#[test]
+fn every_link_on_the_way_is_named_where_it_is() {
+    for (links, path, leads_to, on_the_way) in [
+        // None, also where nothing exists yet.
+        (vec![], "real/inner/key", "real/inner/key", vec![]),
+        (vec![], "missing/key", "missing/key", vec![]),
+        // At the end, in the middle, and one after another.
+        (vec![("a", "real")], "a", "real", vec!["a"]),
+        (vec![("a", "./real")], "a/inner", "real/inner", vec!["a"]),
+        (
+            vec![
+                ("a", "<root>/b"),
+                ("b", "real"),
+                ("real/c", "../real/inner"),
+            ],
+            "a/c/key",
+            "real/inner/key",
+            vec!["a", "b", "real/c"],
+        ),
+        // Leading to nothing yet.
+        (vec![("a", "later/on")], "a/key", "later/on/key", vec!["a"]),
+    ] {
+        let (_tree, root) = linked(&links);
+        let on_the_way: Vec<PathBuf> = on_the_way.iter().map(|link| root.join(link)).collect();
+        assert_eq!(
+            follow_links(&root.join(path)),
+            (root.join(leads_to), on_the_way),
+            "{links:?} {path}"
+        );
+    }
+}
+
+#[test]
+fn links_that_lead_to_each_other_are_followed_only_so_far() {
+    let (_tree, root) = linked(&[("a", "b"), ("b", "a")]);
+
+    let (_, links) = follow_links(&root.join("a"));
+
+    assert_eq!(links.len(), 32);
+    assert!(links.contains(&root.join("a")) && links.contains(&root.join("b")));
+}
+
+#[test]
+fn a_path_through_a_link_that_leads_nowhere_yet_is_the_path_it_will_have() {
+    let (_tree, root) = linked(&[(".env", "store/env"), ("b", "a"), ("a", "b")]);
+
+    assert_eq!(resolve_links(&root.join(".env")), root.join("store/env"));
+    assert_eq!(resolve_links(&root.join("real")), root.join("real"));
+    // Nothing is ever there, so it stays what it was called.
+    assert_eq!(resolve_links(&root.join("a/key")), root.join("a/key"));
+}

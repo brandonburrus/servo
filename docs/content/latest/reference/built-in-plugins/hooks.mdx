@@ -87,7 +87,7 @@ observation-only event ignores a handler's decision.
 | `tool_after` | Tool name | Observe. |
 | `pre_compaction` | Trigger (`manual` or `auto`) | Block compaction. |
 | `post_compaction` | Trigger | Observe. |
-| `permission_request` | Kind | Allow once, deny, ask, or defer. |
+| `permission_request` | Kind: `command.permission` or `sandbox.escalation` | Allow once, deny, ask, or defer. |
 | `worktree_create` | Worktree name, or `"auto"` | Block creation. |
 | `worktree_remove` | Worktree path | Block removal. |
 | `pre_model_switch` | Target `<provider>/<model>` | Block the switch. |
@@ -120,7 +120,7 @@ A handler's JSON object may carry these decision fields:
 | Field | Applies to | Meaning |
 |---|---|---|
 | `decision: "block"` with `reason` | Block-capable events | Prevent the action. The reason reaches the person or model where the seam has room for one. |
-| `hookSpecificOutput.permissionDecision` with `permissionDecisionReason` | `permission_request` | `allow`, `deny`, `ask`, or `defer`. `allow` grants only the offered capability once, never an unsandboxed run; when nothing is offered it falls through. `deny` refuses; `ask` and `defer` fall through to the owner or headless policy. |
+| `hookSpecificOutput.permissionDecision` with `permissionDecisionReason` | `permission_request` | `allow`, `deny`, `ask`, or `defer`. `deny` refuses with the reason; `ask` and `defer` fall through to the owner or headless policy. What `allow` does depends on the [kind](#permission-requests). |
 | `hookSpecificOutput.permissionDecision` | `tool_before` | `deny` refuses the call. |
 | `hookSpecificOutput.permissionDecision` | `mcp_elicitation` | `deny` declines the request with source `hook`. |
 | `continue: false` with `stopReason` | Block-capable events | Prevents the action with a reason. |
@@ -130,9 +130,41 @@ ignored. A non-object reply or an object with no recognized field is a no-op; an
 invalid value in a recognized field is a handler error. Decisions on
 observation-only events are ignored.
 
-A `permission_request` decision is recorded as an `approval.resolved` with
-`by: "hook"` when it decides the request. Failure at any point falls through and
-never allows the action.
+### Permission requests
+
+`permission_request` fires for two kinds of request. To see only one, match its
+kind, as in `"matcher": "^command\\.permission$"`.
+
+| | `command.permission` | `sandbox.escalation` |
+|---|---|---|
+| Asks | Whether a line may run, before it starts | Whether a command the sandbox refused is run again |
+| Fires when | An `ask` entry, the `manual` mode, a line that cannot be read, or a stop at a guarded file needs an answer. Never for a line an entry denies. | The command failed and the sandbox refused something. |
+| `detail` | The [`permission.requested`](/reference/servo-events/#permissions) record, with the `line` and its parsed `items` | The denials and exit code |
+| `allow` | Runs the line once. Counts only from a handler in your user config or `-c`; from a project's handler the question goes to the owner. | Grants only the offered capability once, never an unsandboxed run. Falls through when nothing is offered. |
+| Recorded as | `permission.resolved` with `by: "hook"` | `approval.resolved` with `by: "hook"` |
+
+A handler sees a permission request in a headless run too, where its answer
+stands in for a person's. Failure at any point falls through and never allows
+the action.
+
+The payload for a command question names the line in `detail.line`. Session
+fields are left out here:
+
+```json
+{
+  "hook_event_name": "permission_request",
+  "kind": "command.permission",
+  "approval_id": "perm_1",
+  "call_id": "call_2",
+  "detail": {
+    "type": "permission.requested",
+    "permission_id": "perm_1",
+    "call_id": "call_2",
+    "line": "git push origin main",
+    "items": [{ "kind": "command", "words": ["git", "push", "origin", "main"], "start": 0, "end": 20, "verdict": "ask", "cause": { "type": "entry", "entry": "git push" }, "suggested": "git push" }]
+  }
+}
+```
 
 ## Ordering and failures
 

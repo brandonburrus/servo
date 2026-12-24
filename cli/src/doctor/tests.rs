@@ -63,6 +63,7 @@ fn a_healthy_setup_reports_every_check_in_order_and_exits_zero() {
             "plugins",
             "credentials",
             "trust",
+            "permissions",
             "terminal",
             "git",
             "log"

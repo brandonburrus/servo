@@ -2,7 +2,8 @@
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundKind, BackgroundWake, Command, CommandIo, CommandSpec, Invocation, Result,
+    BackgroundKind, BackgroundWake, Command, CommandEffect, CommandIo, CommandSpec, Invocation,
+    Result,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -83,6 +84,27 @@ impl Command for JobCommand {
         CommandSpec::new("job", SUMMARY, HELP)
     }
 
+    /// Read with the parser that runs the job, so an entry about the inner
+    /// command holds for the words that would really start.
+    fn starts(&self, argv: &[String]) -> Option<usize> {
+        match parse_command(argv) {
+            // The inner command is always the end of the line.
+            Ok(Request::Start { argv: inner, .. }) => Some(argv.len() - inner.len()),
+            _ => None,
+        }
+    }
+
+    /// Only `start` runs something. The other verbs read or stop the session's
+    /// own jobs, and a line that is refused prints how the command is used.
+    async fn effect(&self, argv: &[String]) -> CommandEffect {
+        match argv.first().map(String::as_str) {
+            None | Some("--help" | "-h" | "list" | "logs" | "wake" | "kill") => {
+                CommandEffect::Session
+            }
+            _ => CommandEffect::Acts,
+        }
+    }
+
     /// `job start` runs its command through the session's own executor, whose sandbox
     /// holds a read-only session to that, and nothing else here writes to the project.
     fn honors_read_only(&self) -> bool {
@@ -114,6 +136,7 @@ impl Command for JobCommand {
                     &argv,
                     name.as_deref(),
                     &invocation.cwd,
+                    invocation.call_id.clone(),
                     self.settings.max_log_bytes,
                 )
                 .await

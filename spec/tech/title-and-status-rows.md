@@ -26,7 +26,7 @@ A change to one goes back to the owner before it is built.
 "tui": { "components": {
   // The defaults. They draw what the two rows draw today, and the vim mode when it is on.
   "titleline":  { "left": ["cwd", "branch"], "center": [], "right": ["tokens"] },
-  "statusline": { "left": ["model", "effort", "mode", "preview"], "center": [], "right": ["hints"] }
+  "statusline": { "left": ["model", "effort", "permission_mode", "mode", "preview"], "center": [], "right": ["hints"] }
   // An entry is a built-in's name, or a program:
   //   { "command": "/usr/local/bin/git-state", "args": ["--short"], "refresh_s": 5, "every_s": 30, "timeout_s": 2 }
   // One program can take a whole row in place of the three lists:
@@ -55,7 +55,7 @@ A change to one goes back to the owner before it is built.
 
 | Config error | Message, after the file's name | Hint |
 |---|---|---|
-| An unknown name | `sets tui.components.titleline.left[1] to "modle", which is not a component` | `use cwd, branch, tokens, model, effort, preview, hints, title, session, context, sandbox, jobs, or mode, or an entry with command` |
+| An unknown name | `sets tui.components.titleline.left[1] to "modle", which is not a component` | `use cwd, branch, tokens, model, effort, permission_mode, preview, hints, title, session, context, sandbox, jobs, or mode, or an entry with command` |
 | A name used twice | `sets tui.components.statusline.left[2] to "model", which tui.components.titleline.left[0] already draws` | `a component is drawn once; remove one` |
 | A program in a project file | `sets tui.components.statusline.right[0].command, which only user config may set` | `move the entry to ~/.servo/config.json; a cloned repository must not be able to run a program on your machine` |
 | A number out of range | `sets tui.components.statusline.right[0].timeout_s to 90` | `use 1 to 30 seconds`, or `use 1 to 3600 seconds` |
@@ -79,11 +79,12 @@ A change to one goes back to the owner before it is built.
 | `context` | The last request's input tokens as a percent of the model's window, such as `24%` | `Dim`, and `Warn` from 80% | The window is unknown, no reply has reported input tokens, or the context was edited or compacted since the last reply, as `ContextInfo::measured_edits` tells |
 | `sandbox` | The executor's ID, such as `macos`, or `No sandbox` | `Dim`, and `Warn` for `No sandbox` | The session cannot report its posture |
 | `jobs` | Running background jobs, `1 job` or `3 jobs` | `Dim` | None is running |
+| `permission_mode` | The permission mode, as the row draws it today ([permissions](permissions.md#modes)) | `Dim` | The mode is `all` |
 | `mode` | `NORMAL` or `INSERT` ([vim editing](vim-editing.md), `S300`) | `Dim` | Vim editing is off |
 
-`cost` and `lines` arrive with [visibility](visibility.md#the-title-row) (`S552`), `permission_mode`
-and `agents_waiting` with [permissions](permissions.md#modes) (`F38`). Those specs add them to the
-default lists. Until then each is refused with a hint naming the ID. `context` is read when a reply
+`cost` and `lines` arrive with [visibility](visibility.md#the-title-row) (`S552`), and `agents_waiting` with
+[questions from agents](permissions.md) (`S516`). Those specs add them to the default lists. Until then
+each is refused with a hint naming the ID. `context` is read when a reply
 ends.
 
 **Every string a component draws is made safe first** (`display_safe`), a title, a branch, and a
