@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0088: The Linux app is Electron, and starts servo rpc instead of a server"
 description: The page of the web interface runs in an Electron window that talks to servo rpc directly, ships as an unsigned .deb in each release, and updates itself through a small program that takes nothing from the owner's side.
 tags: [spec, adr, desktop, release, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
 # ADR-0088: The Linux app is Electron, and starts servo rpc instead of a server
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0081](0081-release-binaries-built-in-ci.md)

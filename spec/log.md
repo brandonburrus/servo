@@ -92,8 +92,8 @@
   [ADR-0086](adr/0086-a-browser-the-model-drives-asks-for-each-site.md), and letting a job
   [listen on a port that the owner allowed](tech/executors.md#listening-on-this-computer) (`F166`,
   [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)). The frame of a page and the sandbox rule were tried on macOS 26.6. Nothing is built.
-- Drafted the [Linux app](tech/linux-app.md) (`F160`, `F167`) with [ADR-0088](adr/0088-the-linux-app-is-electron-and-needs-no-server.md): Electron,
-  a `.deb` without a signature, and no server. The owner made those choices and has not approved the draft. Nothing was tried on Linux.
+- The owner approved the [Linux app](tech/linux-app.md) (`F160`, `F167`) with [ADR-0088](adr/0088-the-linux-app-is-electron-and-needs-no-server.md): Electron,
+  a `.deb` without a signature, and no server. Nothing was tried on Linux.
 
 ## 2026-12-23
 

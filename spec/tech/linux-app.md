@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Linux app
 
-**Status**: Draft, waiting for the owner, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F160`, `F167`) · **Decisions**: [ADR-0088](../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 The [web interface](web.md) in a window of its own: an entry in the menu, notifications that open the
