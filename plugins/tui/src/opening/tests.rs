@@ -5,9 +5,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
+use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{
     CommandLevel, CommittedPayload, CreateOpts, Event, FrontendHost, ListFilter, Listing,
-    Presentation, ResumeOpts, SessionId, SessionSurfaces, Sessions,
+    Presentation, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, ResumeOpts,
+    SessionId, SessionSurfaces, Sessions,
 };
 use tokio::sync::Notify;
 
@@ -606,6 +608,75 @@ async fn what_the_project_brings_is_on_the_surface_of_the_session() {
         CommandLevel::Output,
         "and the next one"
     );
+}
+
+/// A prompt adornment that draws its own name.
+struct Edge(&'static str);
+
+impl PromptAdornment for Edge {
+    fn id(&self) -> &str {
+        self.0
+    }
+
+    fn slot(&self) -> PromptAdornmentSlot {
+        PromptAdornmentSlot::AboveLeft
+    }
+
+    fn render(&self, _: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> {
+        Some(vec![PromptAdornmentSpan::new(self.0, Role::Dim)])
+    }
+}
+
+/// An answer to the start that brings the commands and adornments of `from`.
+fn brings(from: &'static str, edge: &'static str) -> StartupAnswer {
+    StartupAnswer::proceed()
+        .with_commands(Some(vec![entry(Quiet(from))]))
+        .with_prompt_adornments(Some(vec![Arc::new(Edge(edge))]))
+}
+
+/// The session's own plugins are what its first frame must show, over what settling the
+/// project came to.
+#[tokio::test(start_paused = true)]
+async fn the_sessions_own_commands_and_adornments_go_over_the_projects() {
+    let desk = Desk::new();
+    *desk.host.commands.lock().expect("not poisoned") = Some(vec![entry(Quiet("session"))]);
+    *desk.host.adornments.lock().expect("not poisoned") =
+        Some(vec![Arc::new(Edge("session-edge"))]);
+    desk.host.settles(brings("project", "project-edge"));
+    desk.host.open.comes_to(Ok(()));
+    desk.ready().await;
+
+    assert!(desk.shared.find("session").is_some());
+    assert!(desk.shared.find("project").is_none());
+    desk.shows("session-edge").await;
+    assert!(!desk.screen().contains("project-edge"), "{}", desk.screen());
+}
+
+/// A host that cannot say what a session has leaves what settling the project came to.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_cannot_say_keeps_what_the_project_brings() {
+    let desk = Desk::new();
+    desk.host.settles(brings("project", "project-edge"));
+    desk.host.open.comes_to(Ok(()));
+    desk.ready().await;
+
+    assert!(desk.shared.find("project").is_some());
+    desk.shows("project-edge").await;
+}
+
+/// With nothing from either, what the surface was started with stays.
+#[tokio::test(start_paused = true)]
+async fn what_was_installed_stays_when_nothing_replaces_it() {
+    let desk = Desk::new();
+    desk.shared
+        .replace_slash_commands(vec![entry(Quiet("installed"))]);
+    desk.shared
+        .replace_prompt_adornments(vec![Arc::new(Edge("installed-edge"))]);
+    desk.host.goes_on();
+    desk.ready().await;
+
+    assert!(desk.shared.find("installed").is_some());
+    desk.shows("installed-edge").await;
 }
 
 /// Ctrl+C on an empty prompt, and the word for it. The terminal is the person's again
