@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::sync::Barrier;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -1697,8 +1699,17 @@ fn collect_recursively(
     Ok(())
 }
 
+/// Several threads from the first directory on, however small the project.
+const SEVERAL: Threads = Threads {
+    most: 4,
+    helped_from: 1,
+    builder: thread::Builder::new,
+};
+
+const ONE: Threads = Threads { most: 1, ..SEVERAL };
+
 /// Hold the walk of `project` to the recursive one in its files, its digest, and what it
-/// counts against the limit, and return the files.
+/// counts against the limit, whether one thread reads it or several, and return the files.
 #[track_caller]
 fn walked_as_before(project: &Path) -> Vec<String> {
     let root = canonical(project);
@@ -1707,12 +1718,14 @@ fn walked_as_before(project: &Path) -> Vec<String> {
     let walked = content(project);
     assert_eq!(walked.files(), files, "{root}");
     assert_eq!(walked.digest(), &digest, "{root}");
-    let within = |limit| project_files_within(root.as_path(), limit);
-    assert_eq!(within(directories).as_ref(), Ok(&files), "{root}");
-    assert!(
-        within(directories - 1).is_err(),
-        "{root} has {directories} directories"
-    );
+    for threads in [ONE, SEVERAL] {
+        let within = |limit| project_files_within(root.as_path(), limit, threads);
+        assert_eq!(within(directories).as_ref(), Ok(&files), "{root}");
+        assert!(
+            within(directories - 1).is_err(),
+            "{root} has {directories} directories"
+        );
+    }
     files
 }
 
@@ -1896,9 +1909,11 @@ fn what_cannot_be_read_fails_the_walk_as_before() {
 
     let refused = |project: &Path| {
         let root = canonical(project);
-        let error = project_files(root.as_path()).expect_err("the walk fails closed");
-        let before = recursive_project_files(root.as_path()).expect_err("and did before");
-        assert_eq!(error, before);
+        let before = recursive_project_files(root.as_path()).expect_err("it failed before");
+        for threads in [ONE, SEVERAL] {
+            let error = project_files_within(root.as_path(), MAX_PROJECT_DIRS, threads);
+            assert_eq!(error.expect_err("the walk fails closed"), before);
+        }
     };
     let outside = tempfile::tempdir().expect("temp dir");
     let locked = outside.path().join("locked");
@@ -1991,8 +2006,13 @@ fn random_trees_are_walked_as_before() {
         if recursive_project_files(root.as_path()).is_ok() {
             walked_as_before(&project);
         } else {
-            // A link to itself: which entry is named depends on the order.
-            assert!(project_files(root.as_path()).is_err(), "{root}");
+            // A link to itself: which entry is named depends on the order, and not on
+            // how many threads there are.
+            let refused = |threads| {
+                project_files_within(root.as_path(), MAX_PROJECT_DIRS, threads)
+                    .expect_err("a link to itself")
+            };
+            assert_eq!(refused(SEVERAL), refused(ONE), "{root}");
         }
     }
 }
@@ -2004,18 +2024,22 @@ fn a_project_of_more_directories_than_the_limit_fails_the_walk() {
     define(project.path(), "a/b/SKILL.md", "skill");
     symlink("a", project.path().join("link")).expect("link");
     let root = canonical(project.path());
-    assert_eq!(
-        project_files_within(root.as_path(), 5).expect("five directories"),
-        ["a/b/SKILL.md", "link/b/SKILL.md"]
-    );
-    let error = project_files_within(root.as_path(), 4).expect_err("one too many");
-    assert_eq!(
-        error,
-        TrustError::new(
-            format!("the project at {root} has too many directories to verify its trust content"),
-            "remove generated directory trees from the project or keep the repository smaller",
-        )
-    );
+    for threads in [ONE, SEVERAL] {
+        assert_eq!(
+            project_files_within(root.as_path(), 5, threads).expect("five directories"),
+            ["a/b/SKILL.md", "link/b/SKILL.md"]
+        );
+        let error = project_files_within(root.as_path(), 4, threads).expect_err("one too many");
+        assert_eq!(
+            error,
+            TrustError::new(
+                format!(
+                    "the project at {root} has too many directories to verify its trust content"
+                ),
+                "remove generated directory trees from the project or keep the repository smaller",
+            )
+        );
+    }
 }
 
 /// Find `target` in a project, change it with `meanwhile`, and only then walk it, as a
@@ -2025,7 +2049,7 @@ fn changed_before_its_turn(meanwhile: impl FnOnce(&Path)) -> Result<Vec<String>,
     define(project.path(), "target/debug/SKILL.md", "built");
     let root = canonical(project.path());
     let mut files = Vec::new();
-    let mut read = |directory: &Rc<Directory>| {
+    let mut read = |directory: &Arc<Directory>| {
         read_directory(root.as_path(), directory, &BTreeSet::new(), &mut files)
     };
     let found = read(&Directory::root(root.as_path())).expect("the root is read");
@@ -2063,8 +2087,310 @@ fn a_directory_that_cannot_be_opened_at_its_turn_fails_the_walk() {
 fn a_root_that_is_gone_fails_the_walk() {
     let dir = tempfile::tempdir().expect("temp dir");
     let gone = dir.path().join("gone");
+    for threads in [ONE, SEVERAL] {
+        assert_eq!(
+            project_files_within(&gone, MAX_PROJECT_DIRS, threads)
+                .expect_err("nothing was fingerprinted"),
+            recursive_project_files(&gone).expect_err("nor was it before")
+        );
+    }
+}
+
+/// Wait for `condition`, and say whether it came.
+fn comes(condition: impl Fn() -> bool) -> bool {
+    let started = Instant::now();
+    while !condition() {
+        if started.elapsed() > Duration::from_secs(5) {
+            return false;
+        }
+        thread::yield_now();
+    }
+    true
+}
+
+#[test]
+fn a_directory_is_read_while_another_is() {
+    let project = repo();
+    define(project.path(), "a/SKILL.md", "a");
+    define(project.path(), "b/SKILL.md", "b");
+    let root = canonical(project.path());
+    let begun = AtomicUsize::new(0);
+    let alone = AtomicBool::new(false);
+    let files = files_below(root.as_path(), 3, SEVERAL, &|directory, files| {
+        if directory.parent.is_some() {
+            begun.fetch_add(1, Ordering::SeqCst);
+            if !comes(|| begun.load(Ordering::SeqCst) == 2) {
+                alone.store(true, Ordering::SeqCst);
+            }
+        }
+        read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+    });
     assert_eq!(
-        project_files(&gone).expect_err("nothing was fingerprinted"),
-        recursive_project_files(&gone).expect_err("nor was it before")
+        files.expect("a walk"),
+        ["a/SKILL.md", "b/SKILL.md"].map(String::from)
     );
+    assert!(!alone.into_inner(), "one was read only after the other");
+}
+
+/// Which directory fails first is up to the scheduler, so here the one that a single
+/// thread names is always the last to.
+#[test]
+fn a_walk_that_fails_in_several_places_names_the_same_one_every_time() {
+    let project = repo();
+    for at in ["a/broken", "b/broken", "c/broken"] {
+        fs::create_dir_all(project.path().join(at)).expect("mkdir");
+    }
+    let root = canonical(project.path());
+    let refusal = |directory: &Directory| {
+        let refused = std::io::Error::other("refused");
+        content_error(&directory.relative, refused)
+    };
+    let is_broken = |directory: &Directory| directory.relative.ends_with("broken");
+    let named = files_below(root.as_path(), 7, ONE, &|directory, files| {
+        if is_broken(directory) {
+            return Err(refusal(directory));
+        }
+        read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+    });
+    for _ in 0..50 {
+        let failed = AtomicUsize::new(0);
+        let again = files_below(root.as_path(), 7, SEVERAL, &|directory, files| {
+            if is_broken(directory) {
+                let error = refusal(directory);
+                if named.as_ref() == Err(&error) {
+                    comes(|| failed.load(Ordering::SeqCst) > 0);
+                }
+                failed.fetch_add(1, Ordering::SeqCst);
+                return Err(error);
+            }
+            read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+        });
+        assert_eq!(again, named);
+    }
+}
+
+/// The second walk is there to name a directory, not to make up for the first.
+#[test]
+fn a_failure_that_a_second_walk_does_not_meet_still_fails_the_walk() {
+    let refused = AtomicBool::new(false);
+    let walked = files_below(Path::new(""), 2, SEVERAL, &|directory, _| {
+        if directory.parent.is_none() {
+            return Ok(vec![imagined(directory, "a")]);
+        }
+        if refused.swap(true, Ordering::SeqCst) {
+            return Ok(Vec::new());
+        }
+        Err(TrustError::new("refused", "none"))
+    });
+    assert_eq!(walked, Err(TrustError::new("refused", "none")));
+}
+
+/// What `walk` returns, or a failed test if it never does.
+#[track_caller]
+fn returned<T: Send + 'static>(walk: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sender, outcome) = mpsc::channel();
+    thread::spawn(move || sender.send(walk()));
+    outcome
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the walk returns")
+}
+
+/// What comes of a walk in which the calling thread, or else every other one, panics.
+fn walk_with_a_panic(in_the_caller: bool) -> Result<Vec<String>, String> {
+    returned(move || {
+        let project = repo();
+        for at in ["a", "b", "c", "d", "e"] {
+            fs::create_dir(project.path().join(at)).expect("mkdir");
+        }
+        let root = canonical(project.path());
+        let caller = thread::current().id();
+        let panicked = AtomicBool::new(false);
+        let read = |directory: &Arc<Directory>, files: &mut Vec<String>| {
+            if directory.parent.is_some() {
+                if (thread::current().id() == caller) == in_the_caller {
+                    panicked.store(true, Ordering::SeqCst);
+                    panic!("a broken read");
+                }
+                comes(|| panicked.load(Ordering::SeqCst));
+            }
+            read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+        };
+        catch_unwind(AssertUnwindSafe(|| {
+            files_below(root.as_path(), 6, SEVERAL, &read).expect("no directory fails")
+        }))
+        .map_err(|panic| panic.downcast_ref::<&str>().unwrap().to_string())
+    })
+}
+
+#[test]
+fn a_panic_in_a_helping_thread_ends_the_walk_with_it() {
+    assert_eq!(walk_with_a_panic(false), Err("a broken read".into()));
+}
+
+#[test]
+fn a_panic_in_the_calling_thread_ends_the_walk_with_it() {
+    assert_eq!(walk_with_a_panic(true), Err("a broken read".into()));
+}
+
+#[test]
+fn a_walk_goes_on_without_the_threads_that_cannot_be_started() {
+    // More stack than there are addresses.
+    let builder = || thread::Builder::new().stack_size(1 << 50);
+    assert!(builder().spawn(|| ()).is_err());
+    let project = repo();
+    define(project.path(), "a/SKILL.md", "a");
+    let root = canonical(project.path());
+    let threads = Threads { builder, ..SEVERAL };
+    let files = files_below(root.as_path(), 2, threads, &|directory, files| {
+        read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+    });
+    assert_eq!(files.expect("a walk"), ["a/SKILL.md"]);
+}
+
+#[test]
+fn directories_that_are_gone_by_their_turn_are_skipped_by_every_thread() {
+    let project = repo();
+    define(project.path(), "kept/SKILL.md", "kept");
+    for number in 0..8 {
+        define(
+            project.path(),
+            &format!("target/{number}/SKILL.md"),
+            "built",
+        );
+    }
+    let root = canonical(project.path());
+    let files = files_below(root.as_path(), 11, SEVERAL, &|directory, files| {
+        if directory.relative.parent() == Some(Path::new("target")) {
+            fs::remove_dir_all(root.as_path().join(&directory.relative)).expect("remove");
+        }
+        read_directory(root.as_path(), directory, &BTreeSet::new(), files)
+    });
+    assert_eq!(files.expect("a walk"), ["kept/SKILL.md"]);
+}
+
+/// The directory `name` in `parent`, in a project that is on no disk.
+fn imagined(parent: &Arc<Directory>, name: impl ToString) -> Arc<Directory> {
+    let relative = parent.relative.join(name.to_string());
+    Arc::new(Directory {
+        canonical: relative.clone(),
+        relative,
+        parent: Some(Arc::clone(parent)),
+    })
+}
+
+/// The queue runs empty again and again while a thread still finds more, which is where
+/// a walk could end too early or not at all.
+#[test]
+fn a_walk_ends_when_every_directory_was_read_and_not_before() {
+    /// Every directory has one below it, down to a depth of 60.
+    fn narrow(directory: &Arc<Directory>) -> Vec<Arc<Directory>> {
+        let depth = directory.relative.iter().count();
+        (depth < 60)
+            .then(|| imagined(directory, depth))
+            .into_iter()
+            .collect()
+    }
+    fn flat(directory: &Arc<Directory>) -> Vec<Arc<Directory>> {
+        let below = if directory.parent.is_none() { 60 } else { 0 };
+        (0..below)
+            .map(|number| imagined(directory, number))
+            .collect()
+    }
+    /// The same three directories in each, down to a depth of 4.
+    fn bushy(directory: &Arc<Directory>) -> Vec<Arc<Directory>> {
+        let below = if directory.relative.iter().count() < 4 {
+            3
+        } else {
+            0
+        };
+        (0..below)
+            .map(|number| imagined(directory, number))
+            .collect()
+    }
+    returned(|| {
+        for (shape, directories) in [(narrow as fn(&_) -> _, 61), (flat, 61), (bushy, 121)] {
+            for _ in 0..500 {
+                let files =
+                    files_below(Path::new(""), directories, SEVERAL, &|directory, files| {
+                        files.push(format!("{}", directory.relative.display()));
+                        Ok(shape(directory))
+                    });
+                assert_eq!(files.expect("a walk").len(), directories);
+            }
+        }
+    });
+}
+
+#[test]
+fn a_failure_stops_the_other_threads() {
+    let read = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let walked = files_below(Path::new(""), 1001, SEVERAL, &|directory, _| {
+        read.fetch_add(1, Ordering::SeqCst);
+        if directory.parent.is_none() {
+            return Ok((0..1000)
+                .map(|number| imagined(directory, number))
+                .collect());
+        }
+        // The one that is taken first.
+        if directory.relative == Path::new("999") {
+            failed.store(true, Ordering::SeqCst);
+            return Err(TrustError::new("refused", "none"));
+        }
+        comes(|| failed.load(Ordering::SeqCst));
+        thread::sleep(Duration::from_millis(1));
+        Ok(Vec::new())
+    });
+    assert_eq!(walked, Err(TrustError::new("refused", "none")));
+    assert!(read.into_inner() < 1000, "every directory was read");
+}
+
+/// Whether a walk that finds `below` directories in its root gets a second thread, when
+/// it takes 64 of them for that.
+fn gets_help(below: usize) -> bool {
+    let caller = thread::current().id();
+    let helped = AtomicBool::new(false);
+    let threads = Threads {
+        helped_from: 64,
+        ..SEVERAL
+    };
+    files_below(Path::new(""), below + 1, threads, &|directory, _| {
+        if thread::current().id() != caller {
+            helped.store(true, Ordering::SeqCst);
+        }
+        if directory.parent.is_none() {
+            return Ok((0..below)
+                .map(|number| imagined(directory, number))
+                .collect());
+        }
+        // The first to be taken lasts until another thread has one, if there is another.
+        if below >= 64 && directory.relative == Path::new(&(below - 1).to_string()) {
+            comes(|| helped.load(Ordering::SeqCst));
+        }
+        Ok(Vec::new())
+    })
+    .expect("a walk");
+    helped.into_inner()
+}
+
+#[test]
+fn a_walk_gets_help_only_once_enough_directories_wait() {
+    assert!(!gets_help(63));
+    assert!(gets_help(64));
+}
+
+#[test]
+fn a_walk_gets_no_more_threads_than_the_machine_runs_at_once() {
+    let runs = thread::available_parallelism().map_or(1, usize::from);
+    assert_eq!(Threads::available().most, runs.min(MAX_WALK_THREADS));
+}
+
+/// Through [`project_files`], in a project that is large enough for it to get help.
+#[test]
+fn a_large_project_is_walked_as_before() {
+    let project = repo();
+    for number in 0..70 {
+        define(project.path(), &format!("{number}/below/SKILL.md"), "skill");
+    }
+    assert_eq!(walked_as_before(project.path()).len(), 70);
 }

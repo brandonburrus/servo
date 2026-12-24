@@ -9,11 +9,14 @@
 //!
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
 
+use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -37,6 +40,14 @@ pub const TRUST_VERSION: u64 = 2;
 
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
+
+/// The most threads that read one project's directories. Four take half the time of one.
+/// Eight spend what they add in the kernel, and are hardly faster than four.
+const MAX_WALK_THREADS: usize = 4;
+
+/// How many directories have to wait before a walk gets more threads. Most projects never
+/// have this many waiting, and so never pay for a thread.
+const HELPED_FROM: usize = 64;
 
 /// `.git`, `commondir`, and `gitdir` each hold one path.
 const MAX_GIT_POINTER_BYTES: u64 = 4096;
@@ -241,34 +252,195 @@ impl ProjectContent {
 /// Symlinked files and directories are followed with cycle detection so an
 /// out-of-tree target cannot change under a trusted path unnoticed.
 fn project_files(root: &Path) -> Result<Vec<String>, TrustError> {
-    project_files_within(root, MAX_PROJECT_DIRS)
+    project_files_within(root, MAX_PROJECT_DIRS, Threads::available())
 }
 
-/// [`project_files`] for a project of at most `limit` directories.
-fn project_files_within(root: &Path, limit: usize) -> Result<Vec<String>, TrustError> {
+/// [`project_files`] for a project of at most `limit` directories, read by `threads`.
+fn project_files_within(
+    root: &Path,
+    limit: usize,
+    threads: Threads,
+) -> Result<Vec<String>, TrustError> {
     let worktrees = linked_worktrees(root);
-    let mut files = Vec::new();
-    let mut waiting = vec![Directory::root(root)];
-    let mut directories = waiting.len();
-    while let Some(directory) = waiting.pop() {
-        let found = read_directory(root, &directory, &worktrees, &mut files)?;
-        // Counted when found, not when read, so links that multiply the paths to a
-        // directory cannot grow the queue far past the limit.
-        directories += found.len();
-        if directories > limit {
-            return Err(TrustError::new(
-                format!(
-                    "the project at {} has too many directories to verify its trust content",
-                    root.display()
-                ),
-                "remove generated directory trees from the project or keep the repository smaller",
-            ));
+    files_below(root, limit, threads, &|directory, files| {
+        read_directory(root, directory, &worktrees, files)
+    })
+}
+
+/// How a walk is shared out.
+#[derive(Clone, Copy)]
+struct Threads {
+    /// The most that read directories, the calling one included.
+    most: usize,
+    /// How many directories have to wait before the calling thread gets help.
+    helped_from: usize,
+    builder: fn() -> thread::Builder,
+}
+
+impl Threads {
+    fn available() -> Self {
+        Self {
+            most: thread::available_parallelism()
+                .map_or(1, |runs| runs.get().min(MAX_WALK_THREADS)),
+            helped_from: HELPED_FROM,
+            builder: || thread::Builder::new().name("servo-trust".to_owned()),
         }
-        waiting.extend(found);
     }
+}
+
+/// Records the trust files in a directory and returns the directories to walk below it.
+type Read<'a> = dyn Fn(&Arc<Directory>, &mut Vec<String>) -> Result<Vec<Arc<Directory>>, TrustError>
+    + Sync
+    + 'a;
+
+/// Every file `read` records below `root`, sorted.
+fn files_below(
+    root: &Path,
+    limit: usize,
+    threads: Threads,
+    read: &Read<'_>,
+) -> Result<Vec<String>, TrustError> {
+    let walk = Walk {
+        root,
+        limit,
+        read,
+        queue: Mutex::new(Queue {
+            waiting: vec![Directory::root(root)],
+            reading: 0,
+            found: 1,
+            files: Vec::new(),
+            failure: None,
+        }),
+        changed: Condvar::new(),
+    };
+    let shared = walk.read_until(threads.helped_from);
+    if shared {
+        thread::scope(|scope| {
+            for _ in 1..threads.most {
+                let helper =
+                    (threads.builder)().spawn_scoped(scope, || walk.read_until(usize::MAX));
+                // The threads there are read everything, only slower.
+                if helper.is_err() {
+                    break;
+                }
+            }
+            walk.read_until(usize::MAX);
+        });
+    }
+    let queue = walk
+        .queue
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    match queue.failure {
+        None => {}
+        Some(Failure::Panicked(panic)) => resume_unwind(panic),
+        // Which of several failures came first is up to the scheduler. One thread meets
+        // them in the order the directories list them, so the walk is done again for the
+        // one to name. A project that is refused pays for up to a second walk.
+        Some(Failure::Refused(error)) if shared => {
+            let alone = Threads {
+                helped_from: usize::MAX,
+                ..threads
+            };
+            return Err(files_below(root, limit, alone, read).err().unwrap_or(error));
+        }
+        Some(Failure::Refused(error)) => return Err(error),
+    }
+    let mut files = queue.files;
     files.sort();
     files.dedup();
     Ok(files)
+}
+
+/// A walk, as the threads that read for it share it.
+struct Walk<'a> {
+    root: &'a Path,
+    limit: usize,
+    read: &'a Read<'a>,
+    queue: Mutex<Queue>,
+    /// Signalled when a directory waits for another thread, and when the walk is over.
+    changed: Condvar,
+}
+
+struct Queue {
+    waiting: Vec<Arc<Directory>>,
+    /// How many are being read. Each can still add to `waiting`, so an empty queue is
+    /// the end of the walk only when this is zero.
+    reading: usize,
+    /// How many were found. Counted then and not when read, so links that multiply the
+    /// paths to a directory cannot grow the queue far past the limit.
+    found: usize,
+    files: Vec<String>,
+    /// Nothing more is read once this is set.
+    failure: Option<Failure>,
+}
+
+enum Failure {
+    Refused(TrustError),
+    /// Kept, because a thread that unwound out of the walk would leave the others
+    /// waiting for what it was reading.
+    Panicked(Box<dyn Any + Send>),
+}
+
+impl Walk<'_> {
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Read directories until the walk is over or `many` of them wait, and say whether
+    /// any still has to be read.
+    ///
+    /// A thread sleeps only while another is reading, and whoever reads comes back to
+    /// the queue, so the last one to come back finds the walk over and wakes the others.
+    fn read_until(&self, many: usize) -> bool {
+        let mut files = Vec::new();
+        let mut queue = self.queue();
+        while queue.failure.is_none() && queue.waiting.len() < many {
+            let Some(directory) = queue.waiting.pop() else {
+                if queue.reading == 0 {
+                    break;
+                }
+                queue = self
+                    .changed
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner);
+                continue;
+            };
+            queue.reading += 1;
+            // One is enough: it wakes the next in the same way.
+            if !queue.waiting.is_empty() {
+                self.changed.notify_one();
+            }
+            drop(queue);
+            let read = catch_unwind(AssertUnwindSafe(|| (self.read)(&directory, &mut files)));
+            queue = self.queue();
+            queue.reading -= 1;
+            match read {
+                Ok(Ok(found)) => {
+                    queue.found += found.len();
+                    queue.waiting.extend(found);
+                    if queue.found > self.limit {
+                        queue.failure = Some(Failure::Refused(self.too_large()));
+                    }
+                }
+                Ok(Err(error)) => queue.failure = Some(Failure::Refused(error)),
+                Err(panic) => queue.failure = Some(Failure::Panicked(panic)),
+            }
+        }
+        queue.files.append(&mut files);
+        self.changed.notify_all();
+        queue.failure.is_none() && !queue.waiting.is_empty()
+    }
+
+    fn too_large(&self) -> TrustError {
+        TrustError::new(
+            format!(
+                "the project at {} has too many directories to verify its trust content",
+                self.root.display()
+            ),
+            "remove generated directory trees from the project or keep the repository smaller",
+        )
+    }
 }
 
 /// Fingerprint `files` by the path and exact bytes of each, and each by its own
@@ -464,12 +636,12 @@ struct Directory {
     relative: PathBuf,
     canonical: PathBuf,
     /// The directory that lists it, or `None` for the root.
-    parent: Option<Rc<Directory>>,
+    parent: Option<Arc<Directory>>,
 }
 
 impl Directory {
-    fn root(root: &Path) -> Rc<Self> {
-        Rc::new(Self {
+    fn root(root: &Path) -> Arc<Self> {
+        Arc::new(Self {
             relative: PathBuf::new(),
             // A root that cannot be resolved fails when it is read, which says why.
             canonical: fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
@@ -493,10 +665,10 @@ impl Directory {
 /// project are build output, and looking up each would be most of the time a walk takes.
 fn read_directory(
     root: &Path,
-    directory: &Rc<Directory>,
+    directory: &Arc<Directory>,
     worktrees: &BTreeSet<PathBuf>,
     files: &mut Vec<String>,
-) -> Result<Vec<Rc<Directory>>, TrustError> {
+) -> Result<Vec<Arc<Directory>>, TrustError> {
     let path = root.join(&directory.relative);
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
@@ -544,10 +716,10 @@ fn read_directory(
         {
             continue;
         }
-        found.push(Rc::new(Directory {
+        found.push(Arc::new(Directory {
             relative,
             canonical,
-            parent: Some(Rc::clone(directory)),
+            parent: Some(Arc::clone(directory)),
         }));
     }
     // Looked for only beside a dot name, because this runs for every directory of
