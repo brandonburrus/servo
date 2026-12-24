@@ -3124,16 +3124,16 @@ fn cwd() -> String {
     }
 }
 
-/// A path as the title row shows it, with the home directory as `~`.
+/// A path as the title row shows it, with the home directory as `~`. A name in it may
+/// come from a repository, so nothing in it can reorder the row or drive the terminal.
 fn shorten(path: &Path) -> String {
-    let Some(home) = std::env::var_os("HOME") else {
-        return path.display().to_string();
+    let rest = std::env::var_os("HOME").and_then(|home| path.strip_prefix(home).ok());
+    let shown = match rest {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
     };
-    match path.strip_prefix(Path::new(&home)) {
-        Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
-    }
+    display_safe(&shown).into_owned()
 }
 
 /// The branch the working tree the surface was started in is on.

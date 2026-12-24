@@ -8074,6 +8074,21 @@ fn the_question_about_leaving_stands_anew_once_an_approval_is_answered() {
     assert!(!app.quit, "that Enter was typed at the approval");
 }
 
+/// A directory can be named by a repository, and the title row shows it in the order it is
+/// written, with nothing in it the terminal acts on.
+#[test]
+fn the_title_rows_directory_cannot_reorder_or_repaint_the_row() {
+    let mut app = app();
+
+    app.opened("/nowhere/a\u{202e}txt.exe\u{2066}/\u{1b}[31mred\u{7}");
+    assert_eq!(app.cwd, "/nowhere/atxt.exe/red");
+    let frame = drawn(&mut app, 80, 24);
+    assert!(frame.contains("/nowhere/atxt.exe/red"), "{frame}");
+
+    app.opened("/nowhere/plain \u{e9} dir");
+    assert_eq!(app.cwd, "/nowhere/plain \u{e9} dir");
+}
+
 fn compaction_progress() -> StreamItem {
     transient(TransientPayload::Progress {
         kind: servo_agent_sdk::NoticeKind::Compaction,
