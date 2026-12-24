@@ -26,9 +26,8 @@ caching, and file support. A plugin can still add another.
 Google recommends Interactions for new work and still fully supports `generateContent`.
 Gateways serve the older one, so both are needed.
 
-Field names below were read from each provider's documentation on 2026-12-22. Those marked
-† could not be confirmed there, and have to be before they are built on. Those of `responses` were
-read again on 2026-12-24.
+Field names below were read from each provider's documentation on 2026-12-22, and those of
+`responses` again on 2026-12-24.
 
 ## Rules for every encoder
 
