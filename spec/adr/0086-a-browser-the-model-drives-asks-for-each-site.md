@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0086: A browser the model drives asks for each site"
 description: The browser canvas is embedded Chromium outside the sandbox. Its boundary is the site, held by the plugin and by a proxy, and passwords, files, and scripts stay with the owner.
 tags: [spec, adr, desktop, browser, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
 # ADR-0086: A browser the model drives asks for each site
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0015](0015-macos-containment-policy-and-egress.md)

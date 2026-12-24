@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Canvases
 
-**Status**: Draft, waiting for the owner, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F68`, `F165`) · **Decisions**: [ADR-0085](../adr/0085-pages-and-panels-share-one-locked-frame.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 Some things are easier to see than to read: a chart, three layouts to choose from, a table that can be

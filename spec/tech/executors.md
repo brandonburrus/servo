@@ -75,8 +75,8 @@ pub trait ExecChild: Send {
 
 ## Listening on this computer
 
-Planned (`F166`), decided in [ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md), waiting for the
-owner's approval. Today the modes `off` and `allowlist` refuse to let a command listen, so a dev server cannot start in the
+Planned (`F166`), decided in [ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md), approved by the
+owner on 2026-12-24, and not built. Today the modes `off` and `allowlist` refuse to let a command listen, so a dev server cannot start in the
 sandbox.
 
 ```

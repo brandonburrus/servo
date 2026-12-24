@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0087: A job may listen on a port that the owner allowed"
 description: A sandboxed job names its port and the owner is asked once. Only that job can listen there, a server that others could reach is ended, and connecting to a local port needs an entry in config.
 tags: [spec, adr, sandbox, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
 # ADR-0087: A job may listen on a port that the owner allowed
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0015](0015-macos-containment-policy-and-egress.md)

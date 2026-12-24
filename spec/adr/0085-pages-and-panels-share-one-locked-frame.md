@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0085: Pages and panels share one locked frame and one set of messages"
 description: A page the model writes and a panel from a plugin run in the same closed frame, speak MCP Apps, reach no site without the owner's yes, and start no turn.
 tags: [spec, adr, desktop, web, plugins, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
 # ADR-0085: Pages and panels share one locked frame and one set of messages
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0054](0054-command-permissions.md)
