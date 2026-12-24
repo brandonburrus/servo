@@ -60,9 +60,11 @@ A later committed event captures the result: the parsed reply in `model.response
 and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
 replays token deltas or partial command output.
 
-Records name schema version `6` and carry the fields listed in the reference.
-Servo reads versions 1 through 6, upgrading older records on read. Version 6 adds
+Records name schema version `7` and carry the fields listed in the reference.
+Servo reads versions 1 through 7, upgrading older records on read. Version 6 adds
 the `permission.*` events and changes nothing about how a version 5 log reads.
+Version 7 adds `thinking.dropped` and the `native` value of `reasoning_field`, and
+changes nothing about how a version 6 log reads.
 Credentials are redacted before an event is written. Servo checks the schema
 in `session.created` before reading a log: a log written with a newer schema is
 refused with an error naming the schema version and writer, and the CLI tells

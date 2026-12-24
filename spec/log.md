@@ -21,7 +21,8 @@
   for with the model's output limit, and `context` counts the thinking they are sent back.
 - A reply from an API other than `chat_completions` records `reasoning_field: "native"`, so its
   thinking is not sent to a `chat_completions` endpoint that names no shape for it
-  ([providers](tech/providers.md)).
+  ([providers](tech/providers.md)). A reader of schema 6 cannot parse that value, so the event log
+  moves to schema 7.
 - The full gate runs only in CI. `task verify:changed` answers a build or gate input with the audits
   and invariants instead of `task verify` ([quality](tech/quality.md#testing-strategy)).
 - `servo run --no-session` keeps no session of the run or its agents, also after a crash

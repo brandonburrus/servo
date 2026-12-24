@@ -1158,7 +1158,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 6,
+              "default": 7,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
