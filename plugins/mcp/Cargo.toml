@@ -28,6 +28,7 @@ serde_json.workspace = true
 servo-agent-sdk.workspace = true
 sha2.workspace = true
 sse-stream.workspace = true
+strsim.workspace = true
 tokio = { workspace = true, features = ["rt", "process", "net", "time", "sync", "io-util", "macros"] }
 tokio-util.workspace = true
 tracing.workspace = true

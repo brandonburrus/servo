@@ -10,13 +10,15 @@ use crate::settings::Settings;
 
 const SUMMARY: &str = "Use when work should continue in the background or a previous background \
      job's status, output, or cleanup is needed; start, list, read logs, wake on, or kill \
-     session jobs.";
+     session jobs (prefer background jobs over using `sleep`).";
 
 const HELP: &str = "usage: job start [--name NAME] -- <command...>
        job list
        job logs <id> [--tail LINES] [--from BYTE]
        job wake [all | any | <job-id>]
        job kill <id>
+
+Prefer a job and `job wake` over `sleep` when you have to wait for something.
 
 job runs commands as session-owned background jobs. A job outlives the command
 that started it but belongs to this session: when the session ends, its jobs are

@@ -391,6 +391,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::SkillLs,
         HelpTopic::SkillLoad,
         HelpTopic::Usage,
+        HelpTopic::Docs,
         HelpTopic::Config,
         HelpTopic::ConfigGet,
         HelpTopic::ConfigSet,
@@ -439,6 +440,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::SkillLs => "skill ls",
             HelpTopic::SkillLoad => "skill load",
             HelpTopic::Usage => "usage",
+            HelpTopic::Docs => "docs",
             HelpTopic::Config => "config",
             HelpTopic::ConfigGet => "config get",
             HelpTopic::ConfigSet => "config set",
@@ -784,6 +786,9 @@ const LINES: &[&str] = &[
     "config unset a",
     "config edit",
     "doctor",
+    "docs",
+    "docs use/sessions",
+    "docs --grep sandbox",
 ];
 
 /// The commands that only hand off to a sub-command when none is named.

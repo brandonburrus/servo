@@ -14,9 +14,13 @@ use std::thread::JoinHandle;
 
 use servo_agent_core::{ConfigOverride, PluginSet};
 use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{Error as SdkError, SecretStore, SecretValue};
+use servo_agent_sdk::{
+    EmptyResult, Error as SdkError, METHOD_SECRET_RESOLVED, SecretResolvedParams, SecretStore,
+    SecretValue,
+};
 
 use crate::args::{Fail, SecretArgs};
+use crate::shim;
 use crate::style;
 use crate::verbs::Verb;
 
@@ -36,7 +40,7 @@ pub(crate) fn run(args: SecretArgs, verb: &Verb, overrides: &[ConfigOverride]) -
             drop(echo);
             code
         }
-        SecretArgs::Get { name } => get(store.as_ref(), &name, &mut stdout),
+        SecretArgs::Get { name } => get(store.as_ref(), &name, &mut stdout, tell_session),
         SecretArgs::Rm { name } => rm(store.as_ref(), &name, &mut stdout),
     }
 }
@@ -131,9 +135,24 @@ fn set(store: &dyn SecretStore, name: &str, raw: String, out: &mut dyn Write) ->
     Ok(0)
 }
 
-fn get(store: &dyn SecretStore, name: &str, out: &mut dyn Write) -> Result<u8, Fail> {
+/// Print the value of `name`, once `announce` has let whatever captures the
+/// output learn it. `announce` says whether anything was told.
+fn get(
+    store: &dyn SecretStore,
+    name: &str,
+    out: &mut dyn Write,
+    announce: impl FnOnce(&str) -> Result<bool, Fail>,
+) -> Result<u8, Fail> {
     match store.get(name).map_err(store_error)? {
         Some(value) => {
+            // Whoever was told read the secret for itself, so a value replaced
+            // since the read above is one it did not learn.
+            if announce(name)? && store.get(name).map_err(store_error)?.as_ref() != Some(&value) {
+                return Err(Fail::new(
+                    "the secret was not printed: it changed while it was being read",
+                    "run the command again",
+                ));
+            }
             out.write_all(value.expose_secret().as_bytes())
                 .map_err(write_error)?;
             out.flush().map_err(write_error)?;
@@ -148,6 +167,32 @@ fn get(store: &dyn SecretStore, name: &str, out: &mut dyn Write) -> Result<u8, F
             Ok(1)
         }
     }
+}
+
+/// Inside a session, have it read the secret too before a byte of the value is
+/// printed, so what it records of this output shows the redaction marker
+/// (ADR-0074). The name is all that is sent. `false` is outside any session.
+///
+/// A session that cannot be reached is not one that stopped listening: a live
+/// socket can be unlinked, so nothing is printed then either.
+fn tell_session(name: &str) -> Result<bool, Fail> {
+    if std::env::var_os("SERVO_SOCKET").is_none_or(|socket| socket.is_empty()) {
+        return Ok(false);
+    }
+    let unheard = |why: &str| {
+        Fail::new(
+            format!("the secret was not printed: {why}"),
+            "run it as a `!` command, or in a terminal of your own",
+        )
+    };
+    shim::Client::from_env()
+        .and_then(|client| {
+            let params = SecretResolvedParams::new(client.token(), name);
+            client.ask::<_, EmptyResult>(METHOD_SECRET_RESOLVED, params)
+        })
+        .map_err(|error| unheard(error.problem()))?
+        .map(|_| true)
+        .ok_or_else(|| unheard("the session at SERVO_SOCKET is gone"))
 }
 
 fn rm(store: &dyn SecretStore, name: &str, out: &mut dyn Write) -> Result<u8, Fail> {

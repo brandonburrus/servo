@@ -5145,6 +5145,72 @@ fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// Answer the question asked before a line that reads a secret. Only macOS has a
+/// sandbox here, so only there is it asked.
+#[cfg(target_os = "macos")]
+fn past_the_sandbox(surface: &mut Surface) {
+    surface.wait_for("Run once without the sandbox");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Run once without the sandbox");
+}
+
+#[cfg(not(target_os = "macos"))]
+fn past_the_sandbox(_: &mut Surface) {}
+
+/// `!servo secret get` is a person's to run: a program it is piped into gets the
+/// real value, and the screen, the log, and the model get only the marker, for a
+/// value no pattern recognizes. The macOS sandbox keeps a command from the store,
+/// so there the person is asked before the line runs: a pipe's status is its last
+/// program's, so a refusal inside one would hand that program nothing.
+#[test]
+fn a_secret_a_person_prints_pipes_whole_and_is_redacted_everywhere_else() {
+    const VALUE: &str = "plumorchardlantern";
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("noted")]);
+    let mut set = harness::command_for("servo-fixture", scratch.path(), &mock.base_url())
+        .args(["secret", "set", "mock/plain"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("secret set starts");
+    set.stdin
+        .take()
+        .expect("its input")
+        .write_all(VALUE.as_bytes())
+        .expect("the value is read");
+    assert!(set.wait().expect("secret set ends").success());
+
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("!servo-fixture secret get mock/plain\r");
+    past_the_sandbox(&mut surface);
+    surface.wait_for("[redacted]");
+    finished(&mut surface);
+    surface.type_at("!printf 'piped %s bytes' $(servo-fixture secret get mock/plain | wc -c)\r");
+    past_the_sandbox(&mut surface);
+    surface.wait_for(&format!("piped {} bytes", VALUE.len()));
+    finished(&mut surface);
+    surface.type_at("what did those print\r");
+    surface.wait_for("noted");
+    finished(&mut surface);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    assert!(!surface.raw.contains(VALUE), "the screen showed the value");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let sent = mock.requests()[0].to_string();
+    assert!(sent.contains("[redacted]"), "{sent}");
+    assert!(!sent.contains(VALUE), "the model was sent the value");
+    let log = std::fs::read_to_string(
+        scratch
+            .path()
+            .join(".servo/sessions")
+            .join(only_session(scratch.path()))
+            .join("events.jsonl"),
+    )
+    .expect("the session log");
+    assert!(!log.contains(VALUE), "{log}");
+}
+
 /// A turn that carried files shows them when its session is resumed in the
 /// terminal: the rows are the only place the surface says what was submitted
 /// with the words.

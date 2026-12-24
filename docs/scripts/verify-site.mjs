@@ -32,6 +32,17 @@ function localTarget(dist, raw) {
   return candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile()) ?? null;
 }
 
+/** `llms.txt` is there and each page it links to was built. */
+function verifyMarkdownIndex(dist) {
+  const index = join(dist, 'llms.txt');
+  if (!existsSync(index)) return ['missing llms.txt'];
+  const links = [...readFileSync(index, 'utf8').matchAll(/\]\(https:\/\/getservo\.dev([^)]*)\)/g)];
+  if (links.length === 0) return ['llms.txt links to no page'];
+  return links
+    .filter((link) => !localTarget(dist, link[1]))
+    .map((link) => `llms.txt: broken link "${link[1]}"`);
+}
+
 export function verifySite(dist, root = DOCS_ROOT, options = {}) {
   const archives = options.archives ?? process.env.SERVO_DOCS_ARCHIVES !== '0';
   const errors = [];
@@ -71,6 +82,7 @@ export function verifySite(dist, root = DOCS_ROOT, options = {}) {
   }
   if (!existsSync(join(dist, 'pagefind', 'pagefind.js'))) errors.push('missing Pagefind index');
   if (!existsSync(join(dist, 'sitemap-index.xml'))) errors.push('missing sitemap');
+  errors.push(...verifyMarkdownIndex(dist));
 
   return { htmlFiles: htmlFiles.length, errors };
 }
