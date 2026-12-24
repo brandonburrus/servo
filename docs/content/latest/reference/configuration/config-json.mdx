@@ -387,7 +387,7 @@ An absent key sends nothing, and a knob here wins over the same key in `extra_bo
 | `tool_choice` | `"auto"`, `"none"`, `"required"` | `tool_choice` |
 | `parallel_tool_calls` | `true`, `false` | `parallel_tool_calls` |
 | `response_format` | `"text"`, `"json_object"`, or `{ "json_schema": { "name", "schema", "strict"? } }` | `response_format` |
-| `strict_tools` | `true`, `false` | `strict: true` on each tool, whose schema is rewritten so `additionalProperties` is `false`, every property is required, and an optional one also accepts `null` |
+| `strict_tools` | `true`, `false` | `strict: true` on each tool, whose schema is rewritten so `additionalProperties` is `false`, every property is required, and an optional one also accepts `null`. [`generate_content`](#the-generate-content-api) does this differently |
 | `max_completion_tokens` | a whole number above zero | `max_completion_tokens` |
 | `seed` | a whole number | `seed` |
 

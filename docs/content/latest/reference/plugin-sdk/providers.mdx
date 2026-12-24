@@ -158,7 +158,8 @@ command it starts and owns their signals.
 
 Providers are plugin contributions: a plugin registers a `ProviderFactory` under
 an `api` id, and the core refuses duplicate ids. `core` registers
-`ChatCompletionsFactory` for `chat_completions` and `MessagesFactory` for `messages`; an enabled plugin can register
+`ChatCompletionsFactory` for `chat_completions`, `MessagesFactory` for `messages`, and
+`GenerateContentFactory` for `generate_content`; an enabled plugin can register
 another dialect. The host validates every configured `providers.<name>.api`
 against the enabled registrations after plugin load, even when that provider is
 not selected.
