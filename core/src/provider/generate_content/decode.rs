@@ -120,7 +120,8 @@ impl WireError {
 
     fn in_stream(self) -> ProviderError {
         let message = format!("the endpoint reported an error: {}", self.message);
-        match self.code.as_u64().and_then(|code| u16::try_from(code).ok()) {
+        let status = self.code.as_u64().and_then(|code| u16::try_from(code).ok());
+        match status.filter(|status| (400..=599).contains(status)) {
             Some(status) => {
                 let code = self.code(status).as_deref().map(label);
                 ProviderError::Status {

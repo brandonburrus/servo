@@ -343,6 +343,7 @@ fn an_error_inside_a_stream_is_the_same_kind_as_a_status() {
         (json!({"message": "words"}), true),
         (json!({"code": "slow_down", "message": "words"}), false),
         (json!({"status": "ODD", "message": "words"}), false),
+        (json!({"code": 14, "message": "words"}), false),
     ] {
         let unknown = error(unknown);
         assert_eq!(unknown.is_retryable(), retryable, "{unknown}");
