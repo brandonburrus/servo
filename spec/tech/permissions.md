@@ -387,7 +387,8 @@ An agent follows the mode, the entries, and the session answers of the session t
   `--on-ask fail` the whole run ends there, before any session of it asks a model again.
 - **The git commands Servo runs for its worktree are held to the file entries too.** They would
   otherwise put a file the model may not read into a commit, which `git show` prints. The start is
-  refused in place of that. Only the new checkout is written whole, guarded files included.
+  refused in place of that. One that did not change, by its time and size, is not read and stays as
+  git has it. Only the new checkout is written whole, guarded files included.
   When it holds one the agent may not read, the start takes a second longer: git reads a file as new as
   its index again, and would then count it as changed and commit nothing.
 

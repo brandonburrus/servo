@@ -232,12 +232,17 @@ impl Ground {
             .map_err(unguarded)?;
         let confined = self.confined(Some(parent_cwd), &objects, files, &objects)?;
         let refs = self.refs(source)?;
+        let unread = self.unread(parent_cwd)?;
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
         let started = agent::start(
             source,
             &root,
             label,
             session.as_str(),
-            &confined.tmp,
+            agent::Scratch {
+                dir: &confined.tmp,
+                unread: &unread,
+            },
             agent::Sandboxes {
                 files: &|line| confined.run(line),
                 refs: &|line| refs.run(line),

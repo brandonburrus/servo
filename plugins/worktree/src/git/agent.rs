@@ -80,6 +80,24 @@ pub struct Sandboxes<'a> {
     pub refs: Sandbox<'a>,
 }
 
+/// Where to work on a copy of a checkout's index, and what may not be read for it.
+#[derive(Clone, Copy)]
+pub struct Scratch<'a> {
+    /// An empty folder that [`Sandboxes::files`] can write to.
+    pub dir: &'a Path,
+    /// The files git may not read in the checkout. One that did not change is taken
+    /// as git has it, and one that did stops the start.
+    pub unread: &'a dyn Fn(&Path) -> bool,
+}
+
+impl fmt::Debug for Scratch<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scratch")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
+}
+
 impl fmt::Debug for Sandboxes<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Sandboxes").finish_non_exhaustive()
@@ -97,6 +115,14 @@ fn quoted(text: &str) -> String {
     } else {
         format!("'{}'", text.replace('\'', r"'\''"))
     }
+}
+
+/// A checkout's index, and where to work on a copy of it.
+struct Copied<'a> {
+    own: &'a Path,
+    copy: &'a Path,
+    /// A file that lists the tracked files nobody may read, each ended by a NUL.
+    unread: Option<&'a Path>,
 }
 
 /// A working tree, and what every git command run there starts with.
@@ -180,10 +206,10 @@ impl Repo {
     /// untracked ones, without the ignored. `None` when they are the ones `parent` has.
     ///
     /// They go through the checkout's own index, or through one that starts as a copy
-    /// of it: `index` is where it is and where the copy goes.
+    /// of it, when `index` is given.
     fn commit(
         &self,
-        index: Option<(&Path, &Path)>,
+        index: Option<Copied<'_>>,
         parent: &str,
         message: &str,
         sandbox: Sandbox<'_>,
@@ -213,13 +239,14 @@ impl Repo {
         );
         let line = match index {
             None => write,
-            Some((own, copy)) => {
+            Some(Copied { own, copy, unread }) => {
+                let left = unread.map_or_else(String::new, |list| self.leave_unread(copy, list));
                 let own = quoted(&own.to_string_lossy());
                 let copy = quoted(&copy.to_string_lossy());
                 // Its time is kept: git reads a file again that is newer than the index.
                 format!(
                     "{{ [ ! -e {own} ] || cp -f -p {own} {copy}; }} && \
-                     export GIT_INDEX_FILE={copy} && {write}"
+                     export GIT_INDEX_FILE={copy} && {left}{write}"
                 )
             }
         };
@@ -233,6 +260,31 @@ impl Repo {
             return Err(Refusal::new("git did not say what it wrote"));
         }
         Ok(Some(commit.to_owned()))
+    }
+
+    /// Shell text to run before files are added to the index at `copy`, so that those
+    /// `list` names stay as it has them and are not read. It fails when one changed.
+    ///
+    /// Git reads a file again that is as new as its index, to be sure of it. Against a
+    /// copy dated far ahead it goes by time and size alone, and reads only a file
+    /// those say has changed.
+    fn leave_unread(&self, copy: &Path, list: &Path) -> String {
+        let dated = quoted(&format!("{}.dated", copy.display()));
+        let copy = quoted(&copy.to_string_lossy());
+        let from = format!("--pathspec-from-file={}", list.display());
+        let changed = self.line(&[
+            "--literal-pathspecs",
+            "add",
+            "--all",
+            &from,
+            "--pathspec-file-nul",
+        ]);
+        let keep = self.line(&["update-index", "--skip-worktree", "-z", "--stdin"]);
+        let list = quoted(&list.to_string_lossy());
+        format!(
+            "cp -f {copy} {dated} && touch -t 203701010000 {dated} && \
+             GIT_INDEX_FILE={dated} {changed} && {keep} < {list} && "
+        )
     }
 
     /// Make a branch for an agent of `session` called `label` at `start`, by a name no
@@ -442,8 +494,6 @@ pub struct Start {
 /// has the files of `source`'s checkout as they are now. The worktree itself comes
 /// later, below `root`.
 ///
-/// `scratch` is an empty folder that `run.files` can write to.
-///
 /// # Errors
 ///
 /// `source` is not in a git checkout, has no commit yet or is in the middle of a merge
@@ -453,7 +503,7 @@ pub fn start(
     root: &Path,
     label: Option<&str>,
     session: &str,
-    scratch: &Path,
+    scratch: Scratch<'_>,
     run: Sandboxes<'_>,
 ) -> Result<Start, Refusal> {
     let checkout = checkout_of(source)?;
@@ -488,9 +538,32 @@ pub fn start(
     // The copy is made in the sandbox too, because a command could have replaced the
     // index with a link to a file it may not read.
     let own = checkout.git_dir.join("index");
+    // A file that was removed is left for git to record: it reads nothing for that.
+    let kept: String = repo
+        .git(&["ls-files", "-z"])?
+        .split_terminator('\0')
+        .filter(|file| {
+            let path = checkout.root.join(file);
+            (scratch.unread)(&path) && path.symlink_metadata().is_ok()
+        })
+        .flat_map(|file| [file, "\0"])
+        .collect();
+    let list = scratch.dir.join("unread");
+    if !kept.is_empty() {
+        fs::write(&list, &kept).map_err(|error| {
+            Refusal::new(format!(
+                "the files to leave unread could not be listed: {error}"
+            ))
+        })?;
+    }
+    let copied = Copied {
+        own: &own,
+        copy: &scratch.dir.join("index"),
+        unread: (!kept.is_empty()).then_some(list.as_path()),
+    };
     let snapshot = repo
         .commit(
-            Some((&own, &scratch.join("index"))),
+            Some(copied),
             &head,
             "Uncommitted changes, copied for an agent",
             run.files,

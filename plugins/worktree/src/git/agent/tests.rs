@@ -58,7 +58,10 @@ impl World {
             &self.root(),
             label,
             "ses_1",
-            scratch.path(),
+            Scratch {
+                dir: scratch.path(),
+                unread: &|_| false,
+            },
             Sandboxes {
                 files: &sandboxed,
                 refs: &sandboxed,
@@ -671,7 +674,10 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
         &world.root(),
         Some("parser"),
         "ses_1",
-        &world.base,
+        Scratch {
+            dir: &world.base,
+            unread: &|_| false,
+        },
         Sandboxes {
             files: &broken,
             refs: &sandboxed,
@@ -692,7 +698,10 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
         &world.root(),
         Some("parser"),
         "not..a ref",
-        scratch.path(),
+        Scratch {
+            dir: scratch.path(),
+            unread: &|_| false,
+        },
         Sandboxes {
             files: &sandboxed,
             refs: &sandboxed,
@@ -719,7 +728,10 @@ fn a_link_among_the_refs_is_only_ever_followed_in_the_sandbox() {
         &world.root(),
         Some("parser"),
         "ses_1",
-        scratch.path(),
+        Scratch {
+            dir: scratch.path(),
+            unread: &|_| false,
+        },
         Sandboxes {
             files: &sandboxed,
             refs: &broken,
@@ -1167,6 +1179,64 @@ fn files_the_sandbox_protects_are_written_before_it_runs() {
     tree.settle(&path).expect("settled");
     assert_eq!(read(&path, "plain"), "p\n");
     assert_eq!(run(&path, &["status", "--porcelain"]), "");
+}
+
+/// Git reads a file again that is as new as the index, so one nobody may read has to be
+/// left as the index has it.
+#[test]
+fn an_unchanged_file_nobody_may_read_is_copied_as_git_has_it() {
+    let world = World::new();
+    // A mode stands for what a sandbox refuses, and must not look like a change.
+    run(&world.repo, &["config", "core.fileMode", "false"]);
+    run(&world.repo, &["config", "core.trustctime", "false"]);
+    commit(&world.repo, "secrets/kept", "k\n", "kept");
+    commit(&world.repo, "secrets/gone", "g\n", "gone");
+    let kept = world.repo.join("secrets/kept");
+    // The index is as old as the file, so this does not depend on the clock.
+    let then = fs::metadata(&kept)
+        .and_then(|file| file.modified())
+        .expect("dated");
+    fs::File::open(world.repo.join(".git/index"))
+        .and_then(|index| index.set_modified(then))
+        .expect("dated");
+    let mode = |mode| fs::set_permissions(&kept, fs::Permissions::from_mode(mode)).expect("mode");
+    mode(0o000);
+    fs::remove_file(world.repo.join("secrets/gone")).expect("rm");
+    world.write("draft", "d\n");
+    let unread = |file: &Path| file.starts_with(world.repo.join("secrets"));
+    let start = || {
+        let scratch = tempfile::tempdir().expect("scratch");
+        start(
+            &world.repo,
+            &world.root(),
+            Some("parser"),
+            "ses_1",
+            Scratch {
+                dir: scratch.path(),
+                unread: &unread,
+            },
+            Sandboxes {
+                files: &sandboxed,
+                refs: &sandboxed,
+            },
+        )
+    };
+
+    let branch = start().expect("started").worktree.branch;
+    let of = |name: &str| run(&world.repo, &["show", &format!("{branch}:{name}")]);
+    assert_eq!(of("secrets/kept"), "k\n");
+    assert_eq!(of("draft"), "d\n");
+    let listed = run(
+        &world.repo,
+        &["ls-tree", "--name-only", &branch, "secrets/"],
+    );
+    assert_eq!(listed, "secrets/kept\n", "what was removed stays removed");
+
+    mode(0o600);
+    fs::write(&kept, "changed\n").expect("write");
+    mode(0o000);
+    let refusal = start().expect_err("it cannot be read");
+    assert!(refusal.problem.contains("secrets/kept"), "{refusal:?}");
 }
 
 /// Git takes a file it cannot read for a changed one, when the file is as new as the
