@@ -4796,6 +4796,15 @@ fn clipboard_tool(dir: &Path) -> (&'static str, std::path::PathBuf) {
     )
     .expect("a tool");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+    // A new executable's first run is slow on macOS, and on a busy machine can
+    // outlast what the app gives a clipboard tool. Spend that run where nothing is
+    // timing it.
+    let warmed = std::process::Command::new(&script)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .expect("the tool runs");
+    assert!(warmed.success(), "the tool failed: {warmed}");
+    std::fs::remove_file(&copied).expect("what that run wrote");
     (name, copied)
 }
 
