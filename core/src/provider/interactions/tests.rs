@@ -134,6 +134,7 @@ async fn a_whole_reply_is_read_when_the_request_does_not_stream() {
 async fn a_bad_key_is_reported_without_it_and_a_busy_api_is_tried_again() {
     for (status, code, retried) in [
         ("401 Unauthorized", "authentication", false),
+        ("402 Payment Required", "payment_required", false),
         ("429 Too Many Requests", "rate_limit_exceeded", true),
         ("429 Too Many Requests", "quota_exceeded", false),
         ("503 Service Unavailable", "service_unavailable", true),
@@ -145,7 +146,8 @@ async fn a_bad_key_is_reported_without_it_and_a_busy_api_is_tried_again() {
             .expect_err("refused");
         assert_eq!(error.status(), status[..3].parse().ok());
         assert_eq!(error.is_retryable(), retried, "{code}");
-        assert_eq!(error.is_quota(), code == "quota_exceeded", "{code}");
+        let quota = ["quota_exceeded", "payment_required"].contains(&code);
+        assert_eq!(error.is_quota(), quota, "{code}");
         assert!(!error.to_string().contains("key-test"), "{error}");
     }
 }

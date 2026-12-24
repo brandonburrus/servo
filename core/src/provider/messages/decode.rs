@@ -200,7 +200,7 @@ impl WireError {
     fn code(&self, status: u16) -> Option<String> {
         let code = self.error_code();
         let says = |words: &str| self.message.contains(words);
-        let known = if code == Some("enforced_spend_limit_reached") {
+        let known = if code == Some("enforced_spend_limit_reached") || status == 402 {
             "insufficient_quota"
         } else if status == 413 || (status == 400 && says("prompt is too long")) {
             "context_length_exceeded"

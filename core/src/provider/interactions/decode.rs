@@ -170,9 +170,10 @@ impl WireError {
 }
 
 /// `code` in the word Servo's own rules read, where they have one. The quota is a
-/// daily one, so a retry within the turn cannot succeed.
+/// daily one, so a retry within the turn cannot succeed, and neither can one
+/// without credit.
 fn known_code(code: &str) -> String {
-    if code == "quota_exceeded" {
+    if matches!(code, "quota_exceeded" | "payment_required") {
         "insufficient_quota".to_owned()
     } else {
         label(code)

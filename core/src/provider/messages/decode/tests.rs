@@ -285,6 +285,16 @@ fn an_error_body_gets_the_code_the_loop_acts_on() {
         code(429, limited("enforced_spend_limit_reached")).as_deref(),
         Some("insufficient_quota")
     );
+    let billing = json!({"type": "billing_error", "message": "no"});
+    assert_eq!(
+        code(402, billing.clone()).as_deref(),
+        Some("insufficient_quota")
+    );
+    let (_, ended) = stream(&[json!({"type": "error", "error": billing})]);
+    assert_eq!(
+        ended.expect_err("an error").code(),
+        Some("insufficient_quota")
+    );
     assert_eq!(
         code(429, limited("leaks sk-test")).as_deref(),
         Some("leaks [redacted]")

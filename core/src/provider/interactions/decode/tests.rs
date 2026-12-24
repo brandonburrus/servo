@@ -257,7 +257,6 @@ fn an_error_event_has_the_status_its_code_stands_for() {
         ("failed_precondition", 400),
         ("parameter_unknown", 400),
         ("authentication", 401),
-        ("payment_required", 402),
         ("permission_denied", 403),
         ("not_found", 404),
         ("model_not_found", 404),
@@ -276,9 +275,12 @@ fn an_error_event_has_the_status_its_code_stands_for() {
         assert_eq!(error.status(), Some(status), "{code}");
         assert_eq!(error.code(), Some(code));
     }
-    let error = stream(&[failure("quota_exceeded")]).1.expect_err("failed");
-    assert_eq!(error.code(), Some("insufficient_quota"));
-    assert!(!error.is_retryable());
+    for (code, status) in [("quota_exceeded", 429), ("payment_required", 402)] {
+        let error = stream(&[failure(code)]).1.expect_err("failed");
+        assert_eq!(error.status(), Some(status), "{code}");
+        assert_eq!(error.code(), Some("insufficient_quota"), "{code}");
+        assert!(!error.is_retryable(), "{code}");
+    }
 }
 
 #[test]
