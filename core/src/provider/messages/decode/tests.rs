@@ -235,6 +235,22 @@ fn an_error_event_has_the_status_its_type_stands_for() {
     assert!(matches!(ended, Err(ProviderError::Decode(_))), "{ended:?}");
 }
 
+/// A gateway that breaks off may say no more than that it did.
+#[test]
+fn an_error_event_with_neither_a_type_nor_a_code_can_be_retried() {
+    let error = |error: Value| {
+        let (_, ended) = stream(&[json!({"type": "error", "error": error})]);
+        ended.expect_err("an error")
+    };
+    for unnamed in [json!({"message": "words"}), json!({})] {
+        let unnamed = error(unnamed);
+        assert!(matches!(unnamed, ProviderError::Stream(_)), "{unnamed}");
+    }
+    let coded = error(json!({"message": "words", "details": {"error_code": "odd"}}));
+    assert!(matches!(coded, ProviderError::Decode(_)), "{coded}");
+    assert!(coded.to_string().contains("words"), "{coded}");
+}
+
 #[test]
 fn an_error_body_gets_the_code_the_loop_acts_on() {
     let secrets = EndpointSecrets::derive(None, Some("sk-test"), [], &Map::new());

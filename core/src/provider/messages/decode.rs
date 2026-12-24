@@ -190,14 +190,15 @@ struct ErrorDetails {
 }
 
 impl WireError {
+    fn error_code(&self) -> Option<&str> {
+        self.details.as_ref()?.error_code.as_deref()
+    }
+
     /// The code Servo's own rules read, taken from the API's code or, where it has
     /// none, from its words. The words are not a contract. Missing them costs a
     /// recovery: the failure is then reported as it came.
     fn code(&self, status: u16) -> Option<String> {
-        let code = self
-            .details
-            .as_ref()
-            .and_then(|details| details.error_code.as_deref());
+        let code = self.error_code();
         let says = |words: &str| self.message.contains(words);
         let known = if code == Some("enforced_spend_limit_reached") {
             "insufficient_quota"
@@ -247,6 +248,10 @@ impl WireError {
                 error_type: self.kind,
                 param: None,
             },
+            // Nothing says it will not pass, and the attempt limit bounds a retry.
+            None if self.kind.is_none() && self.error_code().is_none() => {
+                ProviderError::Stream(message)
+            }
             None => ProviderError::Decode(message),
         }
     }
