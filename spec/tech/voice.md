@@ -3,20 +3,20 @@ type: Technical Spec
 title: Voice input
 description: "The voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior."
 tags: [spec, tech, plugins, voice]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
 # Voice input
 
-**Status**: Approved by the owner on 2026-12-22. Built, and not yet tried with the real model and a real microphone · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Built, and not yet tried with a real microphone · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F128`) · **Decisions**: [ADR-0055](../adr/0055-local-voice-input.md)
 
 The `voice` plugin turns speech into text in the prompt field. It runs on the owner's
 machine and never sends a message.
 
-The owner approved the config keys, the key binding, the commands, and the SDK contribution below, and
-approves the size and speed after the [trial](../adr/0055-local-voice-input.md#the-trial). A change to
+The owner approved the config keys, the key binding, the commands, the SDK contribution below, and the size
+and speed the [trial](../adr/0055-local-voice-input.md#the-trial) measured. A change to
 one goes back to the owner before it is built.
 
 ## Using it
@@ -72,9 +72,9 @@ is changed in the keybinds file like any other.
 ## The model
 
 - **NVIDIA's own program runs it**, `nemo-speech` from NeMo-Speech.cpp 0.4.0. Servo downloads the
-  release archive for the machine, 7 to 9 MB, beside the model, 700 or 742 MB. The owner approved that
-  on 2026-12-25, and approves the speed and memory when the
-  [trial](../adr/0055-local-voice-input.md#the-trial) has measured them.
+  release archive for the machine, 7 to 9 MB, beside the model, 700 or 742 MB. It takes
+  about 1.6 GB of memory while it runs, and about 11 seconds to load on an M1 Pro
+  ([trial](../adr/0055-local-voice-input.md#the-trial)).
 - Nothing is downloaded until the first use. Servo then names both files, their sizes, their
   sources, and their licenses, and asks. Declining leaves voice off and asks again next time. The
   download runs beside the session, and a status shows how far it is.

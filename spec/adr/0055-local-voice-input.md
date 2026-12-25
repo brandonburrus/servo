@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0055: Voice input is a plugin that transcribes locally with Nemotron and never sends"
-description: "Speech becomes editable text in the prompt field through a local NVIDIA Nemotron model, English by default and multilingual by config; the inference runtime is chosen by a measured trial."
+description: "Speech becomes editable text in the prompt field through a local NVIDIA Nemotron model, English by default and multilingual by config; NVIDIA's NeMo-Speech.cpp runs it, chosen by a measured trial."
 tags: [spec, adr, voice, plugins]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
 # ADR-0055: Voice input is a plugin that transcribes locally with Nemotron and never sends
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 
@@ -54,11 +54,11 @@ Both stream, and both write punctuation and capitals.
 8. **The agent is not given it.** Its commands are hidden from the agent and refused under
    `SERVO_BASH`, because a microphone is sensitive. What runs outside the sandbox may still be able to
    record, since macOS gives access to the whole terminal app, and Servo says so.
-9. **The owner approves how it works now, and its size and speed after the trial.**
+9. **NVIDIA's NeMo-Speech.cpp runs the model**, at the size and speed the trial below measured.
 
 <a id="the-trial"></a>
 
-### NeMo-Speech.cpp, if its numbers hold
+### NeMo-Speech.cpp runs the model
 
 There were two candidates:
 
@@ -77,8 +77,8 @@ archive beside the model, checked against a hash fixed in the build, which the o
 2026-12-25. Its C library is not linked, because the workspace forbids `unsafe`, and the static Linux build
 passes without it.
 
-The trial runs on the owner's Mac, on 50 dictated coding prompts, which are full of names and
-symbols. A runtime passes when it meets all of these:
+The trial ran on the owner's Mac, on 50 dictated coding prompts, which are full of names and
+symbols. The limits set before it were:
 
 | Measure | Limit |
 |---|---|
@@ -100,7 +100,9 @@ by two of macOS's voices:
 It takes about 11 seconds to load. On the CPU of the same Mac, which was busy, p95 was 6.5 s, so a machine
 without an Apple GPU may not keep up. The owner's own voice and the multilingual model are not measured yet.
 
-The owner decides if it does not pass. It also checks whether the multilingual model is as good at English. If it is, one model serves every language.
+The owner accepted the 1.6 GB on 2026-12-25, because the memory is taken only around dictation and no
+approved alternative does better. If the multilingual model proves as good at English, one model can serve
+every language.
 
 ## Alternatives Considered
 
@@ -122,7 +124,7 @@ The owner decides if it does not pass. It also checks whether the multilingual m
 ## Consequences
 
 - **Easier**: long prompts can be spoken in any supported language, offline.
-- **Harder**: a large download, up to 1 GB of memory while it is in use, a native audio
+- **Harder**: a large download, about 1.6 GB of memory while it is in use, a native audio
   dependency, and a new kind of contribution, since a plugin cannot put text in the prompt field
   today.
 - On macOS the microphone permission belongs to the terminal app, not to Servo, so the

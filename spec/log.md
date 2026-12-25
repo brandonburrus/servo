@@ -8,7 +8,7 @@
   over the download limit ([ADR-0055](adr/0055-local-voice-input.md#the-trial)).
 - The `voice` plugin is built ([voice input](tech/voice.md)), with `/voice` and `servo voice rm`. The owner approved
   downloading NVIDIA's program beside the model. In the trial (`S533`) it keeps every limit but memory, about 1.6 GB
-  against 1 GB ([numbers](adr/0055-local-voice-input.md#the-trial)), which is with the owner.
+  against 1 GB ([numbers](adr/0055-local-voice-input.md#the-trial)). The owner accepted that, and ADR-0055.
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
   permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
   `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every
