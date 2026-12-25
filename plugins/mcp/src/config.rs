@@ -160,6 +160,9 @@ pub struct ServerDef {
     pub start: Start,
     /// How many seconds one tool call may run, when the entry says.
     pub timeout_s: Option<u64>,
+    /// Whether the entry is kept and the server is not used. It is not part of
+    /// [`to_json`](Self::to_json), so turning a server off and on keeps its approval.
+    pub disabled: bool,
 }
 
 impl ServerDef {
@@ -356,6 +359,10 @@ struct CommonKeys {
         )
     )]
     timeout_s: Option<Value>,
+    /// Keep the entry and do not use the server.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "bool", extend("default" = false)))]
+    disabled: Option<Value>,
 }
 
 /// The keys only a stdio server takes.
@@ -566,6 +573,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             "description",
             "start",
             "timeout_s",
+            "disabled",
         ],
         _ => &[
             "type",
@@ -576,6 +584,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             "description",
             "start",
             "timeout_s",
+            "disabled",
         ],
     };
     for key in entry.keys() {
@@ -640,6 +649,17 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                 },
             )?),
         };
+    let disabled = match &common.disabled {
+        None => false,
+        Some(Value::Bool(disabled)) => *disabled,
+        Some(_) => {
+            return Err(at.error(
+                "disabled",
+                "must be true or false",
+                "write \"disabled\": true to keep the entry and not use the server",
+            ));
+        }
+    };
     let transport = match kind {
         "stdio" => {
             let stdio: StdioKeys = keys(&at, written)?;
@@ -697,6 +717,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         description,
         start,
         timeout_s,
+        disabled,
     })
 }
 
@@ -957,6 +978,8 @@ pub struct Shadowed {
     pub file: PathBuf,
     /// The file whose definition is in effect.
     pub by: PathBuf,
+    /// Whether the losing definition is turned off.
+    pub disabled: bool,
 }
 
 /// Every server in effect, and every definition that lost.
@@ -1068,6 +1091,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
                     scope: lost.scope,
                     file: lost.file,
                     by: layer.file.clone(),
+                    disabled: lost.def.disabled,
                 });
             }
         }

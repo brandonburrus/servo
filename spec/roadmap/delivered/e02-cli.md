@@ -74,3 +74,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S290** — Limit what one `servo run` spends, agents included, with `--max-requests`, `--max-tokens`, and `--max-cost`, exiting `4`, and refused without the `budgeting` plugin (after `F12`).
   - [x] **S291** — `servo run --no-session` runs without keeping a session, cleans up after a crash, and refuses to combine with `--resume`.
   - [x] **S292** — Return an answer that fits `--output-schema` on models whose provider enforces it, refusing others before anything is sent, and exit `6` when the answer does not fit.
+- [x] **F169 — Start and resume options** (M12) (P1) ([ADR-0092](../../adr/0092-a-session-is-found-from-its-checkout.md), [ADR-0094](../../adr/0094-a-closed-session-can-be-moved.md), [spec](../../tech/starting-sessions.md), [args](../../../cli/src/args.rs), [move](../../../cli/src/sessions/moving.rs), [resume tests](../../../testing/e2e/tests/resume.rs), [move tests](../../../testing/e2e/tests/session_move.rs))
+  - [x] **S766** — Resume in the terminal with `servo -r|--resume [SESSION]`, by ID or title, as the same operation as `servo session resume`.
+  - [x] **S767** — Take the ID after a space in `servo run -r ID <task>`, and refuse with exit `2` a lone word that looks like an ID.
+  - [x] **S768** — Find the latest session, and list sessions, from anywhere in the checkout and never from another worktree. It changes what [sessions](../../tech/sessions.md), the [requirements](../../product/requirements.md), and the [journeys](../../product/journeys.md) say of "this directory".
+  - [x] **S769** — Act as if started in another folder with `--cwd DIR`, before any command and after `run`, refused when it would continue a named session, and from a `bash` call.
+  - [x] **S770** — Take `-m`, `--effort`, `--worktree`, and `--no-worktree` on plain `servo`, and `-m`, `--effort`, and `--permissions` when resuming in the terminal.
+  - [x] **S771** — Refuse with exit `2`, before any request, to resume a session whose folder is gone, and give a closed session and its agents another folder with `servo session move <id> <dir>`.
+  - [x] **S772** — Open the terminal and send a message as if typed there, slash commands and `!` included, with `servo -p|--prompt`.
+  - [x] **S773** — Stop a headless run after a time with `servo run --max-time`.

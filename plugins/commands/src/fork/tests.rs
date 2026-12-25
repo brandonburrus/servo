@@ -2,7 +2,7 @@ use servo_agent_sdk::ResumeTarget;
 
 use super::*;
 use crate::builtins;
-use crate::testing::{Fake, Manager, Said, named};
+use crate::testing::{Fake, Manager, Said, does_its_work, named};
 
 /// `/fork` copies this session at its latest finished turn, opens the copy,
 /// and shows it, saying how to come back to the source.
@@ -160,4 +160,22 @@ async fn a_working_directory_that_is_gone_makes_no_fork() {
 fn a_turn_that_did_not_complete_says_how_it_ended() {
     assert_eq!(ended(TurnReason::Error), " (ended in an error)");
     assert_eq!(ended(TurnReason::Stopped), " (stopped by a plugin)");
+}
+
+/// Switching to the fork is what shows that one was made, and every refusal is a word.
+#[tokio::test]
+async fn a_fork_that_was_not_made_is_not_work_done() {
+    for (args, session) in [
+        ("zero", Fake::ready()),
+        ("", Fake::mid_turn()),
+        ("", Fake::ready()),
+    ] {
+        let surface = Said::new();
+        assert!(
+            !does_its_work("fork", args, &surface, session).await,
+            "/fork {args}: {:?}",
+            surface.said()
+        );
+        assert!(surface.switched().is_empty(), "/fork {args}");
+    }
 }

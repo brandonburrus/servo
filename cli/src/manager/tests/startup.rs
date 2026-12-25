@@ -1,0 +1,449 @@
+//! What a frontend is told of the project once it is up, and what it has until then.
+
+use std::fs;
+
+use servo_agent_core::{ProjectContent, TRUST_FILE, TrustStore, project_walks};
+use servo_agent_sdk::{
+    CommandLevel, CommandSpec, Manifest, Plugin, PluginConfig, Registry, StartupQuestion,
+};
+
+use super::*;
+use crate::checkouts::{hold_skill, names_project_skill, write};
+use crate::tests::{in_throwaway_home, store_session};
+
+/// A home, and the projects beside it, that are only one test's. `project` is the one
+/// the test runs in.
+struct Place(PathBuf);
+
+impl Place {
+    fn dir(&self, project: &str) -> PathBuf {
+        self.0.join(project)
+    }
+
+    fn user_config(&self, text: &str) {
+        write(&self.0.join("home/.servo/config.json"), text);
+    }
+
+    /// A project whose config is `text` and whose skill only a trusted one brings.
+    fn project(&self, project: &str, text: &str) {
+        let dir = self.dir(project);
+        fs::create_dir_all(dir.join(".git")).expect("a repository");
+        write(&dir.join(".servo.json"), text);
+        hold_skill(&dir);
+    }
+
+    fn trust(&self, project: &str) {
+        let content = ProjectContent::resolve(&self.dir(project)).expect("content");
+        self.store().grant(&content).expect("grant");
+    }
+
+    fn store(&self) -> TrustStore {
+        TrustStore::at(self.0.join("home/.servo").join(TRUST_FILE))
+    }
+
+    /// How a session in `project` is presented by a config read as `manager` reads it.
+    fn commands(&self, manager: &Manager, project: &str) -> CommandLevel {
+        manager.presentation(&self.dir(project)).commands
+    }
+}
+
+/// A user config that shows commands one way, which [`SHOWS_OUTPUT`] changes.
+const SHOWS_DESCRIPTIONS: &str = r#"{
+    "model": {"default": "openai/gpt-5"},
+    "providers": {"openai": {"base_url": "https://api.example.test/v1", "api_key_env": "PATH"}},
+    "trust": {"deny_behavior": "no_config"},
+    "tui": {"bash_verbosity": "description"}
+}"#;
+
+const SHOWS_OUTPUT: &str = r#"{"tui": {"bash_verbosity": "output"}}"#;
+
+/// Run `body` in a place whose project is not trusted yet.
+fn in_a_place(test: &str, body: impl AsyncFnOnce(&Place)) {
+    in_throwaway_home(&format!("manager::tests::startup::{test}"), &[], |root| {
+        let place = Place(root.to_path_buf());
+        place.user_config(SHOWS_DESCRIPTIONS);
+        place.project("project", SHOWS_OUTPUT);
+        tokio::runtime::Runtime::new()
+            .expect("a runtime")
+            .block_on(body(&place));
+    });
+}
+
+fn ready(step: StartupStep) -> StartupAnswer {
+    match step {
+        StartupStep::Ready(answer) => answer,
+        step => panic!("it has something to ask: {step:?}"),
+    }
+}
+
+fn asked(step: StartupStep) -> StartupQuestion {
+    match step {
+        StartupStep::Ask(question) => question,
+        step => panic!("it asks nothing: {step:?}"),
+    }
+}
+
+/// Whether what an answer hands the surface is a trusted project's own.
+fn is_the_projects(answer: &StartupAnswer) -> bool {
+    let commands = answer.commands.as_ref().expect("the commands to use");
+    let shown = answer.presentation.expect("how to present the session");
+    assert!(answer.prompt_adornments.is_some() && answer.statuses.is_some());
+    let own = names_project_skill(commands);
+    assert_eq!(shown.commands == CommandLevel::Output, own);
+    own
+}
+
+#[test]
+fn a_trusted_project_is_ready_with_all_it_brings() {
+    in_a_place(
+        "a_trusted_project_is_ready_with_all_it_brings",
+        async |place| {
+            place.trust("project");
+            let manager = for_surface(None);
+            assert_eq!(manager.policy(), ProjectConfigPolicy::IgnoreUntrusted);
+            let before = project_walks(&place.dir("project"));
+
+            let answer = ready(manager.startup().await.expect("settled"));
+
+            assert!(answer.proceed && answer.warnings.is_empty());
+            assert!(is_the_projects(&answer));
+            assert_eq!(project_walks(&place.dir("project")) - before, 1);
+            assert_eq!(manager.policy(), ProjectConfigPolicy::RequireTrust);
+            let startup = manager.take_startup().expect("what a session opens with");
+            assert!(has_project_skill(&startup.plugins));
+        },
+    );
+}
+
+/// The question is asked over a config the project has no part in, and the answer says
+/// whether it gets one.
+#[test]
+fn an_untrusted_project_is_asked_about_before_it_brings_anything() {
+    in_a_place(
+        "an_untrusted_project_is_asked_about_before_it_brings_anything",
+        async |place| {
+            // The second config sets a key only a trusted project may.
+            for (config, gated) in [
+                (SHOWS_OUTPUT, false),
+                (
+                    r#"{"tui": {"bash_verbosity": "output"}, "secrets": {}}"#,
+                    true,
+                ),
+            ] {
+                for accept in [false, true] {
+                    place.project("project", config);
+                    let manager = for_surface(None);
+
+                    let question = asked(manager.startup().await.expect("settled"));
+
+                    let project = place.dir("project").canonicalize().expect("canonical");
+                    assert!(
+                        question.detail.contains(&project.display().to_string()),
+                        "{}",
+                        question.detail
+                    );
+                    assert_eq!(question.detail.contains("secrets"), gated);
+                    assert_eq!(
+                        question.choices,
+                        ["Trust", "Decline and open without its config"]
+                    );
+                    assert_eq!(manager.policy(), ProjectConfigPolicy::IgnoreUntrusted);
+                    assert_eq!(
+                        place.commands(&manager, "project"),
+                        CommandLevel::Description
+                    );
+                    let waiting = manager.take_startup().expect("what a session opens with");
+                    assert!(!has_project_skill(&waiting.plugins));
+
+                    let answer = manager.answer_startup(accept).await.expect("answered");
+
+                    assert!(answer.proceed);
+                    assert_eq!(manager.farewell(), None);
+                    assert_eq!(is_the_projects(&answer), accept, "gated: {gated}");
+                    assert_eq!(answer.warnings.is_empty(), accept);
+                    if accept {
+                        let project = place.dir("project");
+                        let content = ProjectContent::resolve(&project).expect("content");
+                        place.store().revoke(content.root()).expect("revoked");
+                    }
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn a_declined_project_that_should_quit_stops_the_surface() {
+    in_a_place(
+        "a_declined_project_that_should_quit_stops_the_surface",
+        async |place| {
+            place.user_config("{}");
+            let manager = for_surface(None);
+            asked(manager.startup().await.expect("settled"));
+            assert_eq!(manager.farewell(), None);
+
+            let answer = manager.answer_startup(false).await.expect("answered");
+
+            assert!(!answer.proceed);
+            let said = manager.farewell().expect("why it quit");
+            assert!(said.contains("servo trust grant"), "{said}");
+            assert!(place.store().roots().expect("roots").is_empty());
+        },
+    );
+}
+
+#[test]
+fn a_directory_that_is_no_project_has_nothing_to_ask() {
+    in_a_place(
+        "a_directory_that_is_no_project_has_nothing_to_ask",
+        async |place| {
+            fs::remove_dir(place.dir("project").join(".git")).expect("no repository");
+            fs::remove_file(place.dir("project").join(".servo.json")).expect("no config");
+            let manager = for_surface(None);
+
+            let answer = ready(manager.startup().await.expect("settled"));
+
+            assert!(answer.proceed);
+            let shown = answer.presentation.expect("how to present the session");
+            assert_eq!(shown.commands, CommandLevel::Description);
+        },
+    );
+}
+
+/// A plugin whose program is not there, which a listing of the plugins does not mind.
+struct Missing;
+
+#[async_trait]
+impl Plugin for Missing {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("missing", "1.0.0", "names a program that is not there")
+    }
+
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+        registry.external_command(
+            CommandSpec::new("gone", "gone", "gone"),
+            "/no/such/program".into(),
+        );
+        Ok(())
+    }
+}
+
+/// The error a frontend is given says all of it in one line. The command line prints the
+/// two lines it was made from, and says nothing of startup for an error that is another.
+#[test]
+fn a_start_that_fails_keeps_what_the_command_line_says_about_it() {
+    in_a_place(
+        "a_start_that_fails_keeps_what_the_command_line_says_about_it",
+        async |place| {
+            place.trust("project");
+            crate::plugins::install("servo", vec![Arc::new(Missing)]);
+            let fails = async |problem: &str| {
+                let manager = for_surface(None);
+
+                let error = manager.startup().await.expect_err("it cannot be settled");
+
+                let other = Error::Other("the terminal went away".to_owned());
+                assert_eq!(manager.unsettled_by(&other), None);
+                let fail = manager.unsettled_by(&error).expect("what went wrong");
+                assert!(fail.to_string().contains(problem), "{fail}");
+                assert_eq!(error, Error::Other(fail.message()));
+                assert!(manager.take_startup().is_none());
+                assert_eq!(manager.policy(), ProjectConfigPolicy::IgnoreUntrusted);
+            };
+
+            fails("points at /no/such/program").await;
+
+            write(&place.dir("project").join(".servo.json"), "{nope");
+            fails(".servo.json").await;
+
+            place.user_config("{nope");
+            fails("config.json").await;
+        },
+    );
+}
+
+/// What comes of the answer can fail as startup can, and the command line prints it the
+/// same way: with the hint it was made with, and not one for any session that cannot start.
+#[test]
+fn an_answer_that_fails_keeps_what_the_command_line_says_about_it() {
+    in_a_place(
+        "an_answer_that_fails_keeps_what_the_command_line_says_about_it",
+        async |place| {
+            let fails = async |accept: bool, breaks: &dyn Fn(), problem: &str, hint: &str| {
+                place.user_config(SHOWS_DESCRIPTIONS);
+                place.project("project", SHOWS_OUTPUT);
+                let manager = for_surface(None);
+                asked(manager.startup().await.expect("settled"));
+                breaks();
+
+                let error = manager
+                    .answer_startup(accept)
+                    .await
+                    .expect_err("it cannot be acted on");
+
+                let fail = manager.unsettled_by(&error).expect("what went wrong");
+                assert!(fail.to_string().contains(problem), "{fail}");
+                assert!(fail.message().contains(hint), "{}", fail.message());
+                assert_eq!(error, Error::Other(fail.message()));
+                assert_eq!(manager.farewell(), None);
+            };
+
+            fails(
+                true,
+                &|| place.project("project", r#"{"tui": {"theme": "mono"}}"#),
+                "the project content changed while waiting for the trust answer",
+                "run servo again to review the current project content",
+            )
+            .await;
+
+            // Declined, the config is read again without the project's.
+            fails(
+                false,
+                &|| place.user_config("{nope"),
+                "config.json",
+                "config.json",
+            )
+            .await;
+
+            // Trusted, and what is loaded for the session is what fails.
+            fails(
+                true,
+                &|| crate::plugins::install("servo", vec![Arc::new(Missing)]),
+                "points at /no/such/program",
+                "gone",
+            )
+            .await;
+        },
+    );
+}
+
+/// The session runs where it was stored, so that is the project it brings back with it.
+#[test]
+fn a_resume_settles_the_project_its_session_is_stored_in() {
+    in_a_place(
+        "a_resume_settles_the_project_its_session_is_stored_in",
+        async |place| {
+            // Settings that do not load, where the resume is typed.
+            write(&place.dir("project").join(".servo.json"), "{nope");
+            place.project("other", SHOWS_OUTPUT);
+            place.trust("other");
+            let id = "20261218-100000-abcd";
+            store_session(&place.0, id, place.dir("other").to_str().expect("utf8"));
+            let manager = for_surface(Some(ResumeTarget::Id(id.to_owned())));
+            assert_eq!(manager.surface_dir(), None);
+
+            let answer = ready(manager.startup().await.expect("settled"));
+
+            assert!(is_the_projects(&answer));
+            assert_eq!(manager.surface_dir(), Some(place.dir("other")));
+        },
+    );
+}
+
+/// What to say of the session is the resume's to say, once it is asked for it.
+#[test]
+fn a_resume_of_no_session_settles_the_project_it_was_typed_in() {
+    in_a_place(
+        "a_resume_of_no_session_settles_the_project_it_was_typed_in",
+        async |place| {
+            place.trust("project");
+            let manager = for_surface(Some(ResumeTarget::Id("nosuchsess".to_owned())));
+
+            let answer = ready(manager.startup().await.expect("settled"));
+
+            assert!(is_the_projects(&answer));
+            assert_eq!(manager.surface_dir(), None);
+        },
+    );
+}
+
+/// Asking twice would grant twice, and a second run would start over under the session
+/// the first one opened.
+#[test]
+fn a_second_start_is_refused_and_changes_nothing() {
+    in_a_place(
+        "a_second_start_is_refused_and_changes_nothing",
+        async |place| {
+            let manager = for_surface(None);
+            asked(manager.startup().await.expect("settled"));
+
+            let refused = manager.startup().await.expect_err("a second start");
+
+            assert!(matches!(&refused, Error::Invalid(_)), "{refused:?}");
+            assert_eq!(manager.unsettled_by(&refused), None);
+            let answer = manager.answer_startup(true).await.expect("answered");
+            assert!(
+                is_the_projects(&answer),
+                "the question is still the first's"
+            );
+            assert!(manager.startup().await.is_err());
+            assert!(manager.take_startup().is_some());
+
+            // A failed one is not tried again either.
+            place.user_config("{nope");
+            let manager = for_surface(None);
+            manager.startup().await.expect_err("a broken config");
+            place.user_config(SHOWS_DESCRIPTIONS);
+            let refused = manager.startup().await.expect_err("a second start");
+            assert!(matches!(&refused, Error::Invalid(_)), "{refused:?}");
+        },
+    );
+}
+
+/// `servo run` has settled its own project.
+#[tokio::test]
+async fn a_manager_for_no_surface_has_nothing_to_settle() {
+    let answer = ready(manager().startup().await.expect("a step"));
+
+    assert!(answer.proceed && answer.commands.is_none());
+}
+
+/// Nothing makes a frontend settle the project, so what it opens without doing so is what
+/// a declined project gets.
+#[test]
+fn a_frontend_that_never_settles_the_project_opens_sessions_without_its_config() {
+    in_a_place(
+        "a_frontend_that_never_settles_the_project_opens_sessions_without_its_config",
+        async |place| {
+            // Reading this would be refused, since nobody has agreed to it.
+            place.project("project", r#"{"secrets": {"backend": "nope"}}"#);
+            let manager = for_surface(None);
+
+            let opened = manager.create(CreateOpts::none()).await.expect("a session");
+
+            let commands = manager
+                .slash_commands(&opened.session)
+                .expect("its commands");
+            assert!(!names_project_skill(&commands));
+            assert!(place.store().roots().expect("roots").is_empty());
+
+            // A trusted project is read without being asked for.
+            place.project("project", SHOWS_OUTPUT);
+            assert_eq!(
+                place.commands(&manager, "project"),
+                CommandLevel::Description
+            );
+            place.trust("project");
+            assert_eq!(place.commands(&manager, "project"), CommandLevel::Output);
+        },
+    );
+}
+
+/// A linked worktree is trusted for what its main checkout holds, so both are walked. One
+/// that is not trusted has a question to ask, which is asked from the same walk.
+#[test]
+fn a_start_walks_each_checkout_once() {
+    let started = |checkouts: &Checkouts, dir: &Path| {
+        let sources = checkouts.sources(dir);
+        let (walks, step) = checkouts.walks(|| for_surface(None).settle_project(&sources));
+        step.expect("settled");
+        walks
+    };
+
+    let trusted = Checkouts::trusted();
+    for (dir, once) in trusted.each() {
+        assert_eq!(started(&trusted, &dir), once, "{}", dir.display());
+    }
+    let untrusted = Checkouts::untrusted();
+    assert_eq!(started(&untrusted, &untrusted.main()), (1, 0));
+}

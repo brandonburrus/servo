@@ -10,6 +10,8 @@ mod args;
 mod assemble;
 mod blocking;
 mod changelog;
+#[cfg(test)]
+mod checkouts;
 mod child;
 mod config;
 mod docs;
@@ -20,6 +22,7 @@ mod logging;
 mod manager;
 mod mcp;
 mod out;
+mod permissions_cmd;
 mod plan;
 mod plugins;
 mod refused;
@@ -27,6 +30,7 @@ mod relay;
 mod run;
 mod sandbox;
 mod secrets;
+mod servo_paths;
 mod sessions;
 mod shim;
 mod sink;
@@ -40,19 +44,24 @@ mod usage;
 mod verbs;
 mod version;
 mod worktree;
+mod worktree_cmd;
 
-use std::path::Path;
+use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
-use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
+use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
 use servo_agent_sdk::{
-    ConfigAdmin, FrontendHost, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionControl,
-    SessionSurfaces, Sessions, WorktreeAdmin,
+    ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
+    ResumeTarget, SessionControl, SessionSurfaces, Sessions, WorktreeAdmin,
 };
 
-use args::{Access, Command, Fail, InspectArgs, PluginArgs, RunArgs, SandboxArgs, SessionArgs};
-use verbs::{Needs, Verb};
+use args::{
+    Access, Command, Fail, InspectArgs, PluginArgs, Reopen, RunArgs, SandboxArgs, SessionArgs,
+    TerminalArgs,
+};
+use verbs::{Load, Needs, Verb};
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
 ///
@@ -84,7 +93,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
         return usage(fail);
     }
-    let invocation = match args::parse_invocation(raw_args) {
+    let mut invocation = match args::parse_invocation(raw_args) {
         Ok(invocation) => invocation,
         Err(fail) => return usage(fail),
     };
@@ -93,6 +102,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if let Some(fail) = access
         .denied(&invocation)
         .or_else(|| access.denies_overrides(&invocation.overrides))
+        .or_else(|| access.denies_cwd(&invocation))
         .or_else(|| access.denies_env_overrides(&invocation.command))
     {
         return usage(fail);
@@ -104,10 +114,15 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if needs.writes_config && !invocation.overrides.is_empty() {
         return usage(verbs::overrides_refused());
     }
+    // Before anything reads the folder: config, trust, and the session lookup.
+    if let Err(fail) = invocation.enter() {
+        return usage(fail);
+    }
     let args::Invocation {
         overrides,
         command,
         verb,
+        ..
     } = invocation;
     match command {
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
@@ -132,18 +147,21 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Tui { permissions } => surface(
+        Command::Tui(terminal) => surface(
             "tui",
-            started(None),
+            terminal,
             Fail::new(
                 "the terminal frontend is not in this build",
                 "use servo run <task> for a headless run",
             ),
             needs,
             overrides,
-            permissions,
         ),
         Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Session(SessionArgs::Move { id, dir }) => match sessions::moving::run(&id, &dir) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -157,16 +175,15 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Session(SessionArgs::Resume { id }) => surface(
+        Command::Session(SessionArgs::Resume(terminal)) => surface(
             "tui",
-            started(Some(ResumeTarget::from_arg(id.as_deref()))),
+            terminal,
             Fail::new(
                 "session resume needs the terminal frontend",
                 "use servo run --resume to continue a session headlessly",
             ),
             needs,
             overrides,
-            None,
         ),
         Command::Secret(secret_args) => match secrets::run(secret_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
@@ -176,6 +193,18 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Worktree(worktree_args) => {
+            match worktree_cmd::run(worktree_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Permissions(permissions_args) => {
+            match permissions_cmd::run(permissions_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Sandbox(SandboxArgs::Status { json }) => {
             match sandbox::status(json, verb, &overrides) {
                 Ok(code) => ExitCode::from(code),
@@ -261,12 +290,25 @@ fn run_task(
 
 /// What the terminal surface is asked to start on.
 ///
-/// How much of a command to show is the one thing it takes from config, and
-/// [`surface`] reads that once the session has said which workspace it runs in:
-/// a resume of another project's session reads that project's setting, so the
-/// reading cannot happen before the workspace is known.
-fn started(resume: Option<ResumeTarget>) -> FrontendStart {
-    FrontendStart::default().with_resume(resume)
+/// How much of a command to show is the one thing it takes from config. [`surface`]
+/// fills in what the person set, and what the workspace changes about it comes with the
+/// answer to [`SessionControl::startup`]: a resume of another project's session is shown
+/// as that project has it, and which project that is takes a look at the store.
+///
+/// Words that name a session are looked up here, before anything is drawn: that reads
+/// the session store and nothing of the project, and a refusal prints like any other.
+fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
+    let resume = match &terminal.resume {
+        None => None,
+        Some(Reopen::Latest) => Some(ResumeTarget::Latest),
+        Some(Reopen::Named(words)) => Some(ResumeTarget::Id(sessions::find(words)?.to_string())),
+    };
+    Ok(FrontendStart::default()
+        .with_resume(resume)
+        .with_model(terminal.model.clone())
+        .with_effort(terminal.effort.clone())
+        .with_worktree(terminal.worktree.clone())
+        .with_prompt(terminal.prompt.clone()))
 }
 
 /// One plugin command, run the way a shim would run it.
@@ -356,6 +398,46 @@ fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
         })
 }
 
+/// The frontend the build has under `id`, and how the person has it show things.
+///
+/// Read from the person's own config alone. A project takes as long to settle as it is
+/// large, and nothing it holds may choose the frontend or turn it off, so that waits
+/// until the frontend is up ([`SessionControl::startup`]) and the plugins are registered
+/// again for what the project adds to them.
+fn frontend_for(
+    id: &str,
+    absent: Fail,
+    needs: Needs,
+    overrides: &[ConfigOverride],
+) -> Result<(plugins::Surface, TuiConfig), Fail> {
+    // A verb that declares no plugin set cannot register one.
+    needs.plugin_set()?;
+    let sources = app::sources_at(None, ProjectConfigPolicy::UserOnly, overrides)?;
+    let config = LoadedConfig::read(&sources)?;
+    // A listing, since a program that a plugin names and this machine lacks is said when
+    // the whole set is registered. No prices, which are in the model catalog: reading that
+    // takes longer than the rest of this, and nothing a frontend starts with needs it.
+    let plugins = plugins::register(
+        &config.sandbox_setup().plugins,
+        &PriceTable::new(),
+        config.sources(),
+        Load::Listing,
+    )
+    .map_err(app::fail_plugin)?;
+    let chosen = plugins::surface(id, &plugins).ok_or_else(|| {
+        // A surface the settings turned off and one this build never linked are
+        // both absent here, and only the first is the person's to turn back on.
+        match plugins::owner(id).ok().flatten() {
+            Some(plugin) => Fail::new(
+                format!("the {id} frontend is off: the {plugin} plugin is disabled"),
+                app::enable_hint(&plugin),
+            ),
+            None => absent,
+        }
+    })?;
+    Ok((chosen, config.tui()))
+}
+
 /// Run the frontend the build has under `id`, or say what is `absent` instead.
 ///
 /// Which surface to start is a contribution like any other: the build decides it by
@@ -363,98 +445,35 @@ fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
 /// terminal frontend starts it with no change here.
 fn surface(
     id: &str,
-    mut start: FrontendStart,
+    terminal: TerminalArgs,
     absent: Fail,
     needs: Needs,
     overrides: Vec<ConfigOverride>,
-    permissions: Option<servo_agent_sdk::PermissionMode>,
 ) -> ExitCode {
-    unsaved::sweep();
-    // A resume settles what a killed servo left running before anything that can
-    // fail: a config that will not load must not end the command with those
-    // processes still writing to the workspace. The resume itself is what commits
-    // the verdicts, so this pass only stops what is still running.
-    //
-    // It also says where the session was stored, and that is where the settings
-    // come from: a resume runs in the directory the session was started in, so
-    // resuming project A from project B must read A's config and not B's.
-    let at = start.resume.as_ref().and_then(manager::settle_leftovers);
-    let cwd = at.as_deref().map(Path::new);
-    let inspection = match trust::inspect(cwd, &overrides) {
-        Ok(inspection) => inspection,
+    let mut start = match started(&terminal) {
+        Ok(start) => start,
         Err(fail) => {
+            unsaved::sweep();
+            return usage(fail);
+        }
+    };
+    let found = frontend_for(id, absent, needs, &overrides)
+        .and_then(|(chosen, tui)| Ok((chosen, tui, runtime(needs)?)));
+    let (chosen, tui, runtime) = match found {
+        Ok(found) => found,
+        Err(fail) => {
+            unsaved::sweep();
+            // The start that would have stopped what a killed servo left running is not
+            // coming, and it must not go on writing to the workspace once this has ended.
             if let Some(target) = start.resume.as_ref() {
                 manager::settle_leftovers(target);
             }
             return usage(fail);
         }
     };
-    let question = inspection.question;
-    // An untrusted project's gated config is ignored until the surface asks and
-    // the answer says otherwise; everything the bootstrap can show is safe.
-    let policy = if question.is_some() {
-        ProjectConfigPolicy::IgnoreUntrusted
-    } else {
-        ProjectConfigPolicy::RequireTrust
-    };
-    // The surface is chosen from the plugins the configuration left on, so a
-    // config that will not load is the config's problem, said as one.
-    let loaded = match inspection.loaded {
-        Some(loaded) => Ok(loaded),
-        None => app::read_at(cwd, policy, &overrides),
-    };
-    let config = match loaded {
-        Ok(loaded) => loaded,
-        Err(fail) => {
-            // A resume settles what a killed servo left running before anything
-            // reads the config, so a config that will not load still must not
-            // leave a command editing the workspace unwatched.
-            if let Some(target) = start.resume.as_ref() {
-                manager::settle_leftovers(target);
-            }
-            return usage(fail);
-        }
-    };
-    let setup = config.prompt_setup();
-    let registered = needs.plugin_set().and_then(|load| {
-        plugins::register(&setup.plugins, &setup.pricing, config.sources(), load)
-            .map_err(app::fail_plugin)
-    });
-    let plugins_on = match registered {
-        Ok(plugins) => plugins,
-        Err(fail) => {
-            if let Some(target) = start.resume.as_ref() {
-                manager::settle_leftovers(target);
-            }
-            return usage(fail);
-        }
-    };
-    let Some(chosen) = plugins::surface(id, &plugins_on) else {
-        // A build that cannot start the surface still opened the session's store,
-        // so the run it is giving up on is settled here as well.
-        if let Some(target) = start.resume.as_ref() {
-            manager::settle_leftovers(target);
-        }
-        // A surface the settings turned off and one this build never linked are
-        // both absent here, and only the first is the person's to turn back on.
-        return match plugins::owner(id).ok().flatten() {
-            Some(plugin) => missing(
-                &format!("the {id} frontend is off: the {plugin} plugin is disabled"),
-                &app::enable_hint(&plugin),
-            ),
-            None => usage(absent),
-        };
-    };
-    // The level comes from the workspace the session runs in, which is known
-    // only here: `started` read it from the directory the command was typed in,
-    // and that is the wrong project whenever one is resumed from another.
-    start.presentation = manager::presentation_of(&setup.tui);
-    style::adopt(&setup.tui.theme);
-    start.theme = setup.tui.theme;
-    let runtime = match runtime(needs) {
-        Ok(runtime) => runtime,
-        Err(fail) => return usage(fail),
-    };
+    start.presentation = manager::presentation_of(&tui);
+    style::adopt(&tui.theme);
+    start.theme = tui.theme;
     // The commands go in before the surface can accept a typed line, so a
     // `/name` line always has somewhere to go.
     chosen.frontend.install(chosen.commands);
@@ -462,41 +481,117 @@ fn surface(
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
     chosen.frontend.install_statuses(chosen.statuses);
-    let manager = manager::Manager::with_startup(
-        at.as_ref().map(std::path::PathBuf::from),
-        policy,
-        question,
-        Some(chosen.id.clone()),
-        overrides,
-    )
-    .permitting(assemble::StartPermissions {
-        mode: permissions,
-        ..assemble::StartPermissions::default()
-    });
-    // The first session opened takes this rather than loading it all again.
-    let assembled = Arc::new(match needs.plugin_set() {
-        Ok(verbs::Load::Full) => manager.holding(app::Startup {
-            config,
-            plugins: plugins_on,
+    let manager = Arc::new(
+        manager::Manager::for_surface(
+            manager::Launch {
+                frontend: chosen.id,
+                resume: start.resume.clone(),
+            },
+            overrides,
+        )
+        .permitting(assemble::StartPermissions {
+            mode: terminal.permissions,
+            ..assemble::StartPermissions::default()
         }),
-        _ => manager,
-    });
-    let sessions: Arc<dyn Sessions> = assembled.clone();
-    let control: Arc<dyn SessionControl> = assembled.clone();
-    let surfaces: Arc<dyn SessionSurfaces> = assembled.clone();
-    let config: Arc<dyn ConfigAdmin> = assembled.clone();
-    let plugins: Arc<dyn PluginAdmin> = assembled.clone();
-    let worktrees: Arc<dyn WorktreeAdmin> = assembled;
+    );
+    match attend(runtime, &manager, chosen.frontend.as_ref(), start) {
+        Ok(code) => ExitCode::from(code),
+        // What an option asked for can be refused only once the session opens, and
+        // that refusal has its own hint.
+        Err(error) => match manager.unsettled_by(&error) {
+            Some(fail) => usage(fail),
+            None => {
+                let said = match error {
+                    Error::Invalid(refused) => refused,
+                    other => other.to_string(),
+                };
+                usage(Fail::read(&said, "the session could not be started"))
+            }
+        },
+    }
+}
+
+/// Sees to what a killed servo left running, and to the runs that were not to be saved, as
+/// it goes, which a panic does not skip.
+struct Leftovers<'a>(&'a manager::Manager);
+
+impl Drop for Leftovers<'_> {
+    fn drop(&mut self) {
+        see_out("cleaning up after an earlier run", || {
+            unsaved::say(self.0.sweep_once());
+            self.0.settle_leftovers_once();
+        });
+    }
+}
+
+/// How long a wait with nothing on screen goes on before the person is told of it.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Do `work` for somebody who has left the surface, and say that servo is still doing
+/// `what` once that has taken long enough to wonder at.
+///
+/// A termination signal ends the process: the surface's handlers are what one meets now,
+/// and with the surface gone nobody listens to them.
+fn see_out<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
+    // A runtime of its own, since ending the surface's is one of the things waited for.
+    let beside = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build();
+    if let Ok(beside) = &beside {
+        beside.spawn(run::exit_on_signal());
+        beside.spawn(async move {
+            tokio::time::sleep(PATIENCE).await;
+            // Not `eprintln`, which panics once the terminal is gone.
+            let _ = writeln!(
+                std::io::stderr(),
+                "servo is still {what}; press Ctrl+C to stop waiting"
+            );
+        });
+    }
+    work()
+}
+
+/// Run `frontend` on `manager` until the person leaves it, and end `runtime`.
+fn attend(
+    runtime: tokio::runtime::Runtime,
+    manager: &Arc<manager::Manager>,
+    frontend: &dyn Frontend,
+    start: FrontendStart,
+) -> servo_agent_sdk::Result<u8> {
+    let sessions: Arc<dyn Sessions> = manager.clone();
+    let control: Arc<dyn SessionControl> = manager.clone();
+    let surfaces: Arc<dyn SessionSurfaces> = manager.clone();
+    let config: Arc<dyn ConfigAdmin> = manager.clone();
+    let plugins: Arc<dyn PluginAdmin> = manager.clone();
+    let worktrees: Arc<dyn WorktreeAdmin> = manager.clone();
     let host = FrontendHost::new(sessions)
         .with_control(control)
         .with_surfaces(surfaces)
         .with_config(config)
         .with_plugins(plugins)
         .with_worktrees(worktrees);
-    match runtime.block_on(chosen.frontend.run(host, start)) {
-        Ok(code) => ExitCode::from(code),
-        Err(error) => missing(&error.to_string(), "the session could not be started"),
+    // A frontend can be left before it has asked the host for anything, or while the host
+    // is still stopping what a killed servo left running, and neither may end this process
+    // with that still going. The terminal has been given back by the time it is waited for.
+    let ran = {
+        let _leftovers = Leftovers(manager);
+        let ran = runtime.block_on(frontend.run(host, start));
+        if let Some(farewell) = manager.farewell() {
+            // Not `eprintln`, which panics once the terminal is gone.
+            let _ = writeln!(std::io::stderr(), "{}", style::literal(farewell));
+        }
+        ran
+    };
+    // Dropping the runtime waits for what is on its blocking pool, which a config write
+    // still under way needs. A frontend that left before the project was settled has sent
+    // nothing else there, and settling can take as long as the project is large.
+    if manager.is_settling() {
+        runtime.shutdown_background();
+    } else {
+        see_out("finishing work like a config write", || drop(runtime));
     }
+    ran
 }
 
 /// A usage or configuration problem: two lines, exit 2.

@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_core::{PluginDiagnosisEntry, ProjectRoot};
+use servo_agent_core::{PluginDiagnosisEntry, ProjectContent, ProjectRoot};
 use servo_agent_sdk::ConfigScope;
 
 fn passing_diagnosis() -> ConfigDiagnosis {
@@ -817,6 +817,33 @@ fn a_trust_store_that_cannot_be_read_fails_the_trust_check() {
     let TrustProbe::Failed { store: None, .. } = &homeless else {
         panic!("{homeless:?}");
     };
+}
+
+#[test]
+fn a_project_that_cannot_be_read_fails_the_trust_check_without_naming_a_store() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let checkouts = crate::checkouts::Checkouts::trusted();
+    let config = checkouts.main().join(".servo.json");
+    let mode = |mode| {
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+
+    mode(0o000);
+    let probe = trust_probe(&checkouts.sources(&checkouts.main()));
+    mode(0o644);
+
+    let TrustProbe::Failed {
+        root: None,
+        store: None,
+        problem,
+        ..
+    } = &probe
+    else {
+        panic!("{probe:?}");
+    };
+    assert!(problem.contains(".servo.json"), "{problem}");
+    assert_eq!(trust_check(probe).status, Status::Fail);
 }
 
 #[test]

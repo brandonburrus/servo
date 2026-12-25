@@ -11,12 +11,13 @@ use std::io::{self, Write};
 
 use serde_json::{Value, json};
 use servo_agent_core::{
-    ConfigOverride, ProjectContent, ProjectTrustGate, Sources, TrustError, TrustStore,
-    edit_plugin_setting, load_prompt_config_report, plugin_config,
+    ConfigOverride, LoadedConfig, ProjectContent, ProjectTrustGate, Sources, TrustError,
+    TrustStore, edit_plugin_setting, plugin_config,
 };
 use servo_agent_plugin_mcp::{
     self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ToolInfo, add_edit, escape_json,
-    forget_removed_login, login_report, remove_edit, resolve, status_text, tool_listing,
+    forget_removed_login, login_report, remove_edit, resolve, status_text, toggle_edit,
+    tool_listing,
 };
 use servo_agent_sdk::host::SecretsSlot;
 use servo_agent_sdk::{ConfigScope, SecretsHandle};
@@ -66,8 +67,9 @@ struct Loaded {
 /// listing still answers there and says what it left out; a write to that project is
 /// refused by core when it is asked for.
 fn load(verb: &Verb, sources: &Sources) -> Result<Loaded, Fail> {
-    let sources = sources.clone().with_project_config(verb.needs.policy()?);
-    let (setup, skipped) = load_prompt_config_report(&sources).map_err(app::fail_from)?;
+    let mut sources = sources.clone().with_project_config(verb.needs.policy()?);
+    let read = LoadedConfig::read_reviewed(&mut sources).map_err(app::fail_from)?;
+    let setup = read.prompt_setup();
     let host = app::host_context(&sources);
     let resolved =
         resolve(&plugin_config(&setup.plugins, "mcp", &host)).map_err(|error| fail(&error))?;
@@ -86,7 +88,7 @@ fn load(verb: &Verb, sources: &Sources) -> Result<Loaded, Fail> {
         sources,
         resolved,
         secrets,
-        skipped,
+        skipped: read.skipped().to_vec(),
     })
 }
 
@@ -104,6 +106,11 @@ fn run_loaded(
         McpArgs::Rm { name, scope } => remove(loaded, &name, scope, out, err),
         McpArgs::Login { name } => login(loaded, &name, out, err, announce),
         McpArgs::Approve { name } => approve(loaded, &name, out),
+        McpArgs::Switch {
+            name,
+            scope,
+            disabled,
+        } => switch(loaded, &name, scope, disabled, out),
     }
 }
 
@@ -215,6 +222,53 @@ fn remove(
     Ok(0)
 }
 
+/// `servo mcp enable <name>` and `disable <name>`.
+fn switch(
+    loaded: &Loaded,
+    name: &str,
+    scope: ConfigScope,
+    disabled: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Fail> {
+    let toggle =
+        toggle_edit(&loaded.resolved, name, scope, disabled).map_err(|error| fail(&error))?;
+    let (done, state) = match disabled {
+        true => ("Disabled", "disabled"),
+        false => ("Enabled", "enabled"),
+    };
+    let mut lines = Vec::new();
+    match toggle.edit {
+        Some(edit) => {
+            let report = edit_plugin_setting(&loaded.sources, &edit).map_err(app::fail_from)?;
+            lines.push(format!(
+                "{done} MCP server {name} in {}",
+                report.file.display()
+            ));
+            lines.push(
+                "It applies with the next session, or after /reload in a running one.".to_owned(),
+            );
+            if scope == ConfigScope::Project {
+                lines.push(
+                    "The project's files changed, so trust it again with servo trust grant."
+                        .to_owned(),
+                );
+            }
+        }
+        None => lines.push(format!(
+            "MCP server {name} is already {state} in {}",
+            toggle.file.display()
+        )),
+    }
+    if let Some(file) = toggle.shadowed_by {
+        lines.push(format!(
+            "The definition in {} is the one in effect here.",
+            file.display()
+        ));
+    }
+    writeln!(out, "{}", style::stdout(lines.join("\n"))).map_err(write_error)?;
+    Ok(0)
+}
+
 fn login(
     loaded: &Loaded,
     name: &str,
@@ -257,6 +311,8 @@ fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail>
             "user-scoped servers are always approved; servo mcp approve is only for project servers",
         ));
     }
+    // Walked again, not taken from the review the servers were loaded under: an approval
+    // is kept, so a definition that changed while it was being read must not get one.
     let content = ProjectContent::resolve(&loaded.sources.cwd).map_err(trust_fail)?;
     let store = TrustStore::for_env(&loaded.sources.env).map_err(trust_fail)?;
     if !store.status(&content).map_err(trust_fail)? {
@@ -337,7 +393,7 @@ fn rows_json(rows: &[Row]) -> Value {
                     RowStatus::Shadowed { by } => {
                         object["shadowed_by"] = json!(by.display().to_string());
                     }
-                    RowStatus::NeedsLogin | RowStatus::NeedsApproval => {}
+                    RowStatus::NeedsLogin | RowStatus::NeedsApproval | RowStatus::Disabled => {}
                 }
                 object
             })

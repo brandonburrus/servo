@@ -184,6 +184,15 @@ fn a_surface_with_no_warning_style_prints_it_with_a_label() {
     );
 }
 
+/// A command says that it did its work wherever it runs, and a surface that holds nothing
+/// behind one shows nothing for it.
+#[test]
+fn a_surface_that_holds_no_lines_shows_nothing_for_a_command_that_is_done() {
+    let surface = Bare::default();
+    surface.done();
+    assert!(surface.printed.lock().unwrap().is_empty());
+}
+
 /// A surface with no colours to change refuses a theme rather than saying it
 /// applied one, and a surface with no list to move through still lets the
 /// choice be made, without ever calling the preview.

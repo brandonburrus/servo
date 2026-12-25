@@ -47,7 +47,9 @@ exists is shown under its own name, in list order.
 
 With `read_nested` on (the default), a context file in a subdirectory is
 attached once per session, to the output of the first command that names a path
-in or below its directory. Files between the workspace root and the named path
+in or below its directory. A session that was
+[moved](/reference/commands/session/#servo-session-move-id-dir) starts over, since
+the same path is now another file. Files between the workspace root and the named path
 all attach, shallowest first, so a deeper file reads as the more specific one.
 They appear after the command's own output:
 

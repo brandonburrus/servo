@@ -1,5 +1,6 @@
 //! The session, managers, and surface the commands are tested against.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -21,6 +22,23 @@ pub(crate) fn named<'a>(
     commands
         .iter()
         .find(|command| command.name() == name || command.aliases().contains(&name))
+}
+
+/// Run `/name args` on `surface`, which goes well or says what is wrong itself, and say
+/// whether the command said that it did its work.
+pub(crate) async fn does_its_work(
+    name: &str,
+    args: &str,
+    surface: &Said,
+    session: Arc<dyn SessionHandle>,
+) -> bool {
+    let commands = crate::builtins();
+    let command = named(&commands, name).expect("a command");
+    command
+        .run(args, surface, session)
+        .await
+        .expect("none of these is an error");
+    surface.heard_done()
 }
 
 /// A session that is either mid-turn forever or idle the moment it is asked,
@@ -585,6 +603,8 @@ pub(crate) struct Said {
     pub(crate) pages: Mutex<Vec<Page>>,
     /// Whether the surface can show a page.
     pub(crate) paging: bool,
+    /// How often a command said that it did its work.
+    done: AtomicUsize,
 }
 
 impl Said {
@@ -607,6 +627,7 @@ impl Said {
             surfaces: None,
             pages: Mutex::new(Vec::new()),
             paging: true,
+            done: AtomicUsize::new(0),
         }
     }
 
@@ -676,6 +697,12 @@ impl Said {
             .collect()
     }
 
+    /// Whether a command said that it did its work, which is what a surface that holds
+    /// the lines sent behind one goes on when all it had to say is a notice.
+    pub(crate) fn heard_done(&self) -> bool {
+        self.done.load(Ordering::SeqCst) > 0
+    }
+
     pub(crate) fn switched(&self) -> Vec<String> {
         self.switched
             .lock()
@@ -720,6 +747,10 @@ impl FrontendServices for Said {
             .lock()
             .expect("the record is not poisoned")
             .push(warning.clone());
+    }
+
+    fn done(&self) {
+        self.done.fetch_add(1, Ordering::SeqCst);
     }
 
     async fn ask(&self, _question: &str) -> Result<String> {

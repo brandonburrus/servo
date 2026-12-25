@@ -1,5 +1,5 @@
 use crate::builtins;
-use crate::testing::{Fake, Said, named};
+use crate::testing::{Fake, Said, does_its_work, named};
 
 /// Switching the model is asked of the session, and asked of it only when it
 /// has nothing in flight: `set_model` between turns is the one that does not
@@ -121,4 +121,30 @@ async fn a_model_that_was_not_taken_is_said_rather_than_claimed() {
         said[0].contains("model.changed"),
         "it quotes the reason the session gave: {said:?}"
     );
+}
+
+/// The line that says which model is asked, or is asked now, is all there is to see of
+/// either.
+#[tokio::test]
+async fn a_model_that_was_named_or_switched_to_is_work_done() {
+    for args in ["", "gpt-5"] {
+        let surface = Said::new();
+        assert!(
+            does_its_work("model", args, &surface, Fake::ready()).await,
+            "/model {args}: {:?}",
+            surface.said()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_switch_that_was_not_made_is_not_work_done() {
+    for session in [Fake::mid_turn(), Fake::refusing()] {
+        let surface = Said::new();
+        assert!(
+            !does_its_work("model", "gpt-5", &surface, session).await,
+            "{:?}",
+            surface.said()
+        );
+    }
 }

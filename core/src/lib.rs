@@ -87,7 +87,7 @@ pub use config::{
     RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
     TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
     diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
-    load_prompt_config, load_prompt_config_report, load_sandbox_config, load_theme,
+    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_theme,
     load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
     set_plugin_disabled,
 };
@@ -110,7 +110,9 @@ pub use id::new_session_id;
 pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
-pub use permissions::{Inherited, Permissions};
+pub use permissions::{
+    ExplainedPart, Explanation, Inherited, PermissionPlace, Permissions, explain_permissions,
+};
 pub use plugins::{
     CorePlugin, Installed, PluginDiagnosis, PluginDiagnosisEntry, PluginError, PluginSet,
     PluginSettings, RedactionBoundary, SUMMARY_MAX_WORDS, diagnose_plugins, plugin_config,
@@ -148,7 +150,9 @@ pub use telemetry::{
 };
 pub use title::NameRefusal;
 pub use tree::{Seat, Tree, Used};
+#[cfg(any(test, feature = "testing"))]
+pub use trust::project_walks;
 pub use trust::{
     ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, Standing, TRUST_FILE,
-    TRUST_VERSION, TrustError, TrustStore,
+    TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };

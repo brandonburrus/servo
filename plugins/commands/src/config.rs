@@ -81,14 +81,13 @@ impl SlashCommand for Config {
             ("get", key, "") if !key.is_empty() => {
                 // A string reads as the text it is; anything else as the JSON
                 // `set` would take back.
-                services.notice(
-                    NoticeKind::Feedback,
-                    &match config.config_get(key).await? {
-                        Some(serde_json::Value::String(text)) => format!("{key} is set to {text}"),
-                        Some(value) => format!("{key} is set to {value}"),
-                        None => format!("The user config does not set {key}"),
-                    },
-                );
+                let said = match config.config_get(key).await? {
+                    Some(serde_json::Value::String(text)) => format!("{key} is set to {text}"),
+                    Some(value) => format!("{key} is set to {value}"),
+                    None => format!("The user config does not set {key}"),
+                };
+                services.done();
+                services.notice(NoticeKind::Feedback, &said);
             }
             ("set", key, value) if !value.is_empty() => {
                 // For this session, so `<plugin>.disabled` is refused for what
@@ -137,6 +136,7 @@ fn report_change(
     unchanged: &str,
 ) {
     let said = change_markdown(change, verb, unchanged);
+    services.done();
     match change.changed {
         true => services.print(&said),
         false => services.notice(NoticeKind::Feedback, &said),

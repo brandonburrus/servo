@@ -61,6 +61,37 @@ fn a_wrapper_and_what_it_runs_are_both_found() {
     ]);
 }
 
+/// `servo --cwd` stands in front of the command, where it would hide `servo run` from
+/// an entry about it.
+#[test]
+fn servo_in_another_folder_is_the_same_command() {
+    check_commands(&[
+        ("servo run x", &["servo run x"]),
+        ("servo run --cwd d x", &["servo run --cwd d x"]),
+        (
+            "servo --cwd d run x",
+            &["servo --cwd d run x", "servo run x"],
+        ),
+        (
+            "servo -c a=1 --cwd=d run x",
+            &["servo -c a=1 --cwd=d run x", "servo run x"],
+        ),
+        (
+            "/bin/servo --cwd \"$D\" run x",
+            &["/bin/servo --cwd ? run x", "/bin/servo run x"],
+        ),
+        ("servo --cwd d", &["servo --cwd d"]),
+        ("servo --version", &["servo --version"]),
+        ("servo run '--cwd is new'", &["servo run --cwd is new"]),
+    ]);
+    // What follows the folder cannot be told apart from it.
+    check_unreadable(&["servo --cwd $D run x", "servo --quiet --cwd d run x"]);
+
+    let policy = guarding(&[("servo run", PermissionVerdict::Deny)]);
+    let examined = examine("servo --cwd d run x", &policy, &around());
+    assert_eq!(examined.verdict(), PermissionVerdict::Deny);
+}
+
 #[test]
 fn env_and_sudo_are_looked_through_past_their_options_and_variables() {
     check_commands(&[

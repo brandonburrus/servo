@@ -49,7 +49,8 @@ can be turned off with `tui.disabled`.
   is up, the activity line says `Waiting for permission...`. Questions wait in
   order, oldest first, and one can come from a background job while no turn runs.
 - The session's permission mode in the status row, unless it is `all`. `Ctrl+P`
-  moves to the next mode. When a project asks for another mode than the one you
+  moves to the next mode. Pressed while Servo opens another session, it sets that
+  session's mode too. When a project asks for another mode than the one you
   chose, the row names both, as in `All permissions (project: manual)`.
 - The approval question for rerunning a command the sandbox refused, and the
   owner question box for the core `ask-user` command. The box is titled
@@ -92,6 +93,67 @@ can be turned off with `tui.disabled`.
 - Keybinding overrides in `~/.servo/keybinds.json`, read at startup and written
   by the `/keybinds` screen, which applies a change at once. See
   [Customize keybinds](/reference/configuration/keybinds/#customize-keybinds).
+
+## Opening a session
+
+The interface draws before the project is checked, with your theme, the prompt,
+and the folder. The branch, model, and reasoning effort appear once the session
+is open. When you resume a session, its folder appears then too.
+
+A wait of more than 200 ms is named above the prompt: `Checking project trust`,
+then `Opening the session`. An untrusted project gets the
+[trust question](/reference/commands/trust/#prompts-and-denial) in place of the
+prompt.
+
+Until the session opens, the slash commands, prompt adornments, and live statuses
+are those your user config enables. The project's own arrive with the session.
+
+## While a command runs
+
+The screen, the prompt, and the transcript keys go on working while a slash command
+runs, and while Servo opens another session or makes a worktree for your first
+prompt. One command runs at a time, and a line you send meanwhile
+[waits for it](#lines-that-wait).
+
+| Key | While a command runs |
+|---|---|
+| `Esc` / `Ctrl+C` | Cancel a command that can be cancelled, such as `/compact`. Any other command finishes, and the key does what it does without one. The lines waiting behind the command come back unsent either way. |
+| `Esc` / `Ctrl+C`, while your first prompt waits for its worktree | Put the prompt back in the field, unsent. The worktree is still made, and your next prompt goes there. |
+
+A list, a question, or a page that the command opens takes the keys until it closes.
+`Enter` in one is ignored for the first half second, so a key meant for the prompt
+cannot answer it, and what you were writing is back afterwards.
+
+If you leave while a command that cannot be cancelled is at work, Servo asks first,
+gives the terminal back, and waits for the command. After a second it says what it is
+waiting for, and `Ctrl+C` then stops the wait and exits with status 3.
+
+## Lines that wait
+
+A line you send before the session is open, or while a slash command runs, is held
+under `Queued Messages`, as you typed it. Its `@` files are read, and its skills and commands are looked up, when
+it goes out. Held lines go out in the order you sent them, and a line you send
+while others are still held joins the end. `/quit` is not held.
+A line held behind `/new` or `/resume` goes to the session it opens.
+
+Each held line waits for the work ahead of it:
+
+| How the work ahead ends | Held lines |
+|---|---|
+| The turn completes, the `!` command exits 0, or the `/` command does what it was asked | The next one goes out. |
+| The `!` command exits with an error, or a signal you did not send ends it | `!` and `/` lines go to the input history and are not run. Text still goes out. |
+| Anything else, such as a failed turn, a cancelled command, a timeout, or a refusal | All of them come back unsent. |
+
+Held lines also come back when you decline to trust the project and
+`trust.deny_behavior` is `no_config`.
+
+A single line that comes back to an empty prompt is there as you typed it.
+Otherwise text returns to the prompt, ahead of what you have typed since, and each
+`!` or `/` line goes to the input history, where `Up` recalls it. A notice says what
+was not sent, why, and where it is.
+
+When Servo cannot start, or you decline to trust the project and it quits, the held
+lines are kept in the input history. When you leave on purpose they are dropped.
 
 ## Settings
 

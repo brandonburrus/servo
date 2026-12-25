@@ -1,7 +1,23 @@
 # Log
 
+## 2026-12-25
+
+- The terminal draws before it looks at the project (`F168`,
+  [ADR-0097](adr/0097-draw-before-trust.md)). One walk of the tree decides on trust for a whole
+  start, `SessionControl::startup()` replaces `startup_question()`, a line entered early is held,
+  and the trust question opens with nothing marked
+  ([surfaces](tech/surfaces.md#terminal-opening)). The first frame is to land within 40 ms at p95,
+  in place of 150 ([quality](tech/quality.md#performance-targets)).
+  Commands, placing, and opening a session run [beside the loop](tech/surfaces.md#work-beside-the-loop),
+  so keys and frames go on, and every box of a command takes an answer only once it has stood.
+- `FrontendServices` gains `done()`, with which a command from any plugin says that it did its work, so the
+  [lines held behind it](tech/surfaces.md#held-lines) go out.
+
 ## 2026-12-24
 
+- [Start and resume options](tech/starting-sessions.md) (`F169`) are delivered, with `servo worktree ls|rm`, `trust ls` and
+  `revoke`, `mcp enable|disable`, `usage --here`, and `permissions check` of [`F170`](tech/surfaces.md#cli-surface). The owner
+  approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).
 - A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
   connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
   The hint under it no longer prints a password or query key written into `base_url`.

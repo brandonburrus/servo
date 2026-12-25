@@ -35,6 +35,7 @@ impl SlashCommand for Inspect {
     ) -> Result<()> {
         let inspection = session.inspect().await?;
         if inspection.messages.is_empty() {
+            services.done();
             services.notice(NoticeKind::Feedback, "This session has no messages yet");
             return Ok(());
         }

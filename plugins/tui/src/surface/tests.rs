@@ -1,9 +1,8 @@
 use async_trait::async_trait;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
 use crate::history::History;
-use crate::keymap::Key;
 use servo_agent_sdk::{SessionSurfaces, Sessions, SlashCommand, SlashCommandOptions};
 
 struct Status(Option<&'static str>);
@@ -70,51 +69,6 @@ fn only_what_was_typed_is_a_keystroke() {
     assert!(typed(&Input::Paste("a".to_owned())));
     assert!(!typed(&Input::Resize(80, 24)));
     assert!(!typed(&Input::FocusGained));
-}
-
-/// An answer is submitted on a plain Enter: the shift-enter that inserts a
-/// newline in a turn's prompt is a newline in an answer too, so a command
-/// asking for several lines is not handed half of one.
-#[test]
-fn only_a_plain_enter_submits_an_answer() {
-    let keymap = Keymap::default();
-    let submits = |key: KeyEvent| submits(keymap.focus(&key), &key);
-    assert!(submits(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
-    assert!(
-        submits(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
-        "the alternate submit sends an answer too"
-    );
-    for modifiers in [
-        KeyModifiers::SHIFT,
-        KeyModifiers::ALT,
-        KeyModifiers::SHIFT | KeyModifiers::ALT,
-    ] {
-        assert!(
-            !submits(KeyEvent::new(KeyCode::Enter, modifiers)),
-            "{modifiers:?} does not submit the answer"
-        );
-    }
-    assert!(!submits(KeyEvent::new(
-        KeyCode::Char('a'),
-        KeyModifiers::NONE
-    )));
-}
-
-/// The Alt+Enter exception is for Enter: a person who moved the alternate
-/// submit to `Alt+S` sends an answer with it, and the alt-enter they gave up
-/// is nothing.
-#[test]
-fn an_alternate_submit_moved_to_an_alt_key_submits_the_answer() {
-    let mut keys = Keymap::default_keys();
-    keys[KeyAction::SubmitAlternate as usize] = vec![Key::parse("alt+s").expect("a key")];
-    let keymap = Keymap::from_keys(keys);
-    let press = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT);
-    assert!(submits(keymap.focus(&press), &press));
-    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
-    assert!(
-        !submits(keymap.focus(&enter), &enter),
-        "the alt-enter given up answers nothing"
-    );
 }
 
 /// The queue stamp of an event handed over `ago` from now.
@@ -219,6 +173,35 @@ fn a_folded_batch_is_timed_from_the_fold() {
         waited >= Duration::from_millis(40),
         "the fold, not the later event: {waited:?}"
     );
+}
+
+/// A frame says whether a prompt could be sent when it went up, so a harness can
+/// tell the first thing on screen from a surface that is ready for work.
+#[test]
+fn a_frame_is_ready_from_the_moment_a_session_is_attached() {
+    let mut frames = Frames::new();
+    assert!(
+        !frames.frame(Duration::ZERO).ready,
+        "the startup question has no session to send to"
+    );
+
+    frames.attached();
+    assert!(frames.frame(Duration::ZERO).ready);
+    assert!(
+        frames.frame(Duration::ZERO).ready,
+        "it does not take a frame to use it up, as it does a key"
+    );
+}
+
+/// A key read while nothing can be sent is still timed, and does not make its
+/// frame a ready one.
+#[test]
+fn a_key_before_the_session_does_not_make_its_frame_ready() {
+    let mut frames = Frames::new();
+    frames.input();
+    let frame = frames.frame(Duration::ZERO);
+    assert!(frame.input.is_some());
+    assert!(!frame.ready);
 }
 
 /// The completion list walks the same canonical order as `/help`: sessions,
@@ -555,21 +538,318 @@ fn a_commands_feedback_is_said_as_a_note_and_not_as_output() {
     ));
 }
 
+/// What each of `blocks` says.
+fn texts<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<&'a str> {
+    let text = |block: &'a Block| match block {
+        Block::User { text, .. } | Block::Output(text) | Block::Note { text, .. } => &**text,
+        Block::Warning { message, .. } => message,
+        Block::Failure { problem, .. } => problem,
+        _ => "something else",
+    };
+    blocks.into_iter().map(text).collect()
+}
+
+/// A command speaks while the session goes on, so what is its own cannot be told by where
+/// it stands.
+#[test]
+fn what_a_command_says_is_told_from_what_is_said_around_it() {
+    let shared = surface();
+    shared.app().warning("said at the start", "restart");
+    shared
+        .app()
+        .replay([], &[Warning::new("a torn log", "repaired")]);
+    shared.app().begin_command(None);
+    shared.print("one");
+    shared.app().feedback("the session's");
+    shared.warn(&Warning::new("two", "try again"));
+    shared.progress(NoticeKind::Compaction, "running");
+    shared.app().warning("the surface's", "check it");
+    shared.notice(NoticeKind::Compaction, "three");
+    // Rows above it go, and what is the command's moves up with the rest.
+    shared.app().clear_startup_warnings();
+
+    let own = shared.app().take_own();
+    assert_eq!(texts(&own), ["one", "two", "three"]);
+    assert_eq!(
+        texts(&shared.app().blocks),
+        ["said at the start", "the session's", "the surface's"]
+    );
+    assert!(shared.app().take_own().is_empty(), "they went once");
+}
+
+/// What the last command said is the transcript's by the time another runs.
+#[test]
+fn a_command_starts_with_nothing_of_its_own() {
+    let shared = surface();
+    shared.app().begin_command(None);
+    assert!(!shared.app().said_something());
+    shared.print("the last one's");
+    assert!(shared.app().said_something());
+    shared.app().begin_command(None);
+    assert!(!shared.app().said_something());
+    assert!(shared.app().take_own().is_empty());
+    assert_eq!(texts(&shared.app().blocks), ["the last one's"]);
+}
+
+/// The line that ran a command loses its mark when that fails, and one the running turn
+/// took meanwhile does not.
+#[test]
+fn a_command_that_fails_marks_its_own_line() {
+    let shared = surface();
+    let mut app = shared.app();
+    app.slashed("/model x");
+    let row = app.blocks.len() - 1;
+    app.begin_command(Some(row));
+    app.slashed("steered into the turn");
+    app.command_failed("there is no x", "name another");
+
+    let ran = |at: usize| matches!(app.blocks[at], Block::User { ran: true, .. });
+    assert_eq!((ran(0), ran(1)), (false, true));
+    assert_eq!(texts(&app.take_own()), ["there is no x"]);
+}
+
 /// A command waiting on a typed answer is waiting on the person, so the surface
-/// stops saying it is working, and the flag falls however the wait ends.
+/// stops saying it is working, and says it again however the wait ends.
 #[tokio::test]
 async fn a_typed_question_is_not_reported_as_work() {
     use futures::FutureExt;
 
     let shared = surface();
     shared.app().activity = Some("Running /worktree".to_owned());
-    // Held, so the wait for a key never reads a terminal a test has none of.
-    let _keys = shared.keys.lock().await;
+    let working = || {
+        shared.draw().expect("drawn");
+        let drawn = shared.drawn();
+        drawn[drawn.len() - 1].contains("Running /worktree")
+    };
+    assert!(working());
     {
         let mut asked = std::pin::pin!(shared.ask("Remove it?"));
         assert!(asked.as_mut().now_or_never().is_none(), "nothing is typed");
-        assert_eq!(shared.app().activity, None);
-        assert!(shared.asking());
+        assert!(!working());
     }
-    assert!(!shared.asking(), "dropping the wait lowers the flag");
+    assert!(working(), "the command is over with its question");
+}
+
+/// The rule is one for every box: a key that waited to be read was typed at whatever was
+/// on screen then, and neither marks nor takes anything in a box that came up since.
+#[tokio::test]
+async fn keys_that_waited_to_be_read_move_nothing_in_an_approval_or_the_question_about_leaving() {
+    use futures::StreamExt;
+
+    let approving = surface();
+    approving.app().apply(StreamItem::Event {
+        event: Box::new(crate::agents::fake::event(
+            1,
+            servo_agent_sdk::CommittedPayload::ApprovalRequested {
+                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                call_id: "call_1".into(),
+                detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
+            },
+        )),
+        queued_at_unix_us: None,
+    });
+    let leaving = surface();
+    leaving.app().leaving = Some(crate::leaving::Leaving::new(crate::leaving::Going {
+        turns: 1,
+        ..Default::default()
+    }));
+
+    let mut waiting = Vec::new();
+    for shared in [approving, leaving] {
+        shared.draw().expect("drawn");
+        let (answer, answered) = tokio::sync::oneshot::channel::<bool>();
+        let keys = [KeyCode::Down, KeyCode::Enter]
+            .map(|code| Ok(Input::Key(KeyEvent::new(code, KeyModifiers::NONE))));
+        let keys = futures::stream::iter(keys).chain(futures::stream::pending());
+        shared.read_with(Keyboard::asked(answered, keys.boxed()));
+        waiting.push((shared, answer));
+    }
+    tokio::time::sleep(crate::app::SETTLE + Duration::from_millis(100)).await;
+
+    for (shared, answer) in waiting {
+        answer.send(false).expect("it is waited for");
+        for _ in 0..2 {
+            let Some(Input::Key(key)) = shared.next_key().await else {
+                panic!("the key was kept");
+            };
+            let action = shared.app().key(key);
+            assert_eq!(action, crate::app::Action::None);
+            shared.draw().expect("drawn");
+        }
+        let app = shared.app();
+        assert!(!app.quit, "nothing was ended");
+        let picks = (
+            app.approval.as_ref().map(|approval| approval.pick),
+            app.leaving.as_ref().map(|leaving| leaving.pick),
+        );
+        assert!(
+            matches!(picks, (Some(0), None) | (None, Some(0))),
+            "the box is up with its first row marked: {picks:?}"
+        );
+    }
+}
+
+impl Shared {
+    /// Whether a command has opened a session that is still to be shown.
+    pub(crate) fn has_switch(&self) -> bool {
+        self.switched.lock().expect("not poisoned").is_some()
+    }
+
+    /// Keep what a frame showed, before the links are written into it.
+    pub(super) fn record(&self, buffer: &ratatui::buffer::Buffer) {
+        let width = usize::from(buffer.area.width).max(1);
+        let rows = buffer.content.chunks(width).map(|row| {
+            let row: String = row.iter().map(ratatui::buffer::Cell::symbol).collect();
+            row.trim_end().to_owned()
+        });
+        self.drawn
+            .lock()
+            .expect("the record is not poisoned")
+            .push(rows.collect::<Vec<_>>().join("\n"));
+    }
+
+    /// Every frame drawn so far.
+    pub(crate) fn drawn(&self) -> Vec<String> {
+        self.drawn
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    /// Read `keyboard` in place of a terminal's.
+    pub(crate) fn read_with(&self, keyboard: Keyboard) {
+        *self.keys() = keyboard;
+    }
+
+    /// Whether the terminal was given back and nothing has been drawn since.
+    pub(crate) fn gone(&self) -> bool {
+        self.drawn().last().is_some_and(String::is_empty)
+    }
+
+    /// Whether the next frame is one a prompt goes from at once.
+    pub(crate) fn is_attached(&self) -> bool {
+        self.frames().ready
+    }
+}
+
+/// What `asks` comes to when the person at it types `codes`, once they have read what it
+/// put up.
+async fn answered<T>(shared: &Shared, codes: &[KeyCode], asks: impl Future<Output = T>) -> T {
+    let types = async {
+        for code in codes {
+            shared.draw().expect("drawn");
+            shared.app().read_the_box();
+            shared.app().key(KeyEvent::new(*code, KeyModifiers::NONE));
+        }
+    };
+    // What asks is looked at first, so its box is up by the first key.
+    tokio::join!(biased; asks, types).0
+}
+
+/// A surface where `text` is being written, with the cursor before its last character.
+fn writing(text: &str) -> Shared {
+    let shared = surface();
+    {
+        let mut app = shared.app();
+        app.input.insert(text);
+        app.input.left();
+    }
+    shared
+}
+
+/// What is being written, with the cursor in it.
+fn written(shared: &Shared) -> String {
+    let app = shared.app();
+    let (before, after) = app.input.text().split_at(app.input.cursor());
+    format!("{before}|{after}")
+}
+
+/// Another session is shown to the same person: the line they are writing, where they are
+/// in it and in the history, and what they sent that has not gone are all still theirs.
+#[test]
+fn another_session_takes_over_what_the_person_was_writing() {
+    let shared = surface();
+    let lines = "a line\n".repeat(20);
+    {
+        let mut app = shared.app();
+        app.history.push("earlier").ok();
+        app.input.insert("fix it");
+        app.input.paste(&lines);
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input.text(), "earlier");
+        app.waiting.push(crate::held::Line {
+            draft: crate::input::Draft {
+                text: "held".to_owned(),
+                pasted: Vec::new(),
+            },
+            alternate: false,
+        });
+    }
+
+    shared.replace(App::new("b/model".to_owned(), History::at(None)));
+
+    let mut app = shared.app();
+    assert_eq!(app.model, "b/model");
+    assert_eq!(app.waiting.texts().collect::<Vec<_>>(), ["held"]);
+    assert_eq!(app.input.text(), "earlier");
+    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert_eq!(
+        app.input.draft().text,
+        format!("fix it{lines}"),
+        "the walk goes on"
+    );
+    assert!(!app.input.typed_at(6), "and knows what was pasted");
+}
+
+/// A project can set how much of a command is shown, which is only known once it is
+/// settled: every app after that shows it.
+#[test]
+fn the_command_level_of_the_project_is_the_next_apps() {
+    let shared = surface();
+    shared.set_level(CommandLevel::Output);
+    shared.replace(App::new("b/model".to_owned(), History::at(None)));
+    assert_eq!(shared.app().commands, CommandLevel::Output);
+}
+
+/// A command that was held runs while the next line is being written, and what it asks is
+/// not an end to that line.
+#[tokio::test]
+async fn a_command_that_asks_something_gives_the_draft_back() {
+    let shared = writing("draft");
+
+    let rows = ["one", "two"].map(PickItem::new);
+    let picked = answered(
+        &shared,
+        &[KeyCode::Down, KeyCode::Enter],
+        shared.pick("Which", rows.to_vec()),
+    );
+    assert_eq!(picked.await, Ok(Some(1)));
+    assert_eq!(written(&shared), "draf|t", "after a picker");
+
+    let yes = [KeyCode::Char('y'), KeyCode::Enter];
+    let asked = answered(&shared, &yes, shared.ask("Sure?")).await;
+    assert_eq!(asked, Ok("y".to_owned()));
+    assert_eq!(written(&shared), "draf|t", "after an answer");
+
+    let no = [KeyCode::Char('y'), KeyCode::Esc];
+    let asked = answered(&shared, &no, shared.ask("Sure?")).await;
+    assert_eq!(asked, Ok(String::new()));
+    assert_eq!(written(&shared), "draf|t", "after no answer");
+
+    answered(
+        &shared,
+        &[KeyCode::Esc],
+        shared.page(Page::text("Title", "words")),
+    )
+    .await
+    .expect("shown");
+    assert_eq!(written(&shared), "draf|t", "after a page");
+
+    answered(
+        &shared,
+        &[KeyCode::Char('q'), KeyCode::Esc, KeyCode::Esc],
+        shared.keybinds(""),
+    )
+    .await;
+    assert_eq!(written(&shared), "draf|t", "after the keybindings screen");
 }

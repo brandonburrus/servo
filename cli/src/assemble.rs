@@ -518,6 +518,23 @@ pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<Warning>), 
     Ok((open, warning))
 }
 
+/// Refuse to resume a session whose own folder, `cwd`, cannot be worked in.
+///
+/// Without this the session opens, a request is paid for, and only then does every
+/// command fail to start in a folder that is not there.
+pub(crate) fn has_its_folder(id: &SessionId, cwd: &str) -> Result<(), Fail> {
+    let why = match std::fs::metadata(cwd) {
+        Ok(found) if found.is_dir() => return Ok(()),
+        Ok(_) => "is not a folder any more".to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "no longer exists".to_owned(),
+        Err(error) => format!("cannot be read: {error}"),
+    };
+    Err(Fail::new(
+        format!("this session runs in {cwd}, which {why}"),
+        format!("put the folder back at that path, or run servo session move {id} <dir>"),
+    ))
+}
+
 /// The model a session should be prepared with.
 ///
 /// A flag answers first, and otherwise the stored model does, spelled the way
@@ -1003,8 +1020,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // are committed. A log failure there means the outcomes are still not
     // recorded, so the file stays for the next resume to apply; a commit that
     // landed despite one is replayed once, which repeats a line rather than
-    // losing it. A file this run could not read is not its to remove.
-    if session.log_failure().is_none() && rewrite {
+    // losing it. A file this run could not read is not its to remove. A new
+    // session has none, and clearing it would only sync the log before the first
+    // prompt.
+    if resuming && rewrite && session.log_failure().is_none() {
         open.forget_reaped();
     }
     // The sessions below are closed after the one above them has written what it

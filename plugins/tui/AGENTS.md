@@ -10,8 +10,31 @@ gotcha there unless it spans files.
 
 ## Rules that span files
 
+- **The loop is the only reader of keys and the only drawer.** So it never waits for
+  the session. Ask through `Attended::call`, or `Monitor::send` for a prompt
+  (`calls.rs`): the call reaches the session at once and in order, and what it comes
+  to lands in `Attended::land`, which drops it when another session is on screen by
+  then. A wait with a limit is a state with a deadline that every pass looks at
+  (`Settling`, `Asked`), never a timeout the loop sits in. Only `Ctrl+E` is
+  awaited, because the terminal is the editor's meanwhile.
+- **A slash command runs beside the loop, on a thread of its own**
+  (`frontend/command.rs`), because a plugin's code may block. One runs at a time, what
+  is sent meanwhile is held behind it, and it lands in `Attended::command_ended`. It
+  never reads a key: what it shows (`Shown` in `app/modal.rs`) is part of the `App`, the
+  loop routes keys to it, and the answer goes back over a channel.
+- **What is sent goes through `Attended::send_placed`** (`frontend/placing.rs`), or the
+  next line asks where the session belongs and can move it away from the turn already
+  sent. Placing a session and reading the next one take the place of a command
+  (`Running`), so nothing else is sent until they are over, and the line goes with them
+  (`Outgoing`) to whichever session is on screen then.
+- **The session can end before the surface does.** A command closes it before it shows
+  the next, so a stream that is over (`Attended::over`) ends the loop only when no
+  command runs, and is never polled again.
+- **A close outlives the switch.** `Calls::close` runs on its own task and is the one
+  answer still heard after a switch. A session holds its log until it is closed, so a
+  slash command waits for it first (`until_closed`), or `/resume` finds the log taken.
 - **One crossterm `EventStream` for the process.** Never drop it or open a second:
-  a key typed at that moment is lost (`Shared::into_terminal` in `surface.rs`).
+  a key typed at that moment is lost (`Keyboard` in `terminal.rs`).
 - **Mention containment is the only guard** on host files that `@` sends to the
   model. Keep `mention.rs`'s order: canonicalize, check the workspace and
   `App::protected`, open once through `pinned`, check again. Loosening it shows
@@ -20,23 +43,37 @@ gotcha there unless it spans files.
 - **Pasted is not typed.** A pasted `/`, `!` or `@` is text (`Draft::typed_at`).
   Change `Input` only through `splice`, and send `draft()`, never `text()`, which
   holds a placeholder for a large paste.
+- **A held line holds the rest until its work says it went well** (`held.rs`);
+  saying nothing sends none of them. `SlashCommand::run` answers `Ok` for a refusal
+  too, so a command whose only sign of success is a word calls `seen::done` here, or
+  `FrontendServices::done` from another plugin, or the lines behind it come back. Work whose outcome lands later has to hold what is
+  sent meanwhile: `Attended::ahead` and `Kind::ahead` say what a line that is held waits
+  for, and the queue keeps that with the line, since nobody knows it any more once the
+  hold is over. A hold for an answer (`Ahead::Answer`) also gives back what was sent since
+  it was asked when it is a refusal (`give_back_since`).
+  Whatever gives lines back says why (`App::give_back_after`, `give_back_because`), and
+  says that work failed only when it did: `Ending::Unsaid` is no failure.
 - **A new send path calls `App::wire` once**, or the mentioned files are lost.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
-  no turn behind it: do not start the turn monitor for it, and call
-  `settle_placement` before it runs.
+  no turn behind it: do not start the turn monitor for it.
 - **Boxes are modal.** While the answer box, a permission or owner question, the
   force-stop question or the one about leaving is up, `App::handle` gives it every key
   and `App::paste` keeps pastes out of the prompt, so nothing but the box decides what
   Ctrl+C does to the turn behind it. A new box needs
-  both, and a `fixed` key that closes it. It also decides what the wheel does: in
-  `App::wheel_box`, or in its own loop in `surface.rs`.
+  both, and a `fixed` key that closes it. It also decides what the wheel does, in
+  `App::wheel_box`. What a command shows is routed in `app/modal.rs` instead.
 - **Four boxes can want the field's place, in a fixed order**: the sandbox approval,
   the question about leaving, permission questions oldest first, then the owner
   question. `App::handle`, `App::paste`, `App::wheel_box` and `View::from` each encode
   that order and must agree, and any of the four hides the `/agents` screen. Every path
   that takes a box down restarts the wait of the next one (`stand_permission`,
   `stand_leaving`), or the `Enter` that closed one box answers the next.
+- **A box takes nothing typed before it was on screen** but what refuses it. Each goes
+  by its `Standing`, which `App::settle` and `App::caught_up` drive: `seen` for a key
+  that moves or edits, `settled` for one that grants, answers or ends something. A new
+  box that a key can accept joins `App::standings` and gets a place in `Front`. No held
+  line is sent while a permission question is up.
 - **A permission question always gets an answer.** Its box is gone before "always"
   is written to the config, so that task (`frontend/permission.rs`) answers even
   when the write fails: a question left open with no box holds its call for good.
@@ -48,9 +85,6 @@ gotcha there unless it spans files.
   belongs in its `Key`.
 - **The session runs on other threads.** A finished reply is on screen before
   its turn is over, and the session goes idle later still.
-- **Never await `session.send` in the loop.** Send through `Monitor::send`: the
-  answer waits for the turn to start, which a locked keychain holds back, and
-  awaiting it freezes the frame and the keys.
 - **`/agents` alone is a screen in the main loop, not a modal one**, because the
   agents and the session go on behind it. `agents/watch.rs` waits for what it
   needs, a key only returns `Action::Agents`, and what was asked goes on after it
@@ -60,7 +94,8 @@ gotcha there unless it spans files.
   `key` or `submit`: `/`, `!` and `@` are only text to an agent.
 - **Leaving is asked, not done.** Set `App.leave`, and `answer_leaving` quits or asks
   while a turn, a command, an agent or a job is going. Only `App.quit` ends the
-  loop, and a signal sets it directly.
+  loop, and a signal sets it directly. `leave` gives the terminal back before it
+  waits for anything, then waits until every session is closed.
 - **`answers` in `app.rs` splits `agent.report`** on the lines that
   `Delivery::answers` in `core/src/agents/mail.rs` writes. Change the two together.
 - **A link travels as an underline colour** (`links.rs`), which `link` turns into
@@ -86,9 +121,14 @@ one:
 
 ## Files
 
-- `frontend.rs`: the loop, turning each `Action` into a session call.
+- `opening.rs`: from the first frame until there is a session.
+  `frontend.rs`: the loop after that, turning each `Action` into a session call.
+  `calls.rs`: the calls that are out, and what each came to.
+  `frontend/command.rs`: a slash command at work beside the loop.
+  `frontend/placing.rs`: where a session belongs, and putting another one up.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
+  `app/modal.rs`: the list, question or page a command shows, and its keys.
   `view.rs`: draws a `View` of the app and decides nothing.
 - `commands.rs`: the slash commands that act on the terminal, and the order of every
   built-in one in `/help` (`LISTED`) and its completion (`OFFERED`), the `commands`
@@ -97,6 +137,7 @@ one:
   opens by name.
 - Composer: `input.rs`, `menu.rs` (completion), `files.rs` (workspace index),
   `mention.rs`, `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
+- `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
 - Permissions, a module in each layer: `app/permission.rs` (the question, its queue
   and keys), `app/permission/glob.rs`, `app/permission/spell.rs`,
   `view/permission.rs` (the box) and `frontend/permission.rs` (answers, the mode).

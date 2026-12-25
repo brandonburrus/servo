@@ -1,6 +1,6 @@
 use super::*;
 use crate::builtins;
-use crate::testing::{Fake, Said, named};
+use crate::testing::{Fake, Said, does_its_work, named};
 
 /// `/sandbox` reports the posture the session was handed, including the
 /// network allowlist and paths, and never changes anything.
@@ -92,4 +92,15 @@ async fn sandbox_without_a_posture_says_so() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("no sandbox posture"), "{:?}", said[0]);
+}
+
+/// That there is no posture is the answer to what was asked.
+#[tokio::test]
+async fn saying_that_there_is_no_posture_is_work_done() {
+    let surface = Said::new();
+    assert!(
+        does_its_work("sandbox", "", &surface, Fake::ready()).await,
+        "{:?}",
+        surface.said()
+    );
 }

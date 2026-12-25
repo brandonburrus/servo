@@ -125,7 +125,7 @@ fn a_session_opened_after_a_crash_says_nothing_until_the_owner_does() {
     let session = workspace.session_of("lead the work");
     let mock = Mock::start(vec![says("all settled")]);
     let mut terminal = workspace.terminal(&mock, &["session", "resume", &session]);
-    // What a crash left is settled before the first frame, and that is all of it.
+    // What a crash left is settled as the session opens, and that is all of it.
     let ended = |log: &[Value]| {
         log.iter()
             .filter(|record| record["type"] == "agent.ended")

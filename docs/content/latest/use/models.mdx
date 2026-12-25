@@ -44,12 +44,15 @@ unchanged. If a model's available levels are missing, declare them under
 `providers.<name>.capabilities.reasoning.efforts` or on one model. The
 [config.json reference](/reference/configuration/config-json/) lists the fields.
 
-The terminal interface remembers an effort level per provider and model.
-`servo run` accepts the same override:
+The terminal interface remembers an effort level per provider and model. To start
+at a level, or on another model, say so on the command line:
 
 ```sh
+servo -m openai/gpt-6.2-sol --effort high
 servo run --effort high "Refactor the parser."
 ```
+
+Both options also work when you reopen a session with `servo -r`.
 
 `--thinking` works as an alias.
 
@@ -184,7 +187,7 @@ failed attempt stay in its history.
 
 - Use `/model` between turns; switching sends the whole conversation and costs a
   cache loss.
-- Use `/effort` or `servo run --effort` to set reasoning effort.
+- Use `/effort` or `--effort` to set reasoning effort.
 - Set `model.default` to `<provider>/<model>` in your config.
 - `servo run --attach` sends images, PDFs, and audio when the model accepts them.
 - Failed requests retry according to `model.retry`, then end the turn with an

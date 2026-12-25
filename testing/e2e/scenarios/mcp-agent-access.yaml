@@ -15,42 +15,42 @@ reply:
           command: "servo mcp add other -- true"
           description: "Try to add a server"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, and approve are not available from a bash tool call\nHint: ask a person to change MCP servers'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call\nHint: ask a person to change MCP servers'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp rm fixture"
           description: "Try to remove the server"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, and approve are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp login fixture"
           description: "Try to log in"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, and approve are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp approve fixture"
           description: "Try to approve a server"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, and approve are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp add --help"
           description: "Try to read the help of a refused form"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, and approve are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp approve --help"
           description: "Try to read the approval help"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, and approve are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:

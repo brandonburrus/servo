@@ -302,7 +302,7 @@ impl SessionSurfaces for Manager {}
 
 /// One stored session, as the list sees it.
 /// A session of the directory the tests run in, which `/resume` reads as its own.
-fn meta(id: &str, title: Option<&str>) -> SessionMeta {
+pub(crate) fn meta(id: &str, title: Option<&str>) -> SessionMeta {
     let cwd = std::env::current_dir().expect("the tests run in a directory");
     SessionMeta::new(
         SessionId::new(id),
@@ -1986,14 +1986,14 @@ fn written(apply: ConfigApply) -> ConfigChange {
 /// A manager over the themes a test lists: it loads a built-in by name, loads a
 /// user theme that has no error as the dark theme with a recognisable accent,
 /// and remembers every config write it is asked to make.
-struct ThemeManager {
+pub(crate) struct ThemeManager {
     list: ThemeList,
     refusal: Option<String>,
     writes: Mutex<Vec<(String, String)>>,
 }
 
 impl ThemeManager {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             list: ThemeList::default().with_entries(
                 Theme::BUILTIN

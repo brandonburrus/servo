@@ -22,7 +22,8 @@ like any other checkout, and `git worktree list` shows it beside the rest.
 
 There are three ways to get one:
 
-- `servo run --worktree` creates one before the task runs.
+- `servo --worktree` opens a session in a new one, and `servo run --worktree`
+  creates one before the task runs.
 - `/worktree new` creates one and switches you to a fresh session in it,
   branched from the session where you typed it.
 - `worktree.auto` gives every new top-level session one automatically, the first
@@ -46,7 +47,7 @@ Servo runs in place and says why.
 
 Leave the name out and Servo draws one, such as `agents/mechanical-dragon-7d2`.
 Name it yourself with `/worktree new fix-login` or
-`servo run --worktree=fix-login` when you expect to come back. Either way the
+`servo --worktree=fix-login` when you expect to come back. Either way the
 branch goes under `agents/`, and it appears in `git worktree list` and
 `servo session ls`.
 
@@ -102,10 +103,13 @@ worktree to is left for you to remove.
 A worktree you made yourself with `git worktree add` is yours to remove with
 `git worktree remove`.
 
+Outside a session, [`servo worktree ls` and `servo worktree rm`](/reference/commands/worktree/)
+do the same from your shell.
+
 ## Recap
 
 - A worktree is a separate checkout and branch for one session.
-- Create one with `servo run --worktree`, `/worktree new`, or `worktree.auto`.
+- Create one with `servo --worktree`, `/worktree new`, or `worktree.auto`.
 - `/worktree ls` and `servo session ls` show where each session works.
 - A worktree of a trusted project is trusted while its config, skill, and agent
   definition files match the main checkout's.

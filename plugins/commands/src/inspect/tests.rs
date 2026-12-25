@@ -1,5 +1,5 @@
 use super::*;
-use crate::testing::{Fake, Said};
+use crate::testing::{Fake, Said, does_its_work};
 
 fn inspection() -> Inspection {
     use servo_agent_sdk::{MsgId, StoredRecord};
@@ -163,4 +163,16 @@ async fn inspect_fails_with_the_reason_of_whatever_cannot_do_it() {
         .await
         .expect_err("the surface has no page");
     assert!(error.to_string().contains("cannot show a page"), "{error}");
+}
+
+/// That there is nothing to look through is the answer to what was asked.
+#[tokio::test]
+async fn saying_that_there_are_no_messages_is_work_done() {
+    let surface = Said::new();
+    let session = Fake::inspecting(Inspection::default());
+    assert!(
+        does_its_work("inspect", "", &surface, session).await,
+        "{:?}",
+        surface.said()
+    );
 }

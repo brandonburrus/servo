@@ -50,6 +50,14 @@ async fn it_can_be_called_from_the_blocking_pool() {
     assert_eq!(got.unwrap(), 7);
 }
 
+/// The pool of a runtime with one thread, which goes on driving its other tasks.
+#[tokio::test]
+async fn it_can_be_called_from_the_blocking_pool_of_a_current_thread_runtime() {
+    let got = tokio::task::spawn_blocking(|| block_on(answer())).await;
+
+    assert_eq!(got.unwrap(), 7);
+}
+
 #[tokio::test]
 #[should_panic(expected = "the plugin gave up")]
 async fn a_panic_in_the_future_reaches_the_caller() {

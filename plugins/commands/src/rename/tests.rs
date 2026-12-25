@@ -1,6 +1,6 @@
 use super::*;
 use crate::builtins;
-use crate::testing::{Fake, Manager, Said, named};
+use crate::testing::{Fake, Manager, Said, does_its_work, named};
 
 /// `/rename` names the session with what follows it, trimmed, and says so.
 #[tokio::test]
@@ -77,4 +77,26 @@ async fn a_name_the_session_refuses_is_reported_with_its_reason() {
         surface.said(),
         vec!["The session could not be renamed: the session log could not be written".to_owned()]
     );
+}
+
+#[tokio::test]
+async fn a_name_the_session_took_is_work_done() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    assert!(
+        does_its_work("rename", "parser", &surface, Fake::ready()).await,
+        "{:?}",
+        surface.said()
+    );
+}
+
+#[tokio::test]
+async fn a_name_the_session_did_not_take_is_not_work_done() {
+    for (args, session) in [("", Fake::ready()), ("parser", Fake::refusing())] {
+        let surface = Said::new();
+        assert!(
+            !does_its_work("rename", args, &surface, session).await,
+            "/rename {args}: {:?}",
+            surface.said()
+        );
+    }
 }

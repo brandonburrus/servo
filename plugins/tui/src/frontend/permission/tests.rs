@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_sdk::{
@@ -11,7 +12,8 @@ use servo_agent_sdk::{
 };
 
 use super::super::*;
-use super::{Saving, refresh};
+use crate::app::Block;
+use crate::frontend::tests::switch;
 use crate::history::History;
 
 /// How a write to the config file goes.
@@ -130,18 +132,22 @@ async fn attended<'a>(
 ) -> Attended<'a> {
     let stream = session.subscribe(None).await.expect("a stream");
     Attended {
-        shared: shared(config.clone()),
+        shared: Arc::new(shared(config.clone())),
         caps: Capabilities::of(&host(config)),
         signals: Arc::new(Signals::raised()),
         stream,
+        over: false,
+        fell: None,
+        chosen: None,
         monitor: Monitor::default(),
+        running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        leaving: None,
         dirty: false,
         arrived: false,
         resized: false,
-        saving: Saving::default(),
         session,
     }
 }
@@ -198,8 +204,8 @@ fn said(shared: &Shared) -> Vec<(String, String)> {
 
 /// Wait for every write, taking each in as the loop does.
 async fn saved(attended: &mut Attended<'_>) {
-    while let Some(written) = attended.saving.join_next().await {
-        attended.saved(written);
+    while let Some(landed) = attended.monitor.calls.next().await {
+        attended.land(landed);
     }
 }
 
@@ -414,7 +420,7 @@ async fn a_mode_change_that_arrives_brings_the_projects_mode_with_it() {
         .expect("changed");
     let mut session: Arc<dyn SessionHandle> = fake.clone();
     let mut attended = attended(&mut session, None).await;
-    refresh(&attended.shared, &**attended.session).await;
+    attended.refresh_permissions();
     assert_eq!(attended.shared.app().project_mode, None);
 
     fake.set_permission_mode(PermissionMode::All)
@@ -423,7 +429,7 @@ async fn a_mode_change_that_arrives_brings_the_projects_mode_with_it() {
     let changed: Vec<StreamItem> = drain(&mut attended.stream);
     assert_eq!(changed.len(), 1);
     for item in changed {
-        attended.fold(item).await;
+        attended.fold(item);
     }
     let app = attended.shared.app();
     assert_eq!(app.mode, PermissionMode::All);
@@ -434,12 +440,18 @@ async fn a_mode_change_that_arrives_brings_the_projects_mode_with_it() {
 async fn a_switch_shows_the_mode_of_the_session_it_opened() {
     let old = Arc::new(FakeSession::new(fold));
     let next = Arc::new(FakeSession::new(fold).with_permissions(project_asks_for_manual()));
-    let shared = shared(None);
+    let shared = Arc::new(shared(None));
     let mut session: Arc<dyn SessionHandle> = old.clone();
     let caps = Capabilities::of(&host(None));
-    let _stream = switch(&shared, &mut session, next.clone(), Vec::new(), &caps)
-        .await
-        .expect("switched");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        next.clone(),
+        &caps,
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("switched");
     assert_eq!(session.id(), next.id());
     assert_eq!(
         shared.app().project_mode,
@@ -461,6 +473,8 @@ fn screen(shared: &Shared) -> String {
         })
         .expect("draw");
     app.settle(settled);
+    // Nothing is left to read in a test, which the loop would find as it waits.
+    app.caught_up();
     let buffer = terminal.backend().buffer();
     (0..buffer.area.height)
         .map(|y| {
@@ -475,7 +489,7 @@ fn screen(shared: &Shared) -> String {
 /// Fold what the session said since, draw, and press `keys` the way the loop does.
 async fn step(attended: &mut Attended<'_>, keys: &[KeyCode]) -> String {
     for item in drain(&mut attended.stream) {
-        attended.fold(item).await;
+        attended.fold(item);
     }
     let drawn = screen(&attended.shared);
     for key in keys {
@@ -518,7 +532,7 @@ async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
         .expect("changed");
     let mut session: Arc<dyn SessionHandle> = fake.clone();
     let mut attended = attended(&mut session, None).await;
-    refresh(&attended.shared, &**attended.session).await;
+    attended.refresh_permissions();
 
     fake.commit(ask("1", "npm test -- --watch"));
     let asked = step(
@@ -555,4 +569,49 @@ async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
     let standing = fake.permissions().await.expect("a report");
     assert_eq!(standing.answers, patterns(&["npm test"]));
     assert_eq!(standing.mode_source, PermissionModeSource::Session);
+}
+
+/// No line is released while a question is up, so the loop does not stop to hear how the
+/// line ahead ended: the wait would hold back the keys that answer the question.
+#[tokio::test]
+async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
+    let turn = servo_agent_sdk::testing::FakeTurn::new("go", "done");
+    let fake = Arc::new(FakeSession::with_script(fold, [turn]));
+    // At rest, which a session that has ended no turn is not said to be.
+    fake.send(servo_agent_sdk::Input::new("go".to_owned()))
+        .await
+        .expect("sent");
+    fake.finish_turn();
+    let mut session: Arc<dyn SessionHandle> = fake.clone();
+    let mut attended = attended(&mut session, None).await;
+    {
+        let mut app = attended.shared.app();
+        for text in ["one", "two"] {
+            app.waiting.push(crate::held::Line {
+                draft: crate::input::Draft {
+                    text: text.to_owned(),
+                    pasted: Vec::new(),
+                },
+                alternate: false,
+            });
+        }
+        let _ = app.waiting.next(true);
+    }
+    fake.commit(CommittedPayload::PermissionRequested {
+        permission_id: "1".into(),
+        call_id: None,
+        line: "npm test".to_owned(),
+        items: Vec::new(),
+        unreadable: None,
+        rerun: false,
+    });
+    for item in drain(&mut attended.stream) {
+        attended.fold(item);
+    }
+    assert!(attended.shared.app().waiting.unsaid());
+    assert!(attended.at_rest());
+
+    let began = tokio::time::Instant::now();
+    assert!(!attended.release().await.expect("the loop carries on"));
+    assert!(began.elapsed() < QUIET, "{:?}", began.elapsed());
 }

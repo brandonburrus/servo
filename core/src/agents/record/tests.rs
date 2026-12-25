@@ -281,3 +281,48 @@ fn an_id_that_is_no_number_is_passed_over() {
     ]);
     assert!(recorded(&events).is_empty());
 }
+
+#[test]
+fn where_an_agent_works_is_read_through_its_parents_later_moves() {
+    let queued = |number: u64, cwd: Option<&str>| {
+        let mut spec = ChildSpawnSpec::new("t");
+        spec.cwd = cwd.map(str::to_owned);
+        (number, spec)
+    };
+    let events: Vec<Event> = [
+        queued(1, Some("/a")),
+        queued(2, Some("/a/sub")),
+        queued(3, Some("/ab")),
+        queued(4, None),
+    ]
+    .into_iter()
+    .map(|(number, spec)| CommittedPayload::AgentQueued {
+        id: number.to_string(),
+        label: "work".to_owned(),
+        spec,
+    })
+    .chain(
+        [("/a", "/b"), ("/b", "/c")].map(|(from, to)| CommittedPayload::SessionMoved {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        }),
+    )
+    .enumerate()
+    .map(|(seq, payload)| Event::committed(seq as u64 + 1, "2026-12-18T10:00:00.000Z", payload))
+    .collect();
+
+    let folders: Vec<Option<String>> = recorded(&events)
+        .into_values()
+        .map(|agent| agent.spec.cwd)
+        .collect();
+
+    assert_eq!(
+        folders,
+        [
+            Some("/c".to_owned()),
+            Some("/c/sub".to_owned()),
+            Some("/ab".to_owned()),
+            None
+        ]
+    );
+}

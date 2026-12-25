@@ -101,6 +101,7 @@ The default view maps each event to at most one message:
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
 | `model.changed` | No message. It records a model switch. |
 | `session.renamed` | No message. It records a session name: one a person gave, or with `generated: true` one the summarizer wrote. The title is the latest name a person gave, else the latest generated one. |
+| `session.moved` | A developer message ahead of the next message, saying which folder the session left and which it is in now. |
 
 Question records are kept apart from approvals: a question is information, never
 permission, and an answer never approves a rerun. `question.requested` carries

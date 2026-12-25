@@ -34,6 +34,7 @@ impl SlashCommand for Sandbox {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let Some(posture) = session.sandbox() else {
+            services.done();
             services.notice(
                 NoticeKind::Feedback,
                 "This session has no sandbox posture to report.",

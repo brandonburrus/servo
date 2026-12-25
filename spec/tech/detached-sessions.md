@@ -313,7 +313,7 @@ for external plugins, and the conversation is the session's own events.
 - `steer` takes the same input as `send`, so a file can go with it.
 
 The terminal has to change where it assumes a session in the same process. For example, it reads
-"whatever is ready now" for its first frame, asks whether a turn is running without waiting, and
+"whatever is ready now" for the first frame of a session, asks whether a turn is running without waiting, and
 remembers its scroll position by block number, which an older page would shift.
 
 ### Slash commands move
@@ -434,8 +434,8 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 
 | Metric | Target | Measured by |
 |---|---|---|
-| First frame of `servo` | p95 at most 150 ms, as today | `scripts/tui-bench.py` |
-| Ready for the first prompt | p95 at most 250 ms | The same |
+| First frame of `servo` | p95 at most 40 ms, [as without a host](quality.md#performance-targets) | `scripts/tui-bench.py` |
+| Ready for the first prompt | p95 at most 250 ms, as without a host | The same |
 | Attaching to a session of 10,000 messages | p95 at most 300 ms | Criterion bench, then an end-to-end test |
 | Added to each piece of a reply | p95 at most 2 ms | Criterion bench |
 | Memory of an idle host and its terminal together | At most 50 MB | `scripts/tui-bench.py` |

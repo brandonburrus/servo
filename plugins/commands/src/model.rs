@@ -54,6 +54,7 @@ impl SlashCommand for Model {
             // state every surface opens in — still reports the model it would ask.
             "" => {
                 let model = session.model();
+                services.done();
                 services.notice(
                     NoticeKind::Feedback,
                     &match model.is_empty() {
@@ -71,10 +72,13 @@ impl SlashCommand for Model {
         // such as the log refusing `model.changed`, so the error is quoted rather
         // than read as a verdict on what was typed.
         match session.set_model(&wanted).await {
-            Ok(info) => services.notice(
-                NoticeKind::Feedback,
-                &format!("The model is now {}", info.model),
-            ),
+            Ok(info) => {
+                services.done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("The model is now {}", info.model),
+                );
+            }
             Err(error) => {
                 services.notice(
                     NoticeKind::Feedback,

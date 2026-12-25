@@ -11,25 +11,37 @@ sessions.
 
 ## Resume a session
 
-Leave a session with `/quit` or `Ctrl+C`. From the same project folder, reopen
-the most recent session you started:
+Leave a session with `/quit` or `Ctrl+C`. From any folder of the same project,
+reopen the most recent session you started:
 
 ```sh
-servo session resume
+servo -r
 ```
 
-Use an ID to resume a specific session:
+To reopen another one, add its ID or a few words from its title:
 
 ```sh
-servo session resume <id>
+servo -r <id>
+servo -r "login test"
 ```
 
-A resumed session opens in its stored working directory. That may differ from
-the folder where you ran the command, and the stored path may no longer exist
-if you moved or removed it.
+If several titles match, Servo lists those sessions with their IDs so you can
+pick one. `servo session resume` does the same as `servo -r`.
+
+A resumed session opens in its stored working directory, which may differ from
+the folder where you ran the command. If you moved or removed that folder, Servo
+names it and does not resume. Put it back at the same path, or
+[move the session](#move-a-session) to where the project is now.
 
 The prompt continues the earlier conversation, with its next message becoming
 the next turn.
+
+A session comes back on the model, reasoning effort, and permission mode it last
+used. Name others to change them:
+
+```sh
+servo -r "login test" -m openai/gpt-6.2-sol --effort high
+```
 
 ## Switch sessions inside Servo
 
@@ -56,14 +68,25 @@ finish or be interrupted first.
 `servo run` resumes without opening the terminal interface:
 
 ```sh
-servo run --resume "Now run the failing test by itself."
-servo run --resume=<id> "Try the other approach."
+servo run -r "Now run the failing test by itself."
+servo run -r <id> "Try the other approach."
 ```
 
-Without an ID, `--resume` picks the latest session you started in the working
-directory. Sessions Servo creates on its own are not picked without an ID, and
+Without an ID, `-r` picks the latest session you started in this project.
+Sessions Servo creates on its own are not picked without an ID, and
 `servo session ls` still lists them. [Scripted Runs](/docs/use/scripting/)
 covers the rest of `servo run`.
+
+To work in another project without leaving the folder you are in, name its folder
+with `--cwd`:
+
+```sh
+servo run --cwd ../api "Run the tests."
+servo --cwd ../api -r
+```
+
+The first starts a session in `../api`, and the second reopens the latest one
+there.
 
 A script that runs often can fill that list with conversations nobody will
 reopen. Add `--no-session`, and Servo deletes the session when the run ends:
@@ -79,12 +102,17 @@ for what happens to worktrees and to a run that is killed.
 
 ## List and name sessions
 
-List sessions for the current directory, or every directory:
+List sessions for the project you are in, or for every directory:
 
 ```sh
 servo session ls
 servo session ls --all
 ```
+
+In a git repository, the project is the whole checkout, so it does not matter
+which of its folders you are in. Each [worktree](/docs/use/worktrees/) is a
+checkout of its own. Outside a repository, only sessions started in the same
+folder count.
 
 A new session is titled from its first message. Set `session.auto_title` to
 `false` in [`config.json`](/reference/configuration/config-json/#session) to
@@ -100,6 +128,19 @@ servo session rename <id> <name>
 A name you give is kept across resumes and forks and is never replaced by a
 generated one. It is one line, cut to 60 characters. Renaming does not change
 the session's last-turn date.
+
+## Move a session
+
+A session runs in the folder it was started in. After you rename or move that
+folder, give the session the new one:
+
+```sh
+servo session move <id> <dir>
+```
+
+Nothing on disk is moved. See
+[`servo session move`](/reference/commands/session/#servo-session-move-id-dir)
+for what carries over.
 
 ## Fork a session
 
@@ -160,8 +201,9 @@ and output field.
 
 ## Recap
 
-- `servo session resume` reopens the latest session; pass an ID to choose one.
-- `servo run --resume` continues a session without the terminal interface.
+- `servo -r` reopens the latest session; add an ID or words from a title to
+  choose one.
+- `servo run -r` continues a session without the terminal interface.
 - `servo run --no-session` keeps nothing to resume.
 - `servo session fork <id> --at <turn>` branches from an earlier finished turn.
 - Inside Servo, `/resume` switches sessions and `/fork` branches the one you are

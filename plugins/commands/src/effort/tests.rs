@@ -1,7 +1,7 @@
 use servo_agent_sdk::SessionRef;
 
 use crate::builtins;
-use crate::testing::{Fake, Said, named};
+use crate::testing::{Fake, Said, does_its_work, named};
 
 /// A bare `/effort` reports the level the next turn asks for and the levels
 /// the model offers, so the person can choose without guessing.
@@ -158,4 +158,33 @@ async fn an_effort_the_session_will_not_take_is_said_rather_than_claimed() {
         said[0].contains("reasoning.changed"),
         "it quotes the reason the session gave: {said:?}"
     );
+}
+
+#[tokio::test]
+async fn an_effort_that_was_named_or_set_is_work_done() {
+    for args in ["", "medium"] {
+        let surface = Said::new();
+        let session = Fake::effort(None, &["low", "medium"]);
+        assert!(
+            does_its_work("effort", args, &surface, session).await,
+            "/effort {args}: {:?}",
+            surface.said()
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_effort_that_was_not_set_is_not_work_done() {
+    for (args, session) in [
+        ("enormous", Fake::effort(None, &["low", "medium"])),
+        ("medium", Fake::refusing_effort(&["low", "medium"])),
+        ("medium", Fake::mid_turn()),
+    ] {
+        let surface = Said::new();
+        assert!(
+            !does_its_work("effort", args, &surface, session).await,
+            "/effort {args}: {:?}",
+            surface.said()
+        );
+    }
 }

@@ -53,18 +53,42 @@ method must only read: nothing it prints, asks, or switches through `services`
 happens. The default offers nothing.
 
 `cancellable` says a person may cancel the command with Esc or Ctrl-C while it
-runs. A frontend awaits a command, so one that waits on something slow would
-otherwise hold the surface until it is done.
+runs. What the person sends meanwhile waits for the command, so say `true` for one
+that can be slow.
 
 A command that answers `true` is dropped where it waits, so it must commit
 nothing until it has finished, and it must not read keys of its own (`ask` and
-`pick`). The terminal interface keeps drawing while it waits, drops the command
-on Esc or Ctrl-C, and ignores every other key typed meanwhile. The default is
-`false`: the command runs to the end, as before.
+`pick`). The default is `false`: the command runs to the end, and leaving waits
+for it.
+
+The terminal interface runs each command on a thread of its own, one at a time,
+and goes on drawing and taking keys. A command that blocks its thread does not
+stop the screen.
 
 A cancelled command is reported as `/name was cancelled; nothing was changed`.
-When it had shown a compaction with `progress`, that line becomes
-`Compaction cancelled; nothing was changed.` instead.
+When it had already printed something, the report ends with
+`what it had already said stands`, and when it had opened a session, with
+`the session it had opened is shown`. When it had shown a compaction with
+`progress`, that line becomes `Compaction cancelled; nothing was changed.`
+
+A person can send lines before the session is open or while a command runs, and the
+terminal interface
+[holds them](/reference/built-in-plugins/tui/#lines-that-wait). `run` can return
+`Ok` from a command that refused, so a line held behind a command goes out only
+when the command was seen to do its work:
+
+- It called `submit`, `switch_to`, `quit`, or `done`, or gave a
+  `NoticeKind::Compaction` notice.
+- It called `print` or `page`, and asked nothing with `ask` or `pick`.
+- It called `aside`, and the reply came back `Ok`.
+
+Otherwise the held lines come back unsent. A returned error, an `ask` or `pick`
+the person backed out of, and a `NoticeKind::Feedback` notice on its own all do
+that. So does a `warn` from a command whose `cancellable` is `true`, which reads
+as its work having failed.
+
+A command that says it worked with a `NoticeKind::Feedback` notice therefore calls
+`done` as well, as `/rename` does.
 
 `Frontend::install` is called once before `run` with every slash command the
 enabled plugins contributed, aliases included; a surface that never routes
@@ -74,21 +98,28 @@ surface with no prompt can ignore it. `Frontend::install_statuses` is called in
 the same place with the ordered live statuses; see
 [Live statuses](/reference/plugin-sdk/statuses/).
 
+All three hold what the user's own config gives. What the project changes comes
+later, from [`SessionControl::startup`](#startup-and-presentation).
+
 `run` owns the process for the length of the call and returns the exit code
 written to the shell.
 
-`FrontendStart` carries `resume`, `model`, `task`, `presentation` (the resolved
-`commands` verbosity, `CommandLevel::Command` by default, `transcript`, and
-`submit_while_running`), and `theme`, the `Theme` the surface draws in. The
-theme is user-only and read once when the process starts, so it is the same in
-every workspace the surface opens (`Theme::dark()` by default).
+`FrontendStart` carries `resume`, `model`, `effort`, `worktree` (a
+`WorktreeChoice` for a new session), `task` (text to send as the first turn), `prompt` (a
+line to submit as if the person had typed it), `presentation` (the `commands`
+verbosity, `CommandLevel::Command` by default, `transcript`, and
+`submit_while_running`, as the user's own config sets them), and `theme`, the
+`Theme` the surface draws in. The theme is user-only and read once when the
+process starts, so it is the same in every workspace the surface opens
+(`Theme::dark()` by default).
 
 | `FrontendServices` method | Purpose |
 |---|---|
 | `print` | Write a line to the frontend's output. |
 | `warn` | Show a `Warning` (`message` and a required `hint`) as a warning, drawn the way the frontend draws its own. The TUI draws `▲ Warning:` with a `✦ Hint:` row below; the default prints `Warning: <message>`. |
-| `notice` | Show a `NoticeKind` and `message` that needs no action, where the command carried on. The kinds are `Compaction` and `Feedback`, a short status. The TUI draws a compaction as a dim `▰` and feedback as a dim `✦`, with no label or hint; the default prints the message plainly and ignores the kind. |
+| `notice` | Show a `NoticeKind` and `message` that needs no action, where the command carried on. `NoticeKind::Compaction` is what became of a compaction, and `NoticeKind::Feedback` is a short status, such as what a command did or why it did nothing. The TUI draws the first behind a dim `▰` and the second behind a dim `✦`, with no label or hint; the default prints the message plainly and ignores the kind. |
 | `progress` | Show what the command is busy with now, as a `NoticeKind` and `message`. A `notice` of the same kind, or a `warn`, takes its place and says how it went. The TUI rewrites the one line; the default shows nothing. |
+| `done` | Say that the command did what was asked of it, when nothing else shows that it did. A command calls it once the work is done, or was done already, and never when it refused. The TUI then sends the lines [held behind the command](/reference/built-in-plugins/tui/#lines-that-wait); the default does nothing. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
@@ -175,7 +206,7 @@ more than one remains; the last left piece clips to the available cells rather
 than vanishing.
 
 `Frontend::install_prompt_adornments` installs the initial set before `run`.
-After `/reload`, and when it switches sessions, the terminal asks
+When it opens or switches sessions, and after `/reload`, the terminal asks
 `SessionSurfaces::prompt_adornments` for the session's set and replaces its own
 through `replace_prompt_adornments`.
 
@@ -189,7 +220,7 @@ than it uses. Slash commands reach the same capabilities through
 | Trait | `FrontendHost` builder | Accessor | Covers |
 |---|---|---|---|
 | `Sessions` | `FrontendHost::new` | `sessions()` | Create, resume, list, fork, and close sessions |
-| `SessionControl` | `with_control` | `control()` | The startup question, worktree placement, and lock holders |
+| `SessionControl` | `with_control` | `control()` | Startup and its question, worktree placement, and lock holders |
 | `SessionSurfaces` | `with_surfaces` | `surfaces()` | Presentation, slash commands, prompt adornments, and live statuses to read back |
 | `ConfigAdmin` | `with_config` | `config()` | The user config file and themes |
 | `PluginAdmin` | `with_plugins` | `plugins()` | Listing, enabling, disabling, and editing plugin settings |
@@ -208,7 +239,7 @@ pub trait Sessions: Send + Sync + 'static {
 
 #[async_trait]
 pub trait SessionControl: Send + Sync + 'static {
-    fn startup_question(&self) -> Option<StartupQuestion>;
+    async fn startup(&self) -> Result<StartupStep>;
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer>;
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
@@ -234,10 +265,10 @@ resumes it by that id. The source is read without its lock, so the session a
 frontend is showing can be forked.
 
 `slash_commands` returns the commands of the plugins an open session loaded, which
-the terminal installs after `/reload` and when it switches sessions. It defaults
-to `None`, which leaves the frontend's commands as they are. `prompt_adornments`
-and `statuses` do the same for that session's prompt adornments and live
-statuses.
+the terminal installs when it opens or switches sessions and after `/reload`. It
+defaults to `None`, which leaves the frontend's commands as they are.
+`prompt_adornments` and `statuses` do the same for that session's prompt
+adornments and live statuses.
 
 ### Open options
 
@@ -268,13 +299,48 @@ it. `DiscardEvents` is the sink that drops everything.
 
 A session moved into a worktree is replaced by one opened with the same options.
 
-### The startup question and presentation
+### Startup and presentation
 
-A frontend asks `startup_question` before it opens a session. When there is one,
-it shows the `detail`, `question`, and `choices`, and passes the choice to
-`answer_startup`. The `StartupAnswer` says whether to `proceed`, carries
-`warnings` as typed `Warning` values (message and required hint), and, when they changed, the slash `commands`, `prompt_adornments`,
-and `presentation` to use.
+`Frontend::run` starts before the host has looked at the project, so a frontend
+can draw its first frame at once. Once it is up it calls `startup`, which settles
+everything about the project that a session needs:
+
+```rust
+#[non_exhaustive]
+pub enum StartupStep {
+    Ask(StartupQuestion),
+    Ready(StartupAnswer),
+}
+```
+
+| Step | What the frontend does |
+|---|---|
+| `Ask` | Show the question's `detail`, `question`, and `choices`, and pass what the person chose to `answer_startup`: `true` for the first choice, `false` to decline. Open no session before that returns its `StartupAnswer`. |
+| `Ready` | Go on as the `StartupAnswer` says. There is nothing to ask. |
+
+`StartupAnswer` says whether to `proceed`. It carries `warnings` as typed
+`Warning` values (message and required hint) and, when they changed, the slash
+`commands`, `prompt_adornments`, `statuses`, and `presentation` to use in place of
+the installed ones.
+
+- Call `startup` once, before opening a session or asking anything else of the
+  host. A second call is refused, whatever became of the first.
+- It can take seconds in a large project. Keep drawing and reading keys beside it.
+  Dropping the call gives up its answer.
+- The question can come up while the person is typing, so open it with no choice
+  marked. A marked choice would take the `Enter` meant for their line.
+- When `startup` fails, return its error from `Frontend::run`. The host prints the
+  problem and its hint once the terminal is the person's again.
+- Treat a step you do not know as an error and open no session, because it may be
+  something the person has to agree to.
+
+A frontend that never calls `startup` can still open sessions. The config of an
+untrusted project is left out of them, as it is while a question waits for its
+answer. Until `startup` is called, the host answers for the directory the process
+started in, even when the session to resume is stored elsewhere.
+
+The default `startup` returns `Ready` with `StartupAnswer::proceed()`, which
+changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
 `transcript`, and `submit_while_running`. A frontend asks
@@ -345,7 +411,7 @@ nothing carries or a file that does not load instead of substituting a default.
 | `ForkOpts` | `new(source)`, `at(turn)`; `source` is an id or a prefix naming one session, `turn` counts from 1 and defaults to the latest finished |
 | `Forked` | `id` of the new session, `from: ForkedFrom` (`session_id`, `turn`, `seq`), and the `TurnReason` the turn ended with |
 | `Listing` | The session metadata rows and typed `Warning` values about sessions that could not be read. `unsaved` has the sessions of `servo run --no-session` apart: do not show them, but count them when you ask whether a directory is in use |
-| `Opened` | `session: Arc<dyn SessionHandle>` and typed `Warning` values to surface |
+| `Opened` | `session: Arc<dyn SessionHandle>`, typed `Warning` values to surface, and `notes: Vec<String>`, which say where the worktree made for the session is |
 
 The CLI's concrete manager lives in `cli/src/manager.rs`; it is not part of the
 SDK.

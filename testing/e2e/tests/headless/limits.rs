@@ -1,5 +1,8 @@
-//! `--max-requests`, `--max-tokens`, and `--max-cost`: what counts toward them, what
-//! they are refused for, and what the owner is told.
+//! `--max-requests`, `--max-tokens`, `--max-cost`, and `--max-time`: what counts toward
+//! them, what they are refused for, and what the owner is told.
+
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use servo_agent_e2e::common::agents::{Workspace, runs, says, stderr, to, tool_result};
@@ -205,4 +208,124 @@ fn an_agent_on_a_model_with_no_price_is_stopped_under_a_cost_limit() {
         result.contains("mock/unpriced has no known price for --max-cost"),
         "{result}"
     );
+}
+
+/// A reply that no run with a short time limit lives to read.
+fn late() -> Reply {
+    Reply {
+        delay_ms: 60_000,
+        ..says("too late")
+    }
+}
+
+/// The run ended because of its time limit, well before what it was waiting for.
+fn timed_out(output: &std::process::Output, began: Instant) {
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let said = stderr(output);
+    assert!(
+        said.contains("Error: time limit reached: 2s, the limit on this run\n"),
+        "{said}"
+    );
+    assert!(began.elapsed() < Duration::from_secs(30), "{said}");
+}
+
+#[test]
+fn a_time_limit_stops_a_request_and_a_command_and_the_session_goes_on_after() {
+    for waiting_on in [late(), runs("sleep 60")] {
+        let workspace = Workspace::new();
+        let mock = Mock::start(vec![waiting_on]);
+        let began = Instant::now();
+        let output = workspace.servo(&mock, &["run", "--max-time", "2s", "work"]);
+        timed_out(&output, began);
+        assert!(
+            stderr(&output).contains("servo run -r"),
+            "{}",
+            stderr(&output)
+        );
+        let ended = workspace.log_of("work");
+        let turn = ended
+            .iter()
+            .find(|record| record["type"] == "turn.finished")
+            .expect("the turn was closed");
+        assert_eq!(turn["reason"], "interrupted", "{turn}");
+
+        let mock = Mock::start(vec![says("done now")]);
+        workspace.succeeds(&mock, &["run", "-r", "--max-time", "1h", "go on"]);
+    }
+}
+
+/// An agent the turn waits for, and one the run waits for between its turns.
+#[test]
+fn a_time_limit_covers_agents_and_the_wait_between_turns() {
+    for command in ["agent run 'dig here'", "agent start 'dig here'"] {
+        let mock = Mock::start(vec![
+            to("lead the work", runs(command)),
+            to("dig here", late()),
+            to("lead the work", says("waiting for it")),
+        ]);
+        let began = Instant::now();
+        let output = Workspace::new().servo(&mock, &["run", "--max-time", "2s", "lead the work"]);
+        timed_out(&output, began);
+    }
+}
+
+#[test]
+fn a_time_limit_counts_nothing_so_it_needs_no_budgeting() {
+    let mock = Mock::start(vec![late()]);
+    let args = [
+        "-c",
+        "budgeting.disabled=true",
+        "run",
+        "--max-time",
+        "2s",
+        "--no-session",
+        "work",
+    ];
+    let began = Instant::now();
+    let output = Workspace::new().servo(&mock, &args);
+    timed_out(&output, began);
+    let said = stderr(&output);
+    assert!(
+        said.contains("run it again with a higher --max-time"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_run_that_ends_in_time_is_not_stopped_and_a_wrong_time_is_refused() {
+    let mock = Mock::start(vec![says("done")]);
+    let output = Workspace::new().succeeds(&mock, &["run", "--max-time", "1h", "work"]);
+    assert!(!stderr(&output).contains("time limit"), "{output:?}");
+
+    let mock = Mock::start(vec![says("never asked")]);
+    let output = Workspace::new().servo(&mock, &["run", "--max-time", "90", "work"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(stderr(&output).contains("90 is not a time of at least 1s"));
+    assert_eq!(mock.received(), 0);
+}
+
+#[test]
+fn an_interrupt_before_the_limit_is_an_interrupt() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![late()]);
+    let child = workspace
+        .command(&mock)
+        .args(["run", "--max-time", "1h", "work"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("servo starts");
+    let give_up = Instant::now() + Duration::from_secs(20);
+    while mock.received() == 0 {
+        assert!(Instant::now() < give_up, "nothing was asked");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let interrupted = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("a signal");
+    assert!(interrupted.success());
+    let output = child.wait_with_output().expect("servo ends");
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(!stderr(&output).contains("time limit"), "{output:?}");
 }

@@ -134,15 +134,23 @@ exits with status 2 and an error naming the root and keys, plus a hint to run
 `servo trust grant`.
 
 Bare `servo` asks before opening a session. A question box replaces the prompt
-and offers `Trust` and `Decline`. Move with `j` and `k` or the arrow keys, choose
-with Enter or Space, and decline with Esc or Ctrl-C. Servo asks for any
-untrusted project workspace, even one whose config sets no gated keys.
+and offers `Trust` and `Decline and quit`. Mark one with the arrow keys and press `Enter`,
+or press `Esc` to decline. Servo asks for any untrusted project workspace, even
+one whose config sets no gated keys.
+
+The question names the gated keys the config sets. A long list starts with
+`hooks.handlers` and `mcp.servers` when the project sets them, because those start
+programs on your machine, and ends with a count such as `and 4 more`. Read the
+project's `.servo.json` files for the rest before you answer.
+
+You can go on typing while the question is up. The text goes into the prompt,
+which is back once you answer.
 
 Accepting records the project's current files and loads its settings. Declining
 follows `trust.deny_behavior`: `quit` is the default and exits without a session;
-`no_config` starts with the project's settings skipped and a notice naming them.
-A child session inherits its parent's choice. Trusting a project never unlocks
-the user-only keys above.
+with `no_config` the choice reads `Decline and open without its config`, and Servo starts with the project's settings skipped and a notice that names
+them the same way. A child session inherits its parent's choice. Trusting a
+project never unlocks the user-only keys above.
 
 A git worktree of a trusted project is trusted too, without a second question,
 while each of its `.servo.json`, `SKILL.md`, and agent definition files matches the

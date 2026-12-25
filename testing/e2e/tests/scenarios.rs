@@ -201,6 +201,11 @@ fn a_session_resume_whose_config_is_broken_still_stops_the_killed_command() {
 }
 
 #[test]
+fn a_session_resume_whose_user_config_is_broken_still_stops_the_killed_command() {
+    servo_agent_e2e::common::run("session-resume-bad-user-config");
+}
+
+#[test]
 fn a_resume_whose_task_is_empty_still_stops_the_killed_command() {
     servo_agent_e2e::common::run("resume-empty-task");
 }

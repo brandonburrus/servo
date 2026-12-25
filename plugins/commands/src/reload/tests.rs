@@ -2,7 +2,7 @@ use servo_agent_sdk::{PromptAdornment, SlashCommandEntry, StatusContribution};
 
 use super::*;
 use crate::builtins;
-use crate::testing::{Fake, NoManager, Said, named};
+use crate::testing::{Fake, NoManager, Said, does_its_work, named};
 
 struct LiveStatus;
 
@@ -151,4 +151,27 @@ async fn reload_reports_a_failure_and_keeps_the_session_and_rejects_arguments() 
         .await
         .expect_err("arguments are refused");
     assert!(error.to_string().contains("takes no arguments"), "{error}");
+}
+
+#[tokio::test]
+async fn a_reload_that_was_made_is_work_done() {
+    let surface = Said::new();
+    assert!(
+        does_its_work("reload", "", &surface, Fake::ready()).await,
+        "{:?}",
+        surface.said()
+    );
+}
+
+/// It fails with an error, which a surface goes on whatever was said before it.
+#[tokio::test]
+async fn a_reload_that_failed_is_not_work_done() {
+    let commands = builtins();
+    let command = named(&commands, "reload").expect("a command");
+    let surface = Said::new();
+    command
+        .run("", &surface, Fake::reload_failing())
+        .await
+        .expect_err("the config cannot be read");
+    assert!(!surface.heard_done());
 }

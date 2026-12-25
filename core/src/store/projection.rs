@@ -155,6 +155,9 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             meta.forked_from = forked_from.clone();
             meta.servo_version = safe_string(servo_version.clone());
         }
+        EventPayload::SessionMoved { to, .. } => {
+            meta.cwd = safe_string(to.clone());
+        }
         EventPayload::SessionResumed {
             model,
             provider,
@@ -206,10 +209,13 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
     }
 }
 
-/// The timestamp by which an event dates a session, or `None` for a rename or
-/// an event recorded without a time.
+/// The timestamp by which an event dates a session, or `None` for a rename, a
+/// move, or an event recorded without a time.
 pub(super) fn activity_ts(event: &Event) -> Option<&str> {
-    if matches!(event.payload, EventPayload::SessionRenamed { .. }) {
+    if matches!(
+        event.payload,
+        EventPayload::SessionRenamed { .. } | EventPayload::SessionMoved { .. }
+    ) {
         return None;
     }
     event.ts()

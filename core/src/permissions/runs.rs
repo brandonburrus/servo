@@ -66,6 +66,12 @@ const XARGS: Grammar = Grammar {
            no-run-if-empty verbose interactive exit open-tty show-limits process-slot-var=",
     ..Grammar::NONE
 };
+/// The options of `servo` that stand before its command and leave it that command.
+const SERVO: Grammar = Grammar {
+    valued: "c",
+    long: "cwd=",
+    ..Grammar::NONE
+};
 
 /// Settings of `set` that change nothing about how a line is read, by letter and
 /// by name. The rest turn on aliases, history, or another shell's rules.
@@ -167,6 +173,7 @@ impl Walker<'_> {
             "zsh" | "ksh" | "mksh" | "ash" | "rbash" | "fish" | "csh" | "tcsh" | "yash" => {
                 self.other_shell(rest, scope);
             }
+            "servo" => self.servo_elsewhere(&words, inner, stdin),
             _ => self.check_builtin(&program, rest, scope),
         }
         self.start_hosted(&program, rest, scope);
@@ -287,6 +294,30 @@ impl Walker<'_> {
                 self.run(rest[at..].to_vec(), &scope, stdin);
             }
             return;
+        }
+    }
+
+    /// `servo --cwd dir run x` is `servo run x` in another folder, as `env -C` is, so
+    /// what an entry says about `servo run` is about it too.
+    fn servo_elsewhere(&mut self, words: &[Word], mut scope: Scope, stdin: &Stdin) {
+        let rest = &words[1..];
+        let Some((options, at)) = leading(rest, &SERVO) else {
+            // Another option Servo has comes first, which hides nothing unless the
+            // folder follows it.
+            let mut options = rest.iter().take_while(|word| !word.is_operand());
+            if options.any(|word| word.lead().starts_with("--cwd")) {
+                self.fail(UNCLEAR);
+            }
+            return;
+        };
+        let Some(folder) = options.iter().find(|given| given.name == "cwd") else {
+            return;
+        };
+        scope.places = moved(&scope.places, folder.value.as_ref().and_then(Word::known));
+        if at < rest.len() {
+            let mut inner = vec![words[0].clone()];
+            inner.extend_from_slice(&rest[at..]);
+            self.run(inner, &scope, stdin);
         }
     }
 

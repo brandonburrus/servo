@@ -21,8 +21,9 @@ user config removes it.
 - A live status in the terminal interface, `Creating new worktree` or
   `Removing worktree`, while one is being made or removed.
 - The `worktree.root`, `worktree.auto`, and `worktree.default_prefix` settings,
-  read by [`servo run --worktree`](/reference/commands/run/#worktrees), by
-  `/worktree new`, and by automatic worktrees.
+  read by `--worktree` on `servo` and
+  [`servo run`](/reference/commands/run/#worktrees), by `/worktree new`, and by
+  automatic worktrees.
 
 ## Where a worktree goes
 
@@ -152,7 +153,7 @@ drops any grant of its own.
 With `worktree.disabled: true`:
 
 - `/worktree` and `/branch` are unknown commands.
-- `servo run --worktree` is refused with exit `2`, naming the plugin.
+- `--worktree` is refused with exit `2`, naming the plugin.
 - `worktree.auto` has no effect, so a disabled plugin never creates a checkout.
 - An agent cannot have a worktree: `agent start --worktree` and `worktree: true`
   in a definition are refused.

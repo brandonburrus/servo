@@ -1,10 +1,13 @@
 use super::*;
-use crate::app::NoteKind;
+use crate::app::{Block, NoteKind};
+use crate::opening::tests::unsent;
 use async_trait::async_trait;
+use crossterm::event::{KeyCode, KeyModifiers};
+use futures::future::BoxFuture;
 use servo_agent_sdk::StoredSession;
 use servo_agent_sdk::Warning;
 use servo_agent_sdk::{CommittedPayload, SlashCommand};
-use servo_agent_sdk::{NewSession, SwitchTo, WorktreeChoice};
+use servo_agent_sdk::{NewSession, StartupAnswer, StartupStep, SwitchTo, WorktreeChoice};
 
 fn note(text: &str) -> Warning {
     Warning::new(text, "check the mentioned path and retry the message")
@@ -264,99 +267,56 @@ async fn a_steered_inline_skill_turn_uses_steer_and_shows_where_it_was_delivered
     );
 }
 
-/// A command that panics is a line in the transcript, not an unwind through
-/// the loop that closes the session: the surface is still there to say so.
+/// A line that names a skill comes back as any other steer does when it is refused: what
+/// was typed, not what was loaded for it.
 #[tokio::test]
-async fn a_command_that_panics_is_said_rather_than_unwound() {
-    let said = caught("boom", async { panic!("it fell over") }).await;
-    let said = said.expect("the panic is reported");
-    assert_eq!(
-        said.problem, "/boom panicked: it fell over",
-        "the surface says what the command did"
-    );
-    assert!(
-        said.hint.contains("disable or update the boom plugin"),
-        "the refusal says how to resolve the panic: {}",
-        said.hint
-    );
-    let said = caught("quiet", async { Ok(()) }).await;
-    assert!(
-        said.is_none(),
-        "a command that worked says nothing of its own"
-    );
+async fn an_inline_skill_turn_the_session_will_not_be_steered_by_comes_back() {
+    let session = Taking::named("original");
+    *session.refuses.lock().expect("the record is not poisoned") =
+        Some(Error::Other("no more room".to_owned()));
+    let manager = Where::placing(vec![Ok(Placed::Kept { note: None })]);
+    let shared = surface(&manager, None);
+    let mut handle: Arc<dyn SessionHandle> = session;
+    let line = "use /okf on @notes.txt";
+    shared.app().slashed_with(line, Vec::new());
+    shared
+        .app()
+        .restore_mention_notes(line, vec![note("read as text")]);
+
+    send_inline_skill_turn(
+        &shared,
+        &mut handle,
+        &caps(&manager),
+        &mut Monitor::default(),
+        InlineSkillTurn {
+            turn: "turn".to_owned(),
+            line,
+            files: Vec::new(),
+            steer: true,
+        },
+    )
+    .await
+    .expect("reported on the surface");
+
+    assert_eq!(given_back(&shared).0, line);
+    let said = match shared.app().blocks.last() {
+        Some(Block::Note { text, .. }) => text.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(said, unsent("of the error above"));
+    assert!(shared.app().take_mention_notes(line).is_empty());
 }
 
-fn key(code: KeyCode, modifiers: KeyModifiers) -> Input {
-    Input::Key(KeyEvent::new(code, modifiers))
-}
-
-/// Esc and Ctrl-C end the wait for a cancellable command, and nothing else does:
-/// not another key, not Ctrl-C's neighbours, not a key going back up.
-#[test]
-fn only_escape_and_ctrl_c_cancel_a_command() {
-    assert!(cancels(&key(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(cancels(&key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
-
-    for other in [
-        key(KeyCode::Char('c'), KeyModifiers::NONE),
-        key(KeyCode::Char('d'), KeyModifiers::CONTROL),
-        key(
-            KeyCode::Char('c'),
-            KeyModifiers::CONTROL | KeyModifiers::ALT,
-        ),
-        key(KeyCode::Enter, KeyModifiers::NONE),
-        key(KeyCode::Esc, KeyModifiers::SHIFT),
-        Input::Resize(80, 24),
-        Input::Paste("c".to_owned()),
-    ] {
-        assert!(!cancels(&other), "{other:?}");
-    }
-    let mut released = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
-    released.kind = KeyEventKind::Release;
-    assert!(
-        !cancels(&Input::Key(released)),
-        "a key going up is not a press"
-    );
-}
-
-fn entry<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
+pub(crate) fn entry<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
     Arc::new(SlashCommandEntry::ordinary(Arc::new(command)))
 }
 
-struct Dropped(Arc<std::sync::atomic::AtomicBool>);
+pub(super) struct Dropped(pub(super) Arc<std::sync::atomic::AtomicBool>);
 
 impl Drop for Dropped {
     fn drop(&mut self) {
         self.0.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-}
-
-/// A cancel drops the command where it waits: nothing after its `await` runs, and
-/// whatever it held is released, which is how the summarizer behind it is stopped.
-#[tokio::test]
-async fn a_cancel_drops_the_command_mid_wait() {
-    let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (held, ran) = (Dropped(Arc::clone(&dropped)), Arc::clone(&finished));
-    let command = async move {
-        let _held = held;
-        std::future::pending::<()>().await;
-        ran.store(true, std::sync::atomic::Ordering::SeqCst);
-    };
-
-    let outcome = race(command, async {}).await;
-
-    assert!(outcome.is_none(), "a cancel gives no outcome");
-    assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
-    assert!(!finished.load(std::sync::atomic::Ordering::SeqCst));
-}
-
-/// A command that finishes first returns what it returned, and the cancel that
-/// was never heard is simply dropped.
-#[tokio::test]
-async fn a_command_that_finishes_first_returns_its_outcome() {
-    let outcome = race(async { 7 }, std::future::pending::<()>()).await;
-    assert_eq!(outcome, Some(7));
 }
 
 use servo_agent_sdk::{
@@ -776,38 +736,6 @@ fn a_turn_is_closed_as_the_reason_it_ended_with() {
     assert_eq!(end_reason(TurnReason::Error), EndReason::Error);
 }
 
-/// A command that fails is a line in the transcript in its own words, so a
-/// `/model` that could not be taken says why rather than being swallowed.
-#[tokio::test]
-async fn a_command_that_fails_says_what_it_failed_with() {
-    let said = caught("model", async {
-        Err(Error::Other("no model is named `x/y`".to_owned()))
-    })
-    .await;
-    let said = said.expect("the command failure is reported");
-    assert_eq!(
-        said.problem, "no model is named `x/y`",
-        "the command's own words reach the transcript"
-    );
-    assert_eq!(
-        said.hint, "reload the plugin or try the command again",
-        "the refusal says how to resolve the failure"
-    );
-    let said = caught("model", async {
-        Err(Error::Invalid("the name is empty".to_owned()))
-    })
-    .await
-    .expect("the invalid argument is reported");
-    assert_eq!(
-        said.problem, "Invalid: the name is empty",
-        "the kind of failure is part of what it says"
-    );
-    assert_eq!(
-        said.hint, "reload the plugin or try the command again",
-        "the refusal names the next step"
-    );
-}
-
 /// A panic carries whatever it was given, and one that carried nothing says so
 /// rather than reporting an empty reason: a line that reads `panicked:` with
 /// nothing after it tells a reader nothing.
@@ -911,7 +839,7 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
 /// A manager that only writes down what it was asked to open, so the request a
 /// surface makes can be read back without a store behind it.
 #[derive(Default)]
-struct Where {
+pub(super) struct Where {
     /// Held by a create until the test lets it go, when there is one.
     gate: Option<Arc<tokio::sync::Notify>>,
     created: std::sync::Mutex<Vec<CreateOpts>>,
@@ -929,11 +857,21 @@ struct Where {
     commands: std::sync::Mutex<Option<Vec<Arc<SlashCommandEntry>>>>,
     /// The live statuses the opened session reports, if any.
     statuses: std::sync::Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
+    /// What settling the project comes to; there is nothing to settle without one.
+    startup: std::sync::Mutex<Option<Result<StartupStep>>>,
 }
 
 impl Where {
+    /// A manager whose project settles as `step`.
+    fn starting(step: Result<StartupStep>) -> Arc<Self> {
+        Arc::new(Self {
+            startup: std::sync::Mutex::new(Some(step)),
+            ..Self::default()
+        })
+    }
+
     /// A manager whose answers to where a session belongs are `answers`.
-    fn placing(answers: Vec<Result<Placed>>) -> Arc<Self> {
+    pub(super) fn placing(answers: Vec<Result<Placed>>) -> Arc<Self> {
         let manager = Self::default();
         *manager
             .placements
@@ -946,7 +884,7 @@ impl Where {
         *self.asked.lock().expect("the record is not poisoned")
     }
 
-    fn closed(&self) -> Vec<SessionId> {
+    pub(super) fn closed(&self) -> Vec<SessionId> {
         self.closed
             .lock()
             .expect("the record is not poisoned")
@@ -1017,6 +955,14 @@ impl Sessions for Where {
 
 #[async_trait]
 impl servo_agent_sdk::SessionControl for Where {
+    async fn startup(&self) -> Result<StartupStep> {
+        self.startup
+            .lock()
+            .expect("the record is not poisoned")
+            .take()
+            .unwrap_or_else(|| Ok(StartupStep::Ready(StartupAnswer::proceed())))
+    }
+
     async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
         *self.asked.lock().expect("the record is not poisoned") += 1;
         self.placements
@@ -1067,7 +1013,7 @@ impl SessionSurfaces for Where {
 }
 
 /// The capabilities of a host whose one manager provides all of them.
-fn caps(manager: &Arc<Where>) -> Capabilities {
+pub(super) fn caps(manager: &Arc<Where>) -> Capabilities {
     Capabilities {
         sessions: Arc::clone(manager) as Arc<dyn Sessions>,
         control: Some(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>),
@@ -1076,7 +1022,7 @@ fn caps(manager: &Arc<Where>) -> Capabilities {
 }
 
 /// A status with a fixed label, so a test can tell whose status won.
-struct Fixed(&'static str);
+pub(crate) struct Fixed(pub(crate) &'static str);
 
 impl StatusContribution for Fixed {
     fn id(&self) -> &'static str {
@@ -1086,75 +1032,6 @@ impl StatusContribution for Fixed {
     fn status(&self) -> Option<String> {
         Some(self.0.to_owned())
     }
-}
-
-fn handed_off(command: &'static str, adornment: &'static str, status: &'static str) -> Handoff {
-    let (adornment, _) = counting(adornment);
-    Handoff {
-        commands: vec![entry(Quiet(command))],
-        prompt_adornments: vec![adornment],
-        statuses: vec![Arc::new(Fixed(status))],
-        terminal: None,
-        keymap: Arc::new(Keymap::default()),
-    }
-}
-
-/// The bootstrap handoff was built before the session opened, so the opened
-/// session's host answers what the first frame shows; a host that cannot say
-/// keeps the handoff.
-#[test]
-fn an_opened_session_replaces_the_handoff_surface_data() {
-    let manager = Where::default();
-    *manager.commands.lock().expect("not poisoned") = Some(vec![entry(Quiet("session"))]);
-    let (session_adornment, _) = counting("session");
-    *manager.adornments.lock().expect("not poisoned") = Some(vec![session_adornment]);
-    *manager.statuses.lock().expect("not poisoned") = Some(vec![Arc::new(Fixed("session"))]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let adopted = adopt(
-        handed_off("bootstrap", "bootstrap", "bootstrap"),
-        Some(&manager),
-        &session,
-    );
-    assert_eq!(
-        adopted
-            .commands
-            .iter()
-            .map(|command| command.name())
-            .collect::<Vec<_>>(),
-        vec!["session"],
-        "the opened session's commands replace the bootstrap ones"
-    );
-    assert_eq!(
-        adopted
-            .prompt_adornments
-            .iter()
-            .map(|adornment| adornment.id())
-            .collect::<Vec<_>>(),
-        vec!["session"],
-        "the opened session's adornments replace the bootstrap ones"
-    );
-    assert_eq!(
-        adopted
-            .statuses
-            .iter()
-            .map(|status| status.id())
-            .collect::<Vec<_>>(),
-        vec!["session"],
-        "the opened session's statuses replace the bootstrap ones"
-    );
-
-    *manager.commands.lock().expect("not poisoned") = None;
-    *manager.adornments.lock().expect("not poisoned") = None;
-    *manager.statuses.lock().expect("not poisoned") = None;
-    let kept = adopt(
-        handed_off("bootstrap", "bootstrap", "bootstrap"),
-        Some(&manager),
-        &session,
-    );
-    assert_eq!(kept.commands[0].name(), "bootstrap");
-    assert_eq!(kept.prompt_adornments[0].id(), "bootstrap");
-    assert_eq!(kept.statuses[0].id(), "bootstrap");
 }
 
 /// The manager's answer that the session was rebuilt as `session`, in a new
@@ -1209,16 +1086,18 @@ async fn the_session_a_first_prompt_moved_away_from_is_closed() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
+    let mut monitor = Monitor::default();
     deliver(
         &shared,
         &mut session,
         &caps(&manager),
-        &mut Monitor::default(),
+        &mut monitor,
         "fix it".to_owned(),
     )
     .await
     .expect("the prompt is delivered");
 
+    within(monitor.calls.next()).await.expect("it is closed");
     assert_eq!(manager.closed(), [SessionId::new("original")]);
 }
 
@@ -1238,19 +1117,73 @@ async fn settling_placement_for_a_submitted_turn_moves_the_session_like_a_typed_
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    let settled = settle_placement(&shared, &mut session, &caps(&manager))
-        .await
-        .expect("placement settles");
-    assert!(matches!(settled, Settled::Moved(_)), "a move is reported");
+    let mut monitor = Monitor::default();
+    let turn = || vec!["the skill".to_owned()];
+    let caps = caps(&manager);
+    let moved = send_command_turns(&shared, &mut session, &caps, &mut monitor, turn(), "/okf");
+    assert!(moved.await.expect("it is sent").is_some(), "it moved");
     assert_eq!(session.id(), replacement.id(), "the replacement is shown");
-    assert!(shared.app().placed, "placed is set either way");
+    assert!(shared.app().placed);
 
-    // Settled once, a second call (as a second submitted turn would make)
-    // does nothing further.
-    let again = settle_placement(&shared, &mut session, &caps(&manager))
-        .await
-        .expect("still settled");
-    assert!(matches!(again, Settled::AlreadyPlaced));
+    // The manager has one answer to give, and would fail a second question.
+    let again = send_command_turns(&shared, &mut session, &caps, &mut monitor, turn(), "/okf");
+    assert!(again.await.expect("it is sent").is_none(), "it stays");
+    assert_eq!(replacement.sent(), ["the skill", "the skill"]);
+}
+
+/// The session a line sent early is moved to is the one the person first sees, so what the
+/// start had to say is said there, once, until they send a line of their own.
+#[tokio::test]
+async fn a_move_for_a_line_sent_early_keeps_the_startup_warnings() {
+    let warning = |said: &str| Warning::new(said, "resolve the reported condition");
+    let replacement = Taking::named("replacement");
+    let manager = Where::placing(vec![moved(
+        Arc::clone(&replacement),
+        "working in a new worktree",
+        &["said by both"],
+    )]);
+    let shared = surface(&manager, None);
+    shared
+        .app()
+        .replay([], &[warning("said at the start"), warning("said by both")]);
+    let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+    let warnings = |shared: &Shared| -> Vec<String> {
+        let app = shared.app();
+        let said = app.blocks.iter().filter_map(|block| match block {
+            Block::Warning { message, .. } => Some(message.clone()),
+            _ => None,
+        });
+        said.collect()
+    };
+
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "sent early".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
+    assert_eq!(replacement.sent(), ["sent early"]);
+    assert_eq!(warnings(&shared), ["said by both", "said at the start"]);
+
+    shared.app().input.insert("theirs");
+    let action = shared.app().key(KeyEvent::from(KeyCode::Enter));
+    let line = match action {
+        Action::Send(line) | Action::Steer(line) => line,
+        _ => panic!("it is sent"),
+    };
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        line,
+    )
+    .await
+    .expect("the prompt is delivered");
+    assert_eq!(warnings(&shared), ["said by both"], "the move's own stays");
 }
 
 /// The manager's word on where the replacement works is in the transcript
@@ -1472,8 +1405,8 @@ async fn a_switched_to_sessions_first_prompt_asks_again() {
         &shared,
         &mut session,
         next.clone(),
-        Vec::new(),
         &caps(&manager),
+        &mut Monitor::default(),
     )
     .await
     .expect("the switch is made");
@@ -1507,8 +1440,8 @@ async fn a_switch_keeps_the_theme_in_force() {
         &shared,
         &mut session,
         Taking::named("next"),
-        Vec::new(),
         &caps(&manager),
+        &mut Monitor::default(),
     )
     .await
     .expect("the switch is made");
@@ -1574,12 +1507,13 @@ async fn a_prompt_whose_turn_has_not_started_does_not_hold_the_loop() {
     assert_eq!(original.sent(), ["fix it"]);
     assert!(shared.app().status.busy(), "a turn is owed");
     assert!(monitor.watching.is_some(), "the turn is watched");
-    assert_eq!(monitor.sending.len(), 1);
+    assert!(monitor.calls.busy(&session));
 
     start.send(()).expect("the send is still held");
-    let sent = within(monitor.sending.next()).await.expect("one send");
-    assert!(sent.is_ok(), "the turn started");
-    assert!(monitor.sending.is_empty());
+    let sent = within(monitor.calls.next()).await.expect("one send");
+    let started = matches!(sent.came, Came::Sent { taken: Ok(()), .. });
+    assert!(started, "the turn started");
+    assert!(!monitor.calls.busy(&session));
 }
 
 /// A turn the session gives up on after taking the prompt is still reported, with
@@ -1591,22 +1525,22 @@ async fn a_turn_that_fails_to_start_later_is_reported() {
         failed.await.expect("the test fails the turn");
         Err(Error::Other("the log is full".to_owned()))
     });
-    let manager = Arc::new(Where::default());
-    let shared = surface(&manager, None);
-    let session: Arc<dyn SessionHandle> = original;
+    let mut session: Arc<dyn SessionHandle> = original;
+    let mut attended = attended(&mut session, Signals::none());
+    let shared = Arc::clone(&attended.shared);
     shared
         .app()
         .restore_mention_notes("fix it", vec![note("read as text")]);
-    let mut monitor = Monitor::default();
 
-    monitor
-        .send(&session, "fix it".to_owned(), "fix it")
+    attended
+        .act(Action::Send("fix it".to_owned()))
+        .await
         .expect("nothing is refused yet");
+    ends(&mut attended).await;
+    assert!(!says_failed(&shared, "the log is full"));
     fail.send(()).expect("the send is still held");
-    let Some(Err(unsent)) = within(monitor.sending.next()).await else {
-        panic!("the failure is heard");
-    };
-    unsent.report(&shared);
+    let sent = within(attended.monitor.calls.next()).await;
+    attended.land(sent.expect("the failure is heard"));
 
     assert!(says_failed(&shared, "the log is full"));
     assert!(shared.app().take_mention_notes("fix it").is_empty());
@@ -1635,7 +1569,7 @@ async fn a_prompt_refused_at_once_is_reported_at_once() {
     .expect("the surface carries on");
 
     assert!(says_failed(&shared, "the session is gone"));
-    assert!(monitor.sending.is_empty());
+    assert!(!monitor.calls.busy(&session));
     assert!(monitor.watching.is_none(), "there is no turn to watch");
 }
 
@@ -1751,7 +1685,24 @@ async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
     assert_eq!(resumed[0].model.as_deref(), Some("a/model"));
     assert_eq!(manager.created().len(), 1, "a resume creates nothing");
 
-    let unset = FrontendStart::default().with_resume(Some(ResumeTarget::Latest));
+    let effort = servo_agent_sdk::ReasoningEffort::parse("high").expect("a level");
+    let tuned = FrontendStart::default()
+        .with_effort(Some(effort.clone()))
+        .with_worktree(servo_agent_sdk::WorktreeChoice::New(None));
+    open(&manager, &tuned, Path::new("/work"))
+        .await
+        .expect("a session in a worktree opens");
+    let created = manager.created();
+    assert_eq!(
+        created[1].worktree,
+        servo_agent_sdk::WorktreeChoice::New(None)
+    );
+    assert_eq!(created[1].open.effort, Some(effort.clone()));
+    assert!(created[1].open.asks, "a person is there to answer");
+
+    let unset = FrontendStart::default()
+        .with_resume(Some(ResumeTarget::Latest))
+        .with_effort(Some(effort.clone()));
     open(&manager, &unset, Path::new("/work"))
         .await
         .expect("the newest session resumes");
@@ -1760,12 +1711,13 @@ async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
         None,
         "a resume that named no model keeps the one it was stored with"
     );
+    assert_eq!(manager.resumed()[1].open.effort, Some(effort));
 }
 
 /// A session that keeps the prompts it is sent and has no log behind it, as a
 /// session that has not run a turn has none: its snapshot says nothing about
 /// it, and only the handle can name the directory it works in.
-struct Taking {
+pub(super) struct Taking {
     id: &'static str,
     /// What the next send is answered with, once it is; at once and well without one.
     answer: std::sync::Mutex<Option<BoxFuture<'static, Result<TurnId>>>>,
@@ -1773,6 +1725,8 @@ struct Taking {
     sent: std::sync::Mutex<Vec<String>>,
     steered: std::sync::Mutex<Vec<String>>,
     delivery: std::sync::Mutex<Option<Delivery>>,
+    /// Why no steer is taken, when none is.
+    refuses: std::sync::Mutex<Option<Error>>,
     /// What a subscription replays before it goes quiet.
     log: Vec<servo_agent_sdk::Event>,
     /// How often the whole history was asked for.
@@ -1780,11 +1734,11 @@ struct Taking {
 }
 
 impl Taking {
-    fn named(id: &'static str) -> Arc<Self> {
+    pub(super) fn named(id: &'static str) -> Arc<Self> {
         Self::working_in(id, None)
     }
 
-    fn working_in(id: &'static str, dir: Option<PathBuf>) -> Arc<Self> {
+    pub(super) fn working_in(id: &'static str, dir: Option<PathBuf>) -> Arc<Self> {
         Arc::new(Self {
             id,
             answer: std::sync::Mutex::new(None),
@@ -1792,6 +1746,7 @@ impl Taking {
             sent: std::sync::Mutex::new(Vec::new()),
             steered: std::sync::Mutex::new(Vec::new()),
             delivery: std::sync::Mutex::new(None),
+            refuses: std::sync::Mutex::new(None),
             log: Vec::new(),
             snapshots: std::sync::atomic::AtomicUsize::new(0),
         })
@@ -1844,7 +1799,7 @@ impl Taking {
         session
     }
 
-    fn sent(&self) -> Vec<String> {
+    pub(super) fn sent(&self) -> Vec<String> {
         self.sent
             .lock()
             .expect("the record is not poisoned")
@@ -1904,6 +1859,10 @@ impl SessionDriver for Taking {
     }
 
     async fn steer(&self, input: servo_agent_sdk::Input) -> Result<Delivery> {
+        let refusal = self.refuses.lock().expect("the record is not poisoned");
+        if let Some(error) = &*refusal {
+            return Err(error.clone());
+        }
         self.steered
             .lock()
             .expect("the record is not poisoned")
@@ -1948,7 +1907,7 @@ impl SessionDriver for Taking {
 }
 
 /// A checkout in a scratch directory whose `HEAD` is on `branch`.
-fn checkout(name: &str, branch: &str) -> PathBuf {
+pub(super) fn checkout(name: &str, branch: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "servo-agent-tui-frontend-{name}-{}",
         std::process::id()
@@ -1959,7 +1918,7 @@ fn checkout(name: &str, branch: &str) -> PathBuf {
 }
 
 /// A surface on `manager` with nothing drawn yet, titled on `dir` when given.
-fn surface(manager: &Arc<Where>, dir: Option<&Path>) -> Shared {
+pub(super) fn surface(manager: &Arc<Where>, dir: Option<&Path>) -> Arc<Shared> {
     let mut app = App::new("a/model".to_owned(), History::at(None));
     if let Some(dir) = dir {
         app.opened(&dir.display().to_string());
@@ -1968,7 +1927,111 @@ fn surface(manager: &Arc<Where>, dir: Option<&Path>) -> Shared {
     let host = servo_agent_sdk::FrontendHost::new(sessions)
         .with_control(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>)
         .with_surfaces(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionSurfaces>);
-    Shared::detached_with(app, host)
+    Arc::new(Shared::detached_with(app, host))
+}
+
+/// Have the surface do `act`, and go on until nothing is at work beside the loop. Answers
+/// with the stream of the session on screen when that is another one now.
+async fn driven(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    act: impl FnOnce(&mut Attended<'_>),
+) -> Result<Option<EventStream>> {
+    let before = Arc::clone(session);
+    let manager = Arc::new(Where::default());
+    let mut attended = attended_on(Arc::clone(shared), &manager, session, Signals::none());
+    attended.caps = caps.clone();
+    attended.monitor = std::mem::take(monitor);
+    act(&mut attended);
+    let ended = loop {
+        if let Err(error) = attended.finish() {
+            break Err(error);
+        }
+        if attended.running.is_none() {
+            break Ok(());
+        }
+        let landed = within(attended.monitor.calls.next()).await;
+        attended.land(landed.expect("the work is out"));
+    };
+    *monitor = std::mem::take(&mut attended.monitor);
+    let stream = attended.stream;
+    ended.map(|()| (!Arc::ptr_eq(&before, attended.session)).then_some(stream))
+}
+
+/// Send a typed prompt, as the loop does.
+async fn deliver(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    line: String,
+) -> Result<Option<EventStream>> {
+    let wire = shared.app().wire(&line);
+    driven(shared, session, caps, monitor, |attended| {
+        attended.send_placed(Outgoing::Prompt { line, wire });
+    })
+    .await
+}
+
+/// Send the turns that a command asked to, as the loop does.
+async fn send_command_turns(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    turns: Vec<String>,
+    line: &str,
+) -> Result<Option<EventStream>> {
+    let line = line.to_owned();
+    shared.app().waiting.sends_a_turn();
+    driven(shared, session, caps, monitor, |attended| {
+        attended.send_placed(Outgoing::Turns { turns, line });
+    })
+    .await
+}
+
+/// The turn that an inline skill gave, and what is shown for it.
+struct InlineSkillTurn<'a> {
+    turn: String,
+    line: &'a str,
+    files: Vec<crate::mention::Mentioned>,
+    steer: bool,
+}
+
+/// Send the turn of an inline skill, as the loop does.
+async fn send_inline_skill_turn(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    inline: InlineSkillTurn<'_>,
+) -> Result<Option<EventStream>> {
+    let outgoing = Outgoing::Skills {
+        turn: inline.turn,
+        line: inline.line.to_owned(),
+        files: inline.files,
+        steer: inline.steer,
+    };
+    driven(shared, session, caps, monitor, |attended| {
+        attended.send_placed(outgoing);
+    })
+    .await
+}
+
+/// Put `next` up, as the loop does for a command that opened it.
+pub(super) async fn switch(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    next: Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+) -> Result<EventStream> {
+    let moved = driven(shared, session, caps, monitor, |attended| {
+        attended.open(next, None, None);
+    });
+    Ok(moved.await?.expect("another session is on screen"))
 }
 
 /// The branch is read from where the session says it works, which is the
@@ -2014,9 +2077,15 @@ async fn a_switch_reads_the_workspace_from_the_log_it_replays() {
     let logged = Taking::created_in("logged", "/work/logged");
     let next: Arc<dyn SessionHandle> = logged.clone();
 
-    let _stream = switch(&shared, &mut session, next, Vec::new(), &caps(&manager))
-        .await
-        .expect("the switch is made");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        next,
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("the switch is made");
 
     assert_eq!(shared.app().cwd, "/work/logged");
     assert_eq!(
@@ -2044,9 +2113,15 @@ async fn a_switch_to_a_fresh_session_titles_the_directory_it_works_in() {
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
     let fresh = Taking::working_in("fresh", Some(worktree.clone()));
 
-    let _stream = switch(&shared, &mut session, fresh, Vec::new(), &caps(&manager))
-        .await
-        .expect("the switch is made");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        fresh,
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("the switch is made");
 
     assert_eq!(shared.app().cwd, worktree.display().to_string());
     assert_eq!(shared.app().branch.as_deref(), Some("servo/fix"));
@@ -2117,9 +2192,16 @@ async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
 
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
     let next = Taking::named("next");
-    let _stream = switch(&shared, &mut session, next, Vec::new(), &caps(&manager))
-        .await
-        .expect("the switch is made");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        next,
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("the switch is made");
+    shared.draw().expect("the surface draws");
     assert_eq!(
         original_renders.load(std::sync::atomic::Ordering::SeqCst),
         2,
@@ -2133,9 +2215,16 @@ async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
         .expect("the record is not poisoned") = Some(vec![replacement]);
     let mut session: Arc<dyn SessionHandle> = Taking::named("second");
     let last = Taking::named("last");
-    let _stream = switch(&shared, &mut session, last, Vec::new(), &caps(&manager))
-        .await
-        .expect("the switch is made");
+    let _stream = switch(
+        &shared,
+        &mut session,
+        last,
+        &caps(&manager),
+        &mut Monitor::default(),
+    )
+    .await
+    .expect("the switch is made");
+    shared.draw().expect("the surface draws");
     assert_eq!(
         original_renders.load(std::sync::atomic::Ordering::SeqCst),
         2,
@@ -2148,51 +2237,9 @@ async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
     );
 }
 
-/// A command that moves the checkout at `dir` to `feature`, as `/branch` does.
-struct Switches {
-    dir: PathBuf,
-}
-
-#[async_trait]
-impl SlashCommand for Switches {
-    fn name(&self) -> &str {
-        "switch"
-    }
-
-    fn summary(&self) -> &str {
-        "moves the branch"
-    }
-
-    async fn run(
-        &self,
-        _args: &str,
-        _services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
-    ) -> Result<()> {
-        std::fs::write(self.dir.join(".git/HEAD"), "ref: refs/heads/feature\n")
-            .map_err(|error| Error::Other(error.to_string()))
-    }
-}
-
-/// A command that switched the branch is on the title as soon as it finishes,
-/// not after the next turn.
-#[tokio::test]
-async fn a_command_that_moved_the_branch_shows_the_new_one() {
-    let dir = checkout("slash", "main");
-    let shared = surface(&Arc::new(Where::default()), Some(&dir));
-    shared.replace_slash_commands(vec![entry(Switches { dir: dir.clone() })]);
-    let session: Arc<dyn SessionHandle> = Taking::working_in("s", Some(dir.clone()));
-
-    let switched = slash(&shared, &session, "/switch").await;
-
-    assert!(switched.is_none(), "the command opened no other session");
-    assert_eq!(shared.app().branch.as_deref(), Some("feature"));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// A command that does nothing, named for what it is: the surface only has to
 /// keep the registry it was handed.
-struct Quiet(&'static str);
+pub(crate) struct Quiet(pub(crate) &'static str);
 
 #[async_trait]
 impl SlashCommand for Quiet {
@@ -2215,7 +2262,7 @@ impl SlashCommand for Quiet {
 }
 
 /// Registered the way the skills plugin registers a skill's command.
-fn skill<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
+pub(super) fn skill<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
     Arc::new(SlashCommandEntry::new(
         Arc::new(command),
         servo_agent_sdk::SlashCommandOptions::default()
@@ -2224,35 +2271,8 @@ fn skill<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
     ))
 }
 
-/// A skill command that submits its loaded instructions, as `/okf` does.
-struct Loads(&'static str, &'static str);
-
-#[async_trait]
-impl SlashCommand for Loads {
-    fn name(&self) -> &str {
-        self.0
-    }
-
-    fn summary(&self) -> &str {
-        "loads a skill"
-    }
-
-    async fn run(
-        &self,
-        args: &str,
-        services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
-    ) -> Result<()> {
-        assert!(
-            args.is_empty(),
-            "an inline skill is loaded without arguments"
-        );
-        services.submit(format!("<skill name=\"{}\">\n{}\n</skill>", self.0, self.1))
-    }
-}
-
 /// A skill command that cannot load its file.
-struct Unloadable(&'static str);
+pub(crate) struct Unloadable(pub(crate) &'static str);
 
 #[async_trait]
 impl SlashCommand for Unloadable {
@@ -2272,101 +2292,6 @@ impl SlashCommand for Unloadable {
     ) -> Result<()> {
         Err(Error::Other("the skill file is missing".to_owned()))
     }
-}
-
-/// Every inline skill is loaded in the order it was typed, each keeping the
-/// instructions its command submitted for the turn built around them.
-#[tokio::test]
-async fn inline_skills_load_every_skill_in_order() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![
-        skill(Loads("okf", "follow the format")),
-        skill(Loads("review", "check it twice")),
-    ]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let turns = inline_skills_loaded(&shared, &session, &["okf".to_owned(), "review".to_owned()])
-        .await
-        .expect("both skills load");
-
-    assert_eq!(
-        turns,
-        [
-            "<skill name=\"okf\">\nfollow the format\n</skill>",
-            "<skill name=\"review\">\ncheck it twice\n</skill>",
-        ]
-    );
-    assert!(shared.take_submitted().is_empty(), "the turns were taken");
-}
-
-/// A skill that fails to load sends nothing, and what an earlier skill had
-/// submitted is dropped rather than sent as half a prompt.
-#[tokio::test]
-async fn an_inline_skill_failure_drops_what_earlier_skills_submitted() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![
-        skill(Loads("okf", "follow the format")),
-        skill(Unloadable("review")),
-    ]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let turns =
-        inline_skills_loaded(&shared, &session, &["okf".to_owned(), "review".to_owned()]).await;
-
-    assert!(turns.is_none(), "the prompt sends nothing");
-    assert!(
-        shared.take_submitted().is_empty(),
-        "the first skill's turn is dropped too"
-    );
-    assert!(
-        shared.app().blocks.iter().any(|block| matches!(
-            block,
-            Block::Failure { problem, .. }
-                if problem == "the skill file is missing"
-        )),
-        "the failing skill says why"
-    );
-}
-
-/// Naming a skill this build does not have is refused where the line was
-/// typed, with no turn sent.
-#[tokio::test]
-async fn an_inline_unknown_skill_sends_nothing() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let turns = inline_skills_loaded(&shared, &session, &["missing".to_owned()]).await;
-
-    assert!(turns.is_none());
-    assert!(shared.take_submitted().is_empty());
-    assert!(
-        shared.app().blocks.iter().any(|block| matches!(
-            block,
-            Block::Failure { problem, .. } if problem == "there is no /missing"
-        )),
-        "the missing skill is named"
-    );
-}
-
-/// A skill command that submits nothing cannot answer the prompt, so it is
-/// reported rather than sending an empty turn.
-#[tokio::test]
-async fn an_inline_skill_that_submits_nothing_is_refused() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![entry(Quiet("empty"))]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let turns = inline_skills_loaded(&shared, &session, &["empty".to_owned()]).await;
-
-    assert!(turns.is_none());
-    assert!(
-        shared.app().blocks.iter().any(|block| matches!(
-            block,
-            Block::Failure { problem, .. }
-                if problem == "/empty loaded but sent nothing to answer"
-        )),
-        "the empty skill is named"
-    );
 }
 
 /// The surface names itself for the build that registered it, and the commands
@@ -2393,60 +2318,51 @@ fn the_surface_names_itself_and_keeps_the_first_commands_it_was_given() {
     );
 }
 
-/// A command that keeps its line off the screen, as `/btw` does.
-struct Unseen;
-
-#[async_trait]
-impl SlashCommand for Unseen {
-    fn name(&self) -> &str {
-        "unseen"
-    }
-
-    fn summary(&self) -> &str {
-        "keeps its line off the screen"
-    }
-
-    fn echoed(&self) -> bool {
-        false
-    }
-
-    async fn run(
-        &self,
-        _args: &str,
-        _services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
-    ) -> Result<()> {
-        Ok(())
-    }
+/// What a whole surface ends with, on a manager that says how its project settles.
+async fn run_on(manager: &Arc<Where>) -> Result<u8> {
+    let host = FrontendHost::new(Arc::clone(manager) as Arc<dyn Sessions>)
+        .with_control(Arc::clone(manager) as Arc<dyn SessionControl>);
+    let terminal = Taken {
+        screen: crate::terminal::Screen::untaken(),
+        terminal: crate::surface::nowhere(),
+        keys: Some(futures::stream::pending().boxed()),
+    };
+    Interactive::default()
+        .run_on(
+            Ok(terminal),
+            host,
+            FrontendStart::default(),
+            Arc::new(Signals::none()),
+        )
+        .await
 }
 
-/// The line of a command that keeps it off the screen is remembered and not
-/// shown; every other line, one that names no command included, is shown as it
-/// always was.
-#[test]
-fn a_command_line_is_echoed_unless_its_command_keeps_it_off_the_screen() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![entry(Unseen), entry(Quiet("seen"))]);
+/// The host knows what to say about its own error, so it has to come back as it was.
+#[tokio::test]
+async fn a_project_that_cannot_be_settled_ends_the_surface_with_that_error() {
+    let broken = Error::Other("the config is not JSON (fix it)".to_owned());
+    let manager = Where::starting(Err(broken.clone()));
 
-    echo(&shared, "/unseen what was that");
-    assert!(shared.app().blocks.is_empty(), "nothing is shown");
-    echo(&shared, "/seen");
-    echo(&shared, "/nonesuch");
+    assert_eq!(run_on(&manager).await, Err(broken));
+    assert!(manager.created().is_empty(), "no session was opened");
+}
 
-    let shown: Vec<String> = shared
-        .app()
-        .blocks
-        .iter()
-        .filter_map(|block| match block {
-            Block::User { text, .. } => Some(text.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(shown, ["/seen", "/nonesuch"]);
-    assert_eq!(
-        shared.app().history.entries(),
-        ["/unseen what was that", "/seen", "/nonesuch"]
-    );
+#[tokio::test]
+async fn a_project_that_settles_as_a_stop_ends_the_surface_without_a_session() {
+    let manager = Where::starting(Ok(StartupStep::Ready(StartupAnswer::stop())));
+
+    assert_eq!(run_on(&manager).await, Ok(0));
+    assert!(manager.created().is_empty(), "no session was opened");
+}
+
+/// A session that opened and cannot be shown is not left open.
+#[tokio::test]
+async fn a_session_whose_log_cannot_be_read_is_closed() {
+    let manager = Arc::new(Where::default());
+
+    assert!(run_on(&manager).await.is_err());
+    assert_eq!(manager.created().len(), 1);
+    assert_eq!(manager.closed(), [Finished::quiet().id()]);
 }
 
 /// A command that floats a box and returns, as `/btw` does.
@@ -2490,7 +2406,7 @@ impl SlashCommand for Floats {
 
 /// `what`, failing the test rather than hanging it when the loop would have
 /// waited for something that is not coming.
-async fn within<T>(what: impl Future<Output = T>) -> T {
+pub(super) async fn within<T>(what: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(2), what)
         .await
         .expect("the loop would have waited for ever")
@@ -2513,7 +2429,7 @@ fn arriving() -> (
 /// A surface with the `/float` command installed, and a session to run it on.
 fn floating(
     reply: futures::future::BoxFuture<'static, Result<String>>,
-) -> (Shared, Arc<dyn SessionHandle>) {
+) -> (Arc<Shared>, Arc<dyn SessionHandle>) {
     let shared = surface(&Arc::new(Where::default()), None);
     shared.replace_slash_commands(vec![Arc::new(SlashCommandEntry::ordinary(Floats::with(
         reply,
@@ -2521,106 +2437,14 @@ fn floating(
     (shared, Taking::named("s"))
 }
 
-/// A command that cannot be cancelled still lets the screen tick: the loop is
-/// not reading keys, but the frame keeps moving while the command blocks.
-#[tokio::test]
-async fn a_non_cancellable_command_keeps_the_screen_ticking() {
-    struct Holding {
-        release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
-        started: Arc<tokio::sync::Notify>,
-    }
-
-    #[async_trait]
-    impl SlashCommand for Holding {
-        fn name(&self) -> &str {
-            "hold"
-        }
-
-        fn summary(&self) -> &str {
-            "holds the screen for a tick"
-        }
-
-        async fn run(
-            &self,
-            _args: &str,
-            _services: &dyn FrontendServices,
-            _session: Arc<dyn SessionHandle>,
-        ) -> Result<()> {
-            let release = self
-                .release
-                .lock()
-                .expect("the record is not poisoned")
-                .take()
-                .expect("run once");
-            self.started.notify_one();
-            release.await.expect("the test lets go");
-            Ok(())
-        }
-    }
-
-    struct Blocked(Arc<std::sync::atomic::AtomicBool>);
-
-    impl servo_agent_sdk::StatusContribution for Blocked {
-        fn id(&self) -> &'static str {
-            "blocked"
-        }
-
-        fn status(&self) -> Option<String> {
-            self.0
-                .load(std::sync::atomic::Ordering::SeqCst)
-                .then(|| "Waiting for OS Keychain...".to_owned())
-        }
-    }
-
-    let waiting = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let shared = surface(&Arc::new(Where::default()), None);
-    shared.set_statuses(vec![Arc::new(Blocked(Arc::clone(&waiting)))]);
-    let started = Arc::new(tokio::sync::Notify::new());
-    let (release, held) = tokio::sync::oneshot::channel();
-    shared.replace_slash_commands(vec![entry(Holding {
-        release: std::sync::Mutex::new(Some(held)),
-        started: Arc::clone(&started),
-    })]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-    let before = shared.app().ticks;
-    let run = slash_while_running(&shared, &session, "/hold");
-    let probe = async {
-        started.notified().await;
-        tokio::time::sleep(Duration::from_millis(190)).await;
-        let ticks = shared.app().ticks;
-        let blocked = shared.app().plugin_status.is_some();
-        waiting.store(false, std::sync::atomic::Ordering::SeqCst);
-        release.send(()).expect("the command is waiting");
-        (ticks, blocked)
-    };
-    let (finished, (ticks, blocked)) = tokio::join!(run, probe);
-    assert!(finished.is_none(), "it asked for no session switch");
-    assert!(blocked, "the keychain wait was sampled onto the frame");
-    assert!(
-        shared.app().plugin_status.is_none(),
-        "the frame drops the wait once the store answers"
-    );
-    assert!(
-        ticks >= before.wrapping_add(2),
-        "the clock advanced while the command blocked: before={before}, ticks={ticks}"
-    );
-}
-
-/// A command that floats a box is back in the loop at once, with the box up and
-/// pending: the loop's `select` is awaiting it, so a command that waited for its
-/// reply would stop the session's events being read.
+/// A command that floats a box is over at once, with the box up and pending: one that
+/// waited for its reply would hold every line sent meanwhile.
 #[tokio::test]
 async fn a_command_that_floats_a_box_returns_to_the_loop_at_once() {
-    let (shared, session) = floating(Box::pin(std::future::pending()));
+    let (shared, mut session) = floating(Box::pin(std::future::pending()));
 
-    let ran = tokio::time::timeout(
-        Duration::from_secs(2),
-        slash(&shared, &session, "/float what is a mutex"),
-    )
-    .await
-    .expect("the command did not wait for its reply");
+    within(slash(&shared, &mut session, "/float what is a mutex")).await;
 
-    assert!(ran.is_none(), "it opened no other session");
     let app = shared.app();
     assert_eq!(
         app.aside.as_ref().map(|open| open.title.as_str()),
@@ -2638,14 +2462,14 @@ async fn a_command_that_floats_a_box_returns_to_the_loop_at_once() {
 /// a box is waiting on it.
 #[tokio::test]
 async fn the_loop_takes_the_reply_a_command_floated() {
-    let (shared, session) = floating(Box::pin(std::future::pending()));
+    let (shared, mut session) = floating(Box::pin(std::future::pending()));
     let mut reply = Reply::default();
     assert!(
         !reply.is_waiting(),
         "nothing is out before a command floats one"
     );
 
-    slash(&shared, &session, "/float").await;
+    slash(&shared, &mut session, "/float").await;
     reply.follow(&shared);
 
     assert!(reply.is_waiting());
@@ -2660,9 +2484,9 @@ async fn the_loop_takes_the_reply_a_command_floated() {
 #[tokio::test]
 async fn a_turn_keeps_drawing_behind_a_pending_box() {
     let (send, reply) = arriving();
-    let (shared, session) = floating(reply);
+    let (shared, mut session) = floating(reply);
     let mut waiting = Reply::default();
-    slash(&shared, &session, "/float").await;
+    slash(&shared, &mut session, "/float").await;
     waiting.follow(&shared);
     let mut stream: EventStream =
         Box::pin(futures::stream::iter(vec![started("t1")]).chain(futures::stream::pending()));
@@ -2705,9 +2529,9 @@ async fn a_turn_keeps_drawing_behind_a_pending_box() {
 #[tokio::test]
 async fn the_reply_that_lands_is_shown_in_the_box() {
     let (send, reply) = arriving();
-    let (shared, session) = floating(reply);
+    let (shared, mut session) = floating(reply);
     let mut waiting = Reply::default();
-    slash(&shared, &session, "/float").await;
+    slash(&shared, &mut session, "/float").await;
     waiting.follow(&shared);
     let mut stream: EventStream = Box::pin(futures::stream::pending());
 
@@ -2738,9 +2562,9 @@ async fn the_reply_that_lands_is_shown_in_the_box() {
 #[tokio::test]
 async fn a_reply_that_fails_is_shown_as_the_failure() {
     let (send, reply) = arriving();
-    let (shared, session) = floating(reply);
+    let (shared, mut session) = floating(reply);
     let mut waiting = Reply::default();
-    slash(&shared, &session, "/float").await;
+    slash(&shared, &mut session, "/float").await;
     waiting.follow(&shared);
 
     send.send(Err(Error::Other("no route".to_owned())))
@@ -2760,12 +2584,12 @@ async fn a_reply_that_fails_is_shown_as_the_failure() {
 async fn closing_the_box_drops_the_reply() {
     let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let held = Dropped(Arc::clone(&dropped));
-    let (shared, session) = floating(Box::pin(async move {
+    let (shared, mut session) = floating(Box::pin(async move {
         let _held = held;
         std::future::pending().await
     }));
     let mut waiting = Reply::default();
-    slash(&shared, &session, "/float").await;
+    slash(&shared, &mut session, "/float").await;
     waiting.follow(&shared);
     let was = || dropped.load(std::sync::atomic::Ordering::SeqCst);
     assert!(!was(), "the reply is out while the box is up");
@@ -2785,18 +2609,18 @@ async fn closing_the_box_drops_the_reply() {
 async fn a_second_box_takes_over_from_the_first_reply() {
     let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let held = Dropped(Arc::clone(&dropped));
-    let (shared, session) = floating(Box::pin(async move {
+    let (shared, mut session) = floating(Box::pin(async move {
         let _held = held;
         std::future::pending().await
     }));
     let mut waiting = Reply::default();
-    slash(&shared, &session, "/float").await;
+    slash(&shared, &mut session, "/float").await;
     waiting.follow(&shared);
 
     shared.replace_slash_commands(vec![Arc::new(SlashCommandEntry::ordinary(Floats::with(
         Box::pin(std::future::pending()),
     )))]);
-    slash(&shared, &session, "/float").await;
+    slash(&shared, &mut session, "/float").await;
     waiting.follow(&shared);
 
     assert!(
@@ -2812,12 +2636,12 @@ async fn a_second_box_takes_over_from_the_first_reply() {
 async fn a_session_switch_drops_the_reply() {
     let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let held = Dropped(Arc::clone(&dropped));
-    let (shared, session) = floating(Box::pin(async move {
+    let (shared, mut session) = floating(Box::pin(async move {
         let _held = held;
         std::future::pending().await
     }));
     let mut waiting = Reply::default();
-    slash(&shared, &session, "/float").await;
+    slash(&shared, &mut session, "/float").await;
     waiting.follow(&shared);
 
     shared.replace(App::new("b/model".to_owned(), History::at(None)));
@@ -2913,61 +2737,6 @@ async fn a_second_switch_closes_the_session_the_first_one_opened() {
     assert!(shared.take_switch().is_some());
 }
 
-/// A command that asks for a session and then waits to be cancelled.
-struct Stalls;
-
-#[async_trait]
-impl SlashCommand for Stalls {
-    fn name(&self) -> &str {
-        "stall"
-    }
-
-    fn summary(&self) -> &str {
-        "opens a session and never finishes"
-    }
-
-    fn cancellable(&self) -> bool {
-        true
-    }
-
-    async fn run(
-        &self,
-        _args: &str,
-        services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
-    ) -> Result<()> {
-        services
-            .switch_to(SwitchTo::New(NewSession::default()))
-            .await?;
-        std::future::pending().await
-    }
-}
-
-#[tokio::test]
-async fn cancelling_a_command_closes_the_session_it_opened() {
-    let manager = Arc::new(Where::default());
-    let shared = surface(&manager, None);
-    shared.replace_slash_commands(vec![entry(Stalls)]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let ran = slash_cancellable(&shared, &session, "/stall", &Signals::raised()).await;
-
-    assert!(ran.is_none());
-    assert_eq!(
-        manager
-            .closed
-            .lock()
-            .expect("the record is not poisoned")
-            .len(),
-        1,
-        "the session nothing will show is closed"
-    );
-    assert!(
-        shared.take_switch().is_none(),
-        "the next command must not move to it"
-    );
-}
-
 /// A manager that creates a worktree off the async thread cannot be stopped
 /// half way, so a cancel key is not taken while a session is being opened.
 #[tokio::test]
@@ -2994,61 +2763,71 @@ async fn a_surface_says_it_is_opening_a_session_until_the_manager_answers() {
     assert!(!shared.opening());
 }
 
-/// A session that is already open may hold a new worktree, which closing it
-/// would leave behind with nothing pointing at it. It is shown instead.
-#[tokio::test]
-async fn a_command_cancelled_after_it_opened_a_session_shows_that_session() {
-    let manager = Arc::new(Where::default());
-    let shared = surface(&manager, None);
-    let before = shared.app().blocks.len();
-    let switched = shared
-        .switch_to(SwitchTo::New(NewSession::default()))
-        .await
-        .expect("it opens");
-
-    let (next, said) = cancelled(&shared, "stall", before, false)
-        .await
-        .expect("the session is shown");
-
-    assert_eq!(next.id(), switched.id);
-    assert!(
-        said.iter().any(|block| matches!(
-            block,
-            Block::Output(text) | Block::Note { text, .. }
-                if text.contains("cancelled")
-        )),
-        "the move says why"
-    );
-    assert!(
-        manager
-            .closed
-            .lock()
-            .expect("the record is not poisoned")
-            .is_empty()
-    );
-}
-
 use crate::agents::fake::{FakeTree, agent};
 use servo_agent_sdk::{AgentInfo, AgentState};
 use std::sync::atomic::Ordering;
 
 /// The loop's state over `session`, with nothing to read keys from.
-fn attended(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<'_> {
+pub(super) fn attended(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<'_> {
     let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+    attended_on(shared, &manager, session, signals)
+}
+
+/// The same on a surface that is there already, over `manager`.
+pub(super) fn attended_on<'a>(
+    shared: Arc<Shared>,
+    manager: &Arc<Where>,
+    session: &'a mut Arc<dyn SessionHandle>,
+    signals: Signals,
+) -> Attended<'a> {
     Attended {
-        shared: surface(&manager, None),
+        shared,
         session,
-        caps: caps(&manager),
+        caps: caps(manager),
         signals: Arc::new(signals),
         stream: Box::pin(futures::stream::pending()),
+        over: false,
+        fell: None,
+        chosen: None,
         monitor: Monitor::default(),
+        running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        leaving: None,
         dirty: false,
         arrived: false,
         resized: false,
-        saving: permission::Saving::default(),
+    }
+}
+
+/// Do what a command came to, as the loop does once it has ended.
+pub(super) async fn ends(attended: &mut Attended<'_>) {
+    loop {
+        attended.finish().expect("the loop carries on");
+        if attended.running.is_none() {
+            return;
+        }
+        let landed = within(attended.monitor.calls.next()).await;
+        attended.land(landed.expect("the command is out"));
+    }
+}
+
+/// Run `line` on `shared` to its end.
+pub(super) async fn slash(shared: &Arc<Shared>, session: &mut Arc<dyn SessionHandle>, line: &str) {
+    let manager = Arc::new(Where::default());
+    let mut attended = attended_on(Arc::clone(shared), &manager, session, Signals::none());
+    attended.run_slash(line.to_owned());
+    ends(&mut attended).await;
+}
+
+/// Answer a person who asked to leave as the loop does, for as long as it takes to.
+async fn decided(attended: &mut Attended<'_>) {
+    attended.answer_leaving();
+    while attended.leaving.is_some() {
+        tokio::time::sleep(TICK).await;
+        attended.answer_leaving();
     }
 }
 
@@ -3096,7 +2875,7 @@ async fn leaving_asks_exactly_when_something_is_going() {
                 false => attended.act(Action::Quit).await.expect("taken"),
             }
             assert!(!attended.shared.app().quit, "the loop answers, not the key");
-            attended.answer_leaving().await;
+            decided(&mut attended).await;
             assert_eq!(asked_about(&attended).as_deref(), said);
         }
     }
@@ -3109,7 +2888,7 @@ async fn a_queued_agent_is_something_to_ask_about() {
         FakeTree::of([agent("1", "late", AgentState::Queued)]);
     let mut attended = attended(&mut session, Signals::none());
     attended.shared.quit();
-    attended.answer_leaving().await;
+    decided(&mut attended).await;
     assert_eq!(
         asked_about(&attended).as_deref(),
         Some("Still running: 1 agent")
@@ -3125,7 +2904,7 @@ async fn a_shell_command_is_named_as_a_command() {
     let mut attended = attended(&mut session, Signals::none());
     attended.shared.app().person = Some(servo_agent_sdk::CallId::new("call"));
     attended.shared.quit();
-    attended.answer_leaving().await;
+    decided(&mut attended).await;
     assert_eq!(
         asked_about(&attended).as_deref(),
         Some("Still running: 1 command")
@@ -3142,7 +2921,7 @@ async fn a_signal_leaves_without_asking() {
     let mut session: Arc<dyn SessionHandle> = tree;
     let mut attended = attended(&mut session, Signals::raised());
     attended.shared.quit();
-    attended.answer_leaving().await;
+    decided(&mut attended).await;
     assert!(attended.shared.app().quit);
     assert!(attended.shared.app().leaving.is_none());
 }
@@ -3155,7 +2934,7 @@ async fn work_that_ends_under_the_question_answers_it() {
     let mut session: Arc<dyn SessionHandle> = tree.clone();
     let mut attended = attended(&mut session, Signals::none());
     attended.shared.quit();
-    attended.answer_leaving().await;
+    decided(&mut attended).await;
     attended.dirty = false;
     attended.tick();
 
@@ -3240,7 +3019,7 @@ async fn agents_with_nothing_after_it_opens_the_screen() {
 
 /// How a command that says it is compacting goes on.
 #[derive(Clone, Copy)]
-enum Goes {
+pub(crate) enum Goes {
     /// To the end.
     Through,
     /// Nowhere: it waits to be cancelled.
@@ -3249,9 +3028,11 @@ enum Goes {
     OnAfterwards,
     /// To a return with no word of how the compaction went.
     Silent,
+    /// To a compaction that failed, which is said and is no error of the command's.
+    Fails,
 }
 
-struct Compacts(Goes);
+pub(crate) struct Compacts(pub(crate) Goes);
 
 #[async_trait]
 impl SlashCommand for Compacts {
@@ -3278,6 +3059,10 @@ impl SlashCommand for Compacts {
         match self.0 {
             Goes::Waits => std::future::pending::<()>().await,
             Goes::Silent => return Ok(()),
+            Goes::Fails => {
+                services.warn(&Warning::new("compaction failed", "retry /compact"));
+                return Ok(());
+            }
             Goes::Through | Goes::OnAfterwards => {}
         }
         services.notice(kind, "Compaction complete");
@@ -3288,147 +3073,137 @@ impl SlashCommand for Compacts {
     }
 }
 
-/// Nothing is left on screen but how it went: no line about the command running, and
-/// the key that cancels it is taught only while it does.
-#[tokio::test]
-async fn a_cancellable_command_leaves_only_what_it_came_to() {
-    for (goes, said) in [
-        (Goes::Through, "Compaction complete"),
-        (Goes::Waits, "Compaction cancelled; nothing was changed."),
-        (Goes::Silent, "Compaction stopped before it finished."),
-    ] {
-        let shared = surface(&Arc::new(Where::default()), None);
-        shared.replace_slash_commands(vec![entry(Compacts(goes))]);
-        let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-        slash_cancellable(&shared, &session, "/compact", &Signals::raised()).await;
-
-        let app = shared.app();
-        let [Block::Note { text, .. }] = &app.blocks[..] else {
-            panic!("one line, not {}", app.blocks.len());
-        };
-        assert_eq!(text, said);
-        assert!(!app.cancellable, "the command is over");
-    }
+/// A line waiting in `shared`, as it was typed.
+pub(super) fn hold(shared: &Shared, text: &str) {
+    shared.app().waiting.push(crate::held::Line {
+        draft: crate::input::Draft {
+            text: text.to_owned(),
+            pasted: Vec::new(),
+        },
+        alternate: false,
+    });
 }
 
-/// Once it has said what it did, a cancel cannot claim that nothing was changed.
-#[tokio::test]
-async fn cancelling_a_command_that_said_what_it_did_does_not_deny_it() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![entry(Compacts(Goes::OnAfterwards))]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    slash_cancellable(&shared, &session, "/compact", &Signals::raised()).await;
-
+/// What the field holds, what still waits, and what Up would bring back, newest last.
+pub(super) fn given_back(shared: &Shared) -> (String, Vec<String>, Vec<String>) {
     let app = shared.app();
-    let said: Vec<&str> = app
-        .blocks
-        .iter()
-        .filter_map(|block| match block {
-            Block::Note { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
+    (
+        app.input.text().to_owned(),
+        app.waiting.texts().map(str::to_owned).collect(),
+        app.history.entries().to_vec(),
+    )
+}
+
+/// What a command or a skill sends waits for the session's place as a prompt does, and
+/// what was sent after it must not go ahead of it.
+#[tokio::test]
+async fn what_waits_behind_a_turn_with_no_place_to_go_comes_back() {
+    let failing = || Where::placing(vec![Err(Error::Other("git failed".to_owned()))]);
+    let line = "/okf the notes";
+    let manager = failing();
+    let shared = surface(&manager, None);
+    let original = Taking::named("original");
+    let mut session: Arc<dyn SessionHandle> = original.clone();
+    shared.app().slashed(line);
+    hold(&shared, "then this");
+
+    send_command_turns(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        vec!["turn".to_owned()],
+        line,
+    )
+    .await
+    .expect("reported on the surface");
+
+    let (field, waiting, history) = given_back(&shared);
+    assert_eq!((field.as_str(), waiting.len()), ("then this", 0));
+    assert_eq!(history, [line]);
+    assert!(original.sent().is_empty());
+
+    let line = "use /okf on it";
+    let manager = failing();
+    let shared = surface(&manager, None);
+    let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+    shared.app().slashed_with(line, Vec::new());
+    hold(&shared, "then this");
+
+    send_inline_skill_turn(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        InlineSkillTurn {
+            turn: "turn".to_owned(),
+            line,
+            files: Vec::new(),
+            steer: false,
+        },
+    )
+    .await
+    .expect("reported on the surface");
+
+    let (field, waiting, _) = given_back(&shared);
     assert_eq!(
-        said,
-        [
-            "Compaction complete",
-            "/compact was cancelled; what it had already said stands"
-        ]
+        (field.as_str(), waiting.len()),
+        ("use /okf on it\nthen this", 0),
+        "both are words, so both are in the field in their order"
     );
 }
 
-/// A command with nothing of its own to say still says that it was cancelled.
+/// A `!` line the session would not run, and a line whose skill would not load, are each
+/// a line that failed: what was sent after them stays unsent.
 #[tokio::test]
-async fn a_cancelled_command_that_showed_no_progress_is_named() {
-    let shared = surface(&Arc::new(Where::default()), None);
+async fn what_waits_behind_a_line_that_was_refused_comes_back() {
+    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+    let mut attended = attended(&mut session, Signals::none());
+    attended.shared.app().placed = true;
+    hold(&attended.shared, "then this");
+    attended
+        .act(Action::Shell("make".to_owned()))
+        .await
+        .expect("refused on the surface");
+    let (field, waiting, _) = given_back(&attended.shared);
+    assert_eq!((field.as_str(), waiting.len()), ("then this", 0));
 
-    cancelled(&shared, "stall", 0, false).await;
-
-    let app = shared.app();
-    let [Block::Note { text, .. }] = &app.blocks[..] else {
-        panic!("one line, not {}", app.blocks.len());
+    attended.shared.app().input.take();
+    attended
+        .shared
+        .replace_slash_commands(vec![skill(Unloadable("okf"))]);
+    hold(&attended.shared, "and this");
+    attended
+        .act(Action::InlineSkills {
+            line: "use /okf".to_owned(),
+            skills: vec!["okf".to_owned()],
+            steer: false,
+        })
+        .await
+        .expect("refused on the surface");
+    ends(&mut attended).await;
+    let (field, waiting, _) = given_back(&attended.shared);
+    assert_eq!((field.as_str(), waiting.len()), ("and this", 0));
+    let said = match attended.shared.app().blocks.last() {
+        Some(Block::Note { text, .. }) => text.clone(),
+        _ => String::new(),
     };
-    assert_eq!(text, "/stall was cancelled; nothing was changed");
+    assert_eq!(said, unsent("of the error above"));
 }
 
-/// A command that records that it ran.
-struct Runs(Arc<std::sync::atomic::AtomicBool>);
+/// Nothing is released while the person is being asked about leaving, so nothing waits on
+/// the stream for it either: every pass of the loop would, and each key behind it.
+#[tokio::test(start_paused = true)]
+async fn a_surface_asking_about_leaving_does_not_wait_for_how_a_line_ended() {
+    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+    let mut attended = attended(&mut session, Signals::none());
+    hold(&attended.shared, "one");
+    hold(&attended.shared, "two");
+    assert!(attended.shared.app().waiting.next(true).is_some());
+    attended.shared.app().leaving = Some(Leaving::new(Going::default()));
 
-#[async_trait]
-impl SlashCommand for Runs {
-    fn name(&self) -> &str {
-        "runs"
-    }
+    let began = tokio::time::Instant::now();
+    assert!(!attended.release().await.expect("nothing to send"));
 
-    fn summary(&self) -> &str {
-        "records that it ran"
-    }
-
-    fn echoed(&self) -> bool {
-        false
-    }
-
-    async fn run(
-        &self,
-        _args: &str,
-        _services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
-    ) -> Result<()> {
-        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
-        Ok(())
-    }
-}
-
-/// `--help` prints the command's page under the line that asked, and the command
-/// itself does not run, even one that keeps its line off the screen otherwise.
-#[tokio::test]
-async fn a_help_flag_prints_the_page_instead_of_running_the_command() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    shared.replace_slash_commands(vec![entry(Runs(Arc::clone(&ran)))]);
-    let session = Taking::named("s") as Arc<dyn SessionHandle>;
-
-    echo(&shared, "/runs -h");
-    slash(&shared, &session, "/runs -h").await;
-
-    assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
-    let app = shared.app();
-    assert!(
-        matches!(
-            &app.blocks[..],
-            [Block::User { text, .. }, Block::Output(page)]
-                if text == "/runs -h" && page.starts_with("**`/runs`**")
-        ),
-        "{:?}",
-        app.blocks.len()
-    );
-}
-
-/// What takes a moment says so, and the row clears when it is over, so an idle
-/// surface is not left claiming to be busy.
-#[tokio::test]
-async fn a_wait_long_enough_to_notice_is_named_and_then_cleared() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    let seen = attending(&shared, "Running /new", async {
-        tokio::time::sleep(NOTICE + Duration::from_millis(150)).await;
-        shared.app().activity.clone()
-    })
-    .await;
-    assert_eq!(seen.as_deref(), Some("Running /new"));
-    assert_eq!(shared.app().activity, None);
-    assert_eq!(shared.app().status, crate::app::Status::Idle);
-}
-
-/// A command that answers at once never flashes a row.
-#[tokio::test]
-async fn a_wait_too_short_to_notice_is_not_named() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    let seen = attending(&shared, "Running /help", async {
-        tokio::task::yield_now().await;
-        shared.app().activity.clone()
-    })
-    .await;
-    assert_eq!(seen, None);
+    assert_eq!(began.elapsed(), Duration::ZERO);
 }

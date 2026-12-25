@@ -4,6 +4,10 @@ use std::path::PathBuf;
 use servo_agent_sdk::EventPayload;
 
 use super::*;
+use crate::checkouts::{Checkouts, has_project_skill};
+
+mod off_loop;
+mod startup;
 
 fn tempdir() -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -278,27 +282,11 @@ fn a_file_is_not_a_directory_this_process_can_use() {
 /// poisoned; the manager says so rather than handing a broken lock out.
 #[test]
 fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
-    let sessions = Manager {
-        open: Mutex::new(BTreeMap::new()),
-        telemetry: crate::telemetry::TelemetryCell::new(),
-        logging: crate::logging::LoggingCell::new(),
-        policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
-        startup: Mutex::new(None),
-        startup_load: Mutex::new(None),
-        cwd: None,
-        frontend: None,
-        overrides: Vec::new(),
-        announced: Mutex::new(BTreeSet::new()),
-        run_as: None,
-        at_once: false,
-        refreshes: Mutex::new(Vec::new()),
-        start_permissions: Mutex::default(),
-        closed: std::sync::Mutex::default(),
-    };
+    let sessions = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let panicked = std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                let _held = sessions.open.lock().expect("the registry");
+                let _held = sessions.inner.open.lock().expect("the registry");
                 panic!("a frontend panicked with the registry held");
             })
             .join()
@@ -322,23 +310,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
     let store = SessionStore::new(dir.path().join("store"));
     let open = Arc::new(store.create(new_session("/work")).expect("a session"));
     let id = open.meta().id.clone();
-    let sessions = Manager {
-        open: Mutex::new(BTreeMap::new()),
-        telemetry: crate::telemetry::TelemetryCell::new(),
-        logging: crate::logging::LoggingCell::new(),
-        policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
-        startup: Mutex::new(None),
-        startup_load: Mutex::new(None),
-        cwd: None,
-        frontend: None,
-        overrides: Vec::new(),
-        announced: Mutex::new(BTreeSet::new()),
-        run_as: None,
-        at_once: false,
-        refreshes: Mutex::new(Vec::new()),
-        start_permissions: Mutex::default(),
-        closed: std::sync::Mutex::default(),
-    };
+    let sessions = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let settled = Settled {
         store,
         left_behind: Vec::new(),
@@ -836,23 +808,7 @@ pub(crate) fn fresh(worktree: WorktreeChoice) -> Fresh {
 
 /// A manager with nothing open, on no directory of its own.
 fn manager() -> Manager {
-    Manager {
-        open: Mutex::new(BTreeMap::new()),
-        telemetry: crate::telemetry::TelemetryCell::new(),
-        logging: crate::logging::LoggingCell::new(),
-        policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
-        startup: Mutex::new(None),
-        startup_load: Mutex::new(None),
-        cwd: None,
-        frontend: None,
-        overrides: Vec::new(),
-        announced: Mutex::new(BTreeSet::new()),
-        run_as: None,
-        at_once: false,
-        refreshes: Mutex::new(Vec::new()),
-        start_permissions: Mutex::default(),
-        closed: std::sync::Mutex::default(),
-    }
+    Manager::with_policy(ProjectConfigPolicy::RequireTrust)
 }
 
 /// A session `sessions` opened in `dir`, with its first prompt deferred as
@@ -1403,11 +1359,12 @@ async fn a_new_session_refuses_an_effort_its_model_does_not_declare() {
 /// that stored it was.
 #[tokio::test]
 async fn a_resumed_session_is_opened_as_its_options_say() {
-    use crate::assemble::tests::{LEVELS, prepared_with, stored_with};
+    use crate::assemble::tests::{LEVELS, prepared_with, stored_in};
 
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
-    let (store, id) = stored_with(&dir, LEVELS, None).await;
+    let work = dir.to_str().expect("utf8");
+    let (store, id) = stored_in(work, &dir, LEVELS, None).await;
     let locked = store.lock_only(&id).expect("the lock");
     let forwarded = Arc::new(Recorded::default());
     let open = OpenOptions::headless()
@@ -1546,11 +1503,12 @@ async fn a_worktree_made_for_a_refused_attachment_is_discarded() {
 /// A resume is refused too, with nothing written to the session's log.
 #[tokio::test]
 async fn a_resume_with_an_attachment_the_model_does_not_take_writes_nothing() {
-    use crate::assemble::tests::{prepared_with, stored_with};
+    use crate::assemble::tests::{prepared_with, stored_in};
 
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
-    let (store, id) = stored_with(&dir, &without_pdf(), None).await;
+    let work = dir.to_str().expect("utf8");
+    let (store, id) = stored_in(work, &dir, &without_pdf(), None).await;
     let locked = store.lock_only(&id).expect("the lock");
     let log = locked.dir().join(servo_agent_core::EVENTS_FILE);
     let before = std::fs::read_to_string(&log).expect("the log");
@@ -1686,13 +1644,7 @@ fn each_manager_reads_config_under_its_own_overrides() {
     let under = |level: &str| {
         let item = ConfigOverride::parse(&format!("tui.bash_verbosity={level}"))
             .expect("a well-formed override");
-        Manager::with_startup(
-            None,
-            ProjectConfigPolicy::RequireTrust,
-            None,
-            None,
-            vec![item],
-        )
+        Manager::new(ProjectConfigPolicy::RequireTrust, vec![item])
     };
 
     // Neither is the default level.
@@ -1784,10 +1736,9 @@ async fn a_worktree_setting_written_before_the_first_send_decides_it() {
         ("false", true, "worktree", false),
         ("false", true, "theme", true),
     ] {
-        let mut sessions = manager();
         // An override beats every config file, so what is read again is this.
-        sessions.overrides =
-            vec![ConfigOverride::parse(&format!("worktree.auto={now}")).expect("an override")];
+        let auto = ConfigOverride::parse(&format!("worktree.auto={now}")).expect("an override");
+        let sessions = Manager::new(ProjectConfigPolicy::RequireTrust, vec![auto]);
         let opened = open_in(
             &sessions,
             &dir,
@@ -1875,8 +1826,9 @@ async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
     }
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
+    let work = dir.to_str().expect("utf8");
     let (store, id) =
-        crate::assemble::tests::stored_with(&dir, crate::assemble::tests::LEVELS, None).await;
+        crate::assemble::tests::stored_in(work, &dir, crate::assemble::tests::LEVELS, None).await;
     let log = dir
         .join("store/sessions")
         .join(id.to_string())
@@ -1924,15 +1876,11 @@ async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
 fn holding_a_load(dir: &std::path::Path) -> Manager {
     let sources = servo_agent_core::Sources::new(dir);
     let config = servo_agent_core::LoadedConfig::read(&sources).expect("a config");
-    let setup = config.prompt_setup();
-    let plugins = crate::plugins::register(
-        &setup.plugins,
-        &setup.pricing,
-        &sources,
-        crate::verbs::Load::Full,
-    )
-    .expect("the plugins register");
-    manager().holding(app::Startup { config, plugins })
+    let manager = manager();
+    manager
+        .start_from(config, None)
+        .expect("the plugins register");
+    manager
 }
 
 #[test]
@@ -1967,4 +1915,111 @@ fn a_plugin_toggle_drops_the_startup_load() {
 
     assert!(refused.is_err());
     assert!(sessions.take_startup().is_none());
+}
+
+#[test]
+fn a_toggle_of_a_trusted_project_walks_it_once_for_each_read() {
+    crate::checkouts::toggled(
+        "manager::tests::a_toggle_of_a_trusted_project_walks_it_once_for_each_read",
+        0,
+        || manager().toggle(None, "btw", false),
+        |toggled| {
+            assert!(toggled.result.expect("toggled").changed);
+            assert_eq!(toggled.btw, Some(serde_json::json!({ "disabled": true })));
+            assert_eq!(toggled.walks, 3);
+        },
+    );
+}
+
+#[test]
+fn a_toggle_is_refused_when_the_project_changes_before_it_is_checked() {
+    crate::checkouts::toggled(
+        "manager::tests::a_toggle_is_refused_when_the_project_changes_before_it_is_checked",
+        1,
+        || manager().toggle(None, "btw", false),
+        |toggled| {
+            let refused = toggled.result.expect_err("the project changed");
+            assert!(refused.message().contains("is not trusted"), "{refused}");
+            assert_eq!(toggled.btw, None, "nothing was written");
+        },
+    );
+}
+
+#[test]
+fn a_toggle_does_not_load_a_project_that_changed_after_it_was_checked() {
+    crate::checkouts::toggled(
+        "manager::tests::a_toggle_does_not_load_a_project_that_changed_after_it_was_checked",
+        2,
+        || manager().toggle(None, "btw", false),
+        |toggled| {
+            let refused = toggled.result.expect_err("the project changed");
+            let message = refused.message();
+            assert!(message.contains("is not trusted"), "{message}");
+            assert!(message.contains("did not load again"), "{message}");
+            let written = serde_json::json!({ "disabled": true });
+            assert_eq!(toggled.btw, Some(written), "the check had passed");
+        },
+    );
+}
+
+/// A manager for a surface that brings back `resume`, if anything.
+fn for_surface(resume: Option<ResumeTarget>) -> Manager {
+    let frontend = "tui".to_owned();
+    Manager::for_surface(Launch { frontend, resume }, Vec::new())
+}
+
+/// A manager for a surface in the main checkout of `checkouts`, which has to ask.
+fn asking(checkouts: &Checkouts) -> Manager {
+    let manager = for_surface(None);
+    let step = manager
+        .settle_project(&checkouts.sources(&checkouts.main()))
+        .expect("inspected");
+    assert!(matches!(step, StartupStep::Ask(_)), "{step:?}");
+    manager
+}
+
+/// The commands an answer hands the surface name the project's skill only when the plugins
+/// were registered for a trusted project.
+#[tokio::test]
+async fn an_answer_takes_effect_in_the_same_start() {
+    for (accept, walks) in [(true, 2), (false, 1)] {
+        let checkouts = Checkouts::untrusted();
+        let manager = asking(&checkouts);
+        let before = checkouts.walked();
+
+        let answer = manager.answer_startup(accept).await.expect("answered");
+
+        let commands = answer
+            .commands
+            .expect("the commands of the plugins left on");
+        assert!(answer.proceed);
+        assert_eq!(
+            commands
+                .iter()
+                .any(|command| command.name() == "from-project"),
+            accept
+        );
+        assert_eq!(checkouts.walked().0 - before.0, walks, "accept: {accept}");
+        let startup = manager
+            .take_startup()
+            .expect("what the first session opens with");
+        assert!(has_project_skill(&startup.plugins) == accept);
+        assert_eq!(startup.config.skipped().is_empty(), accept);
+    }
+}
+
+#[tokio::test]
+async fn an_answer_about_a_project_that_has_changed_is_refused() {
+    let checkouts = Checkouts::untrusted();
+    let manager = asking(&checkouts);
+
+    checkouts.edit_skill();
+    let refused = manager.answer_startup(true).await.expect_err("changed");
+
+    assert!(refused.to_string().contains("changed"), "{refused}");
+    assert!(checkouts.store().roots().expect("roots").is_empty());
+    let asked_with = manager.take_startup().expect("what the question waited on");
+    assert!(!has_project_skill(&asked_with.plugins));
+    assert!(!asked_with.config.skipped().is_empty());
+    assert_eq!(manager.policy(), ProjectConfigPolicy::IgnoreUntrusted);
 }

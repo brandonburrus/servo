@@ -45,6 +45,7 @@ impl SlashCommand for Effort {
         let info = session.reasoning();
         let level = args.trim();
         if level.is_empty() {
+            services.done();
             services.notice(NoticeKind::Feedback, &reasoning_readout(&info));
             return Ok(());
         }
@@ -55,13 +56,16 @@ impl SlashCommand for Effort {
             return Ok(());
         }
         match session.set_reasoning(Some(level)).await {
-            Ok(info) => services.notice(
-                NoticeKind::Feedback,
-                &match info.effort.as_deref() {
-                    Some(effort) => format!("The reasoning effort is now {effort}"),
-                    None => "No reasoning effort is set".to_owned(),
-                },
-            ),
+            Ok(info) => {
+                services.done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    &match info.effort.as_deref() {
+                        Some(effort) => format!("The reasoning effort is now {effort}"),
+                        None => "No reasoning effort is set".to_owned(),
+                    },
+                );
+            }
             Err(error) => {
                 services.notice(
                     NoticeKind::Feedback,

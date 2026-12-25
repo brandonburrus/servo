@@ -8,7 +8,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::builtins;
-use crate::testing::{Fake, Said, named};
+use crate::testing::{Fake, Said, does_its_work, named};
 
 /// A manager over a user config: it lists `entries`, answers a `get` with
 /// `value`, answers every write with `change` under the key it was given, or
@@ -770,5 +770,43 @@ fn a_config_key_ends_at_a_space_outside_its_quotes() {
         ("", "", ""),
     ] {
         assert_eq!(super::first_key(text), (key, rest), "{text}");
+    }
+}
+
+/// A value that was read is said in a line, and so is a write the file already held.
+#[tokio::test]
+async fn a_value_read_or_already_as_asked_is_work_done() {
+    let unchanged = ConfigManager {
+        change: written(ConfigApply::NextSession).with_changed(false),
+        ..ConfigManager::new()
+    };
+    for (args, manager) in [
+        ("get model.default", ConfigManager::new()),
+        ("unset tui.bash_verbosity", unchanged),
+    ] {
+        let surface = Said::config(Arc::new(manager));
+        assert!(
+            does_its_work("config", args, &surface, Fake::ready()).await,
+            "/config {args}: {:?}",
+            surface.said()
+        );
+    }
+}
+
+/// What the manager refuses is an error, and nothing was done before it.
+#[tokio::test]
+async fn a_value_the_manager_refuses_is_not_work_done() {
+    let commands = builtins();
+    let command = named(&commands, "config").expect("a command");
+    for args in ["get model.default", "set a b", "unset a"] {
+        let surface = Said::config(Arc::new(ConfigManager {
+            refusal: Some("the user config is not valid JSON".to_owned()),
+            ..ConfigManager::new()
+        }));
+        command
+            .run(args, &surface, Fake::ready())
+            .await
+            .expect_err("the manager refuses");
+        assert!(!surface.heard_done(), "/config {args}");
     }
 }

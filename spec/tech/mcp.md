@@ -433,13 +433,14 @@ servo mcp approve <name>
 - **`rm`** (aliases `remove`, `delete`) removes the entry from the given scope
   (default `user`); in project scope, from the nearest project file that defines
   it. A name the scope does not define is refused, naming where it is defined.
-- **`enable <name>`** and **`disable <name>`** (planned, `F170`) turn one server off and on. `disable` writes
+- **`enable <name>`** and **`disable <name>`** turn one server off and on. `disable` writes
   `mcp.servers.<name>.disabled = true` in the given scope (default `user`), and `enable` removes the key. A name that scope
   does not define exits `2`, naming the file that does. A disabled server registers no command, is not started, probed, or logged in,
   and still shadows a farther definition of its name. Its login is kept, and so is its approval, since the key is not part of the
   definition that is approved. `ls` shows it as `disabled`, and `tools` on it exits `1`. It applies to the next session or after `/reload`.
   In project scope the edit changes the project's content, as `add` and `rm` do, so the project has to be trusted again before
-  anything of it counts, the next `enable` included. The output says so and names `servo trust grant`. `disabled` is a boolean that every kind of
+  anything of it counts, the next `enable` included. The output says so and names `servo trust grant`. When a nearer
+  file's definition of the name is the one in effect, the output says which file that is. `disabled` is a boolean that every kind of
   server takes, and an older Servo refuses it as an unknown key. `/mcp` has no form of the two.
 - **`login`** runs the OAuth flow for an `http` or `sse` server; it is refused for
   a stdio server.

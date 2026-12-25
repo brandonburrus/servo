@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use servo_agent_e2e::common::agents::{Terminal, Workspace, says};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
@@ -535,4 +536,160 @@ fn a_resume_is_refused_when_the_sessions_directory_became_a_link() {
     assert!(said.contains("now leads through a link"), "{said}");
     assert!(said.contains(&*victim.to_string_lossy()), "{said}");
     assert_eq!(mock.requests().len(), 3, "the model was asked nothing more");
+}
+
+/// Two worktrees Servo made, one with work that is not committed, seen from the
+/// repository by `servo worktree`.
+fn two_worktrees(work: &Workspace, mock: &Mock) -> (PathBuf, PathBuf) {
+    work.succeeds(mock, &["trust", "grant"]);
+    work.succeeds(mock, &["run", "--worktree=clean", "one"]);
+    work.succeeds(mock, &["run", "--worktree=dirty", "two"]);
+    let rows = worktrees(work, mock);
+    let path = |name: &str| {
+        let row = rows
+            .iter()
+            .find(|row| {
+                row["path"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with(name))
+            })
+            .unwrap_or_else(|| panic!("no {name} in {rows:?}"));
+        PathBuf::from(row["path"].as_str().expect("a path"))
+    };
+    let (clean, dirty) = (path("clean"), path("dirty"));
+    std::fs::write(dirty.join("notes.txt"), "unsaved\n").expect("a file");
+    (clean, dirty)
+}
+
+fn worktrees(work: &Workspace, mock: &Mock) -> Vec<serde_json::Value> {
+    let listed = work.succeeds(mock, &["worktree", "ls", "--json"]);
+    serde_json::from_slice(&listed.stdout).expect("a list")
+}
+
+fn text(output: &Output) -> (String, String) {
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn worktrees_are_listed_and_a_clean_one_is_removed_without_asking() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("one"), says("two")]);
+    let (clean, dirty) = two_worktrees(&work, &mock);
+
+    let rows = worktrees(&work, &mock);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["main"], true);
+    assert_eq!(rows[0]["created_by_servo"], false);
+    let row = |path: &Path| {
+        rows.iter()
+            .find(|row| row["path"] == path.to_str().expect("utf8"))
+            .expect("a row")
+    };
+    assert_eq!(row(&dirty)["dirty"], 1);
+    assert_eq!(row(&dirty)["created_by_servo"], true);
+    assert_eq!(row(&dirty)["session"], serde_json::Value::Null);
+    let (table, _) = text(&work.succeeds(&mock, &["worktree", "ls"]));
+    assert!(table.starts_with("PATH"), "{table}");
+
+    let agent = |args: &[&str]| {
+        let mut command = work.command(&mock);
+        command.env("SERVO_BASH", "1").args(args);
+        command.output().expect("servo runs")
+    };
+    assert!(agent(&["worktree", "ls"]).status.success());
+    let refused = agent(&["worktree", "rm", "clean", "--yes"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+
+    // Work a flag has not been shown is not agreed away.
+    let lossy = work.servo(&mock, &["worktree", "rm", "dirty", "--yes"]);
+    let (said, why) = text(&lossy);
+    assert_eq!(lossy.status.code(), Some(2), "{why}");
+    assert!(said.contains("notes.txt"), "{said}");
+    assert!(why.contains("1 uncommitted file"), "{why}");
+    // Without a terminal there is nobody to ask.
+    let unasked = work.servo(&mock, &["worktree", "rm", "clean"]);
+    assert_eq!(unasked.status.code(), Some(2), "{unasked:?}");
+    assert!(clean.exists() && dirty.exists());
+
+    let (said, _) = text(&work.succeeds(&mock, &["worktree", "rm", "clean", "--yes"]));
+    assert!(said.contains("Removed"), "{said}");
+    assert!(!clean.exists());
+    assert_eq!(worktrees(&work, &mock).len(), 2);
+}
+
+#[test]
+fn a_removal_is_asked_about_on_a_terminal_and_anything_but_yes_keeps_it() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("one"), says("two")]);
+    let (_, dirty) = two_worktrees(&work, &mock);
+    let ask = || {
+        let mut command = work.command(&mock);
+        command.args(["worktree", "rm", "dirty"]);
+        let terminal = Terminal::start(&command);
+        terminal.wait_for("? [y/N]");
+        assert!(terminal.text().contains("notes.txt"), "{}", terminal.text());
+        terminal
+    };
+
+    let mut kept = ask();
+    kept.enter("");
+    kept.wait_for("Nothing was removed");
+    kept.wait_to_end();
+    assert!(dirty.exists());
+
+    let mut removed = ask();
+    removed.enter("y");
+    removed.wait_for("Removed");
+    removed.wait_to_end();
+    assert!(!dirty.exists());
+}
+
+#[test]
+fn a_worktree_servo_may_not_remove_is_refused_and_says_why() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("one"), says("two")]);
+    let (clean, _) = two_worktrees(&work, &mock);
+    let code = |args: &[&str]| {
+        let output = work.servo(&mock, args);
+        (output.status.code(), text(&output).1)
+    };
+
+    let main = work.project.to_str().expect("utf8");
+    let (status, why) = code(&["worktree", "rm", main]);
+    assert_eq!(status, Some(1), "{why}");
+    assert!(why.contains("main checkout"), "{why}");
+    let (status, why) = code(&["worktree", "rm", "nothing"]);
+    assert_eq!(status, Some(2), "{why}");
+
+    let mut inside = work.command(&mock);
+    inside
+        .current_dir(&clean)
+        .args(["worktree", "rm", "clean", "--yes"]);
+    let inside = inside.output().expect("servo runs");
+    assert_eq!(inside.status.code(), Some(2), "{inside:?}");
+
+    let (status, why) = code(&[
+        "-c",
+        "hooks.handlers=[{\"event\":\"worktree_remove\",\"type\":\"command\",\"command\":\"/bin/true\"}]",
+        "worktree",
+        "rm",
+        "clean",
+        "--yes",
+    ]);
+    assert_eq!(status, Some(1), "{why}");
+    assert!(why.contains("/worktree rm"), "{why}");
+    let (status, why) = code(&["-c", "worktree.disabled=true", "worktree", "ls"]);
+    assert_eq!(status, Some(2), "{why}");
+    assert!(why.contains("worktree plugin is off"), "{why}");
+    assert!(clean.exists());
+
+    let mut outside = work.command(&mock);
+    outside
+        .current_dir(work.project.parent().expect("a parent"))
+        .args(["worktree", "ls"]);
+    let outside = outside.output().expect("servo runs");
+    assert_eq!(outside.status.code(), Some(2), "{outside:?}");
 }

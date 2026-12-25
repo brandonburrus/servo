@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::palette::Theme;
+use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
     BuildInfo, CommandDoc, Completion, ConfigAdmin, Error, FrontendServices, ListFilter,
     NoticeKind, PickItem, Result, SessionHandle, SessionMeta, SlashCommand, SlashCommandEntry,
@@ -21,7 +22,7 @@ use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::keymap::{Key, KeyAction};
 use crate::list;
-use crate::resume::{self, Named};
+use crate::seen;
 use crate::view::MARK;
 
 /// The commands this surface contributes, in the order `/help` lists them.
@@ -730,12 +731,14 @@ fn explained_at(docs: &[CommandDoc], name: &str, width: Option<usize>) -> String
         .collect();
     let wanted = words.join(" ");
     let Some(first) = words.first() else {
+        seen::refused();
         return format!("There is no command named /{wanted}; /help lists the ones this build has");
     };
     let Some(top) = docs
         .iter()
         .find(|doc| doc.name == *first || doc.aliases.contains(first))
     else {
+        seen::refused();
         return format!("There is no command named /{wanted}; /help lists the ones this build has");
     };
     let mut chain: Vec<&CommandDoc> = vec![top];
@@ -748,6 +751,7 @@ fn explained_at(docs: &[CommandDoc], name: &str, width: Option<usize>) -> String
         else {
             let parent_path = canonical_path(&chain);
             let shown = format!("{parent_path} {}", words[at..].join(" "));
+            seen::refused();
             return format!(
                 "There is no subcommand named {shown}; /help {parent_path} lists the ones it has"
             );
@@ -919,7 +923,9 @@ impl SlashCommand for Copy {
             1 => " One control character was left out.".to_owned(),
             count => format!(" {count} control characters were left out."),
         };
-        match clipboard::copy(&text).await.map_err(Error::Other)? {
+        let copied = clipboard::copy(&text).await.map_err(Error::Other)?;
+        seen::done();
+        match copied {
             Copied::Tool(program) => {
                 services.notice(
                     NoticeKind::Feedback,
@@ -999,7 +1005,7 @@ impl SlashCommand for Resume {
             _ => match resume::named(&stored.entries, line) {
                 Named::Id(id) => Some(id.to_owned()),
                 Named::Several(matched) => stored.pick(services, matched).await?,
-                Named::Nothing => {
+                _ => {
                     services.notice(
                         NoticeKind::Feedback,
                         &format!("No session's title matches `{line}`"),
@@ -1534,6 +1540,7 @@ async fn adopt(
     services
         .set_theme(theme)
         .map_err(|error| format!("The theme could not be applied: {error}"))?;
+    seen::done();
     let mut said = format!("The theme is now {name}");
     if let Some(by) = &list.overridden_by {
         let _ = write!(
@@ -1608,6 +1615,15 @@ impl SlashCommand for Quit {
     }
 }
 
+/// Whether `line` is the command that leaves, under any of its names. One that has
+/// arguments is not: `/quit help` asks for its page.
+pub(crate) fn leaves(line: &str) -> bool {
+    line.trim_end().strip_prefix('/').is_some_and(|name| {
+        let name = name.to_lowercase();
+        Quit.name() == name || Quit.aliases().contains(&&*name)
+    })
+}
+
 /// What a session or a listing wanted said before it is shown, as the warnings
 /// they are. They are bare text, so printing them as Markdown would show them in
 /// the plain voice of a command's output instead of the surface's own.
@@ -1621,4 +1637,4 @@ fn say_warnings(services: &dyn FrontendServices, warnings: &[servo_agent_sdk::Wa
 pub(crate) mod testing;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

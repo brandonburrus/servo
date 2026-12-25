@@ -43,6 +43,7 @@ impl SlashCommand for Reload {
                 if let Some(surfaces) = services.surfaces() {
                     install_surfaces(services, surfaces.as_ref(), &session);
                 }
+                services.done();
                 services.notice(
                     NoticeKind::Feedback,
                     "Reloaded config, plugins, and the system prompt",

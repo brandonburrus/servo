@@ -13,7 +13,7 @@ use servo_agent_core::ProjectConfigPolicy;
 
 use crate::args::{
     self, Access, Command, ConfigArgs, Fail, HelpTopic, McpArgs, PluginArgs, SandboxArgs,
-    SecretArgs, SecretSub, SkillArgs, TrustArgs,
+    SecretArgs, SecretSub, SkillArgs, TrustArgs, WorktreeArgs,
 };
 
 /// Whether a verb is available to a bash tool call.
@@ -33,6 +33,9 @@ pub(crate) enum Denial {
     SessionResume,
     Secret,
     Trust,
+    WorktreeRm,
+    PermissionsCheck,
+    SessionMove,
     Config,
     PluginToggle,
     McpAdmin,
@@ -66,6 +69,18 @@ impl Denial {
             Self::Trust => Fail::new(
                 "servo trust is not available from a bash tool call",
                 "ask a person to trust or revoke a project",
+            ),
+            Self::WorktreeRm => Fail::new(
+                "servo worktree rm is not available from a bash tool call",
+                "ask a person to remove worktrees; servo worktree ls lists them",
+            ),
+            Self::PermissionsCheck => Fail::new(
+                "servo permissions is not available from a bash tool call",
+                "ask a person what the permission rules would decide",
+            ),
+            Self::SessionMove => Fail::new(
+                "servo session move is not available from a bash tool call",
+                "ask a person to move the session; it decides which files the session gets",
             ),
             Self::Config => Fail::new(
                 "servo config is not available from a bash tool call",
@@ -227,6 +242,14 @@ const USER_CONFIG: Needs = Needs {
     writes_config: true,
     ..NOTHING
 };
+/// A worktree is the person's own, so an untrusted project's settings are left out.
+const WORKTREE_ADMIN: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Listing);
+/// A check reads config as a session in this folder would, an untrusted project's
+/// restrictions included, and may have to resolve files.
+const PERMISSION_CHECK: Needs = Needs {
+    runtime: true,
+    ..under(ProjectConfigPolicy::SkipUntrusted, Load::Listing)
+};
 /// `servo doctor` collects every plugin problem itself instead of loading a set.
 const DIAGNOSIS: Needs = Needs {
     trust: Trust::Under(ProjectConfigPolicy::SkipUntrusted),
@@ -258,6 +281,10 @@ const BUDGETING: Option<Owner> = Some(Owner {
 const MCP: Option<Owner> = Some(Owner {
     id: "mcp",
     off: None,
+});
+const WORKTREE: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_worktree::ID,
+    off: Some("the worktree plugin is off, so servo lists and removes no worktrees"),
 });
 const SANDBOX: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_sandbox::PLUGIN_ID,
@@ -314,7 +341,7 @@ pub(crate) static BARE: Verb = Verb {
     aliases: &[],
     topic: HelpTopic::Root,
     access: denied(Denial::Interactive),
-    parse: |_| Ok(Command::Tui { permissions: None }),
+    parse: |_| Ok(Command::Tui(args::TerminalArgs::default())),
     help: args::ROOT_HELP,
     needs: SURFACE,
     plugin: None,
@@ -364,6 +391,61 @@ pub(crate) const VERBS: &[Verb] = &[
         parse: |line| args::group(line, "status", &["json"]),
         help: args::TRUST_HELP,
         needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "worktree",
+        aliases: &[],
+        topic: HelpTopic::Worktree,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::WORKTREE_HELP,
+        needs: WORKTREE_ADMIN,
+        plugin: WORKTREE,
+    },
+    Verb {
+        parent: HelpTopic::Worktree,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::WorktreeLs,
+        access: ALLOWED,
+        parse: |line| args::json_only(line, |json| Command::Worktree(WorktreeArgs::Ls { json })),
+        help: args::WORKTREE_LS_HELP,
+        needs: WORKTREE_ADMIN,
+        plugin: WORKTREE,
+    },
+    Verb {
+        parent: HelpTopic::Worktree,
+        name: "rm",
+        aliases: REMOVE,
+        topic: HelpTopic::WorktreeRm,
+        access: denied(Denial::WorktreeRm),
+        parse: args::worktree_rm,
+        help: args::WORKTREE_RM_HELP,
+        needs: WORKTREE_ADMIN,
+        plugin: WORKTREE,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "permissions",
+        aliases: &[],
+        topic: HelpTopic::Permissions,
+        access: denied(Denial::PermissionsCheck),
+        parse: |line| args::group(line, "check", &[]),
+        help: args::PERMISSIONS_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Permissions,
+        name: "check",
+        aliases: &[],
+        topic: HelpTopic::PermissionsCheck,
+        access: denied(Denial::PermissionsCheck),
+        parse: args::permissions_check,
+        help: args::PERMISSIONS_CHECK_HELP,
+        needs: PERMISSION_CHECK,
         plugin: None,
     },
     Verb {
@@ -500,6 +582,17 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Session,
+        name: "move",
+        aliases: &[],
+        topic: HelpTopic::SessionMove,
+        access: denied(Denial::SessionMove),
+        parse: args::session_move,
+        help: args::SESSION_MOVE_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Session,
         name: "rename",
         aliases: &[],
         topic: HelpTopic::SessionRename,
@@ -614,8 +707,19 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::TrustRevoke,
         access: denied(Denial::Trust),
-        parse: |line| args::no_arguments(line, Command::Trust(TrustArgs::Revoke)),
+        parse: args::trust_revoke_args,
         help: args::TRUST_REVOKE_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Trust,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::TrustLs,
+        access: denied(Denial::Trust),
+        parse: |line| args::json_only(line, |json| Command::Trust(TrustArgs::Ls { json })),
+        help: args::TRUST_LS_HELP,
         needs: NOTHING,
         plugin: None,
     },
@@ -727,6 +831,28 @@ pub(crate) const VERBS: &[Verb] = &[
         parse: |line| args::mcp_named(line, |name| McpArgs::Approve { name }),
         help: args::MCP_APPROVE_HELP,
         needs: MCP_APPROVE,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "enable",
+        aliases: &[],
+        topic: HelpTopic::McpEnable,
+        access: denied(Denial::McpAdmin),
+        parse: args::mcp_enable,
+        help: args::MCP_ENABLE_HELP,
+        needs: MCP_EDIT,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "disable",
+        aliases: &[],
+        topic: HelpTopic::McpDisable,
+        access: denied(Denial::McpAdmin),
+        parse: args::mcp_disable,
+        help: args::MCP_DISABLE_HELP,
+        needs: MCP_EDIT,
         plugin: MCP,
     },
     Verb {
@@ -869,9 +995,12 @@ pub(crate) fn overrides_refused() -> Fail {
 /// Refuse a denied verb path from the raw command line, before argument
 /// parsing can answer with help or usage that names hidden sub-commands.
 ///
-/// Only root options (`-c key=value`, `-cvalue`) may precede the verb. Once a
-/// word resolves through [`VERBS`], a denied verb stops the scan immediately;
-/// an unknown spelling or a flag leaves parsing to report the usage error.
+/// Only the root options that apply to any verb (`-c key=value`, `-cvalue`) may
+/// precede the verb. `--cwd` there is refused whatever follows: a permission entry
+/// about `servo run` reads the words a command starts with, and this would hide
+/// them. Once a word resolves through [`VERBS`], a denied verb stops the scan
+/// immediately; an unknown spelling or a flag leaves parsing to report the usage
+/// error.
 pub(crate) fn denied_before_parse(access: Access, args: &[OsString]) -> Option<Fail> {
     if access != Access::AgentBash {
         return None;
@@ -887,12 +1016,15 @@ pub(crate) fn denied_before_parse(access: Access, args: &[OsString]) -> Option<F
                 options_ended = true;
                 continue;
             }
+            if word == "--cwd" || word.starts_with("--cwd=") {
+                return Some(crate::args::cwd_refused());
+            }
             if word == "-c" {
                 args.get(index)?;
                 index += 1;
                 continue;
             }
-            if word.starts_with("-c") && word.len() > 2 {
+            if word.starts_with("-c") {
                 continue;
             }
             if word.starts_with('-') {

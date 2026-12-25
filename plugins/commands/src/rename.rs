@@ -45,10 +45,13 @@ impl SlashCommand for Rename {
         // A name is a record in the log, not a turn, so it is not held back for
         // the running one: a person names a session while it works.
         match session.rename(name).await {
-            Ok(()) => services.notice(
-                NoticeKind::Feedback,
-                &format!("The session is now named {name}"),
-            ),
+            Ok(()) => {
+                services.done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("The session is now named {name}"),
+                );
+            }
             Err(error) => services.notice(
                 NoticeKind::Feedback,
                 &format!("The session could not be renamed: {error}"),

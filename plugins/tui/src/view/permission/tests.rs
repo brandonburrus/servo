@@ -274,6 +274,7 @@ fn the_field_being_typed_is_always_on_screen() {
         }
         settle(&mut app);
         choose(&mut app, 3);
+        drawn(&mut app, width, height);
         press(&mut app, KeyCode::Down);
         type_in(&mut app, " Z");
         let screen = drawn(&mut app, width, height);

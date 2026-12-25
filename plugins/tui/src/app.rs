@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
 use crate::files::Index;
+use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -37,7 +38,9 @@ use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
+use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
+use modal::Modal;
 
 /// How much of a running command's output is kept to draw.
 ///
@@ -873,6 +876,8 @@ pub(crate) enum Action {
     Edit,
     /// Stop the turn that is running.
     Interrupt,
+    /// Stop the command that is running.
+    Cancel,
     /// Leave, or ask first when that would end something.
     Quit,
     /// Answer the approval request on screen.
@@ -905,6 +910,119 @@ const FILES_FRESH: Duration = Duration::from_secs(5);
 /// How long a box stands before `Enter` answers it. It arrives when the command
 /// says, not the reader, so a key already on its way must not approve anything.
 pub(crate) const SETTLE: Duration = Duration::from_millis(500);
+
+/// What has the keyboard: the first of these that is up. One that another is in front of
+/// is off the screen, so what a command waits at hides everything that grants something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Front {
+    Startup,
+    Modal,
+    Approval,
+    Leaving,
+    Permission,
+    Question,
+    Agents,
+    ForceStop,
+    Aside,
+    Prompt,
+}
+
+/// Since when a box has been one that a key can mark or answer: the one rule for
+/// everything that comes up and takes a key.
+///
+/// Keys are read in the order they were typed, but not always as they are typed: none is
+/// until the terminal has answered what it was asked. So when a key is read says nothing of
+/// when it was typed. It was typed at a box only if it is read after the reader found
+/// nothing left to read with that box on screen, and [`SETTLE`] is counted from then.
+#[derive(Debug, Default)]
+pub(crate) struct Standing {
+    drawn: bool,
+    since: Option<Instant>,
+    /// Whether the surface was told that the box takes keys.
+    told: bool,
+}
+
+impl Standing {
+    /// A frame showed the box.
+    pub(crate) fn drawn(&mut self) {
+        self.drawn = true;
+    }
+
+    /// The reader has nothing left to read.
+    pub(crate) fn caught_up(&mut self) {
+        if self.drawn {
+            self.since.get_or_insert_with(Instant::now);
+        }
+    }
+
+    /// Whether a key read now was typed with the box on screen.
+    pub(crate) fn seen(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// Whether the box has also stood long enough to have been read.
+    pub(crate) fn settled(&self) -> bool {
+        self.since.is_some_and(|at| at.elapsed() >= SETTLE)
+    }
+
+    /// Whether the box has come to take keys since this was last asked: true once, for the
+    /// frame that shows it.
+    fn comes_to_settle(&mut self) -> bool {
+        self.settled() && !std::mem::replace(&mut self.told, true)
+    }
+
+    /// As if the box had been on screen for long enough to have been read.
+    #[cfg(test)]
+    pub(crate) fn stand(&mut self) {
+        self.drawn = true;
+        self.since = Some(Instant::now() - SETTLE);
+    }
+}
+
+/// What a typed `!` line gives the shell to run.
+fn shell_command(line: &str) -> &str {
+    line.strip_prefix('!').unwrap_or(line).trim()
+}
+
+/// The command a typed `/` or `!` line runs, short enough for a remark about it.
+fn named(line: &str) -> String {
+    match line.starts_with('/') {
+        true => plain(line.split_whitespace().next().unwrap_or_default()),
+        false => crate::view::clip(&plain(line), 24),
+    }
+}
+
+/// Why lines were not sent when what went wrong is printed right above the notice.
+pub(crate) const ERROR_ABOVE: &str = "of the error above";
+
+/// Where lines that were not sent went back to.
+enum Place {
+    Prompt,
+    /// The input history, and the key whose next press brings the newest of them back.
+    History(Option<String>),
+}
+
+/// What is said of `count` lines, commands or messages, that will not be sent: that they
+/// were not, `why`, and the `place` they went back to.
+fn unsent_notice(count: usize, command: bool, why: Option<&str>, place: Place) -> String {
+    let what = match (command, count) {
+        (true, 1) => "command was not run",
+        (true, _) => "commands were not run",
+        (false, 1) => "message was not sent",
+        (false, _) => "messages were not sent",
+    };
+    let because = why.map(|why| format!(" because {why}")).unwrap_or_default();
+    let (they_are, them) = match count {
+        1 => ("it is", "it"),
+        _ => ("they are", "them"),
+    };
+    let place = match place {
+        Place::Prompt => format!("{they_are} back in the prompt"),
+        Place::History(None) => format!("{they_are} in input history"),
+        Place::History(Some(key)) => format!("{key} brings {them} back from input history"),
+    };
+    format!("{count} {what}{because}; {place}")
+}
 
 /// `text` on one line, with nothing in it a terminal would act on and no run of
 /// spaces to push what follows onto a row of its own.
@@ -945,7 +1063,7 @@ pub(crate) struct Approval {
     /// What each choice answers, in the order they are drawn.
     decisions: Vec<ApprovalDecision>,
     pub(crate) pick: usize,
-    opened: Instant,
+    standing: Standing,
     /// How many choices the last draw showed. Until one has, only the first,
     /// which refuses: a choice nobody could read is not one to take.
     pub(crate) shown: std::cell::Cell<usize>,
@@ -1040,7 +1158,7 @@ impl Approval {
             question: StartupQuestion::new(title, question, choices),
             decisions,
             pick: 0,
-            opened: Instant::now(),
+            standing: Standing::default(),
             shown: std::cell::Cell::new(1),
             viewed: std::cell::Cell::new(command.is_none()),
             command,
@@ -1110,6 +1228,7 @@ pub(crate) struct Question {
     pub(crate) selected: Vec<bool>,
     /// Whether the person just tried to submit without an answer.
     pub(crate) blank: bool,
+    standing: Standing,
 }
 
 impl Question {
@@ -1135,6 +1254,7 @@ impl Question {
             pick: 0,
             selected,
             blank: false,
+            standing: Standing::default(),
         }
     }
 
@@ -1212,8 +1332,18 @@ pub(crate) struct App {
     /// being opened. Apart from [`Status`], which is the session's and decides
     /// what a key does.
     pub(crate) activity: Option<String>,
-    /// A command that can be cancelled is running, and takes every other key.
+    /// The lines handed to the running turn that the session has not said it took,
+    /// oldest first.
+    pub(crate) handed: Vec<Line>,
+    /// Whether a command, or the skills of a line, are at work beside the loop.
+    pub(crate) running: bool,
+    /// Whether that is a command that `Esc` cancels, and has not been asked to stop yet.
     pub(crate) cancellable: bool,
+    /// The line that is sent once the session is where it belongs, which `Esc` takes back.
+    pub(crate) placing: Option<String>,
+    /// Whether the line read last was let go from the ones that waited, so that the person
+    /// may be writing another when what it asks for comes up.
+    pub(crate) released: bool,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -1240,14 +1370,14 @@ pub(crate) struct App {
     pub(crate) placed: bool,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
+    /// The lines sent that could not go yet.
+    pub(crate) waiting: Held,
     /// The Ctrl and Alt keys the terminal says are down right now, which only a
     /// terminal that reports a modifier key on its own ever fills in.
     pub(crate) held: Vec<ModifierKeyCode>,
     /// The keys the surface answers, which a person's `keybinds.json` laid over the
     /// defaults. The surface that owns this app hands it the one it loaded.
     pub(crate) keymap: Arc<Keymap>,
-    /// The `/keybinds` screen, while it has the keyboard.
-    pub(crate) keybinds: Option<crate::keybinds::Editor>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
     /// The commands a line can name, as the completion list offers them.
@@ -1267,6 +1397,11 @@ pub(crate) struct App {
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
+    /// The line read last, as it was typed: what goes back when it cannot be sent.
+    sending: Option<Line>,
+    /// Whether the person has sent a line with this on screen. One that was sent while the
+    /// session was opening goes to it all the same, and says nothing of what they have read.
+    seen: bool,
     /// The directory the session runs in, which is where mentions are read from.
     /// Empty until the session says, and while it is nothing is scanned.
     pub(crate) workspace: PathBuf,
@@ -1292,16 +1427,21 @@ pub(crate) struct App {
     /// walk and a deletion alike, without any of them knowing about the list. It is
     /// closed for the one mention it was closed on, so the next one still offers.
     closed: Option<(u64, usize)>,
-    /// The list a command is asking the person to choose from, while it waits.
-    pub(crate) picker: Option<crate::picker::Picker>,
+    /// What a command waits for the person at. Nothing else is drawn that takes a key
+    /// while it is up, so an `Enter` meant for a list never grants anything.
+    modal: Option<Modal>,
+    /// Whether the person has left, so that nobody answers a command any more.
+    unattended: bool,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<crate::aside::Aside>,
-    /// The page a command is showing until the person closes it, while it waits.
-    pub(crate) page: Option<crate::pager::Pager>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
-    /// Which startup choice the reader is on.
-    pub(crate) startup_pick: usize,
+    /// Which startup choice is marked. None is until an arrow marks one: the question
+    /// can come up under a line being typed, and an `Enter` meant for that line must
+    /// find nothing to take.
+    pub(crate) startup_pick: Option<usize>,
+    /// Since when a key can mark or take a startup choice.
+    pub(crate) startup_standing: Standing,
     /// Whether the surface is done.
     pub(crate) quit: bool,
     /// Whether the person asked to leave, which the loop answers: only the session
@@ -1321,9 +1461,9 @@ pub(crate) struct App {
     /// Whether the pop-up asking to force-stop them is open.
     /// It is modal: it takes every key, so Ctrl+C closes it and interrupts nothing.
     pub(crate) force_stop: bool,
-    /// Whether the last draw actually showed the force-stop question, so Enter
-    /// cannot confirm a prompt the reader has not seen.
-    pub(crate) force_stop_shown: bool,
+    /// Since when `Enter` can confirm it. A terminal too small to show it never starts
+    /// this.
+    force_stop_standing: Standing,
     /// Where the box that took the field's place started on the last draw.
     answer_top: Option<u16>,
 }
@@ -1411,7 +1551,11 @@ impl App {
             palette: Palette::default(),
             plugin_status: None,
             activity: None,
+            handed: Vec::new(),
+            running: false,
             cancellable: false,
+            placing: None,
+            released: false,
             scroll: 0,
             bottom: 0,
             window: 0,
@@ -1419,9 +1563,9 @@ impl App {
             viewport: 0,
             placed: false,
             submit_while_running: SubmitWhileRunning::default(),
+            waiting: Held::default(),
             held: Vec::new(),
             keymap: Arc::new(Keymap::default()),
-            keybinds: None,
             commands: CommandLevel::default(),
             candidates: Vec::new(),
             offered: Offered::default(),
@@ -1430,16 +1574,19 @@ impl App {
             attached: None,
             skill_marks: Vec::new(),
             unsent: None,
+            sending: None,
+            seen: false,
             workspace: PathBuf::new(),
             scan: None,
             scanned: None,
             walk: None,
             closed: None,
-            picker: None,
+            modal: None,
+            unattended: false,
             aside: None,
-            page: None,
             startup: None,
-            startup_pick: 0,
+            startup_pick: None,
+            startup_standing: Standing::default(),
             quit: false,
             leave: false,
             leaving: None,
@@ -1448,7 +1595,7 @@ impl App {
             ticks: 0,
             adornment_ticks: 0,
             force_stop: false,
-            force_stop_shown: false,
+            force_stop_standing: Standing::default(),
             answer_top: None,
         }
     }
@@ -1460,9 +1607,7 @@ impl App {
         let mut changed = self.background_jobs != count;
         self.background_jobs = count;
         if count == 0 {
-            changed |= self.force_stop || self.force_stop_shown;
-            self.force_stop = false;
-            self.force_stop_shown = false;
+            changed |= std::mem::take(&mut self.force_stop);
         }
         changed
     }
@@ -1483,6 +1628,12 @@ impl App {
     /// A box that was closed first has nothing to show it in: the loop drops the
     /// reply with the box, so this is only reached by one that raced the close.
     pub(crate) fn landed(&mut self, reply: servo_agent_sdk::Result<String>) {
+        // The command that floated the box has done its work once it is answered.
+        let ending = match reply {
+            Ok(_) => Ending::Done,
+            Err(_) => Ending::Failed,
+        };
+        self.ended(Work::Command, ending);
         if let Some(open) = &mut self.aside {
             open.answer(reply);
         }
@@ -1494,6 +1645,29 @@ impl App {
         self.aside.is_some()
     }
 
+    /// Take over what is the person's rather than the session's from the app this one goes
+    /// up in place of.
+    pub(crate) fn take_over(&mut self, from: &mut Self) {
+        // Including any key they moved in this surface.
+        self.keymap = Arc::clone(&from.keymap);
+        self.history = std::mem::replace(&mut from.history, History::at(None));
+        self.input = std::mem::take(&mut from.input);
+        self.unsent = from.unsent.take();
+        self.sending = from.sending.take();
+        self.closed = from.closed;
+        // Whoever is asked whether to leave is asked still.
+        self.leave = from.leave;
+        self.leaving = from.leaving.take();
+        self.waiting = std::mem::take(&mut from.waiting);
+        self.held = std::mem::take(&mut from.held);
+        self.adornment_ticks = from.adornment_ticks;
+        if !from.seen {
+            self.conversation
+                .take_startup_warnings(&mut from.conversation);
+        }
+        self.refresh_files();
+    }
+
     /// Put `question` in the prompt slot until it is answered.
     pub(crate) fn asking(&mut self, mut question: StartupQuestion) {
         Conversation::safe(&mut question.detail);
@@ -1502,40 +1676,89 @@ impl App {
             Conversation::safe(choice);
         }
         self.startup = Some(question);
-        self.startup_pick = 0;
+        self.startup_pick = None;
+        self.startup_standing = Standing::default();
     }
 
-    /// Move the startup choice, wrapping at either end.
-    pub(crate) fn startup_move(&mut self, down: bool) {
-        let Some(question) = &self.startup else {
+    /// Mark the startup choice below, or the one above, wrapping at either end: with none
+    /// marked, the first going down and the last going up.
+    fn mark_startup(&mut self, down: bool) {
+        let choices = self.startup.as_ref().map(|question| &question.choices);
+        let Some(last) = choices.and_then(|choices| choices.len().checked_sub(1)) else {
             return;
         };
-        let count = question.choices.len();
-        if count == 0 {
-            return;
+        self.startup_pick = Some(match (self.startup_pick, down) {
+            (Some(pick), true) if pick < last => pick + 1,
+            (_, true) => 0,
+            (Some(pick), false) if pick > 0 => pick - 1,
+            (_, false) => last,
+        });
+    }
+
+    /// What the terminal said while the startup question is up, and the answer it gave:
+    /// `true` takes the first choice and `false` declines. An answer takes it down.
+    ///
+    /// Only a key marks a choice. The wheel does not, as it does not over an approval:
+    /// a scroll nobody meant must not change what `Enter` grants.
+    ///
+    /// What is typed is the next prompt's, since the question can come up in the middle
+    /// of one: it goes on into the draft, which is there again after the answer.
+    pub(crate) fn answer_startup(&mut self, event: &crossterm::event::Event) -> Option<bool> {
+        let answer = match event {
+            crossterm::event::Event::Key(key) => self.startup_key(key),
+            crossterm::event::Event::Paste(text) => {
+                self.input.paste(text);
+                None
+            }
+            _ => None,
+        }?;
+        self.startup = None;
+        self.startup_pick = None;
+        Some(answer)
+    }
+
+    fn startup_key(&mut self, key: &KeyEvent) -> Option<bool> {
+        self.track_modifiers(key);
+        if key.kind == KeyEventKind::Release {
+            return None;
         }
-        self.startup_pick = if down {
-            (self.startup_pick + 1) % count
-        } else {
-            (self.startup_pick + count - 1) % count
+        let Some(action) = self.keymap.startup(key) else {
+            self.write_beneath(key);
+            return None;
         };
+        match action {
+            // Declining grants nothing, so it need not wait to be meant.
+            KeyAction::PickerCancel => return Some(false),
+            // Until it has stood long enough to be read, an arrow and an `Enter` are the
+            // ones meant for what was on screen before it.
+            _ if !self.startup_standing.settled() => {}
+            KeyAction::ApprovalChoose => return self.startup_pick.map(|pick| pick == 0),
+            KeyAction::ApprovalNext => self.mark_startup(true),
+            KeyAction::ApprovalPrevious => self.mark_startup(false),
+            _ => {}
+        }
+        None
     }
 
-    /// Move the startup choice one notch of the wheel, stopping at either end.
-    pub(crate) fn startup_wheel(&mut self, down: bool) {
-        let last = self
-            .startup
-            .as_ref()
-            .map_or(0, |question| question.choices.len().saturating_sub(1));
-        self.startup_pick = match down {
-            true => (self.startup_pick + 1).min(last),
-            false => self.startup_pick.saturating_sub(1),
-        };
-    }
-
-    /// The choice the reader picked, the first being acceptance.
-    pub(crate) fn startup_choice(&self) -> Option<bool> {
-        self.startup.as_ref().map(|_| self.startup_pick == 0)
+    /// Edit the line under a box, and only that: a key that would send the line, or act on
+    /// what the box covers, does nothing.
+    fn write_beneath(&mut self, key: &KeyEvent) {
+        match self.keymap.focus(key) {
+            None => self.type_key(key),
+            Some(
+                edit @ (KeyAction::Newline
+                | KeyAction::CursorLeft
+                | KeyAction::CursorRight
+                | KeyAction::LineStart
+                | KeyAction::LineEnd
+                | KeyAction::DeleteBackward
+                | KeyAction::DeleteForward
+                | KeyAction::DeleteWord),
+            ) => {
+                self.perform(edit);
+            }
+            Some(_) => {}
+        }
     }
 
     /// Point the title row at the workspace the session actually runs in.
@@ -1631,6 +1854,7 @@ impl App {
     /// turn draws again.
     pub(crate) fn spin(&mut self) -> bool {
         let mut changed = self.collect_files();
+        changed |= self.startup.is_some() && self.startup_standing.comes_to_settle();
         // The box turns on its own count: the one below only moves while a turn is
         // running, and an answer is pending just as often with the session idle.
         if let Some(open) = &mut self.aside {
@@ -1701,13 +1925,94 @@ impl App {
             self.frozen_high = settled.high;
             self.unseen = settled.unseen;
         }
-        self.force_stop_shown = self.force_stop && settled.force_stop_shown;
         if let Some(screen) = &mut self.agents {
             screen.settle();
+        }
+        // A box that this frame did not show stands anew once one does.
+        let front = self.front();
+        let shown = front != Front::ForceStop || settled.force_stop_shown;
+        for (each, standing) in self.standings() {
+            match each == front && shown {
+                true => standing.drawn(),
+                false => *standing = Standing::default(),
+            }
         }
         self.answer_top = settled.answer_top;
         self.dirty = self.blocks.len();
         self.touched.clear();
+    }
+
+    /// What has the keyboard, which is what the view draws in front.
+    pub(crate) fn front(&self) -> Front {
+        match () {
+            () if self.startup.is_some() => Front::Startup,
+            () if self.modal.is_some() => Front::Modal,
+            () if self.approval.is_some() => Front::Approval,
+            () if self.leaving.is_some() => Front::Leaving,
+            () if !self.permissions.is_empty() => Front::Permission,
+            () if self.question.is_some() => Front::Question,
+            () if self.agents.is_some() => Front::Agents,
+            () if self.force_stop => Front::ForceStop,
+            () if self.aside.is_some() => Front::Aside,
+            () => Front::Prompt,
+        }
+    }
+
+    /// The [`Standing`] of every box that is up and waits to be read.
+    fn standings(&mut self) -> impl Iterator<Item = (Front, &mut Standing)> {
+        let Conversation {
+            approval,
+            permissions,
+            question,
+            ..
+        } = &mut self.conversation;
+        let startup = self.startup.is_some().then_some(&mut self.startup_standing);
+        let modal = self.modal.as_mut().map(|up| &mut up.standing);
+        let force_stop = self.force_stop.then_some(&mut self.force_stop_standing);
+        [
+            (Front::Startup, startup),
+            (Front::Modal, modal),
+            (
+                Front::Approval,
+                approval.as_mut().map(|open| &mut open.standing),
+            ),
+            (
+                Front::Leaving,
+                self.leaving.as_mut().map(|open| &mut open.standing),
+            ),
+            (
+                Front::Permission,
+                permissions.front_mut().map(|open| &mut open.standing),
+            ),
+            (
+                Front::Question,
+                question.as_mut().map(|open| &mut open.standing),
+            ),
+            (Front::ForceStop, force_stop),
+        ]
+        .into_iter()
+        .filter_map(|(front, standing)| standing.map(|standing| (front, standing)))
+    }
+
+    /// The [`Standing`] of what is in front, when that is something that waits to be read.
+    fn standing(&mut self) -> Option<&mut Standing> {
+        let front = self.front();
+        self.standings()
+            .find_map(|(each, standing)| (each == front).then_some(standing))
+    }
+
+    /// Whether an owner question took the keyboard from the prompt, so that what was typed
+    /// before it was there is the line's.
+    fn covers_the_prompt(&self) -> bool {
+        self.agents.is_none() && !self.force_stop && self.aside.is_none()
+    }
+
+    /// Nothing waits to be read, so what is read from now on was typed at what is on
+    /// screen.
+    pub(crate) fn caught_up(&mut self) {
+        if let Some(standing) = self.standing() {
+            standing.caught_up();
+        }
     }
 
     /// Follow the newest row again, dropping the frozen transcript and the count
@@ -1756,15 +2061,24 @@ impl App {
         let Some(down) = notch(event) else {
             return false;
         };
+        if self.modal_seen() == Some(false) {
+            return self.beneath_modal(|app| app.wheel(event));
+        }
+        if let Some(moved) = self.modal_wheel(event) {
+            return moved;
+        }
         // A question goes over the `/agents` screen and gives the place back.
-        let asked = self.approval.is_some()
+        let asked = self.modal.is_some()
+            || self.approval.is_some()
             || self.leaving.is_some()
             || !self.permissions.is_empty()
             || self.question.is_some();
         if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
             return screen.wheel(event);
         }
-        if let Some(moved) = self.wheel_box(event.row, down) {
+        if self.modal.is_none()
+            && let Some(moved) = self.wheel_box(event.row, down)
+        {
             return moved;
         }
         let before = (self.scroll, self.follow);
@@ -1777,11 +2091,11 @@ impl App {
     /// A box in the field's place takes it only over its own rows, since the
     /// transcript above is what a person reads to answer it. The wheel never moves
     /// the choice of an approval or a permission question: a scroll nobody meant
-    /// must not change what `Enter` grants.
+    /// must not change what `Enter` grants. Nor does it move a box nobody has seen.
     fn wheel_box(&mut self, row: u16, down: bool) -> Option<bool> {
         let over_answer = self.answer_top.is_some_and(|top| row >= top);
         if let Some(approval) = &self.approval {
-            let scrolls = over_answer && approval.max_scroll() > 0;
+            let scrolls = over_answer && approval.max_scroll() > 0 && approval.standing.seen();
             return scrolls.then(|| {
                 let before = approval.scroll();
                 approval.scroll_by(if down { 1 } else { -1 } * WHEEL as isize);
@@ -1792,10 +2106,12 @@ impl App {
             return over_answer.then(|| leaving.wheel(down));
         }
         if let Some(ask) = self.permissions.front() {
-            return over_answer.then(|| ask.wheel(down, WHEEL)).flatten();
+            let read = over_answer && ask.standing.seen();
+            return read.then(|| ask.wheel(down, WHEEL)).flatten();
         }
         if let Some(question) = &mut self.question {
-            return over_answer.then(|| question.wheel(down)).flatten();
+            let read = over_answer && question.standing.seen();
+            return read.then(|| question.wheel(down)).flatten();
         }
         self.aside
             .as_mut()
@@ -1813,7 +2129,9 @@ impl App {
         // it would take the next `Enter` as its own.
         if !self.permissions.is_empty() {
             self.force_stop = false;
-            self.force_stop_shown = false;
+        }
+        if let Some((work, ending)) = self.conversation.ended.take() {
+            self.ended(work, ending);
         }
         changed
     }
@@ -1832,26 +2150,14 @@ impl App {
     /// runs between turns: the session is working for the model, or waiting for
     /// it, and one command at a time is what it can run, so a line that cannot go
     /// yet stays where it was typed.
-    ///
-    /// A command that has text behind a placeholder in it is not run on the Enter
-    /// that would have sent it: the line comes back with the text in full, so what
-    /// runs is what was read. Text pasted from a page is not always the text the page
-    /// showed, and a command is the one place that matters.
-    fn shell(&mut self, line: String, hides: bool) -> Action {
-        if hides {
-            self.warning(
-                "A pasted block is part of this command, so it is shown in full",
-                "read the command, then press Enter to run it",
-            );
-            self.input.replace(line);
-            return Action::None;
-        }
-        let command = line.strip_prefix('!').unwrap_or(&line).trim();
+    fn shell(&mut self, line: String) -> Action {
+        let command = shell_command(&line);
         if command.is_empty() {
             self.report(
                 "there is no command after the !",
                 "type the command after it, as in !ls",
             );
+            self.give_back_because(None, ERROR_ABOVE);
             return Action::None;
         }
         if self.status.busy() {
@@ -1872,6 +2178,20 @@ impl App {
     /// The editor shares the surface's process group, so a turn that is running
     /// would be sent the Ctrl+C the person types into it.
     fn edit(&mut self) -> Action {
+        if self.placing.is_some() {
+            self.warning(
+                "The session is being prepared",
+                "wait until the message is sent and its turn ends, then open the editor",
+            );
+            return Action::None;
+        }
+        if self.running {
+            self.warning(
+                "A command is running",
+                "wait for the command to end, then open the editor",
+            );
+            return Action::None;
+        }
         if self.status.busy() {
             self.warning(
                 "A turn is running",
@@ -1893,16 +2213,26 @@ impl App {
     /// While the approval box is up it takes the field's place and its keys, and a
     /// paste is not an answer to it: it is dropped as the typing it stands for is,
     /// rather than landing in a field nobody can see. An owner question takes the
-    /// paste as its answer's draft; a floated answer alone is modal in the same way
-    /// as approval, and a paste is no more a key it answers to than a letter is.
+    /// paste as its answer's draft, once it was on screen to be pasted at; a floated
+    /// answer alone is modal in the same way as approval, and a paste is no more a key it
+    /// answers to than a letter is.
     pub(crate) fn paste(&mut self, text: &str) {
+        match self.modal_seen() {
+            Some(true) => return self.modal_paste(text),
+            Some(false) => return self.beneath_modal(|app| app.paste(text)),
+            None => {}
+        }
         if self.approval.is_some() || self.leaving.is_some() {
             return;
         }
         if !self.permissions.is_empty() {
             self.permission_paste(text);
         } else if let Some(question) = &mut self.question {
-            if question.is_choice() {
+            if !question.standing.seen() {
+                if self.covers_the_prompt() {
+                    self.input.paste(text);
+                }
+            } else if question.is_choice() {
                 if question.context_focused {
                     question.context.paste(text);
                 }
@@ -1922,22 +2252,85 @@ impl App {
     /// `alternate` is the key that does the other thing than the setting says. It
     /// only matters while a turn runs: with nothing running there is no turn to
     /// steer, so both keys start one.
+    ///
+    /// A line that cannot go yet waits. The command that leaves does not: it asks nothing
+    /// of the session.
     fn submit(&mut self, alternate: bool) -> Action {
         if self.input.is_empty() {
             return Action::None;
         }
         let hides = !self.input.held().is_empty();
         let draft = self.input.take_draft();
+        let line = Line { draft, alternate };
+        // A command that has text behind a placeholder in it is not run on the Enter that
+        // would have sent it: the line comes back with the text in full, so what runs is
+        // what was read. Text pasted from a page is not always the text the page showed,
+        // and a command is the one place that matters.
+        if hides && line.runs_a_command() {
+            self.warning(
+                "A pasted block is part of this command, so it is shown in full",
+                "read the command, then press Enter to run it",
+            );
+            self.input.replace(line.draft.text);
+            return Action::None;
+        }
+        if !self.waiting.takes() {
+            // Nothing waits, so whatever is sent from here on they sent themselves.
+            self.seen = true;
+            self.released = false;
+            let action = self.read_line(line);
+            // A line handed back to the field was not sent, and its walk goes on.
+            if self.input.is_empty() {
+                self.history.reset();
+            }
+            return action;
+        }
+        self.history.reset();
+        if line.draft.typed_at(0) && crate::commands::leaves(&line.draft.text) {
+            return Action::Quit;
+        }
+        // A command is no sign that they have read what is above it.
+        self.seen |= !line.is_command();
+        self.waiting.push(line);
+        Action::None
+    }
+
+    /// What the next line that was held asks for, once it can go. `idle` is whether the
+    /// session is at rest. Nothing goes while the person is leaving or a permission
+    /// question is up, which a job can raise on an idle session, and nothing at all once
+    /// the line ahead has ended without saying it went well: they all come back.
+    pub(crate) fn release(&mut self, idle: bool) -> Option<Action> {
+        if self.leave || self.leaving.is_some() || !self.permissions.is_empty() {
+            return None;
+        }
+        if self.waiting.stalled(idle) {
+            self.give_back();
+            return Some(Action::None);
+        }
+        let line = self.waiting.next(idle)?;
+        self.released = true;
+        Some(self.read_line(line))
+    }
+
+    /// Turn a line into what it asks for, as the session it goes to now reads it.
+    fn read_line(&mut self, line: Line) -> Action {
+        let Line { draft, alternate } = line.clone();
         // A line that opens with a slash is the surface's, not the model's:
         // it runs here, and the session never hears about it. A slash that was
         // pasted is not a command the person typed: a path pasted into the field is
         // text for the model, not a command that does not exist.
         let typed = draft.typed_at(0);
+        if typed && draft.text.starts_with('!') {
+            let action = self.shell(draft.text);
+            // One that is refused beside the command that runs did not take its place.
+            if action != Action::None {
+                self.sending = Some(line);
+            }
+            return action;
+        }
+        self.sending = Some(line);
         if typed && draft.text.starts_with('/') {
             return Action::Slash(draft.text);
-        }
-        if typed && draft.text.starts_with('!') {
-            return self.shell(draft.text, hides);
         }
         // The files the line names are read now, while the person is looking, and
         // follow the line to the session. The line itself stays as typed: it is
@@ -1978,6 +2371,18 @@ impl App {
         }
     }
 
+    /// Hold `line` as one typed and sent before there was a session, to be read when
+    /// there is one: a command of it runs then, as it would have typed.
+    pub(crate) fn hold(&mut self, line: &str) {
+        self.input
+            .insert(&line.replace("\r\n", "\n").replace('\r', "\n"));
+        let draft = self.input.take_draft();
+        self.waiting.push(Line {
+            draft,
+            alternate: false,
+        });
+    }
+
     /// What goes to the session for `line`, the line the surface just handed to
     /// the frontend: the line, and after it the files it named.
     ///
@@ -2010,6 +2415,7 @@ impl App {
     }
 
     fn queue(&mut self, line: String) {
+        self.put_startup_warnings_away();
         self.queued.push(line);
         // The session owes a turn from the moment it is accepted. Nothing else
         // says so until its `TurnStarted` arrives, and until then ctrl-c would
@@ -2017,6 +2423,18 @@ impl App {
         if !self.status.busy() {
             self.status = Status::Thinking;
         }
+    }
+
+    /// The line read last is being handed to the running turn.
+    pub(crate) fn handing(&mut self) {
+        self.handed.extend(self.sending.take());
+    }
+
+    /// Take `line` out of the ones the session has yet to answer for, as it was typed.
+    pub(crate) fn answered_for(&mut self, line: &str) -> Option<Line> {
+        let mut handed = self.handed.iter();
+        let at = handed.position(|handed| handed.draft.text == line)?;
+        Some(self.handed.remove(at))
     }
 
     /// Book a line `steer` was handed where the session says it went.
@@ -2037,23 +2455,107 @@ impl App {
     /// Unlike [`App::sent`] it starts nothing, so the status is the running
     /// turn's own and stays that way.
     pub(crate) fn steered(&mut self, line: String, turn: TurnId) {
+        self.put_startup_warnings_away();
         self.history.push(&line).ok();
         self.steering.push(SteeredLine { turn, text: line });
     }
 
-    /// A block a command printed.
-    pub(crate) fn said(&mut self, markdown: &str) {
-        self.push_block(Block::Output(markdown.to_owned()));
+    /// A command begins, whose line is the block at `line` when it is shown.
+    pub(crate) fn begin_command(&mut self, line: Option<usize>) {
+        self.own = Own {
+            line,
+            said: Vec::new(),
+        };
     }
 
-    /// A prompt the surface did not send, put back in the field with the reason
-    /// printed above it, so Enter tries it again.
+    /// The session is about to be placed, and has said nothing of that yet.
+    pub(crate) fn begin_placing(&mut self) {
+        self.own.said.clear();
+    }
+
+    /// Do `say` for the running command, whose own the blocks that it adds are.
+    pub(crate) fn by_command<T>(&mut self, say: impl FnOnce(&mut Self) -> T) -> T {
+        let from = self.blocks.len();
+        let out = say(self);
+        let to = self.blocks.len();
+        self.own.said.extend(from..to);
+        out
+    }
+
+    /// Take what the session opened with off the screen as a line goes to it, once the
+    /// person has had it in front of them.
+    fn put_startup_warnings_away(&mut self) {
+        if self.seen {
+            self.clear_startup_warnings();
+        }
+    }
+
+    /// A block a command printed.
+    pub(crate) fn said(&mut self, markdown: &str) {
+        self.by_command(|app| app.push_block(Block::Output(markdown.to_owned())));
+    }
+
+    /// The running command failed: its line says so too, when it is shown.
+    pub(crate) fn command_failed(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
+        let line = self.own.line.or_else(|| self.last_line());
+        self.unmark(line);
+        self.by_command(|app| app.report(problem, hint));
+    }
+
+    /// Whether the running command has put anything in the transcript.
+    pub(crate) fn said_something(&self) -> bool {
+        !self.own.said.is_empty()
+    }
+
+    /// Take what the command said off the transcript, for the session it moves to.
+    pub(crate) fn take_own(&mut self) -> Vec<Block> {
+        let said = std::mem::take(&mut self.own.said);
+        // The last one first, so that the others stay where they are said to be.
+        let own = said.into_iter().rev().map(|at| self.remove_block(at));
+        let mut own: Vec<Block> = own.collect();
+        own.reverse();
+        own
+    }
+
+    /// A line the surface could not send, given back to be tried again, with the reason
+    /// printed above it.
     ///
     /// The failure is printed as [`App::failed`] prints one, but no line on screen
     /// is marked with it: the prompt never became a turn, and the last line that
     /// did run is not the one that failed.
     pub(crate) fn unsent(
         &mut self,
+        line: String,
+        problem: impl Into<String>,
+        hint: impl Into<String>,
+    ) {
+        let typed = self.sending.take();
+        self.not_taken(typed, line, problem, hint);
+    }
+
+    /// Give back `line`, which the person took back before it was sent, with what waits
+    /// behind it.
+    pub(crate) fn taken_back(&mut self, line: String, why: &str) {
+        self.discard_mention_notes(&line);
+        let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
+        self.give_back_because(Some(typed), why);
+    }
+
+    /// [`App::unsent`], for a line that was handed to the running turn and that the session
+    /// says it did not take. Others can have been read since.
+    pub(crate) fn refused(
+        &mut self,
+        line: String,
+        problem: impl Into<String>,
+        hint: impl Into<String>,
+    ) {
+        let typed = self.answered_for(&line);
+        self.not_taken(typed, line, problem, hint);
+    }
+
+    fn not_taken(
+        &mut self,
+        typed: Option<Line>,
         line: String,
         problem: impl Into<String>,
         hint: impl Into<String>,
@@ -2065,7 +2567,164 @@ impl App {
             problem: problem.into(),
             hint: hint.into(),
         });
-        self.input.replace(line);
+        // As it was typed, with what was pasted into it still marked, where `line` is
+        // only the words made of it.
+        let failed = typed.unwrap_or_else(|| Line::plain(line));
+        self.give_back_because(Some(failed), ERROR_ABOVE);
+    }
+
+    /// Give back every line that waits, which would otherwise be sent ahead of the one they
+    /// were sent behind or without it, and say why from what that one came to.
+    pub(crate) fn give_back(&mut self) {
+        let why = self.why_unsent();
+        self.take_back(None, why.as_deref());
+    }
+
+    /// [`App::give_back`], for `work` that came to `ending` before the queue was told so.
+    pub(crate) fn give_back_after(&mut self, work: Work, ending: Ending) {
+        let why = self.came_to(work, ending);
+        self.take_back(None, Some(&why));
+    }
+
+    /// [`App::give_back`], for a reason that is not how the work ahead ended.
+    pub(crate) fn give_back_because(&mut self, failed: Option<Line>, why: &str) {
+        self.take_back(failed, Some(why));
+    }
+
+    /// Give back the lines sent since `position`, for `why`, and leave the ones that waited
+    /// then.
+    pub(crate) fn give_back_since(&mut self, position: Position, why: &str) {
+        if self.modal.is_some() {
+            return self.beneath_modal(|app| app.give_back_since(position, why));
+        }
+        let field_is_empty = self.input.is_empty();
+        let back = self.waiting.take_back_since(position, field_is_empty);
+        self.come_back(back, Some(why));
+    }
+
+    /// Give back what will not be sent: `failed`, when a line did not go, and every line
+    /// waiting behind it.
+    fn take_back(&mut self, failed: Option<Line>, why: Option<&str>) {
+        if self.modal.is_some() {
+            return self.beneath_modal(|app| app.take_back(failed, why));
+        }
+        let back = self.waiting.take_back(failed, self.input.is_empty());
+        self.come_back(back, why);
+    }
+
+    /// Put `back` where the person finds it. What goes to the field goes ahead of what has
+    /// been typed since ([`Back::of`]).
+    ///
+    /// A line that left the dock looks sent, so each notice says that these were not, `why`,
+    /// and where they are.
+    fn come_back(&mut self, back: Back, why: Option<&str>) {
+        if let Some(draft) = back.field {
+            // A walk through the history left armed would put its next entry over this.
+            self.come_back_to_draft(true);
+            // Only a line alone comes back as a command: see [`Back::of`].
+            let command = draft.typed_at(0) && draft.text.starts_with(['/', '!']);
+            self.input.restore_ahead(draft);
+            self.feedback(unsent_notice(back.lines, command, why, Place::Prompt));
+        }
+        self.keep_to_recall(&back.history, why);
+    }
+
+    /// Why what waits will not be sent, as far as the line ahead of it says.
+    fn why_unsent(&self) -> Option<String> {
+        let (work, ending) = self.waiting.came_to()?;
+        Some(self.came_to(work, ending))
+    }
+
+    /// What `work` came to, in the person's words. It is said to have failed only when it
+    /// did: a command that says nothing of how it went may have done all it was for.
+    fn came_to(&self, work: Work, ending: Ending) -> String {
+        // The last line read is the one that was let go: the rest wait behind it.
+        let command = self.sending.as_ref().filter(|line| line.work() == work);
+        let what = match (work, command) {
+            (Work::Turn, _) => "the turn above".to_owned(),
+            (_, Some(line)) => named(&line.draft.text),
+            (_, None) => "the command above".to_owned(),
+        };
+        match ending {
+            Ending::Cancelled => format!("{what} was cancelled"),
+            // The session can refuse a prompt, and then there was no turn to fail.
+            Ending::Failed if work == Work::Turn && self.last != Some(TurnReason::Error) => {
+                ERROR_ABOVE.to_owned()
+            }
+            Ending::Failed | Ending::Exited => format!("{what} failed"),
+            Ending::Unsaid | Ending::Done => format!("{what} did not report success"),
+        }
+    }
+
+    /// Say how `work` ended, for the lines that wait behind the one that started it.
+    pub(crate) fn ended(&mut self, work: Work, ending: Ending) {
+        let commands = self.waiting.ended(work, ending);
+        let why = self.why_unsent();
+        self.keep_to_recall(&commands, why.as_deref());
+    }
+
+    /// End a walk through the history where the draft is, for what is about to come back:
+    /// words go ahead of the draft in the field, and Up reaches the commands from there.
+    fn come_back_to_draft(&mut self, words_follow: bool) {
+        let Some(recalled) = self.history.recalled() else {
+            return;
+        };
+        let shown = self.input.draft();
+        // What was typed into a recalled line is the person's too, and stays under the draft.
+        // With no words to lead them the two are not joined, since the field is read by its
+        // first character: the walk is left as it is, and Down still reaches the draft.
+        let edited = shown.text != recalled;
+        if edited && !words_follow {
+            return;
+        }
+        self.history.reset();
+        let kept = [self.unsent.take(), edited.then_some(shown)];
+        let kept = kept.into_iter().flatten();
+        let kept = kept
+            .filter(|draft| !draft.text.is_empty())
+            .reduce(Draft::then);
+        self.input.restore(kept.unwrap_or_default());
+    }
+
+    /// Put commands that will not be run in the input history, and say so.
+    fn keep_to_recall(&mut self, commands: &[String], why: Option<&str>) {
+        if commands.is_empty() {
+            return;
+        }
+        if self.modal.is_some() {
+            return self.beneath_modal(|app| app.keep_to_recall(commands, why));
+        }
+        self.come_back_to_draft(false);
+        for command in commands {
+            self.history.push(command).ok();
+        }
+        let place = Place::History(self.recall_key());
+        self.feedback(unsent_notice(commands.len(), true, why, place));
+    }
+
+    /// The key whose next press recalls the newest line kept, when there is one: it does
+    /// something else under a box or a list, below the first line of the prompt, and part of
+    /// the way through a walk.
+    fn recall_key(&self) -> Option<String> {
+        let covered = self.startup.is_some()
+            || self.approval.is_some()
+            || self.leaving.is_some()
+            || !self.permissions.is_empty()
+            || self.question.is_some()
+            || self.agents.is_some()
+            || self.aside.is_some()
+            || self.force_stop;
+        let listed = self.list().is_some_and(|menu| !menu.rows.is_empty());
+        if covered || listed || !self.input.on_first_line() || self.history.walking() {
+            return None;
+        }
+        self.up_key()
+    }
+
+    /// The key that recalls a line from the first row of the prompt, as the person has it.
+    fn up_key(&self) -> Option<String> {
+        let key = self.keymap.first(KeyAction::CursorUp)?;
+        Some(key.caps().join("+"))
     }
 
     /// The answer an ask was given, and the walk that recalled it.
@@ -2084,6 +2743,57 @@ impl App {
     pub(crate) fn drop_answer(&mut self) {
         self.input.clear();
         self.history.reset();
+    }
+
+    /// [`App::keep_queued`], with the draft: the surface goes down under the person.
+    pub(crate) fn keep_all(&mut self) -> Option<String> {
+        let draft = self.input.draft();
+        if !draft.text.trim().is_empty() {
+            self.waiting.push(Line {
+                draft,
+                alternate: false,
+            });
+        }
+        self.keep_queued()
+    }
+
+    /// Keep `line`, which was about to be sent, ahead of what waits behind it.
+    pub(crate) fn stays_unsent(&mut self, line: String) {
+        let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
+        self.waiting.push_first(typed);
+    }
+
+    /// Store what waits in the input history, for there will be no session to send it to and
+    /// no prompt to give it back to. Answers what to say of it, when there was anything.
+    pub(crate) fn keep_queued(&mut self) -> Option<String> {
+        let lines: Vec<String> = self
+            .waiting
+            .drain()
+            // Refused when its turn comes, and not kept then either.
+            .filter(|line| !line.runs_a_command() || !shell_command(&line.draft.text).is_empty())
+            .map(|line| line.draft.text)
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        let counted = |count: usize| match count {
+            1 => "1 unsent line".to_owned(),
+            count => format!("{count} unsent lines"),
+        };
+        let kept = self.history.keep(&lines);
+        if kept == 0 {
+            let lost = counted(lines.len());
+            return Some(format!("servo could not save {lost} to input history"));
+        }
+        let them = if kept == 1 { "it" } else { "them" };
+        let recalled = self
+            .up_key()
+            .map(|key| format!("; {key} brings {them} back the next time it opens"));
+        Some(format!(
+            "servo kept {} in input history{}",
+            counted(kept),
+            recalled.unwrap_or_default()
+        ))
     }
 
     /// Keep a line to be recalled, showing nothing of it: what a command that
@@ -2164,6 +2874,7 @@ impl App {
     }
     /// The turn that is over, once it is.
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
+        self.ended(Work::Turn, Ending::of_turn(outcome.reason));
         self.last = Some(outcome.reason);
         self.turn = None;
         self.turn_start = self.blocks.len();
@@ -2177,6 +2888,7 @@ impl App {
     /// still running has one answer when it cannot be asked: the turn is not known
     /// to have gone well, and the exit code and the close reason say so.
     pub(crate) fn unreported(&mut self) {
+        self.ended(Work::Turn, Ending::Unsaid);
         self.last = Some(TurnReason::Error);
         self.turn = None;
         self.turn_start = self.blocks.len();
@@ -2280,15 +2992,23 @@ impl App {
         }
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
-        // Approval takes precedence over the question about leaving, that over a
-        // permission question, that over an owner question (see [`permission`]), and a
-        // question over the `/agents` screen or a floated answer: whichever modal is on
-        // top is the one that answers, and what it does not take is dropped rather than
-        // passed to the view behind it.
+        match self.modal_seen() {
+            Some(true) => {
+                self.modal_key(&keymap, &key);
+                return Action::None;
+            }
+            // It was typed at what was there before.
+            Some(false) => return self.beneath_modal(|app| app.handle(key)),
+            None => {}
+        }
+        // In the order of [`Front`]: whichever box is on top is the one that answers, and
+        // what it does not take is dropped rather than passed to the view behind it.
         if let Some(approval) = &self.approval {
+            // The end of the command counts as read once the box is paged there, so only by
+            // a key that was typed at the box.
             let scrolls_box = match keymap.approval(&key) {
                 Some(KeyAction::ApprovalPageUp | KeyAction::ApprovalPageDown) => {
-                    approval.max_scroll() > 0
+                    approval.max_scroll() > 0 && approval.standing.seen()
                 }
                 _ => true,
             };
@@ -2334,16 +3054,14 @@ impl App {
         if self.force_stop {
             let action = keymap.force_stop(&key);
             return match action {
-                Some(KeyAction::ForceStopConfirm) if self.force_stop_shown => {
+                Some(KeyAction::ForceStopConfirm) if self.force_stop_standing.settled() => {
                     self.force_stop = false;
-                    self.force_stop_shown = false;
                     Action::ForceStop
                 }
-                // A question that has not been drawn cannot be confirmed.
+                // Ending the jobs has to be meant.
                 Some(KeyAction::ForceStopConfirm) => Action::None,
                 _ => {
                     self.force_stop = false;
-                    self.force_stop_shown = false;
                     Action::None
                 }
             };
@@ -2359,7 +3077,22 @@ impl App {
 
     /// A key while an owner question is on screen. The answer is its own field,
     /// so none of the prompt's commands, mentions, or history are reached from it.
+    ///
+    /// A key typed before the question was there goes on in the line it was typed at, but
+    /// for one that refuses or interrupts, which need not wait to be meant.
     fn question_key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        let standing = self.question.as_ref().map(|question| &question.standing);
+        let settled = standing.is_some_and(Standing::settled);
+        let refuses = matches!(
+            keymap.question(key),
+            Some(KeyAction::QuestionDecline | KeyAction::Cancel | KeyAction::Interrupt)
+        );
+        if !refuses && !standing.is_some_and(Standing::seen) {
+            if self.covers_the_prompt() {
+                self.write_beneath(key);
+            }
+            return Action::None;
+        }
         let choice = self.question.as_ref().is_some_and(Question::is_choice);
         let context = self
             .question
@@ -2392,7 +3125,10 @@ impl App {
                 }
                 Action::None
             }
-            Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => self.submit_question(),
+            Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => match settled {
+                true => self.submit_question(),
+                false => Action::None,
+            },
             Some(KeyAction::QuestionDecline | KeyAction::Cancel) => self.decline_question(),
             Some(KeyAction::Interrupt) => {
                 if self.status.busy() {
@@ -2594,15 +3330,15 @@ impl App {
             }
             // Letters and space are what a line is typed with, so no binding can
             // give one to the box (`keybinds.json` refuses it).
-            KeyAction::ApprovalNext => {
+            KeyAction::ApprovalNext if approval.standing.seen() => {
                 approval.pick = (approval.pick + 1) % count;
                 return Action::None;
             }
-            KeyAction::ApprovalPrevious => {
+            KeyAction::ApprovalPrevious if approval.standing.seen() => {
                 approval.pick = (approval.pick + count - 1) % count;
                 return Action::None;
             }
-            KeyAction::ApprovalChoose if approval.opened.elapsed() >= SETTLE => {
+            KeyAction::ApprovalChoose if approval.standing.settled() => {
                 approval.decisions[approval.pick.min(count - 1)]
             }
             KeyAction::ApprovalDeny => ApprovalDecision::Deny,
@@ -2732,21 +3468,54 @@ impl App {
         }
         match keymap.focus(key) {
             Some(action) => self.perform(action),
-            // What no key claims is typed, unless Ctrl is held: a control
-            // character is never text, and `Ctrl+J` reaching no action is how a
-            // mistyped key cannot hand a half-written line to the model.
-            None => match key.code {
-                KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    self.input.insert(&ch.to_string());
-                    Action::None
-                }
-                _ => Action::None,
-            },
+            None => {
+                self.type_key(key);
+                Action::None
+            }
+        }
+    }
+
+    /// Type a key no binding claims, unless Ctrl is held: a control character is never
+    /// text, and `Ctrl+J` reaching no action is how a mistyped key cannot hand a
+    /// half-written line to the model.
+    fn type_key(&mut self, key: &KeyEvent) {
+        if let KeyCode::Char(ch) = key.code
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            self.input.insert(&ch.to_string());
         }
     }
 
     /// Do what a key of the field or the transcript is bound to.
     fn perform(&mut self, action: KeyAction) -> Action {
+        if self.running && matches!(action, KeyAction::Interrupt | KeyAction::Cancel) {
+            return self.stop_command(action);
+        }
+        self.do_key(action)
+    }
+
+    /// `Esc` or `Ctrl+C` while a command runs: it is what is stopped when that is possible.
+    /// Otherwise the key does what it always does, and none of what waits behind the
+    /// command goes.
+    fn stop_command(&mut self, key: KeyAction) -> Action {
+        if std::mem::take(&mut self.cancellable) || self.placing.take().is_some() {
+            return Action::Cancel;
+        }
+        let asked = self.do_key(key);
+        // After the key, which clears the draft that the lines come back to.
+        let why = match asked {
+            Action::Quit => "you asked to quit",
+            _ => "you asked to stop",
+        };
+        match self.running {
+            // It can put another session up, where this is said again.
+            true => self.by_command(|app| app.give_back_because(None, why)),
+            false => self.give_back_because(None, why),
+        }
+        asked
+    }
+
+    fn do_key(&mut self, action: KeyAction) -> Action {
         match action {
             KeyAction::Newline => self.input.insert("\n"),
             // The alternate submit: with a turn running, the other of steering and
@@ -2774,11 +3543,11 @@ impl App {
                     // pasted into it still marked as pasted, because text that was
                     // not typed is not a command or a mention for walking away from
                     // it. A prompt recalled from the history is plain text.
-                    match self.unsent.take() {
-                        Some(draft) if !self.history.walking() && draft.text == next => {
-                            self.input.restore(draft);
-                        }
-                        _ => self.input.replace(next),
+                    // Kept until the walk gets there: one that turns round goes on needing it.
+                    let arrived = !self.history.walking();
+                    match self.unsent.take_if(|draft| arrived && draft.text == next) {
+                        Some(draft) => self.input.restore(draft),
+                        None => self.input.replace(next),
                     }
                 }
             }
@@ -2817,7 +3586,7 @@ impl App {
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),
             KeyAction::Cancel if self.background_jobs > 0 => {
                 self.force_stop = true;
-                self.force_stop_shown = false;
+                self.force_stop_standing = Standing::default();
             }
             KeyAction::Cancel => self.collapse(),
             KeyAction::ToggleOutput => self.toggle_output(),
@@ -3037,16 +3806,16 @@ fn cwd() -> String {
     }
 }
 
-/// A path as the title row shows it, with the home directory as `~`.
+/// A path as the title row shows it, with the home directory as `~`. A name in it may
+/// come from a repository, so nothing in it can reorder the row or drive the terminal.
 fn shorten(path: &Path) -> String {
-    let Some(home) = std::env::var_os("HOME") else {
-        return path.display().to_string();
+    let rest = std::env::var_os("HOME").and_then(|home| path.strip_prefix(home).ok());
+    let shown = match rest {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
     };
-    match path.strip_prefix(Path::new(&home)) {
-        Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
-    }
+    display_safe(&shown).into_owned()
 }
 
 /// The branch the working tree the surface was started in is on.
@@ -3059,7 +3828,8 @@ fn branch() -> Option<String> {
     branch_at(&std::env::current_dir().ok()?)
 }
 
-/// The branch the working tree at `dir` is on, when it is a checkout.
+/// The branch the working tree at `dir` is on, when it is a checkout. The repository
+/// names it, so it is cleaned as the directory beside it is.
 fn branch_at(dir: &Path) -> Option<String> {
     for at in dir.ancestors() {
         let dot = at.join(".git");
@@ -3078,7 +3848,7 @@ fn branch_at(dir: &Path) -> Option<String> {
         return head
             .trim()
             .strip_prefix("ref: refs/heads/")
-            .map(str::to_owned);
+            .map(|branch| display_safe(branch).into_owned());
     }
     None
 }
@@ -3248,6 +4018,7 @@ fn holds_through_approval(action: KeyAction) -> bool {
 }
 
 mod conversation;
+pub(crate) mod modal;
 pub(crate) mod permission;
 
 #[cfg(test)]

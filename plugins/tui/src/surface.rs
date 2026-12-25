@@ -1,22 +1,38 @@
 //! What a slash command shares with the loop that runs the surface.
 //!
-//! A command runs inside this loop but is written for any surface, so it reaches
-//! this one through [`FrontendServices`]: printing, asking, picking, and switching
-//! sessions all come back here. The state a command touches is therefore behind
-//! locks rather than owned by the loop — a command's `await` points are ones the
-//! loop resumes from inside itself, and the two cannot both hold it.
+//! A command runs beside the loop, on a thread of its own, and is written for any
+//! surface, so it reaches this one through [`FrontendServices`]: printing, asking,
+//! picking, and switching sessions all come back here. The state a command touches is
+//! therefore behind locks rather than owned by the loop.
+//!
+//! The loop is the only thing that draws and the only reader of keys. A command changes
+//! what is to be shown and asks for a frame ([`Shared::ask_for_frame`]), and what it waits
+//! for the person at is put up in the app, which the loop gives the keys to
+//! ([`crate::app::modal`]).
+//!
+//! There is one of these for the whole process, from before the first frame until the
+//! terminal is given back, and a session's [`App`] is put up in it ([`Shared::replace`]).
+//!
+//! # Lock order
+//!
+//! `keys`, then `app`, `screen`, `terminal`, `adornments`, `frames`: whoever holds one
+//! takes only the ones after it. The rest (`commands`, `statuses`, `level`, `switched`,
+//! `submitted`, `parked`) are let go before anything else is taken.
+//!
+//! None is held across an `await`. What a plugin's own code runs under one, to draw an
+//! adornment or to say a status, has no way back here to want another.
 
 use servo_agent_sdk::{CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched};
+use std::future::{Future, poll_fn};
 use std::io;
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::ready;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use crossterm::event::{
-    Event as Input, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
-};
-use futures::StreamExt;
+use crossterm::event::{Event as Input, KeyEventKind};
 use futures::future::BoxFuture;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -27,17 +43,19 @@ use servo_agent_sdk::{
     PickItem, PluginAdmin, PromptAdornment, Result, SessionControl, SessionHandle, SessionSurfaces,
     Sessions, SlashCommandEntry, StatusContribution, StreamItem, Warning, WorktreeAdmin,
 };
+use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::app::{App, Block, Compactor, WHEEL, notch};
+use crate::app::modal::{Row, Shown};
+use crate::app::{App, Block, Compactor};
 use crate::editor::{self, Edited};
-use crate::frontend::{TICK, here};
+use crate::frontend::here;
 use crate::history;
-use crate::keybinds::{Editor, Outcome};
-use crate::keymap::{KeyAction, Keymap};
+use crate::keybinds::Editor;
 use crate::menu::{Candidate, Kind};
-use crate::pager::{Control, Pager};
+use crate::pager::Pager;
 use crate::picker::{self, Picker};
-use crate::terminal::Screen;
+use crate::seen;
+use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
 
 /// The terminal a surface draws on.
@@ -47,9 +65,36 @@ use crate::view::{self, View};
 pub(crate) type Tty = Terminal<CrosstermBackend<Box<dyn io::Write + Send>>>;
 
 /// The terminal on the process's stdout, sized as it is now.
+///
+/// A frame is one write, so what another thread asks the terminal while it is drawn
+/// ([`Shared::ask_terminal`]) cannot land in the middle of an escape.
 pub(crate) fn tty() -> io::Result<Tty> {
-    Terminal::new(CrosstermBackend::new(Box::new(io::stdout())))
+    let stdout = io::BufWriter::with_capacity(FRAME, io::stdout());
+    Terminal::new(CrosstermBackend::new(Box::new(stdout)))
 }
+
+/// A terminal that draws into nothing.
+#[cfg(test)]
+pub(crate) fn nowhere() -> Tty {
+    use ratatui::layout::Rect;
+    use ratatui::{TerminalOptions, Viewport};
+
+    // A fixed viewport is the one size ratatui does not ask the terminal for.
+    Terminal::with_options(
+        CrosstermBackend::new(Box::new(io::sink()) as Box<dyn io::Write + Send>),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+        },
+    )
+    .expect("a fixed viewport needs no terminal")
+}
+
+/// More bytes than a full frame of a large terminal comes to.
+const FRAME: usize = 256 * 1024;
+
+/// How long leaving waits for the terminal to answer what it was asked: far longer than
+/// one takes, and short enough that one which never will does not hold the person up.
+const REPLY: Duration = Duration::from_millis(500);
 
 /// One short line for a plugin status, without control characters.
 fn single_line(label: &str) -> Option<String> {
@@ -86,16 +131,31 @@ impl Drop for Raised<'_> {
     }
 }
 
+/// Takes down what a command has up once the command waits for it no longer, however that
+/// came about: answered, cancelled, or in a panic.
+struct Down<'a>(&'a Shared);
+
+impl Drop for Down<'_> {
+    fn drop(&mut self) {
+        let closed = self.0.app().close_abandoned();
+        if closed {
+            self.0.ask_for_frame();
+        }
+    }
+}
+
 /// The termination signals the process was sent, shared by every wait the surface
 /// owns.
 ///
-/// One watcher covers the loop, the startup question, pickers, prompts, and a
-/// cancelled command. The first signal is remembered so every waiter that starts
-/// after it sees it at once instead of blocking for a second one.
+/// One watcher covers the opening and the loop. The first signal is remembered so every
+/// waiter that starts after it sees it at once instead of blocking for a second one.
 #[derive(Debug)]
 pub(crate) struct Signals {
     watcher: tokio::sync::Mutex<Option<SignalWatcher>>,
     shutdown: AtomicBool,
+    /// Told when a test raises one, which a wait that has begun cannot see otherwise.
+    #[cfg(test)]
+    raised: tokio::sync::Notify,
 }
 
 impl Signals {
@@ -104,6 +164,8 @@ impl Signals {
         Arc::new(Self {
             watcher: tokio::sync::Mutex::new(SignalWatcher::install()),
             shutdown: AtomicBool::new(false),
+            #[cfg(test)]
+            raised: tokio::sync::Notify::new(),
         })
     }
 
@@ -113,6 +175,8 @@ impl Signals {
         Self {
             watcher: tokio::sync::Mutex::new(None),
             shutdown: AtomicBool::new(true),
+            #[cfg(test)]
+            raised: tokio::sync::Notify::new(),
         }
     }
 
@@ -122,7 +186,16 @@ impl Signals {
         Self {
             watcher: tokio::sync::Mutex::new(None),
             shutdown: AtomicBool::new(false),
+            #[cfg(test)]
+            raised: tokio::sync::Notify::new(),
         }
+    }
+
+    /// Ask the surface to leave, as a termination signal does.
+    #[cfg(test)]
+    pub(crate) fn raise(&self) {
+        self.shutdown.store(true, Ordering::Release);
+        self.raised.notify_waiters();
     }
 
     /// Whether a termination signal has already asked the surface to leave.
@@ -147,6 +220,9 @@ impl Signals {
             Some(watcher) => {
                 let _ = watcher.recv().await;
             }
+            #[cfg(test)]
+            None => self.raised.notified().await,
+            #[cfg(not(test))]
             None => std::future::pending::<()>().await,
         }
         self.shutdown.store(true, Ordering::Release);
@@ -158,34 +234,30 @@ pub(crate) struct Shared {
     app: Mutex<App>,
     screen: Mutex<Screen>,
     terminal: Mutex<Tty>,
-    /// Opened on the first read rather than with the surface: opening it takes
-    /// the controlling terminal, which a test has none of.
-    /// The one stream for the life of the process: see [`Shared::into_terminal`] for
-    /// the key a second one, or a dropped one, loses.
-    keys: tokio::sync::Mutex<Option<EventStream>>,
+    keys: Mutex<Keyboard>,
     commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Mutex<Vec<Arc<dyn PromptAdornment>>>,
     statuses: Mutex<Vec<Arc<dyn StatusContribution>>>,
-    /// The keys the surface was started with, handed to every app that replaces the
-    /// first so a switch is a different session, not a different keyboard.
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
-    level: CommandLevel,
+    level: Mutex<CommandLevel>,
     host: FrontendHost,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Set while `switch_to` waits for the manager.
     opening: AtomicBool,
-    /// Set while `ask` waits for the person.
-    asking: AtomicBool,
+    /// Set by a warning from a command, until the loop has looked.
+    warned: AtomicBool,
     /// Turns a command asked to send, held until the command has returned.
     submitted: Submitted,
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
-    /// Every frame the surface draws goes through here, so a command's frames
-    /// are measured as well as the loop's.
+    /// Told when something beside the loop changed what is to be shown.
+    changed: Notify,
     frames: Mutex<Frames>,
-    /// The process's termination signals, watched once for every wait below.
-    signals: Arc<Signals>,
+    /// Every frame drawn, as the text it showed, and a blank one for the terminal given
+    /// back.
+    #[cfg(test)]
+    drawn: Mutex<Vec<String>>,
 }
 
 impl Shared {
@@ -195,11 +267,10 @@ impl Shared {
         app: App,
         screen: Screen,
         terminal: Tty,
-        keys: Option<EventStream>,
+        keys: Option<Events>,
         commands: Vec<Arc<SlashCommandEntry>>,
         adornments: Vec<Arc<dyn PromptAdornment>>,
         host: FrontendHost,
-        signals: Arc<Signals>,
     ) -> Self {
         let level = app.commands;
         let app = adopted(app, &commands, level);
@@ -207,19 +278,21 @@ impl Shared {
             app: Mutex::new(app),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
-            keys: tokio::sync::Mutex::new(keys),
+            keys: Mutex::new(Keyboard::reading(keys)),
             commands: Mutex::new(commands),
             adornments: Mutex::new(crate::adornments::merged(adornments)),
             statuses: Mutex::new(Vec::new()),
-            level,
+            level: Mutex::new(level),
             host,
             switched: Mutex::new(None),
             opening: AtomicBool::new(false),
-            asking: AtomicBool::new(false),
+            warned: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
+            changed: Notify::new(),
             frames: Mutex::new(Frames::new()),
-            signals,
+            #[cfg(test)]
+            drawn: Mutex::new(Vec::new()),
         }
     }
 
@@ -287,26 +360,14 @@ impl Shared {
     /// capabilities as well as the session set.
     #[cfg(test)]
     pub(crate) fn detached_with(app: App, host: FrontendHost) -> Self {
-        use ratatui::layout::Rect;
-        use ratatui::{TerminalOptions, Viewport};
-
-        // A fixed viewport is the one size ratatui does not ask the terminal for.
-        let terminal = Terminal::with_options(
-            CrosstermBackend::new(Box::new(io::sink()) as Box<dyn io::Write + Send>),
-            TerminalOptions {
-                viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
-            },
-        )
-        .expect("a fixed viewport needs no terminal");
         Self::new(
             app,
             Screen::untaken(),
-            terminal,
+            nowhere(),
             None,
             Vec::new(),
             Vec::new(),
             host,
-            Arc::new(Signals::none()),
         )
     }
 
@@ -315,26 +376,54 @@ impl Shared {
         self.app.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Take back the terminal and its screen so another surface can keep drawing
-    /// on the same alternate screen instead of leaving and re-entering it, and the
-    /// stream of keys with them.
+    /// Ask the terminal how it reports keys, once the first frame is up.
     ///
-    /// The stream goes on with the terminal because it must never be dropped while
-    /// the process still reads keys: dropping one wakes the terminal's reader, and
-    /// a wake nobody was waiting for is still pending when the next stream reads. A
-    /// key that arrived with it shares its batch of events, and the reader gives up
-    /// the batch on the wake, so the key is lost: it sits unread in the terminal
-    /// and nothing ever says it is there.
-    pub(crate) fn into_terminal(self) -> (Screen, Tty, Option<EventStream>) {
-        (
-            self.screen
-                .into_inner()
-                .unwrap_or_else(|poison| poison.into_inner()),
-            self.terminal
-                .into_inner()
-                .unwrap_or_else(|poison| poison.into_inner()),
-            self.keys.into_inner(),
-        )
+    /// Nothing here waits for the answer: whoever reads the next key takes it in first.
+    pub(crate) fn ask_terminal(&self) {
+        self.keys().ask();
+    }
+
+    fn keys(&self) -> MutexGuard<'_, Keyboard> {
+        self.keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Have the loop draw what changed, which it does at its next tick: a command that
+    /// prints a hundred lines is one frame, as a reply that comes in a hundred pieces is.
+    pub(crate) fn ask_for_frame(&self) {
+        self.changed.notify_one();
+    }
+
+    /// Wait until something beside the loop asked for a frame.
+    pub(crate) async fn frame_asked(&self) {
+        self.changed.notified().await;
+    }
+
+    /// Give the terminal back for good, whatever still holds this surface.
+    ///
+    /// A terminal that was asked something and has not answered would print its answer
+    /// at the shell's prompt, so the answer is waited for, though not for long.
+    pub(crate) async fn give_back(&self) {
+        let answered = poll_fn(|cx| pin!(self.keys().answer()).poll(cx));
+        let _ = tokio::time::timeout(REPLY, answered).await;
+        self.screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .restore();
+        #[cfg(test)]
+        self.drawn
+            .lock()
+            .expect("the record is not poisoned")
+            .push(String::new());
+    }
+
+    /// How much of a command every app from the next one on shows.
+    pub(crate) fn set_level(&self, level: CommandLevel) {
+        *self
+            .level
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = level;
     }
 
     /// Observe the build's plugin statuses, already in display order.
@@ -364,12 +453,10 @@ impl Shared {
     /// Show what the app now holds, taking the terminal back first if it was given
     /// away.
     ///
-    /// Every frame this surface draws comes through here — the loop's own, and the
-    /// ones a command's printing and asking make — so this is the one place that
-    /// has to know the terminal may not be this surface's any more. A panic a hook
-    /// raised is caught upstream and the hook it ran gave the terminal back on its
-    /// way, which leaves the surface drawing on the shell's screen in cooked mode;
-    /// a command's own line would otherwise be inked there with no frame behind it.
+    /// Only the loop calls this, and it is the one place that has to know the terminal
+    /// may not be this surface's any more. A panic of a hook or a command is caught
+    /// upstream and the hook it ran gave the terminal back on its way, which leaves the
+    /// surface drawing on the shell's screen in cooked mode.
     /// The alternate screen that comes back is blank, so the frame is drawn in full
     /// rather than over what is not there.
     pub(crate) fn draw(&self) -> Result<()> {
@@ -401,6 +488,8 @@ impl Shared {
                 let mut view = View::from(&*app);
                 view.adornments = &adornments;
                 settled = view::draw(frame, &view);
+                #[cfg(test)]
+                self.record(frame.buffer_mut());
                 // Last, so whatever was drawn over a link has taken its place.
                 crate::links::link(frame.buffer_mut());
             })
@@ -417,25 +506,35 @@ impl Shared {
 
     /// The next key, paste, or resize, or `None` once the terminal is gone.
     ///
-    /// The stream is behind an async mutex so that the one reader which matters —
-    /// a command asking a question — can take the keys while the loop waits for
-    /// the command to finish instead of drawing them into a prompt.
+    /// The keyboard is locked while it is looked at and not while it is waited for, and a
+    /// wait that is dropped loses nothing: what has been read is handed over in the same
+    /// look.
     pub(crate) async fn next_key(&self) -> Option<Input> {
-        let mut keys = self.keys.lock().await;
-        match keys.get_or_insert_with(EventStream::new).next().await {
-            Some(Ok(event)) => {
-                // The key is in hand here whether the loop reads it or a command
-                // asking a question does, so this is where its wait begins. Only
-                // what was typed counts: a resize, a focus change, a mouse report
-                // and a key going back up are the terminal talking to itself, and
-                // timing them would report a keystroke nobody made.
-                if typed(&event) {
-                    self.frames().input();
-                }
-                Some(event)
+        let mut waited = false;
+        let event = poll_fn(|cx| {
+            let mut keys = self.keys();
+            if let Some(reports_keys) = ready!(pin!(keys.answer()).poll(cx)) {
+                self.screen
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .hear_keyboard(reports_keys);
             }
-            Some(Err(_)) | None => None,
+            let event = pin!(keys.next()).poll(cx);
+            // Looked at once before it is waited for, which is what tells a key that was
+            // there from one still to be typed.
+            if event.is_pending() && !std::mem::replace(&mut waited, true) {
+                self.app().caught_up();
+            }
+            event
+        })
+        .await?;
+        // Only what was typed counts: a resize, a focus change, a mouse report and a key
+        // going back up are the terminal talking to itself, and timing them would report a
+        // keystroke nobody made.
+        if typed(&event) {
+            self.frames().input();
         }
+        Some(event)
     }
 
     /// Put one item of the session's stream into the app, and say whether it
@@ -443,8 +542,8 @@ impl Shared {
     ///
     /// The delta clock starts when the session handed the event over, not when
     /// this line runs: an event that waited in the fanout while the loop was
-    /// running a slash command waited there, and timing it from here would report
-    /// that the surface drew it sooner than it could have.
+    /// elsewhere waited there, and timing it from here would report that the surface
+    /// drew it sooner than it could have.
     pub(crate) fn fold(&self, item: StreamItem) -> bool {
         let queued_at_unix_us = match &item {
             StreamItem::Event {
@@ -472,6 +571,11 @@ impl Shared {
         self.frames().folded(at);
     }
 
+    /// The session is open and this surface shows it, so its frames are ready ones.
+    pub(crate) fn attached(&self) {
+        self.frames().attached();
+    }
+
     /// What the surface's timings are measured against.
     fn frames(&self) -> MutexGuard<'_, Frames> {
         self.frames
@@ -487,6 +591,15 @@ impl Shared {
             .take()
     }
 
+    /// Keep `session`, which was opened and that nobody will see, for whoever leaves to
+    /// close.
+    pub(crate) fn keep_unshown(&self, session: Arc<dyn SessionHandle>) {
+        *self
+            .switched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(session);
+    }
+
     /// Whether a session is being opened for a command. The manager may be
     /// creating a worktree off this thread, which dropping the command would not
     /// stop, so nothing cancels it until the manager answers.
@@ -494,9 +607,9 @@ impl Shared {
         self.opening.load(Ordering::Acquire)
     }
 
-    /// Whether a command is waiting on a typed answer.
-    pub(crate) fn asking(&self) -> bool {
-        self.asking.load(Ordering::Acquire)
+    /// Whether a warning was given since this was last asked.
+    pub(crate) fn take_warned(&self) -> bool {
+        self.warned.swap(false, Ordering::AcqRel)
     }
 
     /// Close a session a command opened that will never be shown.
@@ -536,18 +649,21 @@ impl Shared {
     ///
     /// The app that replaces this one is `App::new` again, so it is given the
     /// completion list the way the first one was: a switch is a different
-    /// session, not a different set of commands.
+    /// session, not a different set of commands. It is not a different person either, so
+    /// the line they are writing goes on in it ([`App::take_over`]).
     pub(crate) fn replace(&self, app: App) {
         let commands = self
             .commands
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone();
-        let mut app = adopted(app, &commands, self.level);
-        let mut slot = self.app.lock().unwrap_or_else(|poison| poison.into_inner());
-        // The keys the outgoing app answered from, including any a person moved in
-        // this surface: a switch is a different session, not a different keyboard.
-        app.keymap = Arc::clone(&slot.keymap);
+        let level = *self
+            .level
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut app = adopted(app, &commands, level);
+        let mut slot = self.app();
+        app.take_over(&mut slot);
         *slot = app;
     }
 
@@ -582,266 +698,73 @@ impl Shared {
         named(&commands, name).cloned()
     }
 
-    /// Leave an ask with no answer, and take back the half-typed one: the prompt is
-    /// the next turn's, so an abandoned answer left in it would go off on Enter.
-    fn unanswered(&self) -> String {
-        self.app().drop_answer();
-        String::new()
-    }
-
-    /// Wait for the startup question to be answered: `true` takes the first
-    /// choice, `false` declines with Esc or Ctrl-C. Nothing else reaches the
-    /// prompt while it is up.
-    pub(crate) async fn startup(&self) -> Result<Option<bool>> {
-        loop {
-            self.draw()?;
-            let event = tokio::select! {
-                biased;
-                _ = self.signals.shutdown() => return Ok(None),
-                event = tokio::time::timeout(TICK, self.next_key()) => match event {
-                    Ok(Some(event)) => event,
-                    Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                    Err(_) => continue,
-                },
-            };
-            match event {
-                Input::Key(key) => {
-                    if key.kind == KeyEventKind::Release {
-                        continue;
-                    }
-                    let action = self.app().keymap.picker(&key);
-                    match action {
-                        Some(KeyAction::PickerCancel) => return Ok(Some(false)),
-                        Some(KeyAction::PickerChoose) => {
-                            return Ok(Some(self.app().startup_choice().unwrap_or(false)));
-                        }
-                        Some(KeyAction::PickerNext) => self.app().startup_move(true),
-                        Some(KeyAction::PickerPrevious) => self.app().startup_move(false),
-                        _ => {}
-                    }
-                }
-                Input::Mouse(mouse) => {
-                    if let Some(down) = notch(&mouse) {
-                        self.app().startup_wheel(down);
-                    }
-                }
-                Input::Resize(_, _) => {}
-                Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
-            }
-        }
+    /// Put `shown` up and wait at it, for as long as the caller goes on waiting.
+    async fn wait_at<T>(&self, shown: Shown, answer: impl Future<Output = T>) -> T {
+        // Declared first, so it goes last: what is up counts as abandoned once `answer`
+        // has let go of its end of the channel.
+        let _down = Down(self);
+        self.app().show_modal(shown);
+        self.ask_for_frame();
+        answer.await
     }
 
     /// Open the box on `start` and wait for a row to be taken.
     ///
-    /// The box is the app's while it is up, so the frame the loop draws and the
-    /// keys this waits for are the same box: one draw path, one set of keys, and a
-    /// resize that reaches both. Nothing is printed first: what is offered is the
-    /// box, and the transcript keeps the turn that asked.
+    /// Nothing is printed first: what is offered is the box, and the transcript keeps the
+    /// turn that asked. The preview runs here and with no lock held: it is the caller's,
+    /// and it shows what it does through this surface's own services.
     async fn choose(
         &self,
         title: &str,
         items: Vec<PickItem>,
         start: usize,
         preview: Option<&(dyn Fn(usize) + Send + Sync)>,
-    ) -> Result<Option<usize>> {
-        if items.is_empty() {
-            return Ok(None);
+    ) -> Option<usize> {
+        seen::asked();
+        let (heard, mut rows) = mpsc::unbounded_channel();
+        let taken = async move {
+            while let Some(row) = rows.recv().await {
+                match row {
+                    Row::Taken(row) => return Some(row),
+                    Row::Marked(row) => {
+                        if let Some(preview) = preview {
+                            preview(row);
+                        }
+                    }
+                }
+            }
+            None
+        };
+        let chosen = if items.is_empty() {
+            None
+        } else {
+            let mut picker = Picker::new(title, items, picker::room(self.height())).at(start);
+            // The person may be in the middle of the next line, whose letters and `Enter`
+            // are no answer to a list that comes up under them.
+            if self.app().released {
+                picker = picker.under_typing();
+            }
+            self.wait_at(Shown::List { picker, heard }, taken).await
+        };
+        if chosen.is_none() {
+            seen::refused();
         }
-        let room = picker::room(self.height());
-        {
-            let mut app = self.app();
-            app.picker = Some(Picker::new(title, items, room).at(start));
-            app.input.clear();
-        }
-        let chosen = self.choosing(preview).await;
-        // The box comes down whatever ended it, and the frame that follows is the
-        // surface the person was looking at before they were asked.
-        self.app().picker = None;
-        self.draw()?;
         chosen
     }
 
-    /// Move the box's cursor one row, then show what the row it landed on would do.
-    ///
-    /// The preview runs with no lock held: it is the caller's, and it draws through
-    /// this surface's own services, which take the app's lock themselves.
-    fn moved(&self, down: bool, preview: Option<&(dyn Fn(usize) + Send + Sync)>) {
-        let row = self.app().picker.as_mut().map(|open| {
-            open.step(down);
-            open.picked()
-        });
-        if let (Some(Some(row)), Some(preview)) = (row, preview) {
-            preview(row);
-        }
-    }
-
-    /// Move the box's cursor until a row is taken or the box is dismissed.
-    async fn choosing(
-        &self,
-        preview: Option<&(dyn Fn(usize) + Send + Sync)>,
-    ) -> Result<Option<usize>> {
-        loop {
-            self.draw()?;
-            let event = tokio::select! {
-                biased;
-                _ = self.signals.shutdown() => return Ok(None),
-                event = tokio::time::timeout(TICK, self.next_key()) => match event {
-                    Ok(Some(event)) => event,
-                    Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                    // Nothing was typed: the wait is resumed rather than ended, for the
-                    // same reasons an ask's is. Drawing also takes the terminal back,
-                    // which is what lets a ctrl-c in cooked mode arrive as a key.
-                    Err(_) => continue,
-                },
-            };
-            match event {
-                Input::Key(key) => {
-                    if key.kind == KeyEventKind::Release {
-                        continue;
-                    }
-                    let action = self.app().keymap.picker(&key);
-                    match action {
-                        Some(KeyAction::PickerCancel) => return Ok(None),
-                        // Both keys take the row: a list is chosen from with either
-                        // the hand on the arrows or the hand on the letters, and
-                        // space is what a list reader already expects to take one.
-                        Some(KeyAction::PickerChoose) => {
-                            return Ok(self.app().picker.as_ref().and_then(Picker::picked));
-                        }
-                        Some(KeyAction::PickerNext) => self.moved(true, preview),
-                        Some(KeyAction::PickerPrevious) => self.moved(false, preview),
-                        _ => {}
-                    }
-                }
-                Input::Resize(_, height) => {
-                    if let Some(open) = self.app().picker.as_mut() {
-                        open.resize(height);
-                    }
-                }
-                Input::Mouse(mouse) => {
-                    if let Some(down) = notch(&mouse) {
-                        let more = self
-                            .app()
-                            .picker
-                            .as_ref()
-                            .is_some_and(|open| open.has_row(down));
-                        if more {
-                            self.moved(down, preview);
-                        }
-                    }
-                }
-                Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
-            }
-        }
-    }
-
-    /// Answer from `keymap` from the next keypress on: the screen that moved a key
-    /// has already written the file, and what is in force is what it now says.
-    fn adopt(&self, keymap: Arc<Keymap>) {
-        self.app().keymap = keymap;
-    }
-
     /// Show the `/keybinds` screen, narrowed to `filter`, until it is closed.
-    ///
-    /// Like a picker it is the loop's own for as long as it is up: the keys are
-    /// the screen's and the frame the loop draws is the screen's, so there is one
-    /// draw path and one set of keys.
-    pub(crate) async fn keybinds(&self, filter: &str) -> Result<()> {
+    pub(crate) async fn keybinds(&self, filter: &str) {
         let height = self.height();
-        {
-            let mut app = self.app();
-            let editor = Editor::open(Arc::clone(&app.keymap), history::home(), filter, height);
-            app.keybinds = Some(editor);
-        }
-        let result = self.editing().await;
-        // Down whatever ended it, so the frame that follows is the surface the person
-        // was on before they asked.
-        self.app().keybinds = None;
-        self.draw()?;
-        result
-    }
-
-    async fn editing(&self) -> Result<()> {
-        loop {
-            self.draw()?;
-            let event = tokio::select! {
-                biased;
-                _ = self.signals.shutdown() => return Ok(()),
-                event = tokio::time::timeout(TICK, self.next_key()) => match event {
-                    Ok(Some(event)) => event,
-                    Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                    Err(_) => continue,
-                },
-            };
-            match event {
-                Input::Key(key) => {
-                    if key.kind == KeyEventKind::Release {
-                        continue;
-                    }
-                    let outcome = self.app().keybinds.as_mut().map(|editor| editor.key(&key));
-                    match outcome {
-                        None | Some(Outcome::Close) => return Ok(()),
-                        Some(Outcome::Changed(keymap)) => self.adopt(keymap),
-                        Some(Outcome::Stay) => {}
-                    }
-                }
-                Input::Paste(text) => {
-                    if let Some(editor) = self.app().keybinds.as_mut() {
-                        editor.type_filter(&text);
-                    }
-                }
-                Input::Resize(_, height) => {
-                    if let Some(editor) = self.app().keybinds.as_mut() {
-                        editor.resize(height);
-                    }
-                }
-                Input::Mouse(mouse) => {
-                    if let Some(down) = notch(&mouse)
-                        && let Some(editor) = self.app().keybinds.as_mut()
-                    {
-                        editor.wheel(down);
-                    }
-                }
-                Input::FocusGained | Input::FocusLost => {}
-            }
-        }
-    }
-
-    /// Move through the page until it closes.
-    ///
-    /// The page is the app's while it is up, so the frame the loop draws and the keys
-    /// this waits for are the same page: one draw path, one set of keys, and a resize
-    /// that reaches both. The frame comes first on every pass, because what a key
-    /// moves through is what the last frame measured.
-    async fn paging(&self) -> Result<()> {
-        loop {
-            self.draw()?;
-            let event = match tokio::time::timeout(TICK, self.next_key()).await {
-                Ok(Some(event)) => event,
-                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                // Nothing was typed: the wait is resumed rather than ended, for the
-                // same reasons an ask's is.
-                Err(_) => continue,
-            };
-            match event {
-                Input::Key(key) => {
-                    if key.kind == KeyEventKind::Release {
-                        continue;
-                    }
-                    let control = self.app().page.as_mut().map(|page| page.key(key));
-                    if control != Some(Control::Stay) {
-                        return Ok(());
-                    }
-                }
-                Input::Mouse(mouse) => {
-                    if let Some(down) = notch(&mouse)
-                        && let Some(page) = self.app().page.as_mut()
-                    {
-                        page.wheel(down, WHEEL);
-                    }
-                }
-                Input::Resize(_, _) | Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
-            }
+        let keymap = Arc::clone(&self.app().keymap);
+        let editor = Editor::open(keymap, history::home(), filter, height);
+        let (heard, closed) = oneshot::channel();
+        let shown = Shown::Keybinds {
+            editor: Box::new(editor),
+            typing: self.app().released,
+            heard,
+        };
+        if self.wait_at(shown, closed).await.is_ok() {
+            seen::done();
         }
     }
 
@@ -892,35 +815,49 @@ pub(crate) fn named<'a>(
 #[async_trait]
 impl FrontendServices for Shared {
     fn print(&self, markdown: &str) {
+        seen::printed();
         self.app().said(markdown);
-        let _ = self.draw();
+        self.ask_for_frame();
     }
 
     fn warn(&self, warning: &Warning) {
+        self.warned.store(true, Ordering::Release);
         // The command being run is the only one that can have said it is compacting,
         // and one that has warns only to say that failed.
-        self.app().compaction_failed(
-            Compactor::Command,
-            warning.message.clone(),
-            warning.hint.clone(),
-        );
-        let _ = self.draw();
+        self.app().by_command(|app| {
+            app.compaction_failed(
+                Compactor::Command,
+                warning.message.clone(),
+                warning.hint.clone(),
+            );
+        });
+        self.ask_for_frame();
     }
 
     fn notice(&self, kind: NoticeKind, message: &str) {
         match kind {
-            NoticeKind::Compaction => self.app().compacted(Compactor::Command, message),
-            NoticeKind::Feedback => self.app().feedback(message),
+            NoticeKind::Compaction => {
+                // A compaction, or nothing to compact: either way the context is as asked.
+                seen::done();
+                self.app()
+                    .by_command(|app| app.compacted(Compactor::Command, message));
+            }
+            NoticeKind::Feedback => self.app().by_command(|app| app.feedback(message)),
             _ => return,
         }
-        let _ = self.draw();
+        self.ask_for_frame();
     }
 
     fn progress(&self, kind: NoticeKind, message: &str) {
         if kind == NoticeKind::Compaction {
-            self.app().compaction_running(Compactor::Command, message);
-            let _ = self.draw();
+            self.app()
+                .by_command(|app| app.compaction_running(Compactor::Command, message));
+            self.ask_for_frame();
         }
+    }
+
+    fn done(&self) {
+        seen::done();
     }
 
     /// Ask, and give back what was typed up to Enter.
@@ -929,76 +866,21 @@ impl FrontendServices for Shared {
     /// asked says what it does with nothing, and `/model` with nothing changes
     /// nothing.
     async fn ask(&self, question: &str) -> Result<String> {
-        // The command is waiting on the person, so it is not reported as working.
-        let _asking = Raised::new(&self.asking);
-        self.app().activity = None;
-        {
-            let mut app = self.app();
-            app.question(question.to_owned());
-            app.input.clear();
+        seen::asked();
+        self.app().by_command(|app| app.question(question));
+        let (heard, answer) = oneshot::channel();
+        let aside = Box::default();
+        let answer = self.wait_at(Shown::Ask { aside, heard }, answer).await;
+        if answer.is_err() {
+            seen::refused();
         }
-        self.draw()?;
-        loop {
-            let event = tokio::select! {
-                biased;
-                _ = self.signals.shutdown() => return Ok(self.unanswered()),
-                event = tokio::time::timeout(TICK, self.next_key()) => match event {
-                    Ok(Some(event)) => event,
-                    Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                    // Nothing was typed, and an answer is still wanted: the wait is
-                    // resumed rather than ended. A panic elsewhere in the process can
-                    // have given the terminal away while this waited, and a terminal in
-                    // cooked mode sends ctrl-c to the process rather than to the keys —
-                    // the wait would never end with the cancellation the prompt offers.
-                    // Drawing takes the terminal back, which is what lets the next
-                    // ctrl-c arrive here to be read as no answer at all.
-                    Err(_) => {
-                        self.draw()?;
-                        continue;
-                    }
-                },
-            };
-            match event {
-                Input::Key(key) => {
-                    if key.kind == KeyEventKind::Release {
-                        continue;
-                    }
-                    let keymap = Arc::clone(&self.app().keymap);
-                    match keymap.focus(&key) {
-                        Some(KeyAction::Cancel | KeyAction::Interrupt) => {
-                            return Ok(self.unanswered());
-                        }
-                        action if submits(action, &key) => return Ok(self.app().take_answer()),
-                        // Alt+Enter is not an answer, and the field would send it
-                        // as a prompt, which `ask` drops with what was typed.
-                        Some(KeyAction::SubmitAlternate) => {}
-                        _ => {
-                            // Every other key edits the line the way it would edit
-                            // a turn being typed: the prompt is one prompt.
-                            self.app().key(key);
-                            self.draw()?;
-                        }
-                    }
-                }
-                Input::Paste(text) => {
-                    self.app().paste(&text);
-                    self.draw()?;
-                }
-                Input::Resize(_, _) => self.draw()?,
-                Input::Mouse(mouse) => {
-                    if self.app().wheel(&mouse) {
-                        self.draw()?;
-                    }
-                }
-                Input::FocusGained | Input::FocusLost => {}
-            }
-        }
+        Ok(answer.unwrap_or_default())
     }
 
     /// Choose one of the rows, with the keys a list takes rather than a number
     /// typed into the prompt.
     async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
-        self.choose(title, items, 0, None).await
+        Ok(self.choose(title, items, 0, None).await)
     }
 
     async fn pick_previewing(
@@ -1008,7 +890,7 @@ impl FrontendServices for Shared {
         start: usize,
         preview: &(dyn Fn(usize) + Send + Sync),
     ) -> Result<Option<usize>> {
-        self.choose(title, items, start, Some(preview)).await
+        Ok(self.choose(title, items, start, Some(preview)).await)
     }
 
     fn theme(&self) -> Theme {
@@ -1017,7 +899,8 @@ impl FrontendServices for Shared {
 
     fn set_theme(&self, theme: Theme) -> Result<()> {
         self.app().set_theme(theme);
-        self.draw()
+        self.ask_for_frame();
+        Ok(())
     }
 
     /// Show the page, and give the surface back when it is closed.
@@ -1025,32 +908,31 @@ impl FrontendServices for Shared {
     /// Nothing is printed first and nothing is logged: a page is something looked at,
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
+        let (heard, closed) = oneshot::channel();
+        let pager = Pager::new(page, self.height());
+        if self
+            .wait_at(Shown::Page { pager, heard }, closed)
+            .await
+            .is_ok()
         {
-            let mut app = self.app();
-            app.page = Some(Pager::new(page, self.height()));
-            app.input.clear();
+            seen::printed();
         }
-        let shown = self.paging().await;
-        // The page comes down whatever ended it, and the frame that follows is the
-        // surface the person was looking at before they asked.
-        self.app().page = None;
-        self.draw()?;
-        shown
+        Ok(())
     }
 
     fn submit(&self, text: String) -> Result<()> {
+        seen::done();
         self.submitted.push(text);
         Ok(())
     }
 
     /// Float a box for `reply` and return at once.
     ///
-    /// The command that asked is awaited inside the loop's own `select`, so the
-    /// session's events are not read while it runs; waiting here for a reply that
-    /// takes as long as a model does would freeze the conversation behind the box.
-    /// The reply is parked for the loop instead, which polls it beside everything
-    /// else and drops it when the box goes, and the box is drawn pending now.
+    /// The reply is parked for the loop, which polls it beside everything else and drops it
+    /// when the box goes. The command is over once it has asked: waiting here for a reply
+    /// that takes as long as a model does would hold every line sent meanwhile.
     async fn aside(&self, title: &str, reply: BoxFuture<'static, Result<String>>) -> Result<()> {
+        seen::floated();
         self.app().float(title);
         let displaced = self
             .parked
@@ -1060,7 +942,8 @@ impl FrontendServices for Shared {
         // Dropped after the lock is let go, since stopping the work behind it is
         // code this surface does not own.
         drop(displaced);
-        self.draw()
+        self.ask_for_frame();
+        Ok(())
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {
@@ -1123,6 +1006,7 @@ impl FrontendServices for Shared {
         if let Some(unshown) = unshown {
             self.discard(unshown).await;
         }
+        seen::done();
         Ok(switched)
     }
 
@@ -1171,6 +1055,7 @@ impl FrontendServices for Shared {
     /// Ask to leave. The loop answers once the command that asked has returned: it
     /// has the session, which is what knows whether anything is still going.
     fn quit(&self) {
+        seen::done();
         self.app().leave = true;
     }
 }
@@ -1280,6 +1165,8 @@ pub(crate) struct Frames {
     count: u64,
     input_at: Option<Instant>,
     delta_at: Option<Instant>,
+    /// Whether a session is open to send a prompt to.
+    ready: bool,
 }
 
 /// Now on the wall clock, in microseconds since the Unix epoch.
@@ -1305,6 +1192,7 @@ impl Frames {
             count: 0,
             input_at: None,
             delta_at: None,
+            ready: false,
         }
     }
 
@@ -1334,6 +1222,11 @@ impl Frames {
         self.delta_at.get_or_insert(at);
     }
 
+    /// A session is attached, so every frame from here on can send a prompt.
+    pub(crate) fn attached(&mut self) {
+        self.ready = true;
+    }
+
     /// One frame went up: how long it took, how long the run has been going, and
     /// how long the things it is drawing waited. Nothing subscribes unless the
     /// run named a trace file.
@@ -1341,7 +1234,8 @@ impl Frames {
     /// The frame also says when it landed on the wall clock, because that is the
     /// clock a harness outside the process can compare with its own: what a
     /// harness notices by polling is later than the frame by however long it took
-    /// to notice.
+    /// to notice. It says too whether a prompt could be sent when it landed, since
+    /// something on the screen is not yet a surface to work in.
     pub(crate) fn drawn(&mut self, render: Duration) {
         if !traced() {
             return;
@@ -1355,6 +1249,7 @@ impl Frames {
             at_unix_us = frame.at_unix_us,
             since_input_us = frame.input.map(|at| at.as_micros() as u64),
             since_delta_us = frame.delta.map(|at| at.as_micros() as u64),
+            ready = frame.ready,
         );
     }
 
@@ -1370,6 +1265,7 @@ impl Frames {
             at_unix_us: unix_us(),
             input: since(self.input_at.take()),
             delta: since(self.delta_at.take()),
+            ready: self.ready,
         }
     }
 }
@@ -1383,6 +1279,7 @@ struct Frame {
     at_unix_us: u64,
     input: Option<Duration>,
     delta: Option<Duration>,
+    ready: bool,
 }
 
 /// `reply`, with a panic in it caught and answered as the failure it is.
@@ -1408,25 +1305,6 @@ const DEFAULT_ROWS: u16 = 24;
 /// A terminal that cannot be driven is a surface that cannot run.
 pub(crate) fn terminal_error(error: io::Error) -> Error {
     Error::Other(format!("the terminal could not be driven: {error}"))
-}
-
-/// Whether a key, which the keymap resolved to `action`, submits an answer.
-///
-/// The key that sends a prompt sends an answer, and so does the alternate submit:
-/// a modified Enter is how a prompt that takes more than a line says one, and the
-/// prompt a turn is typed in inserts a newline on shift-enter, so the answer gets
-/// the same key and only a plain (or ctrl-) Enter ends it. An alt-enter is neither
-/// — it is not a newline in the prompt, and `ask` lets it do nothing. The
-/// exception is that one chord, not every key with Alt in it: an alternate submit
-/// moved to `Alt+S` sends the answer.
-fn submits(action: Option<KeyAction>, key: &KeyEvent) -> bool {
-    match action {
-        Some(KeyAction::Submit) => true,
-        Some(KeyAction::SubmitAlternate) => {
-            !(key.code == KeyCode::Enter && key.modifiers.contains(KeyModifiers::ALT))
-        }
-        _ => false,
-    }
 }
 
 #[cfg(test)]

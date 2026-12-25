@@ -6,7 +6,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::builtins;
-use crate::testing::{Said, named};
+use crate::testing::{Fake, Said, does_its_work, named};
 
 fn fold(events: Vec<Event>) -> SessionSnapshot {
     Transcript::from_events(events).into_snapshot()
@@ -186,6 +186,50 @@ async fn auto_is_refused_like_any_word_that_is_not_a_mode() {
     assert_eq!(
         session.permissions().await.expect("a report").mode,
         PermissionMode::All
+    );
+}
+
+/// Whether `/permissions <args>` says that it did its work.
+async fn did_its_work(session: &Arc<FakeSession>, args: &str) -> bool {
+    does_its_work("permissions", args, &Said::new(), session.clone()).await
+}
+
+#[tokio::test]
+async fn a_change_it_made_is_work_done() {
+    for args in ["manual", "all", "forget npm ci", "forget --all"] {
+        let session = Arc::new(FakeSession::new(fold).with_permissions(full()));
+        assert!(did_its_work(&session, args).await, "/permissions {args}");
+    }
+}
+
+/// A line sent behind it was typed for the change, so one that was not made sends
+/// nothing.
+#[tokio::test]
+async fn a_change_it_did_not_make_is_not_work_done() {
+    for args in ["auto", "revoke", "sideways", "forget", "forget cargo build"] {
+        let session = Arc::new(FakeSession::new(fold).with_permissions(full()));
+        assert!(!did_its_work(&session, args).await, "/permissions {args}");
+    }
+    assert!(
+        !did_its_work(&plain(), "forget --all").await,
+        "nothing to forget"
+    );
+
+    let refusing = Arc::new(FakeSession::new(fold).with_permissions(full()));
+    refusing.refusing_permissions("the log cannot be written");
+    for args in ["manual", "forget --all"] {
+        assert!(!did_its_work(&refusing, args).await, "/permissions {args}");
+    }
+}
+
+/// That there is nothing to report is the answer to what was asked.
+#[tokio::test]
+async fn saying_that_there_is_nothing_to_report_is_work_done() {
+    let surface = Said::new();
+    assert!(
+        does_its_work("permissions", "", &surface, Fake::ready()).await,
+        "{:?}",
+        surface.said()
     );
 }
 

@@ -82,7 +82,10 @@ impl SlashCommand for Permissions {
         };
         // Nothing changed when this warns, and the session goes on as it was.
         match done {
-            Ok(said) => services.notice(NoticeKind::Feedback, &said),
+            Ok(said) => {
+                services.done();
+                services.notice(NoticeKind::Feedback, &said);
+            }
             Err(warning) => services.warn(&warning),
         }
         Ok(())
@@ -173,6 +176,8 @@ async fn show(services: &dyn FrontendServices, session: &dyn SessionHandle) -> R
         ));
     }
     if sections.is_empty() {
+        // An answer to what was asked, as each readout is.
+        services.done();
         services.notice(
             NoticeKind::Feedback,
             "This session has no permissions to report.",

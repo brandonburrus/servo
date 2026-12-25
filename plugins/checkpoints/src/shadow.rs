@@ -398,6 +398,57 @@ struct RowSpec<'a> {
     prompt: Option<&'a str>,
 }
 
+/// The file in the plugin's directory that names the checkout a history is of.
+const CHECKOUT_FILE: &str = "checkout";
+
+/// Drop the history under `plugin_dir` when it is of another checkout than
+/// `root`: a session that was moved must not have an undo write the old folder's
+/// files over the new ones. A history that names none is taken to be of `root`,
+/// and whoever moves a session names it first ([`remember_checkout`]).
+fn start_over_in_another_checkout(plugin_dir: &Path, root: &Path) -> Result<(), Refusal> {
+    let lock = lock_for(plugin_dir.join("repo"));
+    let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let marker = plugin_dir.join(CHECKOUT_FILE);
+    let named = root.as_os_str().as_encoded_bytes();
+    match fs::read(&marker) {
+        Ok(of) if of == named => return Ok(()),
+        Ok(_) => {
+            let repo = plugin_dir.join("repo");
+            match fs::remove_dir_all(&repo) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(io_refusal("remove", &repo, &error));
+                }
+                _ => {}
+            }
+            let index = plugin_dir.join("index");
+            match fs::remove_file(&index) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(io_refusal("remove", &index, &error));
+                }
+                _ => {}
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io_refusal("read", &marker, &error)),
+    }
+    fs::write(&marker, named).map_err(|error| io_refusal("write", &marker, &error))
+}
+
+/// Name `checkout` as the one the history under `plugin_dir` is of, when there is
+/// a history that names none.
+///
+/// # Errors
+///
+/// The name could not be written.
+pub(crate) fn remember_checkout(plugin_dir: &Path, checkout: &Path) -> std::io::Result<()> {
+    let marker = plugin_dir.join(CHECKOUT_FILE);
+    if !plugin_dir.join("repo").is_dir() || marker.exists() {
+        return Ok(());
+    }
+    let checkout = fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    fs::write(marker, checkout.as_os_str().as_encoded_bytes())
+}
+
 /// The restore points of one checkout, kept in a shadow git repository.
 #[derive(Debug)]
 pub(crate) struct Shadow {
@@ -469,6 +520,7 @@ impl Shadow {
         }
 
         let git_dir = plugin_dir.join("repo");
+        start_over_in_another_checkout(&plugin_dir, &root)?;
         create_private_dir(&git_dir)?;
         if !git_dir.join("HEAD").is_file() {
             // Alternates are only usable between repositories of one format.

@@ -85,3 +85,67 @@ fn a_notice_enters_no_transcript_or_snapshot() {
     assert!(transcript.is_empty());
     assert_eq!(transcript.snapshot().warnings, before.warnings);
 }
+
+fn moved(from: &str, to: &str) -> EventPayload {
+    serde_json::from_value(serde_json::json!({"type": "session.moved", "from": from, "to": to}))
+        .unwrap()
+}
+
+fn said(text: &str) -> EventPayload {
+    serde_json::from_value(serde_json::json!({"type": "user.message", "msg_id": text,
+        "content": [{"type": "text", "text": text}]}))
+    .unwrap()
+}
+
+/// What the model is sent about a move, among the messages it is sent.
+fn notes(transcript: &Transcript) -> Vec<String> {
+    transcript
+        .snapshot()
+        .messages
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::Developer { content } if content.starts_with(FOLDER_MOVED_NOTE) => {
+                Some(content)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_model_is_told_once_with_the_next_message_that_the_folder_changed() {
+    let mut transcript = Transcript::new();
+    transcript.apply(&said("before"));
+    transcript.apply(&moved("/a", "/b"));
+    assert!(
+        notes(&transcript).is_empty(),
+        "not until there is a message"
+    );
+
+    transcript.apply(&said("after"));
+    transcript.apply(&said("later"));
+
+    let told = notes(&transcript);
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("from /a to /b."), "{told:?}");
+    let messages = transcript.snapshot().messages;
+    assert!(
+        matches!(&messages[1], Message::Developer { .. }),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn two_moves_are_told_as_one_and_a_move_back_is_not_told() {
+    let mut twice = Transcript::new();
+    twice.apply(&moved("/a", "/b"));
+    twice.apply(&moved("/b", "/c"));
+    twice.apply(&said("after"));
+    assert!(notes(&twice)[0].contains("from /a to /c."));
+
+    let mut back = Transcript::new();
+    back.apply(&moved("/a", "/b"));
+    back.apply(&moved("/b", "/a"));
+    back.apply(&said("after"));
+    assert!(notes(&back).is_empty());
+}
