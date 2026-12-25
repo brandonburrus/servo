@@ -1041,6 +1041,9 @@ the line already ran once and was stopped at a guarded file.
   the part that raised the question underlined. Under it is one row for each command or file, with
   the entry and its file, or the mode, that asked. The model's own description is never shown. A
   call that names a folder to run in shows it on a `Folder:` row under the line.
+- **A command in a [named shell](tech/named-shells.md)** has a `Shell:` row above `Folder:`, which is
+  always there. When earlier commands in that shell changed variables, a `DIM` row names them,
+  because one of them can change what the line does.
 - **A question from an agent** has an `Agent:` row above the line, with the agent's number in `ACCENT`
   and its name, and always shows the folder. While one waits, the status row says
   `1 agent needs permission` in `WARN` and teaches `Ctrl+Y Answer`. The box never opens over a draft
@@ -1352,6 +1355,9 @@ at the size of the band, so the two read as one kind of object.
   its own.
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping under
   the body column with the `$` on its first row only.
+- **A [named shell](tech/named-shells.md)** is `[py]` in `PROSE` between the `↳` and the command, on
+  its first row only. A command that started clean has none. `servo run` prints the same after its
+  `>`.
 - **Status on the right edge:** one row if it fits beside a one-row description,
   otherwise its own row. `✓ 1.4s` with the `✓` in the mark's green and the
   duration in `DIM`; `✗ (exit 101)` with the `✗` in `ALERT` and the code in

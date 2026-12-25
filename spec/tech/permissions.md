@@ -459,7 +459,7 @@ A hook that fails leaves the question to the owner.
 
 | Event | Holds |
 |---|---|
-| `permission.requested` | The line, each command and file that raised the question with the rule or mode behind it, why a line could not be read, whether it already ran once, and the agent that asks |
+| `permission.requested` | The line, each command and file that raised the question with the rule or mode behind it, why a line could not be read, whether it already ran once, the agent that asks, and the [named shell](named-shells.md) it runs in |
 | `permission.resolved` | The answer, who gave it, and the owner's reason |
 | `permission.remembered`, `permission.forgotten` | A glob or path, in the top session's log |
 | `permission.mode_changed` | The mode the owner chose |

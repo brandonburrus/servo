@@ -138,7 +138,7 @@ pub use session::{
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,
-    ShellError, ShellSettings, Stop, Truncation, command_env, result_header,
+    ShellError, ShellSettings, ShellState, Stop, Truncation, command_env, result_header,
 };
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, LockedDir, META_FILE,

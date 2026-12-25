@@ -3632,8 +3632,10 @@ mod dialect {
         let function = &mut expected["function"];
         function["strict"] = json!(true);
         function["parameters"]["additionalProperties"] = json!(false);
-        function["parameters"]["required"] = json!(["command", "description", "dir", "timeout"]);
+        function["parameters"]["required"] =
+            json!(["command", "description", "dir", "shell", "timeout"]);
         function["parameters"]["properties"]["dir"]["type"] = json!(["string", "null"]);
+        function["parameters"]["properties"]["shell"]["type"] = json!(["string", "null"]);
         function["parameters"]["properties"]["timeout"]["type"] = json!(["integer", "null"]);
         assert_eq!(strict_body(ToolDefinition::bash())["tools"][0], expected);
     }

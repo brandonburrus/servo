@@ -226,6 +226,8 @@ pub(crate) struct Tool {
     /// own sentence, drawn dim and italic until the description arrives.
     pub(crate) description_placeholder: bool,
     pub(crate) command: String,
+    /// The named shell it runs in.
+    pub(crate) shell: Option<String>,
     pub(crate) output: String,
     pub(crate) state: ToolState,
     pub(crate) exit: Option<i32>,

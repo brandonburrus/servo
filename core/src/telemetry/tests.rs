@@ -202,6 +202,7 @@ fn tool_finished(output: &str, exit_code: i32) -> EventPayload {
     EventPayload::ToolFinished {
         call_id: CallId::from("call-1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: Some("/tmp/work".into()),
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(120, output)
             .with_exit_code(Some(exit_code))
@@ -916,6 +917,7 @@ async fn missing_tool_exit_code_is_exported_as_a_failure() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-1"),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: Some("/tmp/work".into()),
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "spawn failed")
                 .with_exit_code(None)
@@ -1128,6 +1130,7 @@ async fn unmatched_tool_result_during_turn_synthesizes_an_error_span() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-missing"),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "cancelled before start")
                 .with_exit_code(None)
@@ -1173,6 +1176,7 @@ async fn resume_repair_tool_result_stays_outside_the_new_trace() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-repaired"),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "interrupted")
                 .with_exit_code(None)

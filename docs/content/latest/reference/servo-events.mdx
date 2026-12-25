@@ -44,14 +44,14 @@ Servo when the schema is newer.
 | `model.side_request` | Yes | `req_id`, `purpose`, `provider`, `model`, `finish_reason`, `usage`, `latency_ms`. A request Servo sent to the summarizer model beside the conversation and got an answer to; `purpose` is `compaction` for a compaction summary. It belongs to no turn and nothing of it is in the transcript |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | No | `call_id`, `data` |
-| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?` |
+| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?`, `shell?`, `shell_cwd?`, `shell_unsaved?`, `shell_replaced?` ([named shells](#named-shells)) |
 | `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
 | `shell.started` | Yes | `shell_id`, `command`, `timeout_s` |
 | `shell.output` | No | `shell_id`, `data` |
 | `shell.finished` | Yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
 | `approval.requested` | Yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` |
 | `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy` \| `hook`) |
-| `permission.requested` | Yes | `permission_id`, `call_id?`, `line` (redacted), `items?` [[`PermissionItem`](#permissions)], `unreadable?` (why the line could not be read), `rerun?` (`true` when the line already ran once), `agent?` (`id`, `label`, `dir?`: the [agent that asks](#permissions)) |
+| `permission.requested` | Yes | `permission_id`, `call_id?`, `line` (redacted), `items?` [[`PermissionItem`](#permissions)], `unreadable?` (why the line could not be read), `rerun?` (`true` when the line already ran once), `agent?` (`id`, `label`, `dir?`: the [agent that asks](#permissions)), `shell?` (`name`, `dir`, `changed?`: the [named shell](#named-shells) the line runs in) |
 | `permission.resolved` | Yes | `permission_id`, `answer` (`deny` \| `once` \| `session` \| `always`), `by` (`user` \| `policy` \| `hook`), `reason?` |
 | `permission.remembered` | Yes | `kind` (`command` \| `file`), `pattern`, `access?` (`read` \| `write`, for a file) |
 | `permission.forgotten` | Yes | `kind?`, `pattern?`, `access?`; all absent when every answer was taken back |
@@ -270,6 +270,25 @@ question `cancelled` without touching the source. Earlier records without
 `title`, `choices`, or `multiple` decode as free-form questions with no title. A
 build that predates these events cannot open a log that holds them.
 
+### Named shells
+
+A `bash` call that passes `shell` runs in a
+[named shell](/reference/architecture/agent-loop/#named-shells). `tool.started`
+carries its name, and `tool.finished` says what became of it. Every field is
+absent for a call that named none.
+
+| `tool.finished` field | Meaning |
+|---|---|
+| `shell` | The name. |
+| `shell_reset` | `true` when the session held no shell of that name, so the command started clean. Always `false` for a call without `shell`. |
+| `shell_cwd` | The folder the shell's next command starts in. |
+| `shell_unsaved` | Why the command's folder and variables were not kept. Absent when they were. |
+| `shell_replaced` | The name of the shell dropped to make room for this one. |
+
+On `permission.requested`, `shell` holds the `name`, the `dir` the line runs in,
+and `changed`, the names of the variables that earlier commands in the shell
+changed or removed. Values are never recorded.
+
 ### Commands a person ran
 
 `shell.started`, `shell.output`, and `shell.finished` record a command a person
@@ -280,8 +299,8 @@ call announced it and it has no `call_id`: `shell_id` is the session's own,
 output that is already redacted, and `command` is the command as recorded, after
 redaction.
 
-`shell.finished` carries the fields `tool.finished` does, less `shell_reset` and
-`cwd`, plus `command` and `msg_id`, the id of the message the result folds to. A
+`shell.finished` carries the fields `tool.finished` does, less `cwd` and those of
+a [named shell](#named-shells), plus `command` and `msg_id`, the id of the message the result folds to. A
 resume closes a `shell.started` that never finished with a `shell.finished`
 marked `interrupted`. If the sandbox refused the command, `approval.requested`
 names its `shell_id`. A build that predates these events cannot open a log that

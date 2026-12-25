@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- [Named shells](tech/named-shells.md) (`F34`) are delivered, and [ADR-0060](adr/0060-named-shells-are-saved-state.md) is
+  accepted. `BASH_COMPAT` and `POSIXLY_CORRECT` joined the variables that are never kept. The owner decided that a
+  permission question records the names of the variables a shell changed, and that nothing else does.
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
   permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
   `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every

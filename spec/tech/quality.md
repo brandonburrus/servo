@@ -21,7 +21,7 @@ What the build promises, how it is measured, and what happens when a component f
 | TUI cold start to first frame, in every kind of project below | ≤40ms p95 | `scripts/tui-bench.py --project KIND`, the first frame's `at_unix_us` |
 | TUI cold start until a prompt can be sent, the same | ≤250ms p95 | the same run, the first frame that says `ready=true` |
 | Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | criterion bench through the shell manager (planned, `S177`) |
-| Named-shell call overhead | ≤5ms p95 | criterion bench (planned, `S444`) |
+| Named-shell call overhead | ≤5ms p95 | criterion bench `shell/named` less `shell/clean` in `core/benches/shell.rs` ([measured](named-shells.md#performance-targets)) |
 | Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell (planned, `S177`) |
 | Keypress to render | ≤16ms | the harness's write to the frame line's `at_unix_us` |
 | Keypress to render, eight agents at work | ≤16ms | the same, with `scripts/tui-bench.py --agents 8` |
@@ -80,7 +80,7 @@ Wiring the base budget into `task verify` is separate work.
 | Model endpoint errors/rate limits | HTTP status, connect error | Retry with backoff (Providers). The UI shows the attempt and delay. | After 6 attempts: `model.error`, turn ends with an error, input preserved |
 | Mid-stream disconnect | Stream error | The text that arrived is committed as `model.response`, then the turn ends with an error | Rerun the task |
 | Malformed tool call | JSON parse, schema, or a required value that is blank | Tool result `invalid arguments: …`, never a started call | The model retries itself |
-| Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | A named shell keeps the state from before the command, and the model is told ([planned](named-shells.md)) |
+| Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | A named shell keeps the state from before the command, and the model is told ([named shells](named-shells.md)) |
 | Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
 | Huge or binary output | Size or byte classification | Truncate or replace, save output up to `bash.max_output_bytes` | Model reads the file if needed |
 | Process crash / `kill -9` | Next open: partial line, unfinished turn | Take the lock alone and reconcile `run/` first, then persist the truncation offset, tail length and running total, truncate, synthesize interrupted results, and warn about the dropped bytes | `servo run --resume`, or `servo session resume` in the frontend |
@@ -153,8 +153,8 @@ Wiring the base budget into `task verify` is separate work.
 - **Benches:** the Performance Targets above, run with `task bench`. The terminal rows are
   measured by `scripts/tui-bench.py` (`S175`), and storage rows by the criterion benches in
   `core/benches/resume.rs` and `core/benches/sessions.rs` (`S178`), with the scripted-stream
-  scenarios in `core/benches/stream.rs`; each is run by hand and is in no gate, because a shared runner is too noisy for a limit in milliseconds. `--limit-first-frame MS` fails a run by hand whose first frame is over it at p95. The fresh-shell, hosted-command, and persistent-shell rows remain planned
-  (`F64`, `S177`, `S444`). Criterion output is compared against the target budget and,
+  scenarios in `core/benches/stream.rs`; each is run by hand and is in no gate, because a shared runner is too noisy for a limit in milliseconds. `--limit-first-frame MS` fails a run by hand whose first frame is over it at p95. The fresh-shell and hosted-command rows remain planned
+  (`F64`, `S177`). Criterion output is compared against the target budget and,
   once a prior measurement is kept, against that prior estimate: a change that regresses
   a measured row by more than 20% is reverted or justified in the commit message, the same
   rule the Performance Targets preamble applies to a budget. The benches set no new
