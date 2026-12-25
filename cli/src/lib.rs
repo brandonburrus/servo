@@ -20,6 +20,7 @@ mod logging;
 mod manager;
 mod mcp;
 mod out;
+mod permissions_cmd;
 mod plan;
 mod plugins;
 mod refused;
@@ -187,6 +188,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         },
         Command::Worktree(worktree_args) => {
             match worktree_cmd::run(worktree_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Permissions(permissions_args) => {
+            match permissions_cmd::run(permissions_args, verb, &overrides) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             }

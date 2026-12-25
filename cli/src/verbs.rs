@@ -34,6 +34,7 @@ pub(crate) enum Denial {
     Secret,
     Trust,
     WorktreeRm,
+    PermissionsCheck,
     Config,
     PluginToggle,
     McpAdmin,
@@ -71,6 +72,10 @@ impl Denial {
             Self::WorktreeRm => Fail::new(
                 "servo worktree rm is not available from a bash tool call",
                 "ask a person to remove worktrees; servo worktree ls lists them",
+            ),
+            Self::PermissionsCheck => Fail::new(
+                "servo permissions is not available from a bash tool call",
+                "ask a person what the permission rules would decide",
             ),
             Self::Config => Fail::new(
                 "servo config is not available from a bash tool call",
@@ -234,6 +239,12 @@ const USER_CONFIG: Needs = Needs {
 };
 /// A worktree is the person's own, so an untrusted project's settings are left out.
 const WORKTREE_ADMIN: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Listing);
+/// A check reads config as a session in this folder would, an untrusted project's
+/// restrictions included, and may have to resolve files.
+const PERMISSION_CHECK: Needs = Needs {
+    runtime: true,
+    ..under(ProjectConfigPolicy::SkipUntrusted, Load::Listing)
+};
 /// `servo doctor` collects every plugin problem itself instead of loading a set.
 const DIAGNOSIS: Needs = Needs {
     trust: Trust::Under(ProjectConfigPolicy::SkipUntrusted),
@@ -409,6 +420,28 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::WORKTREE_RM_HELP,
         needs: WORKTREE_ADMIN,
         plugin: WORKTREE,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "permissions",
+        aliases: &[],
+        topic: HelpTopic::Permissions,
+        access: denied(Denial::PermissionsCheck),
+        parse: |line| args::group(line, "check", &[]),
+        help: args::PERMISSIONS_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Permissions,
+        name: "check",
+        aliases: &[],
+        topic: HelpTopic::PermissionsCheck,
+        access: denied(Denial::PermissionsCheck),
+        parse: args::permissions_check,
+        help: args::PERMISSIONS_CHECK_HELP,
+        needs: PERMISSION_CHECK,
+        plugin: None,
     },
     Verb {
         parent: HelpTopic::Root,

@@ -168,6 +168,12 @@ pub fn load_sandbox_config(sources: &Sources) -> Result<SandboxSetup, ConfigErro
     Ok(LoadedConfig::read(sources)?.sandbox_setup())
 }
 
+/// Read and validate every setting, and answer the permission ones, without a
+/// model.
+pub fn load_permissions_config(sources: &Sources) -> Result<PermissionsConfig, ConfigError> {
+    Ok(LoadedConfig::read(sources)?.permissions())
+}
+
 /// Read and validate every non-model setting without resolving a model.
 ///
 /// `servo session inspect --system-prompt` has to answer on a machine that has not been

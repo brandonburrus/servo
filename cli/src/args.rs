@@ -58,6 +58,7 @@ pub(crate) enum Command {
     Secret(SecretArgs),
     Trust(TrustArgs),
     Worktree(WorktreeArgs),
+    Permissions(PermissionsArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
     Doctor(DoctorArgs),
@@ -387,6 +388,16 @@ pub(crate) enum WorktreeArgs {
     },
 }
 
+/// `servo permissions check`: what would decide a command here.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PermissionsArgs {
+    /// The line, as it would be typed to `bash`.
+    pub line: String,
+    /// The mode to decide in, over the configured one.
+    pub mode: Option<PermissionMode>,
+    pub json: bool,
+}
+
 /// `servo plugin`: what to ask about the plugins this build installs.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PluginArgs {
@@ -503,6 +514,8 @@ pub(crate) enum HelpTopic {
     Worktree,
     WorktreeLs,
     WorktreeRm,
+    Permissions,
+    PermissionsCheck,
     Plugin,
     PluginLs,
     PluginEnable,
@@ -1035,6 +1048,47 @@ pub(crate) fn worktree_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
         )
     })?;
     Ok(Command::Worktree(WorktreeArgs::Rm { name, yes }))
+}
+
+/// `servo permissions check "<command>" [--mode all|manual] [--json]`.
+pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut text = None;
+    let mut mode = None;
+    let mut json = false;
+    let quote = "quote the whole command, such as servo permissions check \"git push\"";
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("json") => json = true,
+            Long("mode") => {
+                let value = line.parser.value()?.into_string().ok();
+                let parsed = value.as_deref().and_then(PermissionMode::parse);
+                let parsed = parsed.ok_or_else(|| {
+                    Fail::new("--mode takes all or manual", "such as --mode manual")
+                })?;
+                if mode.replace(parsed).is_some() {
+                    return Err(Fail::new("--mode was given twice", "give it once"));
+                }
+            }
+            Value(value) if text.is_none() => {
+                text = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| Fail::new("a command to check has to be text", quote))?,
+                );
+            }
+            Value(_) => return Err(Fail::new("permissions check takes one command", quote)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let text = text
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| Fail::new("permissions check needs a command", quote))?;
+    Ok(Command::Permissions(PermissionsArgs {
+        line: text,
+        mode,
+        json,
+    }))
 }
 
 /// The value of the limit `name`, as `parse` reads it.
@@ -2332,6 +2386,7 @@ Commands:
   skill <cmd>            List the skills a session here can load, or print one
   mcp <cmd>              List, add, or remove MCP servers, or log in to one
   usage [options]        Report the tokens and cost stored sessions used
+  permissions <cmd>      Say what would decide a command here
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   trust <cmd>            Show, grant, or revoke trust for this project root
@@ -2823,6 +2878,28 @@ Aliases: `remove`, `delete`.
 
 Options:
   --yes    Do not ask. Refused when uncommitted work or commits would be lost
+";
+
+pub(crate) const PERMISSIONS_HELP: &str = "\
+Usage: servo permissions <cmd>
+
+Permission rules. Without a command, check one.
+
+Sub-commands:
+  check <command> [options]    Say what would decide a command here
+";
+
+pub(crate) const PERMISSIONS_CHECK_HELP: &str = "\
+Usage: servo permissions check <command> [--mode all|manual] [--json]
+
+Say whether this folder's config would allow, ask about, or deny <command>, then
+what decides each command and file in it. Nothing is run and no session starts.
+Answers given in a session, hooks, and the sandbox are not covered. A tool of an
+MCP server is not asked what it does, so `manual` shows its command as asked.
+
+Options:
+  --mode <mode>   Decide in all or manual mode, over the configured one
+  --json          Print one JSON object
 ";
 
 pub(crate) const PLUGIN_HELP: &str = "\

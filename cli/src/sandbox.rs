@@ -153,6 +153,21 @@ fn describe(
     }
 }
 
+/// Whether the sandbox `setup` configures would confine a command in
+/// `sources`' folder, and what it would let one write, with no session open.
+pub(crate) fn containment(
+    sources: &Sources,
+    setup: &SandboxSetup,
+    set: &servo_agent_core::PluginSet,
+) -> Result<(bool, Vec<PathBuf>), Fail> {
+    let paths = SandboxPaths::of(sources)?;
+    Ok(describe(&setup.sandbox.mode, setup, set, &paths)
+        .posture
+        .map_or((false, Vec::new()), |posture| {
+            (posture.sandboxed, posture.writable_paths)
+        }))
+}
+
 /// The context of an executor for commands in `paths.cwd` that belong to no session.
 pub(crate) fn context(
     sandbox: &SandboxConfig,
