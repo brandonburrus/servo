@@ -575,6 +575,7 @@ async fn a_closer_does_not_keep_a_session_whose_handles_went_alive() {
     let closer = Closer {
         calls: calls.downgrade(),
         idle: Arc::default(),
+        attached: crate::AttachedEnv::default(),
     };
     drop(calls);
     assert!(

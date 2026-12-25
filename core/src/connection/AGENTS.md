@@ -104,5 +104,10 @@ session in a host (`cli/src/host.rs`).
   model, or a plugin wrote has to be added there.
 - **Nothing says that an agent below an agent changed**, so the list is read again every
   500 ms, once for all clients, and after each call that changed one (`Shared::listed`).
+- **What a surface sends of its environment is lent, not kept.** `Served::lends` holds it in
+  the session's `AttachedEnv` (`core/src/attached_env.rs`) for as long as the connection is
+  there, so whatever ends one gives it back. A shell asks at each start of a command. Put a
+  value in no log, error, or `Debug`: `SurfaceEnv` has its own `Debug` and `Deserialize`,
+  because the derived ones repeat what they were given.
 - **What cannot be written as JSON is a path that is not UTF-8.** `encode_*` returns an
   error for one rather than panicking.

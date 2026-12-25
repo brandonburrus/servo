@@ -6,6 +6,8 @@
   and every terminal goes along. [`place`](tech/protocols.md#where-a-session-goes-on) asks for it, and is approved. Moving
   is a switch to another session that the same process serves, so no connection has to outlive the session it is of. In one
   process too, the name and the messages that wait now go along.
+- Commands reach the SSH agent and the screen of the [terminal that attached last](tech/detached-sessions.md#the-environment)
+  and is still there. `hello` has an `env` for five variables, which is approved, and only a surface sends it.
 - No command can read or write a [lock file](tech/executors.md#macos-containment) of Servo's, the lock of its own session
   included. `flock` needs a file that is only open for reading, so a command could hold one and have Servo wait forever. Every
   wait for a lock now has a [limit](tech/quality.md#failure-modes) and an error that names the lock, and `servo run`,

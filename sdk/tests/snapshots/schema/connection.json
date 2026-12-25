@@ -3843,6 +3843,17 @@
         "client": {
           "$ref": "#/$defs/ClientKind"
         },
+        "env": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurfaceEnv"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the commands of the session are to have of a surface's environment, for as long\nas it is the last one that connected."
+        },
         "protocol": {
           "description": "The [`PROTOCOL`] the client speaks.",
           "format": "uint32",
@@ -6619,6 +6630,42 @@
           "type": "string"
         }
       ]
+    },
+    "SurfaceEnv": {
+      "description": "The variables that commands need to reach where the person is: their SSH agent and their\nscreen. There are no others, and `{:?}` shows only which of them are set.",
+      "properties": {
+        "DISPLAY": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "SSH_AUTH_SOCK": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "SSH_CONNECTION": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "WAYLAND_DISPLAY": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "XAUTHORITY": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "SwitchTo": {
       "description": "The session a slash command asks the surface to show next.\n\nIt names the session rather than carrying one, so a command asks the same way\nwhether the sessions are opened in its own process or by another.",

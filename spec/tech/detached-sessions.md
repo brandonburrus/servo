@@ -464,8 +464,18 @@ running, so any client can at least say what a host is and end it.
 
 A host keeps the environment it was started with. A few variables go stale when the owner comes back
 from elsewhere, so an attaching surface sends them: `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `DISPLAY`,
-`WAYLAND_DISPLAY`, and `XAUTHORITY`. Commands started later get them from the surface that attached
-last and is still there, and otherwise from the host's own environment. `PATH` and the rest stay.
+`WAYLAND_DISPLAY`, and `XAUTHORITY` ([`hello.env`](protocols.md#session-connection)). Commands started
+later get them from the surface that attached last and is still there, and otherwise from the host's
+own environment: `!` commands, those of the model and of agents, and background jobs. `PATH` and the
+rest stay.
+
+- **One the last surface does not have is unset**, so that a command never reaches for the SSH agent
+  or the screen of somebody else. A surface that sent no `env` at all is passed over.
+- **`sandbox.env_allow` still decides** whether commands get any of the five, wherever the value is
+  from. The default list has none of them.
+- **It is each session's own.** The clients of a session that moved greet the new one, and the order
+  in which they do so counts there.
+- Hooks and MCP servers keep the host's own environment.
 
 ## Security
 
@@ -481,7 +491,8 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
   without it, and everything when there is no sandbox. They run as the owner and could already write
   to the session's log ([permissions](permissions.md#security)). A project can define them only once
   it is trusted.
-- The environment a client sends is not logged.
+- The environment a client sends is not logged, and no error or debug output shows a value of it. The
+  host takes the five names it knows and no other, each with at most 4,096 bytes.
 
 ## Platform notes
 

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
 use servo_agent_core::host::{HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy};
 use servo_agent_core::{SessionStore, StoreError};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
+use servo_agent_sdk::protocol::connection::{ClientKind, Hello, SurfaceEnv};
 use servo_agent_sdk::{Error, Result, SessionDriver as _, SessionId, Warning};
 use tokio::process::Command;
 use tokio::sync::OnceCell;
@@ -171,7 +171,8 @@ impl Hosts {
 /// Connect to the host at `socket`. The inner error is of one that may only just have ended,
 /// and the outer one is there to stay.
 async fn reach(socket: &Path) -> Result<Result<Arc<RemoteSession>>> {
-    let hello = Hello::new(ClientKind::Surface, SERVO_VERSION);
+    let env = SurfaceEnv::of(|name| std::env::var(name).ok());
+    let hello = Hello::new(ClientKind::Surface, SERVO_VERSION).with_env(Some(env));
     match Client::connect(socket, hello).await {
         Ok(connected @ Connected::Incompatible { .. }) => {
             RemoteSession::join(connected).await.map(Ok)

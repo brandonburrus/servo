@@ -22,7 +22,7 @@ pub(super) struct Opening {
     pub(super) model: Arc<Model>,
     /// The session as its own commands have it.
     pub(super) ops: Arc<dyn SessionOps>,
-    fanout: Arc<Fanout>,
+    pub(super) fanout: Arc<Fanout>,
 }
 
 /// Opens the sessions of the agents of one tree.
@@ -73,10 +73,7 @@ impl Team {
         };
         let model = Arc::new(Model::default());
         let provider = Arc::clone(&model) as Arc<dyn Provider>;
-        let shell = Shell::new(
-            Arc::new(LocalExecutor::new()),
-            ShellSettings::new(self.cwd.clone()),
-        );
+        let shell = shell(&self.cwd);
         let prompt = prompt(&self.cwd);
         let mut session = if history.is_empty() {
             Session::start(settings, prompt, provider, shell, emitter)
@@ -209,6 +206,7 @@ impl Tree {
         let hosted = CurrentSession::surface(hosting, child_host, emitter, children.clone());
         let top = Arc::clone(&fanout);
         let started = servo_agent_core::start(session, hosted, children, fanout);
+        let attached = started.closer.attached_env();
         let owner = Arc::new(Owner {
             closer: started.closer,
             commands: Mutex::default(),
@@ -221,7 +219,7 @@ impl Tree {
         }
         let host = Host {
             cwd: team.cwd.clone(),
-            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
+            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3").lending(attached),
             model,
             sink: RecordingSink::new(),
             blobs: Arc::default(),

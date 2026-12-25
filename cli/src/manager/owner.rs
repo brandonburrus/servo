@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, PoisonError};
 
-use servo_agent_core::{Background, LastReply, SinkError, TuiConfig};
+use servo_agent_core::{AttachedEnv, Background, LastReply, SinkError, TuiConfig};
 use servo_agent_sdk::{
     AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, SessionId, Warning,
 };
@@ -120,6 +120,12 @@ impl Manager {
         act: impl FnOnce() + Send + 'static,
     ) {
         self.registered(session, |registered| registered.closer.before_release(act));
+    }
+
+    /// What the commands of `session` have of the terminals that are attached to it.
+    pub(crate) fn attached_env(&self, session: &Arc<dyn SessionHandle>) -> AttachedEnv {
+        self.registered(session, |registered| registered.closer.attached_env())
+            .unwrap_or_default()
     }
 
     /// Write to the diagnostic log where a thread of this process panics, and nothing to

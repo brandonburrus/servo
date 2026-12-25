@@ -939,10 +939,12 @@ impl Session {
         settings: SessionSettings,
         prompt: Prompt,
         provider: Arc<dyn Provider>,
-        shell: Shell,
+        mut shell: Shell,
         emitter: Emitter,
         written: bool,
     ) -> Self {
+        let place = Place::default();
+        shell.lent_by(place.tree.attached_env());
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], written);
         Self {
@@ -974,7 +976,7 @@ impl Session {
             reasoning: ReasoningMemory::new(),
             ids: Ids::new(),
             turn: TurnState::new(),
-            place: Place::default(),
+            place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_usage: None,
@@ -1207,6 +1209,7 @@ impl Session {
             place.tree.clone(),
             self.settings.session_id.clone(),
         )));
+        self.shell.lent_by(place.tree.attached_env());
         self.place = place;
     }
 
@@ -2177,6 +2180,7 @@ impl Session {
         // Adopt the surviving background service only once nothing fallible is
         // left: a failed reload must leave the old shell's service untouched.
         refresh.shell.adopt_background(self.shell.background());
+        refresh.shell.lent_by(self.place.tree.attached_env());
         self.shell = refresh.shell;
         self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);

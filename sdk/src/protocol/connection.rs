@@ -38,6 +38,10 @@ use crate::session::{
 };
 use crate::warning::Warning;
 
+mod surface_env;
+
+pub use surface_env::SurfaceEnv;
+
 /// The version of this protocol. It moves only when two sides that disagree could
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
@@ -277,6 +281,10 @@ pub struct Hello {
     /// The Servo version the client is.
     pub version: String,
     pub client: ClientKind,
+    /// What the commands of the session are to have of a surface's environment, for as long
+    /// as it is the last one that connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<SurfaceEnv>,
 }
 
 impl Hello {
@@ -287,10 +295,14 @@ impl Hello {
             protocol: PROTOCOL,
             version: version.into(),
             client,
+            env: None,
         }
     }
 
-    with_fields!(with_protocol => protocol: u32);
+    with_fields!(
+        with_protocol => protocol: u32,
+        with_env => env: Option<SurfaceEnv>,
+    );
 }
 
 /// What a host answers [`Hello`] with, whatever protocol the client speaks.

@@ -5,7 +5,7 @@ use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -41,6 +41,7 @@ use super::placing::{self, Placing, Ready, Turn};
 use super::services::Services;
 use super::state::{Surfaces, Told, redacted};
 use super::wire::{Incoming, Lane, Outbound, Reader, WireError, encode_refusal, encode_reply};
+use crate::attached_env::{AttachedEnv, Presence};
 use crate::events::unix_us;
 use crate::replay::{ReplayError, replay};
 use crate::socket::{self, BindError};
@@ -81,6 +82,7 @@ pub(super) struct Shared {
     pub(super) surfaces: Surfaces,
     pub(super) listed: Listed,
     pub(super) place: placing::Place,
+    attached: OnceLock<AttachedEnv>,
     /// How many clients are a person's screen.
     screens: Arc<AtomicUsize>,
     /// How many slash commands are running, whether or not their client is still there.
@@ -144,6 +146,7 @@ impl Server {
                 surfaces,
                 listed: Listed::default(),
                 place: placing::Place::default(),
+                attached: OnceLock::new(),
                 screens: Arc::default(),
                 commands: Arc::default(),
             }),
@@ -155,6 +158,15 @@ impl Server {
     #[must_use]
     pub fn placed_by(self, placing: Arc<dyn Placing>) -> Self {
         self.shared.place.settled_by(placing);
+        self
+    }
+
+    /// Have the session's commands reach its person at the surface that connected last, by
+    /// what [`Closer::attached_env`](crate::Closer::attached_env) gives for the session.
+    /// Without it they do so where this process was started.
+    #[must_use]
+    pub fn lending(self, attached: AttachedEnv) -> Self {
+        let _ = self.shared.attached.set(attached);
         self
     }
 
@@ -378,6 +390,8 @@ struct Served {
     greeting: Greeting,
     /// Held by a client that is a person's screen.
     screen: Option<Counted>,
+    /// What the session's commands have of its environment, when it is a surface.
+    lends: Option<Presence>,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
     /// What there was no room for yet, oldest first.
     due: VecDeque<Due>,
@@ -432,6 +446,7 @@ impl Served {
             agents_turnstiles: agents::Turnstiles::default(),
             greeting: Greeting::Awaited,
             screen: None,
+            lends: None,
             calls: FuturesUnordered::new(),
             due: VecDeque::new(),
             closing: false,
@@ -993,6 +1008,8 @@ impl Served {
         };
         if greeting == Greeting::Given && hello.client == ClientKind::Surface {
             self.screen = Some(Counted::among(&self.shared.screens));
+            self.lends = (self.shared.attached.get().zip(hello.env.clone()))
+                .map(|(attached, env)| attached.attach(env));
         }
         let shared = Arc::clone(&self.shared);
         self.go_on(Box::pin(async move {

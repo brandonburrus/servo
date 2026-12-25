@@ -36,6 +36,7 @@ use servo_agent_sdk::{
 
 use crate::agents::{Doorbell, Stop};
 use crate::aside::AsideSeed;
+use crate::attached_env::AttachedEnv;
 use crate::attention::{Attention, Busy, Ended, Watch};
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
@@ -139,6 +140,7 @@ impl Call {
 pub struct Closer {
     calls: mpsc::WeakUnboundedSender<Call>,
     idle: Arc<Idle>,
+    attached: AttachedEnv,
 }
 
 impl fmt::Debug for Closer {
@@ -153,6 +155,13 @@ impl fmt::Debug for Closer {
 }
 
 impl Closer {
+    /// What the session's commands have of the surfaces that are attached to it, for the
+    /// [`Server`](crate::connection::Server) that they connect to.
+    #[must_use]
+    pub fn attached_env(&self) -> AttachedEnv {
+        self.attached.clone()
+    }
+
     /// End the session with `reason` and wait for its `session.end` hooks.
     pub async fn close(&self, reason: EndReason) -> Result<()> {
         self.close_with(reason, None).await
@@ -446,6 +455,7 @@ pub(crate) fn launch(
     // command, which runs on the invocation runtime: the driver of that child is
     // the session, so it is supervised where the parent's close and the watcher
     // that answers ctrl-c are polled rather than beside them.
+    let attached = session.place().tree.attached_env();
     let driver = children.spawn_driver(drive(
         session,
         ids,
@@ -461,6 +471,7 @@ pub(crate) fn launch(
     let closer = Closer {
         calls: calls.downgrade(),
         idle: Arc::clone(&idle),
+        attached,
     };
     let driver_handle = Arc::new(Driven {
         approvals,

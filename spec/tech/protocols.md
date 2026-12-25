@@ -288,7 +288,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 
 | Client to host | Params | Answer |
 |---|---|---|
-| `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`) | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`, `agents`, `slash`}: the agents that work or wait for a slot, and the slash commands of any client |
+| `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`), `env?` {`SSH_AUTH_SOCK?`, `SSH_CONNECTION?`, `DISPLAY?`, `WAYLAND_DISPLAY?`, `XAUTHORITY?`}: what a surface has of these, for the [commands of the session](detached-sessions.md#the-environment). The host reads no other name, and refuses a value over 4,096 bytes or with a NUL without repeating it | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`, `agents`, `slash`}: the agents that work or wait for a slot, and the slash commands of any client |
 | `open` | `limit?` (400, at most 4,000) or `after?` (a `seq`) | `page` {`events`, `more`}, `live` [event], `waiting` [event], `queue`, `unsent?`, `position`. Events follow from there. A `seq` past the log's end is refused |
 | `history` | `before` (a `seq`), `limit?` | `events`, `more` |
 | `place` | `from?`: the ID of the session that what follows was typed in, when that is another one | `note?`, `moved?` {`session_id`, `cwd?`, `warnings?`}. [Where the session goes on](#where-a-session-goes-on), which a client asks right before the first message |

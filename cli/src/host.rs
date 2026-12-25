@@ -263,6 +263,7 @@ impl Host {
         let frontend = crate::served_by(&self.manager);
         let listener = Server::new(Arc::clone(session), frontend, SERVO_VERSION)
             .placed_by(Arc::new(mover))
+            .lending(self.manager.attached_env(session))
             .listen(&socket_path())
             .map_err(|error| failure("the session's process could not listen", &error))?;
         let record = HostRecord {

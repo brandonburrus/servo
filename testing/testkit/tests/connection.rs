@@ -12,6 +12,8 @@ mod agents;
 mod commands;
 #[path = "connection/completing.rs"]
 mod completing;
+#[path = "connection/environment.rs"]
+mod environment;
 #[path = "connection/names.rs"]
 mod names;
 #[path = "connection/permissions.rs"]
@@ -441,10 +443,7 @@ impl Host {
         );
         let prompt = prompt(&cwd);
         let provider = Arc::clone(&model) as Arc<dyn Provider>;
-        let shell = Shell::new(
-            Arc::new(LocalExecutor::new()),
-            ShellSettings::new(cwd.clone()),
-        );
+        let shell = shell(&cwd);
         let emitter = Emitter::with_clock(Arc::clone(&fanout) as Arc<dyn EventSink>, || {
             "1970-01-01T00:00:00.000Z".to_owned()
         });
@@ -476,6 +475,7 @@ impl Host {
             session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));
         }
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
+        let attached = started.closer.attached_env();
         let owner = Arc::new(Owner {
             closer: started.closer,
             commands: Mutex::new(contributed.commands),
@@ -488,7 +488,7 @@ impl Host {
         }
         Self {
             cwd,
-            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
+            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3").lending(attached),
             model,
             sink,
             session: started.session,
@@ -640,6 +640,15 @@ fn tempdir() -> PathBuf {
             Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{path:?}"),
         }
     }
+}
+
+/// Runs commands in `cwd` on the screen of the host's process, for want of another.
+fn shell(cwd: &Path) -> Shell {
+    let mut settings = ShellSettings::new(cwd);
+    settings.env_allow.push("DISPLAY".to_owned());
+    let own = std::env::vars().filter(|(name, _)| name != "DISPLAY");
+    let own = own.chain([("DISPLAY".to_owned(), "the host's".to_owned())]);
+    Shell::with_env(Arc::new(LocalExecutor::new()), settings, own)
 }
 
 fn settings(cwd: &Path) -> SessionSettings {
