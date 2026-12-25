@@ -1158,7 +1158,7 @@ impl Fanout {
         moment.page = page_of(&page, more);
         Ok(Watched::new(
             moment,
-            stream::unfold(watching, next_watched).boxed(),
+            stream::unfold(watching, next_watched).fuse().boxed(),
         ))
     }
 
@@ -1258,6 +1258,8 @@ impl Fanout {
         };
         stream::iter(replay)
             .chain(stream::unfold(watching, next_watched))
+            // An unfold panics when it is read after its end.
+            .fuse()
             .boxed()
     }
 }
