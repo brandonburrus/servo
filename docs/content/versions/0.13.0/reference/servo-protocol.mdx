@@ -1,0 +1,180 @@
+---
+title: Servo Protocol
+description: "The JSON-RPC protocol that session command shims use to reach their host session."
+order: 90
+---
+
+A session hosts the plugin commands it exposes. The shim a command runs through
+talks to its host session over a local socket using newline-delimited JSON-RPC.
+
+## Dispatcher protocol
+
+A session hosts the plugin commands it exposes. Each is a symlink in
+`<session>/bin/` pointing at the `servo` binary, and the directory is prepended
+to `PATH` in session shells. The binary acts as a shim only when `SERVO_SOCKET`
+is set and `argv[0]` is an executable in the session's own `bin/`, the `PATH`
+entry spelled `<SERVO_SESSION_ID>/bin`. It is found wherever it sits, so a venv
+activation or a login shell that puts directories ahead of it does not hide the
+commands. `argv[0]`'s basename names the command. A renamed or symlinked `servo`
+install elsewhere runs the normal CLI. The shim connects to the host session
+over a Unix domain socket at `SERVO_SOCKET`.
+
+A session without an owner, such as headless and child sessions, omits
+owner-only commands (`Command::requires_owner`) from its shims and dispatcher
+catalog, so a direct invocation of one is an unknown command (`-32002`).
+
+```text
+$SERVO_HOME/run/servo-<uid>/<ulid>.sock
+```
+
+If that path would exceed the 100-byte Unix socket limit, or no UTF-8 servo home
+is available, the socket falls back to `/tmp/servo-<uid>/<ulid>.sock`. `SERVO_SOCKET`
+carries the actual path.
+
+One connection per request, JSON-RPC 2.0 over newline-delimited UTF-8, one
+message per line. The socket is owner-only (`0600`). At most 64 connections are
+served at once; a connection beyond the cap is closed without a frame, and an
+idle connection is closed if its request line does not arrive within 5 seconds. Closing the session aborts the connections still open.
+
+Every request carries a `token`, whose value is in `SERVO_TOKEN`. The token is
+checked before the rest of the request is decoded, and any valid token reaches
+every command the session exposes.
+
+Each `bash` call, background job, and `!` command gets a token of its own, and
+what it starts inherits it. The session uses the token to tell which of them an
+invocation belongs to, for the record and for
+[permission](#permission). A token outlives its holder, but an invocation made
+with it then belongs to no call. Neither does one from a process that the holder
+did not start. While a `!` command runs, its token also marks its requests as
+yours.
+
+### `command.invoke` (client → server, request)
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "command.invoke",
+  "params": {
+    "token": "<hex>",
+    "name": "hello",
+    "argv": ["world"],
+    "cwd": "/Users/you/proj",
+    "env": { "SERVO_SESSION_ID": "01J…" },
+    "stdin_b64": null
+  }
+}
+```
+
+`env` carries the caller environment the shim inherited, including the `SERVO_*`
+variables the host added. The host filters it to `SERVO_*` names plus the
+command spec's `env_allowlist`, and the external-command runner applies the same
+allowlist again. A plugin registers an allowlist with
+`CommandSpec::with_env_allowlist`; entries must be valid variable names, unique,
+and not start with `SERVO_`. Values never appear in filter errors or logs.
+
+The host sets `SERVO_SOCKET`, `SERVO_SESSION_ID`, and `SERVO_BASH=1` itself on
+every invocation, over whatever the caller sent, and always drops a caller's
+`SERVO_SESSION_ID`, `SERVO_HOME`, and `SERVO_CONFIG`. `SERVO_TOKEN` is the token
+the request presented, so what the command starts speaks for the same caller.
+
+A caller-supplied `cwd` must be an absolute path to an existing directory, or the
+invocation is refused before the command is spawned. `stdin_b64` is non-null only
+when the shim's stdin is neither a TTY nor `/dev/null`; the shim and server both
+cap it at 8 MiB, and the shim refuses larger input locally with exit `2`.
+
+#### Permission
+
+A script can invoke a command that no line showed, so the session checks each
+invocation against the owner's permissions:
+
+| The token belongs to | Result |
+|---|---|
+| A running call that already settled this command, or a running `!` command | It runs. |
+| A running call or job that did not | It is decided now. A question pauses the call's timeout. |
+| A call, job, or `!` command that has ended | It is decided now, and refused if it would need a question. |
+
+A refusal is `-32003` with the reason. A lone `--help` or `-h` is never checked.
+
+A request that presents the running `!` command's token runs without
+`SERVO_BASH`, unless its caller set the marker.
+
+### `command.output` (server → client, notification)
+
+```json
+{ "jsonrpc": "2.0", "method": "command.output", "params": { "stream": "stdout", "data_b64": "aGVsbG8K" } }
+```
+
+`stream` is `stdout` or `stderr`; the shim writes each decoded frame to its own
+file descriptor. Frames are at most 64 KiB, and at most 4 MiB is queued for a
+shim that is not reading.
+
+### Response (server → client)
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "result": { "exit_code": 0 } }
+```
+
+| Code | Meaning | Shim behavior |
+|---|---|---|
+| `-32600` | Not a valid request | stderr message, exit `1` |
+| `-32001` | The session gave out no such token | `servo: the session token does not match`, exit `126` |
+| `-32002` | Unknown command | `servo: <name> is not a command this session hosts`, exit `127` |
+| `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted), was refused for want of permission, or the session refused a request about itself | stderr message, exit `1` |
+| `-32004` | Session closing or reloading | stderr message, exit `75` |
+
+If the socket is missing, the shim prints
+`servo: session not reachable (SERVO_SOCKET=…)` and exits `69`. Output already
+streamed stays streamed; a refusal is not a rollback. A lone `--help` or `-h`
+is answered by the server from the command's `CommandSpec::help` with exit `0`,
+unless the command overrides `Command::help`.
+
+### Requests about the session (client → server)
+
+A `servo` process inside a session also asks these of it. Each is answered with
+one response and no output frames.
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "session.rename", "params": { "token": "<hex>", "title": "parser rewrite" } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "title": "parser rewrite" } }
+```
+
+`session.rename` names the session, as `/rename` does, and answers with the name
+as stored. [`servo session rename --current`](/reference/commands/session/) sends
+it.
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "secret.resolved", "params": { "token": "<hex>", "name": "provider/openai" } }
+{ "jsonrpc": "2.0", "id": 1, "result": {} }
+```
+
+`secret.resolved` carries a secret's name, never its value. The session reads the
+secret so that it can redact it. Only the running `!` command's token is
+answered. [`servo secret get`](/reference/commands/secret/) sends it before it
+prints.
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "permissions.inherit", "params": { "token": "<hex>" } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "mode": "manual", "entries": [], "answers": [], "read_only_commands": true, "checkout": "/Users/you/proj" } }
+```
+
+`permissions.inherit` asks what decides the session's commands now. A
+[`servo run`](/reference/commands/run/) that the model's `bash` call started
+sends it when the session has permissions to hand on, which `SERVO_PERMISSIONS=1`
+marks. The run takes the same permissions. It is refused if the session cannot be
+reached, or if its `--permissions` is looser than the session's mode.
+
+| Result field | Meaning |
+|---|---|
+| `mode` | `all` or `manual`. |
+| `entries` | The entries in force, each `{pattern, verdict, source?}`. `pattern` is `{kind, pattern, access?}` and `verdict` is `allow`, `ask`, or `deny`. |
+| `answers` | The patterns allowed for the session. |
+| `read_only_commands` | Whether the built-in read-only command list is on. |
+| `read_only` | Whether the session may write nothing to its project, which then holds for the run too. Absent when it may. |
+| `checkout` | The directory that relative file entries are read against. |
+
+## Related
+
+- [Servo Events](/reference/servo-events/)
+- [Session Files](/reference/session-files/)
+- [Plugin SDK](/reference/plugin-sdk/)

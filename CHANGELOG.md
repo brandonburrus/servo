@@ -7,6 +7,139 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-25
+
+### Added
+
+- Each session you open in a terminal runs in a process of its own, so closing
+  the terminal, losing the connection, or typing `/detach` leaves the turn, its
+  agents, and background jobs running. Come back with `servo -r` or
+  `servo session resume`: it joins a session that is running and opens one that
+  is saved, takes the running session in this checkout when given no id, and
+  lists the running ones and asks when there are several. A session left with
+  nothing to do ends after 10 minutes and is saved, and a session nobody has
+  written in yet ends when you leave it. Updating Servo does not end a running
+  session, which goes on with the version it started with.
+- `/quit`, and `Ctrl+C` on an empty prompt, asks when a turn, an agent, or a job
+  is still running, with `Detach` first and `Stop` second. While another
+  terminal shows the session, `/quit` closes only that terminal and says so.
+  `session.on_disconnect` (`"detach"`, `"finish_turn"`, or `"stop"`) decides what
+  a lost terminal does, and `session.on_ask_detached` (`"wait"`, `"refuse"`, or
+  a time such as `"30m"`) decides what becomes of a question while no terminal
+  shows the session. A question waits without a limit by default.
+- When a session no terminal shows needs you, stops with an error, or finishes
+  work that took at least 30 seconds or used an agent, Servo sends a system
+  notification under the session's title (Script Editor on macOS, `notify-send`
+  on Linux) and shows a line in other open terminals.
+  `tui.notifications.detached` set to `"off"` turns the system notifications
+  off, while other open terminals still show the line.
+- Several terminals can show one session at once. All see the same conversation
+  and the same waiting messages, any can type and answer, the first answer
+  counts, and each keeps its own draft, scroll position, size, and theme.
+  `/new`, `/resume`, `/fork`, and `/worktree new` leave the session you were in
+  running and say what is still going in it, and `/fork` now works during a
+  turn.
+- Find, end, and script running sessions: `servo session ls` says `working`,
+  `needs you`, or `idle` for a running session in its `STATUS` column,
+  `servo session ls --running` lists only running ones from every folder, and
+  `servo session stop <id>...` or `--all` interrupts the work, stops its agents
+  and jobs, and saves the session. Starting Servo says how many other sessions
+  are running and how many need you. `servo session ls --json` adds a `running`
+  object with `state`, `since`, `line`, `agents`, and `surfaces`.
+- Leave a headless run in its own process with `servo run -d`/`--detach`, which
+  prints the session's id and exits once the task is in the log, and name a
+  session with `--name`. The run's limits, `--output-schema`, `--on-ask`,
+  `--approve`, `--allow`, and `--deny` hold until the run ends, and
+  `--on-ask wait` keeps a question for you instead of refusing it.
+- Wait for a session with `servo session wait <id>`, which prints its last answer
+  and exits as `servo run` would have, with `--timeout <seconds>` (exit `124`),
+  `--progress`, and `--json`. It works after the session has ended too.
+- Give a running or saved session another message with
+  `servo session send <id> <message|->`, with `--steer` to deliver it to the
+  turn that runs, `--attach <path>`, `--from <name>`, and `--wait` to wait for
+  the answer. `-` reads the message from standard input.
+- Mark text that somebody else wrote, such as an issue or an email, with
+  `--from <name>` on `servo run` or `servo session send`. The name holds at most
+  40 letters, digits, and `-_./#:`. The model reads the text between lines that
+  say where it came from and that it does not speak for you, the transcript
+  shows it under that name, and a message from elsewhere can be dropped but not
+  edited.
+- Messages that wait are listed above the prompt as `Queued Messages`,
+  `Steering Messages`, and `Not sent` (from a session that stopped or crashed
+  before sending). `Alt+Up` and `Alt+Down` (`Option` on macOS) open the next or
+  newest waiting message in the prompt to change or drop, `Ctrl+X` drops every
+  waiting message, and an edited message keeps its files and returns to its
+  place. Messages that still waited when a session ended are never sent by
+  themselves when it opens again.
+- Type speech into the prompt with voice input: press `Ctrl+T` or type `/voice`,
+  speak, and the words appear at the cursor to edit before you send them.
+  Recognition runs on your machine in a process of its own that ends when idle,
+  and audio stays in memory. One terminal records at a time. The first use
+  offers to download NVIDIA's NeMo-Speech.cpp and a Nemotron model (about 710 MB)
+  after showing their sources and licenses.
+- Choose what language voice input speaks with `voice.language` (`"en"` by
+  default, a locale such as `"de-DE"`, or `"auto"` for the multilingual model),
+  record only while holding the key with `voice.record` set to `"hold"` in a
+  terminal that reports key releases, and cap one recording with
+  `voice.max_recording_s` (300 seconds by default). `servo voice rm` deletes the
+  downloaded models and program.
+- A long session opens at its newest messages and loads older ones as you scroll
+  up; `Ctrl+Home` loads and shows the first message.
+- `servo doctor` warns on Linux when logging out would end the sessions you left
+  running, because `KillUserProcesses` is on for you.
+- `servo session fork` can read a session in the middle of a turn.
+
+### Changed
+
+- **Breaking:** session logs use a newer format (schema version 7). This release
+  still opens older sessions, but older versions of Servo cannot open a session
+  it wrote. `servo run --json` streams carry schema version 7.
+- **Breaking:** plugins and applications built against `servo-agent-sdk` 0.13
+  need to depend on 0.14 and be rebuilt to work with this release.
+- The default `dark` theme is darker: page `#17151c`, band `#231f29`, and
+  selected `#2f293a`, and the documentation's dark surfaces moved with it.
+- Joining a running session with `servo -r` applies the permission mode at once
+  and the model and effort when the current turn ends, warns that `-c` changes
+  nothing there, and refuses `--read-only`, `--agent`, and `--simple`.
+  `servo run -r`, `servo session move`, and `servo session rename` refuse a
+  running session; rename it with `/rename` or end it with `servo session stop`
+  first.
+- A `@file` mention is read when the turn for its message starts, so a message
+  that waited behind a turn sends the file as it is when its own turn comes.
+- A detached session's commands take `SSH_AUTH_SOCK`, `SSH_CONNECTION`,
+  `DISPLAY`, `WAYLAND_DISPLAY`, and `XAUTHORITY` from the terminal attached last,
+  when `sandbox.env_allow` passes them; one the last terminal lacks is unset.
+- The slash commands that act on the session, such as `/model`, `/config`,
+  `/fork`, and `/reload`, are now a built-in `commands` plugin linked in every
+  build. Setting `commands.disabled` to `true` turns them off, including
+  `/plugin`; the default build now links seventeen plugins, adding `voice` and
+  `commands`.
+- `servo run`, `servo secret`, and `servo mcp` say on stderr when they wait for
+  the OS keychain, also with `--quiet`, and a second signal during that wait
+  ends `servo run`.
+- A question from an agent shows its name cut to 40 characters and the folder
+  the command runs in.
+- When the model starts agents, its `agent` command now prefers `agent start`
+  over `agent run` for most uses, and keeps `agent run` for piping the answer
+  into another command.
+
+### Fixed
+
+- A message whose turn is stopped while it waits for the provider's key, or that
+  a hook refuses, returns to the prompt with the messages behind it and its
+  files, ready to edit and send again. A line still on its way to the prompt
+  when the terminal quits goes to the input history.
+- A line typed behind a slash command whose only sign of success is a notice,
+  such as `/branch`, `/worktree rm`, `/jobs kill`, `/mcp add`, or `/undo`, now
+  goes out when the command has done its work instead of waiting.
+- The reason a hook gives for stopping a turn, its hint, a fault's error, and
+  what a plugin reports with `warn`, `notice`, and `progress` are redacted
+  before they are shown or logged, like the rest of the log.
+- Servo's lock files cannot be read or written by commands, so a command can no
+  longer hold one to block a later start, and every wait for a lock has a limit.
+- Listing sessions reads only the files on disk, so a session whose process
+  hangs no longer holds the listing up.
+
 ## [0.13.0] - 2026-12-25
 
 ### Added
@@ -1147,7 +1280,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/brandonburrus/servo/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/brandonburrus/servo/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/brandonburrus/servo/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/brandonburrus/servo/compare/v0.11.2...v0.11.3
