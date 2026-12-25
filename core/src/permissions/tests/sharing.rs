@@ -45,6 +45,10 @@ fn file(glob: &str, access: PermissionAccess, verdict: PermissionVerdict) -> Gua
     }
 }
 
+fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
 fn numbered(payloads: Vec<CommittedPayload>) -> Vec<Event> {
     payloads
         .into_iter()
@@ -692,4 +696,99 @@ fn a_refusal_in_the_owners_checkout_or_about_a_link_is_an_entrys() {
         assert_eq!(sorted.asks.len(), usize::from(asked), "{operation} {name}");
         assert_eq!(sorted.others.is_empty(), asked, "{operation} {name}");
     }
+}
+
+/// An entry like `mcp-*` is written to stop questions, so it does not also say that
+/// a read-only session may call a tool nobody vouches for.
+#[test]
+fn only_an_entry_that_spells_out_the_command_and_its_argument_allows_it_by_name() {
+    use PermissionVerdict::{Allow, Ask, Deny};
+    let call = ["mcp-hub", "search", "--text", "a b"];
+    for (glob, verdict, by_name) in [
+        ("mcp-hub search", Allow, true),
+        ("mcp-hub  search", Allow, true),
+        ("mcp-hub search --text *", Allow, true),
+        ("mcp-hub search --text", Allow, true),
+        // It covers another call of the same tool.
+        ("mcp-hub search --limit *", Allow, false),
+        ("mcp-hub", Allow, false),
+        ("mcp-hub *", Allow, false),
+        ("mcp-hub sear*", Allow, false),
+        ("mcp-hub search*", Allow, false),
+        ("mcp-* search", Allow, false),
+        ("mcp-*", Allow, false),
+        ("*", Allow, false),
+        ("mcp-hub sear", Allow, false),
+        ("mcp-other search", Allow, false),
+        ("./mcp-hub search", Allow, false),
+        ("mcp-hub search", Ask, false),
+        ("mcp-hub search", Deny, false),
+    ] {
+        let policy = Policy {
+            commands: vec![rule(glob, verdict)],
+            ..Policy::default()
+        };
+        assert_eq!(
+            policy.allows_by_name(&argv(&call)),
+            by_name,
+            "{glob} {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn what_is_allowed_by_name_is_one_word_as_the_entry_writes_it() {
+    let policy = Policy {
+        commands: vec![
+            rule("mcp-hub search all", PermissionVerdict::Allow),
+            rule("mcp-hub *", PermissionVerdict::Allow),
+        ],
+        ..Policy::default()
+    };
+
+    for (call, by_name) in [
+        (&["mcp-hub", "search", "all"][..], true),
+        // One tool whose name holds a space, and one named like the wildcard.
+        (&["mcp-hub", "search all"], false),
+        (&["mcp-hub", "*"], false),
+        (&["mcp-hub"], false),
+        (&[], false),
+    ] {
+        assert_eq!(policy.allows_by_name(&argv(call)), by_name, "{call:?}");
+    }
+}
+
+/// An answer was about the session it was given in, which may write. "Always" is an
+/// entry like any other, before and after a reload reads it back.
+#[test]
+fn an_answer_for_the_session_allows_nothing_by_name_and_always_does() {
+    let permissions = Permissions::new(&PermissionsConfig::default());
+    let call = argv(&["mcp-hub", "search"]);
+    let pattern = [PermissionPattern::command("mcp-hub search")];
+
+    permissions.remember(&pattern).expect("remembered");
+    assert!(!permissions.policy().allows_by_name(&call));
+    permissions.add_entries(&pattern).expect("added");
+    assert!(permissions.policy().allows_by_name(&call));
+}
+
+#[test]
+fn a_nested_run_is_allowed_by_name_what_its_caller_is_and_nothing_of_its_own() {
+    let allowing = |glob| PermissionsConfig {
+        commands: vec![rule(glob, PermissionVerdict::Allow)],
+        ..PermissionsConfig::default()
+    };
+    let place = tempfile::tempdir().expect("temp dir");
+    let caller = Permissions::new(&allowing("mcp-hub search"));
+
+    let nested = Permissions::under(
+        caller.inherited(place.path()),
+        &allowing("mcp-hub delete"),
+        place.path(),
+    )
+    .expect("a nested run");
+
+    let allowed = |tool| nested.policy().allows_by_name(&argv(&["mcp-hub", tool]));
+    assert!(allowed("search"));
+    assert!(!allowed("delete"));
 }

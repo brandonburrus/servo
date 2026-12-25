@@ -407,6 +407,15 @@ pub trait SessionOps: SessionRef {
     fn read_only(&self) -> bool {
         false
     }
+    /// Whether an `allow` entry of the owner covers the command `argv` and spells out
+    /// its name and its first argument, with no wildcard in either.
+    ///
+    /// For a command that a read-only session refuses unless the owner vouched for that
+    /// very call. An answer given for the session does not count, nor does an entry
+    /// such as `mcp-*`, which is written to stop questions.
+    fn allowed_by_name(&self, _argv: &[String]) -> bool {
+        false
+    }
     /// Name the session, replacing what a listing shows for it.
     ///
     /// The name is trimmed and cut to the length a title is shown at; an empty

@@ -456,11 +456,7 @@ impl PluginSet {
                     .iter()
                     .map(|registered| registered.item().api())
                     .collect();
-                let hint = if api == "messages" {
-                    "the Anthropic-compatible messages encoder is planned with the Anthropic \
-                     provider plugin (F9 / S23); this build implements chat_completions only"
-                        .to_owned()
-                } else if known.is_empty() {
+                let hint = if known.is_empty() {
                     "no provider plugins are enabled".to_owned()
                 } else {
                     format!("registered apis: {}", known.join(", "))

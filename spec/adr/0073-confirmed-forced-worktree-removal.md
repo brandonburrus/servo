@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
 **Date**: 2026-12-23
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0028](0028-worktree-plugin.md)
+**Amended by**: [ADR-0094](0094-a-closed-session-can-be-moved.md)
 
 ## Context
 

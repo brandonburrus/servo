@@ -18,11 +18,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
 - [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`, `F91`, `F154`) ([ADR-0062](../../adr/0062-a-session-has-its-own-host.md), [spec](../../tech/detached-sessions.md))
   - [ ] **S570** — Run each interactive session in a process of its own that has no terminal, found from files and locks with no central service, and undisturbed by an update of Servo.
-  - [ ] **S571** — Leave a session with `/detach` and come back with `servo session attach`, find running ones with `servo session ls`, end one with `servo session stop`, ask on `/quit` when work is running, and offer to stop and open again a session whose host is too old.
+  - [ ] **S571** — Leave a session with `/detach` and come back with `servo session attach`, an alias of `resume`, find running ones with `servo session ls`, end one with `servo session stop`, ask on `/quit` when work is running, and offer to stop and open again a session whose host is too old.
   - [ ] **S572** — Keep a session working when its terminal is lost, unless the owner sets otherwise.
   - [ ] **S573** — Let several terminals use one session at once, each able to type and to answer, with a queued message in the log and shown as not sent when its host ended first.
   - [ ] **S574** — Let questions wait while nobody is attached, or refuse them at once or after a time with `session.on_ask_detached`, and tell the owner with a system notification.
-  - [ ] **S575** — Start a session and leave it with `servo run -d|--detach`, and wait for its result with `servo session wait`, with its limits and outcome in the log.
+  - [ ] **S575** — Start a session and leave it with `servo run -d|--detach`, and wait for its result with `servo session wait`, with its limits and outcome in the log. Name it with `--name`, and follow it with `wait --progress`.
   - [ ] **S576** — Send a message to a running or saved session with `servo session send`, marking text from elsewhere with `--from`, also on `servo run`, so that it never counts as the owner speaking.
   - [ ] **S579** — Move the slash commands that act on a session out of the terminal's crate into a plugin of their own.
 - [ ] **F137 — Attach over SSH (proposed)** (M15) (P3) (after `F136`)

@@ -242,6 +242,7 @@ servo automation show <name> [--json]        its settings, state, next times, an
 servo automation add <name>
 servo automation enable | disable <name>
 servo automation run <name> [--item JSON]    one run now, inside the limits
+servo automation test <name> [--json]        run its check once and start nothing
 servo automation log <name> [--limit N] [--json]
 servo automation rm <name>
 ```
@@ -252,6 +253,10 @@ servo automation rm <name>
   it.
 - **`ls`** shows for each: on, off, `changed`, or why it was turned off; the next time or check; the
   last outcome; and what it spent today.
+- **`test`** runs the check as the service would, with the same sandbox and time limit, and prints the items
+  it found and which of them are new. It starts no run and marks nothing as seen. It works while the
+  automation is off, and one that was never approved, or has changed, asks first as `enable` does. For an
+  automation that starts at a time it prints the next three.
 - **`rm`** removes the file and its script after a yes or no, and keeps the sessions.
 
 ## The service
@@ -332,7 +337,7 @@ clock that the test moves.
 |---|---|
 | File | Each key; a bad one; changed by hand while on; two automations with one script |
 | Times | Each form; a day the clock changes; asleep over one time and over many, with `once` and `skip` |
-| Checks | New, seen, and first items; 21 items; a script that imports a file of the project, reads the owner's home, and has a changed interpreter; a line that is not JSON; a timeout; 5 failures; a script that writes elsewhere, uses the network, and reads a secret, allowed and not |
+| Checks | New, seen, and first items; 21 items; a script that imports a file of the project, reads the owner's home, and has a changed interpreter; a line that is not JSON; a timeout; 5 failures; `test` on each of these, and that nothing is marked as seen; a script that writes elsewhere, uses the network, and reads a secret, allowed and not |
 | Ready-made | Each event of GitHub, from someone who can write and someone who cannot; a stranger's issue that a member labels; a run that comments, pushes to the branch it watches, and changes the files it watches; a session that pauses and one that ends; `gh` logged out; a branch, files, and a session that ends; a session of an automation starts nothing |
 | Where it goes | Each `goes_to`; dispatch to a session, to a new one, to none, and with an answer that is not allowed; an item that tells the dispatcher what to do; a session that is working, and one that waits for the owner; a session where the owner allowed something before; a session of the owner's with a looser mode |
 | Nobody there | `wait` answered later, from the terminal and from a notification; `wait` that runs out; `refuse`; an agent that asks |

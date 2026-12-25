@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0092: A wait longer than every retry left is not retried"
+title: "ADR-0096: A wait longer than every retry left is not retried"
 description: A request whose Retry-After is longer than all the waits still ahead of it fails at once and says so, which replaces the part of ADR-0050 that cut any wait to 60 seconds and retried.
 tags: [spec, adr, providers, protocol]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
-# ADR-0092: A wait longer than every retry left is not retried
+# ADR-0096: A wait longer than every retry left is not retried
 
 **Status**: Accepted
 **Date**: 2026-12-24
