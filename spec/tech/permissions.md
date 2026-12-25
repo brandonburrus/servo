@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Permissions
 
-**Status**: Built, except [questions from agents](#questions-from-agents) (`S516`) and allowing an untagged MCP tool by name for a read-only agent (`S590`) · **Owner**: @brandonburrus
+**Status**: Built, except [questions from agents](#questions-from-agents) (`S516`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F38`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0018](../adr/0018-sandbox-escalation-in-the-tool-path.md), [ADR-0015](../adr/0015-macos-containment-policy-and-egress.md)
 
 Permissions decide whether a command the model wrote may run, before it runs. The owner
@@ -143,6 +143,20 @@ nothing else settled is asked whether these arguments act (`Command::effect`), a
 say is treated as acting. An MCP server is asked for its tags then, and only then, and again each
 time, since they can change. It cannot
 answer for a file its output goes to, so `context usage > notes.txt` is asked about.
+
+**What a command refuses in a read-only session is not asked about there**, because a yes would do
+nothing. The command says so (`CommandEffect::Writes`), runs, and refuses by itself with its own reason. Core takes that
+only from a command that honors read-only (`Command::honors_read_only`).
+Elsewhere it is asked about like any other. An MCP tool that is not tagged read-only is one.
+
+**An `allow` entry that spells out an MCP server and a tool also opens the tool to read-only agents**,
+when the server does not tag it: `"mcp-github search_issues": "allow"`. The first two words of the entry
+must be the command and the tool, with no `*`, and the entry must cover the call. `"mcp-github"` and
+`"mcp-*"` do not count, because they are written to stop questions about a server, not to say what one of its
+tools does. An answer for the session does not count either, and "always" does, since it writes an entry.
+[Read-only agents](subagents.md#read-only-agents) says what the tags decide. `deny` and `ask` entries on
+the tool still come first, so a tool with an `ask` entry is asked about, and a yes does not open it without the
+`allow` entry.
 
 **A Servo command is checked again when it is invoked**, because a script can call one where
 no parser sees it. Each `bash` call, job, and `!` command gets its own token in its
@@ -544,6 +558,7 @@ input is never given to a real `bash`.
 | Answers are kept in the log | One record, and it cannot disagree with the session |
 | File rules are checked twice | The parser asks early; the sandbox catches the rest |
 | The read-only list names accepted options | An unknown option asks |
+| Only an entry that names the tool opens an untagged one to a read-only agent | A broad entry was written to stop questions, and would open every tool the server adds later |
 | Questions from agents wait until the field is empty | A key press meant for a prompt cannot approve something |
 
 ## Out of scope
