@@ -92,6 +92,8 @@ pub(crate) struct View<'a> {
     pub(crate) model: &'a str,
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
+    /// The mode of vim editing, when it is on.
+    pub(crate) editing: Option<&'static str>,
     /// The permission mode, when the status row has something to say about it.
     pub(crate) mode: Option<String>,
     /// How many agents wait for permission.
@@ -292,6 +294,7 @@ impl<'a> From<&'a App> for View<'a> {
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
             effort: app.effort.as_deref(),
+            editing: app.editing_label(),
             mode: app.mode_label(),
             agents_asking: app.agents_asking(),
             agents_held: !app.agent_asks.is_empty(),
@@ -846,6 +849,9 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     // was a mode.
     if let Some(mode) = &view.mode {
         left.push(vec![Span::styled(mode.clone(), palette.style(Role::Dim))]);
+    }
+    if let Some(editing) = view.editing {
+        left.push(vec![Span::styled(editing, palette.style(Role::Dim))]);
     }
     // Said at once, because the box waits for the prompt field to be empty.
     if view.agents_asking > 0 {

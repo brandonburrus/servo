@@ -33,7 +33,7 @@ the topic that owns the contract you are changing.
 * [Session preferences](session-preferences.md) - The planned source and timing in the answers of /effort, /model, /config, and /reload: where a session's value came from and when a change applies.
 * [Terminal attachments](terminal-attachments.md) - The planned ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.
 * [Editing from /inspect](inspect-editing.md) - The planned actions on the /inspect page: marking messages, then dropping, summarizing, or pinning them through context edits, with a preview of the effect and what is refused.
-* [Vim-style editing](vim-editing.md) - The planned modal editing of the prompt field: the modes, the commands, what Esc does in each mode, and how the mode is shown.
+* [Vim-style editing](vim-editing.md) - The modal editing of the prompt field: the modes, the commands, what Esc does in each mode, and how the mode is shown.
 * [Title and status rows](title-and-status-rows.md) - The planned tui.components layout of the title and status rows: named built-in components, programs as components, and who may configure them.
 * [servo rpc](rpc.md) - The planned servo rpc command: one process that an app in any language starts and talks to, for every session, the conversation as finished blocks, and what an app would otherwise read from Servo's files.
 * [Web interface](web.md) - The planned servo web: sessions and conversations in a browser and on a phone, sign-in with a one-time link and a key in place of a cookie, access through Tailscale or SSH only, push notifications, and what comes in the release after the first.
