@@ -792,7 +792,7 @@ A report that a run made would be lost if the next run replaced it, so each sess
 
 ## SDK additions
 
-The owner approved the first list of these. A review then added the ones marked "new", which wait for their approval, and widened three others. The exact names and signatures are worked out against the code and reviewed with the owner before they are built.
+The owner approved these additions. Their exact names and signatures are worked out against the code and reviewed with the owner before they are built.
 
 | Addition | Purpose |
 |---|---|
@@ -806,13 +806,13 @@ The owner approved the first list of these. A review then added the ones marked 
 | One account for several agents | Spending of a run's steps and helpers, checked before each request, and a limit on time |
 | A question without a `bash` call | For an `ask` step. Only a live call can ask today |
 | A plugin asks the permission rules about a command | For `workflow start`, with text of its own and as an `ask` in every mode, and for each `run`, `setup`, and `next`, with the files that a yes covers handed to the command. Today only lines of `bash` are checked, and nothing asks in the mode `all` without an entry |
-| New: a command that may write one named folder | `setup` writes its prepared folder, which is in Servo's home, where nothing can be written today |
-| New: where a value stands in a command line | The check has to refuse `{{...}}` where it would run as code, also behind `env`, `xargs`, and `find -exec`. The parser is in core |
-| New: asking about a refused `setup` | The sandbox's question about a refused host is only for `bash` calls today |
-| New: a message to the coordinator from a run that goes on | A step that failed, how the run is going after `wake` steps, and what the owner did. Only agents and core can send one today |
-| New: writing `plugin.event` | For the record in the log |
-| New: comparing and granting trust | At every start, and for `save`. A plugin knows only whether the project was trusted when the session opened |
-| New: rules and a sandbox without a session | For `servo workflow setup` |
+| A command that may write one named folder | `setup` writes its prepared folder, which is in Servo's home, where nothing can be written today |
+| Where a value stands in a command line | The check has to refuse `{{...}}` where it would run as code, also behind `env`, `xargs`, and `find -exec`. The parser is in core |
+| Asking about a refused `setup` | The sandbox's question about a refused host is only for `bash` calls today |
+| A message to the coordinator from a run that goes on | A step that failed, how the run is going after `wake` steps, and what the owner did. Only agents and core can send one today |
+| Writing `plugin.event` | For the record in the log |
+| Comparing and granting trust | At every start, and for `save`. A plugin knows only whether the project was trusted when the session opened |
+| Rules and a sandbox without a session | For `servo workflow setup` |
 | The last line of a child's prompt | A step ends with its command and not with a request for a summary, which is fixed in core today |
 | Who a command is offered to | The coordinator, a step, and any other agent see different parts of `workflow`, or none |
 | Definitions and skills from a folder | `agents/` and `skills/` of a workflow. Reading a definition is in the `agents` plugin today, and plugins depend only on the SDK |
