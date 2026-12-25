@@ -19,6 +19,8 @@ pub(crate) struct Relay {
 struct Heard {
     /// Each line the terminals said.
     asked: Vec<String>,
+    /// How many bytes the host said.
+    answered: usize,
 }
 
 impl Relay {
@@ -46,6 +48,11 @@ impl Relay {
         let calls = heard.asked.iter().filter(|line| line.contains(&method));
         calls.count()
     }
+
+    /// How many bytes the host said so far.
+    pub(crate) fn answered(&self) -> usize {
+        self.heard.lock().expect("not poisoned").answered
+    }
 }
 
 fn pass_on(terminal: UnixStream, host: UnixStream, heard: &Arc<Mutex<Heard>>) {
@@ -65,5 +72,5 @@ fn pass_on(terminal: UnixStream, host: UnixStream, heard: &Arc<Mutex<Heard>>) {
         });
     };
     way(&terminal, &host, |heard, line| heard.asked.push(line));
-    way(&host, &terminal, |_, _| {});
+    way(&host, &terminal, |heard, line| heard.answered += line.len());
 }

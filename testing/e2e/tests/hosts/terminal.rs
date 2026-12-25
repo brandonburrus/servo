@@ -150,7 +150,7 @@ impl Terminal {
     }
 
     /// Read until `so` is true of the screen.
-    fn until(&mut self, what: &str, so: impl Fn(&str) -> bool) {
+    pub(crate) fn until(&mut self, what: &str, so: impl Fn(&str) -> bool) {
         let give_up = Instant::now() + PATIENCE;
         while !so(&self.text()) {
             assert!(Instant::now() < give_up, "never {what}:\n{}", self.text());
@@ -158,6 +158,14 @@ impl Terminal {
                 self.written.extend(more);
                 self.written.extend(self.seen.try_iter().flatten());
             }
+        }
+    }
+
+    /// Take in what was drawn for the next moment, which a clock that runs has a frame in.
+    pub(crate) fn catch_up(&mut self) {
+        let until = Instant::now() + Duration::from_millis(500);
+        while let Ok(more) = self.seen.recv_timeout(until - Instant::now()) {
+            self.written.extend(more);
         }
     }
 
