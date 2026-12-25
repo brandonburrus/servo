@@ -8,6 +8,24 @@ use tokio::net::UnixStream;
 
 use super::*;
 
+/// What runs in the host asks the session itself.
+#[tokio::test]
+async fn the_session_says_how_many_show_it_to_what_runs_beside_it() {
+    let host = Host::start();
+    let shown = |host: &Host| host.session.activity().surfaces;
+    assert_eq!(shown(&host), None, "it ends with its surface");
+    host.closer().shown_by(host.server.attendance());
+    assert_eq!(shown(&host), Some(0));
+    let surface = host.join().await;
+    let _second = host.join().await;
+    assert_eq!(shown(&host), Some(2));
+    surface.client.call(Leave::default()).await.expect("it may");
+    let mut told = host.server.attendance();
+    let fewer = told.wait_for(|now| now.surfaces == 1);
+    drop(soon("one is gone", fewer).await);
+    assert_eq!(shown(&host), Some(1));
+}
+
 /// A host that listens, and what a test asks of it.
 struct Listening {
     host: Host,

@@ -33,7 +33,11 @@ async fn a_switch_leaves_a_session_at_work_and_says_what_goes_on() {
     switches(&desk).await;
     desk.says_once("Rate limiter goes on: 1 turn, 2 jobs. /resume session-0 goes back to it.")
         .await;
-    assert!(!desk.screen().contains("previous session"), "{}", desk.screen());
+    assert!(
+        !desk.screen().contains("previous session"),
+        "{}",
+        desk.screen()
+    );
     assert!(*session.tree.turn.borrow(), "nothing stopped it");
 }
 
