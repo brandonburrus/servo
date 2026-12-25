@@ -6,6 +6,8 @@
   `session.read_only` for `--read-only`, and `attachments` and `notice` on `FrontendStart` for `--attach` and `--simple`.
   The placeholder of [terminal attachments](tech/terminal-attachments.md) came with `--attach`; the ways to attach in an open
   terminal remain (`S229`).
+- The owner decided that `--read-only` starts with a warning, not a refusal, where no sandbox can
+  [enforce it](tech/starting-sessions.md#--read-only), which includes Linux.
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
   permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
   `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every

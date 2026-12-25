@@ -1947,9 +1947,6 @@ fn accepted(
         &open.attachments,
     )?;
     facts::check(prepared, open)?;
-    if first.read_only {
-        assemble::holds_read_only(prepared)?;
-    }
     let Some(spec) = &first.run_as else {
         return Ok(());
     };

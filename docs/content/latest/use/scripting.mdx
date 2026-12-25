@@ -63,7 +63,8 @@ review or a question:
 servo run --read-only "Why does this test fail?"
 ```
 
-Servo refuses to start such a run on a system whose sandbox cannot enforce it.
+On a system without a sandbox, such as Linux, the run starts with a warning: the model
+is told not to write, and nothing stops it if it does.
 
 If a missing command would make the result useless, stop at the first one:
 

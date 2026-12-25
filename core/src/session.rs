@@ -1732,7 +1732,7 @@ impl Session {
         records
     }
 
-    /// Record that this session has no write access to its project, which a resume
+    /// Record that this session may not write to its project, which a resume
     /// reads back with [`recorded_read_only`].
     ///
     /// Only the record: what holds the session to it is its [`Place`] and its executor.
@@ -4396,7 +4396,7 @@ pub(crate) fn identity_of(
     }
 }
 
-/// Whether the log of a session says that it has no write access to its project.
+/// Whether the log of a session says that it may not write to its project.
 ///
 /// A record that a fork copied from its source is about the source.
 #[must_use]

@@ -232,15 +232,17 @@ servo run --trust --deny "git push" "fix the flaky test"
 
 - On `servo` and `servo run`. No command can write to the project, as for a [read-only
   agent](subagents.md#read-only-agents), and the agents it starts are read-only too.
-- **The sandbox enforces it.** Where it cannot, as with the `none` executor, the start is refused with exit code `2`.
-  `agents.allow_unenforced_read_only` is about agents and changes nothing here.
+- **The sandbox enforces it where it can.** Where it cannot, as with the `none` executor, the session starts with a
+  warning that writes are not blocked, and the model is only told not to write. Its agents start the same way, whatever
+  `agents.allow_unenforced_read_only` says. That setting is for an agent of a session that can write, and for `--agent`
+  with a read-only definition and no `--read-only`: both are refused without it.
+- A `/reload` that would end the enforcement is refused, since the session was started with it.
 - The committed event `session.read_only` stores it ([protocols](protocols.md#event-schema)), so a resume stays read-only without
-  the flag, and a resume where nothing enforces it is refused as well. With `-r` it can be added to a
+  the flag, and a resume where nothing enforces it warns again. With `-r` it can be added to a
   session but not taken away. A fork does not take over the record, so it can write again. `--agent` with a definition
   that is `read_only` is stored the same way.
 - It is refused with `--worktree`, as for agents.
-- **A nested run of a read-only session is read-only too.** `permissions.inherit` carries it as `read_only`. Such a run is
-  not refused where nothing enforces it, since its parent runs there already.
+- **A nested run of a read-only session is read-only too.** `permissions.inherit` carries it as `read_only`.
 
 ### `--fork`
 
@@ -317,7 +319,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F169`, 
 | Move | To a renamed folder, another clone, a link, the same folder, a missing one, and a file; a session that is open, one with an open agent, an agent's own, and an unknown ID; twice; a crash between two logs; agents in the folder, inside it, in a worktree, and in a place that is gone; then listing, resuming, continuing an agent with and without a worktree, forking at a turn before the move, inspecting, usage, and `/undo` with changed files in another clone; which session is the latest; an answer given before; into a folder inside the old one, twice; from a `bash` call |
 | `--prompt` | Text, a slash command, one with a picker, `!`, an `@` file, and a skill; with each other option; in a project that is not trusted, with yes and no; with `worktree.auto`, for a message, `!`, and a slash command; empty, twice, without a terminal, before a command, and from a `bash` call |
 | `--max-time` | During a request, a command, an agent, and a wait between turns; `Ctrl+C` before the limit, which exits `3`; one that ends just before; a resume afterwards; with `budgeting` off; each wrong form |
-| Further options | Piped input that is empty, large, not text, never closed, and beside `-` and a schema; `--read-only` with a write, on an executor that cannot hold it, after a resume, and in an agent; `--fork` of an idle and a running session; `--base` with a branch, a commit, and an unknown name; each flag on plain `servo`; `--simple` with a deny rule in user and in project config, a hook, a skill, and an MCP server, and from a `bash` call; `--trust` with an unchanged trust store afterwards, in an agent and a worktree, with an MCP server that is not approved, and from a `bash` call; `--allow` against a `deny` of the owner and of the project, the same glob in both, and each from a `bash` call |
+| Further options | Piped input that is empty, large, not text, never closed, and beside `-` and a schema; `--read-only` with a write, on an executor that cannot hold it, which warns, after a resume, and in an agent; `--fork` of an idle and a running session; `--base` with a branch, a commit, and an unknown name; each flag on plain `servo`; `--simple` with a deny rule in user and in project config, a hook, a skill, and an MCP server, and from a `bash` call; `--trust` with an unchanged trust store afterwards, in an agent and a worktree, with an MCP server that is not approved, and from a `bash` call; `--allow` against a `deny` of the owner and of the project, the same glob in both, and each from a `bash` call |
 
 ## Decisions
 

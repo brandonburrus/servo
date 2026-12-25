@@ -1221,9 +1221,9 @@ event_payload! {
         /// The folder it has now, absolute.
         to: String,
     },
-    /// The session was started, or resumed, with no write access to its project, and a
-    /// resume keeps it to that. One a fork copied from its source says nothing of the
-    /// fork.
+    /// The session was started, or resumed, as one that may not write to its project, and a
+    /// resume keeps it to that. The sandbox enforces it where it can. One a fork copied from
+    /// its source says nothing of the fork.
     SessionReadOnly("session.read_only") {},
     UserMessage("user.message") {
         msg_id: MsgId,

@@ -85,7 +85,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S773** — Stop a headless run after a time with `servo run --max-time`.
 - [x] **F172 — Further start options** (M12) (P2) (after `F169`) ([options](../../../cli/src/args.rs), [end-to-end tests](../../../testing/e2e/tests/start_options.rs), [ADR-0093](../../adr/0093-a-run-can-be-trusted-without-saving-it.md), [spec](../../tech/starting-sessions.md#further-options))
   - [x] **S782** — Send what is piped into `servo run` with a task that is an argument, instead of ignoring it.
-  - [x] **S783** — Start or continue a session that cannot write to the project with `--read-only`, held by the sandbox and stored with the session.
+  - [x] **S783** — Start or continue a session that cannot write to the project with `--read-only`, enforced by the sandbox where it can be, with a warning where not, and stored with the session.
   - [x] **S784** — Continue a copy with `-r --fork`, leaving the original as it is.
   - [x] **S785** — Start a worktree from another commit with `--worktree --base REF`, without fetching.
   - [x] **S786** — Take `--agent`, `--attach`, and `--name` on plain `servo`.

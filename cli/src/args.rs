@@ -2717,8 +2717,9 @@ Options:
       --attach <path>    With no command: put a file in the prompt field, to send
                          with your message; repeatable
       --name <title>     With no command: name the new session
-      --read-only        With no command: let no command write to the project. The
-                         sandbox enforces it, and a resume keeps it
+      --read-only        With no command: let no command write to the project, and
+                         keep it so in a resume. Warns where the sandbox cannot
+                         enforce it, such as on Linux
       --simple           With no command: start without skills, hooks, MCP servers,
                          instruction files, and agents, to see whether one of them
                          is the cause of a problem
@@ -2838,7 +2839,8 @@ Options:
                         nothing is fetched
       --no-worktree     Work in this directory even when worktree.auto is set
       --read-only       Let no command write to the project, also not one of an
-                        agent. The sandbox enforces it, and a resume keeps it
+                        agent, and keep it so in a resume. Warns where the
+                        sandbox cannot enforce it, such as on Linux
       --approve POLICY  When the sandbox refuses a command: `never` rerun it, or
                         `always` rerun it once with the narrow grant when it is
                         within permissions.approval.roots and .hosts (default:

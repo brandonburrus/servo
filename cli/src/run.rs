@@ -155,6 +155,8 @@ pub(crate) async fn run(
     let run_as = match &agent {
         Some(name) => {
             let mut spec = definition(name, model.take(), None, policy, &given)?;
+            // The person asked for it, and is warned where nothing holds the session to it.
+            spec.allow_unenforced_read_only |= read_only;
             // A resumed session keeps the directory it was started in.
             spec.worktree &= !resuming;
             worktree = defined_worktree(&spec, worktree, access)?;

@@ -22,7 +22,7 @@ use servo_agent_sdk::{
     SessionOps, Warning,
 };
 
-use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld, read_only_note};
+use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
 use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::{
@@ -43,8 +43,8 @@ pub(crate) enum Role {
         run_as: Option<RunAs>,
         /// Whether the run was given limits of its own.
         limited: bool,
-        /// Whether the sandbox keeps it from writing to the project.
-        read_only: bool,
+        /// What a session that may not write to its project is told of that.
+        read_only: Option<&'static str>,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -114,7 +114,7 @@ impl Role {
             Self::Top {
                 owner,
                 run_as: None,
-                read_only: false,
+                read_only: None,
                 ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
@@ -127,8 +127,8 @@ impl Role {
                     .as_ref()
                     .map(|run_as| run_as.prompt.clone())
                     .unwrap_or_default();
-                if *read_only {
-                    added.about = Some(read_only_note(false).to_owned());
+                if let Some(note) = read_only {
+                    added.about = Some((*note).to_owned());
                 }
                 prepared.child_prompt(workspace, hosted, *owner, None, &added.blocks())
             }

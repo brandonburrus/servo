@@ -213,26 +213,43 @@ fn a_session_that_can_write_is_made_read_only_when_it_is_resumed() {
 }
 
 #[test]
-fn a_sandbox_that_cannot_keep_a_session_read_only_refuses_it() {
+fn a_sandbox_that_cannot_keep_a_session_read_only_warns_and_starts_it() {
     let work = Workspace::repo();
-    work.configure(&json!({
-        "sandbox": { "mode": "holding" },
-        "agents": { "allow_unenforced_read_only": true }
-    }));
-    let mock = Mock::start(vec![says("one")]);
-    ends(holding(&work, &mock, &["run", "--read-only", "first"]));
+    work.configure(&json!({ "sandbox": { "mode": "none" } }));
+    work.define("reviewer", "read_only: true\n", "Review the code.");
+    let mock = Mock::start(vec![
+        to("look around", runs("agent run 'dig here'")),
+        to("dig here", says("dug")),
+        to("look around", says("looked")),
+        to("look again", says("looked again")),
+        to("review it", says("reviewed")),
+        to("write", says("wrote")),
+    ]);
+    let warning = "writes to the project are not blocked: sandbox.mode is none";
+    let warned = |args: &[&str]| {
+        let said = stderr(&work.succeeds(&mock, args));
+        assert_eq!(said.matches(warning).count(), 1, "{args:?}: {said}");
+    };
+    // Its agents start as it does, though no setting lets a read-only one.
+    warned(&["run", "--read-only", "look around"]);
+    for task in ["look around", "dig here"] {
+        let prompt = told(&mock.requests_to(task)[0]);
+        assert!(
+            prompt.contains("Do not change any file of the project."),
+            "{task}: {prompt}"
+        );
+        assert!(!prompt.contains(READ_ONLY), "{task}: {prompt}");
+    }
+    assert_eq!(kinds(&work.log_of("look around"))[1], "session.read_only");
+    warned(&["run", "-r", "look again"]);
+    warned(&["run", "--read-only", "--agent", "reviewer", "review it"]);
 
-    let problem = "sandbox.mode is none, which cannot keep a read-only session";
-    work.configure(&json!({
-        "sandbox": { "mode": "none" },
-        "agents": { "allow_unenforced_read_only": true }
-    }));
-    let fresh = work.servo(&mock, &["run", "--read-only", "second"]);
-    refused(&fresh, &[problem, "set sandbox.mode"]);
-    let resumed = work.servo(&mock, &["run", "-r", "second"]);
-    refused(&resumed, &[problem]);
-    assert_eq!(work.logs().len(), 1, "a refused start leaves no session");
-    assert_eq!(mock.received(), 1);
+    let out = work.succeeds(&mock, &["run", "write"]);
+    assert!(!stderr(&out).contains(warning), "{out:?}");
+
+    work.succeeds(&mock, &["trust", "grant"]);
+    let terminal = work.terminal(&mock, &["--read-only"]);
+    terminal.wait_for("writes to the project are not blocked");
 }
 
 #[cfg(target_os = "macos")]

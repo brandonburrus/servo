@@ -31,7 +31,7 @@ use servo_agent_sdk::{
     StatusContribution,
 };
 
-use crate::agent::{RunAs, RunSandbox};
+use crate::agent::{RunAs, RunSandbox, read_only_note};
 use crate::app::{self, Given};
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
@@ -684,15 +684,28 @@ impl First {
         let mut spec = crate::run::definition(&name, model.take(), dir, policy, overrides)?;
         *model = spec.model.take();
         open.effort = open.effort.take().or(spec.effort.take());
+        // The person asked for it, and is warned where nothing holds the session to it.
+        spec.allow_unenforced_read_only |= self.read_only;
         self.run_as = Some(Arc::new(spec));
         Ok(())
     }
 }
 
-/// Refuse a session that is to be kept from writing to its project by a sandbox that
-/// cannot do that. `agents.allow_unenforced_read_only` says nothing here: it is about an
-/// agent that is told not to, and this is a promise to the person.
-pub(crate) fn holds_read_only(prepared: &app::Prepared) -> Result<(), Fail> {
+/// The warning of a read-only session that nothing keeps from writing to its project.
+fn unenforced_read_only(prepared: &app::Prepared) -> Warning {
+    Warning::new(
+        format!(
+            "writes to the project are not blocked: sandbox.mode is {}, which cannot enforce \
+             read-only, so the model is only told not to write",
+            prepared.config.sandbox.mode
+        ),
+        "to have them blocked, run it on macOS with sandbox.mode set to macos",
+    )
+}
+
+/// Refuse a reload that would leave a session able to write to a project it was kept
+/// from.
+fn still_holds_read_only(prepared: &app::Prepared) -> Result<(), Fail> {
     if prepared.enforces_read_only() {
         return Ok(());
     }
@@ -899,11 +912,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         run_as,
         ..
     } = first;
-    // Before anything is written: a session that was read-only stays it, or stays shut.
     let recorded_read_only = recorded_read_only(&log.events);
-    if asked_read_only || recorded_read_only {
-        holds_read_only(&prepared)?;
-    }
     let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
@@ -957,6 +966,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         || recorded_read_only
         || start.parent.as_ref().is_some_and(Inherited::read_only);
     let enforced = read_only && prepared.enforces_read_only();
+    // A session another one started is told of where that one is.
+    if read_only && !enforced && resumed.is_none() {
+        warnings.push(unenforced_read_only(&prepared));
+    }
     let role = match &resumed {
         Some(resumed) => crate::plan::Role::Child {
             base: resumed.base.clone(),
@@ -968,7 +981,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             owner: owner_questions,
             run_as: run_as_role,
             limited: !limits.is_empty(),
-            read_only: enforced,
+            read_only: read_only.then(|| read_only_note(!enforced)),
         },
     };
 
@@ -1074,7 +1087,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         plan.start()
     };
     // What the session was started with says it of an agent.
-    if enforced && resumed.is_none() && !recorded_read_only {
+    if read_only && resumed.is_none() && !recorded_read_only {
         session.record_read_only();
     }
     if let Some(name) = &name {
@@ -1197,7 +1210,7 @@ impl SessionRefresher for CliRefresher {
         )
         .map_err(|fail| Error::Other(fail.message()))?;
         if self.enforced {
-            holds_read_only(&prepared).map_err(|fail| Error::Other(fail.message()))?;
+            still_holds_read_only(&prepared).map_err(|fail| Error::Other(fail.message()))?;
         }
         let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             self.hosting.clone(),
