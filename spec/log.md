@@ -2,6 +2,10 @@
 
 ## 2026-12-25
 
+- Servo reads effort levels and input kinds from the models.dev catalog, reads an endpoint's own model
+  list, and names who says each fact (`F126`, [ADR-0053](adr/0053-discover-models-and-capabilities.md),
+  now accepted). `servo provider test <name> [--probe]` is the first `servo provider` command
+  ([provider setup](tech/provider-setup.md#from-a-script)); setup and the model picker stay in `F103`.
 - Planned: built-in providers bring a preferred API, `messages` for Anthropic, and a default prompt
   caching strategy (`S798`, [provider setup](tech/provider-setup.md#defaults-by-provider)). The strategy is open.
 - A forced `tool_choice` is refused for a Claude model that rejects one (`S797`,

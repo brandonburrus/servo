@@ -40,12 +40,16 @@ pub struct ProviderEndpoint {
     pub headers: BTreeMap<String, String>,
 }
 
+#[async_trait]
 pub trait ProviderFactory: Send + Sync {
     fn api(&self) -> &str;
     fn create(&self, endpoint: &ProviderEndpoint, model: &str)
         -> Result<Arc<dyn Provider>>;
     fn known_encoder_version(&self) -> Option<u32> { None }
     fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> { Ok(()) }
+    /// The models the endpoint publishes. `None`: it has no list.
+    async fn list_models(&self, _endpoint: &ProviderEndpoint, _format: ModelListFormat)
+        -> Result<Option<Vec<ListedModel>>> { Ok(None) }
 }
 
 #[async_trait]
@@ -62,6 +66,8 @@ pub trait Provider: Send + Sync {
         -> Result<BoxStream<'static, Result<ModelDelta>>>;
 }
 ```
+
+`list_models` returns each model's ID with the facts the endpoint states: context window, output limit, effort levels, input kinds, and structured output. A fact it does not state is absent. Each built-in API lists `GET {base_url}/models` with its own credentials and paging, and `ModelListFormat::OpenRouter` reads that gateway's richer entries. What the host does with a list is in [configuration](config.md).
 
 Every async trait method in `servo-agent-sdk` is written as `async fn` under `#[async_trait]`. A plugin author writes the obvious signature and the macro does the boxing; a hand-rolled `BoxFuture` return made each implementation pin its own future and read as a lifetime puzzle in the spec.
 

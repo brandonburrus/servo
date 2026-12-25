@@ -9,14 +9,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Provider setup and backup models
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, only `servo provider test` is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F103`, `F127`) · **Decisions**: [ADR-0053](../adr/0053-discover-models-and-capabilities.md), [ADR-0063](../adr/0063-provider-apis-and-thinking.md)
 
 Anyone should be able to use a model without editing a config file, and keep working when its
 provider is down. This spec covers setting a provider up, choosing a model, and switching to a
 backup. The [provider APIs](provider-apis.md) spec covers what goes over the wire.
 
-Setup is built after the provider APIs (`F9`) and model discovery (`F126`), so every preset below
+Setup builds on the provider APIs (`F9`) and model discovery (`F126`), so every preset below
 works and the model step has a list to show on the day setup ships.
 
 The owner approved the commands, flags, config keys, key bindings, and events below. A change
@@ -190,8 +190,15 @@ servo provider ls | show <name> | rm <name> | test <name> [--probe]
   another name.
 - `rm` removes the config entry and the stored key, and refuses while a model role or a backup
   names the provider.
-- `test` runs the check. `--probe` also sends the paid requests that
-  [ADR-0053](../adr/0053-discover-models-and-capabilities.md) allows, after saying how many.
+- `test` is built. It asks the endpoint for its models, saves the list, and shows what is known of each
+  model the config names and who says so. An endpoint with no list passes. It exits 1 when the endpoint
+  fails or refuses the key, and 2 for a name that is not configured or a key that is not set.
+- `test --probe` also sends the paid requests that
+  [ADR-0053](../adr/0053-discover-models-and-capabilities.md) allows, after saying how many: a plain one,
+  one for each effort level nothing settles, one with a JSON schema, and one for each configured
+  `tool_choice`, `parallel_tool_calls`, and `seed` that `request_params` does not declare. It probes the
+  default model when the provider serves it, else the only one configured there, and otherwise asks for
+  one. Each asks for at most 16 tokens of output. Images and PDFs are not probed.
 - `/provider` lists, and `/provider add|rm|test` match. A change applies to the open session at
   once.
 - From a `bash` call, only `ls` and `show` run, and neither prints more of a key than where it

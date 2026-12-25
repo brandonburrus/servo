@@ -284,7 +284,7 @@ sent. The fields were checked against each vendor's documentation on 2026-12-24.
 | `ModelDelta::Text` can carry provider data, and text and reasoning deltas name their block | Claude can send several thinking blocks in a row, each with its own signature. Joined into one, they keep only the last signature, which Claude then rejects |
 | `ModelRequest` marks which thinking to send, and carries the output limit, cache lifetime, and cache key | The encoder reads only the request |
 | `model.request` records those and the digest, and `thinking.dropped` is a new event | A resume has to decide the same way |
-| `ProviderFactory` can list models | ADR-0053 |
+| `ProviderFactory` can list models | [ADR-0053](../adr/0053-discover-models-and-capabilities.md) |
 | `caching.ttl` in config | Above |
 | A provider's error can state its kind, and `ErrorKind` gains `rate_limit`, `overloaded`, `server`, `invalid_key`, and `invalid_request` | Only the provider can read an API's own codes. `ApiError.error_kind` carries it, so a provider plugin can state one too |
 

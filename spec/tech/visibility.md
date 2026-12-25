@@ -298,8 +298,8 @@ from standard input, when the task does not come from there.
 - **Only where the provider enforces it.** The schema goes with every request in the
   provider's own form, in strict mode, under the name `answer`. The run is refused before
   anything is stored or sent when the model is known not to support it, and also when nothing
-  says whether it does. A declaration in `capabilities.request_params` decides, and the
-  models.dev catalog where there is none
+  says whether it does. A declaration in `capabilities.request_params` decides, and where there is
+  none, one yes from the endpoint's saved model list or the models.dev catalog
   ([ADR-0053](../adr/0053-discover-models-and-capabilities.md)). The refusal names that key,
   where the owner can add `response_format`. When a fact is missing and the catalog is due to
   be fetched, the run waits for it once, so a first run on a new machine is not refused for
