@@ -25,7 +25,12 @@ fn main() -> std::process::ExitCode {
     if let Some(socket) = std::env::var_os("FIXTURE_CONNECTION") {
         plugins.push(Arc::new(Served(socket.into())));
     }
-    servo_agent::run("servo-fixture", plugins)
+    let run = if std::env::var_os("FIXTURE_HOSTS").is_some() {
+        servo_agent::run_hosted
+    } else {
+        servo_agent::run
+    };
+    run("servo-fixture", plugins)
 }
 
 /// A `tui` replacement that draws nothing: it opens the session bare `servo` would and

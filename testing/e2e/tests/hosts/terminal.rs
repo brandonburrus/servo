@@ -1,0 +1,181 @@
+//! A terminal window with Servo in it, whose sessions run in processes of their own.
+
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::screen::Screen;
+
+use super::PATIENCE;
+
+/// What is on screen as soon as the surface takes keys, and stays there.
+const SETTLED: &str = "Shift+Enter Newline";
+
+/// Wide enough that no error is cut off.
+const COLUMNS: u16 = 240;
+
+/// What is on screen for as long as a turn runs.
+const BUSY: &str = "Alt+Enter";
+
+pub(crate) struct Terminal {
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    window: Option<Window>,
+    seen: mpsc::Receiver<Vec<u8>>,
+    written: Vec<u8>,
+}
+
+/// What a window holds of its terminal. The programs in it are told when all of it is gone.
+struct Window {
+    _master: Box<dyn MasterPty + Send>,
+    keys: Box<dyn Write + Send>,
+    closing: Arc<AtomicBool>,
+    reading: JoinHandle<()>,
+}
+
+impl Terminal {
+    /// Open a window on the test build.
+    pub(crate) fn open(home: &Path, mock: &Mock, args: &[&str]) -> Self {
+        Self::of(&harness::binary("servo-fixture"), home, mock, args, |_| {})
+    }
+
+    /// Open a window on `program`, after `adjust` had a say in its environment.
+    pub(crate) fn of(
+        program: &Path,
+        home: &Path,
+        mock: &Mock,
+        args: &[&str],
+        adjust: impl FnOnce(&mut CommandBuilder),
+    ) -> Self {
+        let size = PtySize {
+            rows: 24,
+            cols: COLUMNS,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        let pair = native_pty_system().openpty(size).expect("a pty");
+        let mut command = CommandBuilder::new(program);
+        // The same environment as any other process of the suite.
+        for (name, value) in
+            harness::command_for("servo-fixture", home, &mock.base_url()).get_envs()
+        {
+            command.env(name, value.unwrap_or_default());
+        }
+        command.cwd(home);
+        command.env("TERM", "xterm-256color");
+        command.env("FIXTURE_HOSTS", "1");
+        adjust(&mut command);
+        command.args(args);
+        let child = pair.slave.spawn_command(command).expect("it starts");
+
+        let mut output = pair.master.try_clone_reader().expect("a reader");
+        let (send, seen) = mpsc::channel();
+        let closing = Arc::new(AtomicBool::new(false));
+        let closed = Arc::clone(&closing);
+        let reading = std::thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            while let Ok(read) = output.read(&mut buffer) {
+                if read == 0 || closed.load(Ordering::SeqCst) {
+                    break;
+                }
+                let _ = send.send(buffer[..read].to_vec());
+            }
+        });
+        Self {
+            child,
+            window: Some(Window {
+                keys: pair.master.take_writer().expect("a writer"),
+                _master: pair.master,
+                closing,
+                reading,
+            }),
+            seen,
+            written: Vec::new(),
+        }
+    }
+
+    pub(crate) fn type_at(&mut self, text: &str) {
+        let window = self.window.as_mut().expect("the window is open");
+        window
+            .keys
+            .write_all(text.as_bytes())
+            .expect("it takes keys");
+        window.keys.flush().expect("it takes keys");
+    }
+
+    /// What a person sees.
+    pub(crate) fn text(&self) -> String {
+        let mut screen = Screen::new(COLUMNS.into(), 24);
+        screen.feed(&String::from_utf8_lossy(&self.written));
+        screen.text()
+    }
+
+    /// Read until `so` is true of the screen.
+    fn until(&mut self, what: &str, so: impl Fn(&str) -> bool) {
+        let give_up = Instant::now() + PATIENCE;
+        while !so(&self.text()) {
+            assert!(Instant::now() < give_up, "never {what}:\n{}", self.text());
+            if let Ok(more) = self.seen.recv_timeout(Duration::from_millis(50)) {
+                self.written.extend(more);
+                self.written.extend(self.seen.try_iter().flatten());
+            }
+        }
+    }
+
+    pub(crate) fn wait_for(&mut self, wanted: &str) {
+        self.until(&format!("showed {wanted:?}"), |text| text.contains(wanted));
+    }
+
+    /// Wait until a line can be typed.
+    pub(crate) fn wait_until_ready(&mut self) {
+        self.wait_for(SETTLED);
+    }
+
+    /// Wait until no turn runs.
+    pub(crate) fn wait_until_idle(&mut self) {
+        self.until("became idle", |text| !text.contains(BUSY));
+    }
+
+    /// Send the program in the window a signal, by the name `kill` knows it by.
+    pub(crate) fn signal(&self, name: &str) {
+        super::signal(self.child.process_id().expect("it runs"), name);
+    }
+
+    /// Close the window, as its close button does.
+    pub(crate) fn close(&mut self) {
+        let window = self.window.take().expect("the window is open");
+        window.closing.store(true, Ordering::SeqCst);
+        // Its own end of the reader is let go of with the next thing that is drawn.
+        window.reading.join().expect("the reader ended");
+    }
+
+    pub(crate) fn wait_for_exit(&mut self) -> u32 {
+        let give_up = Instant::now() + PATIENCE;
+        loop {
+            // A program that has more to draw than fits in the pty waits for its reader.
+            self.written.extend(self.seen.try_iter().flatten());
+            if let Some(status) = self.child.try_wait().expect("its status") {
+                return status.exit_code();
+            }
+            assert!(
+                Instant::now() < give_up,
+                "it did not exit:\n{}",
+                self.text()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

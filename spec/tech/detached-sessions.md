@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Detached sessions
 
-**Status**: Approved by the owner on 2026-12-22. The [connection](#the-connection) is built (`F65`), and nothing opens one yet · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [connection](#the-connection) is built (`F65`), and only test builds open one yet · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F65`, `F136`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0005](../adr/0005-process-per-session.md)
 
 A session should keep working when its terminal goes away, and be reachable from any surface. This

@@ -1,0 +1,162 @@
+//! The sessions of a terminal, each in a process of its own.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+
+use async_trait::async_trait;
+use servo_agent_core::StoreError;
+use servo_agent_core::connection::RemoteSession;
+use servo_agent_sdk::{
+    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Result,
+    ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId, SessionRef as _, Sessions,
+    StartupAnswer, StartupStep, Warning,
+};
+
+use super::open::Hosts;
+use super::start::{Asked, Start};
+use crate::args::Resume;
+use crate::manager::{Manager, failed, workspace};
+use crate::{assemble, sessions};
+
+/// Opens every session in its host. Everything else is `manager`'s, which opens none.
+pub(crate) struct Hosted {
+    manager: Arc<Manager>,
+    hosts: Hosts,
+    /// What was opened here and is still held by somebody.
+    open: Mutex<Vec<Weak<RemoteSession>>>,
+}
+
+impl Hosted {
+    pub(super) fn new(manager: Arc<Manager>, hosts: Hosts) -> Self {
+        Self {
+            manager,
+            hosts,
+            open: Mutex::default(),
+        }
+    }
+
+    /// Open `session`, and remember it as one of this terminal's.
+    async fn reached(&self, session: Asked) -> Result<Opened> {
+        let start = Start {
+            session,
+            overrides: self.manager.overrides().to_vec(),
+            project: self.manager.policy(),
+            permissions: self.manager.start_permissions().mode,
+        };
+        let (session, warnings) = self.hosts.open(&start).await?;
+        let mut open = self.open();
+        open.retain(|session| session.strong_count() > 0);
+        open.push(Arc::downgrade(&session));
+        Ok(Opened::new(session).with_warnings(warnings))
+    }
+
+    fn open(&self) -> MutexGuard<'_, Vec<Weak<RemoteSession>>> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the session `id` is open here and has not ended.
+    fn shows(&self, id: &SessionId) -> bool {
+        let open = self.open();
+        open.iter()
+            .filter_map(Weak::upgrade)
+            .any(|session| session.id() == *id && !session.activity().ended)
+    }
+
+    /// What was opened here as `session`. Another terminal has a handle with the same ID.
+    fn remote(&self, session: &Arc<dyn SessionHandle>) -> Result<Arc<RemoteSession>> {
+        let wanted = Arc::as_ptr(session).cast::<()>();
+        let open = self.open();
+        open.iter()
+            .filter_map(Weak::upgrade)
+            .find(|opened| std::ptr::eq(Arc::as_ptr(opened).cast(), wanted))
+            .ok_or_else(|| Error::Invalid(format!("session {} was not opened here", session.id())))
+    }
+}
+
+#[async_trait]
+impl Sessions for Hosted {
+    /// What `opts.open` says is not sent: a terminal opens sessions as a person's, which is
+    /// what a host opens.
+    async fn create(&self, opts: CreateOpts) -> Result<Opened> {
+        let new = Asked::New {
+            cwd: opts.cwd,
+            model: opts.model,
+            worktree: opts.worktree,
+            unsaved: opts.unsaved,
+        };
+        self.reached(new).await
+    }
+
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
+        let (id, skipped) = stored(opts.target, opts.cwd).await?;
+        // The host would end both when one of them is closed.
+        if let Some(pid) = self.shows(&id).then(std::process::id) {
+            let locked = StoreError::SessionLocked { id, pid: Some(pid) };
+            return Err(Error::Locked(sessions::fail(locked).message().to_owned()));
+        }
+        let model = opts.model;
+        let mut opened = self.reached(Asked::Stored { id, model }).await?;
+        opened.warnings.splice(0..0, skipped);
+        Ok(opened)
+    }
+
+    async fn list(&self, filter: ListFilter) -> Result<Listing> {
+        self.manager.list(filter).await
+    }
+
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
+        self.manager.fork(opts).await
+    }
+
+    fn models(&self) -> Vec<String> {
+        self.manager.models()
+    }
+
+    async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        self.remote(&session)?.stop().await
+    }
+
+    async fn leave(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        self.remote(&session)?.leave().await
+    }
+}
+
+/// The stored session `target` names, seen from `cwd`, and what was passed over to find it.
+async fn stored(target: ResumeTarget, cwd: PathBuf) -> Result<(SessionId, Vec<Warning>)> {
+    let request = match target {
+        ResumeTarget::Latest => Resume::Latest,
+        ResumeTarget::Id(id) => Resume::Id(id),
+        _ => {
+            return Err(Error::Invalid(
+                "the resume target is not one this build recognizes".to_owned(),
+            ));
+        }
+    };
+    let here = workspace(&cwd)?;
+    tokio::task::spawn_blocking(move || {
+        let (store, _) = sessions::store().map_err(failed)?;
+        let mut skipped = Vec::new();
+        let id = assemble::resolve(&store, &request, &here, &mut skipped)?;
+        Ok((id, skipped))
+    })
+    .await
+    .map_err(|error| Error::Other(format!("the session could not be looked for: {error}")))?
+}
+
+#[async_trait]
+impl SessionControl for Hosted {
+    async fn startup(&self) -> Result<StartupStep> {
+        self.manager.startup().await
+    }
+
+    async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
+        self.manager.answer_startup(accept).await
+    }
+
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
+        self.manager.holder(id).await
+    }
+}
+
+#[cfg(test)]
+mod tests;

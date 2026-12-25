@@ -17,6 +17,7 @@ mod config;
 mod docs;
 mod doctor;
 mod hint;
+mod host;
 mod inspect;
 mod logging;
 mod manager;
@@ -74,12 +75,22 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     dispatch(program, std::env::args_os())
 }
 
+/// [`run`], with each session of a terminal in a process of its own.
+#[doc(hidden)]
+pub fn run_hosted(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
+    host::use_hosts();
+    run(program, plugins)
+}
+
 /// [`run`] over a command line the caller supplies, argv0 first.
 fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    let argv0 = args.next();
+    if argv0.as_deref().is_some_and(host::invoked_as) {
+        return host::run();
+    }
     // Started under a command's name, this binary is that command's shim and the
     // arguments are the command's, not servo's.
-    if let Some(name) = args
-        .next()
+    if let Some(name) = argv0
         .as_deref()
         .and_then(|argv0| shim::invoked_as(argv0, program))
     {
@@ -385,6 +396,11 @@ fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
             "this is a bug in servo",
         ));
     }
+    driving_runtime()
+}
+
+/// The runtime sessions are driven on.
+fn driving_runtime() -> Result<tokio::runtime::Runtime, Fail> {
     // The terminal surface draws and polls while commands run. A blocking
     // keychain read on the session must not hold the thread that drives it.
     tokio::runtime::Builder::new_multi_thread()
@@ -559,24 +575,12 @@ fn attend(
     frontend: &dyn Frontend,
     start: FrontendStart,
 ) -> servo_agent_sdk::Result<u8> {
-    let sessions: Arc<dyn Sessions> = manager.clone();
-    let control: Arc<dyn SessionControl> = manager.clone();
-    let surfaces: Arc<dyn SessionSurfaces> = manager.clone();
-    let config: Arc<dyn ConfigAdmin> = manager.clone();
-    let plugins: Arc<dyn PluginAdmin> = manager.clone();
-    let worktrees: Arc<dyn WorktreeAdmin> = manager.clone();
-    let host = FrontendHost::new(sessions)
-        .with_control(control)
-        .with_surfaces(surfaces)
-        .with_config(config)
-        .with_plugins(plugins)
-        .with_worktrees(worktrees);
     // A frontend can be left before it has asked the host for anything, or while the host
     // is still stopping what a killed servo left running, and neither may end this process
     // with that still going. The terminal has been given back by the time it is waited for.
     let ran = {
         let _leftovers = Leftovers(manager);
-        let ran = runtime.block_on(frontend.run(host, start));
+        let ran = opened_by(manager).and_then(|host| runtime.block_on(frontend.run(host, start)));
         if let Some(farewell) = manager.farewell() {
             // Not `eprintln`, which panics once the terminal is gone.
             let _ = writeln!(std::io::stderr(), "{}", style::literal(farewell));
@@ -592,6 +596,36 @@ fn attend(
         see_out("finishing work like a config write", || drop(runtime));
     }
     ran
+}
+
+/// What a frontend on `manager` is given: its sessions are in this process or in hosts.
+fn opened_by(manager: &Arc<manager::Manager>) -> servo_agent_sdk::Result<FrontendHost> {
+    Ok(match host::hosted(manager).map_err(manager::failed)? {
+        Some(hosted) => frontend_host(manager, hosted.clone(), hosted),
+        None => served_by(manager),
+    })
+}
+
+/// What a frontend is given when `manager` opens its sessions too.
+fn served_by(manager: &Arc<manager::Manager>) -> FrontendHost {
+    frontend_host(manager, manager.clone(), manager.clone())
+}
+
+fn frontend_host(
+    manager: &Arc<manager::Manager>,
+    sessions: Arc<dyn Sessions>,
+    control: Arc<dyn SessionControl>,
+) -> FrontendHost {
+    let surfaces: Arc<dyn SessionSurfaces> = manager.clone();
+    let config: Arc<dyn ConfigAdmin> = manager.clone();
+    let plugins: Arc<dyn PluginAdmin> = manager.clone();
+    let worktrees: Arc<dyn WorktreeAdmin> = manager.clone();
+    FrontendHost::new(sessions)
+        .with_control(control)
+        .with_surfaces(surfaces)
+        .with_config(config)
+        .with_plugins(plugins)
+        .with_worktrees(worktrees)
 }
 
 /// A usage or configuration problem: two lines, exit 2.

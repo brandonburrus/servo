@@ -366,20 +366,32 @@ async fn stalled(attended: &mut Attended<'_>) {
     .await;
 }
 
-/// Leaving cancels it as a key would, and nobody will see the session it opened.
+/// Leaving cancels it as a key would, and nobody will see the session it opened. That one
+/// goes the way of the one on screen: only a person who quits ends either.
 #[tokio::test]
-async fn leaving_while_a_command_can_be_cancelled_closes_the_session_it_opened() {
-    let manager = Arc::new(Where::default());
-    let shared = surface(&manager, None);
-    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
-    let mut attended = attended_on(shared, &manager, &mut session, Signals::raised());
-    stalled(&mut attended).await;
-    let left = Arc::clone(&attended.shared);
+async fn leaving_while_a_command_can_be_cancelled_gives_back_the_session_it_opened() {
+    for (signals, quit, code, ended, given_back) in [
+        (Signals::raised(), false, 3, 0, 2),
+        (Signals::none(), true, 0, 2, 0),
+    ] {
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+        let mut attended = attended_on(shared, &manager, &mut session, signals);
+        stalled(&mut attended).await;
+        attended.shared.app().quit = quit;
+        let left = Arc::clone(&attended.shared);
 
-    assert_eq!(within(attended.leave(None)).await, Ok(3));
+        assert_eq!(within(attended.leave(None)).await, Ok(code));
 
-    assert_eq!(manager.closed().len(), 2, "that one and the one on screen");
-    assert!(left.take_switch().is_none());
+        assert_eq!(
+            manager.closed().len(),
+            ended,
+            "that one and the one on screen"
+        );
+        assert_eq!(manager.left().len(), given_back);
+        assert!(left.take_switch().is_none());
+    }
 }
 
 /// A session that is already open may hold a new worktree, which closing it

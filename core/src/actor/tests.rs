@@ -576,6 +576,28 @@ async fn a_closer_does_not_keep_a_session_whose_handles_went_alive() {
     assert!(refused.is_err(), "there is no session left to close");
 }
 
+/// The ending itself can fall over, and what an owner has to do before the session lets go
+/// is done all the same.
+#[test]
+fn the_last_words_tell_the_owner_once() {
+    let told = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let idle = Arc::new(Idle::default());
+    let count = Arc::clone(&told);
+    idle.before_release(Box::new(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    let last = || LastWords {
+        queue: Queue::default(),
+        idle: Arc::clone(&idle),
+        fanout: None,
+        background: None,
+        mail: Default::default(),
+    };
+    drop(last());
+    drop(last());
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
 /// A driver that unwinds never reaches its own ending, so the guard it holds
 /// does the same last act: the session is over for anyone still waiting, and
 /// the stream a frontend is reading ends rather than hanging.
@@ -1457,6 +1479,42 @@ mod through_a_driver {
         .await
         .expect("the driver closes")
         .expect("nothing failed on the way out");
+    }
+
+    /// What an owner keeps for as long as the session holds its lock goes before the
+    /// session lets go of anything, however it came to its end.
+    #[tokio::test]
+    async fn an_owner_is_told_once_before_the_session_lets_go() {
+        let told = |driven: &Driven| {
+            let ended = Arc::new(Mutex::new(Vec::new()));
+            let (said, session) = (Arc::clone(&ended), Arc::downgrade(&driven.session));
+            driven.closer.before_release(move || {
+                let session = session.upgrade();
+                let over = session.map(|session| session.activity().ended);
+                said.lock().expect("one at a time").push(over);
+            });
+            ended
+        };
+        let nothing = || driven(Scripted::new([]), Arc::new(Ended::default()));
+
+        let closed = nothing();
+        let ended = told(&closed);
+        closed
+            .closer
+            .close(EndReason::Completed)
+            .await
+            .expect("nothing failed on the way out");
+        assert_eq!(*ended.lock().expect("it was told"), [Some(false)]);
+        assert!(closed.session.activity().ended);
+        assert_eq!(*told(&closed).lock().expect("it is over"), [Some(true)]);
+
+        // Nobody holds it any more, so there is nobody to say how it ended.
+        let let_go = nothing();
+        let ended = told(&let_go);
+        let mut stream = let_go.stream;
+        drop(let_go.session);
+        while stream.next().await.is_some() {}
+        assert_eq!(*ended.lock().expect("it was told"), [None]);
     }
 
     /// A turn that said something and then failed is a failed turn. The

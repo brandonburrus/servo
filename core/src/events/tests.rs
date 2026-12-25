@@ -1407,6 +1407,94 @@ async fn a_reader_that_lost_the_last_queue_is_given_it_again() {
     assert_eq!(lists, 1);
 }
 
+/// A fanout that is itself fed from a stream passes on what that stream lost.
+#[tokio::test]
+async fn a_reader_is_told_what_the_fanout_never_got() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    let mut events = fanout.subscribe(None);
+    let mut released = fanout.subscribe(None);
+    emitter.transient(transient_payload());
+    fanout.lost(3);
+    emitter.commit(payload());
+    emitter.commit(payload());
+    let seen = |item: Option<StreamItem>| match item {
+        Some(StreamItem::Event { event, .. }) => Ok(event.seq()),
+        Some(StreamItem::Lagged { dropped }) => Err(dropped),
+        other => panic!("unexpected stream item: {other:?}"),
+    };
+    let expected = [Ok(None), Err(3), Ok(Some(1)), Ok(Some(2))];
+    for wanted in expected {
+        assert_eq!(seen(events.next().await), wanted);
+    }
+    fanout.release();
+    for wanted in expected {
+        assert_eq!(seen(released.next().await), wanted, "also once it is over");
+    }
+    assert!(released.next().await.is_none());
+}
+
+/// A surface in another process is given a moment, and holds a fanout of its own from
+/// there on.
+#[tokio::test]
+async fn a_fanout_goes_on_from_a_moment_of_another() {
+    let theirs = fanout(8);
+    let emitter = emitter_over(&theirs);
+    emitter.commit(asked("go"));
+    emitter.transient(transient_payload());
+    emitter.transient(TransientPayload::QueueChanged {
+        queue: vec![servo_agent_sdk::QueuedInput::new(
+            "queue_1".into(),
+            "turn_2".into(),
+            "waits",
+        )],
+        unsent: vec![servo_agent_sdk::UnsentInput::new(
+            "queue_2".into(),
+            "was left",
+        )],
+    });
+    emitter.commit(CommittedPayload::QuestionRequested {
+        question_id: "q_1".into(),
+        call_id: "call_1".into(),
+        question: "Which?".to_owned(),
+        title: None,
+        choices: Vec::new(),
+        multiple: false,
+        allow_blank: false,
+    });
+    let moment = theirs.watch(WatchFrom::Newest(9)).unwrap().moment;
+    assert!(!moment.live.is_empty() && !moment.waiting.is_empty());
+    assert!(!moment.unsent.is_empty());
+
+    let ours = Fanout::joined(moment.clone());
+    let mut watched = ours.watch(WatchFrom::Newest(9)).unwrap();
+    assert_eq!(watched.moment, moment);
+    assert_eq!(ours.title().as_deref(), Some("go"));
+    assert_eq!(ours.queue(), moment.queue);
+    let next = Event::transient(transient_payload());
+    ours.write(next.clone()).expect("it takes what follows");
+    let item = watched.events.next().await;
+    assert!(
+        matches!(&item, Some(StreamItem::Event { event, .. }) if **event == next),
+        "nothing of the moment is given again: {item:?}"
+    );
+}
+
+#[test]
+fn the_newest_event_that_says_something_is_found() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    let said = |payload: &EventPayload| match payload {
+        EventPayload::UserMessage { content, .. } => Some(format!("{content:?}")),
+        _ => None,
+    };
+    assert_eq!(fanout.newest(said), None);
+    emitter.commit(asked("one"));
+    emitter.commit(asked("two"));
+    emitter.commit(payload());
+    assert!(fanout.newest(said).is_some_and(|said| said.contains("two")));
+}
+
 /// Commit one turn for each of `turns`, of a message of `size` bytes and an end.
 fn commit_long_turns(emitter: &Emitter, turns: std::ops::RangeInclusive<u32>, size: usize) {
     for turn in turns {

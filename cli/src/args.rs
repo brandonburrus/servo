@@ -694,6 +694,10 @@ impl Fail {
         format!("{} ({})", self.problem, self.hint)
     }
 
+    pub(crate) fn hint(&self) -> &str {
+        &self.hint
+    }
+
     pub(crate) fn print(&self) {
         eprintln!("{}", style::error(&self.problem));
         eprintln!("{}", style::hint(&self.hint));

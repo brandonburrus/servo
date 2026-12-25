@@ -429,6 +429,24 @@ fn off_writes_nothing_and_creates_no_directory() {
     assert!(handle.include_content());
 }
 
+/// A process that has no terminal has nowhere else to say where it panicked. What the
+/// panic said can quote anything, so only the place is written.
+#[test]
+fn a_panic_is_written_as_the_place_it_happened_at() {
+    let (_dir, _clock, log, handle) = setup(LogLevel::Error, true, 1_780_000_000);
+    handle.panicked(&session(), "core/src/actor.rs:12:3");
+    let lines = lines(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("ERROR process.panicked at=\"core/src/actor.rs:12:3\" session_id="),
+        "{lines:?}"
+    );
+
+    let (dir, _clock, _log, handle) = setup(LogLevel::Off, true, 1_780_000_000);
+    handle.panicked(&session(), "core/src/actor.rs:12:3");
+    assert!(!dir.path().join("logs").exists());
+}
+
 fn endpoint_credentials() -> servo_agent_sdk::EndpointSecrets {
     let mut headers = std::collections::BTreeMap::new();
     headers.insert("x-auth".to_owned(), "endpoint-header-secret".to_owned());

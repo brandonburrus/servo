@@ -1,0 +1,119 @@
+//! How a terminal comes to a host, or to an answer why it has none.
+
+use std::os::unix::process::CommandExt as _;
+
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+
+use super::terminal::Terminal;
+use super::*;
+
+/// Store a session with one answer in `home`, and give its ID.
+fn saved(home: &Home, mock: &Mock) -> String {
+    let ran = harness::command(home.path(), &mock.base_url())
+        .args(["run", "say something"])
+        .output()
+        .expect("it runs");
+    assert!(ran.status.success(), "{ran:?}");
+    let sessions = std::fs::read_dir(home.servo().join("sessions")).expect("sessions");
+    let mut ids = sessions.map(|entry| entry.expect("an entry").file_name());
+    ids.next().expect("a session").into_string().expect("an ID")
+}
+
+#[test]
+fn two_terminals_that_open_a_session_at_once_show_the_same_one() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("The first answer."), says("The second answer.")]);
+    let id = saved(&home, &mock);
+    let open = || Terminal::open(home.path(), &mock, &["session", "resume", &id]);
+    let (mut one, mut other) = (open(), open());
+    for terminal in [&mut one, &mut other] {
+        terminal.wait_until_ready();
+        terminal.wait_for("The first answer.");
+    }
+    let host = home.host();
+    one.type_at("say more\r");
+    for terminal in [&mut one, &mut other] {
+        terminal.wait_for("The second answer.");
+        terminal.wait_until_idle();
+    }
+    // One of them ends it for both.
+    other.type_at("/quit\r");
+    assert_eq!(other.wait_for_exit(), 0);
+    eventually("the host ended", || !runs(host.pid));
+    drop(one);
+    eventually("nothing is left", || home.nothing_runs());
+}
+
+#[test]
+fn a_host_that_cannot_start_says_why_in_the_terminal() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let program = harness::binary("servo-fixture");
+    let mut terminal = Terminal::of(&program, home.path(), &mock, &[], |command| {
+        command.env("SERVO_MODEL", "nobody/knows");
+        command.env_remove("SERVO_BASE_URL");
+    });
+    terminal.wait_for("provider nobody is not defined");
+    terminal.wait_for("add providers.nobody");
+    assert_eq!(terminal.wait_for_exit(), 2);
+    assert!(home.hosts().is_empty());
+    assert!(home.nothing_runs());
+    let left: Vec<_> = std::fs::read_dir(home.servo().join("run/hosts"))
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn a_session_that_a_run_has_names_that_process() {
+    let home = Home::new();
+    let (slow, _) = slowly();
+    let slow = servo_agent_e2e::common::scenario::Reply {
+        delay_ms: 60_000,
+        ..slow
+    };
+    let mock = Mock::start(vec![says("The first answer."), slow]);
+    let id = saved(&home, &mock);
+    let mut run = harness::command(home.path(), &mock.base_url())
+        .args(["run", &format!("--resume={id}"), "take your time"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("it runs");
+    eventually("the run asks its model", || mock.received() == 2);
+
+    let began = Instant::now();
+    let mut terminal = Terminal::open(home.path(), &mock, &["session", "resume", &id]);
+    let pid = format!("(pid {})", run.id());
+    terminal.wait_for(&pid);
+    // It was given the time that a host which is ending may need, and no more than the test
+    // has patience for.
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_secs(10), "{waited:?}");
+    assert!(home.hosts().is_empty());
+    assert!(run.try_wait().expect("its status").is_none());
+    run.kill().expect("it is ended");
+    run.wait().expect("it ended");
+}
+
+/// Whoever starts one can approve commands, so the model must not.
+#[test]
+fn a_command_of_the_agent_cannot_start_a_host() {
+    let home = Home(tempfile::tempdir().expect("a home"));
+    let mock = Mock::start(Vec::new());
+    for program in ["servo", "servo-fixture"] {
+        let refused = harness::command_for(program, home.path(), &mock.base_url())
+            .arg0("servo-host")
+            .env("SERVO_BASH", "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("it runs");
+        assert_eq!(refused.status.code(), Some(2));
+        assert!(refused.stdout.is_empty(), "{refused:?}");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(said.contains("from a bash tool call"), "{said}");
+    }
+    assert!(!home.servo().join("run").exists());
+}

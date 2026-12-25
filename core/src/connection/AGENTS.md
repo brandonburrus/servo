@@ -3,8 +3,9 @@
 Both ends of the session connection: how a surface in another process drives a
 session. The contract is `spec/tech/protocols.md#session-connection`, the reasons are
 `spec/tech/detached-sessions.md`, and the types are
-`sdk/src/protocol/connection.rs`. Nothing that ships opens a socket until sessions run
-in a host of their own (`F136`), so the tests are the only clients.
+`sdk/src/protocol/connection.rs`. Nothing that ships opens a socket yet (`F136`): the
+only hosts and clients are the tests and the end-to-end fixture, whose terminal runs each
+session in a host (`cli/src/host.rs`).
 
 ## How it fits
 
@@ -12,7 +13,8 @@ in a host of their own (`F136`), so the tests are the only clients.
   two lanes and is written by one `write_to`. `server.rs` has `Server` (one session, any
   number of clients), `Served` (one client's loop), and `Listener`. `link.rs` is one
   client as a running slash command reaches it, `services.rs` the `FrontendServices` over
-  it, and `state.rs` what surrounds the conversation. `client.rs` is a surface's end.
+  it, and `state.rs` what surrounds the conversation. `client.rs` is a surface's end, and
+  `remote.rs` a session over it that a surface holds as it would one of its own process.
 - The session's side is not here. `Fanout::watch` (`core/src/events.rs`, `events/live.rs`)
   makes the moment `open` answers with, and `core/src/queue.rs` keeps the queue's list.
 
@@ -45,5 +47,10 @@ in a host of their own (`F136`), so the tests are the only clients.
   which gives one only after the events made before it, and no more than there is room for.
 - **`Client` stops reading a host only while no call waits**, because the answer comes the
   same way as what the surface has not taken. With one waiting it drops pieces instead.
+- **`RemoteSession` answers from what its one follower took.** A call returns only once
+  everything the host said before the answer was taken (`call_in_place`), so nothing on it
+  may answer from a reply alone when the events or `state` tell the same.
+- **A session method that `RemoteSession` lacks falls back to the SDK's default**, which
+  says "none" or refuses without a word. Add it there when a surface starts to use it.
 - **What cannot be written as JSON is a path that is not UTF-8.** `encode_*` returns an
   error for one rather than panicking.

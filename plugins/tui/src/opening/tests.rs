@@ -72,6 +72,8 @@ pub(crate) struct Host {
     unplaced: Mutex<Option<Error>>,
     session: OnceLock<Arc<FakeTree>>,
     closed: Mutex<Vec<(SessionId, EndReason)>>,
+    /// What it was told of each session a surface left, which it does not end.
+    left: Mutex<Vec<EndReason>>,
     /// The surface, and how many frames it had drawn when it asked for the project.
     shared: OnceLock<std::sync::Weak<Shared>>,
     frames: OnceLock<usize>,
@@ -94,6 +96,10 @@ impl Host {
 
     pub(crate) fn took(&self) -> Vec<String> {
         self.session().took.lock().expect("not poisoned").clone()
+    }
+
+    pub(crate) fn left(&self) -> Vec<EndReason> {
+        self.left.lock().expect("not poisoned").clone()
     }
 
     pub(crate) fn closed(&self) -> Vec<EndReason> {
@@ -150,6 +156,11 @@ impl Sessions for Host {
             Some(closes) => closes.ask().await,
             None => Ok(()),
         }
+    }
+
+    async fn leave(&self, _session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.left.lock().expect("not poisoned").push(reason);
+        Ok(())
     }
 
     async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -1741,6 +1752,7 @@ async fn a_session_that_opens_after_the_person_left_is_closed() {
         host.open.comes_to(Ok(()));
         assert_eq!(desk.ends().await, Ok(0), "{leave:?}");
         assert_eq!(host.closed(), [EndReason::Completed], "{leave:?}");
+        assert!(host.left().is_empty(), "{leave:?}");
         assert!(host.took().is_empty());
     }
 }
@@ -1810,7 +1822,8 @@ async fn a_termination_signal_leaves_at_any_point_of_the_opening() {
     let host = Arc::clone(&desk.host);
     host.open.comes_to(Ok(()));
     assert_eq!(desk.ends().await, Ok(3), "while the session is opened");
-    assert_eq!(host.closed(), [EndReason::Interrupted]);
+    assert_eq!(host.left(), [EndReason::Interrupted]);
+    assert!(host.closed().is_empty(), "nobody chose to end it");
 }
 
 /// A terminal that is gone has nobody at it, and says so rather than waiting for a key.
@@ -1872,7 +1885,8 @@ async fn without_a_terminal_the_project_is_still_what_is_reported_first() {
     let host = Arc::new(Host::default());
     host.goes_on();
     assert_eq!(run(&host).await, Err(nowhere.clone()));
-    assert_eq!(host.closed(), [EndReason::Error], "it is not left open");
+    assert_eq!(host.left(), [EndReason::Error], "it is given back");
+    assert!(host.closed().is_empty(), "nobody chose to end it");
 
     let host = Arc::new(Host::default());
     host.settles(StartupAnswer::stop());

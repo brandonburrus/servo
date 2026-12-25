@@ -35,7 +35,7 @@ methods on today's handle; a person's fork goes through `Sessions::fork`
 in-memory copy for a question that must leave nothing behind ([Ephemeral
 forks](#ephemeral-forks)).
 
-`Sessions` (`create`, `resume`, `list`, `models`, `fork`, `close`) is handed to frontends and
+`Sessions` (`create`, `resume`, `list`, `models`, `fork`, `close`, `leave`) is handed to frontends and
 to plugins that need top-level sessions. A host may add `SessionControl` (`startup`, the answer to what it asks,
 `before_first_send`, `holder`), `SessionSurfaces` (what a surface reads back), and the admin
 traits, `WorktreeAdmin::remove_worktree` among them ([plugin system](plugin-system.md#session-api)).

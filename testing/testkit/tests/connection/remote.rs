@@ -1,0 +1,728 @@
+//! A session in another process, held as any other session is.
+//!
+//! What a remote session answers is compared with what the session behind the host says,
+//! since a surface is not to notice which of the two it has.
+
+use futures::FutureExt as _;
+
+use super::*;
+use servo_agent_core::connection::RemoteSession;
+use servo_agent_core::{ModelChoice, Providers, ReasoningProfile};
+use servo_agent_sdk::{
+    Attachment, CommittedPayload, Delivery, EventStream, HistoryPage, Input, ModelInfo,
+    SessionDriver as _,
+};
+
+/// A remote session on `host`, and the host's end of its connection.
+async fn joined(host: &Host) -> (Arc<RemoteSession>, JoinHandle<Left>) {
+    let (stream, left) = host.accept();
+    let hello = Hello::new(ClientKind::Surface, "1.2.3");
+    let connected = Client::over(stream, hello).await.expect("it is greeted");
+    let session = RemoteSession::join(connected).await.expect("it is joined");
+    (session, left)
+}
+
+/// Wait until `wanted` holds, looking again whenever anything may have happened.
+async fn eventually(what: &str, wanted: impl Fn() -> bool) {
+    soon(what, async {
+        while !wanted() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_remote_session_says_of_itself_what_the_host_says() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    assert_eq!(session.id(), host.session.id());
+    assert_eq!(session.depth(), 0);
+    assert_eq!(session.model(), host.session.model());
+    assert_eq!(session.cwd(), host.session.cwd());
+    assert!(session.cwd().is_some(), "there is a folder to compare");
+    assert_eq!(session.reasoning(), host.session.reasoning());
+    assert_eq!(session.sandbox(), host.session.sandbox());
+    assert_eq!(session.approval_report(), host.session.approval_report());
+    assert_eq!(session.activity(), host.session.activity());
+    assert_eq!(session.title(), None);
+
+    session.send("hello".into()).await.expect("it is taken");
+    assert!(
+        session.activity().busy,
+        "it is told before the send returns"
+    );
+    assert_eq!(session.title().as_deref(), Some("hello"));
+    host.model.say(0, "hello yourself").await;
+    let last = soon("the turn ends", session.wait_idle()).await.unwrap();
+    assert_eq!(last, host.session.wait_idle().await.unwrap());
+    assert_eq!(last.text, "hello yourself");
+    assert_eq!(session.activity(), host.session.activity());
+}
+
+#[tokio::test]
+async fn a_host_of_another_protocol_is_not_joined() {
+    let (near, far) = tokio::io::duplex(1024);
+    let host = tokio::spawn(async move {
+        let mut far = BufReader::new(far);
+        let mut line = String::new();
+        far.read_line(&mut line).await.unwrap();
+        let hello: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let welcome = serde_json::json!({
+            "jsonrpc": "2.0", "id": hello["id"],
+            "result": {
+                "protocol": 7, "version": "9.9.9", "session_id": "old",
+                "running": {"turn": false, "queued": 0, "jobs": 0},
+            },
+        });
+        far.write_all(format!("{welcome}\n").as_bytes())
+            .await
+            .unwrap();
+        far
+    });
+    let connected = Client::over(near, Hello::new(ClientKind::Surface, "1.2.3"))
+        .await
+        .expect("it is greeted");
+    let _far = host.await.expect("it answers");
+    let refused = RemoteSession::join(connected)
+        .await
+        .expect_err("it cannot be used");
+    assert!(refused.message().contains("9.9.9"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_host_that_is_lost_while_it_is_joined_is_an_error() {
+    let host = Host::start();
+    let (stream, left) = host.accept();
+    let connected = Client::over(stream, Hello::new(ClientKind::Surface, "1.2.3"))
+        .await
+        .expect("it is greeted");
+    left.abort();
+    let lost = soon("it is given up", RemoteSession::join(connected)).await;
+    let lost = lost.expect_err("there is no host");
+    assert!(lost.message().contains("was lost"), "{lost}");
+}
+
+/// Everything a stream gives up to the end of its `turns`th turn.
+async fn read(events: &mut EventStream, turns: usize) -> Vec<Event> {
+    let mut seen = Vec::new();
+    let mut over = 0;
+    while over < turns {
+        match soon("an event", events.next()).await {
+            Some(StreamItem::Event { event, .. }) => {
+                over += usize::from(matches!(event.payload, EventPayload::TurnFinished { .. }));
+                seen.push(*event);
+            }
+            other => panic!("not an event: {other:?}"),
+        }
+    }
+    seen
+}
+
+#[tokio::test]
+async fn a_turn_runs_over_a_remote_session() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let mut events = session.subscribe(Some(0)).await.expect("its events");
+    let turn = session.send("hello".into()).await.expect("it is taken");
+    host.model.say(0, "hello yourself").await;
+    let seen = read(&mut events, 1).await;
+    assert_eq!(seqs(&seen), host.logged(), "every committed event, once");
+    assert_eq!(pieces(&seen), "hello yourself");
+    let last = soon("the turn ends", session.wait_idle()).await.unwrap();
+    assert_eq!((last.turn_id, last.reason), (turn, TurnReason::Completed));
+    assert_eq!(
+        session.snapshot().await.unwrap(),
+        host.session.snapshot().await.unwrap()
+    );
+}
+
+/// The events of a long session come a page at a time, and only when they are asked for.
+#[tokio::test]
+async fn a_long_session_is_read_back_whole() {
+    let host = Host::start();
+    let turns = 90;
+    for turn in 0..turns {
+        host.session.send("again".into()).await.unwrap();
+        host.model.say(turn, "yes").await;
+        soon("the turn ends", host.session.wait_idle())
+            .await
+            .unwrap();
+    }
+    let logged = host.logged();
+    assert!(
+        logged.len() > 400,
+        "more than the first page: {}",
+        logged.len()
+    );
+
+    let (session, _left) = joined(&host).await;
+    let late = u64::try_from(logged.len()).unwrap() - 10;
+    let mut tail = session.subscribe(Some(late)).await.expect("the newest");
+    assert_eq!(seqs(&read(&mut tail, 1).await)[0], late + 1);
+    let mut events = session.subscribe(Some(0)).await.expect("its events");
+    assert_eq!(seqs(&read(&mut events, turns).await), logged);
+
+    let (session, _left) = joined(&host).await;
+    assert_eq!(
+        session.snapshot().await.unwrap(),
+        host.session.snapshot().await.unwrap()
+    );
+    let (session, _left) = joined(&host).await;
+    let from = session
+        .watch(WatchFrom::After(3))
+        .await
+        .expect("it goes back");
+    let theirs = host.session.watch(WatchFrom::After(3)).await.unwrap();
+    assert_eq!(from.moment, theirs.moment);
+}
+
+#[tokio::test]
+async fn a_remote_session_is_watched_and_paged_like_any_other() {
+    let host = Host::start();
+    host.session.send("one".into()).await.unwrap();
+    host.model.say(0, "yes").await;
+    soon("the turn ends", host.session.wait_idle())
+        .await
+        .unwrap();
+    host.session.send("two".into()).await.unwrap();
+    host.model
+        .reply(1)
+        .await
+        .unbounded_send(Ok(ModelDelta::Text(TextDelta::new("half"))))
+        .unwrap();
+    let (session, _left) = joined(&host).await;
+    eventually("the piece is there", || {
+        session
+            .watch(WatchFrom::Newest(1))
+            .now_or_never()
+            .is_some_and(|watched| !watched.unwrap().moment.live.is_empty())
+    })
+    .await;
+    let theirs = host.session.watch(WatchFrom::Newest(2)).await.unwrap();
+    let mut ours = session.watch(WatchFrom::Newest(2)).await.unwrap();
+    assert_eq!(ours.moment, theirs.moment);
+    assert_eq!(pieces(&ours.moment.live), "half");
+    host.model.say(1, " and half").await;
+    let rest = read(&mut ours.events, 1).await;
+    assert_eq!(
+        pieces(&rest),
+        " and half",
+        "nothing is missed or given twice"
+    );
+
+    let before = ours.moment.page.events[0].seq().unwrap();
+    assert_eq!(
+        session.history(before, 3).await.unwrap(),
+        host.session.history(before, 3).await.unwrap()
+    );
+    let refused = session.watch(WatchFrom::After(999)).await;
+    assert!(
+        matches!(refused, Err(Error::Invalid(_))),
+        "there is no such event"
+    );
+}
+
+#[tokio::test]
+async fn waiting_for_idle_is_waiting_for_the_message_just_sent() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let nothing = soon("it answers", session.wait_idle()).await;
+    invalid(nothing, "finished no turn");
+
+    // One is polled while the send is still on its way, and one right after it.
+    let sending = session.send("go".into());
+    futures::pin_mut!(sending);
+    assert!(sending.as_mut().now_or_never().is_none());
+    assert!(session.activity().busy);
+    assert!(session.wait_idle().now_or_never().is_none());
+    sending.await.expect("it is taken");
+    assert!(session.wait_idle().now_or_never().is_none());
+
+    // A send that nobody waits for any more keeps nothing busy.
+    host.model.say(0, "gone").await;
+    soon("the turn ends", session.wait_idle()).await.unwrap();
+    {
+        let dropped = session.send(Input::new("again"));
+        futures::pin_mut!(dropped);
+        assert!(dropped.as_mut().now_or_never().is_none());
+    }
+    host.model.say(1, "done").await;
+    let last = soon("both turns end", async {
+        loop {
+            let last = session.wait_idle().await.unwrap();
+            if last.text == "done" {
+                return last;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(last.reason, TurnReason::Completed);
+}
+
+#[tokio::test]
+async fn asking_gives_the_answer_to_the_question_asked() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    session.send("first".into()).await.unwrap();
+    let asking = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.ask("and this").await }
+    });
+    host.model.say(0, "not it").await;
+    host.model.say(1, "it").await;
+    let answer = soon("it is answered", asking).await.unwrap();
+    assert_eq!(answer.expect("an answer"), "it");
+
+    let asking = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.ask("something else").await }
+    });
+    host.model.reply(2).await;
+    session.interrupt().await.expect("it stops");
+    let unanswered = soon("it is answered", asking).await.unwrap();
+    let unanswered = unanswered.expect_err("there was no reply");
+    assert!(
+        unanswered.message().contains("without a reply"),
+        "{unanswered}"
+    );
+}
+
+#[tokio::test]
+async fn a_question_that_is_taken_back_has_no_answer() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    session.send("first".into()).await.unwrap();
+    host.model.reply(0).await;
+    let asking = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.ask("and this").await }
+    });
+    let queued = soon("it is queued", async {
+        loop {
+            let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
+            if let Some(queued) = watched.moment.queue.first() {
+                return queued.clone();
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    let taken = session
+        .take_queued(&queued.id)
+        .await
+        .expect("nobody read it");
+    assert_eq!(taken, Input::new("and this"));
+    host.model.say(0, "done").await;
+    let unanswered = soon("it is answered", asking).await.unwrap();
+    assert!(unanswered.is_err(), "{unanswered:?}");
+    invalid(session.take_queued(&queued.id).await, "no longer waiting");
+}
+
+#[tokio::test]
+async fn an_interrupt_reaches_the_turn_and_an_idle_session_is_unchanged() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    session.interrupt().await.expect("idle is no error");
+    session.send("go".into()).await.unwrap();
+    host.model.reply(0).await;
+    session.interrupt().await.expect("it stops");
+    let last = soon("the turn ends", session.wait_idle()).await.unwrap();
+    assert_eq!(last.reason, TurnReason::Interrupted);
+}
+
+#[tokio::test]
+async fn a_message_is_steered_into_the_running_turn_or_queued() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let opened = session
+        .steer("first".into())
+        .await
+        .expect("it opens a turn");
+    assert!(matches!(opened, Delivery::Queued(_)), "{opened:?}");
+    host.model.reply(0).await;
+    let steered = session.steer("and this".into()).await.expect("it joins it");
+    let (Delivery::Queued(opened), Delivery::Steered(joined)) = (opened, steered) else {
+        panic!("the second message joins the turn of the first");
+    };
+    assert_eq!(opened, joined);
+}
+
+#[tokio::test]
+async fn files_go_with_a_message_and_do_not_come_back() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let picture = || Attachment::new("a.png", PNG.to_vec());
+    let look = |text: &str| Input::new(text).with_attachments(vec![picture()]);
+    session.send(look("look")).await.expect("it is taken");
+    host.model.reply(0).await;
+    let content = host.model.seen.lock().unwrap()[0].messages[0].clone();
+    assert!(format!("{content:?}").contains("a.png"), "{content:?}");
+
+    session.send(look("later")).await.expect("it is queued");
+    let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
+    let queued = &watched.moment.queue[0];
+    invalid(session.take_queued(&queued.id).await, "a.png");
+    let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
+    assert_eq!(watched.moment.queue.len(), 1, "it still waits");
+}
+
+/// Where a model comes from that the session was not started with.
+#[derive(Debug)]
+struct Switching;
+
+impl Providers for Switching {
+    fn resolve(&self, spec: &str) -> Result<(Arc<dyn Provider>, ModelChoice, ReasoningProfile)> {
+        let Some((provider, model)) = spec.split_once('/') else {
+            return Err(Error::Invalid(format!("there is no model {spec}")));
+        };
+        let choice = ModelChoice {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            api: "messages".to_owned(),
+        };
+        Ok((Arc::new(Model::default()), choice, thinking()))
+    }
+}
+
+/// A model that takes an effort.
+fn thinking() -> ReasoningProfile {
+    ReasoningProfile {
+        supported: ["low", "high"].map(|level| level.parse().unwrap()).to_vec(),
+        ..ReasoningProfile::default()
+    }
+}
+
+#[tokio::test]
+async fn the_model_and_its_effort_are_the_new_ones_once_the_call_returns() {
+    let host = Host::with(Contributed {
+        reasoning: thinking(),
+        providers: Some(Arc::new(Switching)),
+        ..Contributed::default()
+    });
+    let (session, _left) = joined(&host).await;
+    session.send("hello".into()).await.unwrap();
+    host.model.say(0, "yes").await;
+    soon("the turn ends", session.wait_idle()).await.unwrap();
+    let effort = session
+        .set_reasoning(Some("high"))
+        .await
+        .expect("it is one");
+    assert_eq!(effort.effort.as_deref(), Some("high"));
+    assert_eq!(effort, host.session.reasoning());
+    assert_eq!(effort, session.reasoning());
+    let theirs = host.session.set_reasoning(Some("vast")).await.unwrap_err();
+    let ours = session.set_reasoning(Some("vast")).await.unwrap_err();
+    assert_eq!(ours.message(), theirs.message());
+    assert_eq!(session.reasoning(), effort, "a refusal changes nothing");
+
+    let now = session
+        .set_model("other/big/one")
+        .await
+        .expect("it is there");
+    assert_eq!(now, ModelInfo::new("other", "big/one", "messages"));
+    assert_eq!(session.model(), "other/big/one");
+    invalid(session.set_model("nowhere").await, "no model nowhere");
+    assert_eq!(session.model(), "other/big/one");
+}
+
+#[tokio::test]
+async fn a_command_of_the_person_runs_in_the_host() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let mut events = session.subscribe(None).await.expect("its events");
+    let id = session.run_shell("printf mine").await.expect("it is idle");
+    let finished = soon("it ends", async {
+        loop {
+            if let Some(StreamItem::Event { event, .. }) = events.next().await
+                && let EventPayload::ShellFinished { shell_id, .. } = event.payload
+            {
+                return shell_id;
+            }
+        }
+    })
+    .await;
+    assert_eq!(finished, id);
+    invalid(session.run_shell("  ").await, "no command");
+}
+
+#[tokio::test]
+async fn background_jobs_are_named_and_stopped_together() {
+    let host = Host::start();
+    host.jobs.run("4");
+    let (session, _left) = joined(&host).await;
+    let jobs = session.background().expect("the host has them");
+    assert_eq!(jobs.active_ids(), ["4"]);
+    host.jobs.run("5");
+    eventually("the new one is told", || jobs.active_ids() == ["4", "5"]).await;
+    jobs.stop_all().await.expect("they stop");
+    assert!(host.jobs.active_ids().is_empty());
+    eventually("that is told", || jobs.active_ids().is_empty()).await;
+
+    // Whatever else is done to one is done by a command of the session.
+    let folder = Path::new("/");
+    assert!(jobs.start("6", &[], folder).await.is_err());
+    assert!(jobs.wait("4", None).await.is_err());
+    assert!(jobs.wake(BackgroundWake::All).await.is_err());
+    assert!(jobs.kill("4").await.is_err());
+    assert!(jobs.retry_reap("4").await.is_err());
+    assert!(jobs.status("4").await.is_none());
+    assert!(jobs.unverified().is_empty());
+    jobs.set_wake_listener(None);
+    jobs.set_log_cap(1);
+}
+
+/// What the session behind the host answers is what a remote one does, refusals too.
+#[tokio::test]
+async fn the_rest_is_answered_by_the_session_itself() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let theirs = &host.session;
+    assert_eq!(
+        session.system_prompt().await.unwrap(),
+        theirs.system_prompt().await.unwrap()
+    );
+    session
+        .rename("Another name")
+        .await
+        .expect("it is passed on");
+    assert_eq!(*host.names.lock().unwrap(), ["Another name"]);
+
+    let approval = ApprovalId::new("apr_9");
+    let decision = ApprovalDecision::AllowOnce;
+    assert_eq!(
+        session
+            .resolve_approval(&approval, decision)
+            .await
+            .unwrap_err()
+            .message(),
+        theirs
+            .resolve_approval(&approval, decision)
+            .await
+            .unwrap_err()
+            .message(),
+    );
+    let question = QuestionId::new("q_9");
+    let reply = QuestionReply::Declined;
+    assert_eq!(
+        session
+            .resolve_question(&question, reply.clone())
+            .await
+            .unwrap_err()
+            .message(),
+        theirs
+            .resolve_question(&question, reply)
+            .await
+            .unwrap_err()
+            .message(),
+    );
+    assert_eq!(
+        session.reload().await.unwrap_err().message(),
+        theirs.reload().await.unwrap_err().message(),
+    );
+    invalid(
+        session.spawn(ChildSpec::new("work")).await.map(drop),
+        "cannot start",
+    );
+}
+
+#[tokio::test]
+async fn stopping_ends_the_session_and_gives_its_last_events() {
+    let host = Host::start();
+    let (session, left) = joined(&host).await;
+    session.send("go".into()).await.unwrap();
+    host.model.reply(0).await;
+    let events = session.subscribe(Some(0)).await.unwrap();
+    soon("it stops", session.stop()).await.expect("it ends");
+    assert_eq!(soon("it is let go", left).await.unwrap(), Left::Ended);
+    let rest: Vec<StreamItem> = soon("the stream ends", events.collect()).await;
+    let told: Vec<u64> = rest
+        .iter()
+        .filter_map(|item| match item {
+            StreamItem::Event { event, .. } => event.seq(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, host.logged());
+    assert!(session.activity().ended);
+    assert!(!session.activity().busy);
+    let over = soon("it answers", session.wait_idle()).await.unwrap_err();
+    assert!(over.message().contains("no longer running"), "{over}");
+    soon("it answers", session.stop())
+        .await
+        .expect("it is over already");
+    soon("it answers", session.leave())
+        .await
+        .expect("there is nothing to leave");
+}
+
+#[tokio::test]
+async fn a_session_that_another_client_ends_is_over_for_all() {
+    let host = Host::start();
+    let (one, _left) = joined(&host).await;
+    let (two, _left) = joined(&host).await;
+    let events = two.subscribe(None).await.unwrap();
+    one.stop().await.expect("it ends");
+    let _rest: Vec<StreamItem> = soon("the stream ends", events.collect()).await;
+    eventually("it is told", || two.activity().ended).await;
+}
+
+#[tokio::test]
+async fn a_client_that_leaves_ends_nothing() {
+    let host = Host::start();
+    let (session, left) = joined(&host).await;
+    session.send("go".into()).await.unwrap();
+    let events = session.subscribe(None).await.unwrap();
+    soon("it leaves", session.leave())
+        .await
+        .expect("it is let go");
+    assert_eq!(soon("it is gone", left).await.unwrap(), Left::Deliberately);
+    let _rest: Vec<StreamItem> = soon("the stream ends", events.collect()).await;
+    assert!(host.session.activity().busy, "the turn goes on");
+}
+
+/// Whatever ends the surface closes the connection, and what still reads its events is
+/// told that there are no more.
+#[tokio::test]
+async fn a_session_nobody_holds_any_more_closes_its_connection() {
+    let host = Host::start();
+    let (session, left) = joined(&host).await;
+    let events = session.subscribe(None).await.unwrap();
+    drop(session);
+    assert_eq!(soon("it is gone", left).await.unwrap(), Left::Lost);
+    let _rest: Vec<StreamItem> = soon("the stream ends", events.collect()).await;
+    assert!(!host.session.activity().ended);
+}
+
+/// A host that greets a client, gives it a page of a longer session, and answers nothing
+/// after that.
+struct Mute {
+    read: tokio::task::JoinHandle<()>,
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl Mute {
+    async fn join() -> (Self, Arc<RemoteSession>) {
+        let (near, far) = tokio::io::duplex(64 * 1024);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&calls);
+        // The log starts before the page that is given of it.
+        let warning = CommittedPayload::Warning {
+            code: "test".to_owned(),
+            message: "something".to_owned(),
+            hint: None,
+        };
+        let newest = Event::committed(5, "1970-01-01T00:00:00.000Z", warning);
+        let moment = Moment::new(HistoryPage::new(vec![newest], true), 5);
+        let read = tokio::spawn(async move {
+            let mut far = BufReader::new(far);
+            loop {
+                let mut line = String::new();
+                if far.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                let call: serde_json::Value = serde_json::from_str(&line).unwrap();
+                let method = call["method"].as_str().unwrap().to_owned();
+                let answer = match method.as_str() {
+                    "hello" => serde_json::json!({
+                        "protocol": 1, "version": "1.2.3", "session_id": "sess_mute",
+                        "running": {"turn": false, "queued": 0, "jobs": 0},
+                    }),
+                    "open" => serde_json::to_value(&moment).unwrap(),
+                    _ => {
+                        heard.lock().unwrap().push(method);
+                        continue;
+                    }
+                };
+                let state = serde_json::json!({
+                    "jsonrpc": "2.0", "method": "state",
+                    "params": {"activity": {"phase": "working"}},
+                });
+                let answer = serde_json::json!({
+                    "jsonrpc": "2.0", "id": call["id"], "result": answer,
+                });
+                far.write_all(format!("{state}\n{answer}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let connected = Client::over(near, Hello::new(ClientKind::Surface, "1.2.3"))
+            .await
+            .expect("it is greeted");
+        let session = RemoteSession::join(connected).await.expect("it is joined");
+        (Self { read, calls }, session)
+    }
+
+    /// Start `work`, take the host away once it has been asked for `method`, and say what
+    /// came of `work`. A wait that asks the host for nothing has no method.
+    async fn lose<T, F>(method: Option<&str>, work: impl FnOnce(Arc<RemoteSession>) -> F) -> Error
+    where
+        F: Future<Output = Result<T>>,
+    {
+        let (host, session) = Self::join().await;
+        let work = work(session);
+        futures::pin_mut!(work);
+        let asked = async {
+            while !host
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| Some(call.as_str()) == method)
+            {
+                if method.is_none() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = &mut work => panic!("{method:?} was not waited for"),
+            () = asked => {}
+        }
+        host.read.abort();
+        match soon("the wait ends", work).await {
+            Err(error) => error,
+            Ok(_) => panic!("{method:?} came to something without a host"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn whatever_waits_for_a_host_that_is_lost_ends_with_an_error() {
+    macro_rules! lost {
+        ($($method:expr, $session:ident => $call:expr;)+) => {
+            $({
+                let lost = Mute::lose($method, |$session| async move { $call.await }).await;
+                assert!(lost.message().contains("was lost"), "{}: {lost}", stringify!($call));
+            })+
+        };
+    }
+    lost! {
+        None, s => s.wait_idle();
+        Some("send"), s => s.send("go".into());
+        Some("send"), s => s.ask("go");
+        Some("attachment"), s => s.send(Input::new("look").with_attachments(vec![
+            Attachment::new("a.png", PNG.to_vec()),
+        ]));
+        Some("steer"), s => s.steer("go".into());
+        Some("queue.take"), s => s.take_queued(&QueueId::new("queue_1"));
+        Some("interrupt"), s => s.interrupt();
+        Some("interrupt"), s => s.background().unwrap().stop_all();
+        Some("shell"), s => s.run_shell("true");
+        Some("set"), s => s.set_model("a/b");
+        Some("set"), s => s.set_reasoning(None);
+        Some("set"), s => s.rename("x");
+        Some("reload"), s => s.reload();
+        Some("answer"), s => s.resolve_approval(&ApprovalId::new("a"), ApprovalDecision::Deny);
+        Some("answer"), s => s.resolve_question(&QuestionId::new("q"), QuestionReply::Declined);
+        Some("data"), s => s.system_prompt();
+        Some("history"), s => s.history(9, 1);
+        Some("history"), s => s.snapshot();
+        Some("history"), s => s.subscribe(Some(0));
+        Some("history"), s => s.watch(WatchFrom::After(1));
+        Some("stop"), s => s.stop();
+    }
+}

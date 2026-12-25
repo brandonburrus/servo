@@ -851,6 +851,8 @@ pub(super) struct Where {
     /// How many times it was asked where a session belongs.
     asked: std::sync::Mutex<usize>,
     closed: std::sync::Mutex<Vec<SessionId>>,
+    /// What it was told of each session a surface left, which it does not end.
+    left: std::sync::Mutex<Vec<EndReason>>,
     /// The prompt adornments the destination session reports, if any.
     adornments: std::sync::Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
     /// The slash commands the opened session reports, if any.
@@ -886,6 +888,13 @@ impl Where {
 
     pub(super) fn closed(&self) -> Vec<SessionId> {
         self.closed
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+
+    pub(super) fn left(&self) -> Vec<EndReason> {
+        self.left
             .lock()
             .expect("the record is not poisoned")
             .clone()
@@ -945,6 +954,14 @@ impl Sessions for Where {
             .lock()
             .expect("the record is not poisoned")
             .push(session.id());
+        Ok(())
+    }
+
+    async fn leave(&self, _session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.left
+            .lock()
+            .expect("the record is not poisoned")
+            .push(reason);
         Ok(())
     }
 
@@ -2355,14 +2372,16 @@ async fn a_project_that_settles_as_a_stop_ends_the_surface_without_a_session() {
     assert!(manager.created().is_empty(), "no session was opened");
 }
 
-/// A session that opened and cannot be shown is not left open.
+/// A session that opened and cannot be shown is given back, and not ended: it may be at work
+/// for somebody else.
 #[tokio::test]
-async fn a_session_whose_log_cannot_be_read_is_closed() {
+async fn a_session_whose_log_cannot_be_read_is_given_back() {
     let manager = Arc::new(Where::default());
 
     assert!(run_on(&manager).await.is_err());
     assert_eq!(manager.created().len(), 1);
-    assert_eq!(manager.closed(), [Finished::quiet().id()]);
+    assert_eq!(manager.left(), [EndReason::Error]);
+    assert!(manager.closed().is_empty());
 }
 
 /// A command that floats a box and returns, as `/btw` does.
@@ -2909,6 +2928,113 @@ async fn a_shell_command_is_named_as_a_command() {
         asked_about(&attended).as_deref(),
         Some("Still running: 1 command")
     );
+}
+
+/// A session that can go on without its surface is ended by a person who quits, and by
+/// nothing that merely takes the surface away.
+#[tokio::test(start_paused = true)]
+async fn only_a_person_who_quits_ends_the_session() {
+    let lost = || Error::Other("the terminal is gone".to_owned());
+    for (signals, quit, failure, busy, ended, left) in [
+        (Signals::none(), true, None, true, 1, None),
+        (Signals::none(), true, None, false, 1, None),
+        (
+            Signals::raised(),
+            true,
+            None,
+            true,
+            0,
+            Some(EndReason::Interrupted),
+        ),
+        (
+            Signals::none(),
+            false,
+            None,
+            false,
+            0,
+            Some(EndReason::Completed),
+        ),
+        (
+            Signals::none(),
+            false,
+            Some(lost()),
+            true,
+            0,
+            Some(EndReason::Error),
+        ),
+        (
+            Signals::none(),
+            true,
+            Some(lost()),
+            true,
+            0,
+            Some(EndReason::Error),
+        ),
+    ] {
+        let tree = FakeTree::of([]);
+        tree.turn.send_replace(busy);
+        let mut session: Arc<dyn SessionHandle> = tree;
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        let attended = attended_on(shared, &manager, &mut session, signals);
+        attended.shared.app().quit = quit;
+        attended.leave(failure).await.expect("it says how it went");
+        assert_eq!(manager.closed().len(), ended);
+        assert_eq!(manager.left(), Vec::from_iter(left));
+    }
+}
+
+/// With the keys gone the turn is given its time, but not past a signal: nobody is left to
+/// see it end.
+#[tokio::test(start_paused = true)]
+async fn a_signal_ends_the_wait_for_a_turn_nobody_sees() {
+    for (signal, turn, code, reason) in [
+        (1, 2, 3, EndReason::Interrupted),
+        (3, 2, 0, EndReason::Completed),
+    ] {
+        let tree = FakeTree::of([]);
+        tree.turn.send_replace(true);
+        let mut session: Arc<dyn SessionHandle> = tree.clone();
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        let attended = attended_on(shared, &manager, &mut session, Signals::none());
+        let signals = Arc::clone(&attended.signals);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(signal)).await;
+            signals.raise();
+        });
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(turn)).await;
+            tree.turn.send_replace(false);
+        });
+        assert_eq!(attended.leave(None).await.expect("it leaves"), code);
+        assert_eq!(manager.left(), [reason]);
+    }
+}
+
+/// Two watchers hear the signal that ends that wait: the surface's, and the one with which a
+/// person who is tired of waiting ends the process. The session is given back first.
+#[tokio::test]
+async fn the_signal_that_ends_the_wait_does_not_end_the_process() {
+    let tree = FakeTree::of([]);
+    tree.turn.send_replace(true);
+    let mut session: Arc<dyn SessionHandle> = tree;
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+    let attended = attended_on(shared, &manager, &mut session, Signals::none());
+    let signals = Arc::clone(&attended.signals);
+    tokio::spawn(async move {
+        // The waiting has begun, and with it the handler that keeps this process alive.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let hung_up = tokio::process::Command::new("kill")
+            .args(["-HUP", &std::process::id().to_string()])
+            .status();
+        assert!(hung_up.await.expect("kill runs").success());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        signals.raise();
+    });
+    assert_eq!(attended.leave(None).await, Ok(3));
+    assert_eq!(manager.left(), [EndReason::Interrupted]);
 }
 
 /// Nobody is there to answer a question a signal would raise, whatever is going, and

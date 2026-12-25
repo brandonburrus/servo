@@ -10,8 +10,10 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use servo_agent_core::{LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LoggingConfig};
-use servo_agent_sdk::Warning;
+use servo_agent_core::{
+    LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogLevel, LoggingConfig,
+};
+use servo_agent_sdk::{SessionId, Warning};
 
 const LOGGING_WARNING_HINT: &str =
     "check that the session directory is writable and has free space, then restart servo";
@@ -161,6 +163,18 @@ impl LoggingCell {
                 pending_missing_home: false,
             });
             (handle, None)
+        }
+    }
+
+    /// Write down that `session` panicked, and where, unless this process keeps no log.
+    pub(crate) fn panicked(&self, session: &SessionId, at: &str) {
+        // The thread that panicked may be the one that holds it.
+        let Ok(state) = self.inner.state.try_lock() else {
+            return;
+        };
+        if let LogState::Ready(log) = &*state {
+            log.session(LogLevel::Error, false, Vec::new())
+                .panicked(session, at);
         }
     }
 

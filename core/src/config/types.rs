@@ -774,7 +774,8 @@ pub struct GuardedFile {
 }
 
 /// How a load treats trust-gated project config for an untrusted root.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ProjectConfigPolicy {
     /// Refuse with a typed trust error.
@@ -1317,7 +1318,7 @@ pub struct Sources {
 ///
 /// It is the person's own command line, so it may set any key user config may,
 /// including the ones a project file may not.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Override {
     /// The key path, as [`parse_key`] reads it.
     pub key: Vec<String>,

@@ -1,0 +1,571 @@
+//! A session that runs in its host, held as any other session is.
+//!
+//! A surface is written against the SDK's session traits, and [`RemoteSession`]
+//! implements them over a [`Client`]. One task takes everything the host says, in the
+//! order it was said: the events go to a [`Fanout`] of this process, which answers whoever
+//! reads them, and the rest is what the traits' questions that do not wait are answered
+//! from. A call returns once what the host said before its answer has been taken, so a
+//! surface finds what it asked for as soon as it is told that it has it.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::{Arc, Weak};
+
+use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use servo_agent_sdk::protocol::AssistantBlock;
+use servo_agent_sdk::protocol::connection::{
+    Answer, Attach, AttachmentId, Call, Data, DeliveryKind, History, Interrupt, Leave, Open, Phase,
+    ReadData, Reload, RunShell, SendInput, Set, State, SteerInput, Stop, TakeQueued,
+};
+use servo_agent_sdk::{
+    Activity, ApprovalDecision, ApprovalId, ApprovalReport, Attachment, BackgroundProcesses,
+    CallId, ChildSpec, Delivery, Error, EventPayload, EventSink as _, EventStream, HistoryPage,
+    Input, ModelInfo, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo,
+    ReloadReport, Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef,
+    SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+};
+use tokio::sync::{Mutex, watch};
+use tokio::task::JoinHandle;
+
+use super::client::{Client, Connected, FromHost, HostSaid, lost};
+use crate::events::Fanout;
+
+mod jobs;
+
+/// About how many events a page holds when the whole log is read back. The host gives no
+/// more than this at once.
+const PAGE: usize = 4000;
+
+/// A session in another process.
+///
+/// Dropping it closes the connection, which the host takes for a surface that was lost,
+/// and the session goes on. [`leave`](Self::leave) goes on purpose, and
+/// [`stop`](Self::stop) ends the session.
+pub struct RemoteSession {
+    /// For what this hands out, which must not keep the connection open.
+    me: Weak<Self>,
+    id: SessionId,
+    client: Client,
+    /// The events from some point of the log on, and everything after.
+    fanout: Arc<Fanout>,
+    /// The `seq` of the first event in `fanout`, or `None` when the log has none before
+    /// it. Held while more is read back, so that nothing is asked for twice.
+    first: Mutex<Option<u64>>,
+    seen: Arc<watch::Sender<Seen>>,
+    /// Held by each message until the host has it. Its files go first, and the next
+    /// message must not overtake it meanwhile.
+    turnstile: Mutex<()>,
+    following: JoinHandle<()>,
+}
+
+/// What the host has said besides the events, as far as it was taken.
+#[derive(Debug, Default)]
+struct Seen {
+    state: State,
+    /// How the last turn ended, with what it said.
+    last: Option<Arc<TurnOutcome>>,
+    /// How many things the host said have been taken, the events with them.
+    taken: u64,
+    /// How many messages are on their way.
+    sending: u32,
+    /// Whether the connection has ended, and everything that came over it was taken.
+    over: bool,
+}
+
+impl Seen {
+    fn phase(&self) -> Option<Phase> {
+        self.state.activity.as_ref().map(|activity| activity.phase)
+    }
+
+    fn busy(&self) -> bool {
+        self.sending > 0 || self.phase() == Some(Phase::Working)
+    }
+
+    /// Take over what `change` says, once the events before it are in `fanout`.
+    fn merge(&mut self, change: State, fanout: &Fanout) {
+        let turn = change
+            .activity
+            .as_ref()
+            .and_then(|told| told.last_turn.as_ref());
+        if let Some(turn) = turn
+            && self
+                .last
+                .as_ref()
+                .is_none_or(|last| last.turn_id != turn.turn_id)
+        {
+            let text = reply_of(fanout, &turn.turn_id).unwrap_or_default();
+            let outcome = TurnOutcome::new(turn.turn_id.clone(), turn.reason, text);
+            self.last = Some(Arc::new(match &turn.stopped_by {
+                Some(plugin) => outcome.with_stopped_by(plugin.clone()),
+                None => outcome,
+            }));
+        }
+        self.state.merge(change);
+    }
+}
+
+impl fmt::Debug for RemoteSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteSession")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for RemoteSession {
+    fn drop(&mut self) {
+        // It holds the connection open for as long as it runs.
+        self.following.abort();
+        self.fanout.release();
+    }
+}
+
+/// Counts one message as work of the session until it is dropped.
+struct Sending<'a>(&'a watch::Sender<Seen>);
+
+impl Drop for Sending<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|seen| seen.sending -= 1);
+    }
+}
+
+impl RemoteSession {
+    /// Join the session behind `connected`, on the current runtime.
+    pub async fn join(connected: Connected) -> Result<Arc<Self>> {
+        let (client, welcome, mut from_host) = match connected {
+            Connected::Ready {
+                client,
+                welcome,
+                from_host,
+            } => (client, welcome, from_host),
+            Connected::Incompatible { welcome, .. } => {
+                return Err(Error::Other(format!(
+                    "session {} runs in Servo {}, which this Servo cannot connect to",
+                    welcome.session_id, welcome.version
+                )));
+            }
+        };
+        let (place, moment) = client.call_in_place(Open::default()).await?;
+        let first = moment
+            .page
+            .more
+            .then(|| moment.page.events.first()?.seq())
+            .flatten();
+        let fanout = Fanout::joined(moment);
+        let mut seen = Seen::default();
+        // The events start after the answer, so what came before it is only what
+        // surrounds the conversation.
+        while seen.taken < place {
+            match from_host.next().await {
+                Some(HostSaid::State(change)) => seen.merge(*change, &fanout),
+                Some(_) => {}
+                None => return Err(lost()),
+            }
+            seen.taken += 1;
+        }
+        let seen = Arc::new(watch::Sender::new(seen));
+        let following = tokio::spawn(follow(from_host, Arc::clone(&fanout), Arc::clone(&seen)));
+        Ok(Arc::new_cyclic(|me| Self {
+            me: Weak::clone(me),
+            id: welcome.session_id,
+            client,
+            fanout,
+            first: Mutex::new(first),
+            seen,
+            turnstile: Mutex::new(()),
+            following,
+        }))
+    }
+
+    /// End the session and its host, and wait until both are over. One that has ended
+    /// already is no error.
+    pub async fn stop(&self) -> Result<()> {
+        let stopped = self.client.call(Stop::default()).await;
+        if stopped.is_err() && !self.client.is_lost() {
+            return stopped.map(drop);
+        }
+        if self.ends().await {
+            return Ok(());
+        }
+        stopped.map(drop)
+    }
+
+    /// Let go of the session, which goes on. Leaving one whose connection has ended is no
+    /// error.
+    pub async fn leave(&self) -> Result<()> {
+        if self.client.is_lost() {
+            return Ok(());
+        }
+        self.client.call(Leave::default()).await.map(drop)
+    }
+
+    /// Wait for the connection to end, and say whether the session had ended by then.
+    async fn ends(&self) -> bool {
+        let mut seen = self.seen.subscribe();
+        let seen = seen.wait_for(|seen| seen.over).await;
+        seen.is_ok_and(|seen| seen.phase() == Some(Phase::Ended))
+    }
+
+    /// Call the host, and return once what it said before its answer has been taken.
+    async fn call<C: Call>(&self, call: C) -> Result<C::Reply> {
+        let (place, reply) = self.client.call_in_place(call).await?;
+        let mut seen = self.seen.subscribe();
+        let _ = seen.wait_for(|seen| seen.over || seen.taken >= place).await;
+        Ok(reply)
+    }
+
+    /// Read something of what the host said last.
+    fn told<T>(&self, read: impl FnOnce(&State) -> Option<T>) -> Option<T> {
+        read(&self.seen.borrow().state)
+    }
+
+    fn sending(&self) -> Sending<'_> {
+        self.seen.send_modify(|seen| seen.sending += 1);
+        Sending(&self.seen)
+    }
+
+    /// Give the host the files of a message.
+    async fn upload(&self, files: Vec<Attachment>) -> Result<Vec<AttachmentId>> {
+        let mut ids = Vec::with_capacity(files.len());
+        for file in files {
+            let attach = Attach::new(file.name(), STANDARD.encode(file.bytes()));
+            ids.push(self.client.call(attach).await?.attachment_id);
+        }
+        Ok(ids)
+    }
+
+    /// Read the log back until every event after `since` is here.
+    async fn read_back(&self, since: u64) -> Result<()> {
+        let mut first = self.first.lock().await;
+        let mut start = *first;
+        let mut pages = Vec::new();
+        while let Some(before) = start.filter(|first| first - 1 > since) {
+            let asked = History::new(before).with_limit(Some(PAGE));
+            let page = self.client.call(asked).await?;
+            start = page
+                .more
+                .then(|| page.events.first()?.seq())
+                .flatten()
+                .filter(|start| *start < before);
+            pages.push(page.events);
+        }
+        if !pages.is_empty() {
+            pages.reverse();
+            self.fanout.restore_history(pages.concat());
+            *first = start;
+        }
+        Ok(())
+    }
+
+    /// Why nothing more comes of this session.
+    fn gone(&self, seen: &Seen) -> Error {
+        if seen.phase() == Some(Phase::Ended) {
+            Error::Other(format!("{} is no longer running", self.id))
+        } else {
+            lost()
+        }
+    }
+}
+
+/// Take everything the host says, until the connection ends.
+async fn follow(mut from_host: FromHost, fanout: Arc<Fanout>, seen: Arc<watch::Sender<Seen>>) {
+    while let Some(said) = from_host.next().await {
+        let mut change = None;
+        match said {
+            HostSaid::Event(StreamItem::Event { event, .. }) => {
+                // It is written nowhere but here, so there is nothing to fail.
+                let _ = fanout.write(*event);
+            }
+            HostSaid::Event(StreamItem::Lagged { dropped }) => fanout.lost(dropped),
+            HostSaid::State(state) => change = Some(*state),
+            // Only for a slash command that runs in the host, and none is run.
+            _ => {}
+        }
+        seen.send_modify(|seen| {
+            if let Some(change) = change {
+                seen.merge(change, &fanout);
+            }
+            seen.taken += 1;
+        });
+    }
+    // First, so that whoever sees a stream end finds the session over.
+    seen.send_modify(|seen| seen.over = true);
+    fanout.release();
+}
+
+/// What the model said last in `turn`, which has ended.
+fn reply_of(fanout: &Fanout, turn: &TurnId) -> Option<String> {
+    let mut ended = false;
+    fanout
+        .newest(|payload| match payload {
+            EventPayload::TurnFinished { turn_id, .. } if turn_id == turn => {
+                ended = true;
+                None
+            }
+            _ if !ended => None,
+            EventPayload::ModelResponse { blocks, .. } => Some(Some(
+                blocks
+                    .iter()
+                    .filter_map(|block| match block {
+                        AssistantBlock::Text(block) => Some(block.text.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+            )),
+            // What the last message asked was not answered.
+            EventPayload::UserMessage { .. }
+            | EventPayload::DeveloperMessage { .. }
+            | EventPayload::TurnStarted { .. } => Some(None),
+            _ => None,
+        })
+        .flatten()
+}
+
+fn cannot(what: &str) -> Error {
+    Error::Invalid(format!("this session handle cannot {what}"))
+}
+
+#[async_trait]
+impl SessionRef for RemoteSession {
+    fn id(&self) -> SessionId {
+        self.id.clone()
+    }
+
+    fn depth(&self) -> u8 {
+        0
+    }
+
+    fn model(&self) -> String {
+        self.told(|state| Some(state.model.as_ref()?.name.clone()))
+            .unwrap_or_default()
+    }
+
+    fn cwd(&self) -> Option<PathBuf> {
+        self.told(|state| state.session.as_ref()?.cwd.clone())
+    }
+
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        Some(Arc::new(jobs::Jobs(Weak::clone(&self.me))))
+    }
+
+    fn sandbox(&self) -> Option<SandboxPosture> {
+        self.told(|state| state.guard.as_ref()?.sandbox.clone())
+    }
+
+    fn approval_report(&self) -> Option<ApprovalReport> {
+        self.told(|state| state.guard.as_ref()?.approvals.clone())
+    }
+
+    fn reasoning(&self) -> ReasoningInfo {
+        self.told(|state| Some(state.model.as_ref()?.reasoning.clone()))
+            .unwrap_or_default()
+    }
+
+    fn title(&self) -> Option<String> {
+        self.told(|state| state.session.as_ref()?.title.clone())
+    }
+
+    fn activity(&self) -> Activity {
+        let seen = self.seen.borrow();
+        let ended = seen.over || seen.phase() == Some(Phase::Ended);
+        Activity::default()
+            .with_busy(!ended && seen.busy())
+            .with_ended(ended)
+            .with_turn_ms(self.fanout.turn_ms())
+            .with_last(seen.last.clone())
+    }
+}
+
+#[async_trait]
+impl SessionOps for RemoteSession {
+    async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+        Err(cannot("start an agent"))
+    }
+
+    async fn rename(&self, title: &str) -> Result<()> {
+        self.call(Set::Name(title.to_owned())).await.map(drop)
+    }
+}
+
+#[async_trait]
+impl SessionDriver for RemoteSession {
+    async fn ask(&self, task: &str) -> Result<String> {
+        let turn = self.send(Input::new(task)).await?;
+        let mut seen = self.seen.subscribe();
+        // A turn that ends just before another one starts may never be the last one that
+        // is told of, so the log is what says how it went.
+        let seen = seen
+            .wait_for(|seen| {
+                let last = seen.last.as_ref().map(|last| &last.turn_id);
+                seen.over || !seen.busy() || last == Some(&turn)
+            })
+            .await
+            .map_err(|_| lost())?;
+        let reason = self.fanout.newest(|payload| match payload {
+            EventPayload::TurnFinished {
+                turn_id, reason, ..
+            } if *turn_id == turn => Some(*reason),
+            _ => None,
+        });
+        match reason {
+            Some(TurnReason::Error) => Err(Error::Other(format!(
+                "session {} could not finish the turn",
+                self.id
+            ))),
+            Some(reason) => crate::child::answered(&self.id, reply_of(&self.fanout, &turn), reason),
+            None if seen.over => Err(self.gone(&seen)),
+            None => Err(Error::Other(format!(
+                "session {} never read the message",
+                self.id
+            ))),
+        }
+    }
+
+    async fn send(&self, input: Input) -> Result<TurnId> {
+        let _sending = self.sending();
+        let _first = self.turnstile.lock().await;
+        let files = self.upload(input.attachments).await?;
+        let sent = SendInput::new(input.text).with_attachments(files);
+        Ok(self.call(sent).await?.turn_id)
+    }
+
+    async fn steer(&self, input: Input) -> Result<Delivery> {
+        let _sending = self.sending();
+        let _first = self.turnstile.lock().await;
+        let files = self.upload(input.attachments).await?;
+        let steered = SteerInput::new(input.text).with_attachments(files);
+        let steered = self.call(steered).await?;
+        match steered.delivery {
+            DeliveryKind::Steered => Ok(Delivery::Steered(steered.turn_id)),
+            DeliveryKind::Queued => Ok(Delivery::Queued(steered.turn_id)),
+            _ => Err(Error::Other(
+                "the message went somewhere unknown".to_owned(),
+            )),
+        }
+    }
+
+    async fn resolve_approval(&self, id: &ApprovalId, decision: ApprovalDecision) -> Result<()> {
+        let answer = Answer::Approval {
+            approval_id: id.clone(),
+            decision,
+        };
+        self.call(answer).await.map(drop)
+    }
+
+    async fn resolve_question(&self, id: &QuestionId, reply: QuestionReply) -> Result<()> {
+        let answer = Answer::Question {
+            question_id: id.clone(),
+            reply,
+        };
+        self.call(answer).await.map(drop)
+    }
+
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
+        if let Some(since) = since {
+            self.read_back(since).await?;
+        }
+        Ok(self.fanout.subscribe(since))
+    }
+
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        if let WatchFrom::After(since) = from {
+            self.read_back(since).await?;
+        }
+        // Held, so that `more` is said of the page that is given with it.
+        let first = self.first.lock().await;
+        let mut watched = self.fanout.watch(from)?;
+        watched.moment.page.more |= first.is_some();
+        Ok(watched)
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        self.call(History::new(before).with_limit(Some(limit)))
+            .await
+    }
+
+    async fn take_queued(&self, id: &QueueId) -> Result<Input> {
+        let queue = self.fanout.queue();
+        // The host would keep the files, and the message would come back without them.
+        if let Some(queued) = queue.iter().find(|queued| queued.id == *id)
+            && !queued.attachments.is_empty()
+        {
+            return Err(Error::Invalid(format!(
+                "message {id} cannot be taken back with its files: {}",
+                queued.attachments.join(", ")
+            )));
+        }
+        let taken = self.call(TakeQueued::new(id.clone())).await?;
+        Ok(Input::new(taken.text))
+    }
+
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        self.read_back(0).await?;
+        Ok(self.fanout.snapshot())
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        self.call(Interrupt::default()).await.map(drop)
+    }
+
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        let mut seen = self.seen.subscribe();
+        let seen = seen
+            .wait_for(|seen| seen.over || !seen.busy())
+            .await
+            .map_err(|_| lost())?;
+        if seen.over || seen.phase() == Some(Phase::Ended) {
+            return Err(self.gone(&seen));
+        }
+        seen.last.as_deref().cloned().ok_or_else(|| {
+            Error::Invalid(format!(
+                "session {} has finished no turn to report",
+                self.id
+            ))
+        })
+    }
+
+    async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo> {
+        self.call(Set::Effort(effort.map(ToOwned::to_owned)))
+            .await?;
+        Ok(self.reasoning())
+    }
+
+    async fn set_model(&self, spec: &str) -> Result<ModelInfo> {
+        self.call(Set::Model(spec.to_owned())).await?;
+        let name = self.model();
+        let (now_provider, now_model) = name.split_once('/').unwrap_or(("", &name));
+        // Only the log says what encodes for it, and a session with no turn has none.
+        let api = self.fanout.newest(|payload| match payload {
+            EventPayload::ModelChanged {
+                provider,
+                model,
+                api,
+            } if provider == now_provider && model == now_model => Some(api.clone()),
+            _ => None,
+        });
+        Ok(ModelInfo::new(
+            now_provider,
+            now_model,
+            api.unwrap_or_default(),
+        ))
+    }
+
+    async fn reload(&self) -> Result<ReloadReport> {
+        self.call(Reload::default()).await
+    }
+
+    async fn run_shell(&self, command: &str) -> Result<CallId> {
+        Ok(self.call(RunShell::new(command)).await?.shell_id)
+    }
+
+    async fn system_prompt(&self) -> Result<PromptReport> {
+        match self.call(ReadData::Prompt).await? {
+            Data::Prompt { report } => Ok(report),
+            _ => Err(Error::Decode(
+                "the session's host answered with something else than its prompt".to_owned(),
+            )),
+        }
+    }
+}

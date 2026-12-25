@@ -25,7 +25,16 @@ use crate::table::printable_json;
 /// The second half is what `--resume` with no id and a listing with no `--all`
 /// mean by "here".
 pub(crate) fn store() -> Result<(SessionStore, String), Fail> {
-    let sources = Sources::from_process().map_err(|error| {
+    store_in(&sources()?)
+}
+
+/// The servo home, as [`store`] finds it.
+pub(crate) fn home() -> Result<PathBuf, Fail> {
+    home_in(&sources()?)
+}
+
+fn sources() -> Result<Sources, Fail> {
+    Sources::from_process().map_err(|error| {
         Fail::new(
             format!(
                 "the working directory could not be read: {}",
@@ -33,27 +42,30 @@ pub(crate) fn store() -> Result<(SessionStore, String), Fail> {
             ),
             "run servo from a directory that exists",
         )
-    })?;
-    store_in(&sources)
+    })
 }
 
 /// [`store`] over sources that are already read, so a caller that has settled where
 /// the servo home is can say so.
 pub(crate) fn store_in(sources: &Sources) -> Result<(SessionStore, String), Fail> {
+    let home = home_in(sources)?;
+    let cwd = working_directory(&sources.cwd)?;
+    Ok((SessionStore::new(home), cwd))
+}
+
+fn home_in(sources: &Sources) -> Result<PathBuf, Fail> {
     let home = sources.servo_home().ok_or_else(|| {
         Fail::new(
             "there is no home directory to keep sessions in",
             "set SERVO_HOME to a directory servo may write to",
         )
     })?;
-    let home = absolute_home(&home).map_err(|error| {
+    absolute_home(&home).map_err(|error| {
         Fail::new(
             format!("the home directory could not be resolved: {error}"),
             "set SERVO_HOME to a directory servo may write to",
         )
-    })?;
-    let cwd = working_directory(&sources.cwd)?;
-    Ok((SessionStore::new(home), cwd))
+    })
 }
 
 /// The directory this process was started in, as the string the store keys a

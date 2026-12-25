@@ -725,6 +725,14 @@ pub trait Sessions: Send + Sync + 'static {
     /// Closing a handle that was already closed does nothing, so a command may
     /// close the session it leaves before the surface that shows it does.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    /// Take the surface away from a session nobody asked to end: its terminal closed, or
+    /// it failed.
+    ///
+    /// A session that can go on without its surface does. One that cannot is closed with
+    /// `reason`, which is the default.
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.close(session, reason).await
+    }
 }
 
 /// The optional lifecycle hooks a manager may add to a session.

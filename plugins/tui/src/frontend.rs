@@ -187,7 +187,7 @@ pub(crate) async fn show(
             // `/resume` may have replaced since this began. Keeping the handle
             // rather than the session it first named is what closes the right
             // one, and the one a switch closed stays closed.
-            let _ = caps.sessions.close(kept, EndReason::Error).await;
+            let _ = caps.sessions.leave(kept, EndReason::Error).await;
             Err(error)
         }
     }
@@ -943,8 +943,8 @@ impl Attended<'_> {
         //
         // A session that cannot be asked leaves the turn unreported rather than
         // reading as one that went well: the surface is about to exit on that answer.
-        let signalled = self.signals.shutdown_requested();
-        let left = self.shared.app().quit;
+        let mut signalled = self.signals.shutdown_requested();
+        let mut left = self.shared.app().quit;
         // Asked of the session rather than of the screen: the display is a fold of
         // the events drawn so far, so a turn that ended a moment ago still reads as
         // running and a turn whose hooks are still running reads as idle. Either
@@ -966,17 +966,29 @@ impl Attended<'_> {
                 None => true,
             };
         if !left && busy {
-            let outcome = match self.monitor.watching.take() {
-                Some(watching) => watching.await,
-                None => self.session.wait_idle().await,
+            let watching = match self.monitor.watching.take() {
+                Some(watching) => watching,
+                None => self.session.wait_idle(),
+            };
+            let outcome = tokio::select! {
+                biased;
+                outcome = watching => Some(outcome),
+                // The keys end a moment before the signal does when a terminal is
+                // closed, and nobody is left to see how the turn ends.
+                () = self.signals.shutdown() => None,
             };
             match outcome {
-                Ok(outcome) => {
+                None => {
+                    (signalled, left) = (true, true);
+                    // It heard this signal too, and only another one is not to wait.
+                    again = SignalWatcher::install();
+                }
+                Some(Ok(outcome)) => {
                     absorb(&mut self.stream, &self.shared, Some(&outcome.turn_id)).await;
                     refresh_reasoning(&self.shared, &**self.session);
                     self.shared.app().finished(&outcome);
                 }
-                Err(_) => {
+                Some(Err(_)) => {
                     absorb(&mut self.stream, &self.shared, None).await;
                     refresh_reasoning(&self.shared, &**self.session);
                     self.shared.app().unreported();
@@ -995,15 +1007,22 @@ impl Attended<'_> {
             None => last_turn(left, busy, self.shared.app().last),
         };
         let id = self.session.id();
-        let sessions = Arc::clone(&self.caps.sessions);
-        let ended = std::future::ready(end_reason(reason));
+        // Only a person who quits ends a session. Anything else took the surface away from
+        // one that may be able to go on.
+        let quits = left && !signalled && failure.is_none();
         let calls = &mut self.monitor.calls;
-        calls.close(Arc::clone(self.session), sessions, ended);
+        let mut give_up = |session: &Arc<dyn SessionHandle>, reason: EndReason| {
+            let (session, sessions) = (Arc::clone(session), Arc::clone(&self.caps.sessions));
+            match quits {
+                true => calls.close(session, sessions, std::future::ready(reason)),
+                false => calls.leave(session, sessions, reason),
+            }
+        };
+        give_up(self.session, end_reason(reason));
         // One a command opened that nobody will see.
         let unshown = self.shared.take_switch();
         if let Some(unshown) = &unshown {
-            let (unshown, sessions) = (Arc::clone(unshown), Arc::clone(&self.caps.sessions));
-            calls.close(unshown, sessions, std::future::ready(EndReason::Completed));
+            give_up(unshown, EndReason::Completed);
         }
         // Nothing else closes a session that was put away, so those are waited for too. What
         // else was asked of one has nobody left to hear what it comes to.

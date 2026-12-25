@@ -33,7 +33,8 @@ const UNREAD_MOST: usize = 8 * 1024 * 1024;
 /// How long a host has to answer the greeting.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-type Answered = std::result::Result<Box<RawValue>, RpcError>;
+/// An answer, and how many things the host had said by then.
+type Answered = (u64, std::result::Result<Box<RawValue>, RpcError>);
 
 /// A connection to a session's host. A clone is the same connection, which closes when
 /// every clone and its [`FromHost`] are gone.
@@ -226,6 +227,7 @@ impl Client {
             inner: Arc::downgrade(&inner),
             out: out.clone(),
             tell,
+            said: 0,
             unread: Arc::clone(&unread),
             dropped: 0,
         };
@@ -259,11 +261,23 @@ impl Client {
         })
     }
 
+    /// Whether the connection has ended.
+    pub(super) fn is_lost(&self) -> bool {
+        self.inner.waiting().is_none()
+    }
+
     /// Call the host and wait for its answer.
     ///
     /// The call is sent when this is first polled, and dropping it later does not take
     /// it back.
     pub async fn call<C: Call>(&self, call: C) -> Result<C::Reply> {
+        Ok(self.call_in_place(call).await?.1)
+    }
+
+    /// [`Client::call`], with how many things [`FromHost`] gives before what the host said
+    /// after its answer. Whoever takes those one by one knows by it when what the answer
+    /// is about has been taken too.
+    pub(super) async fn call_in_place<C: Call>(&self, call: C) -> Result<(u64, C::Reply)> {
         let id = self.inner.next.fetch_add(1, Ordering::Relaxed);
         let message = encode_call(id, &call).map_err(|error| {
             Error::Other(format!("{} could not be written: {error}", C::METHOD))
@@ -287,17 +301,19 @@ impl Client {
             _ => Lane::Ordered,
         };
         self.inner.out.push(lane, message);
-        let reply = answered.await.map_err(|_| lost())?.map_err(Error::from)?;
-        serde_json::from_str(reply.get()).map_err(|error| {
+        let (place, reply) = answered.await.map_err(|_| lost())?;
+        let reply = serde_json::from_str(reply.map_err(Error::from)?.get()).map_err(|error| {
             Error::Decode(format!(
                 "the answer to {} could not be read: {error}",
                 C::METHOD
             ))
-        })
+        })?;
+        Ok((place, reply))
     }
 }
 
-fn lost() -> Error {
+/// What a call fails with when the connection ends before it is answered.
+pub(super) fn lost() -> Error {
     Error::Other("the connection to the session's host was lost".to_owned())
 }
 
@@ -313,6 +329,8 @@ struct Reading {
     inner: Weak<Inner>,
     out: Outbound,
     tell: mpsc::UnboundedSender<(HostSaid, usize)>,
+    /// How many things `tell` was given.
+    said: u64,
     unread: Arc<Unread>,
     /// The pieces dropped since the surface was last told of any.
     dropped: u64,
@@ -342,7 +360,7 @@ impl Reading {
                     };
                     let waiting = inner.waiting().as_mut().and_then(|all| all.remove(&id));
                     if let Some(waiting) = waiting {
-                        let _ = waiting.send(result);
+                        let _ = waiting.send((self.said, result));
                     }
                 }
                 wire::Incoming::Tell { method, params } => self.told(&method, &params),
@@ -387,7 +405,9 @@ impl Reading {
             self.dropped += 1;
             return;
         }
+        self.said += 1;
         if self.dropped > 0 {
+            self.said += 1;
             let dropped = std::mem::take(&mut self.dropped);
             let _ = self
                 .tell

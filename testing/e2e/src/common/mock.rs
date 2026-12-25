@@ -9,16 +9,19 @@
 //! behind the retry policy.
 
 use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
+use futures::{StreamExt as _, stream};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
@@ -422,13 +425,20 @@ fn answer(reply: &Reply, streamed: bool) -> Response {
         "choices": [],
         "usage": usage,
     }));
-    let mut body = String::new();
-    for event in events {
-        body.push_str("data: ");
-        body.push_str(&served_by(event, reply).to_string());
-        body.push_str("\n\n");
-    }
-    body.push_str("data: [DONE]\n\n");
+    let mut lines: Vec<String> = events
+        .into_iter()
+        .map(|event| format!("data: {}\n\n", served_by(event, reply)))
+        .collect();
+    lines.push("data: [DONE]\n\n".to_owned());
+    let pause = Duration::from_millis(reply.piece_ms);
+    let body = if pause.is_zero() {
+        Body::from(lines.concat())
+    } else {
+        Body::from_stream(stream::iter(lines).then(move |line| async move {
+            tokio::time::sleep(pause).await;
+            Ok::<_, Infallible>(line)
+        }))
+    };
     ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
 }
 

@@ -457,21 +457,31 @@ fn lock(
     here: &str,
     skipped: &mut Vec<Warning>,
 ) -> Result<LockedDir, OpenError> {
-    let id = match request {
-        // A prefix is resolved to the one id it names before anything is locked,
-        // so the lock and the reconciliation after it are the resume's own and
-        // not a directory joined onto the store root.
-        Resume::Id(id) => store.resolve(id).map_err(missing)?,
-        Resume::Latest => {
-            let (id, bypassed) = store.latest_in(here).map_err(missing)?;
-            skipped.extend(bypassed.iter().map(sessions::skipped_warning));
-            id
-        }
-    };
+    // A prefix is resolved to the one id it names before anything is locked,
+    // so the lock and the reconciliation after it are the resume's own and
+    // not a directory joined onto the store root.
+    let id = resolve(store, request, here, skipped)?;
     store.lock_only(&id).map_err(|error| match error {
         StoreError::SessionLocked { .. } => OpenError::Locked(sessions::fail(error)),
         _ => OpenError::Other(sessions::fail(error)),
     })
+}
+
+/// The one session `request` names, and in `skipped` what was passed over to find it.
+pub(crate) fn resolve(
+    store: &SessionStore,
+    request: &Resume,
+    here: &str,
+    skipped: &mut Vec<Warning>,
+) -> Result<SessionId, OpenError> {
+    match request {
+        Resume::Id(id) => store.resolve(id).map_err(missing),
+        Resume::Latest => {
+            let (id, bypassed) = store.latest_in(here).map_err(missing)?;
+            skipped.extend(bypassed.iter().map(sessions::skipped_warning));
+            Ok(id)
+        }
+    }
 }
 
 /// The store's refusal, keeping an absent session apart from a failed open.

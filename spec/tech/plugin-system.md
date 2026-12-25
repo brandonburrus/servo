@@ -646,6 +646,8 @@ pub trait Sessions: Send + Sync + 'static {
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
     /// Closing a handle that is already closed does nothing.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    /// Take the surface away from a session nobody asked to end. Default: `close` it.
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
 
 /// Optional lifecycle hooks; every method has a default.

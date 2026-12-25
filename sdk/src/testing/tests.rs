@@ -900,6 +900,21 @@ fn a_send_holds_the_close_until_the_turn_it_admits_is_published() {
 }
 
 #[tokio::test]
+async fn leaving_a_session_that_cannot_go_on_alone_closes_it() {
+    let manager = FakeManager::new(test_fold);
+    let opened = manager.create(CreateOpts::none()).await.unwrap();
+    let left = manager.leave(opened.session, EndReason::Interrupted);
+    left.await.unwrap();
+    let session = manager.opened().remove(0);
+    assert_eq!(session.closed(), Some(EndReason::Interrupted));
+
+    let manager = FakeManager::new(test_fold).refusing_close("the log is full");
+    let opened = manager.create(CreateOpts::none()).await.unwrap();
+    let left = manager.leave(opened.session, EndReason::Completed).await;
+    assert_eq!(left.unwrap_err().to_string(), "the log is full");
+}
+
+#[tokio::test]
 async fn a_closed_session_takes_no_more_turns_and_is_not_resumed() {
     let manager = FakeManager::new(test_fold).scripting([[FakeTurn::new("hi", "hello")]]);
     let opened = manager

@@ -170,14 +170,37 @@ impl Calls {
         sessions: Arc<dyn Sessions>,
         ended: impl Future<Output = EndReason> + Send + 'static,
     ) {
+        let closing = Arc::clone(&session);
+        self.end(session, async move {
+            sessions.close(closing, ended.await).await
+        });
+    }
+
+    /// Take the surface away from `session`, as `reason` if it cannot go on by itself.
+    pub(crate) fn leave(
+        &mut self,
+        session: Arc<dyn SessionHandle>,
+        sessions: Arc<dyn Sessions>,
+        reason: EndReason,
+    ) {
+        let leaving = Arc::clone(&session);
+        self.end(
+            session,
+            async move { sessions.leave(leaving, reason).await },
+        );
+    }
+
+    /// See `session` off with `work`, on a task of its own.
+    fn end(
+        &mut self,
+        session: Arc<dyn SessionHandle>,
+        work: impl Future<Output = Result<()>> + Send + 'static,
+    ) {
         self.closing.send_modify(|closing| *closing += 1);
         let closed = OneLess(self.closing.clone());
-        let closing = tokio::spawn({
-            let session = Arc::clone(&session);
-            async move {
-                let _closed = closed;
-                sessions.close(session, ended.await).await
-            }
+        let closing = tokio::spawn(async move {
+            let _closed = closed;
+            work.await
         });
         let answer = async {
             let closed = closing.await;

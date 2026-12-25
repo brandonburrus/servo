@@ -9,7 +9,7 @@ use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{Background, LastReply, SinkError, TuiConfig};
 use servo_agent_sdk::{
-    AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, Warning,
+    AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, SessionId, Warning,
 };
 use tokio::task::JoinHandle;
 
@@ -111,6 +111,26 @@ impl Manager {
         self.registered(session, |registered| registered.closer.last_reply())
             .flatten()
             .unwrap_or_default()
+    }
+
+    /// Have `act` run when `session` has ended and is about to be free for others.
+    pub(crate) fn before_release(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        act: impl FnOnce() + Send + 'static,
+    ) {
+        self.registered(session, |registered| registered.closer.before_release(act));
+    }
+
+    /// Write to the diagnostic log where a thread of this process panics, and nothing to
+    /// standard error. `session` is the one this process is for.
+    pub(crate) fn log_panics(&self, session: SessionId) {
+        let logging = self.inner.logging.clone();
+        std::panic::set_hook(Box::new(move |panic| {
+            if let Some(at) = panic.location() {
+                logging.panicked(&session, &at.to_string());
+            }
+        }));
     }
 
     /// Run the turn of `session` that reads what its agents answered.

@@ -75,9 +75,15 @@ pub(crate) struct Ready {
 
 impl Ready {
     /// Close a session nobody will see, saying how to come back to one that is stored.
+    ///
+    /// One that nobody chose to leave goes on by itself if it can.
     async fn close(self, caps: &Capabilities, reason: TurnReason) -> u8 {
         let id = self.session.id();
-        let closed = caps.sessions.close(self.session, end_reason(reason)).await;
+        let (session, sessions) = (self.session, &caps.sessions);
+        let closed = match reason {
+            TurnReason::Completed => sessions.close(session, end_reason(reason)).await,
+            _ => sessions.leave(session, end_reason(reason)).await,
+        };
         let committed = self.app.committed();
         finish(
             &id,
@@ -485,7 +491,7 @@ async fn prepare(
         // The manager holds the closer, so a session returned without one keeps its
         // teardown, and whatever runs at the end of a session, from happening.
         Err(error) => {
-            let _ = caps.sessions.close(session, EndReason::Error).await;
+            let _ = caps.sessions.leave(session, EndReason::Error).await;
             return Err(error);
         }
     };

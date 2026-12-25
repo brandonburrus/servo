@@ -25,6 +25,14 @@ each surface does is in `spec/tech/surfaces.md`.
   `app::sources_for` and `app::load` when the verb's needs say what to read.
 - **Plugin sets come from `plugins::register`**, never `PluginSet::load*`
   directly. `src/plugins.rs` holds the build's plugin list, in load order.
+- **A host is this program started as `servo-host`** (`src/host.rs`), a branch of
+  `dispatch` that no verb, page, or flag names. Only `run_hosted` has a terminal's
+  sessions use one, which only the end-to-end fixture calls.
+- **A host removes its file through `Manager::before_release`**, while it still has the
+  session's lock. The next host of that session publishes as soon as the lock is free, so
+  a file removed any later is that one's.
+- **A host has no standard error once it is ready.** What must be seen after that goes
+  over the connection, or to the diagnostic log.
 - **The build works with no frontend.** `cargo check -p servo-agent
   --no-default-features` must pass, so gate `tui` code by its feature.
 - **Nobody hears a signal once a frontend has returned.** Its handlers stay for the

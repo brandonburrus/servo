@@ -147,6 +147,15 @@ impl Closer {
             .map_err(|_| Error::Other("the session is no longer running".to_owned()))?
     }
 
+    /// Have `act` run when the session has ended and is about to let go of its log and
+    /// its lock, however it ended. Once, and at once when that is past. One that is given
+    /// later takes the place of an earlier one.
+    ///
+    /// For what others may take the session by as soon as its lock is free.
+    pub fn before_release(&self, act: impl FnOnce() + Send + 'static) {
+        self.idle.before_release(Box::new(act));
+    }
+
     /// Run a settled job's wake as a developer turn, as the session does on its
     /// own, for an owner that has taken over the background wake listener to
     /// decide when. Nothing runs once the session has ended.
@@ -1347,7 +1356,13 @@ struct IdleState {
     /// The first write the log refused, kept where an owner can still read it
     /// once the session it happened to is gone.
     lost: Option<SinkError>,
+    /// What an owner does just before the session lets go of its lock.
+    before_release: Option<LastAct>,
+    /// The session has let go of its lock, or does so next.
+    released: bool,
 }
+
+type LastAct = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
 struct Idle {
@@ -1415,6 +1430,29 @@ impl Idle {
     fn end(&self) {
         self.state().ended = true;
         self.notify.notify_waiters();
+    }
+
+    fn before_release(&self, act: LastAct) {
+        {
+            let mut state = self.state();
+            if !state.released {
+                state.before_release = Some(act);
+                return;
+            }
+        }
+        act();
+    }
+
+    /// The session lets go of its lock next.
+    fn release(&self) {
+        let act = {
+            let mut state = self.state();
+            state.released = true;
+            state.before_release.take()
+        };
+        if let Some(act) = act {
+            act();
+        }
     }
 
     fn note_error(&self, error: Option<String>) {
@@ -1550,6 +1588,7 @@ impl Drop for LastWords {
         // turn to be dropped.
         self.queue.abandon();
         self.idle.end();
+        self.idle.release();
         if let Some(fanout) = &self.fanout {
             fanout.release();
         }
@@ -2524,6 +2563,7 @@ async fn end(
     )
     .await;
     idle.note_failure(session.log_failure());
+    idle.release();
     // The session is over, so what a frontend still holds of it -- its read
     // history, and the writer behind the log -- must not outlive it: a retained
     // handle that kept the log's lock would stop the session being resumed.

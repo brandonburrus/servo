@@ -159,6 +159,10 @@ impl<'a> Observation<'a> {
             .log("plugin", plugin)
     }
 
+    pub(crate) fn panicked(at: &'a str) -> Self {
+        Self::new("process.panicked", LogLevel::Error, false).log("at", at)
+    }
+
     /// `boundary` is the hook point and plugin, which only the log repeats at
     /// the end of a hook: the span has carried both since it started.
     pub(crate) fn hook_finished(

@@ -20,7 +20,7 @@ use servo_agent_core::connection::{
 use servo_agent_core::{
     Children, Closer, DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor,
     Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell,
-    ShellSettings, StoredLog, fold, render,
+    ShellSettings, StoredLog, render,
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
@@ -29,21 +29,26 @@ use servo_agent_sdk::protocol::connection::{
     TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, AskResult, BoxStream, CreateOpts, EndReason, Error, Event,
-    EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing,
-    ModelDelta, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PageRow, PickItem,
-    PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply, QueueId, QueuedInput,
-    RegisteredHook, Result, ResumeOpts, Role, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry,
+    ApprovalDecision, ApprovalId, AskResult, BackgroundProcesses, BackgroundStatus,
+    BackgroundUnverified, BackgroundWake, BackgroundWakeListener, BoxStream, ChildSpec, CreateOpts,
+    EndReason, Error, Event, EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices,
+    ListFilter, Listing, ModelDelta, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page,
+    PageRow, PickItem, PickResult, Presentation, PromptAdornment, PromptAdornmentEnv,
+    PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply,
+    QueueId, QueuedInput, ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture,
+    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId,
+    SessionOps, SessionRef, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned,
     StatusContribution, StreamItem, SwitchTo, Switched, TextDelta, TransientPayload, TurnReason,
     Warning, WatchFrom, WireRequest,
 };
-use servo_agent_testkit::{FakeSession, MemoryBlobs, RecordingSink, text_reply};
+use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
 };
 use tokio::task::JoinHandle;
+
+#[path = "connection/remote.rs"]
+mod remote;
 
 /// How long to wait for what should happen at once.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -126,6 +131,134 @@ impl Provider for Model {
     }
 }
 
+/// What the host of the session knows about it besides its conversation.
+struct Hosted {
+    cwd: PathBuf,
+    jobs: Arc<Jobs>,
+    names: Arc<Mutex<Vec<String>>>,
+    /// The efforts its first model takes.
+    efforts: Vec<String>,
+    /// What says which model and effort it is on now.
+    log: Arc<RecordingSink>,
+}
+
+impl Hosted {
+    fn newest<T>(&self, read: impl FnMut(EventPayload) -> Option<T>) -> Option<T> {
+        self.log.payloads().into_iter().rev().find_map(read)
+    }
+}
+
+impl SessionRef for Hosted {
+    fn id(&self) -> SessionId {
+        "sess_connection".into()
+    }
+
+    fn depth(&self) -> u8 {
+        0
+    }
+
+    fn model(&self) -> String {
+        self.newest(|payload| match payload {
+            EventPayload::ModelChanged {
+                provider, model, ..
+            } => Some(format!("{provider}/{model}")),
+            _ => None,
+        })
+        .unwrap_or_else(|| "test/test-model".to_owned())
+    }
+
+    fn reasoning(&self) -> ReasoningInfo {
+        let effort = self.newest(|payload| match payload {
+            EventPayload::ReasoningChanged { reasoning_effort } => Some(reasoning_effort),
+            _ => None,
+        });
+        ReasoningInfo::default()
+            .with_effort(effort.flatten().map(|effort| effort.to_string()))
+            .with_supported(self.efforts.clone())
+    }
+
+    fn cwd(&self) -> Option<PathBuf> {
+        Some(self.cwd.clone())
+    }
+
+    fn sandbox(&self) -> Option<SandboxPosture> {
+        Some(SandboxPosture::from_executor(&LocalExecutor::new(), true))
+    }
+
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        Some(Arc::clone(&self.jobs) as Arc<dyn BackgroundProcesses>)
+    }
+}
+
+#[async_trait]
+impl SessionOps for Hosted {
+    async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
+        not_here()
+    }
+
+    async fn rename(&self, title: &str) -> Result<()> {
+        if title.is_empty() {
+            return Err(Error::Invalid("a name has something in it".to_owned()));
+        }
+        self.names.lock().unwrap().push(title.to_owned());
+        Ok(())
+    }
+}
+
+/// Background jobs that are only names, which stopping them takes away.
+#[derive(Default)]
+struct Jobs(Mutex<Vec<String>>);
+
+impl Jobs {
+    fn run(&self, id: &str) {
+        self.0.lock().unwrap().push(id.to_owned());
+    }
+}
+
+#[async_trait]
+impl BackgroundProcesses for Jobs {
+    async fn start(&self, _: &str, _: &[String], _: &Path) -> Result<BackgroundStatus> {
+        not_here()
+    }
+
+    async fn status(&self, _: &str) -> Option<BackgroundStatus> {
+        None
+    }
+
+    async fn wait(&self, _: &str, _: Option<Duration>) -> Result<BackgroundStatus> {
+        not_here()
+    }
+
+    async fn wake(&self, _: BackgroundWake) -> Result<()> {
+        not_here()
+    }
+
+    fn set_wake_listener(&self, _: Option<BackgroundWakeListener>) {}
+
+    async fn kill(&self, _: &str) -> Result<BackgroundStatus> {
+        not_here()
+    }
+
+    async fn retry_reap(&self, _: &str) -> Result<BackgroundStatus> {
+        not_here()
+    }
+
+    fn active_ids(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn unverified(&self) -> Vec<BackgroundUnverified> {
+        Vec::new()
+    }
+
+    async fn stop_all(&self) -> Result<()> {
+        self.0.lock().unwrap().clear();
+        Ok(())
+    }
+
+    fn set_log_cap(&self, _: u64) {}
+}
+
 /// What a host knows about the one session it opened.
 struct Owner {
     closer: Closer,
@@ -193,6 +326,9 @@ struct Host {
     sink: Arc<RecordingSink>,
     session: Arc<dyn SessionHandle>,
     blobs: Arc<MemoryBlobs>,
+    jobs: Arc<Jobs>,
+    /// What it was called, one after the other.
+    names: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Default)]
@@ -200,6 +336,7 @@ struct Contributed {
     /// The log to open the session from, and the files it cites.
     stored: (Vec<Event>, Arc<MemoryBlobs>),
     reasoning: servo_agent_core::ReasoningProfile,
+    providers: Option<Arc<dyn servo_agent_core::Providers>>,
     hooks: Vec<RegisteredHook>,
     commands: Vec<Arc<SlashCommandEntry>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
@@ -226,7 +363,9 @@ impl Host {
         let (log, blobs) = contributed.stored;
         let mut settings = settings(&cwd);
         settings.blobs = Some(Arc::clone(&blobs) as _);
+        let efforts = contributed.reasoning.supported.clone();
         settings.reasoning = contributed.reasoning;
+        settings.providers = contributed.providers;
         settings.hooks = contributed.hooks;
         let patient = ("slow".to_owned(), Duration::from_secs(60));
         settings.hook_timeouts = [patient].into();
@@ -252,7 +391,15 @@ impl Host {
             let found = ResumeFindings::default();
             Session::resume(settings, prompt, provider, shell, emitter, &stored, found)
         };
-        let hosted = Arc::new(FakeSession::new(fold).in_dir(&cwd));
+        let jobs = Arc::new(Jobs::default());
+        let names = Arc::<Mutex<Vec<String>>>::default();
+        let hosted = Arc::new(Hosted {
+            cwd,
+            jobs: Arc::clone(&jobs),
+            names: Arc::clone(&names),
+            efforts: efforts.iter().map(ToString::to_string).collect(),
+            log: Arc::clone(&sink),
+        });
         session.share_context(&servo_agent_core::SharedContext::default());
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
         let owner = Arc::new(Owner {
@@ -269,6 +416,8 @@ impl Host {
             sink,
             session: started.session,
             blobs,
+            jobs,
+            names,
         }
     }
 
@@ -728,7 +877,7 @@ async fn the_session_refuses_over_the_connection_what_it_refuses_in_process() {
     invalid(client.call(stale).await, "no question q_9 is pending");
     invalid(client.call(Set::Effort(Some("high".to_owned()))).await, "");
     assert!(client.call(Set::Model("no/such".to_owned())).await.is_err());
-    assert!(client.call(Set::Name("x".to_owned())).await.is_err());
+    assert!(client.call(Set::Name(String::new())).await.is_err());
     assert!(client.call(Reload::default()).await.is_err());
     client
         .call(Set::Effort(None))

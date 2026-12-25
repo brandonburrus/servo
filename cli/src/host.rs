@@ -1,0 +1,261 @@
+//! A session in a process of its own, which surfaces connect to and leave.
+//!
+//! A host is this program started as [`NAME`]. It is told what to open on its standard
+//! input, answers one line on its standard output, and has nothing to do with either after
+//! that. It never asks anything: whoever starts one has settled that.
+
+mod hosted;
+mod keep;
+mod open;
+mod start;
+
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{self, Read as _, Write as _};
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
+use servo_agent_core::connection::{Listener, Server, socket_path};
+use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, ProgramCopies};
+use servo_agent_sdk::protocol::connection::PROTOCOL;
+use servo_agent_sdk::{CreateOpts, EndReason, OpenOptions, Opened, Sessions as _};
+
+use crate::args::{Access, Fail, Resume};
+use crate::assemble::{self, OpenError, StartPermissions};
+use crate::manager::{Manager, Unopened};
+use crate::sessions;
+use crate::version::VERSION as SERVO_VERSION;
+use hosted::Hosted;
+use keep::Kept;
+use open::Hosts;
+use start::{Answer, Asked, Ready, Start};
+
+/// The name a host is started under.
+const NAME: &str = "servo-host";
+
+/// Whether this process was started to be a host.
+pub(crate) fn invoked_as(argv0: &OsStr) -> bool {
+    Path::new(argv0).file_name() == Some(OsStr::new(NAME))
+}
+
+/// Whether this process opens the sessions of a terminal in hosts.
+static HOSTS: AtomicBool = AtomicBool::new(false);
+
+/// Open the sessions of a terminal in hosts from here on.
+pub(crate) fn use_hosts() {
+    HOSTS.store(true, Ordering::Relaxed);
+}
+
+/// What opens the sessions of a terminal, unless `manager` does that itself.
+pub(crate) fn hosted(manager: &Arc<Manager>) -> Result<Option<Arc<Hosted>>, Fail> {
+    if !HOSTS.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let program = std::env::current_exe()
+        .map_err(|error| failure("the program of a session could not be found", &error))?;
+    let hosts = Hosts::new(sessions::home()?, program);
+    Ok(Some(Arc::new(Hosted::new(Arc::clone(manager), hosts))))
+}
+
+/// Be the host of the session that standard input names, until that session ends.
+pub(crate) fn run() -> ExitCode {
+    if Access::from_env() == Access::AgentBash {
+        return crate::usage(Fail::new(
+            "a session's process cannot be started from a bash tool call",
+            "use servo run <task> for a headless task",
+        ));
+    }
+    let answer = match serve() {
+        Ok(None) => return ExitCode::SUCCESS,
+        Ok(Some(answer)) => answer,
+        Err(fail) => Answer::Failed {
+            problem: fail.to_string(),
+            hint: fail.hint().to_owned(),
+        },
+    };
+    // Whoever started it may have given up on it, and then nobody reads this.
+    let _ = say(&answer);
+    ExitCode::from(2)
+}
+
+/// Host a session to its end, or say why there is none to host.
+fn serve() -> Result<Option<Answer>, Fail> {
+    // The terminal it was started from closes one day, and must not take it along.
+    setsid()
+        .map_err(|error| failure("the session's process could not leave its terminal", &error))?;
+    let mut asked = Vec::new();
+    io::stdin()
+        .read_to_end(&mut asked)
+        .map_err(|error| failure("the session's process could not read what to open", &error))?;
+    let start: Start = serde_json::from_slice(&asked)
+        .map_err(|error| failure("the session's process could not read what to open", &error))?;
+    crate::driving_runtime()?.block_on(host(start))
+}
+
+fn failure(what: &str, why: &dyn std::fmt::Display) -> Fail {
+    Fail::new(format!("{what}: {why}"), start::HINT)
+}
+
+async fn host(start: Start) -> Result<Option<Answer>, Fail> {
+    let home = sessions::home()?;
+    // Held to the end, so that no other process clears it away as unused.
+    let program = {
+        let copies = ProgramCopies::new(&home);
+        let program = std::env::current_exe()
+            .map_err(|error| failure("the session's process could not find its program", &error))?;
+        blocking(
+            "the session's process could not keep its program",
+            move || copies.prepare(&program, SERVO_VERSION),
+        )
+        .await?
+    };
+    let Some((manager, opened)) = open(start).await? else {
+        return Ok(Some(Answer::Locked));
+    };
+    let session = Arc::clone(&opened.session);
+    let served = announce(&home, program.path(), &manager, opened).await;
+    let ended = match served {
+        Ok(listener) => {
+            listener.serve().await;
+            Ok(None)
+        }
+        Err(fail) => Err(fail),
+    };
+    // The clients are told of the end before the session is done with it. One that could
+    // not be announced has no client that could end it, so it ends here.
+    let _ = manager.close(session, EndReason::Completed).await;
+    ended
+}
+
+/// Open the session `start` asks for, or `None` when another process has it.
+async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened)>, Fail> {
+    let manager = Manager::new(start.project, start.overrides).permitting(StartPermissions {
+        mode: start.permissions,
+        ..StartPermissions::default()
+    });
+    let opened = match start.session {
+        Asked::New {
+            cwd,
+            model,
+            worktree,
+            unsaved,
+        } => {
+            let mut opts = CreateOpts::none();
+            opts.cwd = cwd;
+            opts.model = model;
+            opts.worktree = worktree;
+            opts.unsaved = unsaved;
+            manager.create_in(None, opts).await
+        }
+        Asked::Stored { id, model } => {
+            let id = Resume::Id(id.to_string());
+            match assemble::opening_without_blocking(Some(id), None).await {
+                Ok(opening) => {
+                    let open = OpenOptions::interactive();
+                    manager.resume_in(opening, model, open, None).await
+                }
+                Err(OpenError::Locked(_)) => return Ok(None),
+                Err(error) => Err(Unopened::Store(error)),
+            }
+        }
+    };
+    let opened = opened.map_err(Unopened::into_fail)?;
+    Ok(Some((Arc::new(manager), opened.into())))
+}
+
+/// Let clients find the session, and tell whoever started this process that they can.
+async fn announce(
+    home: &Path,
+    program: &Path,
+    manager: &Arc<Manager>,
+    opened: Opened,
+) -> Result<Listener, Fail> {
+    let Opened {
+        session, warnings, ..
+    } = opened;
+    let frontend = crate::served_by(manager);
+    let listener = Server::new(Arc::clone(&session), frontend, SERVO_VERSION)
+        .listen(&socket_path())
+        .map_err(|error| failure("the session's process could not listen", &error))?;
+    let record = HostRecord {
+        session: session.id(),
+        pid: std::process::id(),
+        protocol: PROTOCOL,
+        version: SERVO_VERSION.to_owned(),
+        program: program.to_path_buf(),
+        socket: listener.path().to_path_buf(),
+        cwd: session.cwd().unwrap_or_default(),
+        title: session.title().map(|title| session.redact_text(&title)),
+        state: HostState::Idle,
+        since: keep::now(),
+        line: None,
+        agents: 0,
+        surfaces: 0,
+        news: None,
+    };
+    let file = {
+        let (files, record) = (HostFiles::new(home), record.clone());
+        blocking(
+            "the session's process could not say where it is",
+            move || files.publish(&record),
+        )
+        .await?
+    };
+    let file: Kept = Arc::new(Mutex::new(Some(file)));
+    let kept = Arc::clone(&file);
+    // The next host of this session may publish as soon as the session is free, so this
+    // file has to be gone before that.
+    manager.before_release(&session, move || {
+        let file = kept.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let _ = file.map(HostFile::remove);
+    });
+    let ready = Answer::Ready(Ready {
+        session: session.id(),
+        socket: listener.path().to_path_buf(),
+        warnings,
+    });
+    let nowhere = File::options().read(true).write(true).open("/dev/null");
+    nowhere
+        .and_then(|nowhere| {
+            // Whoever started it closes its ends once it has the answer, and a write to one
+            // of those would fail.
+            dup2_stdin(&nowhere)?;
+            dup2_stderr(&nowhere)?;
+            say(&ready)?;
+            Ok(dup2_stdout(&nowhere)?)
+        })
+        .map_err(|error| failure("the session's process could not answer", &error))?;
+    manager.log_panics(session.id());
+    tokio::spawn(keep::keep(file, record, session));
+    Ok(listener)
+}
+
+/// Answer whoever started this process.
+fn say(answer: &Answer) -> io::Result<()> {
+    let mut line = serde_json::to_vec(answer)?;
+    line.push(b'\n');
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&line)?;
+    stdout.flush()
+}
+
+/// Do disk work away from the threads that drive the session.
+async fn blocking<T, E>(
+    what: &str,
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, Fail>
+where
+    T: Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| failure(what, &error))?
+        .map_err(|error| failure(what, &error))
+}
+
+#[cfg(test)]
+mod tests;

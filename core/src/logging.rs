@@ -527,6 +527,12 @@ impl LocalLogHandle {
         self.emit(session, &observed);
     }
 
+    /// Write that the process of `session` panicked at `at`, a place in the code. What it
+    /// said is left out, since that can quote anything.
+    pub fn panicked(&self, session: &SessionId, at: &str) {
+        self.emit(session, &Observation::panicked(at));
+    }
+
     fn emit(&self, session: &SessionId, observed: &Observation<'_>) {
         if self.level == LogLevel::Off || !self.level.allows(observed.level) || self.log.is_paused()
         {

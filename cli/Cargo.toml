@@ -59,13 +59,14 @@ lexopt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "signal", "io-std", "time", "sync"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "signal", "io-std", "io-util", "process", "time", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { workspace = true, features = ["user"] }
+nix = { workspace = true, features = ["process", "user"] }
 
 [dev-dependencies]
+futures.workspace = true
 insta.workspace = true
 # Counts the walks a start takes.
 servo-agent-core = { workspace = true, features = ["testing"] }

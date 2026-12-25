@@ -346,7 +346,8 @@ impl Manager {
         self
     }
 
-    fn start_permissions(&self) -> StartPermissions {
+    /// What the command line says about permission, once.
+    pub(crate) fn start_permissions(&self) -> StartPermissions {
         std::mem::take(
             &mut *self
                 .inner
@@ -525,7 +526,12 @@ impl Manager {
         self
     }
 
-    fn policy(&self) -> ProjectConfigPolicy {
+    /// The command line's `-c`.
+    pub(crate) fn overrides(&self) -> &[ConfigOverride] {
+        &self.inner.overrides
+    }
+
+    pub(crate) fn policy(&self) -> ProjectConfigPolicy {
         *self
             .inner
             .policy
@@ -766,7 +772,7 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<(SessionId, Stri
     Some((meta.id, meta.cwd))
 }
 
-fn workspace(path: &Path) -> Result<String> {
+pub(crate) fn workspace(path: &Path) -> Result<String> {
     let absolute = path.canonicalize().map_err(|error| {
         Error::Invalid(format!(
             "{} is not a directory this process can use: {error}",
@@ -1970,7 +1976,7 @@ fn hook_refusal(outcome: HookOutcome) -> Option<String> {
 
 /// A failure as the plugin API spells it: the readers of this boundary are
 /// frontends of their own, and none of them has a command line to print a hint on.
-fn failed(fail: Fail) -> Error {
+pub(crate) fn failed(fail: Fail) -> Error {
     Error::Other(fail.message().to_owned())
 }
 

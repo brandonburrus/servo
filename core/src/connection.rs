@@ -10,10 +10,12 @@
 
 mod client;
 mod link;
+mod remote;
 mod server;
 mod services;
 mod state;
 mod wire;
 
 pub use client::{Answering, Client, Connected, FromHost, HostSaid};
+pub use remote::RemoteSession;
 pub use server::{Left, Listener, Server, socket_path};

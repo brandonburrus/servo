@@ -118,7 +118,13 @@ impl ThrowawayHome {
         command
     }
 
-    fn start(&self, argv0: &str, args: &[&str], env: &[(&str, &str)], input: &str) -> Ran {
+    pub(crate) fn start(
+        &self,
+        argv0: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        input: &str,
+    ) -> Ran {
         let line: Vec<&str> = std::iter::once(argv0).chain(args.iter().copied()).collect();
         let mut command = self.command("tests::dispatched_child");
         command.env(ARGS, line.join("\n"));
