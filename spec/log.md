@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+- The owner kept `agent run`, and the [`agent` command's](tech/subagents.md#the-agent-command) summary and help now prefer
+  `start` over it for most uses. `run` is for piping the answer into another command.
 - `--allow` and `--deny` of a [detached run](tech/detached-sessions.md#servo-run---detach) end with the run, and a run with one
   of them or `--agent` does not log `--approve always`. A locale with another character set than the
   [permission check](tech/permissions.md) reads is unreadable there, and no [named shell](tech/named-shells.md) keeps it.
