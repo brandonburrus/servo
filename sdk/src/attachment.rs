@@ -259,6 +259,9 @@ pub struct Input {
     pub text: String,
     /// Files attached to it.
     pub attachments: Vec<Attachment>,
+    /// Whether it goes ahead of what is queued, as a message does that was taken from
+    /// there to be edited. One that does not have to wait is not changed by it.
+    pub front: bool,
 }
 
 impl Input {
@@ -268,6 +271,7 @@ impl Input {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            front: false,
         }
     }
 
@@ -275,6 +279,13 @@ impl Input {
     #[must_use]
     pub fn with_attachments(mut self, attachments: Vec<Attachment>) -> Self {
         self.attachments = attachments;
+        self
+    }
+
+    /// The same message, first in the queue instead of last when `front` says so.
+    #[must_use]
+    pub fn with_front(mut self, front: bool) -> Self {
+        self.front = front;
         self
     }
 }

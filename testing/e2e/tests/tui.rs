@@ -2186,6 +2186,87 @@ fn a_line_typed_over_a_running_turn_queues_when_the_config_says_to() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// Two lines wait behind a turn when the process is killed. They are in the log, without
+/// the key one of them held, and the session goes on without them: nothing sends them
+/// again but a person.
+#[test]
+fn lines_queued_when_the_process_is_killed_are_kept_and_not_sent() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a config directory");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{"tui": {"submit_while_running": "queue"}}"#,
+    )
+    .expect("a user config");
+    let mock = Mock::start(vec![slow_reply(), saying("picked up")]);
+    let mut killed = Surface::start(scratch.path(), &mock);
+    killed.wait_for(SETTLED);
+    killed.type_at("start the build\r");
+    killed.wait_for(&alternate_key());
+    killed.type_at("then update the docs\r");
+    killed.wait_for("Queued Messages");
+    killed.type_at("then sign in with scenario-key\r");
+    let waiting = |log: &str| {
+        log.lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a record"))
+            .filter(|record| record["type"] == "message.queued")
+            .map(|record| record["text"].as_str().expect("its words").to_owned())
+            .collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + PATIENCE;
+    while waiting(&session_log(scratch.path())).len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "the second line was never logged; the surface showed:\n{}",
+            killed.screen.text()
+        );
+        killed.settle(Duration::from_millis(50));
+    }
+    // A kill the surface cannot answer: its own ending would be a stop.
+    let pid = killed.child.process_id().expect("the surface's pid");
+    let sent = std::process::Command::new("kill")
+        .arg("-KILL")
+        .arg(pid.to_string())
+        .status()
+        .expect("running kill");
+    assert!(sent.success(), "kill -KILL {pid} failed");
+    killed.wait_for_exit();
+
+    let log = session_log(scratch.path());
+    assert!(!log.contains("scenario-key"), "{log}");
+    let kept = waiting(&log);
+    assert_eq!(kept[0], "then update the docs");
+    assert!(kept[1].starts_with("then sign in with "), "{kept:?}");
+
+    let mut resumed = Surface::start_in(
+        scratch.path(),
+        scratch.path(),
+        &["session", "resume"],
+        &mock,
+    );
+    resumed.wait_for(SETTLED);
+    turn(&mut resumed, "go on", "picked up");
+    resumed.type_at("\u{3}");
+    assert_eq!(resumed.wait_for_exit(), 0);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "one turn in each process");
+    assert_eq!(
+        last_message(&requests[1]),
+        ("user".to_owned(), "go on".to_owned())
+    );
+    let sent = requests[1].to_string();
+    assert!(!sent.contains("update the docs"), "{sent}");
+    let log = session_log(scratch.path());
+    assert_eq!(waiting(&log), kept);
+    assert_eq!(
+        log.matches("queue_1").count(),
+        1,
+        "nothing became of it: {log}"
+    );
+}
+
 /// A terminal that cannot send Ctrl+Enter still reaches the alternate submit:
 /// Alt+Enter is an escape and an Enter. With `Enter` steering, it queues the line
 /// instead, and the status row names it before it is pressed.

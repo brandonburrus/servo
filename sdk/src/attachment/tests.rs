@@ -320,3 +320,10 @@ fn an_input_carries_its_text_and_attachments() {
     assert_eq!(Input::from(String::from("hi")), Input::new("hi"));
     assert!(Input::default().attachments.is_empty());
 }
+
+#[test]
+fn an_input_goes_behind_what_waits_unless_it_says_otherwise() {
+    assert!(!Input::new("hi").front);
+    assert!(Input::new("hi").with_front(true).front);
+    assert!(!Input::new("hi").with_front(true).with_front(false).front);
+}

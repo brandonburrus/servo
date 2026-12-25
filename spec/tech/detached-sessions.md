@@ -150,9 +150,13 @@ When the system asks it to stop, at shutdown for example, a host ends as "stop" 
 
 A message is in the log as soon as it is queued, and again when it is delivered or taken back.
 
-**Nothing starts again by itself.** Messages that were still queued when a host ended, by a stop or a
-crash, are shown as not sent when the session is opened again. The owner sends or drops each one. A
-fork leaves them out.
+**Nothing starts again by itself.** Messages that were still queued when a session ended, by a stop or a
+crash, are not sent when it is opened again. The session lists them apart from the queue, in the order
+they had, and the owner sends, drops, or takes back each one. One that is not sent does not count as
+queued, so a session with one can be [finished](#what-counts-as-running). A fork leaves them out.
+
+The [records](protocols.md#event-schema) and [the rules for them](sessions.md#messages-that-wait) are built. That the
+terminal shows these messages is still planned.
 
 ## While nobody is attached
 
@@ -270,7 +274,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, and *later* the permission mode, agents, and limits | Host | `state`: whole when a client connects, then only changes |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
-| Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take` |
+| Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take`. *Later* (`F136`): dropping or sending one that was [not sent](#queued-messages), and sending to the front of the queue |
 | `@` text files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate. An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, reload, and *later* the mode | Host | `interrupt`, `shell`, `set`, `reload` |

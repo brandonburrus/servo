@@ -1027,6 +1027,7 @@ impl SessionDriver for FakeSession {
                 text: input.to_owned(),
             }],
             steered: false,
+            queue_id: None,
         });
         self.commit(CommittedPayload::TurnStarted {
             turn_id: turn_id.clone(),

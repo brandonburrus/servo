@@ -239,7 +239,11 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         // The files a person attached, which the message cites and nothing else
         // holds. Only these: a file a hook adds to a request lives in that
         // request's `messages_blob`, which is copied but not opened.
-        EventPayload::UserMessage { content, .. } => content
+        EventPayload::UserMessage { content, .. }
+        | EventPayload::MessageQueued {
+            attachments: content,
+            ..
+        } => content
             .iter()
             .filter_map(|part| match part {
                 ContentPart::Image { blob, .. }
@@ -267,6 +271,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::PluginError { .. }
         | EventPayload::HookCompleted { .. }
         | EventPayload::SteerRefused { .. }
+        | EventPayload::MessageWithdrawn { .. }
         | EventPayload::McpElicitationRequested { .. }
         | EventPayload::McpElicitationResolved { .. }
         | EventPayload::ChildSpawned { .. }

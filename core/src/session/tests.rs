@@ -7722,6 +7722,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
+            queue_id: None,
         },
     )]);
     let keeps = Keeps::default();
@@ -11604,7 +11605,7 @@ fn steered_at(
             && let Some(steering) = seat.get()
         {
             for input in inputs {
-                let answer = steering.offer(typed(input)).ok();
+                let answer = steering.offer(typed(input), |_, _| Ok(())).ok();
                 told.lock().expect("no test poisons the lock").push(answer);
             }
         }

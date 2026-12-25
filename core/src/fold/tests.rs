@@ -119,6 +119,7 @@ fn user(msg_id: &str, text: &str) -> CommittedPayload {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 

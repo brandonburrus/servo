@@ -30,6 +30,7 @@ fn user(msg_id: &str) -> CommittedPayload {
             text: "run it".to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 

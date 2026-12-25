@@ -15,8 +15,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::Queue;
 use super::{
-    Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, reached_itself,
-    serve_while_running,
+    Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, enqueue_next,
+    reached_itself, serve_while_running,
 };
 use crate::aside::AsideSeed;
 use crate::attention::Watch;
@@ -851,6 +851,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
                 text: "go".to_owned(),
             }],
             steered: false,
+            queue_id: None,
         },
     )];
     let (calls, _mailbox) = mpsc::unbounded_channel();
@@ -1163,7 +1164,8 @@ fn a_message_can_be_taken_back_while_it_moves() {
         let id = servo_agent_sdk::QueueId::new("queue_1");
         let idle = Idle::default();
         let taken = std::thread::scope(|threads| {
-            let taking = threads.spawn(|| queue.take(&id, &idle));
+            let taking =
+                threads.spawn(|| queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken, &idle));
             queue.requeue_unread(&turn, &ids, &emitter, &idle);
             taking.join().expect("it does not panic")
         });
@@ -1171,6 +1173,27 @@ fn a_message_can_be_taken_back_while_it_moves() {
         assert!(queue.is_empty() && queue.steering.close().is_empty());
         assert_eq!(idle.busy(), 0, "nothing is left to wait for");
     }
+}
+
+/// A message that starts at once is on its way when its sender is told of it, so it has
+/// a name in the log and is not there to be taken back.
+#[test]
+fn a_message_that_starts_at_once_cannot_be_taken_back() {
+    let queue = Queue::default();
+    let idle = Idle::default();
+    idle.begin();
+    let message = Accepted {
+        remote: true,
+        ..said("go")
+    };
+    let (reply, _answer) = oneshot::channel();
+    enqueue_next(message, &Ids::new(), &queue, &idle, reply);
+    let id = servo_agent_sdk::QueueId::new("queue_1");
+    let taken = queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken, &idle);
+    assert_eq!(taken, None);
+    let next = queue.next().expect("it is still there to run");
+    assert_eq!(next.message.queue_id, Some(id));
+    assert_eq!(idle.busy(), 1);
 }
 
 /// Outside a turn nothing is executing, so every wait is allowed.

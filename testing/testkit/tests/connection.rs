@@ -19,8 +19,8 @@ use servo_agent_core::connection::{
 };
 use servo_agent_core::{
     Children, Closer, DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor,
-    Prompt, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell, ShellSettings,
-    fold, render,
+    Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell,
+    ShellSettings, StoredLog, fold, render,
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
@@ -192,10 +192,13 @@ struct Host {
     model: Arc<Model>,
     sink: Arc<RecordingSink>,
     session: Arc<dyn SessionHandle>,
+    blobs: Arc<MemoryBlobs>,
 }
 
 #[derive(Default)]
 struct Contributed {
+    /// The log to open the session from, and the files it cites.
+    stored: (Vec<Event>, Arc<MemoryBlobs>),
     reasoning: servo_agent_core::ReasoningProfile,
     hooks: Vec<RegisteredHook>,
     commands: Vec<Arc<SlashCommandEntry>>,
@@ -220,7 +223,9 @@ impl Host {
         let cwd = tempdir();
         let sink = RecordingSink::new();
         let model = Arc::new(Model::default());
+        let (log, blobs) = contributed.stored;
         let mut settings = settings(&cwd);
+        settings.blobs = Some(Arc::clone(&blobs) as _);
         settings.reasoning = contributed.reasoning;
         settings.hooks = contributed.hooks;
         let patient = ("slow".to_owned(), Duration::from_secs(60));
@@ -229,21 +234,24 @@ impl Host {
             Arc::clone(&sink) as Arc<dyn EventSink>,
             Arc::new(DiscardEvents),
             FANOUT_CAPACITY,
-            Vec::new(),
+            log.clone(),
         );
-        let session = Session::start(
-            settings,
-            prompt(&cwd),
-            Arc::clone(&model) as Arc<dyn Provider>,
-            Shell::new(
-                Arc::new(LocalExecutor::new()),
-                ShellSettings::new(cwd.clone()),
-            ),
-            Emitter::with_clock(Arc::clone(&fanout) as Arc<dyn EventSink>, || {
-                "1970-01-01T00:00:00.000Z".to_owned()
-            }),
+        let prompt = prompt(&cwd);
+        let provider = Arc::clone(&model) as Arc<dyn Provider>;
+        let shell = Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.clone()),
         );
-        let mut session = session;
+        let emitter = Emitter::with_clock(Arc::clone(&fanout) as Arc<dyn EventSink>, || {
+            "1970-01-01T00:00:00.000Z".to_owned()
+        });
+        let mut session = if log.is_empty() {
+            Session::start(settings, prompt, provider, shell, emitter)
+        } else {
+            let stored = StoredLog::from_slice(&log);
+            let found = ResumeFindings::default();
+            Session::resume(settings, prompt, provider, shell, emitter, &stored, found)
+        };
         let hosted = Arc::new(FakeSession::new(fold).in_dir(&cwd));
         session.share_context(&servo_agent_core::SharedContext::default());
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
@@ -260,6 +268,7 @@ impl Host {
             model,
             sink,
             session: started.session,
+            blobs,
         }
     }
 
@@ -453,7 +462,7 @@ fn pieces(events: &[Event]) -> String {
 
 fn queue(event: &Event) -> Option<Vec<String>> {
     match &event.payload {
-        EventPayload::Transient(TransientPayload::QueueChanged { queue }) => Some(texts(queue)),
+        EventPayload::Transient(TransientPayload::QueueChanged { queue, .. }) => Some(texts(queue)),
         _ => None,
     }
 }
@@ -764,7 +773,7 @@ async fn one_client_takes_back_what_another_queued() {
         .expect("it is queued");
     for surface in [&mut one, &mut two] {
         let listed = loop {
-            if let EventPayload::Transient(TransientPayload::QueueChanged { queue }) =
+            if let EventPayload::Transient(TransientPayload::QueueChanged { queue, .. }) =
                 surface.event().await.payload
             {
                 break queue;
@@ -773,10 +782,11 @@ async fn one_client_takes_back_what_another_queued() {
         assert_eq!(texts(&listed), ["second"]);
         assert_eq!(listed[0].turn_id, queued.turn_id);
         assert_eq!(listed[0].attachments, ["a.png"]);
+        assert_eq!(listed[0].id, QueueId::new("queue_2"));
     }
     let taken = two
         .client
-        .call(TakeQueued::new(QueueId::new("queue_1")))
+        .call(TakeQueued::new(QueueId::new("queue_2")))
         .await
         .expect("nobody read it");
     assert_eq!(taken.text, "second");
@@ -791,7 +801,7 @@ async fn one_client_takes_back_what_another_queued() {
     }
     let again = one
         .client
-        .call(TakeQueued::new(QueueId::new("queue_1")))
+        .call(TakeQueued::new(QueueId::new("queue_2")))
         .await;
     invalid(again, "no longer waiting");
 
@@ -800,6 +810,113 @@ async fn one_client_takes_back_what_another_queued() {
         .with_attachments(vec![taken.attachments[0].attachment_id.clone()]);
     let steered = two.client.call(edited).await.expect("the turn takes it");
     assert_eq!(steered.delivery, DeliveryKind::Steered);
+}
+
+/// The host was killed while two messages waited, and the next one has them.
+#[tokio::test]
+async fn a_client_finds_what_was_not_sent_and_takes_it_back_with_its_file() {
+    let host = Host::start();
+    let surface = host.join().await;
+    surface.send("first").await;
+    host.model.reply(0).await;
+    let file = surface
+        .client
+        .call(Attach::new("a.png", STANDARD.encode(PNG)))
+        .await
+        .expect("a picture");
+    let second = SendInput::new("second").with_attachments(vec![file.attachment_id]);
+    surface.client.call(second).await.expect("it is queued");
+    surface.send("third").await;
+
+    let host = Host::with(Contributed {
+        stored: (host.sink.committed(), Arc::clone(&host.blobs)),
+        ..Contributed::default()
+    });
+    let (mut one, two) = (host.join().await, host.join().await);
+    two.open().await;
+    let moment = one.open().await;
+    let unsent = moment.unsent.iter();
+    let unsent = unsent.map(|left| (left.id.as_str(), left.text.as_str(), left.attachments.len()));
+    assert_eq!(
+        unsent.collect::<Vec<_>>(),
+        [("queue_2", "second", 1), ("queue_3", "third", 0)]
+    );
+    assert_eq!(moment.unsent[0].attachments, ["a.png"]);
+    assert!(moment.queue.is_empty(), "it is not going to be sent");
+
+    let take = || TakeQueued::new(QueueId::new("queue_2"));
+    let mut taken = two.client.call(take()).await.expect("nobody decided");
+    assert_eq!(taken.text, "second");
+    let file = taken.attachments.remove(0);
+    assert_eq!(file.name, "a.png");
+    let left = loop {
+        if let EventPayload::Transient(TransientPayload::QueueChanged { queue, unsent }) =
+            one.event().await.payload
+        {
+            assert!(queue.is_empty());
+            break unsent;
+        }
+    };
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].text, "third");
+    invalid(one.client.call(take()).await, "no longer waiting");
+
+    // The file goes out with what that client sends next, which is all that is sent.
+    let edited = SendInput::new("edited").with_attachments(vec![file.attachment_id]);
+    two.client.call(edited).await.expect("it is taken");
+    host.model.reply(0).await;
+    let asked = format!("{:?}", host.model.seen.lock().unwrap()[0].messages);
+    assert!(
+        asked.contains("edited") && asked.contains("a.png"),
+        "{asked}"
+    );
+    assert!(
+        !asked.contains("second") && !asked.contains("third"),
+        "{asked}"
+    );
+}
+
+/// The client is told that its message is safe, so the log has it before its turn does,
+/// even with nothing in its way. It does not wait, so it is not listed.
+#[tokio::test]
+async fn a_message_from_a_client_is_in_the_log_before_its_turn_starts() {
+    let host = Host::start();
+    let mut surface = host.join().await;
+    surface.open().await;
+    surface.send("first").await;
+    host.model.say(0, "one").await;
+    let mut events = surface.turn().await;
+    host.session.wait_idle().await.expect("the turn is over");
+    let steer = SteerInput::new("second");
+    surface.client.call(steer).await.expect("it is taken");
+    host.model.say(1, "two").await;
+    events.extend(surface.turn().await);
+    let asked = events.iter().filter_map(|event| match &event.payload {
+        EventPayload::MessageQueued {
+            queue_id,
+            text,
+            steering,
+            ..
+        } => {
+            assert!(!steering, "there was no turn to steer");
+            Some(format!("{queue_id} queued: {text}"))
+        }
+        EventPayload::UserMessage { queue_id, .. } => {
+            let id = queue_id.as_ref().expect("the queued message is named");
+            Some(format!("{id} read"))
+        }
+        _ => None,
+    });
+    assert_eq!(
+        asked.collect::<Vec<_>>(),
+        [
+            "queue_1 queued: first",
+            "queue_1 read",
+            "queue_2 queued: second",
+            "queue_2 read",
+        ]
+    );
+    assert_eq!(events.iter().find_map(queue), None);
 }
 
 /// Keeping a file takes a moment, which does not let the next message past it.
@@ -1143,13 +1260,14 @@ async fn what_a_call_changed_is_told_before_its_answer() {
     host.model.reply(0).await;
     for n in 1..=50 {
         let (send, take) = (10 * n, 10 * n + 1);
+        let named = n + 1; // The one that started the turn was the first.
         raw.write(&format!(
             r#"{{"jsonrpc":"2.0","id":{send},"method":"send","params":{{"text":"later"}}}}"#
         ))
         .await;
         assert_eq!(listed_before(&mut raw, send).await.unwrap(), ["later"]);
         raw.write(&format!(
-            r#"{{"jsonrpc":"2.0","id":{take},"method":"queue.take","params":{{"queue_id":"queue_{n}"}}}}"#
+            r#"{{"jsonrpc":"2.0","id":{take},"method":"queue.take","params":{{"queue_id":"queue_{named}"}}}}"#
         ))
         .await;
         let left = listed_before(&mut raw, take).await.expect("it is told");

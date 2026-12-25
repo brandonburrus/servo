@@ -1353,6 +1353,7 @@ fn user_said(text: &str) -> StreamItem {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     })
 }
 
@@ -2587,6 +2588,7 @@ fn user_message(text: &str, steered: bool) -> StreamItem {
             text: text.to_owned(),
         }],
         steered,
+        queue_id: None,
     })
 }
 
@@ -2769,6 +2771,7 @@ fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
         msg_id: MsgId::from("m3".to_owned()),
         content,
         steered,
+        queue_id: None,
     })
 }
 

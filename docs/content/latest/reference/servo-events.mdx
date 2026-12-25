@@ -13,9 +13,9 @@ transcript for the next model request.
 An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
 `ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
 Transient events are broadcast only and carry neither `seq` nor `ts`; they are
-folded into a later committed event. Schema version for this build is `6`;
+folded into a later committed event. Schema version for this build is `7`;
 `session.created` records it with the `servo_version` that wrote the log, and `session.resumed` repeats `schema_version` so a resumed run's `--json` stream starts with the version too. Servo
-reads schema versions 1 through 6 and upgrades older records on read, refuses a
+reads schema versions 1 through 7 and upgrades older records on read, refuses a
 newer schema with an error naming the schema and writer, and treats an
 unsupported older schema as corrupt. The CLI's error hint tells you to upgrade
 Servo when the schema is newer.
@@ -23,16 +23,18 @@ Servo when the schema is newer.
 | Type | Persisted | Fields |
 |---|---|---|
 | `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`} |
-| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 6; the remaining fields are present only when this run differs) |
+| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 7; the remaining fields are present only when this run differs) |
 | `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
 | `model.changed` | Yes | `provider`, `model`, `api` |
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
 | `session.renamed` | Yes | `title`, `generated?`; `generated: true` marks a title the summarizer wrote. The latest name a person gave is the session's title, else the latest generated one |
 | `session.moved` | Yes | `from`, `to`: absolute folders. [`servo session move`](/reference/commands/session/#servo-session-move-id-dir) gave the session another folder. Its folder is the `to` of the last one, else the `cwd` of `session.created`, which is not rewritten. It does not date the session |
-| `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, `{"type":"document","media_type","blob","name"}`, or `{"type":"audio","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
+| `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn), `queue_id?` (the message a `message.queued` recorded earlier, which no longer waits). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, `{"type":"document","media_type","blob","name"}`, or `{"type":"audio","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
 | `steer.refused` | Yes | `turn_id`. A steered input was refused by a `user_message` hook before it committed. The surface removes that input from its steering dock; what was typed behind it stays for the session to run |
+| `message.queued` | Yes | `queue_id`, `text`, `attachments?` [`ContentPart`], `steering?`, `front?`. A message a person sent has to wait. `steering: true` means that the running turn will read it, and `front: true` that it goes ahead of the messages already queued. `text` is as typed and redacted. A message that starts its turn at once has no such record, unless it came from another process. A second record with the same `queue_id` moves the message |
+| `message.withdrawn` | Yes | `queue_id`, `why`: `taken` back by a person, `dropped` by a person or left out of a fork, `refused` by a hook, or `interrupted` with its turn before it was recorded. The message will not be read |
 | `steering.requeued` | No | `from_turn`, `turn_id`. The turn `from_turn` ended without reading a steered input, which now opens `turn_id` |
-| `queue.changed` | No | `queue`, a list of `{id, turn_id, steering, text, attachments?}`: every message a person sent that waits to be read, each time the list changes. A message leaves the list when its turn comes up, before the hooks that run ahead of its `user.message`. `text` is redacted and `attachments` holds file names. `steering` is `true` for a message the running turn will read, and `false` for one with a turn of its own |
+| `queue.changed` | No | `queue`, a list of `{id, turn_id, steering, text, attachments?}`: every message a person sent that waits to be read, each time the list changes. A message leaves the list when its turn comes up, before the hooks that run ahead of its `user.message`. `text` is redacted and `attachments` holds file names. `steering` is `true` for a message the running turn will read, and `false` for one with a turn of its own. `unsent?`, a list of `{id, text, attachments?}`, holds the messages that still waited when the session was last open, which Servo does not send by itself |
 | `developer.message` | Yes | `msg_id`, `content` [`ContentPart`], `trigger?`, `steered?` (`true` when it reached a turn that was already running). A harness-authored message the model reads in the developer role, never as user input. It skips user hooks, attachments, mention and skill parsing, and title derivation. `trigger` is present when the harness woke the session from a background event: `{"kind":"background_jobs","count":N}` for a settled `job wake` and `{"kind":"agents","count":N}` when agents ended, and the terminal draws that wake as an activation note rather than a user message. Absent for a plain developer message; unknown kinds stay readable |
 | `agent.report` | Yes | `msg_id`, `content`, `agents` [{`id`, `child_id?`, `turn?`}]. What agents answered, read right after the `developer.message` that says they ended. It is never the owner speaking: it runs no user hooks and names no session |
 | `turn.started` | Yes | `turn_id` |
@@ -364,6 +366,7 @@ The default `identity` view builds the next request in log order:
 | `developer.message` | `{role:"developer", content}`; a wake trigger stays metadata on the event and adds no user message |
 | `agent.report` | `{role:"report", content}`, sent to the model in the `user` role |
 | `agent.queued`, `agent.ended` | Nothing |
+| `message.queued`, `message.withdrawn` | Nothing; a message that waited becomes one with its `user.message` |
 | `model.response` | `{role:"assistant", blocks, reasoning_details?, reasoning_field?}` with the ordered text, reasoning (with any provider `opaque` metadata), and tool calls |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: [{type:"text", text: <result header + output_inline>}], is_error, annotations?}`; a vetoed call reads `denied by <plugin>: <reason>` and is an error |
 | `shell.finished` | `{role:"user", content}` at the place the event sits in the log, with the event's `msg_id`: `<shell command="…">`, the result header and `output_inline` as a `tool.finished` writes them, then `</shell>`. A `<shell` or `</shell` in the output is turned into text that is not a tag, in any letter case, so output cannot close the block. A person's command has no call to answer, so it is a user message and not a tool result. |

@@ -154,6 +154,7 @@ fn a_steered_message_stays_inside_its_turn() {
             text: "also this".to_owned(),
         }],
         steered: true,
+        queue_id: None,
     });
     events.push(said_in_turn("the answer after the steer"));
     let said = replies(&events);

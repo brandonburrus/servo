@@ -1147,6 +1147,7 @@ fn asked(text: &str) -> CommittedPayload {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -1364,6 +1365,7 @@ async fn a_reader_that_lost_the_last_queue_is_given_it_again() {
             .iter()
             .map(|text| servo_agent_sdk::QueuedInput::new("queue_1".into(), "turn_2".into(), *text))
             .collect(),
+        unsent: vec![servo_agent_sdk::UnsentInput::new("queue_0".into(), "left")],
     };
     let mut events = fanout.subscribe(None);
     emitter.transient(queue(&["waits"]));
@@ -1600,6 +1602,16 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
                 api: None,
                 executor: None,
                 reasoning_effort_cleared: false,
+            },
+            true,
+        ),
+        (
+            CommittedPayload::MessageQueued {
+                queue_id: "queue_1".into(),
+                text: "later".to_owned(),
+                attachments: Vec::new(),
+                steering: false,
+                front: false,
             },
             true,
         ),

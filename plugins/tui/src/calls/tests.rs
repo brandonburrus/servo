@@ -101,6 +101,7 @@ fn read(session: &FakeTree, text: &str) {
             text: text.to_owned(),
         }],
         steered: true,
+        queue_id: None,
     });
 }
 

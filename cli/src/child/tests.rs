@@ -353,6 +353,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
                         text: text.to_owned(),
                     }],
                     steered: false,
+                    queue_id: None,
                 });
             }
             let mut recorded = ChildSpawnSpec::new("take the first half");
@@ -861,6 +862,7 @@ fn a_fork_resumes_on_its_sources_commands_and_a_child_is_not_forked() {
             text: "hello".to_owned(),
         }],
         steered: false,
+        queue_id: None,
     });
     root.commit(CommittedPayload::TurnStarted {
         turn_id: turn.clone(),

@@ -20,6 +20,7 @@ fn user(msg_id: &str, text: &str) -> CommittedPayload {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -630,6 +631,7 @@ fn a_steered_message_is_listed_where_the_log_put_it() {
             text: "use the v2 api".to_owned(),
         }],
         steered: true,
+        queue_id: None,
     };
     let events = vec![
         committed(1, user("msg_1", "start the build")),

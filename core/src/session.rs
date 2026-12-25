@@ -26,10 +26,10 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
     EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
-    OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque,
+    OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId,
     ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
     Sha256Hex, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
-    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -71,11 +71,12 @@ use crate::hooks::{HookChain, Verdict};
 use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
+use crate::queue::Left;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
-use crate::steer::Steering;
+use crate::steer::{Accepted, Steering};
 use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
 
@@ -714,12 +715,24 @@ pub(crate) enum TurnOrigin {
     User {
         /// When they sent it, if the task that drives the session took it from them.
         sent: Option<Moment>,
+        /// What the log says it waited as, if it does.
+        queue_id: Option<QueueId>,
     },
     Developer {
         trigger: Option<WakeTrigger>,
     },
     /// What the session's agents answered, read from its mail.
     Mail,
+}
+
+impl TurnOrigin {
+    /// What the log says the turn's message waited as, if it did.
+    fn queue_id(&self) -> Option<&QueueId> {
+        match self {
+            Self::User { queue_id, .. } => queue_id.as_ref(),
+            Self::Developer { .. } | Self::Mail => None,
+        }
+    }
 }
 
 /// One running conversation.
@@ -832,6 +845,8 @@ pub struct Session {
     /// What a copy of this session is built from, published for the handle that
     /// has to make one while a turn holds the session.
     aside: AsideSeed,
+    /// The messages that waited when the session was last open.
+    left: Left,
 }
 
 impl fmt::Debug for Session {
@@ -953,6 +968,7 @@ impl Session {
             auto_title: false,
             title_task: None,
             aside: AsideSeed::default(),
+            left: Left::default(),
         }
     }
 
@@ -1070,9 +1086,16 @@ impl Session {
         session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
         session.remembered = Remembered::from_events(&log.events);
+        session.left = Left::by(&log.events);
         session.set_permissions(Arc::default());
         session.publish_aside();
         session
+    }
+
+    /// The messages that waited when the session was last open, for whoever keeps its
+    /// queue now.
+    pub(crate) fn left(&mut self) -> &mut Left {
+        &mut self.left
     }
 
     /// Record what the previous process left running, and take over the
@@ -2360,7 +2383,10 @@ impl Session {
             // A driver answers its sender once the turn's start is recorded, and
             // a refused message records none.
             .inspect_err(|error| self.report_turn_start(Err(error.clone())))?;
-        let origin = TurnOrigin::User { sent: None };
+        let origin = TurnOrigin::User {
+            sent: None,
+            queue_id: None,
+        };
         self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
     }
@@ -2372,12 +2398,14 @@ impl Session {
     pub(crate) async fn send_accepted(
         &mut self,
         turn_id: TurnId,
-        input: &str,
-        files: Vec<ContentPart>,
-        sent: Option<Moment>,
+        message: Accepted,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
-        self.begin_turn(turn_id, input, files, TurnOrigin::User { sent }, cancel)
+        let origin = TurnOrigin::User {
+            sent: message.sent,
+            queue_id: message.queue_id,
+        };
+        self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
     }
 
@@ -2477,6 +2505,18 @@ impl Session {
     fn ensure_created(&self) {
         self.identity.ensure_created(&self.emitter);
         self.permissions.settle();
+    }
+
+    /// What does the same as [`ensure_created`](Self::ensure_created) for a message that
+    /// is written down while something else holds the session.
+    pub(crate) fn begins_log(&self) -> impl Fn() + Send + Sync + 'static {
+        let identity = self.identity.clone();
+        let permissions = Arc::clone(&self.permissions);
+        let emitter = self.emitter.clone();
+        move || {
+            identity.ensure_created(&emitter);
+            permissions.settle();
+        }
     }
 
     /// The record that names this session, for a handle that starts children from it.
@@ -2925,6 +2965,18 @@ impl Session {
         }
     }
 
+    /// End a turn that was cut short before its message was recorded.
+    ///
+    /// An interrupt is a person's word on the message too. The end of the session is
+    /// nobody's, so the log goes on saying that the message waits.
+    async fn finish_unread(&mut self, turn_id: &TurnId, origin: &TurnOrigin) -> Turn {
+        if self.interrupt_source() != "session_end" {
+            self.withdraw(origin.queue_id(), Withdrawal::Interrupted);
+        }
+        self.turn_started(turn_id);
+        self.finish_interrupted(turn_id).await
+    }
+
     /// The session as `session.created` recorded it, with this run's prompt and
     /// model: what a hook at either end of the session is shown.
     fn info(&self) -> SessionInfo {
@@ -2957,6 +3009,7 @@ impl Session {
         attachments: Vec<ContentPart>,
         steered: bool,
         sent: Option<Moment>,
+        queue_id: Option<QueueId>,
     ) -> String {
         // An agent's messages belong to the work of the session the owner opened, which
         // hears of the ones that are the owner's where they are sent.
@@ -2975,10 +3028,22 @@ impl Session {
             msg_id,
             content,
             steered,
+            queue_id,
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
         text
+    }
+
+    /// Record that the message `queue_id` names leaves the queue without being sent, if
+    /// the log says that it waited.
+    fn withdraw(&self, queue_id: Option<&QueueId>, why: Withdrawal) {
+        if let Some(queue_id) = queue_id {
+            self.emitter.commit(CommittedPayload::MessageWithdrawn {
+                queue_id: queue_id.clone(),
+                why,
+            });
+        }
     }
 
     /// Commit `text` as a developer message: words the harness put in the
@@ -3121,7 +3186,7 @@ impl Session {
     ) -> ControlFlow<Verdict, bool> {
         let mut delivered = false;
         while !cancel.is_cancelled()
-            && let Some((mut text, listed)) = self.turn.steering.next()
+            && let Some((mut text, queue_id)) = self.turn.steering.next()
         {
             let mut refused = None;
             if self.hooks.has(HookPoint::UserMessage) {
@@ -3140,17 +3205,18 @@ impl Session {
             }
             // It waited while the hooks read it, so a person may have it back, and
             // then what they made of it no longer matters.
-            let Some(message) = self.turn.steering.read(listed.as_ref()) else {
+            let Some(message) = self.turn.steering.read(queue_id.as_ref()) else {
                 continue;
             };
             if let Some(verdict) = refused {
+                self.withdraw(message.queue_id.as_ref(), Withdrawal::Refused);
                 self.emitter.commit(CommittedPayload::SteerRefused {
                     turn_id: turn_id.clone(),
                 });
                 self.warn_blocked_user_message(&verdict);
                 return ControlFlow::Break(verdict);
             }
-            self.record_user_message(text, message.files, true, message.sent);
+            self.record_user_message(text, message.files, true, message.sent, message.queue_id);
             delivered = true;
         }
         ControlFlow::Continue(delivered)
@@ -3216,8 +3282,7 @@ impl Session {
             // an awaited task off the actor so an interrupt still reaches it.
             let Some(result) = prepare_unless_cancelled(self.provider.as_ref(), cancel).await
             else {
-                self.turn_started(&turn_id);
-                return Ok(self.finish_interrupted(&turn_id).await);
+                return Ok(self.finish_unread(&turn_id, &origin).await);
             };
             Some(result)
         };
@@ -3334,10 +3399,10 @@ impl Session {
         if matches!(origin, TurnOrigin::User { .. }) && self.hooks.has(HookPoint::UserMessage) {
             let verdict = self.user_message_hooks(text, "user", cancel).await;
             if cancel.is_cancelled() {
-                self.turn_started(turn_id);
-                return Some(self.finish_interrupted(turn_id).await);
+                return Some(self.finish_unread(turn_id, origin).await);
             }
             if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
+                self.withdraw(origin.queue_id(), Withdrawal::Refused);
                 self.warn_blocked_user_message(&verdict);
                 return Some(self.stop_turn(turn_id, &verdict).await);
             }
@@ -3354,10 +3419,10 @@ impl Session {
                 .run_turn_start(TurnStartInput::new(turn_id.clone(), messages), Some(cancel))
                 .await;
             if cancel.is_cancelled() {
-                self.turn_started(turn_id);
-                return Some(self.finish_interrupted(turn_id).await);
+                return Some(self.finish_unread(turn_id, origin).await);
             }
             if verdict.is_stop() {
+                self.withdraw(origin.queue_id(), Withdrawal::Refused);
                 return Some(self.stop_turn(turn_id, &verdict).await);
             }
         }
@@ -3367,7 +3432,7 @@ impl Session {
     /// Commit the message that opens a turn.
     fn record_input(&mut self, text: String, attachments: Vec<ContentPart>, origin: TurnOrigin) {
         match origin {
-            TurnOrigin::User { sent } => {
+            TurnOrigin::User { sent, queue_id } => {
                 // A session with no message from a person yet starts its title
                 // here, even if a developer turn ran first: a resume or a fork
                 // brings a person's history with it and keeps the title it has.
@@ -3376,7 +3441,7 @@ impl Session {
                     .entries()
                     .iter()
                     .any(|entry| matches!(entry.message, Message::User { .. }));
-                let text = self.record_user_message(text, attachments, false, sent);
+                let text = self.record_user_message(text, attachments, false, sent, queue_id);
                 if first {
                     self.title_from(&text);
                 } else {
@@ -4188,7 +4253,7 @@ impl Session {
 
 /// The bytes `blob` names, checked against its hash: the store is on disk, where
 /// something else may have changed them.
-fn stored_attachment(store: &dyn BlobStore, blob: &BlobRef) -> Result<Vec<u8>> {
+pub(crate) fn stored_attachment(store: &dyn BlobStore, blob: &BlobRef) -> Result<Vec<u8>> {
     let bytes = store
         .read(blob)
         .map_err(|error| Error::Other(format!("attachment {blob} could not be read: {error}")))?;
@@ -4202,7 +4267,7 @@ fn stored_attachment(store: &dyn BlobStore, blob: &BlobRef) -> Result<Vec<u8>> {
 
 /// Run blocking or CPU-heavy work on the blocking pool, so the runtime's thread
 /// keeps driving every other session meanwhile. A panic in `work` unwinds here.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     match tokio::task::spawn_blocking(work).await {
@@ -5331,7 +5396,7 @@ fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
 /// The turn is not closed: the log cannot take a `turn.finished` it would trust
 /// either, so the session stops mid-turn and recovery finishes it the next time
 /// the session is opened.
-fn store_error(error: SinkError) -> Error {
+pub(crate) fn store_error(error: SinkError) -> Error {
     Error::Other(format!("the session log could not be written: {error}"))
 }
 

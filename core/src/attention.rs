@@ -287,6 +287,7 @@ pub(crate) fn by_owner(payload: &EventPayload) -> bool {
     matches!(
         payload,
         EventPayload::UserMessage { .. }
+            | EventPayload::MessageQueued { .. }
             | EventPayload::ShellStarted { .. }
             | EventPayload::AgentQueued { .. }
             | EventPayload::ChildSpawned { .. }

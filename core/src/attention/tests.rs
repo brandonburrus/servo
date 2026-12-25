@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use servo_agent_sdk::{
     AgentSent, AgentState, ApprovalPolicy, ApprovalReport, AttentionKind, BackgroundProcesses,
-    BackgroundWake, ChildSpec, Delivery, EndReason, Event, EventPayload, Input, OwnerNeed,
+    BackgroundWake, ChildSpec, Delivery, EndReason, Event, EventPayload, Input, OwnerNeed, QueueId,
     ReportedAgent, SpendLimits, Standing, StatusContribution, StopKind, StoppedBy,
     TransientPayload, TurnReason, WatchFrom,
 };
@@ -964,6 +964,44 @@ async fn a_session_whose_owner_started_an_agent_is_used() {
     before.world.crash();
     let after = Top::over(Arc::clone(&before.world)).await;
     assert_eq!(after.session.standing(), standing(true, true, true));
+}
+
+/// A session that a crash ended while a message `text` waited, opened again.
+async fn with_an_unsent(text: &str) -> (Top, QueueId) {
+    let before = attended().await;
+    before.send("hold:never").await;
+    before.send(text).await;
+    before.world.crash();
+    let after = Top::over(Arc::clone(&before.world)).await;
+    let watched = after.session.watch(WatchFrom::Newest(1)).await;
+    let unsent = watched.expect("watched").moment.unsent;
+    (after, unsent[0].id.clone())
+}
+
+/// It is all that is left to do, and nobody has asked for it again.
+#[tokio::test(start_paused = true)]
+async fn an_unsent_message_is_work_only_from_when_it_is_sent() {
+    let (top, unsent) = with_an_unsent("two").await;
+    assert_eq!(top.session.standing(), standing(true, true, true));
+    pass(3_600).await;
+    assert_eq!(top.told_the_owner().await, []);
+    top.session.send_unsent(&unsent).await.expect("sent");
+    let told = lines(top.told_the_owner().await);
+    assert_eq!(told, [("Finished in 0s".to_owned(), 0)]);
+}
+
+#[tokio::test]
+async fn an_unsent_message_sent_behind_a_command_counts_from_when_it_is_sent() {
+    let (top, unsent) = with_an_unsent("two").await;
+    let asked = top.world.was_asked().len();
+    let command = until_told(&top);
+    top.session.run_shell(&command).await.expect("started");
+    top.session.send_unsent(&unsent).await.expect("sent");
+    tokio::time::pause();
+    pass(65).await;
+    tell_and_wait(&top, asked + 1).await;
+    let (time, _) = took(&top.told_the_owner().await);
+    assert!(time >= Duration::from_secs(65), "{time:?}");
 }
 
 /// An answer that ends no turn yet is one the session still has to read.

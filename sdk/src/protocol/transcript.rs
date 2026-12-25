@@ -371,6 +371,7 @@ impl Transcript {
                 msg_id,
                 content,
                 steered,
+                ..
             } => {
                 if *steered {
                     self.steered.insert(msg_id.clone());

@@ -569,6 +569,7 @@ fn published(
                     text: "hello".to_owned(),
                 }],
                 steered: false,
+                queue_id: None,
             },
         ))
         .expect("publish the index");

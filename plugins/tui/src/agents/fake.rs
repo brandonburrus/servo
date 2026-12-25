@@ -37,6 +37,7 @@ pub(crate) fn said(seq: u64, text: &str) -> Event {
                 text: text.to_owned(),
             }],
             steered: false,
+            queue_id: None,
         },
     )
 }

@@ -281,6 +281,22 @@ async fn a_handle_that_does_not_drive_a_session_refuses_to_run_a_persons_command
     );
 }
 
+/// A handle that keeps no queue says so for each thing a person can do with a message
+/// that waits in one.
+#[tokio::test]
+async fn a_handle_with_no_queue_refuses_to_touch_a_message_in_it() {
+    let id = QueueId::new("queue_1");
+    let refused = [
+        Bare.take_queued(&id).await.map(drop),
+        Bare.drop_queued(&id).await,
+        Bare.send_unsent(&id).await.map(drop),
+    ];
+    for refused in refused {
+        let refused = refused.expect_err("the default does nothing").to_string();
+        assert!(refused.contains("message queue_1"), "{refused}");
+    }
+}
+
 #[test]
 fn a_turn_outcome_names_no_plugin_until_told_one_stopped_it() {
     let outcome = TurnOutcome::new(TurnId::from("turn_1"), TurnReason::Completed, "done");

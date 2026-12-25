@@ -36,6 +36,7 @@ use super::wire::{Incoming, Lane, Outbound, Reader, WireError, encode_refusal, e
 use crate::events::unix_us;
 use crate::replay::{ReplayError, replay};
 use crate::socket::{self, BindError};
+use crate::steer::REMOTE;
 use crate::store::SessionStore;
 
 /// About how many events the newest page holds, for a client that does not say.
@@ -593,14 +594,14 @@ impl Served {
             SendInput::METHOD => self.run(id, params, |sent: SendInput| async move {
                 let _first = turnstile.lock().await;
                 let input = files.input(sent.text, &sent.attachments)?;
-                let turn = session.send(input).await?;
+                let turn = REMOTE.scope((), session.send(input)).await?;
                 files.used(&sent.attachments);
                 Ok(Sent::new(turn))
             }),
             SteerInput::METHOD => self.run(id, params, |sent: SteerInput| async move {
                 let _first = turnstile.lock().await;
                 let input = files.input(sent.text, &sent.attachments)?;
-                let delivery = session.steer(input).await?;
+                let delivery = REMOTE.scope((), session.steer(input)).await?;
                 files.used(&sent.attachments);
                 Ok(match delivery {
                     Delivery::Steered(turn) => Steered::new(DeliveryKind::Steered, turn),

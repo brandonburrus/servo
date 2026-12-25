@@ -910,16 +910,21 @@ pub trait SessionDriver: SessionOps {
     /// One more turn on a session that was already started.
     async fn ask(&self, task: &str) -> Result<String>;
     /// Attached files are checked and kept before either answers, also when it queues.
-    async fn send(&self, input: Input) -> Result<TurnId>;          // Input { text, attachments }
+    async fn send(&self, input: Input) -> Result<TurnId>;          // Input { text, attachments, front }
     async fn steer(&self, input: Input) -> Result<Delivery>;       // default: send, reported Queued
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
     /// The session at one moment (a page of the log, what is under way, what waits for
-    /// an answer, and the queue) and every event after it. Defaults to an error.
+    /// an answer, the queue, and what was not sent) and every event after it. Defaults
+    /// to an error.
     async fn watch(&self, from: WatchFrom) -> Result<Watched>;     // Newest(limit) | After(seq)
     /// The page that ends just before `before`. Defaults to an error.
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
-    /// Take back a message that is still listed as waiting. Defaults to an error.
+    /// Take back a message that is still listed as waiting or unsent. Defaults to an error.
     async fn take_queued(&self, id: &QueueId) -> Result<Input>;
+    /// Drop such a message. Defaults to an error.
+    async fn drop_queued(&self, id: &QueueId) -> Result<()>;
+    /// Send a message left unsent when the session was last open. Defaults to an error.
+    async fn send_unsent(&self, id: &QueueId) -> Result<TurnId>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;

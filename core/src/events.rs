@@ -1075,10 +1075,12 @@ impl Fanout {
                     ));
                 }
             };
+            let (queue, unsent) = record.live.queue();
             let moment = Moment::new(HistoryPage::default(), position)
                 .with_live(record.live.events())
                 .with_waiting(record.live.waiting())
-                .with_queue(record.live.queue());
+                .with_queue(queue)
+                .with_unsent(unsent);
             let watching = Watching {
                 fanout: Arc::clone(self),
                 live: self.live.subscribe(),
@@ -1369,9 +1371,12 @@ impl Watching {
                 dropped: dropped - count,
             });
         }
-        if let Some(queue) = queue {
+        if let Some((queue, unsent)) = queue {
             self.pending.push_back(StreamItem::Event {
-                event: Box::new(Event::transient(TransientPayload::QueueChanged { queue })),
+                event: Box::new(Event::transient(TransientPayload::QueueChanged {
+                    queue,
+                    unsent,
+                })),
                 queued_at_unix_us: None,
             });
         }

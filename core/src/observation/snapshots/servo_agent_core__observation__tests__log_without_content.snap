@@ -49,6 +49,8 @@ expression: log
 2026-05-28T20:26:40.000Z INFO question.requested question_id="q-1" call_id="call-1" multiple=true session_id="sess-1"
 2026-05-28T20:26:40.000Z INFO question.resolved question_id="q-1" outcome="answered" session_id="sess-1"
 2026-05-28T20:26:40.000Z INFO steer.refused turn_id="turn-1" session_id="sess-1"
+2026-05-28T20:26:40.000Z INFO message.queued queue_id="queue_1" chars=8 files=1 steering=true session_id="sess-1"
+2026-05-28T20:26:40.000Z INFO message.withdrawn queue_id="queue_1" why="taken" session_id="sess-1"
 2026-05-28T20:26:40.000Z INFO plugin.event plugin="p" kind="k" session_id="sess-1"
 2026-05-28T20:26:40.000Z INFO session.renamed chars=7 session_id="sess-1"
 2026-05-28T20:26:40.000Z INFO model.changed provider="provider-b" model="model-b" api="chat" session_id="sess-1"

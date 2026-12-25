@@ -286,6 +286,23 @@ impl<'a> Observation<'a> {
                         .collect::<Vec<_>>()
                         .join("\n")
                 }),
+            EventPayload::MessageQueued {
+                queue_id,
+                text,
+                attachments,
+                steering,
+                ..
+            } => new("message.queued", LogLevel::Info)
+                .log("queue_id", queue_id.as_str())
+                .log("chars", text.chars().count() as u64)
+                .log("files", attachments.len() as u64)
+                .log("steering", steering.then_some(true))
+                .content(Some("text"), None, || text.as_str()),
+            EventPayload::MessageWithdrawn { queue_id, why } => {
+                new("message.withdrawn", LogLevel::Info)
+                    .log("queue_id", queue_id.as_str())
+                    .log("why", why.as_str())
+            }
             EventPayload::DeveloperMessage {
                 msg_id, content, ..
             } => new("developer.message", LogLevel::Info)

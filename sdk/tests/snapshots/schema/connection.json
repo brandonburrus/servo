@@ -1146,7 +1146,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 6,
+              "default": 7,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -1327,6 +1327,17 @@
             "msg_id": {
               "$ref": "#/$defs/MsgId"
             },
+            "queue_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/QueueId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the message was queued as, when `message.queued` recorded it. It is no\nlonger queued from here on, and a record of its own would leave a crash\nbetween the two in which the message is sent twice."
+            },
             "steered": {
               "description": "Delivered into a turn that was already running, rather than opening\none. Absent for the message that starts a turn, so a log written before\nsteering existed reads as it always did.",
               "type": "boolean"
@@ -1340,6 +1351,62 @@
             "type",
             "msg_id",
             "content"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "attachments": {
+              "description": "The files that came with it.",
+              "items": {
+                "$ref": "#/$defs/ContentPart"
+              },
+              "type": "array"
+            },
+            "front": {
+              "description": "It went ahead of the turns that waited, rather than behind them.",
+              "type": "boolean"
+            },
+            "queue_id": {
+              "$ref": "#/$defs/QueueId"
+            },
+            "steering": {
+              "description": "It was left for the turn that was running, which reads it at its next round,\nrather than for a turn of its own.",
+              "type": "boolean"
+            },
+            "text": {
+              "description": "As it was typed, redacted.",
+              "type": "string"
+            },
+            "type": {
+              "const": "message.queued",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "queue_id",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "queue_id": {
+              "$ref": "#/$defs/QueueId"
+            },
+            "type": {
+              "const": "message.withdrawn",
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/Withdrawal"
+            }
+          },
+          "required": [
+            "type",
+            "queue_id",
+            "why"
           ],
           "type": "object"
         },
@@ -3009,6 +3076,13 @@
             "type": {
               "const": "queue.changed",
               "type": "string"
+            },
+            "unsent": {
+              "description": "Those left from when the session was last open, which wait for a person.",
+              "items": {
+                "$ref": "#/$defs/UnsentInput"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -3429,6 +3503,13 @@
           "description": "Messages sent and not yet read by the model, in the order they will be.",
           "items": {
             "$ref": "#/$defs/QueuedInput"
+          },
+          "type": "array"
+        },
+        "unsent": {
+          "description": "Messages left unsent when the session was last open, in the order they had.",
+          "items": {
+            "$ref": "#/$defs/UnsentInput"
           },
           "type": "array"
         },
@@ -5781,6 +5862,30 @@
         }
       ]
     },
+    "UnsentInput": {
+      "description": "One message that waited when the session was last open, and that nobody has sent\nsince.\n\nIt stays until a person sends it, takes it back, or drops it: a session that is opened\nagain starts nothing by itself.",
+      "properties": {
+        "attachments": {
+          "description": "The names of the files attached to it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/$defs/QueueId"
+        },
+        "text": {
+          "description": "What it says, redacted.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
     "Usage": {
       "description": "Token counts reported by the provider.\n\n`input_tokens` is the whole prompt, whether or not any of it came from or went\ninto the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say\nhow much of it did, and are part of it rather than added to it.",
       "properties": {
@@ -5901,6 +6006,31 @@
         "running"
       ],
       "type": "object"
+    },
+    "Withdrawal": {
+      "description": "Why a queued message was not sent.",
+      "oneOf": [
+        {
+          "const": "taken",
+          "description": "Somebody took it back, to edit it or to keep it.",
+          "type": "string"
+        },
+        {
+          "const": "dropped",
+          "description": "Somebody dropped it.",
+          "type": "string"
+        },
+        {
+          "const": "refused",
+          "description": "A hook refused it.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "Its turn was interrupted before the message was sent.",
+          "type": "string"
+        }
+      ]
     },
     "WorktreeChoice": {
       "description": "Whether a new session works in a git worktree of its own.",

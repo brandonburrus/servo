@@ -22,6 +22,7 @@ fn log(shape: &str) -> Vec<Event> {
                         text: "hello".to_owned(),
                     }],
                     steered: false,
+                    queue_id: None,
                 },
                 'd' => CommittedPayload::DeveloperMessage {
                     msg_id: MsgId::from(format!("msg_{index}")),
@@ -253,6 +254,7 @@ fn user(content: Vec<ContentPart>) -> EventPayload {
         msg_id: MsgId::from("msg_1"),
         content,
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -293,6 +295,38 @@ fn an_audio_attachment_is_cited_like_the_other_files() {
     assert_eq!(cited_blobs(&message), vec![&blob("aud")]);
 }
 
+/// The message may be read only after a restart, and its files are nowhere else until
+/// then.
+#[test]
+fn a_queued_message_cites_every_file_attached_to_it() {
+    let queued = |attachments| EventPayload::MessageQueued {
+        queue_id: "queue_1".into(),
+        text: "look".to_owned(),
+        attachments,
+        steering: false,
+        front: false,
+    };
+    let message = queued(vec![
+        ContentPart::Image {
+            media_type: "image/png".to_owned(),
+            blob: blob("img"),
+            name: Some("shot.png".to_owned()),
+        },
+        ContentPart::Document {
+            media_type: "application/pdf".to_owned(),
+            blob: blob("pdf"),
+            name: "spec.pdf".to_owned(),
+        },
+    ]);
+    assert_eq!(cited_blobs(&message), vec![&blob("img"), &blob("pdf")]);
+    assert!(cited_blobs(&queued(Vec::new())).is_empty());
+    let withdrawn = EventPayload::MessageWithdrawn {
+        queue_id: "queue_1".into(),
+        why: servo_agent_sdk::Withdrawal::Taken,
+    };
+    assert!(cited_blobs(&withdrawn).is_empty());
+}
+
 #[test]
 fn a_user_message_of_text_alone_cites_nothing() {
     let message = user(vec![ContentPart::Text {
@@ -320,6 +354,7 @@ fn asked() -> CommittedPayload {
             text: "hello".to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -330,6 +365,7 @@ fn steered() -> CommittedPayload {
             text: "use the v2 api".to_owned(),
         }],
         steered: true,
+        queue_id: None,
     }
 }
 

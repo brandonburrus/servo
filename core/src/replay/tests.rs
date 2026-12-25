@@ -149,6 +149,7 @@ impl Seeded {
             msg_id: MsgId::from(msg_id),
             content,
             steered: false,
+            queue_id: None,
         });
     }
 
@@ -1654,9 +1655,10 @@ impl servo_agent_sdk::ModelRequestHook for SteersOnce {
             && let Some(steering) = self.inbox.get()
         {
             steering
-                .offer(crate::steer::Accepted::plain(servo_agent_sdk::Input::new(
-                    "use the v2 api",
-                )))
+                .offer(
+                    crate::steer::Accepted::plain(servo_agent_sdk::Input::new("use the v2 api")),
+                    |_, _| Ok(()),
+                )
                 .expect("the turn is running, so its inbox is open");
         }
         Ok(servo_agent_sdk::ModelRequestAnswer::unchanged())

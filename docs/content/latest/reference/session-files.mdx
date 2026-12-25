@@ -85,6 +85,10 @@ source's plugin state, background jobs, or restore points. The source directory
 is never written, and the log is written whole, so a crash leaves either no fork
 or a complete one.
 
+A fork has no waiting messages. When one waited in the source at the turn the fork
+was cut at, the fork's log ends with a `message.withdrawn` record that says it was
+`dropped`.
+
 ## Resume and recovery
 
 A session has one writer. Opening takes the `lock` before reading or repairing,
@@ -97,6 +101,9 @@ it.
 - A turn left open by a dead process is closed with synthesized events so the
   folded transcript stays valid: tool calls and commands get their missing
   endings before the turn's `turn.finished`.
+- A message that still waited for its turn when the session ended is not sent. The
+  log keeps its text and files in a `message.queued` record, and it stays unsent
+  until a frontend sends, drops, or takes it back.
 - Process groups left in `run/` are checked. If the group is confirmed to be the
   recorded one, it is killed and `command.reaped` records `stopped`; if it
   cannot be confirmed, nothing is signalled and the outcome is `unverified` with

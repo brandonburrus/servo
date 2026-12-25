@@ -490,6 +490,8 @@ pub trait SessionDriver: SessionOps {
     async fn watch(&self, from: WatchFrom) -> Result<Watched>;
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
     async fn take_queued(&self, id: &QueueId) -> Result<Input>;
+    async fn drop_queued(&self, id: &QueueId) -> Result<()>;
+    async fn send_unsent(&self, id: &QueueId) -> Result<TurnId>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
@@ -506,8 +508,9 @@ pub trait SessionHandle: SessionDriver {}
 
 `send` takes an `Input`: the message `text` and any `attachments`. Each
 attachment is a file read with `Attachment::new`; `Input::new(text)` is a
-message with none, and `with_attachments` adds them. The same shape reaches the
-session whether a frontend or a plugin sends it.
+message with none, and `with_attachments` adds them. `with_front(true)` puts a
+message that has to wait ahead of the ones already queued. The same shape reaches
+the session whether a frontend or a plugin sends it.
 
 `dir` is the session's own directory in the store, which holds its log and the
 host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`
@@ -588,8 +591,9 @@ returns `Error::Reentrant`.
 `Watched { moment, events }`. The `Moment` holds a `page` of the newest committed
 events, the reply and command output still arriving (`live`), approvals,
 permission questions, and other questions nobody has answered (`waiting`), messages
-the model has not read (`queue`), and the `position` of the last committed event. `events` continues from
-that moment, with nothing missed and nothing repeated.
+the model has not read (`queue`), messages left from before (`unsent`), and the
+`position` of the last committed event. `events` continues from that moment, with
+nothing missed and nothing repeated.
 
 `page`, `waiting`, and `live` hold ordinary events, so a surface folds them as it
 folds the stream. Apply `page` first, then any `waiting` event the page does not
@@ -606,16 +610,23 @@ longer. After a long absence `WatchFrom::After(seq)` can therefore start later t
 `seq + 1`. Read the events between with `history`.
 
 `take_queued(id)` takes back a message named in `queue`, with its text as it was
-typed and its files. A message the session has started on is no longer in `queue`
-and is refused, so it is either edited or run.
+typed and its files, and `drop_queued(id)` drops one. A message the session has
+started on is no longer in `queue` and is refused, so it is either edited or run.
+
+`unsent` holds the messages that still waited when the session was last open, as
+`UnsentInput` values with an `id`, a `text`, and the names of the `attachments`. The
+session never sends one by itself. `send_unsent(id)` sends it, `take_queued(id)` and
+`drop_queued(id)` work on it as well, and its text is the redacted text of the log.
+When a file of one can no longer be read, sending it or taking it back is an error,
+and it stays until it is dropped.
 
 `activity` answers without waiting: `busy` while a turn or a person's command runs,
 a turn is queued, or the session is ending; `ended` once its hooks have run and its
 log is closed; `turn_ms`, how long the current turn has run; and `last`, a shared
 `Arc<TurnOutcome>` of the turn that ended last. `title` is what a session listing shows.
 
-Test and custom handles inherit defaults: `watch`, `history`, and `take_queued`
-return an `Invalid` error, `activity` is idle, and `title` is `None`.
+Test and custom handles inherit defaults: `watch`, `history`, `take_queued`,
+`drop_queued`, and `send_unsent` return an `Invalid` error, `activity` is idle, and `title` is `None`.
 
 `reload` is the explicit refresh behind `/reload`: it is refused while a turn is
 running, rebuilds config, plugins, prompt, dispatcher, provider, executor,

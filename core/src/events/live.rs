@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{
     ApprovalId, CallId, Event, EventPayload, PermissionId, QuestionId, QueuedInput,
-    TransientPayload,
+    TransientPayload, UnsentInput,
 };
 use tokio::time::Instant;
 
@@ -32,6 +32,8 @@ pub(super) struct Live {
     waiting: Vec<(Request, Arc<Event>)>,
     /// Messages nobody has read.
     queue: Vec<QueuedInput>,
+    /// Those that wait for a person to send them.
+    unsent: Vec<UnsentInput>,
     /// When the turn that is running started.
     turn_since: Option<Instant>,
 }
@@ -105,7 +107,10 @@ impl Live {
             }
             TransientPayload::ToolOutput { call_id, data } => self.wrote(call_id, false, data),
             TransientPayload::ShellOutput { shell_id, data } => self.wrote(shell_id, true, data),
-            TransientPayload::QueueChanged { queue } => self.queue.clone_from(queue),
+            TransientPayload::QueueChanged { queue, unsent } => {
+                self.queue.clone_from(queue);
+                self.unsent.clone_from(unsent);
+            }
             _ => {}
         }
     }
@@ -177,9 +182,9 @@ impl Live {
         Some(u64::try_from(ran.as_millis()).unwrap_or(u64::MAX))
     }
 
-    /// The messages nobody has read.
-    pub(super) fn queue(&self) -> Vec<QueuedInput> {
-        self.queue.clone()
+    /// The messages nobody has read, and those that wait for a person to send them.
+    pub(super) fn queue(&self) -> (Vec<QueuedInput>, Vec<UnsentInput>) {
+        (self.queue.clone(), self.unsent.clone())
     }
 }
 

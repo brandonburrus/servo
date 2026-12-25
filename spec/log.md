@@ -21,6 +21,10 @@
 - [Start and resume options](tech/starting-sessions.md) (`F169`) are delivered, with `servo worktree ls|rm`, `trust ls` and
   `revoke`, `mcp enable|disable`, `usage --here`, and `permissions check` of [`F170`](tech/surfaces.md#cli-surface). The owner
   approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).
+- [Messages that wait](tech/sessions.md#messages-that-wait) are in the log from the moment they are queued, and so is what
+  becomes of them (`F136`). What a stop or a crash left waiting is listed as unsent when the session is opened again, and never
+  starts by itself. The [event schema](tech/protocols.md#event-schema) is version 7, so an older Servo refuses such a session instead
+  of leaving the messages out.
 - A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
   connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
   The hint under it no longer prints a password or query key written into `base_url`.

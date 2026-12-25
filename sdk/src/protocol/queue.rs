@@ -47,3 +47,64 @@ impl QueuedInput {
         with_attachments => attachments: Vec<String>,
     );
 }
+
+/// One message that waited when the session was last open, and that nobody has sent
+/// since.
+///
+/// It stays until a person sends it, takes it back, or drops it: a session that is opened
+/// again starts nothing by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct UnsentInput {
+    pub id: QueueId,
+    /// What it says, redacted.
+    pub text: String,
+    /// The names of the files attached to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+}
+
+impl UnsentInput {
+    /// The message `id`, which says `text`.
+    #[must_use]
+    pub fn new(id: QueueId, text: impl Into<String>) -> Self {
+        Self {
+            id,
+            text: text.into(),
+            attachments: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_attachments => attachments: Vec<String>,
+    );
+}
+
+/// Why a queued message was not sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Withdrawal {
+    /// Somebody took it back, to edit it or to keep it.
+    Taken,
+    /// Somebody dropped it.
+    Dropped,
+    /// A hook refused it.
+    Refused,
+    /// Its turn was interrupted before the message was sent.
+    Interrupted,
+}
+
+impl Withdrawal {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Taken => "taken",
+            Self::Dropped => "dropped",
+            Self::Refused => "refused",
+            Self::Interrupted => "interrupted",
+        }
+    }
+}

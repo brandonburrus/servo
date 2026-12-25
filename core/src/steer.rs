@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use servo_agent_sdk::{ContentPart, Input, QueueId, Result, TurnId};
+use servo_agent_sdk::{ContentPart, Error, Input, QueueId, Result, TurnId, Withdrawal};
 
 use crate::attention::Moment;
 use crate::queue::Board;
@@ -28,10 +28,18 @@ pub(crate) struct Accepted {
     pub(crate) input: Input,
     /// The parts citing its files, checked and stored before it was accepted.
     pub(crate) files: Vec<ContentPart>,
-    /// What a surface is told it waits as, once it does.
-    pub(crate) listed: Option<QueueId>,
+    /// What it waits as, in the log and for a surface, once it does.
+    pub(crate) queue_id: Option<QueueId>,
     /// When its owner sent it, for input that is theirs.
     pub(crate) sent: Option<Moment>,
+    /// It came over a connection, so its sender is told that it is safe.
+    pub(crate) remote: bool,
+}
+
+tokio::task_local! {
+    /// Set while the session is handed a message that came over a connection, which is
+    /// then in the log before its sender is answered even when it does not have to wait.
+    pub(crate) static REMOTE: ();
 }
 
 impl Accepted {
@@ -40,8 +48,9 @@ impl Accepted {
         Self {
             input,
             files: Vec::new(),
-            listed: None,
+            queue_id: None,
             sent: None,
+            remote: false,
         }
     }
 
@@ -49,6 +58,7 @@ impl Accepted {
     pub(crate) fn from_owner(input: Input) -> Self {
         Self {
             sent: Some(Moment::now()),
+            remote: REMOTE.try_with(|()| ()).is_ok(),
             ..Self::plain(input)
         }
     }
@@ -87,6 +97,16 @@ enum Inbox {
     },
 }
 
+/// Why an input was not left for the running turn.
+#[derive(Debug, PartialEq)]
+pub(crate) enum NotTaken {
+    /// No turn is taking input. It is handed back, so the caller can queue it as a turn
+    /// of its own without having kept a copy.
+    Shut(Box<Accepted>),
+    /// It could not be written to the log.
+    Unlogged(Error),
+}
+
 impl Steering {
     /// The same inbox, refusing an input `check` does not admit.
     pub(crate) fn checking(mut self, check: Check) -> Self {
@@ -99,25 +119,30 @@ impl Steering {
         let _ = self.board.set(board);
     }
 
-    /// Take back the input listed as `id`, when the turn has not read it.
-    pub(crate) fn take(&self, id: &QueueId) -> Option<Accepted> {
-        self.remove(|pending| {
+    /// Take the input listed as `id` away and record `why`, when the turn has not read it.
+    pub(crate) fn withdraw(&self, id: &QueueId, why: Withdrawal) -> Option<Accepted> {
+        let find = |pending: &VecDeque<Accepted>| {
             pending
                 .iter()
-                .position(|input| input.listed.as_ref() == Some(id))
-        })
+                .position(|input| input.queue_id.as_ref() == Some(id))
+        };
+        self.remove(find, |board| board.withdrawn(id, why))
     }
 
     /// Take an input out of the inbox and off the list, so that what is listed can
     /// always be taken back.
-    fn remove(&self, find: impl FnOnce(&VecDeque<Accepted>) -> Option<usize>) -> Option<Accepted> {
+    fn remove(
+        &self,
+        find: impl FnOnce(&VecDeque<Accepted>) -> Option<usize>,
+        strike: impl FnOnce(&Board),
+    ) -> Option<Accepted> {
         let mut inbox = self.inbox();
         let Inbox::Open { pending, .. } = &mut *inbox else {
             return None;
         };
         let taken = find(pending).and_then(|at| pending.remove(at))?;
-        if let (Some(board), Some(id)) = (self.board.get(), &taken.listed) {
-            board.settled(id);
+        if let Some(board) = self.board.get() {
+            strike(board);
         }
         Some(taken)
     }
@@ -148,15 +173,20 @@ impl Steering {
 
     /// Leave `input` for the running turn, and name the turn that will read it.
     ///
-    /// A shut inbox hands the input back, so the caller can queue it as a turn of
-    /// its own without having kept a copy.
-    pub(crate) fn offer(&self, input: Accepted) -> Result<TurnId, Accepted> {
+    /// `record` writes it down first, with the inbox held, so the turn reads nothing that
+    /// is not in the log and nothing is logged as steered that the inbox did not take.
+    pub(crate) fn offer(
+        &self,
+        mut input: Accepted,
+        record: impl FnOnce(&TurnId, &mut Accepted) -> Result<()>,
+    ) -> Result<TurnId, NotTaken> {
         match &mut *self.inbox() {
             Inbox::Open { turn, pending } => {
+                record(turn, &mut input).map_err(NotTaken::Unlogged)?;
                 pending.push_back(input);
                 Ok(turn.clone())
             }
-            Inbox::Closed => Err(input),
+            Inbox::Closed => Err(NotTaken::Shut(Box::new(input))),
         }
     }
 
@@ -166,7 +196,7 @@ impl Steering {
         match &*self.inbox() {
             Inbox::Open { pending, .. } => pending
                 .front()
-                .map(|input| (input.input.text.clone(), input.listed.clone())),
+                .map(|input| (input.input.text.clone(), input.queue_id.clone())),
             Inbox::Closed => None,
         }
     }
@@ -174,9 +204,14 @@ impl Steering {
     /// Take the oldest input for the turn, if it is still the one listed as `id`: a
     /// person may have taken that one back since [`next`](Self::next) named it.
     pub(crate) fn read(&self, id: Option<&QueueId>) -> Option<Accepted> {
-        self.remove(|pending| {
+        let find = |pending: &VecDeque<Accepted>| {
             let input = pending.front()?;
-            (input.listed.as_ref() == id).then_some(0)
+            (input.queue_id.as_ref() == id).then_some(0)
+        };
+        self.remove(find, |board| {
+            if let Some(id) = id {
+                board.settled(id);
+            }
         })
     }
 

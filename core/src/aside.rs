@@ -141,6 +141,8 @@ impl AsideSeed {
             &StoredLog::from_slice(&kept),
             ResumeFindings::default(),
         );
+        // What waits is the original's to send.
+        session.left().messages.clear();
         session.set_redaction(seed.redaction);
         session.set_context_policy(seed.context_policy);
         if seed.tools_disabled {

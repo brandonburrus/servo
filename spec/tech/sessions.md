@@ -21,7 +21,7 @@ The `SessionHandle` trait is the only way to drive a session. The TUI, the headl
 `SessionHandle` itself declares nothing: it is the name for three traits, each built on the one before. `SessionRef` is what a session is
 (`id`, `depth`, `model`, `cwd`, `dir`, `plugin_dir`, `title`, `activity`, `reasoning`, `approval_report`). `SessionOps` is what a command in a
 session asks for (`spawn`, `rename`, `context`, `edit_context`, `ask_summarizer`, `elicit`, `fire_hook`). `SessionDriver` is what a
-frontend drives with (`ask`, `send`, `steer`, `take_queued`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `set_reasoning`, `set_model`, `reload`, `run_shell`,
+frontend drives with (`ask`, `send`, `steer`, `take_queued`, `drop_queued`, `send_unsent`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `set_reasoning`, `set_model`, `reload`, `run_shell`,
 `resolve_approval`, `resolve_question`), plus two read-only reports of a session as it is: `system_prompt` and `inspect`. `resolve_question` drives the separate question
 plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pending
 `QuestionId` with a `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) only on the driven handle,
@@ -229,6 +229,25 @@ The prompt blob goes out before the first request of the run, so the hash the lo
 
 Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. Results are matched by id and occurrence, in order, because a provider may reuse an id inside one turn. Recovery tests exercise this invariant; broader property coverage is tracked on the roadmap.
 
+## Messages that wait
+
+A message that has to wait is in the log from the moment its sender is told that it was taken
+([`message.queued`](protocols.md#event-schema)), and what becomes of it is there too. `core/src/queue.rs` keeps the
+list and writes the records.
+
+- **What still waited when a session ended is unsent.** Reading the log finds each `message.queued`
+  that no `user.message` and no `message.withdrawn` names. `resume` lists them apart from the queue, in
+  the order they would have been read, and starts none. They are in `Moment.unsent` and in
+  `queue.changed`, and `SessionRef::standing()` does not count them as queued.
+- **A person decides about each one.** `take_queued` gives it back with its files, `drop_queued` drops it, and
+  `send_unsent` sends it, behind the running turn if there is one. All three name it by its ID, and
+  `take_queued` and `drop_queued` work on a queued message as well. A message whose file can no longer be
+  read stays unsent and can still be dropped. Its text is the redacted text of the log.
+- **Interrupting is a decision, and ending is not.** A turn that the owner interrupts before its message is
+  recorded, while the provider's key is fetched or its hooks run, withdraws the message. A session
+  that ends at that moment leaves it unsent.
+- **An [ephemeral fork](#ephemeral-forks) has none.** They belong to the session it was made from.
+
 ## Forks
 
 Today a fork shares its source's folder. [Fork worktrees](fork-worktrees.md) plans one of its own
@@ -263,7 +282,7 @@ a resume resolves one.
   rewrites are the copied `session.created` and `tool.finished.output_path` (and
   `shell.finished.output_path`): a path into the source's `outputs/` names the
   fork's copy instead. Every blob a kept
-  record cites (including each file a kept `user.message` attached, which only that message cites; a file a hook adds to a request lives in the `messages_blob` that request cites, which is copied and not opened, so the fork would not hold it), the blob each kept `model.request` names by `system_prompt_sha256`
+  record cites (including each file a kept `user.message` or `message.queued` attached, which only they cite; a file a hook adds to a request lives in the `messages_blob` that request cites, which is copied and not opened, so the fork would not hold it), the blob each kept `model.request` names by `system_prompt_sha256`
   (a hook can have replaced the prompt the session opened with), and every saved
   output a kept record names is copied into the fork,
   owner-only and never over an existing file, so `$SESSION/outputs/bash-<n>.txt` in a
@@ -275,7 +294,10 @@ a resume resolves one.
   Question history is copied as records, and a question the copied prefix left
   pending gets a `question.resolved{outcome: "cancelled"}` in the fork's log after the
   copied records, so a fork never reopens a question its source was still waiting on;
-  the source is left untouched ([ADR-0035](../adr/0035-owner-questions.md)).
+  the source is left untouched ([ADR-0035](../adr/0035-owner-questions.md)). A
+  [message that waited](#messages-that-wait) at the cut gets a
+  `message.withdrawn{why: "dropped"}` there for the same reason, also when its source
+  has read it since: the fork has neither it nor its turn.
   Copied `child.spawned` records stay as history: a child still resumes through its
   own `parent_id`, which names the source, and a resume of the fork does not settle
   it ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)), because only the

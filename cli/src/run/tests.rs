@@ -353,6 +353,7 @@ fn indexed_session(store: &SessionStore) -> (servo_agent_sdk::SessionId, std::pa
                     text: "hello".to_owned(),
                 }],
                 steered: false,
+                queue_id: None,
             },
         ))
         .expect("publish the index");

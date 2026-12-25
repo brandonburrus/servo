@@ -119,8 +119,8 @@ those payloads separately and cites them by address.
   `reply_sha256`. Logs written by schema v1 through v3 cite a parsed-reply blob
   instead, which still reads.
 - A file attached to a message is checked and written to `blobs/<sha256>` before
-  the `user.message` that cites it commits, so a refused file leaves the log as
-  it was. A resumed session reads each file back by its hash the first time a
+  the `message.queued` or `user.message` that cites it commits, so a refused file
+  leaves the log as it was. A resumed session reads each file back by its hash the first time a
   request cites it and refuses one that no longer matches. A fork copies the
   files its kept messages cite.
 - A shell result larger than the inline limits is streamed to

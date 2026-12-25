@@ -11,8 +11,8 @@ use crate::protocol::{
     AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect,
     Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation, PermissionAccess,
     PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
-    ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput, ReasoningEffort, ReasoningField,
-    ServedBy, ToolCall, Usage, id_type,
+    ProviderOpaque, QuestionId, QuestionOutcome, QueueId, QueuedInput, ReasoningEffort,
+    ReasoningField, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, id_type,
 };
 
 id_type! {
@@ -729,7 +729,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 6;
+pub const EVENT_SCHEMA_VERSION: u32 = 7;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1066,7 +1066,12 @@ pub enum TransientPayload {
     /// Broadcast only: the messages that wait to be read, whole, each time the list
     /// changes.
     #[serde(rename = "queue.changed")]
-    QueueChanged { queue: Vec<QueuedInput> },
+    QueueChanged {
+        queue: Vec<QueuedInput>,
+        /// Those left from when the session was last open, which wait for a person.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unsent: Vec<UnsentInput>,
+    },
     /// Broadcast only: the session needs its owner, stopped with an error, or has
     /// finished. A session with nobody to tell, such as a headless run's, sends none.
     #[serde(rename = "session.attention")]
@@ -1248,6 +1253,38 @@ event_payload! {
         /// steering existed reads as it always did.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         steered: bool,
+        /// What the message was queued as, when `message.queued` recorded it. It is no
+        /// longer queued from here on, and a record of its own would leave a crash
+        /// between the two in which the message is sent twice.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        queue_id: Option<QueueId>,
+    },
+    /// A person's message that the model has not read. It is written before its sender
+    /// is told that the session has it, so it outlives the process.
+    ///
+    /// The message waits until a `user.message` names its `queue_id` or a
+    /// `message.withdrawn` does. When the log ends before that, it was never sent, and
+    /// opening the session again does not send it. Sending it then, while a turn runs,
+    /// queues it again under the same id, which moves it to where it waits from now on.
+    MessageQueued("message.queued") {
+        queue_id: QueueId,
+        /// As it was typed, redacted.
+        text: String,
+        /// The files that came with it.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        attachments: Vec<ContentPart>,
+        /// It was left for the turn that was running, which reads it at its next round,
+        /// rather than for a turn of its own.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        steering: bool,
+        /// It went ahead of the turns that waited, rather than behind them.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        front: bool,
+    },
+    /// A queued message left the queue without being sent.
+    MessageWithdrawn("message.withdrawn") {
+        queue_id: QueueId,
+        why: Withdrawal,
     },
     /// A steered input was refused by a `user_message` hook before it was
     /// committed. The surface drops that input from its steering dock; what was

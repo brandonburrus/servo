@@ -23,7 +23,7 @@ use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
     ContextInfo, DEFAULT_MAX_DEPTH, Event, ModelRole, PermissionId, PermissionMode, QuestionId,
     QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits,
-    StoppedBy, TurnId, TurnReason,
+    StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 use async_trait::async_trait;
 
@@ -643,14 +643,32 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot read its history".to_owned(),
         ))
     }
-    /// Take back a message that is queued and not yet read, with its files.
+    /// Take back a message that is queued and not yet read, or unsent, with its files.
     ///
-    /// [`Moment::queue`] and the `queue.changed` event name what can be taken. One the
-    /// session has started on is refused, so a message is either edited or run, never
-    /// both.
+    /// [`Moment::queue`], [`Moment::unsent`], and the `queue.changed` event name what can
+    /// be taken. One the session has started on is refused, so a message is either edited
+    /// or run, never both. An unsent one comes back as the log has it, which is redacted.
     async fn take_queued(&self, id: &QueueId) -> Result<crate::Input> {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot take back message {id}"
+        )))
+    }
+    /// Drop a message that is queued and not yet read, or unsent.
+    ///
+    /// It is refused as [`take_queued`](Self::take_queued) is, and works for an unsent
+    /// message whose files cannot be read any more.
+    async fn drop_queued(&self, id: &QueueId) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot drop message {id}"
+        )))
+    }
+    /// Send a message of [`Moment::unsent`], as [`send`](Self::send) sends a new one.
+    ///
+    /// One that is refused, because the model does not take its files for example, stays
+    /// unsent.
+    async fn send_unsent(&self, id: &QueueId) -> Result<TurnId> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot send message {id}"
         )))
     }
     /// The folded log as it stands: the transcript, the turns, and the warnings.
@@ -1106,6 +1124,9 @@ pub struct Moment {
     pub waiting: Vec<Event>,
     /// Messages sent and not yet read by the model, in the order they will be.
     pub queue: Vec<QueuedInput>,
+    /// Messages left unsent when the session was last open, in the order they had.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsent: Vec<UnsentInput>,
     /// The `seq` of the last committed event, which is where to ask from again.
     pub position: u64,
 }
@@ -1125,6 +1146,7 @@ impl Moment {
         with_live => live: Vec<Event>,
         with_waiting => waiting: Vec<Event>,
         with_queue => queue: Vec<QueuedInput>,
+        with_unsent => unsent: Vec<UnsentInput>,
     );
 }
 

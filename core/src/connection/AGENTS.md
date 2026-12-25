@@ -27,6 +27,9 @@ in a host of their own (`F136`), so the tests are the only clients.
 - **Calls are polled once in arrival order, then concurrently.** That first poll is what
   keeps them in order, so nothing may be awaited before the session is asked. `send`
   and `steer` do have to, to keep a file, so they queue at `Served::turnstile` first.
+- **A message from a client is handed over inside `steer::REMOTE`.** That is how the
+  session knows to have it in the log before the answer, also when it does not have to
+  wait. A new call that sends one needs the same.
 - **A slash command runs in a task of its own** and outlives its client. It reaches the
   client only through `Link`, which answers "nobody" once the client has left. `reload`
   has a task of its own too, since it changes what every client is told. Other calls are
