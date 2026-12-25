@@ -1039,6 +1039,36 @@ async fn a_file_allowed_for_the_session_is_not_asked_about_again() {
     assert_eq!(approved[2], ["/guarded/a"]);
 }
 
+/// The answer is kept, but the command is not run a second time for a turn that is over.
+#[tokio::test]
+async fn an_interrupted_turn_runs_nothing_again_for_a_file_that_was_allowed() {
+    let log = Log::default();
+    let guard = Guard::refusing(&["/guarded/a"]);
+    let asks = guarding(&[("/guarded/**", PermissionVerdict::Ask)]);
+    let executor = Arc::new(guard.clone());
+    let mut session = session_over(executor, &["echo ran"], &asks, asking(), &log);
+    let owner = session.approvals();
+    let cancel = CancellationToken::new();
+
+    let answering = async {
+        let id = log.question(0).await;
+        owner
+            .resolve_permission(&id, PermissionAnswer::Once)
+            .expect("pending");
+        cancel.cancel();
+    };
+    let (turn, ()) = tokio::join!(session.send("go", &cancel), answering);
+
+    assert_eq!(turn.expect("the turn ends").reason, TurnReason::Interrupted);
+    assert_eq!(
+        log.answers(),
+        [(PermissionDecision::Once, ApprovalBy::User, None)]
+    );
+    assert_eq!(guard.approved().len(), 1, "only the run that was stopped");
+    let results = log.results();
+    assert!(results[0].1.contains("Not run again"), "{results:?}");
+}
+
 /// The policy that answers a sandbox rerun with nobody there says nothing about
 /// a file the owner's entries guard.
 #[tokio::test]
