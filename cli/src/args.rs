@@ -409,6 +409,8 @@ pub(crate) struct UsageArgs {
     /// `--session`: one session, by a unique prefix of its id. Without it the
     /// report covers the session this command runs inside, if any, else all.
     pub(crate) session: Option<String>,
+    /// `--here`: the sessions of this project alone.
+    pub(crate) here: bool,
     /// `--since`: count only requests sent on this UTC day or later.
     pub(crate) since: Option<Day>,
     pub(crate) json: bool,
@@ -1810,6 +1812,7 @@ pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut args = UsageArgs {
         session: None,
+        here: false,
         since: None,
         json: false,
     };
@@ -1817,6 +1820,7 @@ pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Usage)),
             Long("json") => args.json = true,
+            Long("here") => args.here = true,
             Long("session") => {
                 let id = parser.value()?.into_string().map_err(|_| {
                     Fail::new("a session id has to be text", "see servo session ls")
@@ -1851,6 +1855,12 @@ pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             }
             other => return Err(other.unexpected().into()),
         }
+    }
+    if args.here && args.session.is_some() {
+        return Err(Fail::new(
+            "--here reports on a project, and --session on one session",
+            "pass one of them",
+        ));
     }
     Ok(Command::Usage(args))
 }
@@ -2281,6 +2291,8 @@ Options:
   --session <id>   One session, by a unique prefix of its id. Without it, the
                    session this command runs inside (SERVO_SESSION_ID) when
                    there is one, else every stored session, children included
+  --here           The sessions of this repository and its worktrees, children
+                   included, or of this directory outside Git
   --since <date>   Count only requests sent on this UTC day or later, written
                    YYYY-MM-DD
   --json           Write one JSON object (schema_version, scope, rows, total,

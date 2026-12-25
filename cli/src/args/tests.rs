@@ -689,6 +689,7 @@ fn every_skill_help_topic_is_reachable() {
 fn usage(session: Option<&str>, since: Option<&str>, json: bool) -> Command {
     Command::Usage(UsageArgs {
         session: session.map(str::to_owned),
+        here: false,
         since: since.map(|day| Day::parse(day).expect("a valid day")),
         json,
     })
@@ -2989,6 +2990,25 @@ fn a_time_limit_in_any_other_form_is_refused() {
     let fail = parse_args(&["run", "do it", "--max-time"]).unwrap_err();
     assert!(
         fail.message().contains("takes a time"),
+        "{}",
+        fail.message()
+    );
+}
+
+#[test]
+fn usage_of_a_project_is_not_usage_of_a_session() {
+    for argv in [&["usage", "--here"][..], &["usage", "--here", "--json"][..]] {
+        assert!(
+            matches!(
+                parse_args(argv).unwrap(),
+                Command::Usage(UsageArgs { here: true, .. })
+            ),
+            "{argv:?}"
+        );
+    }
+    let fail = parse_args(&["usage", "--here", "--session", "01A"]).unwrap_err();
+    assert!(
+        fail.message().contains("pass one of them"),
         "{}",
         fail.message()
     );

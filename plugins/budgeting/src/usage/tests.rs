@@ -2063,3 +2063,22 @@ fn the_public_tally_and_report_accessors_expose_every_figure() {
     assert_eq!(figures.cache_hit_rate(), Some(0.4));
     assert!(figures.cost_usd().is_some());
 }
+
+#[test]
+fn a_projects_report_names_its_folder_in_the_first_line_and_the_json() {
+    let mut report = simple_report();
+    assert!(report.to_json()["scope"].get("root").is_none());
+
+    report.heading = Heading::Here {
+        root: "/work/servo\u{1b}".to_owned(),
+    };
+    let first = report.render_text(draw).lines().next().map(str::to_owned);
+    assert_eq!(
+        first.as_deref(),
+        Some("Usage across 3 sessions in /work/servo\\u{1b}")
+    );
+    let scope = &report.to_json()["scope"];
+    assert_eq!(scope["kind"], "here");
+    assert_eq!(scope["root"], "/work/servo\u{1b}");
+    assert_eq!(scope["session"], serde_json::Value::Null);
+}
