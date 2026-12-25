@@ -2,6 +2,12 @@
 
 ## 2026-12-25
 
+- [Further start options](tech/starting-sessions.md#further-options) are built (`F172`). The owner approved the event
+  `session.read_only` for `--read-only`, and `attachments` and `notice` on `FrontendStart` for `--attach` and `--simple`.
+  The placeholder of [terminal attachments](tech/terminal-attachments.md) came with `--attach`; the ways to attach in an open
+  terminal remain (`S229`).
+- The owner decided that `--read-only` starts with a warning, not a refusal, where no sandbox can
+  [enforce it](tech/starting-sessions.md#--read-only), which includes Linux.
 - Placeholder plugin crates hold the crates.io names for ACP, auto-merge, automations, and workflows
   ([crate map](ARCHITECTURE.md#workspace-and-crates)). They have no functionality, and the owner chose to
   publish them with the next release.

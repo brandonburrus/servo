@@ -249,13 +249,16 @@ impl Input {
 
     /// Take what the editor made of the line, as a step of its own.
     pub(crate) fn edited(&mut self, text: String) {
+        let was = self.draft();
         if self.vim.is_none() {
-            return self.replace(text);
+            self.replace(text);
+            return self.mark_files(was);
         }
         self.keep_change();
         self.commit();
         // Only what differs is the step's, which is where undoing it goes. What was pasted is
-        // plain text now, so it differs whatever it says.
+        // plain text now, so it differs whatever it says, and so does the label of a file until
+        // it is marked again.
         let first = self
             .pastes
             .first()
@@ -280,6 +283,7 @@ impl Input {
             self.splice(start, until, new);
         }
         self.cursor = self.text.len();
+        self.mark_files(was);
         self.commit();
         let cursor = self.cursor;
         if let Some(vim) = &mut self.vim {
@@ -650,7 +654,7 @@ impl Input {
         }
         // A count is one keystroke away from more text than there is memory for.
         let held = clip.pastes.iter().filter_map(|paste| paste.held.as_ref());
-        let bytes = clip.text.len() + 1 + held.map(|held| held.len()).sum::<usize>();
+        let bytes = clip.text.len() + 1 + held.map(|held| held.bytes().len()).sum::<usize>();
         let count = count.min((HELD_BYTES / bytes).max(1));
         let line_break = Clip {
             text: "\n".to_owned(),
@@ -829,7 +833,7 @@ impl Input {
         let shown: HashSet<*const u8> = self
             .pastes
             .iter()
-            .filter_map(|paste| paste.held.as_ref().map(|held| held.as_ptr()))
+            .filter_map(|paste| paste.held.as_ref().map(|held| held.bytes().as_ptr()))
             .collect();
         let mut kept = vim.hands.kept();
         loop {
@@ -842,8 +846,8 @@ impl Input {
                 .chain([&kept.register])
                 .map(|clip| {
                     let held = clip.pastes.iter().filter_map(|paste| paste.held.as_ref());
-                    let held = held.filter(|held| counted.insert(held.as_ptr()));
-                    clip.text.len() + held.map(|held| held.len()).sum::<usize>()
+                    let held = held.filter(|held| counted.insert(held.bytes().as_ptr()));
+                    clip.text.len() + held.map(|held| held.bytes().len()).sum::<usize>()
                 })
                 .sum();
             let full = bytes > vim.room;

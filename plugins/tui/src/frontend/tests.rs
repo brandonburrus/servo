@@ -1972,7 +1972,11 @@ async fn deliver(
 ) -> Result<Option<EventStream>> {
     let wire = shared.app().wire(&line);
     driven(shared, session, caps, monitor, |attended| {
-        attended.send_placed(Outgoing::Prompt { line, wire });
+        attended.send_placed(Outgoing::Prompt {
+            line,
+            wire,
+            files: Vec::new(),
+        });
     })
     .await
 }
@@ -3081,6 +3085,7 @@ pub(super) fn hold(shared: &Shared, text: &str) {
         draft: crate::input::Draft {
             text: text.to_owned(),
             pasted: Vec::new(),
+            ..Default::default()
         },
         alternate: false,
     });

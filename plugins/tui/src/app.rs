@@ -852,6 +852,9 @@ pub(crate) struct SteeredLine {
     /// What was typed, which the committed message may differ from once redaction
     /// and hooks have been through it.
     pub(crate) text: String,
+    /// The same without the label of any file attached to it, which is what the turn
+    /// commits.
+    pub(crate) words: String,
 }
 
 /// What a keypress asked the surface to do next.
@@ -1394,6 +1397,11 @@ pub(crate) struct App {
     /// The files the line just handed to the frontend named, to follow it to the
     /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
     attached: Option<String>,
+    /// The words of that line and the files attached to it, when it has any: set and taken
+    /// with [`App::attached`].
+    carried: Option<(String, Vec<servo_agent_sdk::Attachment>)>,
+    /// What stays on screen about this start of the surface, whichever session is shown.
+    pub(crate) notice: Option<String>,
     /// Where the line just submitted typed the name of a skill, for the row
     /// that echoes it.
     skill_marks: Vec<Range<usize>>,
@@ -1576,6 +1584,8 @@ impl App {
             files: Index::default(),
             protected: Vec::new(),
             attached: None,
+            carried: None,
+            notice: None,
             skill_marks: Vec::new(),
             unsent: None,
             sending: None,
@@ -1664,6 +1674,7 @@ impl App {
         self.edit_with(hands);
         self.unsent = from.unsent.take();
         self.sending = from.sending.take();
+        self.notice = from.notice.take();
         self.closed = from.closed;
         // Whoever is asked whether to leave is asked still.
         self.leave = from.leave;
@@ -2276,6 +2287,10 @@ impl App {
         let hides = !self.input.held().is_empty();
         let draft = self.input.take_draft();
         let line = Line { draft, alternate };
+        if line.is_command() && !line.draft.files.is_empty() {
+            self.keeps_its_files(line.draft);
+            return Action::None;
+        }
         // A command that has text behind a placeholder in it is not run on the Enter that
         // would have sent it: the line comes back with the text in full, so what runs is
         // what was read. Text pasted from a page is not always the text the page showed,
@@ -2307,6 +2322,15 @@ impl App {
         self.seen |= !line.is_command();
         self.waiting.push(line);
         Action::None
+    }
+
+    /// Put back a line that cannot carry the files on it, which only a message does.
+    fn keeps_its_files(&mut self, draft: Draft) {
+        self.warning(
+            "A command line cannot carry a file",
+            "remove the file, or send the line as a message",
+        );
+        self.input.restore_ahead(draft);
     }
 
     /// What the next line that was held asks for, once it can go. `idle` is whether the
@@ -2350,7 +2374,6 @@ impl App {
         // follow the line to the session. The line itself stays as typed: it is
         // what the history keeps and what the docks show.
         let named = mention::attach(&draft, &self.workspace, &self.protected);
-        self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
         let mut skills: Vec<String> = Vec::new();
         self.skill_marks.clear();
         for (range, name) in crate::menu::inline_skills(&draft, &self.candidates) {
@@ -2359,6 +2382,14 @@ impl App {
                 skills.push(name);
             }
         }
+        if !skills.is_empty() && !draft.files.is_empty() {
+            self.sending = None;
+            self.skill_marks.clear();
+            self.keeps_its_files(draft);
+            return Action::None;
+        }
+        self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
+        self.carried = (!draft.files.is_empty()).then(|| (draft.words(), draft.attachments()));
         let line = draft.text;
         if !named.warnings.is_empty() {
             self.mention_notes.push((line.clone(), named.warnings));
@@ -2402,10 +2433,38 @@ impl App {
     ///
     /// Every way of sending a line goes through here, or its files are lost.
     pub(crate) fn wire(&mut self, line: &str) -> String {
+        let words = self.carried.as_ref().map_or(line, |(words, _)| words);
         match self.attached.take() {
-            Some(files) => format!("{line}{files}"),
-            None => line.to_owned(),
+            Some(files) => format!("{words}{files}"),
+            None => words.to_owned(),
         }
+    }
+
+    /// The files attached to the line that was just handed to the frontend, which go to the
+    /// session with what [`App::wire`] answered for it.
+    pub(crate) fn carried(&mut self) -> Vec<servo_agent_sdk::Attachment> {
+        self.carried
+            .take()
+            .map(|(_, files)| files)
+            .unwrap_or_default()
+    }
+
+    /// What the history keeps of `line`, one of those on their way to the session: its
+    /// words, since a file cannot be recalled.
+    fn recalled_as(&self, line: &str) -> String {
+        let mut going = self.sending.iter().chain(&self.handed);
+        going
+            .find(|going| going.draft.text == line)
+            .map_or_else(|| line.to_owned(), |going| going.draft.words())
+    }
+
+    /// Keep what `line` says to be recalled, when it says anything.
+    fn keep_words(&mut self, line: &str) -> String {
+        let words = self.recalled_as(line);
+        if !words.trim().is_empty() {
+            self.history.push(&words).ok();
+        }
+        words
     }
 
     /// Send what is in the line, if anything is.
@@ -2414,7 +2473,7 @@ impl App {
     /// was typed over stays where it is, and the next turn's events establish the
     /// state of the next one.
     pub(crate) fn sent(&mut self, line: String) {
-        self.history.push(&line).ok();
+        self.keep_words(&line);
         self.queue(line);
     }
 
@@ -2470,8 +2529,12 @@ impl App {
     /// turn's own and stays that way.
     pub(crate) fn steered(&mut self, line: String, turn: TurnId) {
         self.put_startup_warnings_away();
-        self.history.push(&line).ok();
-        self.steering.push(SteeredLine { turn, text: line });
+        let words = self.keep_words(&line);
+        self.steering.push(SteeredLine {
+            turn,
+            text: line,
+            words,
+        });
     }
 
     /// A command begins, whose line is the block at `line` when it is shown.
@@ -2786,7 +2849,8 @@ impl App {
             .drain()
             // Refused when its turn comes, and not kept then either.
             .filter(|line| !line.runs_a_command() || !shell_command(&line.draft.text).is_empty())
-            .map(|line| line.draft.text)
+            .map(|line| line.draft.words())
+            .filter(|words| !words.trim().is_empty())
             .collect();
         if lines.is_empty() {
             return None;

@@ -154,6 +154,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         cursor: "run the tests".len(),
         marks: Vec::new(),
         shell: false,
+        notice: None,
         model: "claude-sonnet-5",
         effort: None,
         editing: None,
@@ -5373,6 +5374,7 @@ fn what_came_back_is_said_whole_at_every_width() {
                 draft: crate::input::Draft {
                     text: line.to_owned(),
                     pasted: Vec::new(),
+                    files: Vec::new(),
                 },
                 alternate: false,
             });
@@ -5610,6 +5612,7 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
     let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
         text: text.to_owned(),
         pasted,
+        files: Vec::new(),
     };
     assert_eq!(
         prompt_marks(&draft("/help jobs", Vec::new()), &[]),
@@ -5641,6 +5644,7 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
     let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
         text: text.to_owned(),
         pasted,
+        files: Vec::new(),
     };
     let candidates = vec![
         Candidate {
