@@ -423,13 +423,18 @@ async fn soon<T>(what: &str, work: impl Future<Output = T>) -> T {
 
 fn tempdir() -> PathBuf {
     static NAMED: AtomicU32 = AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "servo-connection-{}-{}",
-        std::process::id(),
-        NAMED.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&path).expect("a temporary directory");
-    path
+    loop {
+        let path = std::env::temp_dir().join(format!(
+            "servo-connection-{}-{}",
+            std::process::id(),
+            NAMED.fetch_add(1, Ordering::Relaxed)
+        ));
+        // An earlier process can have had this number, and its files are still there.
+        match std::fs::create_dir(&path) {
+            Ok(()) => return path,
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{path:?}"),
+        }
+    }
 }
 
 fn settings(cwd: &Path) -> SessionSettings {
@@ -1372,6 +1377,19 @@ async fn nothing_is_served_before_the_greeting() {
     let refused = raw.call(4, "hello", again).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     assert!(host.logged().is_empty());
+}
+
+/// Whoever finds a host can stop it, whatever version of Servo is asking.
+#[tokio::test]
+async fn a_host_can_be_stopped_before_the_greeting() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    let refused = raw.call(1, "stop", serde_json::json!({"agent": "1"})).await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    assert!(!host.session.activity().ended);
+    let stopped = raw.call(2, "stop", serde_json::json!({"why": "new"})).await;
+    assert!(stopped["result"].is_object(), "{stopped}");
+    assert!(host.session.activity().ended);
 }
 
 #[tokio::test]

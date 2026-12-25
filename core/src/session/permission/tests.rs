@@ -426,6 +426,99 @@ async fn an_interrupt_while_the_owner_is_asked_answers_no() {
     );
 }
 
+/// Whoever answered was told that it counts, so the record cannot say otherwise.
+#[tokio::test]
+async fn an_answer_that_came_before_the_interrupt_stands_and_nothing_runs() {
+    let kept = || PermissionAnswer::Session(vec![PermissionPattern::command("sleep")]);
+    for (answer, recorded, remembered) in [
+        (PermissionAnswer::Once, PermissionDecision::Once, 0),
+        (kept(), PermissionDecision::Session, 1),
+        (PermissionAnswer::deny(None), PermissionDecision::Deny, 0),
+    ] {
+        let log = Log::default();
+        let manual = config(PermissionMode::Manual, &[]);
+        let mut session = session(&["sleep 0"], &manual, true, &log);
+        let owner = session.approvals();
+        let permissions = session.permissions();
+        let cancel = CancellationToken::new();
+
+        let answering = async {
+            let id = log.question(0).await;
+            owner.resolve_permission(&id, answer).expect("pending");
+            cancel.cancel();
+        };
+        let (turn, ()) = tokio::join!(session.send("go", &cancel), answering);
+
+        assert_eq!(turn.expect("the turn ends").reason, TurnReason::Interrupted);
+        assert!(log.started().is_empty(), "{recorded:?}");
+        assert_eq!(log.answers(), [(recorded, ApprovalBy::User, None)]);
+        assert_eq!(permissions.report(false).answers.len(), remembered);
+    }
+}
+
+/// What becomes of the entries behind an "always" that has the question.
+enum Entries {
+    Written,
+    /// Whoever wrote them gave up, or fell over.
+    Dropped,
+    /// Another process holds the config.
+    Held,
+}
+
+/// Only what is in the config is recorded as "always", and a write that takes its time
+/// cannot hold up an interrupt.
+#[tokio::test(start_paused = true)]
+async fn always_is_recorded_once_its_entries_are_there_and_for_the_session_otherwise() {
+    use PermissionDecision::{Always, Session};
+    for (entries, interrupted, recorded, runs) in [
+        (Entries::Written, false, Always, 1),
+        (Entries::Written, true, Always, 0),
+        (Entries::Dropped, false, Session, 1),
+        (Entries::Dropped, true, Session, 0),
+        (Entries::Held, true, Session, 0),
+    ] {
+        let log = Log::default();
+        let manual = config(PermissionMode::Manual, &[]);
+        let mut session = session(&["sleep 0"], &manual, true, &log);
+        let owner = session.approvals();
+        let permissions = session.permissions();
+        let cancel = CancellationToken::new();
+
+        let answering = async {
+            let id = log.question(0).await;
+            let (written, there) = tokio::sync::oneshot::channel();
+            let globs = vec![PermissionPattern::command("sleep")];
+            owner
+                .resolve_permission_always(&id, globs, there)
+                .expect("pending");
+            let late = owner.resolve_permission(&id, PermissionAnswer::deny(None));
+            assert!(late.is_err(), "the question has its answer");
+            if interrupted {
+                cancel.cancel();
+            }
+            // The turn has looked by now, and waits.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(log.answers().is_empty(), "nothing is recorded yet");
+            match entries {
+                Entries::Written => {
+                    written.send(()).expect("it is waited for");
+                    None
+                }
+                Entries::Dropped => None,
+                Entries::Held => Some(written),
+            }
+        };
+        let (turn, _held) = tokio::join!(session.send("go", &cancel), answering);
+
+        let reason = turn.expect("the turn ends").reason;
+        assert_eq!(reason == TurnReason::Interrupted, interrupted);
+        assert_eq!(log.started().len(), runs, "{recorded:?}");
+        assert_eq!(log.answers(), [(recorded, ApprovalBy::User, None)]);
+        let remembered = permissions.report(false).answers.len();
+        assert_eq!(remembered, usize::from(recorded == Session));
+    }
+}
+
 #[tokio::test]
 async fn an_answer_for_the_session_is_recorded_and_settles_the_next_one() {
     let log = Log::default();

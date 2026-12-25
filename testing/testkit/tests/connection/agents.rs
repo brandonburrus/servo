@@ -4,12 +4,14 @@
 use std::collections::HashMap;
 
 use servo_agent_core::{
-    AgentOpen, AgentSetup, ChildHost, ChildRequest, CurrentSession, Hosting, OpenedAgent, Place,
-    ResumeFindings, StoredLog,
+    AgentOpen, AgentSetup, ChildHost, ChildRequest, CommandRule, CurrentSession, Hosting,
+    OpenedAgent, Place, RedactionBoundary, ResumeFindings, StoredLog,
 };
 use servo_agent_sdk::protocol::connection::{ForAgent, Running};
+use servo_agent_sdk::redaction::PatternRedactor;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, AgentSent, AgentState, AssistantBlock, ChildSpec, SessionId, SessionOps,
+    AgentInfo, AgentLoad, AgentSent, AgentState, AssistantBlock, ChildSpec, CommandGlob,
+    PermissionAnswer, PermissionMode, PermissionPattern, PermissionVerdict, SessionId, SessionOps,
 };
 
 use super::*;
@@ -31,6 +33,8 @@ struct Team {
     openings: Mutex<Vec<Opening>>,
     logs: Mutex<HashMap<SessionId, Arc<Fanout>>>,
     opened: tokio::sync::Notify,
+    /// What the next sessions run.
+    hooks: Mutex<Vec<RegisteredHook>>,
 }
 
 impl Team {
@@ -41,6 +45,7 @@ impl Team {
             openings: Mutex::default(),
             logs: Mutex::default(),
             opened: tokio::sync::Notify::new(),
+            hooks: Mutex::default(),
         })
     }
 
@@ -60,6 +65,7 @@ impl Team {
             session_id: id.clone(),
             parent_id: parent,
             depth,
+            hooks: self.hooks.lock().unwrap().clone(),
             ..settings(&self.cwd)
         };
         let model = Arc::new(Model::default());
@@ -157,14 +163,25 @@ struct Tree {
 
 impl Tree {
     fn new() -> Self {
+        Self::keeping(RedactionBoundary::default(), None)
+    }
+
+    /// A tree that tells nobody what `redaction` takes out.
+    fn keeping(redaction: RedactionBoundary, permissions: Option<&PermissionsConfig>) -> Self {
         let team = Team::new();
         let id = SessionId::from("sess_top");
         let place = Place::default();
         let (mut session, fanout, model) = team.session(&id, 0, None, place.clone());
+        session.set_redaction(redaction.clone());
+        if let Some(permissions) = permissions {
+            session.set_permissions(Arc::new(Permissions::new(permissions)));
+            session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));
+        }
         let children = team.children.clone();
         let child_host = Arc::clone(&team) as Arc<dyn ChildHost>;
         let hosting = Hosting::new(id, 0, team.cwd.clone())
             .with_identity(session.identity())
+            .with_redaction(redaction)
             .with_place(place);
         let emitter = session.emitter().clone();
         let ops = CurrentSession::handle(
@@ -453,11 +470,65 @@ async fn an_agent_this_session_does_not_have_is_refused() {
     let wrong = serde_json::json!({"agent": 1, "text": "hi"});
     let refused = raw.call(2, "send", wrong).await;
     assert_eq!(refused["error"]["code"], -32602, "{refused}");
-    // What is not done to an agent is not done to the session instead.
-    let shell = serde_json::json!({"agent": "1", "command": "touch made"});
-    let refused = raw.call(3, "shell", shell).await;
-    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+}
+
+/// The calls that are for the session alone, from the schema of the protocol, which a
+/// check holds to the table every call is in: a new one is in here without being added.
+fn only_for_the_session() -> Vec<String> {
+    let schema = include_str!("../../../../sdk/tests/snapshots/schema/connection.json");
+    let schema: serde_json::Value = serde_json::from_str(schema).expect("it is JSON");
+    let methods = schema["methods"].as_object().expect("it has the methods");
+    methods
+        .iter()
+        .filter(|(_, method)| method.get("reply").is_some() && method.get("for_agent").is_none())
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// What cannot be done to an agent is not done to the session instead.
+#[tokio::test]
+async fn a_call_that_is_not_for_an_agent_is_refused_when_it_names_one() {
+    let tree = Tree::new();
+    tree.agent("work", 0).await;
+    let calls = only_for_the_session();
+    for known in ["hello", "stop", "leave", "shell", "set", "answer"] {
+        assert!(calls.iter().any(|call| call == known), "{calls:?}");
+    }
+    for call in &calls {
+        let mut raw = Raw::over(tree.host.accept());
+        if call != "hello" {
+            raw.greet().await;
+        }
+        for agent in [serde_json::json!("1"), serde_json::json!(1)] {
+            // Also what each call needs, so that nothing else is wrong with it.
+            let params = serde_json::json!({
+                "agent": agent, "protocol": 1, "version": "x", "client": "script",
+                "command": "touch made", "name": "new", "args": "", "source": "prompt",
+            });
+            let refused = raw.call(2, call, params).await;
+            assert_eq!(refused["error"]["code"], -32602, "{call}: {refused}");
+        }
+        let session = &tree.host.session;
+        assert!(!session.activity().ended, "{call}");
+        assert_eq!(session.title(), None, "{call}");
+    }
     assert!(!tree.host.cwd.join("made").exists());
+    assert!(tree.host.logged().is_empty());
+}
+
+/// An agent has the one name that the list gives it.
+#[tokio::test]
+async fn another_spelling_of_an_agents_name_is_not_its_name() {
+    let tree = Tree::new();
+    let outer = tree.agent("delegate", 0).await;
+    start(&outer.ops, "the real work").await;
+    tree.team.opening(1).await;
+    let surface = tree.host.join().await;
+    for other in ["01", "+1", "0001", "1.01", "01.1", "1.+1"] {
+        all_refused(&surface, other).await;
+    }
+    surface.open_agent("1").await;
+    surface.open_agent("1.1").await;
 }
 
 #[tokio::test]
@@ -515,6 +586,73 @@ async fn messages_to_an_agent_keep_their_order() {
     let places: Vec<_> = texts.iter().map(|text| asked.find(text)).collect();
     assert!(places.iter().all(Option::is_some), "{asked}");
     assert!(places.is_sorted(), "{places:?}");
+}
+
+/// An agent that is not at work has no session to watch, and the list says when it has.
+#[tokio::test]
+async fn an_agent_can_be_opened_from_when_it_is_listed_as_running() {
+    let tree = Tree::new();
+    let agent = tree.agent("look", 0).await;
+    let mut surface = tree.host.join().await;
+    agent.model.say(0, "there").await;
+    surface.listed("1", AgentState::Finished).await;
+    let open = surface.client.call(about("1", Open::default())).await;
+    invalid(open, "once it is listed as running");
+
+    let told = surface.tell("1", "again").await;
+    assert_eq!(told, Ok(AgentSent::Continued));
+    surface.listed("1", AgentState::Running).await;
+    surface.open_agent("1").await;
+}
+
+/// Holds up a session's ending, and says that it does.
+#[derive(Default)]
+struct Closing {
+    begun: tokio::sync::Notify,
+    go_on: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl SessionEndHook for Closing {
+    async fn call(&self, _: SessionEndInput, _: &SessionCtx) -> Result<SessionEndAnswer> {
+        self.begun.notify_one();
+        self.go_on.notified().await;
+        Ok(SessionEndAnswer::Continue)
+    }
+}
+
+/// A message to an agent that is closing waits until it has. One to another does not.
+#[tokio::test]
+async fn a_message_to_one_agent_does_not_wait_for_another() {
+    let tree = Tree::new();
+    let closing = Arc::new(Closing::default());
+    let hook = RegisteredHook::session_end("slow", Arc::clone(&closing) as Arc<dyn SessionEndHook>);
+    tree.team.hooks.lock().unwrap().push(hook);
+    let slow = tree.agent("look", 0).await;
+    tree.team.hooks.lock().unwrap().clear();
+    let quick = tree.agent("read", 1).await;
+    quick.model.reply(0).await;
+    slow.model.say(0, "seen").await;
+    soon("it closes", closing.begun.notified()).await;
+
+    let surface = tree.host.join().await;
+    let mut waiting = Box::pin(async {
+        tokio::join!(
+            surface.tell("1", "look again"),
+            surface.tell("1", "and again")
+        )
+    });
+    assert!(waiting.as_mut().now_or_never().is_none());
+    assert_eq!(surface.tell("2", "hurry").await, Ok(AgentSent::Delivered));
+    assert!(waiting.as_mut().now_or_never().is_none(), "it still closes");
+    closing.go_on.notify_one();
+    let told = soon("it has closed", waiting).await;
+    assert_eq!(
+        told.0,
+        Ok(AgentSent::Continued),
+        "the first one puts it to work"
+    );
+    assert!(told.1.is_ok(), "{told:?}");
 }
 
 #[tokio::test]
@@ -698,6 +836,68 @@ async fn a_slow_client_recovers_the_committed_events_of_the_session_and_its_agen
     );
 }
 
+/// What an agent did before a call was taken is told before that call is answered.
+#[tokio::test]
+async fn an_answer_follows_what_an_agent_did_before_it() {
+    const SAID: usize = 200;
+    let tree = Tree::new();
+    let agent = tree.agent("look", 0).await;
+    agent.model.reply(0).await;
+    let mut raw = Raw::over(tree.host.accept());
+    raw.greet().await;
+    raw.call(2, "open", serde_json::json!({"agent": "1"})).await;
+    let emitter = Emitter::new(Arc::clone(&agent.fanout) as Arc<dyn EventSink>);
+    for _ in 0..SAID {
+        emitter.transient(TransientPayload::QueueChanged { queue: Vec::new() });
+    }
+    raw.write(r#"{"jsonrpc":"2.0","id":3,"method":"send","params":{"text":"go on"}}"#)
+        .await;
+    let mut told = 0;
+    loop {
+        let said = raw.message().await.expect("the host answers");
+        if said["id"] == 3 {
+            assert!(said["result"].is_object(), "{said}");
+            break;
+        }
+        told += usize::from(said["params"]["agent"] == "1");
+    }
+    assert_eq!(told, SAID);
+}
+
+/// A client that is behind when the session ends still reads each agent to its end first.
+#[tokio::test]
+async fn an_agent_is_told_to_its_end_before_the_session_ends() {
+    const PIECES: u64 = 1_800;
+    let tree = Tree::new();
+    let agent = tree.agent("look", 0).await;
+    agent.model.reply(0).await;
+    let mut raw = Raw::over(tree.host.accept());
+    raw.greet().await;
+    raw.call(2, "open", serde_json::json!({})).await;
+    raw.call(3, "open", serde_json::json!({"agent": "1"})).await;
+    // From here on nothing is read until all of it is over.
+    agent.model.flood(0, PIECES).await;
+    let other = tree.host.join().await;
+    other.client.call(Stop::default()).await.expect("it stops");
+
+    let (mut last, mut closed) = (None, false);
+    while let Some(said) = raw.message().await {
+        let params = &said["params"];
+        if said["method"] == "agent.closed" {
+            assert_eq!(params["agent"], "1");
+            assert!(!closed, "it closes once");
+            closed = true;
+        } else if params["agent"] == "1" {
+            assert!(!closed, "nothing follows its end: {said}");
+            last = params["event"]["seq"].as_u64().or(last);
+        } else if params["activity"]["phase"] == "ended" {
+            assert!(closed, "the session ends last");
+        }
+    }
+    assert!(closed);
+    assert_eq!(last, agent.logged().pop());
+}
+
 /// A surface that reads nothing for a while is told whose pieces it missed.
 #[tokio::test]
 async fn a_surface_that_falls_behind_is_told_which_agent_it_missed_pieces_of() {
@@ -748,7 +948,69 @@ async fn a_session_that_ends_takes_its_agents_with_it_and_says_so_in_order() {
     let after = surface.agent_events("1").await;
     let all = [seqs(&opened.page.events), seqs(&after)].concat();
     assert_eq!(all, agent.logged());
-    surface
-        .until(|state| Surface::phase(state) == Some(Phase::Ended))
-        .await;
+    while surface.next().await.is_some() {}
+    assert_eq!(Surface::phase(&surface.state), Some(Phase::Ended));
+    let agents = surface.state.agents.expect("they are told");
+    assert_eq!(agents.load.running, 0);
+    assert_eq!(agents.list.len(), 1);
+    assert!(!agents.list[0].state.is_live(), "{:?}", agents.list);
+}
+
+/// What the log leaves out is left out of everything else a client is told.
+#[tokio::test]
+async fn a_secret_in_a_task_or_a_glob_is_not_told() {
+    const SECRET: &str = "correct-horse-battery";
+    let redaction = RedactionBoundary::new(Some(Arc::new(PatternRedactor::new())), None);
+    let permissions = PermissionsConfig {
+        mode: PermissionMode::Manual,
+        commands: vec![CommandRule {
+            glob: CommandGlob::parse(&format!("login {SECRET}")).unwrap(),
+            verdict: PermissionVerdict::Deny,
+            source: None,
+        }],
+        ..PermissionsConfig::default()
+    };
+    let tree = Tree::keeping(redaction.with_seeds([SECRET]), Some(&permissions));
+    tree.agent(&format!("log in with {SECRET}"), 0).await;
+    let mut surface = tree.host.join().await;
+    surface.open().await;
+    surface.send(&format!("my password is {SECRET}")).await;
+    tree.host.model.run(0, "touch made").await;
+    let id = loop {
+        if let EventPayload::PermissionRequested { permission_id, .. } =
+            surface.event().await.payload
+        {
+            break permission_id;
+        }
+    };
+    let answer = Answer::Permission {
+        permission_id: id,
+        answer: PermissionAnswer::Session(vec![PermissionPattern::command(format!(
+            "deploy {SECRET}"
+        ))]),
+    };
+    surface.client.call(answer).await.expect("it is taken");
+    let answers = |state: &State| Some(state.permissions.as_ref()?.answers.len());
+    surface.until(|state| answers(state) == Some(1)).await;
+    surface.listed("1", AgentState::Running).await;
+    let interrupt = about("1", Interrupt::default());
+    let ended = surface.client.call(interrupt).await.expect("it stops");
+    tree.host.model.reply(1).await;
+    surface.send(&format!("it was {SECRET}")).await;
+    let opened = surface.open().await;
+    assert_eq!(opened.queue.len(), 1);
+    let titled = |state: &State| state.session.as_ref()?.title.clone();
+    surface.until(|state| titled(state).is_some()).await;
+
+    let told = [
+        serde_json::to_string(&opened).unwrap(),
+        serde_json::to_string(&surface.state).unwrap(),
+        serde_json::to_string(&ended).unwrap(),
+    ];
+    for told in told {
+        assert!(!told.contains(SECRET), "{told}");
+    }
+    let state = &surface.state;
+    let task = &state.agents.as_ref().unwrap().list[0].task;
+    assert!(task.starts_with("log in with "), "the rest stays: {task}");
 }

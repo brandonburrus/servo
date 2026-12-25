@@ -335,7 +335,8 @@ first.
   then ask for one glob per command.
 - **A question can wait as long as it needs.** The shell's timeout has not started, or is
   paused for a Servo command that a script called.
-- **Interrupting the turn** answers no.
+- **Interrupting the turn** answers no, unless the owner has answered already. That answer is recorded, and the line does
+  not run either.
 
 ## What a session remembers
 
@@ -490,7 +491,8 @@ one ends, and whenever the thread cannot be made, every line is unreadable.
 |---|---|
 | Permission types | Mode, verdict, item, answer, and the reason for a decision |
 | `CommandGlob`, `PathGlob` | One matcher for the check, the box, and the sandbox, so they cannot disagree |
-| `SessionDriver` | Read the state, set the mode, forget an answer, and answer a question with a scope and its globs |
+| `SessionDriver` | Read the state, set the mode, forget an answer, and answer a question with a scope and its globs. `resolve_permission_always` writes the entries only once the answer counts, for a host that answers for a client |
+| `is_hidden` | One rule for the characters a question spells out and a glob cannot hold |
 | `Command::starts`, `Command::effect` | The command one starts, and whether these arguments only touch the session |
 | `ExecutorContext::file_rules`, `SpawnSpec::files` | File rules, and which of them a run is let past. A grant would end the process group with its shell, so an allowed file would stop every server a command leaves running |
 | `BackgroundProcesses::start_for`, `Invocation::call_id` | The call that started a job, so the job is given what the call was |
@@ -509,8 +511,9 @@ Each is additive. The new events are separate from the approval events for that 
   `/permissions` says which case applies.
 - **File rules do not cover programs outside the sandbox**: MCP servers, hooks, and plugin
   commands run on the host. A file that is in git history can also be read from there.
-- **A question can mislead.** The box shows the exact line with control characters spelled
-  out, and never the model's own description of it as fact.
+- **A question can mislead.** The box shows the exact line, and never the model's own
+  description of it as fact. Characters that cannot be seen, or that turn the direction of the
+  text, are spelled out, and no glob the owner gives can hold one.
 - **An edited glob can be too wide.** The box shows what it covers, and "always" shows the
   entry before it is written.
 

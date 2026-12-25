@@ -1289,7 +1289,10 @@ pub(crate) struct AgentHandle {
 impl AgentHandle {
     fn open(&self) -> Result<Arc<Open>> {
         self.agent.cell().open.clone().ok_or_else(|| {
-            Error::Invalid(format!("agent {} has no open session to watch", self.id))
+            Error::Invalid(format!(
+                "agent {} is not at work: it can be watched once it is listed as running",
+                self.id
+            ))
         })
     }
 

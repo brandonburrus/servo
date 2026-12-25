@@ -95,3 +95,32 @@ fn letters_marks_and_the_joiner_of_an_emoji_are_visible() {
         assert!(!super::is_invisible(drawn), "{drawn:?}");
     }
 }
+
+#[test]
+fn whatever_is_invisible_or_only_looks_like_a_space_is_hidden() {
+    for hidden in [
+        '\n',
+        '\t',
+        '\u{1b}',
+        '\u{a0}',
+        '\u{3000}',
+        '\u{2800}',
+        '\u{3164}',
+        '\u{200d}',
+        '\u{fe0f}',
+        '\u{200b}',
+        '\u{202e}',
+        '\u{2028}',
+        '\u{feff}',
+        '\u{e0049}',
+    ] {
+        assert!(super::is_hidden(hidden), "{hidden:?}");
+    }
+}
+
+#[test]
+fn letters_marks_and_the_ordinary_space_are_not_hidden() {
+    for shown in ['a', ' ', '*', 'é', '\u{301}', '日', '🙂'] {
+        assert!(!super::is_hidden(shown), "{shown:?}");
+    }
+}

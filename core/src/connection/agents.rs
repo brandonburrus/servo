@@ -1,5 +1,6 @@
 //! The session's agents, as its clients list, watch, tell, and stop them.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -12,6 +13,7 @@ use servo_agent_sdk::{AgentInfo, ChildHandle, Error, EventStream, Result, Stream
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::server::Shared;
+use super::state::redacted_agent;
 
 /// How often the list is read. No event says that an agent below an agent did something,
 /// so the tree is asked, once for every client there is.
@@ -29,10 +31,12 @@ pub(super) type Listed = Arc<Mutex<Option<Instant>>>;
 
 impl Shared {
     async fn agent(&self, id: &str) -> Result<Arc<dyn ChildHandle>> {
-        self.session
-            .agent(id)
-            .await?
-            .ok_or_else(|| Error::Invalid(format!("this session has no agent {id}")))
+        let agent = if is_name(id) {
+            self.session.agent(id).await?
+        } else {
+            None
+        };
+        agent.ok_or_else(|| Error::Invalid(format!("this session has no agent {id}")))
     }
 
     /// List the agents again, unless that is being done or was a moment ago. The first
@@ -56,10 +60,17 @@ impl Shared {
 
     /// List the agents as a call left them, so that no client reads after its answer how
     /// they were before it.
-    async fn list_agents_now(&self) {
+    pub(super) async fn list_agents_now(&self) {
         let listed = Arc::clone(&self.listed).lock_owned().await;
         self.list_agents(listed).await;
     }
+}
+
+/// Whether `id` is spelled as the list spells one. The session also reads `01` as agent
+/// 1, and a client would then have the same agent open under two names.
+fn is_name(id: &str) -> bool {
+    id.split('.')
+        .all(|number| number.starts_with(|digit| matches!(digit, '1'..='9')))
 }
 
 /// The agent `id` of the session, to be watched or read.
@@ -67,8 +78,21 @@ pub(super) async fn find(host: Arc<Shared>, id: String) -> Result<Arc<dyn ChildH
     host.agent(&id).await
 }
 
-/// Tell agent `id` something. `turnstile` keeps one client's messages in order: they do
-/// not queue with the ones for the session, since one that is closing takes a while.
+/// Keeps one client's messages to each agent in order. The ones to two agents do not
+/// wait for each other, nor for those to the session: an agent that is closing takes a
+/// while.
+#[derive(Default)]
+pub(super) struct Turnstiles(HashMap<String, Arc<Mutex<()>>>);
+
+impl Turnstiles {
+    pub(super) fn of(&mut self, agent: &str) -> Arc<Mutex<()>> {
+        self.0
+            .retain(|_, turnstile| Arc::strong_count(turnstile) > 1);
+        Arc::clone(self.0.entry(agent.to_owned()).or_default())
+    }
+}
+
+/// Tell agent `id` something, once `turnstile` lets this message through.
 pub(super) async fn tell(
     host: Arc<Shared>,
     turnstile: Arc<Mutex<()>>,
@@ -96,7 +120,7 @@ pub(super) async fn stop(host: Arc<Shared>, id: String) -> Result<AgentInfo> {
     }
     let ended = agent.stop().await?;
     host.list_agents_now().await;
-    Ok(ended)
+    Ok(redacted_agent(ended, |text| host.session.redact_text(text)))
 }
 
 /// An agent a client has open.

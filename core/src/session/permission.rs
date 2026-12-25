@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use servo_agent_sdk::{
     ApprovalBy, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload, FileAccess,
@@ -17,7 +18,7 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 use super::Ids;
-use super::owner::OwnerRequests;
+use super::owner::{Given, OwnerRequests};
 use crate::background::JobPass;
 use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
@@ -32,6 +33,10 @@ use crate::shell::CallClocks;
 /// permissions to hand on, so that one which cannot be reached is a refusal and
 /// not a run without any.
 const PERMISSIONS_ENV: &str = "SERVO_PERMISSIONS";
+
+/// How long an interrupted turn waits for the config entries behind an answer it was
+/// given. Writing them takes milliseconds, unless another process holds the config.
+const ENTRIES_GRACE: Duration = Duration::from_millis(500);
 
 /// What a command's environment adds for the permissions it runs under: `pass` is
 /// what names it to the session.
@@ -189,61 +194,54 @@ impl Gate {
         }
 
         let permission_id = PermissionId::new(self.ids.next("perm"));
-        let requested = self.requested(&permission_id, &asked);
+        let items = self.shown_items(&asked);
+        let requested = self.requested(&permission_id, &asked, items.clone());
         let by_hook = self
             .ask_hooks(&permission_id, &asked, &requested, cancel)
             .await;
         let asks = self.owner.report().asks;
-        let memorable = asked.examined.unreadable.is_none()
-            && asked
-                .examined
-                .items
-                .iter()
-                .all(|item| item.suggested.is_some());
         // Registered before the question is recorded: whoever reads the record
         // can answer it at once.
         let waiting = (by_hook.is_none() && asks).then(|| {
-            self.owner.wait_for_permission(
-                permission_id.clone(),
-                memorable,
-                memorable
-                    && asked
-                        .examined
-                        .items
-                        .iter()
-                        .all(PermissionItem::can_be_always),
-            )
+            let readable = asked.examined.unreadable.is_none();
+            self.owner
+                .wait_for_permission(permission_id.clone(), items, readable)
         });
         self.emitter.commit(requested);
 
-        let mut cancelled = false;
         let (answer, by) = match (by_hook, waiting) {
             (Some(answer), _) => (answer, ApprovalBy::Hook),
-            // A question the log could not take is never shown, so waiting for its
-            // answer would hold the turn for good.
-            (None, Some(waiting)) if self.emitter.failure().is_none() => {
-                let answer = tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => {
-                        cancelled = true;
-                        None
+            (None, Some(mut waiting)) => {
+                // A question the log could not take is never shown, so waiting for its
+                // answer would hold the turn for good.
+                let shown = self.emitter.failure().is_none();
+                let over = async {
+                    if shown {
+                        cancel.cancelled().await;
                     }
-                    answer = waiting => answer.ok(),
                 };
-                (
-                    answer.unwrap_or(PermissionAnswer::deny(None)),
-                    ApprovalBy::User,
-                )
+                let given = tokio::select! {
+                    biased;
+                    given = &mut waiting => given.ok(),
+                    () = over => None,
+                };
+                // Nobody can answer from here on. Whoever did before that was told that
+                // it counts, so it does, also when the turn is already being cancelled.
+                self.owner.forget_permission(&permission_id);
+                match given.or_else(|| waiting.try_recv().ok()) {
+                    Some(given) => (as_written(given, cancel).await, ApprovalBy::User),
+                    None if shown => (PermissionAnswer::deny(None), ApprovalBy::User),
+                    None => (PermissionAnswer::deny(None), ApprovalBy::Policy),
+                }
             }
             _ => (PermissionAnswer::deny(None), ApprovalBy::Policy),
         };
-        self.owner.forget_permission(&permission_id);
         self.record(&permission_id, &answer, by);
-        if cancelled {
-            return Settled::Cancelled;
-        }
         // Nothing runs on an answer the log does not hold.
         let kept = self.keep(&answer) && self.emitter.failure().is_none();
+        if cancel.is_cancelled() {
+            return Settled::Cancelled;
+        }
         match answer {
             PermissionAnswer::Deny { reason, .. } => {
                 Settled::Refused(self.refused(&asked, by, reason.as_deref()))
@@ -257,20 +255,29 @@ impl Gate {
         }
     }
 
-    /// The question as the log holds it, with everything in it redacted.
-    fn requested(&self, permission_id: &PermissionId, asked: &Asked<'_>) -> CommittedPayload {
+    /// What the line asks about, as the owner is shown it.
+    fn shown_items(&self, asked: &Asked<'_>) -> Vec<PermissionItem> {
         let line = self.redaction.redact_text(asked.line);
-        let items = asked
+        asked
             .examined
             .items
             .iter()
             .cloned()
             .map(|item| self.redacted_item(item, asked.line, &line))
-            .collect();
+            .collect()
+    }
+
+    /// The question as the log holds it, with everything in it redacted.
+    fn requested(
+        &self,
+        permission_id: &PermissionId,
+        asked: &Asked<'_>,
+        items: Vec<PermissionItem>,
+    ) -> CommittedPayload {
         CommittedPayload::PermissionRequested {
             permission_id: permission_id.clone(),
             call_id: asked.call_id.cloned(),
-            line,
+            line: self.redaction.redact_text(asked.line),
             items,
             unreadable: asked
                 .examined
@@ -401,6 +408,33 @@ impl Gate {
             unanswered: by == ApprovalBy::Policy,
             by_owner: by == ApprovalBy::User,
         }
+    }
+}
+
+/// `given` as it is recorded: "always" only once its entries are in the config, and for
+/// the session when they cannot be, or when the turn is cancelled and they take long.
+async fn as_written(given: Given, cancel: &CancellationToken) -> PermissionAnswer {
+    match given {
+        Given {
+            answer: PermissionAnswer::Always(patterns),
+            entries: Some(entries),
+        } => {
+            let too_long = async {
+                cancel.cancelled().await;
+                tokio::time::sleep(ENTRIES_GRACE).await;
+            };
+            let written = tokio::select! {
+                biased;
+                written = entries => written.is_ok(),
+                () = too_long => false,
+            };
+            if written {
+                PermissionAnswer::Always(patterns)
+            } else {
+                PermissionAnswer::Session(patterns)
+            }
+        }
+        given => given.answer,
     }
 }
 

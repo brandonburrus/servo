@@ -218,6 +218,60 @@ fn writable(posture: &SandboxPosture) -> bool {
         .all(|path| path.to_str().is_some())
 }
 
+/// `state` as a client may be told it: `clean` goes over every text that a person, a
+/// model, or a plugin wrote. A name, an ID, and a path stay as they are, as they do in the
+/// events, since a client goes by them. The title is clean already.
+pub(super) fn redacted(mut state: State, clean: impl Fn(&str) -> String) -> State {
+    let clean = &clean;
+    if let Some(agents) = &mut state.agents {
+        let list = std::mem::take(&mut agents.list);
+        let list = list.into_iter().map(|agent| redacted_agent(agent, clean));
+        agents.list = list.collect();
+    }
+    if let Some(permissions) = &mut state.permissions {
+        let entries = permissions
+            .entries
+            .iter_mut()
+            .map(|entry| &mut entry.pattern);
+        for glob in entries.chain(&mut permissions.answers) {
+            glob.pattern = clean(&glob.pattern);
+        }
+    }
+    let last = state.activity.as_mut().and_then(|it| it.last_turn.as_mut());
+    if let Some(stopped_by) = last.and_then(|turn| turn.stopped_by.as_mut()) {
+        stopped_by.reason = clean(&stopped_by.reason);
+        stopped_by.hint = stopped_by.hint.as_deref().map(clean);
+    }
+    if let Some(prompt) = &mut state.prompt {
+        prompt.status = prompt.status.as_deref().map(clean);
+        for span in prompt.adornments.iter_mut().flat_map(|it| &mut it.spans) {
+            span.text = clean(&span.text);
+        }
+    }
+    for command in state.commands.iter_mut().flatten() {
+        redact_doc(&mut command.doc, clean);
+    }
+    state
+}
+
+/// The help of a command can be a skill's own description, which anyone may have written.
+fn redact_doc(doc: &mut CommandDoc, clean: &impl Fn(&str) -> String) {
+    for text in [&mut doc.usage, &mut doc.summary, &mut doc.details] {
+        *text = clean(text);
+    }
+    for doc in &mut doc.subcommands {
+        redact_doc(doc, clean);
+    }
+}
+
+/// The same for one agent. Its label is clean before it is kept.
+pub(super) fn redacted_agent(mut agent: AgentInfo, clean: impl Fn(&str) -> String) -> AgentInfo {
+    agent.task = clean(&agent.task);
+    agent.reason = agent.reason.as_deref().map(&clean);
+    agent.activity = agent.activity.as_deref().map(&clean);
+    agent
+}
+
 fn described(command: &SlashCommandEntry) -> CommandDoc {
     CommandDoc::new(command.name(), command.summary())
         .with_usage(command.usage())

@@ -4,11 +4,12 @@
 use servo_agent_core::CommandRule;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CommandGlob, ConfigApply, ConfigChange, ConfigEntry, PermissionAccess, PermissionAnswer,
-    PermissionDecision, PermissionId, PermissionMode, PermissionPattern, PermissionVerdict,
-    SessionId, ThemeAdmin, ThemeList,
+    CommandGlob, ConfigApply, ConfigChange, ConfigEntry, ConfiguredHook, HookOutcome, HookPayload,
+    HookPoint, PermissionAccess, PermissionAnswer, PermissionDecision, PermissionId,
+    PermissionMode, PermissionPattern, PermissionVerdict, SessionId, ThemeAdmin, ThemeList,
 };
 use tokio::sync::Notify;
+use tokio::task::JoinSet;
 
 use super::*;
 
@@ -21,6 +22,7 @@ enum Write {
     Panics,
     /// It takes until it is told to go on.
     Waits(Arc<Notify>),
+    Takes(Duration),
 }
 
 /// The owner's config, with what was written to it.
@@ -94,6 +96,7 @@ impl ConfigAdmin for Config {
             }
             Write::Panics => panic!("the writer fell over"),
             Write::Waits(go) => go.notified().await,
+            Write::Takes(time) => tokio::time::sleep(*time).await,
             _ => {}
         }
         let mut written = self.written.lock().unwrap();
@@ -269,6 +272,55 @@ async fn always_writes_an_entry_for_each_glob_and_then_answers() {
     assert_eq!(*config.sessions.lock().unwrap(), [id.clone(), id]);
 }
 
+/// A key is a path with dots in it, and a glob can hold a dot, a quote, and a backslash.
+#[tokio::test]
+async fn a_glob_is_one_key_whatever_is_in_it() {
+    let config = Config::new(Write::Works);
+    let host = asking(Some(Arc::clone(&config)));
+    let (one, _two, id) = both_asked(&host, "touch made").await;
+    let glob = r#"touch a.b "c\d" *"#;
+    let always = PermissionAnswer::Always(commands(&[glob]));
+    one.answer(&id, always).await.expect("it is taken");
+    let key = config.written.lock().unwrap()[0].0.clone();
+    let key = key.strip_prefix("permissions.commands.").expect("a glob");
+    assert_eq!(key, r#""touch a.b \"c\\d\" *""#);
+    assert_eq!(serde_json::from_str::<String>(key).unwrap(), glob);
+}
+
+/// Whether a file may be written is not settled by a glob that lets it be read.
+#[tokio::test]
+async fn a_glob_that_allows_another_use_of_a_file_is_refused() {
+    let host = asking(None);
+    let (mut one, _two, id) = both_asked(&host, "> made").await;
+    let kept = |access| PermissionAnswer::Session(vec![PermissionPattern::file("made", access)]);
+    let read = one.answer(&id, kept(PermissionAccess::Read)).await;
+    invalid(read, "does not ask what the file glob");
+    assert!(host.answers().await.is_empty());
+    one.answer(&id, kept(PermissionAccess::Write))
+        .await
+        .expect("that was asked");
+    host.model.say(1, "made it").await;
+    assert_eq!(one.settled().await.0, [PermissionDecision::Session]);
+    assert!(host.made("made"));
+}
+
+/// Nobody can say all that such a line runs, so no glob covers it.
+#[tokio::test]
+async fn a_line_that_cannot_be_read_whole_is_allowed_once_at_most() {
+    let config = Config::new(Write::Works);
+    let host = asking(Some(Arc::clone(&config)));
+    let (mut one, _two, id) = both_asked(&host, r#"touch made; eval "$MORE""#).await;
+    for answer in [PermissionAnswer::Session, PermissionAnswer::Always] {
+        let kept = one.answer(&id, answer(commands(&["touch"]))).await;
+        invalid(kept, "only be refused or allowed once");
+    }
+    assert!(config.written().is_empty());
+    one.answer(&id, PermissionAnswer::Once).await.expect("once");
+    host.model.say(1, "made it").await;
+    assert_eq!(one.settled().await.0, [PermissionDecision::Once]);
+    assert!(host.made("made"));
+}
+
 /// A call that waits for an answer waits for good, so one that cannot be written down is
 /// still an answer.
 #[tokio::test]
@@ -316,6 +368,14 @@ async fn globs_the_terminal_would_not_offer_are_refused_and_the_question_stays()
         (commands(&["touch\nrm"]), "one line"),
         (commands(&["touch", "rm"]), "more globs"),
         (vec![file], "does not ask what the file glob"),
+        // What a person would not see in it, or would read as something else.
+        (commands(&["touch \u{202e}x"]), "cannot be seen"),
+        (commands(&["tou\u{200b}ch"]), "cannot be seen"),
+        (commands(&["\u{feff}touch"]), "cannot be seen"),
+        (commands(&["touch\u{2028}x"]), "cannot be seen"),
+        (commands(&["touch\u{3164}x"]), "cannot be seen"),
+        (commands(&["touch\u{a0}x"]), "cannot be seen"),
+        (commands(&[&"touch".repeat(1000)]), "longer than 4096 bytes"),
     ] {
         let session = one.answer(&id, PermissionAnswer::Session(globs.clone()));
         invalid(session.await, why);
@@ -335,6 +395,20 @@ async fn globs_the_terminal_would_not_offer_are_refused_and_the_question_stays()
         .expect("properly");
     host.model.say(1, "made it").await;
     assert_eq!(one.settled().await.0, [PermissionDecision::Once]);
+}
+
+/// The longest glob, in letters of any script.
+#[tokio::test]
+async fn a_long_glob_that_can_be_read_is_taken() {
+    let host = asking(None);
+    let (one, _two, id) = both_asked(&host, "touch made").await;
+    let long = format!("touch {}", "日".repeat(1363));
+    assert_eq!(long.len(), 4095);
+    let globs = commands(&[&format!("{long}*")]);
+    one.answer(&id, PermissionAnswer::Session(globs.clone()))
+        .await
+        .expect("it is short enough");
+    assert_eq!(host.answers().await, globs);
 }
 
 /// An `ask` entry wins over an `allow` one, so writing it would settle nothing.
@@ -398,7 +472,7 @@ async fn a_refusal_does_not_overtake_an_answer_that_is_being_written_down() {
     assert!(answering.as_mut().now_or_never().is_none());
     soon("it is being written", config.called.notified()).await;
     let no = two.answer(&id, PermissionAnswer::deny(None)).await;
-    invalid(no, "is being answered");
+    invalid(no, "is pending");
     // And it goes on when whoever gave it leaves.
     drop(answering);
     drop(one);
@@ -432,4 +506,157 @@ async fn a_question_outlives_the_client_it_was_shown_to() {
         .expect("it is taken");
     host.model.say(1, "made it").await;
     assert_eq!(next.settled().await.0, [PermissionDecision::Once]);
+}
+
+/// Whichever is first at the session decides. This one was, so an interrupt that comes
+/// while its entry is being written stops the command, and not the answer.
+#[tokio::test]
+async fn an_answer_that_was_first_is_kept_through_an_interrupt() {
+    let go = Arc::new(Notify::new());
+    let config = Config::new(Write::Waits(Arc::clone(&go)));
+    let host = asking(Some(Arc::clone(&config)));
+    let (one, mut two, id) = both_asked(&host, "touch made").await;
+    let always = PermissionAnswer::Always(commands(&["touch"]));
+    let answered = async {
+        config.called.notified().await;
+        two.client
+            .call(Interrupt::default())
+            .await
+            .expect("it stops");
+        go.notify_one();
+    };
+    let (answer, ()) = soon("both are done", async {
+        tokio::join!(one.answer(&id, always), answered)
+    })
+    .await;
+    answer.expect("it counts");
+    assert_eq!(two.settled().await.0, [PermissionDecision::Always]);
+    assert_eq!(config.written().len(), 1);
+    assert!(!host.made("made"), "the turn was stopped");
+}
+
+/// Another process can hold the config for as long as it likes.
+#[tokio::test]
+async fn an_interrupt_does_not_wait_for_a_config_that_is_held() {
+    let go = Arc::new(Notify::new());
+    let config = Config::new(Write::Waits(Arc::clone(&go)));
+    let host = asking(Some(Arc::clone(&config)));
+    let (one, mut two, id) = both_asked(&host, "touch made").await;
+    let mut answering = Box::pin(one.answer(&id, PermissionAnswer::Always(commands(&["touch"]))));
+    assert!(answering.as_mut().now_or_never().is_none());
+    soon("it is being written", config.called.notified()).await;
+    two.client
+        .call(Interrupt::default())
+        .await
+        .expect("it stops");
+    assert_eq!(two.settled().await.0, [PermissionDecision::Session]);
+    assert_eq!(host.answers().await, commands(&["touch"]));
+    // The answer won, so its entry is still written once that can be done.
+    go.notify_one();
+    soon("the entry is written", answering)
+        .await
+        .expect("it counts");
+    assert_eq!(config.written().len(), 1);
+    assert!(!host.made("made"));
+}
+
+/// An answer and an interrupt at the same moment, over and over: what the client is told,
+/// what is recorded, and what is in the config say the same thing each time.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_and_an_interrupt_at_once_never_disagree() {
+    for round in 0..40 {
+        let config = Config::new(Write::Takes(Duration::from_micros(round % 8 * 50)));
+        let host = asking(Some(Arc::clone(&config)));
+        let (one, mut two, id) = both_asked(&host, "touch made").await;
+        let always = PermissionAnswer::Always(commands(&["touch"]));
+        let interrupt = async {
+            tokio::time::sleep(Duration::from_micros(round % 10 * 40)).await;
+            two.client.call(Interrupt::default()).await
+        };
+        let (answer, stopped) = tokio::join!(one.answer(&id, always), interrupt);
+        stopped.expect("it stops");
+        let expected = if answer.is_ok() {
+            (vec![PermissionDecision::Always], 1)
+        } else {
+            (vec![PermissionDecision::Deny], 0)
+        };
+        let came_of_it = (two.settled().await.0, config.written().len());
+        assert_eq!(came_of_it, expected, "round {round}: {answer:?}");
+    }
+}
+
+/// Lets every line run without asking anybody.
+struct Allows;
+
+#[async_trait]
+impl ConfiguredHook for Allows {
+    fn point(&self) -> HookPoint {
+        HookPoint::PermissionRequest
+    }
+
+    fn handler_id(&self) -> String {
+        "allows#0".to_owned()
+    }
+
+    fn timeout(&self) -> Duration {
+        PATIENCE
+    }
+
+    async fn call(&self, _: HookPayload, _: &SessionCtx) -> Result<HookOutcome> {
+        Ok(HookOutcome::Allow {
+            reason: "as always".to_owned(),
+        })
+    }
+}
+
+/// The ID of a question can be guessed, and one that a hook answers is recorded as a
+/// question all the same. It was never the owner's to answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_that_a_hook_answers_takes_no_other_answer() {
+    const LINES: usize = 40;
+    let config = Config::new(Write::Works);
+    let host = Host::with(Contributed {
+        permissions: Some(PermissionsConfig {
+            mode: PermissionMode::Manual,
+            ..PermissionsConfig::default()
+        }),
+        config: Some(Arc::clone(&config) as Arc<dyn ConfigAdmin>),
+        hooks: vec![RegisteredHook::configured("hooks", Arc::new(Allows))],
+        ..Contributed::default()
+    });
+    let mut surface = host.join().await;
+    surface.open().await;
+    // The IDs are counted, so whoever has seen two of them knows the next.
+    let next = Arc::new(AtomicU32::new(0));
+    let mut guessing = JoinSet::new();
+    for _ in 0..4 {
+        let (guesser, next) = (host.join().await, Arc::clone(&next));
+        guessing.spawn(async move {
+            loop {
+                let id = PermissionId::new(format!("perm_{}", next.load(Ordering::Relaxed)));
+                let always = PermissionAnswer::Always(commands(&["touch"]));
+                // Anything else is a host that is gone, as it is when the test is over.
+                let (Ok(()) | Err(Error::Invalid(_))) = guesser.answer(&id, always).await else {
+                    break;
+                };
+            }
+        });
+    }
+    surface.send("go").await;
+    let number = |id: PermissionId| -> u32 {
+        id.as_str()["perm_".len()..]
+            .parse()
+            .expect("they are counted")
+    };
+    let mut last = [0, 0];
+    for line in 0..LINES {
+        host.model.run(line, "touch made").await;
+        let id = number(surface.asked().await);
+        last = [last[1], id];
+        next.store(id + (id - last[0]), Ordering::Relaxed);
+    }
+    host.model.say(LINES, "made it").await;
+    surface.settled().await;
+    guessing.abort_all();
+    assert!(config.written().is_empty(), "{:?}", config.written());
 }

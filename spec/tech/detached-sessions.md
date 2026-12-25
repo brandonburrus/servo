@@ -262,10 +262,11 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 
 | Used by a surface today | Runs in | On the connection |
 |---|---|---|
-| ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes |
+| ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. *Later* (`F136`): `standing`, whether the session is [finished or empty](#what-counts-as-running) |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
-| Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take` |
+| Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take`. *Later* (`F136`): `from` and `front` in a `send`, and `limits` for an [automation](automations.md#where-a-run-goes) |
+| Settling the worktree of a new session before its first message | Host | *later* (`F136`): `place` |
 | `@` text files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate. An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload | Host | `interrupt`, `shell`, `set`, `reload` |
@@ -286,8 +287,10 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 - **A call can name an agent** of the session, at any depth, so `/agents` can list them, open several beside the
   session, message one, and stop one. Each event says whose it is. A call that is not for an agent refuses the name, so
   it is never taken for the session's own.
-- **The host writes what "always" allows** to the owner's config, whichever client answered. It checks the globs as the
-  terminal does, since they come from another process. A write that fails still answers the question, for the session.
+- **The host writes what "always" allows** to the owner's config, whichever client answered, and only once the session has
+  taken that answer. Writing first would leave an entry behind for a question that a hook, an interrupt, or another client
+  had settled, and taking one back could remove an entry the owner wrote. The globs are checked as the terminal's are, since
+  they come from another process. A write that fails still answers the question, for the session.
 - **The host reads status lines and decorations**, and sends one only when it changes. A client animates
   by itself.
 - **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,

@@ -20,7 +20,8 @@
   approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).
 - The [session connection](tech/protocols.md#session-connection) carries agents, permission answers, the permission mode, and
   the progress line of a slash command. `state` gained `permissions`, `agents`, and `surfaces`, and `hello` counts agents and
-  slash commands. The host writes what "always" allows. Session limits are not a group of their own: the status line has them.
+  slash commands. The host writes what "always" allows, once the session has taken that answer: a hook or an interrupt that
+  was first leaves no entry behind. Session limits are not a group of their own: the status line has them.
 - A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
   connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
   The hint under it no longer prints a password or query key written into `base_url`.

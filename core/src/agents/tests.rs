@@ -1210,7 +1210,7 @@ async fn an_agent_is_watched_while_it_is_open_and_read_when_it_is_not() {
     );
 
     let refused = agent.watch(WatchFrom::Newest(1)).await.expect_err("closed");
-    assert!(refused.to_string().contains("no open session"), "{refused}");
+    assert!(refused.to_string().contains("not at work"), "{refused}");
     let page = agent.history(u64::MAX, 400).await.expect("its log");
     assert_eq!((page.events, page.more), (seen.clone(), false));
     let first = agent.history(3, 1).await.expect("its log");

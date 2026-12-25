@@ -27,9 +27,9 @@ in a host of their own (`F136`), so the tests are the only clients.
   add it to `keeps_place` too.
 - **A call about an agent is the session's method with `agent` beside it** (`ForAgent`),
   one row in the table's `agents` section and one arm in `Served::about`. `Served::call`
-  looks for `agent` before anything else and refuses it for a method without such an arm:
-  a field that is not known is otherwise ignored, and the session would be messaged or
-  stopped instead.
+  looks for `agent` before anything else, for `hello` and `stop` too, and refuses it for a
+  method without such an arm: a field that is not known is otherwise ignored, and the
+  session would be messaged or stopped instead.
 - **`hello` and `stop` never change.** Two versions that agree on nothing else still
   use them.
 - **Calls are polled once in arrival order, then concurrently.** That first poll is what
@@ -50,9 +50,14 @@ in a host of their own (`F136`), so the tests are the only clients.
   which gives one only after the events made before it, and no more than there is room for.
 - **`Client` stops reading a host only while no call waits**, because the answer comes the
   same way as what the surface has not taken. With one waiting it drops pieces instead.
-- **`permission::checked` repeats what `resolve_permission` refuses** (`core/src/session/owner.rs`),
-  because the config is written before the session is answered. A refusal added there
-  belongs here too, or a client can leave an entry behind that settled nothing.
+- **The config is written after the session has taken an "always"**, never before
+  (`resolve_permission_always`). Whether a question can still be answered, and whether the
+  globs fit it, is decided at the session's desk (`core/src/session/owner.rs`) in one hold
+  of its lock. An entry written ahead of that stays behind when a hook, an interrupt, or
+  another client was first, and cannot be taken back: it may be the owner's own.
+- **Text goes through `state::redacted` on its way out**, not where it is read: what is
+  compared with the last `state` is as it was read. A new text in `state` that a person, a
+  model, or a plugin wrote has to be added there.
 - **Nothing says that an agent below an agent changed**, so the list is read again every
   500 ms, once for all clients, and after each call that changed one (`Shared::listed`).
 - **What cannot be written as JSON is a path that is not UTF-8.** `encode_*` returns an

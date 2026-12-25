@@ -32,9 +32,9 @@ use tokio::task::{AbortHandle, JoinSet, unconstrained};
 
 use super::agents::{self, About, Followed, Listed};
 use super::link::Link;
-use super::permission::{self, Answered};
+use super::permission;
 use super::services::Services;
-use super::state::{Surfaces, Told};
+use super::state::{Surfaces, Told, redacted};
 use super::wire::{Incoming, Lane, Outbound, Reader, WireError, encode_refusal, encode_reply};
 use crate::events::unix_us;
 use crate::replay::{ReplayError, replay};
@@ -73,7 +73,6 @@ pub(super) struct Shared {
     pub(super) frontend: FrontendHost,
     version: String,
     pub(super) surfaces: Surfaces,
-    pub(super) answered: Answered,
     pub(super) listed: Listed,
     /// How many clients are a person's screen.
     screens: Arc<AtomicUsize>,
@@ -136,7 +135,6 @@ impl Server {
                 frontend,
                 version: version.into(),
                 surfaces,
-                answered: Answered::default(),
                 listed: Listed::default(),
                 screens: Arc::default(),
                 commands: Arc::default(),
@@ -306,8 +304,7 @@ struct Served {
     files: Arc<Files>,
     /// Held by each message from its arrival until the session has taken it.
     turnstile: Arc<tokio::sync::Mutex<()>>,
-    /// The same, for the messages to agents.
-    agents_turnstile: Arc<tokio::sync::Mutex<()>>,
+    agents_turnstiles: agents::Turnstiles,
     greeting: Greeting,
     /// Held by a client that is a person's screen.
     screen: Option<Counted>,
@@ -357,7 +354,7 @@ impl Served {
             out,
             files: Arc::default(),
             turnstile: Arc::default(),
-            agents_turnstile: Arc::default(),
+            agents_turnstiles: agents::Turnstiles::default(),
             greeting: Greeting::Awaited,
             screen: None,
             calls: FuturesUnordered::new(),
@@ -460,6 +457,8 @@ impl Served {
             let agent = followed.agent.clone();
             self.closed(&agent);
         }
+        // Its agents ended with it, which the last listing may be too old to say.
+        let _ = tokio::time::timeout(PATIENCE, self.shared.list_agents_now()).await;
         self.owe(None, true);
         self.give_due();
         Left::Ended
@@ -535,8 +534,11 @@ impl Served {
             if let Some(state) = due.state
                 && let Some(change) = state.changes_since(&self.told)
             {
-                self.link.tell(&change);
-                self.told.merge(change);
+                // What it knows is kept as it was read, to be compared with the next.
+                self.told.merge(change.clone());
+                let session = &self.shared.session;
+                let clean = |text: &str| session.redact_text(text);
+                self.link.tell(&redacted(change, clean));
             }
             if let Some(answer) = due.answer
                 && let Some(left) = self.give(answer)
@@ -630,16 +632,13 @@ impl Served {
             };
             return Some(refused(id, NOT_GREETED, problem));
         }
-        // These two are the same in every version, whatever is added to them.
-        if !matches!(method, Hello::METHOD | Stop::METHOD) {
-            match serde_json::from_str::<About>(params.get()) {
-                Ok(About { agent: Some(agent) }) => {
-                    return self.about(id, method, agent, params);
-                }
-                Ok(About { agent: None }) => {}
-                Err(error) => {
-                    return Some(refused(id, INVALID_PARAMS, format!("{method}: {error}")));
-                }
+        // Before the method is looked at, and for every one: a field that is not known is
+        // ignored, and what was meant for an agent would be done to the session.
+        match serde_json::from_str::<About>(params.get()) {
+            Ok(About { agent: Some(agent) }) => return self.about(id, method, agent, params),
+            Ok(About { agent: None }) => {}
+            Err(error) => {
+                return Some(refused(id, INVALID_PARAMS, format!("{method}: {error}")));
             }
         }
         let shared = Arc::clone(&self.shared);
@@ -806,7 +805,7 @@ impl Served {
     /// Take in a call about one of the session's agents.
     fn about(&mut self, id: u64, method: &str, agent: String, params: &RawValue) -> Option<Done> {
         let shared = Arc::clone(&self.shared);
-        let turnstile = Arc::clone(&self.agents_turnstile);
+        let turnstile = self.agents_turnstiles.of(&agent);
         match method {
             Open::METHOD => {
                 let whose = Some(agent.clone());

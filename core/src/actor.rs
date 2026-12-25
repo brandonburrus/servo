@@ -15,6 +15,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent, CallId,
     ChildHandle, ChildSpec, Delivery, EndReason, Error, EventStream, HistoryPage, Input, ModelInfo,
@@ -27,7 +28,9 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
-use servo_agent_sdk::{PermissionAnswer, PermissionId, PermissionMode, PermissionReport};
+use servo_agent_sdk::{
+    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
+};
 
 use crate::agents::{Doorbell, Stop};
 use crate::aside::AsideSeed;
@@ -793,6 +796,27 @@ impl SessionDriver for Driven {
     ) -> Result<()> {
         reached_itself(&self.hosted.id())?;
         self.approvals.resolve_permission(permission_id, answer)
+    }
+
+    async fn resolve_permission_always(
+        &self,
+        permission_id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        reached_itself(&self.hosted.id())?;
+        let (written, entries) = oneshot::channel();
+        self.approvals
+            .resolve_permission_always(permission_id, patterns, entries)?;
+        // In a task of its own: the answer counts from here on, whether or not anyone
+        // waits for it. The turn is told by `written` going away of a write that failed.
+        let writing = tokio::spawn(async move {
+            if write.await.is_ok() {
+                let _ = written.send(());
+            }
+        });
+        let _ = writing.await;
+        Ok(())
     }
 
     async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {
