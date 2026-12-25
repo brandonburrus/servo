@@ -503,7 +503,7 @@
     },
     "executor": false,
     "experimental": {
-      "description": "Reserved.",
+      "description": "Any object. Servo reads nothing in it.",
       "properties": {},
       "type": "object"
     },

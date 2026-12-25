@@ -1829,6 +1829,7 @@ impl Session {
             redaction: self.redaction.clone(),
             hooks: self.hooks.clone(),
             ids: self.ids.clone(),
+            read_only: self.place.read_only,
         }
     }
 

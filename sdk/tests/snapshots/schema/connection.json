@@ -1576,12 +1576,29 @@
         {
           "properties": {
             "attempt": {
+              "description": "The attempt that failed, counting from 1.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "error_kind": {
               "$ref": "#/$defs/ErrorKind"
+            },
+            "max_attempts": {
+              "description": "How many attempts the request gets, counting the first. Absent on a log\nwritten before it was recorded.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "message": {
+              "description": "Why the attempt failed, in the words `model.error` would use. Absent on a\nlog written before it was recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "req_id": {
               "$ref": "#/$defs/ReqId"

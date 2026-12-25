@@ -163,10 +163,13 @@ access to its project ([read-only agents](subagents.md#read-only-agents)) the to
 tags decide. Before a call Servo asks the server for its tools again, because a server
 need not say that a tag changed, and calls the tool on the connection that listed it. If that
 one has closed since, nothing is called. The tool runs only when it is tagged
-`readOnlyHint: true` and not `destructiveHint: true`. Any other is refused with exit code
-2, naming the tool and the tag that refused it, or that it has no `readOnlyHint`. The
+`readOnlyHint: true` and not `destructiveHint: true`, or when it has no `readOnlyHint` and an `allow`
+entry of the owner [spells it out](permissions.md#how-a-command-is-decided). Any other is refused with
+exit code 2, naming the tool and the tag that refused it, or the entry that would open it. A tool whose name an
+entry cannot spell out, such as one with a space or a `*`, is refused without that hint. The
 listing and `<tool> --help` still work: the listing asks for the tools again too, and puts
-`[refused]` before the description of each tool that cannot be called.
+`[refused]` before the description of each tool that cannot be called. A tool whose only entry names
+arguments (`mcp-github search_issues --query *`) keeps the mark, since only a call shows whether the entry covers it.
 
 **Tool help.** The tool's title (when set), its full description, and the
 generated property flags with their types and which are required. The input JSON
@@ -430,6 +433,15 @@ servo mcp approve <name>
 - **`rm`** (aliases `remove`, `delete`) removes the entry from the given scope
   (default `user`); in project scope, from the nearest project file that defines
   it. A name the scope does not define is refused, naming where it is defined.
+- **`enable <name>`** and **`disable <name>`** turn one server off and on. `disable` writes
+  `mcp.servers.<name>.disabled = true` in the given scope (default `user`), and `enable` removes the key. A name that scope
+  does not define exits `2`, naming the file that does. A disabled server registers no command, is not started, probed, or logged in,
+  and still shadows a farther definition of its name. Its login is kept, and so is its approval, since the key is not part of the
+  definition that is approved. `ls` shows it as `disabled`, and `tools` on it exits `1`. It applies to the next session or after `/reload`.
+  In project scope the edit changes the project's content, as `add` and `rm` do, so the project has to be trusted again before
+  anything of it counts, the next `enable` included. The output says so and names `servo trust grant`. When a nearer
+  file's definition of the name is the one in effect, the output says which file that is. `disabled` is a boolean that every kind of
+  server takes, and an older Servo refuses it as an unknown key. `/mcp` has no form of the two.
 - **`login`** runs the OAuth flow for an `http` or `sse` server; it is refused for
   a stdio server.
 - **`approve <name>`** records an exact-definition approval for one project
@@ -454,7 +466,7 @@ since the session started cannot be changed again until then, because `/mcp` rea
 the definitions the session registered with.
 
 **Agent access.** Under `SERVO_BASH`, `servo mcp add`, `rm`, `login`, and
-`approve` (and their help) are refused with exit 2 and omitted from help: adding
+`approve` (and their help), and the planned `enable` and `disable`, are refused with exit 2 and omitted from help: adding
 or approving a server is host code execution outside the sandbox, and login is
 interactive. `servo mcp ls` and `tools` stay available.
 

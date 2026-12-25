@@ -73,7 +73,7 @@ Sessions                                              4 running · 1 needs you
 `Esc` goes back to the session it was opened from, or to the shell. `Ctrl+C` clears the search
 first, and then does the same.
 
-`servo -s` takes no other flag. Without a terminal it exits `2` and names `servo session ls`, and from a
+`servo -s` takes only [`--cwd`](starting-sessions.md#--cwd), which says whose project comes first. Without a terminal it exits `2` and names `servo session ls`, and from a
 `bash` call it is refused.
 
 `"tui": { "start": "new" }` can be `"sessions"`, and plain `servo` then opens this screen. It is
@@ -211,7 +211,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F139`.
 |---|---|
 | The list | Each group and its order; other projects; a worktree of this project; `Tab`, with and without a search; agents counted; one that finished and one that failed while nobody was there, after its host has ended; seen, and after 7 days; one held by `servo run`; a small terminal |
 | Its line | A question, a command, a reply, a failure; a secret in each |
-| Getting there | Each way; `-s` with nothing running, with `tui.start` set to `new`, with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
+| Getting there | Each way; `-s` with nothing running, with `tui.start` set to `new`, with `--cwd` and with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
 | Switching | From a working, waiting, empty, and never used session; unsent text comes back; `/new` and `/fork` during a turn; a project whose config changed |
 | Preview | A message to a working, idle, and saved session; a question; each answer to a permission, also from an agent; two questions; one that arrives while writing, and one that replaces another; answered elsewhere first; a box that does not fit; a host that does not answer |
 | Looking changes nothing | Each value of `on_ask_detached` and `on_disconnect` with a preview open and closed; the 10 minutes; `/quit` in another terminal |

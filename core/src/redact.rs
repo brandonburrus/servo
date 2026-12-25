@@ -1,7 +1,7 @@
 //! Configured values and credential patterns stripped from free-form content.
 
 use opentelemetry::{KeyValue, StringValue, Value};
-use servo_agent_sdk::redaction::{MIN_EXACT_LEN, PatternRedactor};
+use servo_agent_sdk::redaction::{MARKER, MIN_EXACT_LEN, PatternRedactor};
 
 use crate::plugins::RedactionBoundary;
 
@@ -131,6 +131,53 @@ impl Redactions {
             .redact_without_notice(input, values)
             .map_or_else(|| input.to_owned(), |(redacted, _)| redacted)
     }
+}
+
+/// Text a model endpoint sent in an error, made safe to show and to store: the
+/// configured values and credential patterns are removed, then each link is cut to
+/// its scheme and host. A path or a query can name an account or carry a signed
+/// token, and the host still says where to go (ADR-0095).
+pub(crate) fn endpoint_text(values: &[String], text: &str) -> String {
+    let cleaned = PatternRedactor::new()
+        .redact_without_notice(text, values)
+        .map_or_else(|| text.to_owned(), |(redacted, _)| redacted);
+    cleaned
+        .split_inclusive(ends_a_link)
+        .map(link_host_only)
+        .collect()
+}
+
+fn ends_a_link(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '"' | '<' | '>' | '`')
+}
+
+/// `word`, a run of text up to and including the character that ends it, with a
+/// link in it cut to its scheme and host.
+fn link_host_only(word: &str) -> String {
+    let body = word.trim_end_matches(ends_a_link);
+    let lower = body.to_ascii_lowercase();
+    let Some(start) = ["http://", "https://"]
+        .iter()
+        .filter_map(|scheme| lower.find(scheme))
+        .min()
+    else {
+        return word.to_owned();
+    };
+    // Punctuation after the link belongs to the sentence. The `]` that closes a
+    // redaction marker does not.
+    let mut end = body.len();
+    while let Some(last) = body[start..end].chars().next_back() {
+        if !".,;:!?)]}'".contains(last) || body[..end].ends_with(MARKER) {
+            break;
+        }
+        end -= last.len_utf8();
+    }
+    let (scheme, rest) = body[start..end].split_once("://").unwrap_or_default();
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{}{scheme}://{host}{}", &body[..start], &word[end..])
 }
 
 fn ordered(mut values: Vec<String>) -> Vec<String> {

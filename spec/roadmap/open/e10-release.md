@@ -18,6 +18,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S203** — Check an update against the checksums of its release, over HTTPS from GitHub only, and keep the working installation on any failure.
   - [ ] **S367** — Add `servo update [--check] [--version <v>]`, installing only on explicit request and leaving an installation by Cargo or from source alone.
   - [ ] **S712** — Look for a newer version at most once a day from the terminal and show one line, unless `update.check` is off.
+- [ ] **F173 — Uninstall** (M13) (P3) (after `F76`) ([spec](../../tech/distribution.md#servo-uninstall))
+  - [ ] **S791** — Remove Servo and what it installed with `servo uninstall`, keeping the owner's data unless `--data` is given and never deleting a worktree that holds work.
 - [ ] **F156 — GitHub Action** (after `F75`, `F91`) ([spec](../../tech/github-action.md))
   - [ ] **S713** — Run a task in a workflow with `brandonburrus/servo/action@v<version>`, installing the Servo of the same version and applying the run's limits.
   - [ ] **S714** — Refuse a run that someone without write access started or whose code is not the repository's own, unless `allow-untrusted` is set, and never give Servo a GitHub token.

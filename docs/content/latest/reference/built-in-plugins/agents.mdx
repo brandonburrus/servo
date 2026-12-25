@@ -187,8 +187,29 @@ Servo's own commands run outside the sandbox, so a read-only agent is offered on
 those that keep to the rule: `agent`, `context`, `job`, `skill`, and the
 `mcp-<server>` commands. An MCP tool is called only when its server tags it with
 `readOnlyHint: true` and not with `destructiveHint: true`. Tags are the server's
-own claim, so use a server you trust. An `allow` permission entry does not open an
-untagged tool. The network is not affected.
+own claim, so use a server you trust. The network is not affected.
+
+You can open a tool that has no `readOnlyHint` tag with an `allow` entry that spells
+out the server and the tool:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "mcp-github search_issues": "allow"
+    }
+  }
+}
+```
+
+- `"mcp-github": "allow"` and `"mcp-*": "allow"` open nothing here, and neither does an
+  answer for the session.
+- Answering `Always` to a question about the tool writes such an entry, so it opens the
+  tool to read-only agents too.
+- A tool tagged `readOnlyHint: false` or `destructiveHint: true` stays refused.
+- A `deny` or `ask` entry for the tool still applies first.
+
+A refused call exits `2` and names the tag, or the entry that would open the tool.
 
 ## Permission
 

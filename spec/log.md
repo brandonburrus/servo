@@ -2,6 +2,37 @@
 
 ## 2026-12-24
 
+- [Start and resume options](tech/starting-sessions.md) (`F169`) are delivered, with `servo worktree ls|rm`, `trust ls` and
+  `revoke`, `mcp enable|disable`, `usage --here`, and `permissions check` of [`F170`](tech/surfaces.md#cli-surface). The owner
+  approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).
+- A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
+  connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
+  The hint under it no longer prints a password or query key written into `base_url`.
+- A request whose endpoint asks for a longer wait than every retry left fails at once and names the wait, where it used to
+  be tried six times ([ADR-0096](adr/0096-a-wait-past-every-retry-is-not-retried.md)). `model.retry` carries the reason and the
+  attempt limit, so the [activity line](tech/surfaces.md) counts down and says why, and the terminal no longer draws one
+  failed request as both an error and a warning.
+- The owner approved `servo session move` ([ADR-0094](adr/0094-a-closed-session-can-be-moved.md)), `servo -p`, `servo run --max-time`, and the
+  [commands of `F170`](tech/surfaces.md#cli-surface). `-p` acts as if typed, slash commands and `!` included.
+- A review of those contracts changed how agents, forks, and `/undo` follow a [move](tech/starting-sessions.md#moving-a-session), and how a run
+  that hits `--max-time` ends. The owner approved `FrontendStart.prompt`, and hooks outside a session for later (`F174`).
+- The owner refused `--cwd` from a `bash` call, before a command and after `run`, and approved [what the SDK gains](tech/starting-sessions.md#what-the-sdk-gains) for `F169`.
+- [Starting and resuming](tech/starting-sessions.md#resuming): how many matching titles are listed, an empty session, and how to
+  send a word that looks like an ID.
+- Dropped a `servo skill add` command: `npx skills` already installs into folders that Servo reads.
+- The owner compared Servo's commands with those of six other agents and approved thirteen additions:
+  [further start options](tech/starting-sessions.md#further-options) (`F172`, [ADR-0093](adr/0093-a-run-can-be-trusted-without-saving-it.md)), `config ls --resolved`,
+  `mcp logout`, `mcp add-json`, and `session ls --limit` (`F170`), and [`servo uninstall`](tech/distribution.md#servo-uninstall) (`F173`).
+- The owner reviewed every command. Approved [start and resume options](tech/starting-sessions.md) (`F169`) with
+  [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md): `servo -r`, `--cwd`, and sessions found from anywhere in a
+  checkout. Added small administration commands (`F170`), whose contracts are still open. For planned commands, `session attach`
+  is an alias of `resume`, `session rm` leads and `delete` is its alias, and `run --name`, `session wait --progress`,
+  `automation test`, and `servo -s --cwd` are new. Shell completions (`F171`) are no longer deferred. The [command table](tech/surfaces.md#cli-surface) lists the planned session
+  commands it had left out.
+- Built `S590`: an `allow` entry that spells out an MCP server and a tool, such as `"mcp-github search_issues"`, opens the
+  tool to [read-only agents](tech/subagents.md#read-only-agents) when the server does not tag it. A broader entry does not, by
+  owner decision. In `manual`, a tool that a read-only agent may not call is refused
+  [without a question](tech/permissions.md#how-a-command-is-decided).
 - Corrected the new designs after a review on the pull request, without changing what the owner decided. Among them: no two
   file labels in a prompt are the same, a picture covers fields for passwords, cards, and codes, a limit is checked before
   each `auto` review, and a running automation's share is set aside from the new day at midnight. In the

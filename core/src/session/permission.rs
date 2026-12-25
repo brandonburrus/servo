@@ -99,6 +99,8 @@ pub(crate) struct Gate {
     pub(crate) redaction: RedactionBoundary,
     pub(crate) hooks: HookChain,
     pub(crate) ids: Ids,
+    /// Whether the session has no write access to its project.
+    pub(crate) read_only: bool,
 }
 
 impl Gate {
@@ -151,7 +153,7 @@ impl Gate {
                 ..Examined::clear()
             },
         };
-        settle_hosted(&mut examined, &hosted, cancel).await;
+        settle_hosted(&mut examined, &hosted, self.read_only, cancel).await;
         Some(examined)
     }
 
@@ -589,6 +591,7 @@ pub(crate) fn file_access(policy: &Policy, approved: &[FileRule]) -> FileAccess 
 pub(crate) async fn settle_hosted(
     examined: &mut Examined,
     hosted: &std::collections::BTreeMap<String, Arc<dyn servo_agent_sdk::Command>>,
+    read_only: bool,
     cancel: &CancellationToken,
 ) {
     let mut harmless = Vec::new();
@@ -604,10 +607,13 @@ pub(crate) async fn settle_hosted(
             () = cancel.cancelled() => return,
             effect = command.effect(&unsettled.argv) => effect,
         };
-        if effect == CommandEffect::Session {
-            harmless.push(unsettled.item);
-        } else {
-            only_session = false;
+        match effect {
+            CommandEffect::Session => harmless.push(unsettled.item),
+            // It refuses by itself, and says better than a question could why.
+            CommandEffect::Writes if read_only && command.honors_read_only() => {
+                harmless.push(unsettled.item);
+            }
+            _ => only_session = false,
         }
     }
     if only_session && !git_reads.is_empty() {

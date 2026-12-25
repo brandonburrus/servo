@@ -288,6 +288,11 @@ names a server or one of its tools: `"mcp-github": "ask"` covers every call to
 the server, and `"mcp-github create_issue": "deny"` one tool. It holds when a
 script makes the call too.
 
+An entry is compared with the words of the call. `--state open`, `--state=open`, and
+`--json '{"state":"open"}'` all mean the same to the server, but a `deny` entry for one
+of them does not match the others. To limit a tool's arguments, `deny` the whole tool,
+or `allow` only the exact call in `manual`.
+
 In the `manual` mode, a command no entry decides is asked about unless it only
 reads:
 
@@ -300,6 +305,12 @@ reads:
 Servo connects to the server to read the tags, as the call itself would. The tags
 are the server's own word, so add an `ask` entry for a tool you do not want to
 take on trust.
+
+A [read-only agent](/reference/built-in-plugins/agents/#read-only-agents) may call
+only tools that are tagged as reading, or that have no `readOnlyHint` tag and an
+`allow` entry with the server and the tool in it. Any other call is refused, and
+`manual` does not ask about it first, unless an `ask` entry covers it or the tags
+cannot be read.
 
 ## Connections
 

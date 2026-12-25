@@ -185,15 +185,13 @@ async fn a_mode_can_be_set_while_a_turn_runs() {
 }
 
 #[tokio::test]
-async fn auto_is_not_there_yet() {
+async fn auto_is_refused_like_any_word_that_is_not_a_mode() {
     let session = plain();
     let (said, warned) = ran(&session, "auto").await;
     assert_eq!(said, "");
     assert_eq!(warned.len(), 1);
     assert!(
-        warned[0]
-            .0
-            .contains("auto is not available in this version"),
+        warned[0].0.contains("/permissions does not take auto"),
         "{warned:?}"
     );
     assert!(warned[0].1.contains("/permissions manual"), "{warned:?}");

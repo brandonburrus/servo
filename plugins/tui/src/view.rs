@@ -1646,7 +1646,8 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
 /// on — how long this has been going on — and the per-command and per-thought
 /// clocks over the transcript are the ones that say what the time went to. Prompt
 /// adornments sit before it, and the clock gives way first when the row runs out
-/// of room.
+/// of room. The reason for a retry gives way before any of them: it is cut to the
+/// room the rest leaves, and left out when that is too little to say anything.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let plugin = view.plugin_status;
     let waiting = if plugin.is_some() {
@@ -1661,6 +1662,10 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let surface = view
         .activity
         .filter(|_| view.picker.is_none() && view.page.is_none() && view.keybinds.is_none());
+    let reason = view
+        .status
+        .reason()
+        .filter(|_| plugin.is_none() && waiting.is_none() && surface.is_none());
     let activity = surface
         .map(str::to_owned)
         .or_else(|| view.status.activity());
@@ -1713,6 +1718,16 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             elapsed(turn),
             palette.style(Role::Dim),
         )]));
+    }
+    if let Some(reason) = reason {
+        let taken = pieces_width(&left, GAP) + GAP + right_pieces_width(&right, GAP);
+        let room = (area.width as usize).saturating_sub(taken);
+        if room >= REASON_MIN
+            && let Some(doing) = left.first_mut()
+        {
+            let said = clip(&format!(": {reason}"), room);
+            doing.push(Span::styled(said, palette.style(Role::Warn)));
+        }
     }
     draw_row_inner(frame, area, GAP, left, right);
 }
@@ -1978,6 +1993,10 @@ pub(crate) const WEDGE: u64 = 4;
 
 /// The cells between two pieces of a chrome row.
 const GAP: usize = 2;
+
+/// The fewest cells the reason for a retry is drawn in, its colon included: a word
+/// or two. Less than that is a fragment nobody can read a reason from.
+const REASON_MIN: usize = 14;
 
 /// The cells between a directory and the branch it is on: one, because the glyph
 /// already separates them and a second cell pushed the two apart for nothing.

@@ -1324,11 +1324,20 @@ event_payload! {
     },
     ModelRetry("model.retry") {
         req_id: ReqId,
+        /// The attempt that failed, counting from 1.
         attempt: u32,
+        /// How many attempts the request gets, counting the first. Absent on a log
+        /// written before it was recorded.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        max_attempts: Option<u32>,
         error_kind: ErrorKind,
         @serde(default, skip_serializing_if = "Option::is_none")
         status: Option<u16>,
         retry_in_ms: u64,
+        /// Why the attempt failed, in the words `model.error` would use. Absent on a
+        /// log written before it was recorded.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        message: Option<String>,
     },
     ModelResponse("model.response") {
         req_id: ReqId,

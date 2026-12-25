@@ -1693,6 +1693,36 @@ async fn a_status_failure_does_not_echo_the_key_back() {
     server.await.expect("the server finishes");
 }
 
+/// The link in an endpoint's refusal is where the person goes to fix it. The
+/// path can name their account, so only the host is kept.
+#[tokio::test]
+async fn a_status_failure_says_which_site_the_endpoint_linked_to() {
+    let body = r#"{"error":{"message":"limit reached, see https://help.test/wrk_01/billing"}}"#;
+    let (base_url, server) = serve_once(format!(
+            "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+    let provider = served(&base_url);
+    let wire = provider.encode(&request()).expect("encodes");
+    let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+    let shown = format!("{error}");
+    assert!(
+        shown.ends_with("limit reached, see https://help.test"),
+        "{shown}"
+    );
+    server.await.expect("the server finishes");
+}
+
+#[tokio::test]
+async fn a_transport_failure_names_the_url_it_tried() {
+    let provider = served("http://127.0.0.1:1/v1");
+    let wire = provider.encode(&request()).expect("encodes");
+    let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+    let shown = format!("{error}");
+    assert!(shown.contains("127.0.0.1:1/v1/chat/completions"), "{shown}");
+}
+
 fn credentialed_endpoint(base_url: String) -> Endpoint {
     Endpoint {
         api: DEFAULT_API.to_owned(),

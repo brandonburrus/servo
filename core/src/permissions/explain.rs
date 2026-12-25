@@ -101,7 +101,13 @@ pub async fn explain_permissions(
         hosted: Arc::new(place.hosted),
     };
     let mut examined = examine(line, &policy, &around);
-    settle_hosted(&mut examined, &around.hosted, &CancellationToken::new()).await;
+    settle_hosted(
+        &mut examined,
+        &around.hosted,
+        false,
+        &CancellationToken::new(),
+    )
+    .await;
 
     let by_mode = || {
         let source = match &policy.mode_source {

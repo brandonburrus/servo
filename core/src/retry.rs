@@ -4,7 +4,7 @@
 //! whether a failure could succeed on a second try (`Error::is_retryable`). This
 //! module owns the policy — exponential backoff with full jitter, a ceiling on a
 //! single wait, a ceiling on attempts, and the endpoint's `Retry-After` when it
-//! sends one.
+//! sends one. A `Retry-After` past every wait still ahead ends the request at once.
 //!
 //! Nothing here emits events. The caller decides what a retry looks like on the
 //! wire, because only the caller holds the request id and the sequence.
@@ -58,8 +58,8 @@ impl RetryPolicy {
     ///
     /// Full jitter, so concurrent sessions do not retry in lockstep. An endpoint
     /// that names a `Retry-After` waits at least that long, but never past the
-    /// ceiling: a larger hint is cut down to it and the request is still retried,
-    /// because an hour-long hint is worth one maximum wait and no more.
+    /// ceiling: a larger hint is cut down to it, and [`Self::out_of_reach`] is what
+    /// says whether the waits after this one can make up the rest.
     #[must_use]
     pub fn delay(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
         self.delay_with(attempt, retry_after, random_below)
@@ -79,6 +79,16 @@ impl RetryPolicy {
         let jittered = Duration::from_millis(roll(exponential.as_millis() as u64 + 1));
         let hinted = retry_after.unwrap_or_default();
         jittered.max(hinted).min(self.max_wait)
+    }
+
+    /// Whether the wait the endpoint asked for is longer than every wait still
+    /// ahead of a request that has failed `attempt` times.
+    ///
+    /// Such a request would spend its attempts, minutes of them, on failing the
+    /// same way: a monthly limit that resets in two weeks is not a rate limit.
+    fn out_of_reach(&self, attempt: u32, retry_after: Option<Duration>) -> bool {
+        let left = self.max_attempts.saturating_sub(attempt);
+        retry_after.is_some_and(|wait| wait > self.max_wait.saturating_mul(left))
     }
 }
 
@@ -162,6 +172,9 @@ where
         if !error.is_retryable() || tried >= policy.max_attempts.max(1) {
             return Err(error);
         }
+        if policy.out_of_reach(tried, error.retry_after()) {
+            return Err(not_retried(error, tried));
+        }
         let notice = RetryNotice {
             attempt: tried,
             retry_in: policy.delay(tried, error.retry_after()),
@@ -174,6 +187,50 @@ where
             () = tokio::time::sleep(notice.retry_in) => {}
         }
     }
+}
+
+/// `error` after `tried` attempts, saying why there is not another one.
+fn not_retried(error: Error, tried: u32) -> Error {
+    let again = if tried > 1 { " again" } else { "" };
+    let wait = wait_label(error.retry_after().unwrap_or_default());
+    match error {
+        Error::Status {
+            status,
+            message,
+            retry_after_ms,
+            api_error,
+        } => Error::Status {
+            status,
+            message: format!(
+                "{}. Not retried{again}: the endpoint asked for a wait of {wait}.",
+                message.trim_end().trim_end_matches('.')
+            ),
+            retry_after_ms,
+            api_error,
+        },
+        // Only a status carries a `Retry-After`.
+        other => other,
+    }
+}
+
+/// A wait in its two largest units, such as `16d 22h`.
+fn wait_label(wait: Duration) -> String {
+    let seconds = wait.as_secs();
+    let units = [
+        (seconds / 86_400, 'd'),
+        (seconds / 3_600 % 24, 'h'),
+        (seconds / 60 % 60, 'm'),
+        (seconds % 60, 's'),
+    ];
+    let first = units.iter().position(|(count, _)| *count > 0).unwrap_or(3);
+    units[first..]
+        .iter()
+        .take(2)
+        .enumerate()
+        .filter(|(index, (count, _))| *index == 0 || *count > 0)
+        .map(|(_, (count, unit))| format!("{count}{unit}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A value below `upper`, from the process's per-instance `RandomState`.

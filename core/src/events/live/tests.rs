@@ -128,9 +128,11 @@ fn a_retry_drops_the_reply_it_abandoned() {
         CommittedPayload::ModelRetry {
             req_id: ReqId::new("req_1"),
             attempt: 1,
+            max_attempts: None,
             error_kind: servo_agent_sdk::ErrorKind::new(servo_agent_sdk::ErrorKind::STREAM),
             status: None,
             retry_in_ms: 1,
+            message: None,
         },
     );
     assert!(live.events().is_empty());

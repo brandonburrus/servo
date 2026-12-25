@@ -127,6 +127,8 @@ Every open feature, by priority, with deferred ones last:
 | [F93](roadmap/open/e03-tui.md) | Keybindings | P2 | M12 |  |
 | [F128](roadmap/open/e03-tui.md) | Voice input | P2 | M12 |  |
 | [F135](roadmap/open/e02-cli.md) | Storage and memory limits | P2 | M12 |  |
+| [F170](roadmap/open/e02-cli.md) | Administration from the shell | P2 | M12 |  |
+| [F172](roadmap/open/e02-cli.md) | Further start options | P2 | M12 | `F169` |
 | [F61](roadmap/open/e06-evals.md) | Acceptance and transport coverage | P2 | M13 |  |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F64](roadmap/open/e06-evals.md) | Performance evidence | P2 | M13 |  |
@@ -136,6 +138,9 @@ Every open feature, by priority, with deferred ones last:
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
 | [F155](roadmap/open/e03-tui.md) | Configurable title and status rows | P3 | M12 |  |
+| [F171](roadmap/open/e02-cli.md) | Shell completions | P3 | M12 | `F169`, `F170` |
+| [F174](roadmap/open/e02-cli.md) | Hooks outside a session | P3 | M12 | `F170` |
+| [F173](roadmap/open/e10-release.md) | Uninstall | P3 | M13 | `F76` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F66` |
 | [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46`, `F66` |
@@ -183,7 +188,7 @@ Each count links to the file that holds those features:
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
 | E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [25](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [6](roadmap/open/e02-cli.md) | [13](roadmap/delivered/e02-cli.md) |
+| E2 | CLI | [10](roadmap/open/e02-cli.md) | [14](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [10](roadmap/open/e03-tui.md) | [16](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [9](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
@@ -191,7 +196,7 @@ Each count links to the file that holds those features:
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [4](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [5](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->
@@ -222,6 +227,7 @@ decision before it becomes a feature.
 - **Project instruction bootstrap (`/init`).** Dropped. Good public skills already cover
   that kind of workflow.
 - **Prompt templates.** Dropped. A skill already gives a person `/<name>` with arguments.
+- **Installing skills.** Dropped. `npx skills` installs into `.agents/skills`, which Servo reads.
 - **File-editing tools.** The model gets no dedicated tool or command for editing files.
   Everything it does goes through `bash` commands, or possibly programmatic tool calling
   (`F132`) later.
@@ -235,7 +241,7 @@ decision before it becomes a feature.
 - **More from the GitHub Action.** The action (`F156`) runs a task and has no priority yet. A built-in
   pull request review is parked, and so are answering `@servo` in comments and a repository of its
   own for GitHub's Marketplace. The owner wants the last one later.
-- **Shell completions and feedback upload.** Not scheduled. `F90` covers
+- **Feedback upload.** Not scheduled. `F90` covers
   diagnostics only.
 - **Standing goals.** A `/goal`-style objective that keeps working across turns
   is deferred. It needs the same execution model as self-waking loops, and a
