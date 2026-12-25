@@ -193,6 +193,7 @@ fn the_table_says_which_column_is_empty() {
             "SLASH",
             "ADORNMENTS",
             "STATUSES",
+            "DICTATION",
             "FRONTENDS",
             "STORES",
             "REDACTORS",
