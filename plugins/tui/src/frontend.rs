@@ -668,7 +668,7 @@ impl Attended<'_> {
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();
-        let contributed = self.refresh_contributed();
+        let contributed = self.refresh_contributed() | self.follow_settings();
         let spinned = self.shared.app().spin();
         if self.arrived
             || contributed

@@ -25,7 +25,7 @@ use super::placing::{Next, OPENING, Outgoing, PLACING};
 use super::{
     Attended, CLOSING, NOTICE, Unclosed, asked, panicked, refresh_branch, refresh_reasoning, route,
 };
-use crate::app::{Block, Compactor};
+use crate::app::{App, Block, Compactor};
 use crate::calls::{Came, Kind};
 use crate::commands;
 use crate::held::{Ahead, Ending, Work};
@@ -475,6 +475,35 @@ impl Attended<'_> {
         }
         refresh_reasoning(&self.shared, &**self.session);
         refresh_branch(&self.shared, &**self.session);
+    }
+
+    /// Show the model, the effort, and the permission mode that were set in another
+    /// terminal, which the log need not say before the next turn. Says whether one changed.
+    pub(super) fn follow_settings(&self) -> bool {
+        // Nothing sets them from elsewhere in a session that this process runs.
+        if self.shared.app().surfaces.is_none() {
+            return false;
+        }
+        // Not while one is being set here: the row moves on once that is answered.
+        let report = match self.monitor.modes.try_lock() {
+            Ok(_settled) => self.session.permissions().now_or_never(),
+            Err(_) => None,
+        };
+        let (model, effort) = (
+            asked(&**self.session, None),
+            self.session.reasoning().effort,
+        );
+        let mut app = self.shared.app();
+        let shown = |app: &App| (app.model.clone(), app.effort.clone(), app.mode_label());
+        let before = shown(&app);
+        if !model.is_empty() {
+            app.model = model;
+        }
+        app.effort = effort;
+        if let Some(Ok(report)) = report {
+            app.permitted(&report);
+        }
+        shown(&app) != before
     }
 
     /// Wait for a command that is still at work, once the terminal is the person's again,
