@@ -16,8 +16,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Attach, AttachmentId, Call, Data, DeliveryKind, History, Interrupt, Leave, Open, Phase,
-    ReadData, Reload, RunShell, SendInput, Set, State, SteerInput, Stop, TakeQueued,
+    Answer, Attach, AttachmentId, Call, Data, DeliveryKind, DropQueued, History, Interrupt, Leave,
+    Open, Phase, ReadData, Reload, RunShell, SendInput, SendUnsent, Set, State, SteerInput, Stop,
+    TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, ApprovalDecision, ApprovalId, ApprovalReport, Attachment, BackgroundProcesses,
@@ -486,18 +487,30 @@ impl SessionDriver for RemoteSession {
     }
 
     async fn take_queued(&self, id: &QueueId) -> Result<Input> {
-        let queue = self.fanout.queue();
+        let (queued, unsent) = self.fanout.queue();
+        let queued = queued.into_iter().map(|left| (left.id, left.attachments));
+        let unsent = unsent.into_iter().map(|left| (left.id, left.attachments));
         // The host would keep the files, and the message would come back without them.
-        if let Some(queued) = queue.iter().find(|queued| queued.id == *id)
-            && !queued.attachments.is_empty()
+        if let Some((_, files)) = queued.chain(unsent).find(|(left, _)| left == id)
+            && !files.is_empty()
         {
             return Err(Error::Invalid(format!(
                 "message {id} cannot be taken back with its files: {}",
-                queued.attachments.join(", ")
+                files.join(", ")
             )));
         }
         let taken = self.call(TakeQueued::new(id.clone())).await?;
         Ok(Input::new(taken.text))
+    }
+
+    async fn drop_queued(&self, id: &QueueId) -> Result<()> {
+        self.call(DropQueued::new(id.clone())).await.map(drop)
+    }
+
+    async fn send_unsent(&self, id: &QueueId) -> Result<TurnId> {
+        let _sending = self.sending();
+        let _first = self.turnstile.lock().await;
+        Ok(self.call(SendUnsent::new(id.clone())).await?.turn_id)
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {

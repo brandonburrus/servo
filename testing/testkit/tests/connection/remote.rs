@@ -368,6 +368,84 @@ async fn files_go_with_a_message_and_do_not_come_back() {
     assert_eq!(watched.moment.queue.len(), 1, "it still waits");
 }
 
+/// What `session` was left with, and what waits for the model.
+async fn waiting(session: &RemoteSession) -> (Vec<String>, Vec<String>) {
+    let moment = session.watch(WatchFrom::Newest(1)).await.unwrap().moment;
+    let unsent = moment.unsent.into_iter().map(|left| left.id.to_string());
+    let queued = moment.queue.into_iter().map(|queued| queued.id.to_string());
+    (unsent.collect(), queued.collect())
+}
+
+#[tokio::test]
+async fn what_was_not_sent_is_sent_or_dropped_by_its_owner() {
+    let host = left_with_messages().await;
+    let (session, _left) = joined(&host).await;
+    let (second, third) = (QueueId::new("queue_2"), QueueId::new("queue_3"));
+    assert_eq!(waiting(&session).await.0, ["queue_2", "queue_3"]);
+
+    let turn = {
+        let sending = session.send_unsent(&third);
+        futures::pin_mut!(sending);
+        assert!(sending.as_mut().now_or_never().is_none());
+        assert!(
+            session.activity().busy,
+            "whoever waits for idle waits for it"
+        );
+        sending.await.expect("it is sent")
+    };
+    // Its owner was told that it is safe, so the log has it by now.
+    let logged = host.sink.payloads().into_iter().any(|payload| {
+        matches!(payload, EventPayload::MessageQueued { queue_id, .. } if queue_id == third)
+    });
+    assert!(logged, "{:?}", host.sink.payloads());
+    assert_eq!(
+        waiting(&session).await,
+        (vec!["queue_2".to_owned()], vec![])
+    );
+    host.model.say(0, "done").await;
+    let ended = soon("its turn ends", session.wait_idle()).await.unwrap();
+    assert_eq!(ended.turn_id, turn);
+    let asked = format!("{:?}", host.model.seen.lock().unwrap()[0].messages);
+    assert!(
+        asked.contains("third") && !asked.contains("second"),
+        "{asked}"
+    );
+
+    session.drop_queued(&second).await.expect("it is dropped");
+    assert_eq!(waiting(&session).await, (vec![], vec![]));
+    for decided in [second, third] {
+        invalid(session.drop_queued(&decided).await, "no longer waiting");
+        invalid(session.send_unsent(&decided).await, "no longer waiting");
+    }
+}
+
+/// Behind a turn it waits like any message, with its picture, and can be dropped again.
+#[tokio::test]
+async fn what_was_not_sent_waits_behind_the_turn_that_runs() {
+    let host = left_with_messages().await;
+    let (session, _left) = joined(&host).await;
+    session.send("first".into()).await.unwrap();
+    host.model.reply(0).await;
+    let second = QueueId::new("queue_2");
+    invalid(session.take_queued(&second).await, "a.png");
+    let picture = vec![Attachment::new("b.png", PNG.to_vec())];
+    let sent = session.send(Input::new("fourth").with_attachments(picture));
+    let (sent, unsent) = tokio::join!(sent, session.send_unsent(&second));
+    sent.expect("it is queued");
+    unsent.expect("it is queued");
+    let (unsent, queued) = waiting(&session).await;
+    assert_eq!(unsent, ["queue_3"]);
+    assert_eq!(queued.len(), 2);
+    assert_eq!(queued[1], "queue_2", "the one sent first keeps its place");
+    for id in queued.into_iter().map(QueueId::new) {
+        session.drop_queued(&id).await.expect("nobody read it");
+    }
+    assert_eq!(waiting(&session).await.1, Vec::<String>::new());
+    host.model.say(0, "done").await;
+    soon("the turn ends", session.wait_idle()).await.unwrap();
+    assert_eq!(host.model.seen.lock().unwrap().len(), 1, "it was not sent");
+}
+
 /// Where a model comes from that the session was not started with.
 #[derive(Debug)]
 struct Switching;
@@ -708,6 +786,8 @@ async fn whatever_waits_for_a_host_that_is_lost_ends_with_an_error() {
             Attachment::new("a.png", PNG.to_vec()),
         ]));
         Some("steer"), s => s.steer("go".into());
+        Some("queue.drop"), s => s.drop_queued(&QueueId::new("queue_1"));
+        Some("queue.send"), s => s.send_unsent(&QueueId::new("queue_1"));
         Some("queue.take"), s => s.take_queued(&QueueId::new("queue_1"));
         Some("interrupt"), s => s.interrupt();
         Some("interrupt"), s => s.background().unwrap().stop_all();

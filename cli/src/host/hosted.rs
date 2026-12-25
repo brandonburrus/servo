@@ -7,12 +7,12 @@ use async_trait::async_trait;
 use servo_agent_core::StoreError;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Result,
-    ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId, SessionRef as _, Sessions,
-    StartupAnswer, StartupStep, Warning,
+    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, ReasoningEffort,
+    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId, SessionRef as _,
+    Sessions, StartupAnswer, StartupStep, Warning,
 };
 
-use super::open::Hosts;
+use super::open::{Hosts, Reached};
 use super::start::{Asked, Start};
 use crate::args::Resume;
 use crate::manager::{Manager, failed, workspace};
@@ -36,18 +36,26 @@ impl Hosted {
     }
 
     /// Open `session`, and remember it as one of this terminal's.
-    async fn reached(&self, session: Asked) -> Result<Opened> {
+    async fn reached(&self, session: Asked, effort: Option<ReasoningEffort>) -> Result<Opened> {
         let start = Start {
             session,
             overrides: self.manager.overrides().to_vec(),
             project: self.manager.policy(),
+            walk: self.manager.startup_walk(),
             permissions: self.manager.start_permissions().mode,
+            effort,
         };
-        let (session, warnings) = self.hosts.open(&start).await?;
+        let Reached {
+            session,
+            warnings,
+            notes,
+        } = self.hosts.open(&start).await?;
         let mut open = self.open();
         open.retain(|session| session.strong_count() > 0);
         open.push(Arc::downgrade(&session));
-        Ok(Opened::new(session).with_warnings(warnings))
+        Ok(Opened::new(session)
+            .with_warnings(warnings)
+            .with_notes(notes))
     }
 
     fn open(&self) -> MutexGuard<'_, Vec<Weak<RemoteSession>>> {
@@ -75,8 +83,8 @@ impl Hosted {
 
 #[async_trait]
 impl Sessions for Hosted {
-    /// What `opts.open` says is not sent: a terminal opens sessions as a person's, which is
-    /// what a host opens.
+    /// Of `opts.open` only the effort is sent: a terminal opens sessions as a person's, which
+    /// is what a host opens.
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
         let new = Asked::New {
             cwd: opts.cwd,
@@ -84,7 +92,7 @@ impl Sessions for Hosted {
             worktree: opts.worktree,
             unsaved: opts.unsaved,
         };
-        self.reached(new).await
+        self.reached(new, opts.open.effort).await
     }
 
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
@@ -95,7 +103,8 @@ impl Sessions for Hosted {
             return Err(Error::Locked(sessions::fail(locked).message().to_owned()));
         }
         let model = opts.model;
-        let mut opened = self.reached(Asked::Stored { id, model }).await?;
+        let stored = Asked::Stored { id, model };
+        let mut opened = self.reached(stored, opts.open.effort).await?;
         opened.warnings.splice(0..0, skipped);
         Ok(opened)
     }

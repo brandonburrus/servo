@@ -35,7 +35,12 @@ pub(super) struct Hosts {
 }
 
 /// A session that was reached, with what there is to say of how it was opened.
-pub(super) type Reached = (Arc<RemoteSession>, Vec<Warning>);
+#[derive(Debug)]
+pub(super) struct Reached {
+    pub(super) session: Arc<RemoteSession>,
+    pub(super) warnings: Vec<Warning>,
+    pub(super) notes: Vec<String>,
+}
 
 impl Hosts {
     pub(super) fn new(home: PathBuf, program: PathBuf) -> Self {
@@ -64,7 +69,14 @@ impl Hosts {
                         if let Some(model) = model {
                             session.set_model(model).await?;
                         }
-                        return Ok((session, too_late(start)));
+                        if let Some(effort) = &start.effort {
+                            session.set_reasoning(Some(effort.as_str())).await?;
+                        }
+                        return Ok(Reached {
+                            session,
+                            warnings: too_late(start),
+                            notes: Vec::new(),
+                        });
                     }
                     Err(error) => unreached = Some(error),
                 }
@@ -104,7 +116,11 @@ impl Hosts {
             Launched::Ready(starting, ready) => {
                 let session = reach(&ready.socket).await??;
                 starting.let_go();
-                Ok(Some((session, ready.warnings)))
+                Ok(Some(Reached {
+                    session,
+                    warnings: ready.warnings,
+                    notes: ready.notes,
+                }))
             }
         }
     }

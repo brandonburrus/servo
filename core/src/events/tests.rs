@@ -1470,7 +1470,7 @@ async fn a_fanout_goes_on_from_a_moment_of_another() {
     let mut watched = ours.watch(WatchFrom::Newest(9)).unwrap();
     assert_eq!(watched.moment, moment);
     assert_eq!(ours.title().as_deref(), Some("go"));
-    assert_eq!(ours.queue(), moment.queue);
+    assert_eq!(ours.queue(), (moment.queue, moment.unsent));
     let next = Event::transient(transient_payload());
     ours.write(next.clone()).expect("it takes what follows");
     let item = watched.events.next().await;

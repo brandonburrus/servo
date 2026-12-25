@@ -84,6 +84,7 @@ servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }
 servo-agent-plugin-skills = { workspace = true, features = ["schema"] }
 servo-agent-plugin-worktree = { workspace = true, features = ["schema"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

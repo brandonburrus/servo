@@ -274,7 +274,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, and *later* the permission mode, agents, and limits | Host | `state`: whole when a client connects, then only changes |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
-| Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take`. *Later* (`F136`): dropping or sending one that was [not sent](#queued-messages), and sending to the front of the queue |
+| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. *Later* (`F136`): sending to the front of the queue |
 | `@` text files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate. An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, reload, and *later* the mode | Host | `interrupt`, `shell`, `set`, `reload` |
@@ -359,8 +359,11 @@ session's lock.
 
 **To open a session**, a client looks for its host file and attaches. Without one:
 
-1. The client starts a host and waits for one word on a pipe: ready, locked, or an error with its
-   text. After 10 seconds it gives up.
+1. The client starts a host, which says on a pipe that it runs and then waits to be told what to open.
+   Its one-word answer is ready, locked, or an error with its text. After 10 seconds without one the
+   client gives up. The time until the host runs is not part of that, and has 60 seconds of its own:
+   macOS looks at a program that it has not run before, which took 0.6 seconds for a new copy of a
+   release build and up to 2 on a busy machine.
 2. The host takes the session's lock itself, binds its socket, publishes its file, and says ready.
 3. "Locked" means that another host is starting, is ending, or is not a host at all. The client keeps
    looking at the file and the lock for up to 10 seconds: it attaches when a file appears, and starts
@@ -371,8 +374,16 @@ session's lock.
 `resume`, `send`, and `stop` say which process holds it, and change nothing.
 
 **Before a session exists**, the client does what needs answers first: trusting the project and setting
-up a provider. A key that the owner pastes goes to the keychain and never over the connection. A
-session that gets a worktree with its first prompt is moved inside its host, before anything is
+up a provider. The terminal draws, settles both beside its loop, and only then starts a host. A key that
+the owner pastes goes to the keychain and never over the connection.
+
+The host of the first session is told how the project's config is to be read and where its trust files
+are, so that the project is [walked once](config.md). It is told nothing of what is in them. It reads
+them and the trust store itself, so a file that changed in between is not trusted, and it walks the
+project when one is gone or a new one is in a place where a start opens files. For a session that the
+same terminal opens later, the host makes the walk.
+
+A session that gets a worktree with its first prompt is moved inside its host, before anything is
 recorded. Its model, effort, permission mode, limits, name, and queue move with it, its lock and file
 are taken for the new ID before the old ones are let go, and clients are told the new folder and ID.
 A message from another surface waits until that is done.

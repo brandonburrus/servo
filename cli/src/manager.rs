@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use async_trait::async_trait;
 use servo_agent_core::{
     Background, Closer, ConfigOverride, DiscardEvents, LoadedConfig, NewSession, OpenSession,
-    ProjectConfigPolicy, SessionStore, Sources, Started, StoreError, StoredLog, TuiConfig,
+    ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started, StoreError, StoredLog,
+    TuiConfig,
 };
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
@@ -93,6 +94,9 @@ struct Inner {
     /// What startup loaded, until a session is opened with it or an edit makes it
     /// old.
     startup_load: Mutex<Option<app::Startup>>,
+    /// What the process that began this start found in the project, for the first session
+    /// opened here.
+    walk: Mutex<ProjectWalk>,
     /// Where the surface's session settings come from, once startup has found that a
     /// session to bring back is stored somewhere other than here.
     cwd: OnceLock<PathBuf>,
@@ -306,6 +310,7 @@ impl Manager {
                 policy: Mutex::new(policy),
                 question: Mutex::new(None),
                 startup_load: Mutex::new(None),
+                walk: Mutex::default(),
                 cwd: OnceLock::new(),
                 leftovers: OnceLock::new(),
                 swept: OnceLock::new(),
@@ -510,6 +515,34 @@ impl Manager {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .take()
+    }
+
+    /// What startup found in the project, once, for a process that opens the first session in
+    /// place of this one.
+    ///
+    /// Nothing when a plugin is told which of the project's directories to look in: a start
+    /// opens files there too, and is told of one that is new only by a walk of its own.
+    pub(crate) fn startup_walk(&self) -> ProjectWalk {
+        self.take_startup()
+            .map(|startup| startup.config)
+            .filter(|config| {
+                let plugins = config.sandbox_setup().plugins;
+                !plugins.values().any(|own| own.contains_key("project_dirs"))
+            })
+            .map_or_else(ProjectWalk::default, |config| config.sources().walk())
+    }
+
+    /// The same manager, opening its first session in a project that was walked for it.
+    pub(crate) fn after_walk(self, walk: ProjectWalk) -> Self {
+        *self.walk() = walk;
+        self
+    }
+
+    fn walk(&self) -> MutexGuard<'_, ProjectWalk> {
+        self.inner
+            .walk
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// The same manager, settling `WorktreeChoice::Auto` before it stores a
@@ -1124,12 +1157,14 @@ impl Manager {
             };
             let here = named(asked.as_deref()).map_err(Unopened::Manager)?;
             let startup = manager.take_startup();
+            let walk = std::mem::take(&mut *manager.walk());
             let opening = match opening {
                 Some(opening) => opening,
                 None => assemble::opening(None, here.as_deref()).map_err(Unopened::Store)?,
             };
             let prepared = assemble::prepare_opening(
                 startup,
+                walk,
                 prepare_model.as_deref(),
                 here.as_deref(),
                 policy,
@@ -1169,6 +1204,7 @@ impl Manager {
         let policy = self.policy();
         let overrides = self.inner.overrides.clone();
         let startup = self.take_startup();
+        let walk = std::mem::take(&mut *self.walk());
         let asks = open.clone();
         self.resume_opened(opening, open, said, move |stored| {
             // The stored provider is what the session resumes on, and a provider
@@ -1179,6 +1215,7 @@ impl Manager {
             let cwd = stored.meta().cwd;
             let prepared = assemble::prepare_opening(
                 startup,
+                walk,
                 spec.as_deref(),
                 Some(&cwd),
                 policy,

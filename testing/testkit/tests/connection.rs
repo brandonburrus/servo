@@ -961,9 +961,9 @@ async fn one_client_takes_back_what_another_queued() {
     assert_eq!(steered.delivery, DeliveryKind::Steered);
 }
 
-/// The host was killed while two messages waited, and the next one has them.
-#[tokio::test]
-async fn a_client_finds_what_was_not_sent_and_takes_it_back_with_its_file() {
+/// A host whose session was left with two messages that waited, `queue_2` with a picture
+/// and `queue_3`: the host before it was killed.
+async fn left_with_messages() -> Host {
     let host = Host::start();
     let surface = host.join().await;
     surface.send("first").await;
@@ -977,10 +977,15 @@ async fn a_client_finds_what_was_not_sent_and_takes_it_back_with_its_file() {
     surface.client.call(second).await.expect("it is queued");
     surface.send("third").await;
 
-    let host = Host::with(Contributed {
+    Host::with(Contributed {
         stored: (host.sink.committed(), Arc::clone(&host.blobs)),
         ..Contributed::default()
-    });
+    })
+}
+
+#[tokio::test]
+async fn a_client_finds_what_was_not_sent_and_takes_it_back_with_its_file() {
+    let host = left_with_messages().await;
     let (mut one, two) = (host.join().await, host.join().await);
     two.open().await;
     let moment = one.open().await;

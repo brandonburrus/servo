@@ -294,6 +294,8 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `send` | `text`, `attachments?` [id] | `turn_id`. The message is in the log before the answer. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded |
 | `steer` | as `send` | `delivery` (`steered`\|`queued`), `turn_id` |
 | `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}]. Takes one that was not sent as well. Refused once the message has left both lists. The message is then the client's: one that is lost before it reads the answer takes it along |
+| `queue.drop` | `queue_id` | `{}`. Refused as `queue.take` is |
+| `queue.send` | `queue_id` | `turn_id`, as for `send`. For one that was not sent only |
 | `attachment` | `name`, `data_b64` | `attachment_id`, `name`. The file is checked here, and kept for this client until a message takes it, 128 MiB in all |
 | `interrupt` | `jobs?` | `{}` |
 | `shell` | `command` | `shell_id` |
@@ -331,14 +333,14 @@ longer. That holds for `after` too: a client that missed more than a page is giv
 first event past `after` + 1, and asks `history` for those between.
 
 **Order.** Events, `state`, and the answers to calls that change them (`hello`, `open`, `send`, `steer`, `queue.take`,
-`shell`, `set`, `reload`, `slash.run`, `leave`) arrive in the order they were made. The host gives such an answer only
-after every event the session had made when it was ready, and after what had changed in `state` by then. A `state` is never
-ahead of the events before it, and can be a moment behind them. What a slash command says (`ui.*`)
-arrives in its own order and before the command's answer, but may pass an event made just before it. Every other answer of
-up to 256 KiB goes ahead of what is waiting, between two pieces if need be. A client does the same with `interrupt`,
-`answer`, `slash.cancel`, `aside.close`, and `stop`, so an interrupt can overtake a message that is itself long enough to
-go in pieces. Calls are taken in the order they arrive. One that has to wait holds up no other, except that a `send` or
-`steer` waits for the one before it to be taken.
+`queue.drop`, `queue.send`, `shell`, `set`, `reload`, `slash.run`, `leave`) arrive in the order they were made. The
+host gives such an answer only after every event the session had made when it was ready, and after what had changed in
+`state` by then. A `state` is never ahead of the events before it, and can be a moment behind them. What a slash
+command says (`ui.*`) arrives in its own order and before the command's answer, but may pass an event made just before
+it. Every other answer of up to 256 KiB goes ahead of what is waiting, between two pieces if need be. A client does
+the same with `interrupt`, `answer`, `slash.cancel`, `aside.close`, and `stop`, so an interrupt can overtake a message
+that is itself long enough to go in pieces. Calls are taken in the order they arrive. One that has to wait holds up no
+other, except that a `send`, `steer`, or `queue.send` waits for the one before it to be taken.
 
 **`state`** is read every 100 ms while a client is connected, since plugins say their statuses and adornments only when
 asked. `activity.phase` is `idle`, `working`, or `ended`. A session that is ending is `working` until its hooks have run

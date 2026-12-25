@@ -1,8 +1,8 @@
 //! A session in a process of its own, which surfaces connect to and leave.
 //!
-//! A host is this program started as [`NAME`]. It is told what to open on its standard
-//! input, answers one line on its standard output, and has nothing to do with either after
-//! that. It never asks anything: whoever starts one has settled that.
+//! A host is this program started as [`NAME`]. It says that it runs, is told what to open on
+//! its standard input, answers one more line on its standard output, and has nothing to do
+//! with either after that. It never asks anything: whoever starts one has settled that.
 
 mod hosted;
 mod keep;
@@ -77,12 +77,14 @@ pub(crate) fn run() -> ExitCode {
         },
     };
     // Whoever started it may have given up on it, and then nobody reads this.
-    let _ = say(&answer);
+    let _ = answer_with(&answer);
     ExitCode::from(2)
 }
 
 /// Host a session to its end, or say why there is none to host.
 fn serve() -> Result<Option<Answer>, Fail> {
+    // Whoever started it may have given up on it, which shows once it has an answer.
+    let _ = say(start::RUNNING.as_bytes());
     // The terminal it was started from closes one day, and must not take it along.
     setsid()
         .map_err(|error| failure("the session's process could not leave its terminal", &error))?;
@@ -132,10 +134,14 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
 
 /// Open the session `start` asks for, or `None` when another process has it.
 async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened)>, Fail> {
-    let manager = Manager::new(start.project, start.overrides).permitting(StartPermissions {
-        mode: start.permissions,
-        ..StartPermissions::default()
-    });
+    let manager = Manager::new(start.project, start.overrides)
+        .permitting(StartPermissions {
+            mode: start.permissions,
+            ..StartPermissions::default()
+        })
+        .after_walk(start.walk);
+    let mut as_asked = OpenOptions::interactive();
+    as_asked.effort = start.effort;
     let opened = match start.session {
         Asked::New {
             cwd,
@@ -148,15 +154,13 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened)>, Fail> {
             opts.model = model;
             opts.worktree = worktree;
             opts.unsaved = unsaved;
+            opts.open = as_asked;
             manager.create_in(None, opts).await
         }
         Asked::Stored { id, model } => {
             let id = Resume::Id(id.to_string());
             match assemble::opening_without_blocking(Some(id), None).await {
-                Ok(opening) => {
-                    let open = OpenOptions::interactive();
-                    manager.resume_in(opening, model, open, None).await
-                }
+                Ok(opening) => manager.resume_in(opening, model, as_asked, None).await,
                 Err(OpenError::Locked(_)) => return Ok(None),
                 Err(error) => Err(Unopened::Store(error)),
             }
@@ -174,7 +178,10 @@ async fn announce(
     opened: Opened,
 ) -> Result<Listener, Fail> {
     let Opened {
-        session, warnings, ..
+        session,
+        warnings,
+        notes,
+        ..
     } = opened;
     let frontend = crate::served_by(manager);
     let listener = Server::new(Arc::clone(&session), frontend, SERVO_VERSION)
@@ -216,6 +223,7 @@ async fn announce(
         session: session.id(),
         socket: listener.path().to_path_buf(),
         warnings,
+        notes,
     });
     let nowhere = File::options().read(true).write(true).open("/dev/null");
     nowhere
@@ -224,7 +232,7 @@ async fn announce(
             // of those would fail.
             dup2_stdin(&nowhere)?;
             dup2_stderr(&nowhere)?;
-            say(&ready)?;
+            answer_with(&ready)?;
             Ok(dup2_stdout(&nowhere)?)
         })
         .map_err(|error| failure("the session's process could not answer", &error))?;
@@ -234,11 +242,14 @@ async fn announce(
 }
 
 /// Answer whoever started this process.
-fn say(answer: &Answer) -> io::Result<()> {
-    let mut line = serde_json::to_vec(answer)?;
-    line.push(b'\n');
+fn answer_with(answer: &Answer) -> io::Result<()> {
+    say(&serde_json::to_vec(answer)?)
+}
+
+fn say(line: &[u8]) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
-    stdout.write_all(&line)?;
+    stdout.write_all(line)?;
+    stdout.write_all(b"\n")?;
     stdout.flush()
 }
 

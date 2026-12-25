@@ -154,6 +154,6 @@ pub use tree::{Seat, Tree, Used};
 #[cfg(any(test, feature = "testing"))]
 pub use trust::project_walks;
 pub use trust::{
-    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, Standing, TRUST_FILE,
+    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, Standing, TRUST_FILE,
     TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };

@@ -132,6 +132,22 @@ impl Terminal {
         self.until(&format!("showed {wanted:?}"), |text| text.contains(wanted));
     }
 
+    /// Press `key` until the screen shows `wanted`: a question takes none until it has stood
+    /// long enough to be read. Each press has longer than that to work before the next.
+    pub(crate) fn press_until(&mut self, key: &str, wanted: &str) {
+        let give_up = Instant::now() + PATIENCE;
+        while !self.text().contains(wanted) {
+            assert!(Instant::now() < give_up, "never {wanted}:\n{}", self.text());
+            self.type_at(key);
+            let pressed = Instant::now();
+            while pressed.elapsed() < Duration::from_millis(700) && !self.text().contains(wanted) {
+                if let Ok(more) = self.seen.recv_timeout(Duration::from_millis(20)) {
+                    self.written.extend(more);
+                }
+            }
+        }
+    }
+
     /// Wait until a line can be typed.
     pub(crate) fn wait_until_ready(&mut self) {
         self.wait_for(SETTLED);

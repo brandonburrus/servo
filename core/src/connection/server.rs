@@ -14,11 +14,11 @@ use futures::stream::{Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Attach, AttachmentId, Call, CancelSlash, CloseAside, Data, DeliveryKind, Hello,
-    History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR,
-    PROTOCOL, Phase, ReadData, ReadDetail, Reload, RunShell, RunSlash, Running, SendInput, Sent,
-    Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop,
-    StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    Answer, Attach, AttachmentId, Call, CancelSlash, CloseAside, Data, DeliveryKind, DropQueued,
+    Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
+    PARSE_ERROR, PROTOCOL, Phase, ReadData, ReadDetail, Reload, RunShell, RunSlash, Running,
+    SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile, State,
+    SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Result,
@@ -627,6 +627,17 @@ impl Served {
                         .collect(),
                 ))
             }),
+            DropQueued::METHOD => self.run(id, params, |asked: DropQueued| async move {
+                session.drop_queued(&asked.queue_id).await?;
+                Ok(EmptyResult::new())
+            }),
+            SendUnsent::METHOD => self.run(id, params, |asked: SendUnsent| async move {
+                let _first = turnstile.lock().await;
+                let turn = REMOTE
+                    .scope((), session.send_unsent(&asked.queue_id))
+                    .await?;
+                Ok(Sent::new(turn))
+            }),
             Attach::METHOD => self.run(
                 id,
                 params,
@@ -902,6 +913,8 @@ fn keeps_place(method: &str) -> bool {
             | SendInput::METHOD
             | SteerInput::METHOD
             | TakeQueued::METHOD
+            | DropQueued::METHOD
+            | SendUnsent::METHOD
             | RunShell::METHOD
             | Set::METHOD
             | Reload::METHOD

@@ -76,6 +76,16 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
         json!({"queue_id": "queue_1"}),
     );
     called(
+        &DropQueued::new(QueueId::new("queue_1")),
+        "queue.drop",
+        json!({"queue_id": "queue_1"}),
+    );
+    called(
+        &SendUnsent::new(QueueId::new("queue_1")),
+        "queue.send",
+        json!({"queue_id": "queue_1"}),
+    );
+    called(
         &Attach::new("a.png", "aGk="),
         "attachment",
         json!({"name": "a.png", "data_b64": "aGk="}),

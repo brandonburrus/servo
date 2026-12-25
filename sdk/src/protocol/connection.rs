@@ -114,6 +114,8 @@ methods! {
         SendInput => "send" -> Sent,
         SteerInput => "steer" -> Steered,
         TakeQueued => "queue.take" -> Taken,
+        DropQueued => "queue.drop" -> EmptyResult,
+        SendUnsent => "queue.send" -> Sent,
         Attach => "attachment" -> StagedFile,
         Interrupt => "interrupt" -> EmptyResult,
         RunShell => "shell" -> ShellStarted,
@@ -413,6 +415,36 @@ impl Taken {
             text: text.into(),
             attachments,
         }
+    }
+}
+
+/// Drop a message that nobody has read yet, or that was not sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct DropQueued {
+    pub queue_id: QueueId,
+}
+
+impl DropQueued {
+    #[must_use]
+    pub fn new(queue_id: QueueId) -> Self {
+        Self { queue_id }
+    }
+}
+
+/// Send a message that was not sent when the session was last open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SendUnsent {
+    pub queue_id: QueueId,
+}
+
+impl SendUnsent {
+    #[must_use]
+    pub fn new(queue_id: QueueId) -> Self {
+        Self { queue_id }
     }
 }
 

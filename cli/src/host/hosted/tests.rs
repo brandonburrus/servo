@@ -1,12 +1,16 @@
 use std::path::Path;
 use std::time::Duration;
 
-use servo_agent_core::ProjectConfigPolicy;
-use servo_agent_sdk::Placed;
+use serde_json::json;
+use servo_agent_core::{ProjectConfigPolicy, ProjectContent};
+use servo_agent_sdk::{OpenOptions, Placed, WorktreeChoice};
 
-use super::super::tests::{STORED, at_home, eventually, files, program, runs};
+use super::super::tests::{STORED, at_home, effort, eventually, files, program, runs, scripted};
 use super::*;
+use crate::checkouts::write;
+use crate::manager::Launch;
 use crate::tests::store_session;
+use crate::worktree::testing::repository;
 
 fn hosted(root: &Path) -> Hosted {
     let manager = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
@@ -139,6 +143,110 @@ fn a_session_that_is_not_there_is_no_session_to_open_or_close() {
                 .close(session, EndReason::Completed)
                 .await
                 .expect("it ends");
+        },
+    );
+}
+
+/// `-m`, `--effort`, and `--worktree`, for a session that is new.
+#[test]
+fn a_new_session_is_what_the_command_line_says() {
+    at_home(
+        "host::hosted::tests::a_new_session_is_what_the_command_line_says",
+        |root| async move {
+            let project = root.join("project").canonicalize().expect("a folder");
+            repository(&project, false);
+            let sessions = hosted(&root);
+            let mut asked = new_in(&root)
+                .with_model("mock/other".to_owned())
+                .with_open(OpenOptions::default().with_effort(effort("high").expect("one")));
+            asked.worktree = WorktreeChoice::New(Some("shed".to_owned()));
+            let opened = sessions.create(asked).await.expect("it opens");
+            let session = opened.session;
+            assert_eq!(session.model(), "mock/other");
+            assert_eq!(session.reasoning().effort.as_deref(), Some("high"));
+            let cwd = session.cwd().expect("a folder");
+            assert!(cwd != project && cwd.ends_with("shed"), "{cwd:?}");
+            // The person is told where it works, as when nothing is between them.
+            assert_eq!(opened.notes.len(), 1, "{:?}", opened.notes);
+            assert!(opened.notes[0].contains("shed"), "{:?}", opened.notes);
+            sessions
+                .close(session, EndReason::Completed)
+                .await
+                .expect("it ends");
+        },
+    );
+}
+
+/// `-m` and `--effort`, for one that is stored.
+#[test]
+fn a_stored_session_thinks_as_hard_as_the_command_line_says() {
+    at_home(
+        "host::hosted::tests::a_stored_session_thinks_as_hard_as_the_command_line_says",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let sessions = hosted(&root);
+            let with = |level: &str| {
+                let open = OpenOptions::default().with_effort(effort(level).expect("one"));
+                stored(&root, STORED).with_open(open)
+            };
+            let refused = sessions.resume(with("extreme")).await.unwrap_err();
+            assert!(refused.to_string().contains("extreme"), "{refused}");
+            assert!(files(&root).list().expect("read").hosts.is_empty());
+
+            let asked = with("low").with_model("mock/other".to_owned());
+            let session = sessions.resume(asked).await.expect("it opens").session;
+            assert_eq!(session.model(), "mock/other");
+            assert_eq!(session.reasoning().effort.as_deref(), Some("low"));
+            sessions
+                .close(session, EndReason::Completed)
+                .await
+                .expect("it ends");
+        },
+    );
+}
+
+/// Later ones are opened minutes or hours after, and look at the project themselves.
+#[test]
+fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
+    at_home(
+        "host::hosted::tests::a_host_is_told_what_was_answered_and_only_the_first_what_was_found",
+        |root| async move {
+            let config = root.join("home/.servo/config.json");
+            let mut own: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&config).expect("read")).expect("JSON");
+            own["trust"] = json!({"deny_behavior": "no_config"});
+            write(&config, &own.to_string());
+            let project = root.join("project");
+            write(&project.join("SKILL.md"), "a skill");
+            // A host that ends once it knows what to open.
+            let told = root.join("told");
+            let program = scripted(&root, &format!("echo running; cat > '{}'", told.display()));
+            let found = ProjectContent::resolve(&project).expect("a project");
+            let found = json!({ found.root().as_path().to_str().expect("utf8"): found.files() });
+
+            for (accept, policy) in [
+                (false, ProjectConfigPolicy::IgnoreUntrusted),
+                (true, ProjectConfigPolicy::RequireTrust),
+            ] {
+                let launch = Launch {
+                    frontend: "tui".to_owned(),
+                    resume: None,
+                };
+                let manager = Arc::new(Manager::for_surface(launch, Vec::new()));
+                let hosts = Hosts::new(root.join("home/.servo"), program.clone());
+                let sessions = Hosted::new(manager, hosts);
+                let asked = sessions.startup().await.expect("settled");
+                assert!(matches!(asked, StartupStep::Ask(_)), "{asked:?}");
+                sessions.answer_startup(accept).await.expect("answered");
+
+                for walk in [found.clone(), json!({})] {
+                    sessions.create(new_in(&root)).await.unwrap_err();
+                    let told = std::fs::read(&told).expect("it was told");
+                    let start: Start = serde_json::from_slice(&told).expect("what to open");
+                    assert_eq!(start.project, policy);
+                    assert_eq!(serde_json::to_value(start.walk).expect("JSON"), walk);
+                }
+            }
         },
     );
 }

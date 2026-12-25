@@ -955,6 +955,18 @@
       },
       "type": "object"
     },
+    "DropQueued": {
+      "description": "Drop a message that nobody has read yet, or that was not sent.",
+      "properties": {
+        "queue_id": {
+          "$ref": "#/$defs/QueueId"
+        }
+      },
+      "required": [
+        "queue_id"
+      ],
+      "type": "object"
+    },
     "EmptyResult": {
       "description": "The result of a method that answers only that it was done.",
       "type": "object"
@@ -4912,6 +4924,18 @@
       ],
       "type": "object"
     },
+    "SendUnsent": {
+      "description": "Send a message that was not sent when the session was last open.",
+      "properties": {
+        "queue_id": {
+          "$ref": "#/$defs/QueueId"
+        }
+      },
+      "required": [
+        "queue_id"
+      ],
+      "type": "object"
+    },
     "Sent": {
       "description": "The turn a message will be read in.",
       "properties": {
@@ -6153,6 +6177,22 @@
     "piece": {
       "params": {
         "$ref": "#/$defs/Piece"
+      }
+    },
+    "queue.drop": {
+      "params": {
+        "$ref": "#/$defs/DropQueued"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "queue.send": {
+      "params": {
+        "$ref": "#/$defs/SendUnsent"
+      },
+      "reply": {
+        "$ref": "#/$defs/Sent"
       }
     },
     "queue.take": {

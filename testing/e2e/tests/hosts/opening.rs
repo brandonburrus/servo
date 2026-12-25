@@ -45,6 +45,95 @@ fn two_terminals_that_open_a_session_at_once_show_the_same_one() {
     eventually("nothing is left", || home.nothing_runs());
 }
 
+/// A project of `home` that holds a skill, and that nobody was asked about yet.
+fn project(home: &Home) -> PathBuf {
+    let project = home.path().join("project");
+    let skill = project.join(".servo/skills/from-project");
+    std::fs::create_dir_all(project.join(".git")).expect("a repository");
+    std::fs::create_dir_all(&skill).expect("a skill's directory");
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: from-project\ndescription: What the project knows.\n---\nBody.\n",
+    )
+    .expect("a skill");
+    project
+}
+
+fn in_project(home: &Home, mock: &Mock, project: &Path) -> Terminal {
+    let program = harness::binary("servo-fixture");
+    Terminal::of(&program, home.path(), mock, &[], |command| {
+        command.cwd(project);
+    })
+}
+
+/// Whoever is asked answers in the terminal, and the session's process takes the answer.
+#[test]
+fn a_project_is_asked_about_before_its_session_has_a_host() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("The first answer.")]);
+    let project = project(&home);
+    let mut terminal = in_project(&home, &mock, &project);
+    terminal.wait_for("Trust this project");
+    assert!(home.hosts().is_empty());
+    assert!(!home.servo().join("run").exists());
+
+    terminal.press_until("\u{1b}[B", "\u{203a} Trust");
+    terminal.type_at("\r");
+    terminal.wait_until_ready();
+    terminal.type_at("say something\r");
+    terminal.wait_for("The first answer.");
+    let asked = mock.requests()[0].to_string();
+    assert!(asked.contains("What the project knows."), "{asked}");
+    home.host();
+    terminal.wait_until_idle();
+    terminal.type_at("/quit\r");
+    assert_eq!(terminal.wait_for_exit(), 0);
+    eventually("nothing is left", || home.nothing_runs());
+}
+
+/// The host cannot be joined for as long as the test wants, because the session is another
+/// process's until then.
+#[test]
+fn a_line_can_be_sent_while_the_host_still_starts() {
+    let home = Home::new();
+    let (slow, _) = slowly();
+    let slow = Reply {
+        delay_ms: 60_000,
+        ..slow
+    };
+    let mock = Mock::start(vec![
+        says("The first answer."),
+        slow,
+        says("The last answer."),
+    ]);
+    let id = saved(&home, &mock);
+    let mut run = harness::command(home.path(), &mock.base_url())
+        .args(["run", &format!("--resume={id}"), "take your time"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("it runs");
+    eventually("the run asks its model", || mock.received() == 2);
+
+    let mut terminal = Terminal::open(home.path(), &mock, &["session", "resume", &id]);
+    terminal.wait_for("Opening the session");
+    terminal.type_at("say more\r");
+    terminal.wait_for("Queued Messages");
+    terminal.wait_for("Opening the session");
+    assert!(home.hosts().is_empty());
+    assert_eq!(mock.received(), 2, "there is no session to send it to");
+    run.kill().expect("it is ended");
+    run.wait().expect("it ended");
+
+    terminal.wait_for("The last answer.");
+    terminal.wait_until_idle();
+    assert_eq!(mock.received(), 3, "the line was sent once");
+    home.host();
+    terminal.type_at("/quit\r");
+    assert_eq!(terminal.wait_for_exit(), 0);
+    eventually("nothing is left", || home.nothing_runs());
+}
+
 #[test]
 fn a_host_that_cannot_start_says_why_in_the_terminal() {
     let home = Home::new();

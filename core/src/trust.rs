@@ -23,6 +23,7 @@ use std::thread;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
 use nix::fcntl::{Flock, FlockArg};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{PROJECT_FILE, Sha256Hex};
 use sha2::{Digest as _, Sha256};
@@ -245,6 +246,50 @@ impl ProjectContent {
     }
 }
 
+/// What walks of projects found, for the next process of the same start: the trust files of
+/// each, by their path below its root.
+///
+/// It says where the files are and nothing of what is in them, so whoever is given one still
+/// reads them, and asks the trust store, as they are then.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectWalk(BTreeMap<PathBuf, Vec<String>>);
+
+impl ProjectWalk {
+    /// The content of the project at `root` as it is now, walking it only when what was found
+    /// no longer says where a start in `cwd` finds its files.
+    pub(crate) fn content(
+        &self,
+        root: ProjectRoot,
+        cwd: &Path,
+    ) -> Result<ProjectContent, TrustError> {
+        let still = self.0.get(root.as_path()).and_then(|files| {
+            let opened = opened_files(root.as_path(), cwd).ok()?;
+            let known = opened.iter().all(|file| files.contains(file));
+            // One that is gone, or cannot be read, is for the walk to judge.
+            known.then(|| project_digest(root.as_path(), files.clone()).ok())?
+        });
+        let Some((digest, files)) = still else {
+            return ProjectContent::of(root);
+        };
+        Ok(ProjectContent {
+            root,
+            digest,
+            files,
+        })
+    }
+}
+
+impl From<&TrustReview> for ProjectWalk {
+    fn from(review: &TrustReview) -> Self {
+        let walked = std::iter::once(&review.content).chain(&review.checkout);
+        let found = walked.map(|content| {
+            let files = content.files.iter().map(|(path, _)| path.clone());
+            (content.root.0.clone(), files.collect())
+        });
+        Self(found.collect())
+    }
+}
+
 /// The project files whose content can affect host behavior, sorted.
 ///
 /// Every `.servo.json`, `SKILL.md`, and agent definition below the root (see
@@ -266,6 +311,32 @@ fn project_files_within(
     files_below(root, limit, threads, &|directory, files| {
         read_directory(root, directory, &worktrees, files)
     })
+}
+
+/// The trust files in the directories below `root` where a start in `cwd` opens files.
+fn opened_files(root: &Path, cwd: &Path) -> Result<Vec<String>, TrustError> {
+    let cwd = fs::canonicalize(cwd).map_err(|error| content_error(cwd, error))?;
+    let cwd = cwd.strip_prefix(root).unwrap_or(Path::new(""));
+    let worktrees = linked_worktrees(root);
+    files_below(
+        root,
+        MAX_PROJECT_DIRS,
+        Threads::available(),
+        &|directory, files| {
+            let mut below = read_directory(root, directory, &worktrees, files)?;
+            below.retain(|directory| is_opened(&directory.relative, cwd));
+            Ok(below)
+        },
+    )
+}
+
+/// Whether a start in `cwd` may open files in the directory at `relative`, or below it.
+///
+/// It opens config down to `cwd`, and skills and agents below a dot name of the root, the
+/// deepest being `.agents/skills/<name>`.
+fn is_opened(relative: &Path, cwd: &Path) -> bool {
+    let is_hidden = relative.as_os_str().as_encoded_bytes().starts_with(b".");
+    cwd.starts_with(relative) || (is_hidden && relative.components().count() <= 3)
 }
 
 /// How a walk is shared out.
@@ -586,6 +657,8 @@ pub struct TrustReview {
     content: ProjectContent,
     standing: Standing,
     approvals: Vec<ProjectApproval>,
+    /// The main checkout, when trust was to be taken from it.
+    checkout: Option<ProjectContent>,
 }
 
 impl TrustReview {
@@ -837,13 +910,14 @@ impl StoreState {
     /// Where `content` stands and what is approved for it, from one walk of the main
     /// checkout for both, or none when neither needs one: a grant of its own says where it
     /// stands, and when nothing is approved for another root there is nothing to inherit.
-    fn review(self, content: ProjectContent) -> TrustReview {
+    fn review(self, content: ProjectContent, walk: &ProjectWalk) -> TrustReview {
         let root = &content.root.0;
         let granted = self.granted(&content);
+        let mut walked = None;
         let inheritance = if granted && self.approvals.keys().all(|(other, _, _)| other == root) {
             Standing::Untrusted(None)
         } else {
-            self.inheritance(&content)
+            self.inheritance_from(&content, walk, &mut walked)
         };
         let own = granted.then(|| content.root.clone());
         let checkout = match &inheritance {
@@ -869,12 +943,23 @@ impl StoreState {
             content,
             standing,
             approvals,
+            checkout: walked,
         }
     }
 
     /// Whether `content` takes the trust of its repository's main checkout,
     /// whatever its own root was granted: `Inherited`, or `Untrusted` with why.
     fn inheritance(&self, content: &ProjectContent) -> Standing {
+        self.inheritance_from(content, &ProjectWalk::default(), &mut None)
+    }
+
+    /// [`Self::inheritance`], with the checkout looked at through `walk` and left in `walked`.
+    fn inheritance_from(
+        &self,
+        content: &ProjectContent,
+        walk: &ProjectWalk,
+        walked: &mut Option<ProjectContent>,
+    ) -> Standing {
         let Some(main) =
             main_checkout(content.root.as_path()).filter(|main| self.grants.contains_key(main))
         else {
@@ -884,16 +969,17 @@ impl StoreState {
         let untrusted = |why: String| Standing::Untrusted(Some(why));
         // The error names a path in the repository, which is not for the reason: running
         // `servo trust status` in that checkout says it.
-        let Ok(checkout) = ProjectContent::resolve(&main) else {
+        let checkout = ProjectRoot::resolve(&main).and_then(|root| walk.content(root, &main));
+        let Ok(checkout) = checkout.map(|checkout| walked.insert(checkout)) else {
             return untrusted(format!("{worktree}, which could not be read"));
         };
-        if !self.granted(&checkout) {
+        if !self.granted(checkout) {
             return untrusted(format!(
                 "{worktree}, which has changed since it was trusted"
             ));
         }
-        match difference(content, &checkout) {
-            None => Standing::Inherited(checkout.root),
+        match difference(content, checkout) {
+            None => Standing::Inherited(checkout.root.clone()),
             Some(why) => untrusted(format!("{worktree}, but {why}")),
         }
     }
@@ -940,7 +1026,16 @@ impl TrustStore {
     /// of the main checkout. A store that cannot be read is an error, as for
     /// [`status`](Self::status).
     pub fn review(&self, content: ProjectContent) -> Result<TrustReview, TrustError> {
-        Ok(self.read_state()?.review(content))
+        self.review_from(content, &ProjectWalk::default())
+    }
+
+    /// [`review`](Self::review), with the main checkout looked at through `walk`.
+    pub(crate) fn review_from(
+        &self,
+        content: ProjectContent,
+        walk: &ProjectWalk,
+    ) -> Result<TrustReview, TrustError> {
+        Ok(self.read_state()?.review(content, walk))
     }
 
     /// Whether this exact project content is trusted, by its own grant or an

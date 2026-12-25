@@ -16,7 +16,7 @@ use futures::StreamExt;
 use futures::stream;
 use servo_agent_sdk::{
     CommittedPayload, Error, Event, EventPayload, QueuedInput, SessionId, SessionSnapshot,
-    TransientPayload,
+    TransientPayload, UnsentInput,
 };
 use servo_agent_sdk::{EventStream, HistoryPage, Moment, StreamItem, WatchFrom, Watched};
 use tokio::sync::{broadcast, watch};
@@ -1026,10 +1026,10 @@ impl Fanout {
             .find_map(read)
     }
 
-    /// The messages nobody has read.
-    pub(crate) fn queue(&self) -> Vec<QueuedInput> {
+    /// The messages nobody has read: those that wait, and those that were not sent.
+    pub(crate) fn queue(&self) -> (Vec<QueuedInput>, Vec<UnsentInput>) {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-        record.live.queue().0
+        record.live.queue()
     }
 
     /// Whether the session has let go of its log, which is the last thing it does.

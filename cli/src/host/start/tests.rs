@@ -14,7 +14,9 @@ fn start() -> Start {
         },
         overrides: vec![ConfigOverride::parse("tui.theme=dark").expect("an override")],
         project: ProjectConfigPolicy::IgnoreUntrusted,
+        walk: ProjectWalk::default(),
         permissions: Some(PermissionMode::Manual),
+        effort: Some(ReasoningEffort::parse("high").expect("a level")),
     }
 }
 
@@ -44,14 +46,14 @@ async fn gone(file: &std::path::Path) {
     }
 }
 
-const READY: &str = r#"{"ready":{"session":"01ABC","socket":"/s","warnings":[]}}"#;
+const READY: &str = r#"{"ready":{"session":"01ABC","socket":"/s","warnings":[],"notes":["n"]}}"#;
 
 #[tokio::test]
 async fn a_host_is_told_what_to_open_and_says_where_it_is() {
     let dir = tempfile::tempdir().expect("a folder");
     let (told, pid) = (dir.path().join("told"), dir.path().join("pid"));
     let script = format!(
-        "echo $$ > {}; cat > {}; echo '{READY}'; exec sleep 1000",
+        "echo $$ > {}; echo running; cat > {}; echo '{READY}'; exec sleep 1000",
         pid.display(),
         told.display()
     );
@@ -61,11 +63,13 @@ async fn a_host_is_told_what_to_open_and_says_where_it_is() {
     };
     assert_eq!(ready.session, SessionId::new("01ABC"));
     assert_eq!(ready.socket, PathBuf::from("/s"));
+    assert_eq!(ready.notes, ["n"]);
     let told: Start = serde_json::from_slice(&std::fs::read(&told).expect("it was told"))
         .expect("what a host reads");
     assert_eq!(told.overrides, start().overrides);
     assert_eq!(told.project, ProjectConfigPolicy::IgnoreUntrusted);
     assert_eq!(told.permissions, Some(PermissionMode::Manual));
+    assert_eq!(told.effort, start().effort);
     assert!(matches!(
         told.session,
         Asked::New { cwd: Some(cwd), .. } if cwd == std::path::Path::new("/work")
@@ -82,7 +86,10 @@ async fn a_host_is_told_what_to_open_and_says_where_it_is() {
 async fn a_host_that_is_let_go_outlives_who_started_it() {
     let dir = tempfile::tempdir().expect("a folder");
     let pid = dir.path().join("pid");
-    let script = format!("echo $$ > {}; echo '{READY}'; exec sleep 3", pid.display());
+    let script = format!(
+        "echo $$ > {}; echo running; echo '{READY}'; exec sleep 3",
+        pid.display()
+    );
     let launched = launch(host(&script), &start(), SOON).await;
     let Ok(Launched::Ready(starting, _)) = launched else {
         panic!("it is ready: {launched:?}");
@@ -97,10 +104,11 @@ async fn a_host_that_is_let_go_outlives_who_started_it() {
 
 #[tokio::test]
 async fn a_host_can_find_the_session_taken_or_fail_in_its_own_words() {
-    let locked = launch(host(r#"echo '"locked"'"#), &start(), SOON).await;
+    let locked = launch(host(r#"echo running; echo '"locked"'"#), &start(), SOON).await;
     assert!(matches!(locked, Ok(Launched::Locked)), "{locked:?}");
 
-    let failed = r#"echo '{"failed":{"problem":"no such model","hint":"name another"}}'"#;
+    let failed =
+        r#"echo running; echo '{"failed":{"problem":"no such model","hint":"name another"}}'"#;
     let failed = launch(host(failed), &start(), SOON).await.unwrap_err();
     assert_eq!(failed.message(), "no such model (name another)");
 }
@@ -111,9 +119,22 @@ async fn a_host_can_find_the_session_taken_or_fail_in_its_own_words() {
 async fn a_host_that_never_says_it_is_ready_is_ended() {
     let limit = Duration::from_millis(1500);
     for (script, said) in [
-        ("exec sleep 1000", "did not answer within 1.5 seconds"),
-        ("echo ready; exec sleep 1000", "could not be understood"),
-        ("printf '{\"ready\":{\"sess'", "could not be understood"),
+        (
+            "echo running; exec sleep 1000",
+            "did not answer within 1.5 seconds",
+        ),
+        (
+            "echo running; echo ready; exec sleep 1000",
+            "could not be understood",
+        ),
+        (
+            "echo running; printf '{\"ready\":{\"sess'",
+            "could not be understood",
+        ),
+        (
+            "echo running; echo oh no >&2; exit 1",
+            "ended before it was ready: oh no",
+        ),
         ("echo oh no >&2; exit 1", "ended before it was ready: oh no"),
         ("exit 1", "ended before it was ready"),
     ] {
@@ -126,6 +147,26 @@ async fn a_host_that_never_says_it_is_ready_is_ended() {
         assert!(began.elapsed() < SOON);
         gone(&pid).await;
     }
+}
+
+/// The system can take seconds to look at a program that it has not run before.
+#[tokio::test]
+async fn the_time_until_a_host_runs_is_not_its_own() {
+    let limit = Duration::from_millis(500);
+    let script = format!("sleep 1.2; echo running; cat > /dev/null; echo '{READY}'");
+    let launched = launch(host(&script), &start(), limit).await;
+    assert!(matches!(launched, Ok(Launched::Ready(..))), "{launched:?}");
+
+    // It is not waited for without an end either.
+    tokio::time::pause();
+    let began = Instant::now();
+    let failed = launch(host("exec sleep 1000"), &start(), limit).await;
+    let failed = failed.unwrap_err().to_string();
+    assert!(
+        failed.contains("did not start within 60 seconds"),
+        "{failed}"
+    );
+    assert!(began.elapsed() < SOON);
 }
 
 #[tokio::test]

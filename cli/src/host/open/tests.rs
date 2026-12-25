@@ -2,7 +2,7 @@ use servo_agent_core::LockedDir;
 use servo_agent_sdk::{SessionHandle, SessionRef as _};
 
 use super::super::tests::{
-    SOON, STORED, asked, at_home, eventually, files, new_in, program, runs, stored,
+    SOON, STORED, asked, at_home, effort, eventually, files, new_in, program, runs, stored,
 };
 use super::*;
 use crate::tests::store_session;
@@ -43,29 +43,35 @@ fn a_session_that_has_a_host_is_joined_there() {
         |root| async move {
             let hosts = hosts(&root);
             let start = asked(new_in(root.join("project")));
-            let (first, warnings) = hosts.open(&start).await.expect("it opens");
-            assert!(warnings.is_empty(), "{warnings:?}");
+            let first = hosts.open(&start).await.expect("it opens");
+            assert!(first.warnings.is_empty(), "{:?}", first.warnings);
+            let first = first.session;
             let host = pid(&root, &*first);
 
             let mut again = asked(Asked::Stored {
                 id: first.id(),
                 model: None,
             });
-            let (second, warnings) = hosts.open(&again).await.expect("it is joined");
-            assert!(warnings.is_empty(), "{warnings:?}");
+            let second = hosts.open(&again).await.expect("it is joined");
+            assert!(second.warnings.is_empty(), "{:?}", second.warnings);
+            let second = second.session;
             assert_eq!(pid(&root, &*second), host);
             // Nobody asked for its end, so it does not end with who opened it.
             drop(first);
             assert!(!second.activity().ended);
 
-            // What a command line says is of the start of a session, except for the model.
+            // What a command line says is of the start of a session, except for the model
+            // and how much it thinks.
             again.session = Asked::Stored {
                 id: second.id(),
                 model: Some("mock/other".to_owned()),
             };
+            again.effort = effort("low");
             again.permissions = Some(servo_agent_sdk::PermissionMode::Manual);
-            let (third, warnings) = hosts.open(&again).await.expect("it is joined");
+            let third = hosts.open(&again).await.expect("it is joined");
+            let (third, warnings) = (third.session, third.warnings);
             assert_eq!(third.model(), "mock/other");
+            assert_eq!(third.reasoning().effort.as_deref(), Some("low"));
             assert_eq!(warnings.len(), 1, "{warnings:?}");
             assert!(warnings[0].message.contains("runs already"), "{warnings:?}");
             end(&root, &third).await;
@@ -82,7 +88,8 @@ fn two_who_open_a_session_at_once_share_one_host() {
             let start = saved(&root);
             let (one, other) = (hosts(&root), hosts(&root));
             let (one, other) = tokio::join!(one.open(&start), other.open(&start));
-            let ((one, _), (other, _)) = (one.expect("it opens"), other.expect("it opens"));
+            let one = one.expect("it opens").session;
+            let other = other.expect("it opens").session;
             assert_eq!(files(&root).list().expect("read").hosts.len(), 1);
             end(&root, &one).await;
             assert!(other.activity().ended);
@@ -116,7 +123,7 @@ fn a_session_that_another_process_has_is_waited_for_and_then_given_up() {
                 drop(held);
             };
             let (opened, ()) = tokio::join!(hosts.open(&start), freed);
-            end(&root, &opened.expect("it is free now").0).await;
+            end(&root, &opened.expect("it is free now").session).await;
         },
     );
 }
@@ -128,7 +135,7 @@ fn a_host_that_ends_is_waited_for() {
         "host::open::tests::a_host_that_ends_is_waited_for",
         |root| async move {
             let start = saved(&root);
-            let (opened, _) = hosts(&root).open(&start).await.expect("it opens");
+            let opened = hosts(&root).open(&start).await.expect("it opens").session;
             let mut record = files(&root)
                 .find(&opened.id())
                 .expect("read")
@@ -148,7 +155,7 @@ fn a_host_that_ends_is_waited_for() {
                 };
                 let hosts = hosts(&root);
                 let (opened, ()) = tokio::join!(hosts.open(&start), gone);
-                let (opened, _) = opened.expect("another host has it");
+                let opened = opened.expect("another host has it").session;
                 assert_ne!(pid(&root, &*opened), std::process::id());
                 end(&root, &opened).await;
             }

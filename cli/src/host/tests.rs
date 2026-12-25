@@ -2,15 +2,16 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use servo_agent_core::ProjectConfigPolicy;
 use servo_agent_core::connection::{Client, RemoteSession};
+use servo_agent_core::{LoadedConfig, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
-use servo_agent_sdk::{SessionId, SessionRef as _, WorktreeChoice};
+use servo_agent_sdk::{ReasoningEffort, SessionId, SessionRef as _, WorktreeChoice};
 use tokio::io::AsyncWriteExt as _;
 use tokio::process::Command;
 
 use super::start::{Launched, Starting, launch};
 use super::*;
+use crate::checkouts::{Checkouts, names_project_skill};
 use crate::tests::{ThrowawayHome, in_throwaway_home, store_session};
 
 pub(super) const SOON: Duration = Duration::from_secs(20);
@@ -19,7 +20,11 @@ pub(super) const SOON: Duration = Duration::from_secs(20);
 const CONFIG: &str = r#"{
     "model": {"default": "mock/scenario"},
     "providers": {
-        "mock": {"base_url": "https://api.example.test/v1", "api_key_env": "PATH"}
+        "mock": {
+            "base_url": "https://api.example.test/v1",
+            "api_key_env": "PATH",
+            "capabilities": {"reasoning": {"efforts": ["low", "high"]}}
+        }
     }
 }"#;
 
@@ -41,14 +46,19 @@ fn hosting_child() {
 
 /// A program in `root` that is a host whatever it is started as.
 pub(super) fn program(root: &Path) -> PathBuf {
-    let path = root.join("servo");
     let this = std::env::current_exe().expect("this binary");
     let script = format!(
-        "#!/bin/sh\nexec 3>&1 >/dev/null\nSERVO_CLI_TEST_HOST=1 exec '{}' \
-         host::tests::hosting_child --exact --nocapture --test-threads=1\n",
+        "exec 3>&1 >/dev/null\nSERVO_CLI_TEST_HOST=1 exec '{}' \
+         host::tests::hosting_child --exact --nocapture --test-threads=1",
         this.display()
     );
-    std::fs::write(&path, script).expect("write");
+    scripted(root, &script)
+}
+
+/// A program in `root` that does what `script` says.
+pub(super) fn scripted(root: &Path, script: &str) -> PathBuf {
+    let path = root.join("servo");
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("write");
     let mut mode = std::fs::metadata(&path).expect("it is there").permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
     std::fs::set_permissions(&path, mode).expect("it can be run");
@@ -70,8 +80,14 @@ pub(super) fn asked(session: Asked) -> Start {
         session,
         overrides: Vec::new(),
         project: ProjectConfigPolicy::RequireTrust,
+        walk: ProjectWalk::default(),
         permissions: None,
+        effort: None,
     }
+}
+
+pub(super) fn effort(level: &str) -> Option<ReasoningEffort> {
+    Some(ReasoningEffort::parse(level).expect("a level"))
 }
 
 pub(super) fn new_in(cwd: PathBuf) -> Asked {
@@ -137,7 +153,11 @@ fn a_host_is_not_started_from_a_command_of_the_agent() {
 fn a_host_that_is_told_nonsense_says_so() {
     let ran = ThrowawayHome::new().start("servo-host", &[], &[], "{\"session\":");
     let ran = ran.exits(2);
-    let answer: Answer = serde_json::from_str(&ran.stdout).expect("one line of JSON");
+    let lines: Vec<_> = ran.stdout.trim().lines().collect();
+    let [start::RUNNING, answer] = lines[..] else {
+        panic!("it says that it runs, and answers: {lines:?}");
+    };
+    let answer: Answer = serde_json::from_str(answer).expect("JSON");
     assert!(
         matches!(&answer, Answer::Failed { problem, .. } if problem.contains("what to open")),
         "{answer:?}"
@@ -300,6 +320,63 @@ fn a_panic_in_a_host_goes_to_the_diagnostic_log() {
             assert!(written.contains("process.panicked"), "{written}");
             assert!(written.contains("cli/src/host/tests.rs:"), "{written}");
             assert!(!written.contains("hunter2"), "{written}");
+        },
+    );
+}
+
+/// The terminal has walked the project to decide on trust, which is most of what a start
+/// takes when the project is large.
+#[test]
+fn a_host_does_not_walk_what_was_walked_for_it() {
+    at_home(
+        "host::tests::a_host_does_not_walk_what_was_walked_for_it",
+        |root| async move {
+            let checkouts = Checkouts::untrusted();
+            checkouts.grant_in(&root.join("home/.servo"));
+            store_session(&root, STORED, checkouts.main().to_str().expect("utf8"));
+            let walked = |cwd: &Path| {
+                let sources =
+                    crate::app::sources_at(Some(cwd), ProjectConfigPolicy::RequireTrust, &[]);
+                let mut sources = sources.expect("sources");
+                LoadedConfig::read_reviewed(&mut sources).expect("a trusted project");
+                sources.walk()
+            };
+            for (session, cwd) in [
+                (new_in(checkouts.main()), checkouts.main()),
+                (new_in(checkouts.worktree()), checkouts.worktree()),
+                (stored(), checkouts.main()),
+            ] {
+                let start = Start {
+                    walk: walked(&cwd),
+                    ..asked(session)
+                };
+                let before = checkouts.walked();
+                let (manager, opened) = open(start).await.expect("it opens").expect("it is free");
+                assert_eq!(checkouts.walked(), before, "{}", cwd.display());
+                let surfaces = crate::served_by(&manager);
+                let commands = surfaces
+                    .surfaces()
+                    .expect("what a surface shows")
+                    .slash_commands(&opened.session)
+                    .expect("its commands");
+                assert!(names_project_skill(&commands), "the project is trusted");
+                manager
+                    .close(opened.session, EndReason::Completed)
+                    .await
+                    .expect("it ends");
+            }
+
+            // It is read as it is now, and one that changed is not what was trusted.
+            let walk = walked(&checkouts.main());
+            checkouts.edit_skill();
+            let start = Start {
+                walk,
+                ..asked(new_in(checkouts.main()))
+            };
+            let Err(changed) = open(start).await else {
+                panic!("it sets a key only a trusted one may");
+            };
+            assert!(changed.to_string().contains("trust"), "{changed}");
         },
     );
 }

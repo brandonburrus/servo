@@ -1312,6 +1312,8 @@ pub struct Sources {
     pub overrides: Vec<Override>,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
+    /// What the process that began this start found (see [`Sources::with_walk`]).
+    pub(super) walk: ProjectWalk,
 }
 
 /// One `-c key=value` from the command line: a value for this invocation only.
@@ -1367,6 +1369,7 @@ impl Sources {
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
             held: None,
+            walk: ProjectWalk::default(),
         }
     }
 
@@ -1389,6 +1392,7 @@ impl Sources {
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
             held: None,
+            walk: ProjectWalk::default(),
         })
     }
 
@@ -1430,6 +1434,27 @@ impl Sources {
     pub fn with_overrides(mut self, items: &[Override]) -> Self {
         self.overrides.extend_from_slice(items);
         self
+    }
+
+    /// Look for the project's trust files where `walk` found them rather than walk it again.
+    ///
+    /// Of the files added since, only those are noticed that a start opens without being told
+    /// where: config down to its directory, and what is below a dot name of the root. Config
+    /// that has a plugin look elsewhere needs a walk of its own.
+    pub fn with_walk(mut self, walk: ProjectWalk) -> Self {
+        self.walk = walk;
+        self
+    }
+
+    /// What the review these sources hold was made of, for [`with_walk`](Self::with_walk) in
+    /// another process.
+    #[must_use]
+    pub fn walk(&self) -> ProjectWalk {
+        let review = self
+            .held
+            .as_ref()
+            .and_then(|held| held.outcome.as_deref().ok());
+        review.map(ProjectWalk::from).unwrap_or_default()
     }
 
     /// The project files a read of these looks at, in merge order.
@@ -1487,8 +1512,8 @@ impl Sources {
         {
             return Ok(Arc::clone(held));
         }
-        Ok(Arc::new(match ProjectContent::of(root.clone()) {
-            Ok(content) => Held::of(store, content),
+        Ok(Arc::new(match self.walk.content(root.clone(), &self.cwd) {
+            Ok(content) => Held::of(store, content, &self.walk),
             Err(error) => Held {
                 root,
                 store: path,
@@ -1508,12 +1533,16 @@ pub(super) struct Held {
 }
 
 impl Held {
-    fn of(store: Result<TrustStore, TrustError>, content: ProjectContent) -> Self {
+    fn of(
+        store: Result<TrustStore, TrustError>,
+        content: ProjectContent,
+        walk: &ProjectWalk,
+    ) -> Self {
         let root = content.root().clone();
         Self {
             store: store_path(&store),
             outcome: store
-                .and_then(|store| store.review(content))
+                .and_then(|store| store.review_from(content, walk))
                 .map(Arc::new)
                 .map_err(|error| error.of_project(root.clone())),
             root,

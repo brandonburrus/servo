@@ -33,6 +33,12 @@ each surface does is in `spec/tech/surfaces.md`.
   a file removed any later is that one's.
 - **A host has no standard error once it is ready.** What must be seen after that goes
   over the connection, or to the diagnostic log.
+- **A host says `running` before it does anything else** (`src/host/start.rs`). The time
+  before that is the system's, which can take seconds over a program that it has not run
+  yet, so work moved ahead of that line would escape the limit on a host's answer.
+- **The first host is handed the terminal's walk** (`Manager::startup_walk`, `after_walk`).
+  It says where trust files were and is good for that one start, so nothing may keep it:
+  a later open or reload in a host walks the project itself.
 - **The build works with no frontend.** `cargo check -p servo-agent
   --no-default-features` must pass, so gate `tui` code by its feature.
 - **Nobody hears a signal once a frontend has returned.** Its handlers stay for the

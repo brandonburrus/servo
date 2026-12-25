@@ -5,10 +5,10 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
-use servo_agent_sdk::{PermissionMode, SessionId, Warning, WorktreeChoice};
+use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, ProjectWalk};
+use servo_agent_sdk::{PermissionMode, ReasoningEffort, SessionId, Warning, WorktreeChoice};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdout, Command};
 
 use crate::args::Fail;
 
@@ -20,8 +20,12 @@ pub(super) struct Start {
     pub(super) overrides: Vec<ConfigOverride>,
     /// What came of asking whether the project is trusted.
     pub(super) project: ProjectConfigPolicy,
+    /// What was found in the project for that, so that the host does not walk it again.
+    pub(super) walk: ProjectWalk,
     /// `--permissions`.
     pub(super) permissions: Option<PermissionMode>,
+    /// `--effort`.
+    pub(super) effort: Option<ReasoningEffort>,
 }
 
 /// The session a host is to open.
@@ -58,8 +62,9 @@ pub(super) enum Answer {
 pub(super) struct Ready {
     pub(super) session: SessionId,
     pub(super) socket: PathBuf,
-    /// What the person should be told of how it opened.
+    /// What the person should be told of how it opened, and of where it works.
     pub(super) warnings: Vec<Warning>,
+    pub(super) notes: Vec<String>,
 }
 
 /// What came of starting a host.
@@ -90,13 +95,20 @@ impl Drop for Starting {
     }
 }
 
-/// Start `host`, tell it what `start` says, and wait up to `limit` for its answer.
+/// The line a host says first, before it does anything else.
+pub(super) const RUNNING: &str = "running";
+
+/// How long the system may take to let a host run. macOS looks at a program that it has not
+/// run before, one at a time and for seconds when it is busy, which the host cannot help.
+const TO_RUN: Duration = Duration::from_secs(60);
+
+/// Start `host`, tell it what `start` says, and wait for its answer: up to `limit` from when
+/// it runs.
 pub(super) async fn launch(
     mut host: Command,
     start: &Start,
     limit: Duration,
 ) -> Result<Launched, Fail> {
-    let cannot = |problem: String| Fail::new(problem, HINT);
     let start = serde_json::to_vec(start)
         .map_err(|error| cannot(format!("the session's process cannot be told: {error}")))?;
     host.stdin(Stdio::piped())
@@ -110,31 +122,23 @@ pub(super) async fn launch(
     })?;
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let starting = Starting(Some(Box::new(child)));
-    let answered = async {
-        if let Some(mut stdin) = stdin {
-            // One that ended already has said why, or says nothing at all.
-            let _ = stdin.write_all(&start).await;
-        }
-        let mut line = String::new();
-        if let Some(stdout) = stdout {
-            // What cannot be read is no answer either.
-            let _ = BufReader::new(stdout).read_line(&mut line).await;
-        }
-        let mut last_words = String::new();
-        if line.is_empty()
-            && let Some(mut stderr) = stderr
-        {
-            let _ = stderr.read_to_string(&mut last_words).await;
-        }
-        (line, last_words)
-    };
-    let (line, last_words) = tokio::time::timeout(limit, answered).await.map_err(|_| {
-        let limit = limit.as_secs_f32();
-        cannot(format!(
-            "the session's process did not answer within {limit} seconds"
-        ))
-    })?;
+    let mut stdout = stdout.map(BufReader::new);
+    let mut line = within(TO_RUN, "start", said(&mut stdout)).await?;
+    if !line.is_empty() {
+        let answered = async {
+            if let Some(mut stdin) = stdin {
+                // One that ended already has said why, or says nothing at all.
+                let _ = stdin.write_all(&start).await;
+            }
+            said(&mut stdout).await
+        };
+        line = within(limit, "answer", answered).await?;
+    }
     if line.is_empty() {
+        let mut last_words = String::new();
+        if let Some(mut stderr) = stderr {
+            let _ = within(limit, "answer", stderr.read_to_string(&mut last_words)).await?;
+        }
         let said = match last_words.trim() {
             "" => String::new(),
             words => format!(": {words}"),
@@ -151,6 +155,30 @@ pub(super) async fn launch(
             "what the session's process answered could not be understood: {error}"
         ))),
     }
+}
+
+/// The next line a host says, or nothing once it has ended. What cannot be read is no answer
+/// either.
+async fn said(stdout: &mut Option<BufReader<ChildStdout>>) -> String {
+    let mut line = String::new();
+    if let Some(stdout) = stdout {
+        let _ = stdout.read_line(&mut line).await;
+    }
+    line
+}
+
+/// Wait up to `limit` for a host to do `what`.
+async fn within<T>(limit: Duration, what: &str, work: impl Future<Output = T>) -> Result<T, Fail> {
+    tokio::time::timeout(limit, work).await.map_err(|_| {
+        let limit = limit.as_secs_f32();
+        cannot(format!(
+            "the session's process did not {what} within {limit} seconds"
+        ))
+    })
+}
+
+fn cannot(problem: String) -> Fail {
+    Fail::new(problem, HINT)
 }
 
 /// What to do about a host that did not start, when it did not say itself.

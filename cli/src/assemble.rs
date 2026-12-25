@@ -22,7 +22,7 @@ use servo_agent_core::{
     SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
     turn_left_open,
 };
-use servo_agent_core::{EventSink, ProjectConfigPolicy};
+use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, ChildSpec, Error, PermissionMode, ReasoningEffort, SessionId,
     SpendLimits, Warning,
@@ -568,15 +568,16 @@ pub(crate) fn spec(model: Option<&str>, stored: Option<&OpenSession>) -> Option<
 /// is the session's workspace, so the project layers are the session's and not
 /// wherever the command was typed.
 /// [`prepare_with_policy`] for a session being opened, which may be the one
-/// startup already loaded for.
+/// startup already loaded for, or, in another process, only walked the project for.
 pub(crate) fn prepare_opening(
     startup: Option<app::Startup>,
+    walk: ProjectWalk,
     spec: Option<&str>,
     cwd: Option<&str>,
     policy: ProjectConfigPolicy,
     overrides: &[ConfigOverride],
 ) -> Result<app::Prepared, Fail> {
-    let wanted = app::sources_at(cwd.map(Path::new), policy, overrides)?;
+    let wanted = app::sources_at(cwd.map(Path::new), policy, overrides)?.with_walk(walk);
     app::prepare_opening(startup, spec, &wanted)
 }
 
