@@ -1061,6 +1061,10 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `commands` (planned, `F136`) | servo-agent-plugin-commands | The slash commands that act on a session, moved out of the terminal's crate so a [session host](detached-sessions.md#slash-commands-move) can run them for any surface |
 | `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)) |
 | `browser` (planned, `F164`) | servo-agent-plugin-browser | `browser` command, which drives the Chromium of the Mac app ([browser canvas](browser.md)) |
+| `acp` (planned, `F73`) | servo-agent-plugin-acp | A frontend that speaks the Agent Client Protocol |
+| `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | Pull request review and merge |
+| `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
+| `workflows` (planned, `F58`) | servo-agent-plugin-workflows | Configured sequences of sessions |
 | `external` (planned, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command

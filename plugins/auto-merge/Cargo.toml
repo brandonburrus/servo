@@ -1,0 +1,13 @@
+[package]
+name = "servo-agent-plugin-auto-merge"
+description = "Placeholder for the Servo agent harness auto-merge plugin. No functionality yet."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = true
+license = "FSL-1.1-MIT"
+
+[lints]
+workspace = true
