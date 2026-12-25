@@ -35,6 +35,8 @@ gotcha there unless it spans files.
   too, so a built-in whose only sign of success is a word calls `seen::done`, or
   the lines behind it come back. Work whose outcome lands later has to hold what is
   sent meanwhile (`Calls::hold_lines`, `Settling`) and give it back when it fails.
+  Whatever gives lines back says why (`App::give_back_after`, `give_back_because`), and
+  says that work failed only when it did: `Ending::Unsaid` is no failure.
 - **A new send path calls `App::wire` once**, or the mentioned files are lost.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
