@@ -203,7 +203,7 @@ fn beside(session: &Arc<Still>) -> Beside {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_file_says_what_the_session_does_now() {
     let home = tempfile::tempdir().expect("a home");
     let file = HostFiles::new(home.path()).publish(&record());
