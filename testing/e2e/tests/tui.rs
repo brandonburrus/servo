@@ -6882,15 +6882,9 @@ fn leaving_a_resume_early_stops_what_a_killed_session_left_running() {
     killed.wait_until_ready();
     killed.type_at("start\r");
     wait_past(2);
-    // The pty's own kill is a hangup, which the surface answers by stopping what it
-    // started. Only a kill it cannot answer leaves the command behind.
-    let pid = killed.child.process_id().expect("the surface's pid");
-    let sent = std::process::Command::new("kill")
-        .arg("-KILL")
-        .arg(pid.to_string())
-        .status()
-        .expect("running kill");
-    assert!(sent.success(), "kill -KILL {pid} failed");
+    // The session's process stops what it started for every end it can answer. Only a kill
+    // leaves the command behind.
+    killed.hosts.kill();
     killed.wait_for_exit();
     wait_past(count());
 
