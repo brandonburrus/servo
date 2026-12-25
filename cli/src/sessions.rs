@@ -254,7 +254,7 @@ fn warn_skipped(skipped: &Skipped) {
 }
 
 fn warn(what: std::fmt::Arguments<'_>) {
-    eprintln!("{}", crate::style::stderr(format_args!("warning: {what}")));
+    crate::style::say(crate::style::stderr(format_args!("warning: {what}")));
 }
 
 /// Print the stored sessions, newest first, or those of them that are running.
