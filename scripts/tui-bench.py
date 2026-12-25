@@ -361,6 +361,13 @@ def project(binary, kind, resume, messages=None):
         yield Place(env, cwd, arguments)
 
 
+def end_sessions(binary, env):
+    """End what goes on in the home of `env` without a terminal. A binary from before
+    sessions did has no such command, and nothing to end."""
+    command = [binary, "session", "stop", "--all"]
+    subprocess.run(command, cwd=env["HOME"], env=env, stdin=subprocess.DEVNULL, capture_output=True)
+
+
 def stored_session(binary, cwd, env):
     """The id of a new session in `cwd` that has run one turn."""
     with Model(0) as model:
@@ -509,6 +516,7 @@ def run_in_project(binary, trace, place):
         box.leave()
     finally:
         box.close()
+        end_sessions(binary, place.env)
     return Measured(cold, keys, resident, ready, busy)
 
 
@@ -520,7 +528,8 @@ def run_with_agents(binary, trace, agents):
             os.mkdir(directory)
         with open(os.path.join(home, "config.json"), "w", encoding="utf-8") as handle:
             json.dump({"agents": {"max_running": agents}}, handle)
-        box, started = spawn(binary, trace, isolated(home, model.base_url()), project)
+        env = isolated(home, model.base_url())
+        box, started = spawn(binary, trace, env, project)
         try:
             cold, _ = cold_start(binary, box, started)
             ready = ready_after(box, started)
@@ -542,6 +551,7 @@ def run_with_agents(binary, trace, agents):
             box.leave()
         finally:
             box.close()
+            end_sessions(binary, env)
         return Measured(cold, keys, resident, ready)
 
 
@@ -618,14 +628,16 @@ class Box:
         return None
 
     def resident(self):
-        """The child's resident set in kibibytes while it sits at an idle prompt."""
+        """The resident set in kibibytes of the child and what it started, which is the
+        process of its session, while it sits at an idle prompt."""
         try:
             out = subprocess.run(
-                ["ps", "-o", "rss=", "-p", str(self.pid)], capture_output=True, text=True
-            ).stdout.strip()
+                ["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True
+            ).stdout
         except OSError:
             return None
-        return int(out) if out else None
+        rows = [[int(field) for field in line.split()] for line in out.splitlines()]
+        return sum(rss for pid, parent, rss in rows if self.pid in (pid, parent)) or None
 
     def leave(self):
         deadline = time.monotonic() + 10

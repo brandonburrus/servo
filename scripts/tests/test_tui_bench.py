@@ -382,8 +382,22 @@ class ProjectTest(unittest.TestCase):
 
     def calls(self) -> list[tuple[list[str], Path, dict]]:
         """How the stand-in was started, in order: its arguments, place, and settings."""
+        return [call for call in self.all_calls() if call[0][:2] != ["session", "stop"]]
+
+    def all_calls(self) -> list[tuple[list[str], Path, dict]]:
+        """The same, with those that ended what a run left behind."""
         logged = (self.scratch / "log").read_text().splitlines()
         return [(args, Path(cwd), env) for args, cwd, env in map(json.loads, logged)]
+
+    def test_what_a_run_leaves_behind_is_ended_in_its_own_home(self) -> None:
+        code, said, _ = self.main("--project", "empty", "--runs", "2")
+        self.assertEqual(code, 0, said)
+        stop = ["session", "stop", "--all"]
+        self.assertEqual(
+            [args for args, *_ in self.all_calls()], [["trust", "grant"], [], stop, [], stop]
+        )
+        for _, _, env in self.all_calls():
+            self.assertTrue(Path(env["SERVO_HOME"]).is_relative_to(self.temporary))
 
     def test_a_large_project_is_built_and_trusted_once_for_every_run(self) -> None:
         with mock.patch.object(bench, "tree", wraps=bench.tree) as built:
@@ -404,7 +418,7 @@ class ProjectTest(unittest.TestCase):
     def test_nothing_of_the_person_reaches_the_child_and_nothing_is_left_behind(self) -> None:
         code, said, _ = self.main("--project", "empty", "--runs", "1")
         self.assertEqual(code, 0, said)
-        for _, cwd, env in self.calls():
+        for _, cwd, env in self.all_calls():
             self.assertNotIn("REAL_API_KEY", env["names"])
             self.assertNotIn("real", env["SERVO_MODEL"])
             for home in (env["HOME"], env["SERVO_HOME"]):
