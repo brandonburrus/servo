@@ -5810,6 +5810,80 @@ fn the_view_of_an_app_is_the_state_the_app_is_in() {
     assert_eq!(view.dirty, app.dirty);
 }
 
+/// The second attempt at a request, sent `wait` from now.
+fn retrying(of: Option<u32>, wait: Option<Duration>, reason: Option<&str>) -> Status {
+    Status::Retrying(crate::app::Retry {
+        attempt: 2,
+        of,
+        at: wait.map(|wait| std::time::Instant::now() + wait),
+        reason: reason.map(str::to_owned),
+    })
+}
+
+/// The activity row, which is the one with `Retrying` in it.
+fn retry_row(status: &Status, width: u16) -> String {
+    let mut view = view(&[], status);
+    view.turn_ms = Some(72_000);
+    let drawn = drawn_at(&view, width, 14);
+    drawn
+        .lines()
+        .find(|row| row.contains("Retrying"))
+        .unwrap_or_else(|| panic!("the retry is drawn: {drawn:?}"))
+        .trim()
+        .to_owned()
+}
+
+/// What Servo is doing and when it will do it come first; the reason follows, and
+/// is what a narrower terminal cuts and then leaves out. The clock outlasts it.
+#[test]
+fn a_retry_counts_down_and_says_why_in_the_room_there_is() {
+    // Half a second under the minute, so a slow run still rounds up to it.
+    let wait = Some(Duration::from_millis(59_900));
+    let status = retrying(Some(6), wait, Some("slow down, too many requests"));
+    let doing = "Retrying in 60s, attempt 2 of 6";
+
+    let wide = retry_row(&status, 90);
+    assert!(
+        wide.contains(&format!("{doing}: slow down, too many requests")),
+        "{wide:?}"
+    );
+    assert!(wide.ends_with("1m 12s"), "{wide:?}");
+
+    let cut = retry_row(&status, 60);
+    assert!(cut.contains(&format!("{doing}: slow down,")), "{cut:?}");
+    assert!(cut.contains('…'), "{cut:?}");
+    assert!(cut.ends_with("1m 12s"), "{cut:?}");
+
+    let bare = retry_row(&status, 50);
+    assert!(bare.contains(doing), "{bare:?}");
+    assert!(!bare.contains("slow"), "{bare:?}");
+    assert!(bare.ends_with("1m 12s"), "{bare:?}");
+}
+
+/// Once the wait is over the attempt is out, and there is nothing to count.
+#[test]
+fn a_retry_that_was_sent_or_has_no_known_time_counts_nothing() {
+    for wait in [Some(Duration::ZERO), None] {
+        let row = retry_row(&retrying(Some(6), wait, Some("HTTP 503")), 90);
+        assert!(
+            row.contains("Retrying, attempt 2 of 6: HTTP 503"),
+            "{row:?}"
+        );
+    }
+}
+
+/// A box or a plugin that takes the row over takes all of it: the reason for a
+/// retry is not said after someone else's words.
+#[test]
+fn a_reason_is_not_said_after_another_label() {
+    let status = retrying(Some(6), None, Some("slow down, too many requests"));
+    let mut view = view(&[], &status);
+    view.plugin_status = Some("Waiting for OS Keychain...");
+    let drawn = drawn_at(&view, 100, 14);
+    assert!(drawn.contains("Waiting for OS Keychain..."), "{drawn:?}");
+    assert!(!drawn.contains("slow down"), "{drawn:?}");
+}
+
 /// A retry and a stop are states of the turn, and the transcript is where the
 /// surface says which one it is in: it says them under the newest block, in the
 /// column the marks hang in, and the status row goes on naming the model and
@@ -5817,7 +5891,7 @@ fn the_view_of_an_app_is_the_state_the_app_is_in() {
 #[test]
 fn a_retry_and_a_stop_say_themselves_above_the_field() {
     for (status, said) in [
-        (Status::Retrying(2), "Retrying, attempt 2"),
+        (retrying(None, None, None), "Retrying, attempt 2"),
         (Status::Stopping, "Stopping"),
     ] {
         let view = view(&[], &status);

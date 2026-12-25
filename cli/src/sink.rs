@@ -650,11 +650,16 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 attempt,
                 error_kind,
                 retry_in_ms,
+                message,
                 ..
             } => {
                 if !quiet {
+                    let why = message
+                        .as_deref()
+                        .map(|message| format!(": {}", servo_agent_sdk::display_safe(message)))
+                        .unwrap_or_default();
                     let line = format!(
-                        "retry {attempt} after {} in {retry_in_ms}ms",
+                        "retry {attempt} after {} in {retry_in_ms}ms{why}",
                         error_kind.as_str()
                     );
                     let _ = writeln!(out, "{}", ink.paint(Role::Dim, &line));

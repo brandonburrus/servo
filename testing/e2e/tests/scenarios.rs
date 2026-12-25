@@ -511,6 +511,11 @@ fn a_spent_quota_is_not_retried_and_is_logged_as_one() {
 }
 
 #[test]
+fn a_limit_past_every_retry_fails_after_one_request() {
+    servo_agent_e2e::common::run("limit-not-retried");
+}
+
+#[test]
 fn a_context_length_failure_is_one_request_filed_under_its_own_kind() {
     servo_agent_e2e::common::run("context-length");
 }
