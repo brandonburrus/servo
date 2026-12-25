@@ -239,6 +239,7 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened)>, Fail> {
 }
 
 /// What sees to it that `session` ends when nobody needs it, unless it is ending already.
+/// From here on, what it asks waits for a terminal only as long as the user wants that.
 fn staying(
     manager: &Arc<Manager>,
     session: Arc<dyn SessionHandle>,
@@ -246,9 +247,16 @@ fn staying(
     attendance: watch::Receiver<Attendance>,
     patience: Patience,
 ) -> Option<Staying> {
+    let closer = manager.closer(&session)?;
+    // The session has this to its end, and must not keep what keeps the session.
+    let config = Arc::downgrade(manager);
+    closer.attended_by(attendance.clone(), move || {
+        let manager = config.upgrade();
+        manager.map(|now| now.on_ask_detached()).unwrap_or_default()
+    });
     let config = Arc::clone(manager);
     Some(Staying {
-        closer: manager.closer(&session)?,
+        closer,
         session,
         sessions: Arc::clone(manager) as _,
         attendance,
