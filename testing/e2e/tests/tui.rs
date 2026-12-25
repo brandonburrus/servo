@@ -64,7 +64,8 @@ struct Surface {
     raw: String,
     /// When it wrote last, as far as the test has read.
     wrote: Instant,
-    _hosts: harness::Hosts,
+    /// The processes of its sessions, which end with it at the latest.
+    hosts: harness::Hosts,
 }
 
 impl Surface {
@@ -215,7 +216,7 @@ impl Surface {
             screen: Screen::new(80, 24),
             raw: String::new(),
             wrote: Instant::now(),
-            _hosts: hosts,
+            hosts,
         }
     }
 
@@ -840,7 +841,7 @@ fn a_termination_signal_with_a_job_running_does_not_ask() {
     surface.wait_until_idle();
 
     signal(&surface, "-TERM");
-    assert_eq!(surface.wait_for_exit(), 3);
+    assert_eq!(surface.wait_for_exit(), 0, "the session goes on");
     surface.printed();
     assert!(!surface.raw.contains("Still running"), "it left unasked");
 }
@@ -1542,11 +1543,24 @@ fn a_terminal_that_never_answers_is_drawn_on_and_left_all_the_same() {
     assert_eq!(left_behind(&mut surface), "");
 }
 
+/// Have a session end when its terminal is lost, beside what the user config says already.
+fn end_with_the_terminal(home: &Path) {
+    let path = home.join(".servo/config.json");
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("a servo home");
+    let mut config: serde_json::Value = match std::fs::read_to_string(&path) {
+        Ok(config) => serde_json::from_str(&config).expect("a config"),
+        Err(_) => serde_json::json!({}),
+    };
+    config["session"] = serde_json::json!({ "on_disconnect": "stop" });
+    std::fs::write(&path, config.to_string()).expect("a user config");
+}
+
 /// An OS signal landing mid-turn stops the turn and closes the session as
-/// interrupted, the same way Ctrl-C does.
+/// interrupted, the same way Ctrl-C does, for a person who has it end with its terminal.
 #[test]
 fn a_termination_signal_interrupts_a_running_turn() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    end_with_the_terminal(scratch.path());
     let mock = Mock::start(vec![slow_reply()]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
@@ -1730,16 +1744,10 @@ fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_chi
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    // The pty's own kill is a hangup, which the surface answers by closing what it
-    // started. Only a kill it cannot answer leaves the child's command behind.
-    let pid = killed.child.process_id().expect("the surface's pid");
-    let sent = std::process::Command::new("kill")
-        .arg("-KILL")
-        .arg(pid.to_string())
-        .status()
-        .expect("running kill");
-    assert!(sent.success(), "kill -KILL {pid} failed");
-    killed.wait_for_exit();
+    // Whatever the process of the session can answer, it answers by closing what it
+    // started. Only a kill leaves the child's command behind.
+    killed.hosts.kill();
+    assert_eq!(killed.wait_for_exit(), 1, "its session is gone");
     let before = count();
     let deadline = Instant::now() + PATIENCE;
     while count() <= before {
@@ -2216,9 +2224,17 @@ fn lines_queued_when_the_process_is_killed_are_kept_and_not_sent() {
     killed.wait_for("Queued Messages");
     killed.type_at("then sign in with scenario-key\r");
     let waiting = |log: &str| {
-        log.lines()
+        let log = log
+            .lines()
             .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a record"))
-            .filter(|record| record["type"] == "message.queued")
+            .collect::<Vec<_>>();
+        let was_read = |queued: &serde_json::Value| {
+            log.iter().any(|record| {
+                record["type"] == "user.message" && record["queue_id"] == queued["queue_id"]
+            })
+        };
+        log.iter()
+            .filter(|record| record["type"] == "message.queued" && !was_read(record))
             .map(|record| record["text"].as_str().expect("its words").to_owned())
             .collect::<Vec<_>>()
     };
@@ -2231,15 +2247,9 @@ fn lines_queued_when_the_process_is_killed_are_kept_and_not_sent() {
         );
         killed.settle(Duration::from_millis(50));
     }
-    // A kill the surface cannot answer: its own ending would be a stop.
-    let pid = killed.child.process_id().expect("the surface's pid");
-    let sent = std::process::Command::new("kill")
-        .arg("-KILL")
-        .arg(pid.to_string())
-        .status()
-        .expect("running kill");
-    assert!(sent.success(), "kill -KILL {pid} failed");
-    killed.wait_for_exit();
+    // A kill the session cannot answer: its own ending would be a stop.
+    killed.hosts.kill();
+    assert_eq!(killed.wait_for_exit(), 1, "its session is gone");
 
     let log = session_log(scratch.path());
     assert!(!log.contains("scenario-key"), "{log}");
@@ -2272,12 +2282,8 @@ fn lines_queued_when_the_process_is_killed_are_kept_and_not_sent() {
     let sent = requests[1].to_string();
     assert!(!sent.contains("update the docs"), "{sent}");
     let log = session_log(scratch.path());
-    assert_eq!(waiting(&log), kept);
-    assert_eq!(
-        log.matches("queue_1").count(),
-        1,
-        "nothing became of it: {log}"
-    );
+    assert_eq!(waiting(&log), kept, "nothing became of them: {log}");
+    assert!(!log.contains("message.withdrawn"), "{log}");
 }
 
 /// The keys that open the next of the messages that wait, and the newest of them.
@@ -3481,6 +3487,7 @@ fn leaving_at_the_keychain_does_not_wait_for_it() {
                     (backend, Some(lock))
                 }
             };
+            end_with_the_terminal(scratch.path());
             let mut surface = start_locked(scratch.path(), &mock, &backend);
             surface.wait_for(SETTLED);
             surface.type_at("hello\r");
@@ -6767,7 +6774,8 @@ fn clear_starts_over_and_names_the_session_it_leaves() {
 
 /// The session that was cleared goes on closing behind the one that took its place, for as
 /// long as its hooks take. It holds its log until then, so bringing it back waits for that,
-/// and so does the process when the person leaves.
+/// and so does the process when the person leaves. All this in a surface that has its
+/// sessions in its own process: elsewhere a session that was left simply goes on.
 #[test]
 fn a_session_closes_behind_the_one_that_took_its_place() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
@@ -6797,7 +6805,10 @@ fn a_session_closes_behind_the_one_that_took_its_place() {
         saying("the second answer"),
         saying("the third answer"),
     ]);
-    let mut surface = Surface::start(scratch.path(), &mock);
+    let home = scratch.path();
+    let mut surface = Surface::start_env("servo", home, home, &[], &mock, |command| {
+        command.env("FIXTURE_IN_PROCESS", "1");
+    });
     surface.wait_until_ready();
     surface.type_at("first question\r");
     surface.wait_for("the first answer");

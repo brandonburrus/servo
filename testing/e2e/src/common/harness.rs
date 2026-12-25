@@ -317,16 +317,21 @@ impl Hosts {
             None => Path::new(&variable("HOME").expect("a home")).join(".servo"),
         })
     }
-}
 
-impl Drop for Hosts {
-    fn drop(&mut self) {
+    /// Kill each of them, as a crash would.
+    pub fn kill(&self) {
         for host in HostFiles::new(&self.0).list().unwrap_or_default().hosts {
             let _ = Command::new("kill")
                 .args(["-KILL", &host.pid.to_string()])
                 .stderr(Stdio::null())
                 .status();
         }
+    }
+}
+
+impl Drop for Hosts {
+    fn drop(&mut self) {
+        self.kill();
     }
 }
 
