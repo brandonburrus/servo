@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Detached sessions
-description: "The planned split of a session from its terminal: a host process for each session, /detach and attaching again, several surfaces at once, servo run --detach, sending from a script, and the connection they share."
+description: "The planned split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share."
 tags: [spec, tech, sessions, protocol, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -58,16 +58,16 @@ Two words are used the same way everywhere below:
 
 ```
 /detach
-servo session attach [id]        an alias of servo session resume
+servo session resume [id]
 servo session ls [--running]
 servo session stop <id>... | --all
 ```
 
 - **`/detach`** leaves at once and prints how to come back. The session goes on.
-- **`servo session attach`** connects to a running session, or opens a saved one. Without an ID it
-  takes the running session of this [checkout](starting-sessions.md#which-session-is-taken-without-an-id), asks
-  when there are several, and falls back to the latest saved one. It is an alias of `servo session
-  resume`, and `servo -r` is the short form of both, so nobody has to know which state a session is in.
+- **`servo session resume`**, or `servo -r` for short, joins a session that is running and opens one that is
+  saved, so nobody has to know which state it is in. Without an ID it takes the running session of this
+  [checkout](starting-sessions.md#which-session-is-taken-without-an-id), asks when there are several, and falls
+  back to the latest saved one.
 - **[`/sessions`](sessions-screen.md)** shows every running session and this project's saved ones, and
   switches to the chosen one. The session that was left goes on, and nothing is asked. `/sessions` and
   `/new` look in the session's folder, not the one the terminal was opened in.
@@ -90,7 +90,7 @@ In an empty session `/quit` ends it, as today. Otherwise it asks:
 ```
 Still running: 1 turn, 2 agents, 1 job
 
- > Detach     keep working, come back with servo session attach
+ > Detach     keep working, come back with servo session resume
    Stop       end everything and quit
    Cancel
 ```
@@ -359,7 +359,7 @@ session's lock.
    reached the same host.
 
 **A session that stays locked without a host file** belongs to a plain `servo run` or an older Servo.
-`attach`, `send`, and `stop` say which process holds it, and change nothing.
+`resume`, `send`, and `stop` say which process holds it, and change nothing.
 
 **Before a session exists**, the client does what needs answers first: trusting the project and setting
 up a provider. A key that the owner pastes goes to the keychain and never over the connection. A
@@ -399,7 +399,7 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 - **Whoever connects can approve commands**, so the model must not be able to. In every network mode
   the `macos` sandbox denies every Unix socket but the dispatcher's and the one for DNS. A trial
   confirmed that such a profile blocks the connection.
-- **From a `bash` call**, `attach`, `send`, `wait`, `stop`, and `servo run --detach` are refused. A
+- **From a `bash` call**, `resume`, `send`, `wait`, `stop`, and `servo run --detach` are refused. A
   detached run would leave its session's limits and permissions behind. Agents are the way to start
   work from work.
 - **What runs outside the sandbox can connect**: MCP servers, hooks, a command the owner let run

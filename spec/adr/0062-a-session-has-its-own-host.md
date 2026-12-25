@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Status**: Proposed
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0005](0005-process-per-session.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0050](0050-accepted-review-risks.md) · [ADR-0054](0054-command-permissions.md)
+**Amends**: [ADR-0005](0005-process-per-session.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0050](0050-accepted-review-risks.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0092](0092-a-session-is-found-from-its-checkout.md)
 
 ## Context
 
@@ -43,6 +43,9 @@ interrupt all of them, and one process would have access to everything.
 7. **A question waits for the owner while no surface is attached**, because the owner can come back.
    [ADR-0054](0054-command-permissions.md) refuses it when there is nobody to ask, and that stays the rule
    for a plain `servo run`. The user can also have a session's questions refused at once, or after a time.
+8. **Coming back has no command of its own.** `servo session resume` joins a session that is running and
+   opens one that is saved. [ADR-0092](0092-a-session-is-found-from-its-checkout.md) gave it a second
+   name, `servo session attach`, which is not built. That resuming is one operation still holds.
 
 [Detached sessions](../tech/detached-sessions.md) is the full contract. "One process per session"
 stays true. What changes is that the process is no longer the surface.
@@ -63,6 +66,11 @@ stays true. What changes is that the process is no longer the surface.
 - **Pros**: exists, and works today.
 - **Why rejected**: it keeps a terminal alive, not a session. The desktop app, scripts, and automations
   could not use it.
+
+### `servo session attach`, as a command or as an alias of `resume`
+- **Pros**: tmux users know the word.
+- **Why rejected**: it does what `resume` does. With two names the owner has to know which state a session
+  is in, or wonder what the difference is.
 
 ### One client in control and others watching
 - **Why rejected**: the owner chose that every client can type. They are the same person.

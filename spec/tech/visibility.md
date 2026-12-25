@@ -220,8 +220,8 @@ Servo can tell the owner that something happened while they are in another windo
 The keys are user-only. [Detached sessions](detached-sessions.md#while-nobody-is-attached) add one more,
 `detached`, for a session that nobody is attached to.
 
-Notifications are their own feature (`F154`). They ship before detached sessions, which use these events,
-delays, and wording.
+Notifications are their own feature (`F154`). [Detached sessions](detached-sessions.md#while-nobody-is-attached)
+use the same events, delays, and wording, and either can ship first.
 
 | Event | Fires when |
 |---|---|

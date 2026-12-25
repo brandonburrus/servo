@@ -15,6 +15,9 @@
 
 ## 2026-12-24
 
+- The owner ruled out `servo session attach`, also as an alias: `servo session resume` will join a session that is running and
+  open one that is saved ([ADR-0062](adr/0062-a-session-has-its-own-host.md), which amends
+  [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md)). Detached sessions (`F136`) no longer wait for notifications (`F154`).
 - [Start and resume options](tech/starting-sessions.md) (`F169`) are delivered, with `servo worktree ls|rm`, `trust ls` and
   `revoke`, `mcp enable|disable`, `usage --here`, and `permissions check` of [`F170`](tech/surfaces.md#cli-surface). The owner
   approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).

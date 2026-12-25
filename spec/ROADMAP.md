@@ -109,7 +109,7 @@ Every open feature, by priority, with deferred ones last:
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
 | [F38](roadmap/open/e04-execution.md) | Command permissions | P1 | M8 | `F36`, `F37` |
-| [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38`, `F91`, `F154` |
+| [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38`, `F91` |
 | [F139](roadmap/open/e03-tui.md) | Sessions screen | P1 | M9 | `F136` |
 | [F154](roadmap/open/e03-tui.md) | Notifications | P1 | M9 | `F54` |
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54`, `F136` |
