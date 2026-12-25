@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -1115,6 +1115,38 @@ async fn each_wait_of_a_plugin_is_announced_once() {
     locked.0.store(true, Ordering::SeqCst);
     tokio::time::sleep(A_LOOK).await;
     assert_eq!(top.told_the_owner().await, [keychain(), keychain()]);
+}
+
+/// Counts how often it is asked, and panics each time.
+#[derive(Default)]
+struct Broken(AtomicUsize);
+
+impl StatusContribution for Broken {
+    fn id(&self) -> &str {
+        "broken"
+    }
+
+    fn status(&self) -> Option<String> {
+        None
+    }
+
+    fn needs_owner(&self) -> Option<OwnerNeed> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        panic!("a bug in a plugin");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plugin_that_panics_keeps_no_other_from_the_owner() {
+    let top = attended().await;
+    let (broken, locked) = (Arc::new(Broken::default()), Arc::new(Locked::default()));
+    top.tree()
+        .watch_statuses(vec![Arc::clone(&broken) as _, Arc::clone(&locked) as _]);
+    tokio::time::sleep(A_LOOK).await;
+    locked.0.store(true, Ordering::SeqCst);
+    tokio::time::sleep(A_LOOK).await;
+    assert_eq!(top.told_the_owner().await, [needs("Needs you: keychain")]);
+    assert_eq!(broken.0.load(Ordering::SeqCst), 1, "it is let go of");
 }
 
 #[tokio::test(start_paused = true)]

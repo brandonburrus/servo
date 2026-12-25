@@ -144,7 +144,7 @@ Every log's `session.created` names its `schema_version` and the `servo_version`
 | `context.edit` | yes | `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids` [msg_id], `text?` (the summary, for `summarize` only). A change to the model's view of the transcript, committed by the `context` command or any plugin holding the session's handle ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). Every id names a logged message; a tool result has none and is edited with the message that made its call. |
 | `approval.requested` | yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` {`exit_code?`, `denials` [{`operation`, `target`}], `grant?` {`write?`, `network?`}, `guarded?` (true when a file the owner's entries refuse is among the denials, so a run without the sandbox is not on offer)} |
 | `approval.resolved` | yes | `approval_id`, `decision` (`allow_once`\|`allow_unsandboxed`\|`deny`), `by` (`user`\|`policy`\|`hook`) |
-| `permission.requested` | yes | `permission_id`, `call_id?`, `line`, `items?` [`PermissionItem`], `unreadable?`, `rerun?` (true when the line already ran once), `agent?` `{id, label, dir?}` (the agent that asks, by its number under the top session, such as `2.1`). `call_id` is absent for a Servo command invoked outside a running call, such as from a background job, and for an agent's question. |
+| `permission.requested` | yes | `permission_id`, `call_id?`, `line`, `items?` [`PermissionItem`], `unreadable?`, `rerun?` (true when the line already ran once), `agent?` `{id, label, dir?}` (the agent that asks, by its number under the top session, such as `2.1`, with its label cut to a name and the links in `dir` resolved). `call_id` is absent for a Servo command invoked outside a running call, such as from a background job, and for an agent's question. |
 | `permission.resolved` | yes | `permission_id`, `answer` (`deny`\|`once`\|`session`\|`always`), `by` (`user`\|`policy`\|`hook`), `reason?` |
 | `permission.remembered` | yes | `kind` (`command`\|`file`), `pattern`, `access?` (`read`\|`write`, for a file) |
 | `permission.forgotten` | yes | `kind?`, `pattern?`, `access?`; all absent when everything was forgotten |
@@ -386,7 +386,7 @@ events are. Names, IDs, and paths are not, there or here.
 **A client that does not read.** Past 8 MiB waiting for it, the host reads no more events for that client, holds the
 answers that keep their place behind those events, and takes no message back for it. The session's own buffer of 1,024 then runs over: pieces of a reply and
 of a command's output are dropped and counted in `lagged`, for the session and each agent apart. Committed events are recovered from the record, and the last
-`queue.changed` is sent again when it was among the dropped. `Client` does its part for a surface that is busy: past 8 MiB
+`queue.changed` and `session.attention` are sent again when they were among the dropped. `Client` does its part for a surface that is busy: past 8 MiB
 that the surface has not taken, it stops reading, which the host then sees. While a call waits for its answer it reads on,
 drops and counts pieces itself, and keeps the rest.
 

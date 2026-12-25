@@ -5,6 +5,9 @@
 - A lock on a [copy of the program](tech/detached-sessions.md#versions-and-updates) is on a file in `~/.servo/run/programs/`. A
   sandboxed command can read the copies, so on them it could take the lock itself and block every later start. A copy has mode
   `0500`, and every wait for a lock has a limit.
+- A [question from an agent](tech/permissions.md#questions-from-agents) shows its name cut to 40 characters without
+  spaces, since a model chose it, and the folder a link leads to. A reader that falls behind is told the last
+  [`session.attention`](tech/protocols.md) again.
 - What a [host file](tech/detached-sessions.md#finding-and-starting-a-host) says is checked as it is read, since any program of
   the owner can write one. The spec lists all of its fields, and how long a start waits for an update.
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
