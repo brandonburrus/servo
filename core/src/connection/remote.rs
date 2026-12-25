@@ -72,6 +72,17 @@ pub struct RemoteSession {
     following: JoinHandle<()>,
 }
 
+/// What a wait for a session to be [finished](Standing::finished) came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// It is finished, and this is its last turn, unless none has run in this host.
+    Finished(Option<TurnId>),
+    /// The session was ended before that.
+    Ended,
+    /// The connection ended without a word of the session, as when its host crashed.
+    Lost,
+}
+
 /// What the host has said besides the events, as far as it was taken.
 #[derive(Debug, Default)]
 struct Seen {
@@ -257,6 +268,34 @@ impl RemoteSession {
     #[must_use]
     pub fn statuses(&self) -> Vec<Arc<dyn StatusContribution>> {
         vec![self.drawn.status(&self.me)]
+    }
+
+    /// Wait until the session is finished, or until it cannot be any more.
+    pub async fn until_finished(&self) -> Waited {
+        let mut seen = self.seen.subscribe();
+        let seen = seen.wait_for(|seen| seen.over || self.stands(seen).finished);
+        match seen.await {
+            Ok(seen) if !seen.over => {
+                Waited::Finished(seen.last.as_ref().map(|last| last.turn_id.clone()))
+            }
+            Ok(seen) if seen.phase() == Some(Phase::Ended) => Waited::Ended,
+            _ => Waited::Lost,
+        }
+    }
+
+    /// How the session stands by what was `seen` of it.
+    fn stands(&self, seen: &Seen) -> Standing {
+        let activity = seen.state.activity.as_ref();
+        let ended = seen.phase() == Some(Phase::Ended);
+        match activity.and_then(|activity| activity.standing) {
+            Some(told) if ended || !(seen.over || seen.busy()) => told,
+            // The events, and a message on its way, are ahead of what was told.
+            Some(told) if !seen.over => {
+                Standing::default().with_used(told.used || self.log.fanout.used())
+            }
+            // What a host said that is lost holds for nothing.
+            _ => Standing::default(),
+        }
     }
 
     /// Wait for the connection to end, and say whether the session had ended by then.
@@ -468,18 +507,7 @@ impl SessionRef for RemoteSession {
     }
 
     fn standing(&self) -> Standing {
-        let seen = self.seen.borrow();
-        let activity = seen.state.activity.as_ref();
-        let ended = seen.phase() == Some(Phase::Ended);
-        match activity.and_then(|activity| activity.standing) {
-            Some(told) if ended || !(seen.over || seen.busy()) => told,
-            // The events, and a message on its way, are ahead of what was told.
-            Some(told) if !seen.over => {
-                Standing::default().with_used(told.used || self.log.fanout.used())
-            }
-            // What a host said that is lost holds for nothing.
-            _ => Standing::default(),
-        }
+        self.stands(&self.seen.borrow())
     }
 }
 

@@ -6,7 +6,7 @@
 use futures::FutureExt as _;
 
 use super::*;
-use servo_agent_core::connection::RemoteSession;
+use servo_agent_core::connection::{RemoteSession, Waited};
 use servo_agent_core::{ModelChoice, Providers, ReasoningProfile};
 use servo_agent_sdk::{
     Attachment, CommittedPayload, Delivery, EventStream, HistoryPage, Input, ModelInfo,
@@ -919,6 +919,55 @@ async fn stopping_ends_the_session_and_gives_its_last_events() {
     soon("it answers", session.leave())
         .await
         .expect("there is nothing to leave");
+}
+
+#[tokio::test]
+async fn a_session_is_waited_for_until_it_is_finished() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let nothing = soon("it is known", session.until_finished()).await;
+    assert_eq!(nothing, Waited::Finished(None), "nothing has run");
+
+    let first = session.send("go".into()).await.unwrap();
+    let second = session.send("and again".into()).await.unwrap();
+    assert!(session.until_finished().now_or_never().is_none());
+    host.model.say(0, "one").await;
+    // The message behind it is still to be answered.
+    let finished = {
+        let waited = session.until_finished();
+        futures::pin_mut!(waited);
+        host.model.reply(1).await;
+        assert!(waited.as_mut().now_or_never().is_none());
+        host.model.say(1, "two").await;
+        soon("it is finished", waited).await
+    };
+    assert_eq!(finished, Waited::Finished(Some(second)));
+    assert_ne!(finished, Waited::Finished(Some(first)));
+}
+
+/// Whoever waits is told the end of a session apart from the end of its host.
+#[tokio::test]
+async fn a_wait_ends_with_the_session_and_with_its_host() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    session.send("go".into()).await.unwrap();
+    let (other, _left) = joined(&host).await;
+    let (waited, stopped) = tokio::join!(
+        soon("the wait ends", session.until_finished()),
+        soon("it ends", other.stop()),
+    );
+    stopped.expect("it ends");
+    assert_ne!(waited, Waited::Lost, "it was ended");
+    let again = soon("it is known", session.until_finished()).await;
+    assert_eq!(again, Waited::Ended);
+
+    let lost = Mute::lose(None, |session| async move {
+        match session.until_finished().await {
+            Waited::Lost => Err::<(), _>(Error::Other("it was lost".to_owned())),
+            _ => Ok(()),
+        }
+    });
+    assert_eq!(lost.await.message(), "it was lost");
 }
 
 #[tokio::test]
