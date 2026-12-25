@@ -77,7 +77,7 @@ and `hook_timeout_s`, which are user-only like those of every plugin.
 | `oauth` | object | `http`, `sse` | A pre-registered OAuth client: `client_id` (string), `client_secret` (a secret reference only, and only beside a `client_id`), `scopes` (array of strings), and `callback_port` (integer from 1024 to 65535). |
 | `description` | string | all | The command's line in the command index, at most sixty words. Default: `Call tools on the <name> MCP server; run mcp-<name> to list them.` |
 | `start` | `"lazy"` \| `"eager"` | all | When the connection starts. Optional; `lazy` when absent, so the server connects on first use. `eager` starts it in the background when the session begins. |
-| `timeout_s` | integer | all | Seconds one tool call may run before Servo drops the connection. Optional; a whole number above zero, `120` when absent. The command also ends at its `bash` call's own timeout (`bash.default_timeout_s`, `120`, when the model names none), so a longer value needs a longer one there. A change applies after `/reload`. |
+| `timeout_s` | integer | all | Seconds one tool call may run before Servo drops the connection. Optional; a whole number above zero, `120` when absent. If it runs out while you are answering an [elicitation](#elicitation), it starts over. The command also ends at its `bash` call's own timeout (`bash.default_timeout_s`, `120`, when the model names none), so a longer value needs a longer one there. A change applies after `/reload`. |
 | `disabled` | boolean | all | Keep the entry and do not use the server. Optional, `false` when absent. A disabled server registers no command and is not started, and keeps its login and approval. [`servo mcp disable`](/reference/commands/mcp/) writes it. |
 
 A server name is lower-case words joined by single hyphens, starting with a
@@ -209,6 +209,9 @@ line per tool, sorted by name: the name, two spaces, and the first line of the
 tool's description, cut to 100 characters with a trailing `...`. A tool with no
 description is listed by name alone.
 
+In a read-only session, `[refused]` marks each tool the session cannot call, and
+a line under the server line explains the mark.
+
 A listing shows at most 40 tools, then how many are left out. `--all` lists every
 one. `--grep <pattern>` keeps the tools whose name or description contains the
 pattern, ignoring case, and its first line counts them, for example
@@ -244,27 +247,38 @@ has no flag, the input JSON Schema follows, pretty-printed under
 
 | Block | Printed as |
 |---|---|
-| `text` | The text, unchanged. |
-| Embedded text resource | Its text, unchanged. |
+| `text` | The text. |
+| Embedded text resource | Its text. |
 | `image`, `audio`, embedded blob resource | One compact JSON line with the block's fields, the base64 payload replaced by `"<N bytes elided>"`. A binary payload is no use through a shell and would spend context. |
 | `resource_link` and other blocks | One compact JSON line with the block's fields. |
 
 A result's `structuredContent` prints as pretty JSON, but only when no `text`
 block was printed: servers are asked to mirror structured results as text, and
 printing both would spend the context twice. When the result sets `isError`, its
-content goes to stderr and stdout stays empty. Server requests for input and
-asynchronous tasks are not supported: a call that asks for input fails naming
-the requested kinds (sampling, elicitation, or roots), and a call that returns a
-task fails naming its id and status. Neither is retried automatically, and a
-task may still be running on the server. Any other unrecognized result type also
-fails without repeating the call.
+content goes to stderr and stdout stays empty.
+
+Text from a server, including names, descriptions, results, and errors, is
+escaped before it prints. Control characters other than newline and tab, and the
+bidirectional formatting characters U+202A to U+202E and U+2066 to U+2069, show
+as `\u{...}`.
+
+**Requests for input.** When a tool call asks only for
+[elicitations](#elicitation), Servo asks you, sends the answers, and continues
+the call, for up to 10 rounds. A call that asks for sampling or roots, alone or
+mixed with elicitations, or asks again after the tenth round, fails naming the
+requested kinds.
+
+Asynchronous tasks are not supported: a call that returns a task fails naming
+its id and status, and the task may still be running on the server. Any other
+unrecognized result type also fails. Servo does not repeat a call that failed in
+one of these ways.
 
 **Exit codes.**
 
 | Code | When |
 |---|---|
 | `0` | The call returned a result without `isError`. |
-| `1` | The result set `isError`, the server returned a JSON-RPC error, asked for input, returned a task or unrecognized result, the connection closed during the call, or the server could not be started or reached, or needs authorization. The message names the server. A failed start includes the last lines the server wrote to stderr. |
+| `1` | The result set `isError`, the server returned a JSON-RPC error, asked for input Servo cannot give, returned a task or unrecognized result, the connection closed during the call, or the server could not be started or reached, or needs authorization. The message names the server. A failed start includes the last lines the server wrote to stderr. |
 | `2` | Usage: an unknown tool (with a hint to run `mcp-<server>`), a bad flag, or invalid JSON. |
 
 A failure of the call itself prints `error:` and `hint:` lines on stderr. A
@@ -272,13 +286,12 @@ tool's own error result prints its content instead. A server that needs a login
 fails like this:
 
 ```text
-error: mcp server `linear` needs authorization
-hint: run `servo mcp login linear` in a terminal, or `/mcp login linear`
+error: mcp server linear needs authorization
+hint: run servo mcp login linear in a terminal, or /mcp login linear
 ```
 
 The model cannot log in: login is interactive, `servo mcp login` is refused
-under `SERVO_BASH`, and `/mcp` is a slash command for a person. An unapproved
-project server fails with its own `servo mcp approve <name>` hint instead. See
+under `SERVO_BASH`, and `/mcp` is a slash command for a person. See
 [`servo mcp`](/reference/commands/mcp/).
 
 ## Permission
@@ -308,9 +321,11 @@ take on trust.
 
 A [read-only agent](/reference/built-in-plugins/agents/#read-only-agents) may call
 only tools that are tagged as reading, or that have no `readOnlyHint` tag and an
-`allow` entry with the server and the tool in it. Any other call is refused, and
-`manual` does not ask about it first, unless an `ask` entry covers it or the tags
-cannot be read.
+`allow` entry with the server and the tool in it. A tool tagged
+`destructiveHint: true` is never among them.
+
+Any other call is refused, and `manual` does not ask about it first, unless an
+`ask` entry covers it or the tags cannot be read.
 
 ## Connections
 
@@ -325,6 +340,10 @@ The plugin keeps one connection per effective server for a session.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), so it reaches servers on any revision in that range.
+- **Roots.** The client advertises MCP roots and answers a server's `roots/list`
+  request with one `file://` URI: the project root, which is the nearest
+  directory holding `.git`, or the working directory when there is none. User and
+  project servers get the same answer.
 - **stdio.** The program runs in its
   [working directory](#working-directory-and-relative-paths) with Servo's
   environment plus `env`, as the leader of its own process group, with stdin and
@@ -332,9 +351,9 @@ The plugin keeps one connection per effective server for a session.
   most 4096 bytes plus a truncation marker, invalid UTF-8 is replaced, and the
   last 20 lines explain a failure.
 
-  When `SERVO_HOME` is set, the child group is recorded under
-  `SERVO_HOME/mcp/pids`; at the next session start, groups left by a Servo
-  process that died are sent `SIGTERM`, then `SIGKILL` after 250 ms, if the
+  The child group is recorded under `mcp/pids` in the Servo home (`SERVO_HOME`,
+  else `~/.servo`). At the next session start, groups left by a Servo process
+  that died are sent `SIGTERM`, then `SIGKILL` after 250 ms, if the
   recorded child identity still matches. A reused process number is never
   signaled.
 
@@ -344,6 +363,10 @@ The plugin keeps one connection per effective server for a session.
   limited to 15 seconds, and keepalive probes start after 30 seconds of silence,
   repeat every 15 seconds, and stop after three; there is no total request
   timeout.
+
+  Every remote request, over either HTTP transport and during OAuth login, uses
+  the proxy that `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY` names, and skips it
+  for hosts in `NO_PROXY`.
 
   An SSE response body that sends nothing for 120 seconds, or for the server's
   `timeout_s` when that is longer, ends with an idle
@@ -366,6 +389,10 @@ The plugin keeps one connection per effective server for a session.
 - **Retries and reconnecting.** A start that fails because the server may not be
   up yet, such as a remote server that refuses the connection, is tried again up
   to three times, waiting 0.5, 1, and 2 seconds.
+
+  A whole connection attempt, retries included, is limited to 75 seconds. When
+  the retries run out or that limit passes, Servo remembers the failure for 5
+  seconds, so a call in that window gets the same error without a new attempt.
 
   A failure that waiting cannot change is reported at once: a program that is
   not found or not executable, a stdio server that exits during its handshake, a
@@ -450,8 +477,8 @@ compiled-in roots, default to a 30-second timeout, and fail on a response over
 5. **Use.** A connection loads the credential and sends the access token as a
    bearer token, refreshing it shortly before it expires and writing the
    refreshed token back. Refreshes are serialized across Servo processes with a
-   file lock under `SERVO_HOME/locks/mcp`, so processes sharing one login do not
-   race to rotate the same refresh token. A refresh that the server rejects
+   file lock under `locks/mcp` in the Servo home, so processes sharing one login
+   do not race to rotate the same refresh token. A refresh that the server rejects
    leaves the server needing a login.
 
 Login needs the [`secrets`](/reference/built-in-plugins/secrets/) plugin,
@@ -506,7 +533,7 @@ Form schemas support string (`minLength`/`maxLength`), number and integer
 unsupported or invalid schema is declined with reason `invalid_schema` or
 `unsupported_schema`.
 
-An invalid owner answer is retried up to three times, then declined with
+An invalid answer is asked again, up to three times in all, then declined with
 `invalid_answer`. URL mode asks the owner to accept or decline and does not open
 a browser; an unsupported mode is declined with `unsupported_mode` and a missing
 URL with `missing_url`.

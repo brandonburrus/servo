@@ -56,13 +56,13 @@ Servo when the schema is newer.
 | `permission.remembered` | Yes | `kind` (`command` \| `file`), `pattern`, `access?` (`read` \| `write`, for a file) |
 | `permission.forgotten` | Yes | `kind?`, `pattern?`, `access?`; all absent when every answer was taken back |
 | `permission.mode_changed` | Yes | `mode` (`all` \| `manual`) |
-| `question.requested` | Yes | `question_id`, `call_id`, `question` (redacted), `title?`, `choices?`, `multiple` |
+| `question.requested` | Yes | `question_id`, `call_id`, `question` (redacted), `title?`, `choices?`, `multiple`, `allow_blank?` (`true` when a free-form answer may be blank) |
 | `question.resolved` | Yes | `question_id`, `outcome` (`answered` \| `declined` \| `cancelled`) |
 | `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?`, `session_id?` (the child session the group belonged to; absent when the command was the session's own) |
-| `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec`, `agent_id?` (the agent the session belongs to) |
-| `agent.queued` | Yes | `id`, `label`, `spec`. An agent was started or continued. `spec` holds its task and everything it may do: `definition?` {`name`, `sha256`}, `instructions?`, `skills?`, `model?`, `effort?`, `commands`, `limits?` {`requests?`, `tokens?`, `cost_micros?`}, `read_only?`, `unenforced?`, `fork?`, `worktree?` {`source`, `branch`, `start`, `base?`} |
+| `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` (as under `agent.queued`, plus `granted?`, the command names the session came up with), `agent_id?` (the agent the session belongs to) |
+| `agent.queued` | Yes | `id`, `label`, `spec`. An agent was started or continued. `spec` holds its `task` and everything it may do: `definition?` {`name`, `sha256`}, `system_prompt?`, `instructions?`, `skills?`, `model?`, `model_role?` (`summarizer`; left out for the default), `effort?`, `commands` (`all`, or an `only`, `except`, or `globs` list), `no_tools?`, `cwd?`, `max_depth`, `max_running?`, `limits?` {`requests?`, `tokens?`, `cost_micros?`}, `read_only?`, `unenforced?`, `fork?`, `worktree?` {`source`, `branch`, `start`, `base?`} |
 | `agent.ended` | Yes | `id`, `state` (`finished` \| `failed` \| `limited` \| `stopped` \| `interrupted`), `child_id?`, `turn?`, `reported` (`true` when the answer was already printed or the session stopped the agent itself, so no `agent.report` follows) |
 | `context.edit` | Yes | `op` (`drop` \| `summarize` \| `pin` \| `unpin`), `msg_ids`, `text?` (the summary, for `summarize` only) |
 | `hook.completed` | Yes | `event`, `handler`, `outcome` (`continued` \| `stopped` \| `denied` \| `allowed` \| `asked` \| `error` \| `timeout`), `duration_ms`, `reason?`. One configured handler invocation finished, recorded before its decision is acted on |
@@ -72,7 +72,7 @@ Servo when the schema is newer.
 | `plugin.error` | Yes | `plugin`, `point`, `message`; emitted once per plugin per session for its first hook fault |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`, `kind?`, `hint?`} |
-| `session.warning` | Yes | `code`, `message`, `hint?` (`hint` is the specific next step to resolve it and is present on every record this build writes; `message` is required: `sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `plugin`, `telemetry.export`, and `logging.file` for a child session's startup warnings, recorded in the child's log; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session) |
+| `session.warning` | Yes | `code`, `message`, `hint?` (`hint` is the specific next step to resolve it and is present on every record this build writes; `message` is required: `sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `plugin`, `telemetry.export`, and `logging.file` for a child session's startup warnings, recorded in the child's log; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session; `truncated` when a reply with no calls stopped at the output token limit; `turn.failed` when a turn ended in `error`, with why in `message`; `commands.left-running` when a turn that broke off left a command that could not be stopped; `background_jobs` when a resume cannot verify a background job or read its guard record) |
 | `session.notice` | Yes | `kind`, `message` (`kind: "compaction"` when automatic compaction replaced messages with summaries; `/compact` shows its outcome in the terminal interface and records no `session.notice`; carries no label, hint, or warning semantics) |
 | `session.progress` | No | `kind`, `message`. Something a plugin is busy with now, such as an automatic compaction. A `session.notice` of the same kind or a `session.warning` says how it went |
 
@@ -245,10 +245,12 @@ redaction.
 
 `question`, `title`, and `choices` are already redacted when recorded. A title
 and choices are trimmed, non-blank, single-line, and distinct; `multiple`
-requires choices. A free-form question accepts only a non-blank
-`Answered(String)`; a choice question accepts only `AnsweredChoices`, naming
-exactly one offered choice for single-select or one or more distinct offered
-choices for multi-select, plus optional non-blank additional context.
+requires choices. A free-form question accepts only `Answered(String)`, which
+must be non-blank unless `allow_blank` is set. An MCP elicitation sets it for a
+text field with no minimum length. A choice question accepts only
+`AnsweredChoices`, naming exactly one offered choice for single-select or one or
+more distinct offered choices for multi-select, plus optional non-blank
+additional context.
 
 `question.resolved` records only the outcome and never the answer or context:
 `answered` means the owner supplied a valid answer, `declined` that the owner

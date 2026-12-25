@@ -239,8 +239,11 @@ store as `mcp/<name>`. It prints the scopes the server granted. A stdio server
 has no login and is refused with exit 2.
 
 A server that needs a login fails `mcp-<name>` calls with a message naming this
-command; the model cannot run it. An unapproved project server fails the same way with
-the terminal-only `servo mcp approve <name>` hint.
+command; the model cannot run it.
+
+An unapproved project server gets no `mcp-<name>` command at all. Running
+`servo mcp login` or `servo mcp tools` on it names the terminal-only
+`servo mcp approve <name>` command.
 
 ## Agent access
 

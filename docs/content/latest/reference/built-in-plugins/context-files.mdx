@@ -199,6 +199,10 @@ until the project root is trusted.
 - Nested files match only bare file names from `files`, as described above.
 - Rules in a subdirectory's own `.cursor/rules` are not read. Only the
   configured directories under the workspace root are scanned.
+- Each rule directory is scanned up to 5,000 entries, and only the first 64 KiB
+  of a rule file is read. A rule's listed description is cut at 200 bytes.
+- The search behind the prompt's note about subdirectory files stops after 20,000
+  entries, and then the note is left out. Nested files still attach.
 - Nothing outside the workspace root is read.
 
 ## Related

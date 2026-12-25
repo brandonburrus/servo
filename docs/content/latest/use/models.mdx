@@ -163,9 +163,10 @@ A link in the endpoint's error message is shortened to the site, such as
 that site to find the page. Secrets you configured are removed as well.
 
 A request refused for exceeding the model's context window is recorded as a
-context-length failure. Until the next reply, `context usage` says the endpoint
-refused the last request as too long and the context meter shows that message
-in place of a percentage.
+context-length failure. Until the next reply, the context meter says the
+endpoint refused the last request as too long, in place of a percentage, and
+[`!context usage`](/docs/use/context-management/#read-the-context-meter) says
+the same.
 
 Servo does not wait forever on a silent endpoint. It allows 15 seconds to
 connect, 120 seconds for response headers, and 120 seconds between pieces of a

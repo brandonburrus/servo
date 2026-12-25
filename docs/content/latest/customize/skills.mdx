@@ -58,6 +58,16 @@ its task. Skills appear in `/help`, after the other commands in a table under
 name, such as `/fix [issue-number]`. `/help fix` shows that skill's metadata and
 reference files.
 
+You can also name a skill later in a prompt. Type `/` at the start of a word to
+complete a skill's name:
+
+<Prompt>
+  Look at the changes on this branch with /review
+</Prompt>
+
+Sending the line loads every skill it names, and each gets your whole line as its
+task.
+
 `servo skill` shows what a session started in this directory would have, and
 prints a skill exactly as the model would be given it. That is the way to check
 a skill you just wrote before you rely on it.
@@ -226,8 +236,8 @@ particular job comes up, make it a skill and spend nothing the rest of the time.
   one, then run `/reload` to see the change. Edits to the instructions of a
   skill you already have show up the next time it is loaded; a changed
   description needs `/reload`.
-- A session with no skills gets no skills block and no `skill` command, so there
-  is nothing to turn off if you do not use them.
+- A session with no skills gets no skills block in its prompt and nothing to
+  load them with, so there is nothing to turn off if you do not use them.
 - Many skills with long descriptions make the prompt larger. The prompt-size
   warning names the skills block when it is the cause.
 

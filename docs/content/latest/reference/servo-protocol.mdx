@@ -119,9 +119,9 @@ shim that is not reading.
 |---|---|---|
 | `-32600` | Not a valid request | stderr message, exit `1` |
 | `-32001` | The session gave out no such token | `servo: the session token does not match`, exit `126` |
-| `-32002` | Unknown command | ``servo: `<name>` is not a command this session hosts``, exit `127` |
+| `-32002` | Unknown command | `servo: <name> is not a command this session hosts`, exit `127` |
 | `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted), was refused for want of permission, or the session refused a request about itself | stderr message, exit `1` |
-| `-32004` | Session closing | stderr message, exit `75` |
+| `-32004` | Session closing or reloading | stderr message, exit `75` |
 
 If the socket is missing, the shim prints
 `servo: session not reachable (SERVO_SOCKET=…)` and exits `69`. Output already
@@ -152,6 +152,25 @@ it.
 secret so that it can redact it. Only the running `!` command's token is
 answered. [`servo secret get`](/reference/commands/secret/) sends it before it
 prints.
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "permissions.inherit", "params": { "token": "<hex>" } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "mode": "manual", "entries": [], "answers": [], "read_only_commands": true, "checkout": "/Users/you/proj" } }
+```
+
+`permissions.inherit` asks what decides the session's commands now. A
+[`servo run`](/reference/commands/run/) that the model's `bash` call started
+sends it when the session has permissions to hand on, which `SERVO_PERMISSIONS=1`
+marks. The run takes the same permissions. It is refused if the session cannot be
+reached, or if its `--permissions` is looser than the session's mode.
+
+| Result field | Meaning |
+|---|---|
+| `mode` | `all` or `manual`. |
+| `entries` | The entries in force, each `{pattern, verdict, source?}`. `pattern` is `{kind, pattern, access?}` and `verdict` is `allow`, `ask`, or `deny`. |
+| `answers` | The patterns allowed for the session. |
+| `read_only_commands` | Whether the built-in read-only command list is on. |
+| `checkout` | The directory that relative file entries are read against. |
 
 ## Related
 

@@ -52,6 +52,10 @@ any other directory the plugin warns once for the session, that checkpoints are
 off and that the directory is not a git checkout, and stays off, so `/undo` has
 nothing to offer there.
 
+Checkpoints are also off, with a warning, when git is not installed, or when the
+Servo home is inside the checkout. The second happens, for example, in a home
+directory that is itself a git repository.
+
 Which files count is decided the way `git status` decides: files in `.gitignore`
 files, in the repository's `.git/info/exclude`, and in your global excludes file
 (`core.excludesFile`) are ignored. An ignored file is never recorded and `/undo`
@@ -151,9 +155,10 @@ stay there until the session is removed.
 | `exclude` | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores: matching files are neither recorded nor restored, even when your repository tracks them. A `!` rule in a `.gitignore` still wins. Each entry is one non-empty line that does not start with `!` or `#`; anything else stops startup naming `checkpoints.exclude`. |
 
 Any other key stops startup and names it. The host-owned `checkpoints.disabled`
-and `checkpoints.hook_timeout_s` apply. A changed setting applies from the first
-tool call of a session started or resumed after it. A project `.servo.json` may
-set the entry only when the project root is trusted, like any plugin entry.
+and `checkpoints.hook_timeout_s` apply. A changed setting applies from the next
+tool call after `/reload`, and to sessions started or resumed later. A project
+`.servo.json` may set the entry only when the project root is trusted, like any
+plugin entry.
 
 ## Related
 

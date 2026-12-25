@@ -36,7 +36,9 @@ every append.
 
 Transient events are broadcast to live subscribers and never written to disk.
 `model.delta` streams model tokens as they arrive, and `tool.output` and
-`shell.output` stream command output while it runs.
+`shell.output` stream command output while it runs. `session.progress`,
+`queue.changed`, and `steering.requeued` say what a plugin is busy with, which
+messages wait to be read, and that a steered message now opens a turn of its own.
 
 While redaction is active, reply text and reasoning `model.delta` events still
 stream incrementally. Each chunk carries the longest safe prefix the redactor can
@@ -98,7 +100,7 @@ The default view maps each event to at most one message:
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
 | `model.changed` | No message. It records a model switch. |
-| `session.renamed` | No message. It records a name a person gave the session; the latest one is its title. |
+| `session.renamed` | No message. It records a session name: one a person gave, or with `generated: true` one the summarizer wrote. The title is the latest name a person gave, else the latest generated one. |
 | `session.moved` | A developer message ahead of the next message, saying which folder the session left and which it is in now. |
 
 Question records are kept apart from approvals: a question is information, never
@@ -361,7 +363,7 @@ therefore safe to inspect.
 | Part | Role |
 |---|---|
 | `events.jsonl` | Append-only authoritative log. Committed records carry `seq` and `ts`. |
-| Transient events | `model.delta`, `tool.output`, and `shell.output` stream live and are folded into later committed events. |
+| Transient events | `model.delta`, `tool.output`, `shell.output`, `session.progress`, `queue.changed`, and `steering.requeued` are broadcast live and never written to disk. |
 | Fold | Pure function turning events into the canonical transcript and state, shared by live and resumed sessions; owner questions fold into question records, not messages. |
 | System prompt | Stored as a blob and cited by `session.created`, `session.resumed`, or `session.reloaded`; never part of `message_ids`. |
 | Reasoning effort | Stored as an override by `session.created`, `session.resumed`, and `reasoning.changed`; `model.request` records the canonical effort actually asked for. |

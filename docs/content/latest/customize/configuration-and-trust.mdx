@@ -48,6 +48,15 @@ An unknown top-level key or a wrong type stops startup with an error naming the
 file and key. A typo in a trust setting fails loudly instead of being ignored.
 An unknown plugin block is refused with the list of plugins this build installs.
 
+To get completion and checks in an editor that reads JSON Schema, add a
+`$schema` line. Servo writes it into the config files it creates:
+
+```jsonc title="~/.servo/config.json"
+{
+  "$schema": "https://getservo.dev/config.json"
+}
+```
+
 Configuration and usage errors print an `Error:` line naming the file, key, or
 variable and, when possible, a `Hint:` line suggesting a fix. They exit with
 status 2. The
@@ -80,14 +89,16 @@ A project `.servo.json` can set:
 - Plugin and built-in settings, after you trust the project root. A plugin can
   mark settings that a project may only tighten, and Servo enforces that before
   any plugin starts. The budget limits above work this way.
+- `providers.<name>.extra_body`, after you trust the project root. Its fields go
+  into every request to that provider.
 
-Security settings stay user-only even for a trusted project: `providers`
-(including `base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`,
-`pricing`, and `caching`), `telemetry`, `logging`, `experimental`, `trust.*`,
-`permissions.approval.*`, `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`, and
-`tui.submit_while_running`, plus the host-owned `disabled` and `hook_timeout_s`
-on plugins and hooks. `theme` is user-only too, so a repository cannot change
-how your terminal looks.
+Security settings stay user-only even for a trusted project. Under `providers`,
+that covers everything but `extra_body`, including `base_url`, `api_key_env`,
+`api_key_secret`, `api`, `headers`, `pricing`, and `caching`. It also covers
+`telemetry`, `logging`, `experimental`, `trust.*`, `permissions.approval.*`,
+`bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`,
+`tui.submit_while_running`, the `disabled` and `hook_timeout_s` keys on plugins
+and hooks, and `theme`, so a repository cannot change how your terminal looks.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
 key, and suggests moving the value to user config or the matching environment
@@ -155,6 +166,9 @@ main checkout's. When one does not, Servo names it. See
   [Skills](/docs/customize/skills/).
 - **Custom agents**: a project's agent definition files are read only after the
   grant. See [Agents](/docs/customize/agents/#share-agents-with-a-project).
+- **Request fields**: a project's `providers.<name>.extra_body` is merged into
+  requests only after the grant. Read it first, because it changes what your
+  provider receives.
 
 Only a person can grant or revoke trust. `servo trust` is hidden from the model's
 help and refused in commands the model runs.

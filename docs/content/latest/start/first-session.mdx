@@ -17,8 +17,18 @@ cd path/to/your/project
 servo
 ```
 
-Servo opens an interactive prompt showing the folder, branch, and model. Type a
-task and press `Enter`.
+The first time you start Servo in a git repository, or in a folder with a
+`.servo.json`, it asks whether to trust the project. Choose `Trust` or `Decline`
+with the arrow keys and press `Enter`.
+
+`Trust` lets the project's own settings, skills, agents, and hooks take effect,
+and some of those run programs on your machine. `Decline` quits, unless your
+config says otherwise. Read
+[Trust a project](/docs/customize/configuration-and-trust/#trust-a-project)
+before you trust code you did not write.
+
+Servo then opens an interactive prompt showing the folder, branch, and model.
+Type a task and press `Enter`.
 
 A read-only task is a safe first prompt. Ask Servo where the tests live or how a
 part of the project is organized.

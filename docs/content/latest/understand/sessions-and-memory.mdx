@@ -34,14 +34,15 @@ Resuming reads the record and reconstructs the conversation the model sees. It
 does not rerun anything. The result is the same conversation a live session
 would have had, which is why a resumed session picks up where it left off.
 
-A resumed session uses the working directory stored at creation to load project
+A resumed session uses its stored working directory to load project
 settings, not the directory you typed the resume command in. It also keeps the
 model the last run used unless you pass `-m`. A stored reasoning-effort choice
 stays while the model declares that level; an explicit `--effort` replaces it,
 and switching to another model uses that model's own remembered effort.
 
 Session creation fixes the identity: ID, working directory, and start time. A
-session keeps that directory even if it has moved.
+session keeps that directory until you give it another with
+[`servo session move`](/reference/commands/session/#servo-session-move-id-dir).
 
 ## After an interruption
 
@@ -74,8 +75,7 @@ A long conversation eventually fills the context window.
 [Context management](/docs/use/context-management/) offers two ways to shrink
 what the model sees:
 
-- You can drop, summarize, or pin individual messages with the `context`
-  command.
+- You can ask the model to drop, summarize, or pin individual messages.
 - Compaction replaces the work between your older messages with summaries, and
   keeps your messages and the model's answers. When that would not free enough,
   or when you run `/compact full`, everything before the latest turn becomes one

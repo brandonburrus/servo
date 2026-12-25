@@ -30,7 +30,8 @@ pick one. `servo session resume` does the same as `servo -r`.
 
 A resumed session opens in its stored working directory, which may differ from
 the folder where you ran the command. If you moved or removed that folder, Servo
-names it and does not resume. Put it back at the same path to continue.
+names it and does not resume. Put it back at the same path, or
+[move the session](#move-a-session) to where the project is now.
 
 The prompt continues the earlier conversation, with its next message becoming
 the next turn.
@@ -41,6 +42,26 @@ used. Name others to change them:
 ```sh
 servo -r "login test" -m openai/gpt-6.2-sol --effort high
 ```
+
+## Switch sessions inside Servo
+
+You do not have to leave Servo to change sessions. `/resume` opens a picker of
+this repository's sessions, newest first, worktrees included. Add words from a
+title to go straight to one:
+
+<Prompt>
+  /resume parser bug
+</Prompt>
+
+Letters can be left out of a word, as in `cfg` for `config`. If several titles
+match, you pick from those. A session ID, or the start of one, works too.
+
+`/fork` copies the session you are in up to its latest finished turn and
+switches to the copy. `/fork 2` keeps only the first two turns. Servo prints
+both IDs, so `/resume` takes you back to the original. A running turn has to
+finish or be interrupted first.
+
+`/new` starts an empty session in the folder this one works in.
 
 ## Run one-shot tasks against a session
 
@@ -53,7 +74,8 @@ servo run -r <id> "Try the other approach."
 
 Without an ID, `-r` picks the latest session you started in this project.
 Sessions Servo creates on its own are not picked without an ID, and
-`servo session ls` still lists them.
+`servo session ls` still lists them. [Scripted Runs](/docs/use/scripting/)
+covers the rest of `servo run`.
 
 To work in another project without leaving the folder you are in, name its folder
 with `--cwd`:
@@ -184,6 +206,8 @@ and output field.
 - `servo run -r` continues a session without the terminal interface.
 - `servo run --no-session` keeps nothing to resume.
 - `servo session fork <id> --at <turn>` branches from an earlier finished turn.
+- Inside Servo, `/resume` switches sessions and `/fork` branches the one you are
+  in.
 - `/model` and `/effort` change the model for the conversation that follows.
 - `servo session inspect` shows the prompt and the recorded requests.
 

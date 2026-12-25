@@ -17,11 +17,9 @@ Each server adds one line to the commands the model sees:
 ```
 
 That line is the server's `description`, or a default naming the server when you
-give none. The model sees no tool details until it asks. Running `mcp-github`
-lists the tools, `mcp-github <tool> --help` shows one tool's description and
-flags, and `mcp-github <tool> --json '{...}'` calls it. The result is
-text on stdout, so the model can pipe it through the same shell tools it uses
-for everything else.
+give none. The model sees no tool details until it needs them, then reads the
+tool list and calls a tool. It can pass the result through the same shell tools
+it uses for everything else.
 
 A server you do not use in a turn costs one line instead of putting every tool
 of every server into every request.
@@ -93,10 +91,15 @@ servo mcp add github \
   -- github-mcp-server stdio
 ```
 
+A stdio server from your user config starts in your Servo home, `~/.servo` by
+default, and not in your project. Give it absolute paths in its arguments, or
+set `cwd` on its entry. A project's server starts in the session's folder.
+
 ## Add a remote server
 
 Add a remote server by its URL. It is `http` (Streamable HTTP) unless you pass
-`--type sse` for a legacy server:
+`--type sse` for a legacy server. A plain `http://` URL, such as a server on
+your own machine, is refused unless you also pass `--insecure`:
 
 ```sh
 servo mcp add linear --url https://mcp.linear.app/mcp
@@ -126,32 +129,25 @@ servo mcp approve <name>
 Until you approve it, `servo mcp ls` shows the server as `needs approval`.
 
 A new server reaches a running session after `/reload`, and a new session picks
-it up at start. From then on the model sees the command in its index and can
-work with it:
+it up at start. From then on you can ask for work that needs it:
 
-```text
-$ mcp-github
-github: stdio server, 2 tools
+<Prompt>
+  Find the open bugs on GitHub and tell me which to fix first
+</Prompt>
 
-get_issue      Get one issue by number.
-search_issues  Search issues with GitHub's query syntax.
+The model picks the server's tools, and each call and its result appear in the
+transcript. If a call fails, the model reads the error and a hint, and can
+adjust.
 
-$ mcp-github search_issues --help
-mcp-github search_issues
+Inside a session, `/mcp` lists your servers and their status. `/mcp add`, `rm`,
+`login`, and `tools` work like their `servo mcp` forms. See the
+[`/mcp` reference](/reference/slash-commands/mcp/).
 
-Search issues with GitHub's query syntax.
+## Give a slow tool more time
 
-Flags:
-  --query <string>  (required)  The search query.
-  --limit <integer>             The most results to return.
-
-$ mcp-github search_issues --query 'is:open label:bug' --limit 5
-```
-
-The tools above are an example. Each server reports its own, and each prints
-whatever its tools return. If a call goes wrong, the command prints an `error:`
-line and a `hint:` line on stderr and exits non-zero, so the model can read the
-failure and adjust.
+A tool call is cut off after 120 seconds. For a slow server, raise `timeout_s`
+on its entry. Every command also has its own limit, 120 seconds by default, so
+raise `bash.default_timeout_s` to match.
 
 ## Answering a server question
 
