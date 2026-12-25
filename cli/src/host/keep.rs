@@ -24,13 +24,14 @@ pub(super) fn now() -> String {
 }
 
 /// Keep `file`, which says `record`, right until `session` is over. `surfaces` says how many
-/// of them the host serves. While there is none, the owner hears by `notify` of what wants
-/// their attention.
+/// of them the host serves, and `closing` whether the session is being ended. While there is
+/// no surface, the owner hears by `notify` of what wants their attention.
 pub(super) async fn keep(
     file: Kept,
     mut record: HostRecord,
     session: Arc<dyn SessionHandle>,
     surfaces: impl Fn() -> usize,
+    closing: impl Fn() -> bool,
     notify: Option<Arc<dyn Notify>>,
 ) {
     let mut look = tokio::time::interval(LOOK);
@@ -69,7 +70,7 @@ pub(super) async fn keep(
                 .and_then(asks)
                 .map(|line| session.redact_text(&line)),
             news: telling.news(&*session, shown > 0),
-            state: if activity.ended {
+            state: if activity.ended || closing() {
                 HostState::Ending
             } else if !waiting.is_empty() {
                 HostState::NeedsYou

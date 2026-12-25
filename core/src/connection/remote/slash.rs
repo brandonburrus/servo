@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -47,6 +48,8 @@ pub(super) struct Slash {
     asides: Mutex<HashMap<u64, oneshot::Sender<Result<String>>>>,
     /// The call of the command that runs, which keeps the connection open.
     calling: Mutex<Option<AbortHandle>>,
+    /// Whether the surface means to let go of the session.
+    leaves: AtomicBool,
 }
 
 #[derive(Default)]
@@ -137,6 +140,12 @@ impl Slash {
     /// The connection has ended, and whatever waits for the host with it.
     pub(super) fn end(&self) {
         lock(&self.asides).clear();
+    }
+
+    /// The surface lets go of the session from here on. What a command that still runs comes
+    /// to is no news to it, so losing the connection is no failure of that command.
+    pub(super) fn leaves(&self) {
+        self.leaves.store(true, Ordering::Release);
     }
 
     /// Nobody holds the session any more, and the call of a command that is still running
@@ -235,7 +244,9 @@ impl SlashCommand for StandIn {
     ) -> Result<()> {
         let session = self.session.upgrade().ok_or_else(lost)?;
         let line = RunSlash::new(self.name(), args);
-        run(&session, line, self.cancellable(), services).await
+        let ran = run(&session, line, self.cancellable(), services).await;
+        let left = session.slash.leaves.load(Ordering::Acquire) && session.client.is_lost();
+        if left { Ok(()) } else { ran }
     }
 }
 

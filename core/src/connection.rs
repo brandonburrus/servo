@@ -9,6 +9,7 @@
 //! this is what it serves.
 
 mod agents;
+mod attendance;
 mod client;
 mod completing;
 mod link;
@@ -20,7 +21,8 @@ mod services;
 mod state;
 mod wire;
 
+pub use attendance::{Attendance, Door, Left};
 pub use client::{Answering, Client, Connected, FromHost, HostSaid};
 pub use placing::{Asker, Goes, Placing};
 pub use remote::{RemoteSession, Waited};
-pub use server::{Left, Listener, Server, socket_path};
+pub use server::{Listener, Server, socket_path};

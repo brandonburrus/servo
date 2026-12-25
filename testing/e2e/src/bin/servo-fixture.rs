@@ -30,6 +30,10 @@ fn main() -> std::process::ExitCode {
     if let Some(socket) = std::env::var_os("FIXTURE_CONNECTION") {
         plugins.push(Arc::new(Served(socket.into())));
     }
+    if let Ok(millis) = std::env::var("FIXTURE_EMPTY_STAYS_MS") {
+        let millis = millis.parse().expect("a number of milliseconds");
+        servo_agent::end_empty_after(std::time::Duration::from_millis(millis));
+    }
     let run = if std::env::var_os("FIXTURE_HOSTS").is_some() {
         servo_agent::run_hosted
     } else {

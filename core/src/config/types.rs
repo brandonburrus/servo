@@ -707,11 +707,41 @@ pub struct SessionConfig {
     /// Whether a new session is titled from its first message by the summarizer
     /// role. On unless `session.auto_title` says otherwise.
     pub auto_title: bool,
+    /// What becomes of a session in a process of its own when the last terminal that
+    /// shows it is lost.
+    pub on_disconnect: OnDisconnect,
 }
 
 impl Default for SessionConfig {
     fn default() -> Self {
-        Self { auto_title: true }
+        Self {
+            auto_title: true,
+            on_disconnect: OnDisconnect::default(),
+        }
+    }
+}
+
+/// What a session does when its terminal is lost rather than left, and no other shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnDisconnect {
+    /// Go on, as when the person leaves it.
+    #[default]
+    Detach,
+    /// End once the turn that runs is over.
+    FinishTurn,
+    /// End at once.
+    Stop,
+}
+
+impl OnDisconnect {
+    /// The value spelled in config.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Detach => "detach",
+            Self::FinishTurn => "finish_turn",
+            Self::Stop => "stop",
+        }
     }
 }
 

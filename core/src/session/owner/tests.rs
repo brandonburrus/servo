@@ -545,3 +545,90 @@ fn a_permission_question_that_is_settled_takes_no_answer() {
     drop(answer);
     assert!(once(&id).is_err(), "whoever asked is gone");
 }
+
+/// Ask for one of each, and say how they are settled, which is nothing for as long as they
+/// wait.
+struct OneOfEach {
+    approval: oneshot::Receiver<ApprovalDecision>,
+    permission: oneshot::Receiver<Given>,
+    question: oneshot::Receiver<QuestionReply>,
+    attempt: Option<super::QuestionAttempt>,
+    recorded: Recorded,
+}
+
+impl OneOfEach {
+    fn of(requests: &std::sync::Arc<OwnerRequests>, n: u8) -> Self {
+        let recorded = Recorded::default();
+        let (question, mut attempt) = requests
+            .begin_question(
+                QuestionId::new(format!("q_{n}")),
+                CallId::from("call_1"),
+                Emitter::new(std::sync::Arc::new(recorded.clone())),
+                None,
+            )
+            .expect("question registers");
+        attempt.mark_requested();
+        Self {
+            approval: requests.wait_for(ApprovalId::new(format!("apr_{n}")), true, true),
+            permission: asked(requests, true).1,
+            question,
+            attempt: Some(attempt),
+            recorded,
+        }
+    }
+
+    fn wait(&mut self) -> bool {
+        self.approval.try_recv().is_err()
+            && self.permission.try_recv().is_err()
+            && self.question.try_recv().is_err()
+    }
+
+    fn are_refused(&mut self) {
+        assert_eq!(self.approval.try_recv(), Ok(ApprovalDecision::Deny));
+        let given = self.permission.try_recv().expect("it is settled").answer;
+        let PermissionAnswer::Deny { reason, .. } = given else {
+            panic!("it is refused: {given:?}");
+        };
+        assert_eq!(reason.as_deref(), Some("nobody is there to answer"));
+        assert_eq!(self.question.try_recv(), Ok(QuestionReply::Declined));
+        // The waiter can go before it reads that, and the log still says so.
+        drop(self.attempt.take());
+        let recorded = self.recorded.0.lock().expect("recorded");
+        let said = format!("{recorded:?}");
+        assert!(said.contains("Declined"), "{said}");
+    }
+}
+
+#[test]
+fn nothing_waits_for_an_owner_who_is_gone() {
+    let requests = std::sync::Arc::new(OwnerRequests::default());
+    let mut before = OneOfEach::of(&requests, 1);
+    assert!(before.wait());
+    requests.nobody_answers(true);
+    before.are_refused();
+    let mut meanwhile = OneOfEach::of(&requests, 2);
+    meanwhile.are_refused();
+    let late = requests.resolve_approval(&ApprovalId::from("apr_2"), ApprovalDecision::AllowOnce);
+    assert!(late.is_err(), "it was refused");
+
+    requests.nobody_answers(false);
+    let mut after = OneOfEach::of(&requests, 3);
+    assert!(after.wait(), "the owner is back");
+    let given = requests.resolve_approval(&ApprovalId::from("apr_3"), ApprovalDecision::AllowOnce);
+    assert!(given.is_ok());
+}
+
+/// Whichever comes first, a request is refused: one that was put down as the owner went
+/// would hold up its turn for good.
+#[test]
+fn a_request_made_as_the_owner_goes_does_not_wait() {
+    for _ in 0..500 {
+        let requests = std::sync::Arc::new(OwnerRequests::default());
+        let asking = {
+            let requests = std::sync::Arc::clone(&requests);
+            std::thread::spawn(move || OneOfEach::of(&requests, 1))
+        };
+        requests.nobody_answers(true);
+        asking.join().expect("it asks").are_refused();
+    }
+}

@@ -131,12 +131,15 @@ fn a_session_that_is_left_goes_on_and_is_joined_again() {
                 .expect("it opens");
             let id = opened.session.id();
             let host = pid(&root, &id).expect("it has a host");
+            // The handle can still be held by somebody when the session is opened again.
+            let left = opened.session;
             sessions
-                .leave(opened.session, EndReason::Interrupted)
+                .leave(Arc::clone(&left), EndReason::Completed)
                 .await
                 .expect("it is left");
             tokio::time::sleep(Duration::from_millis(300)).await;
             assert!(runs(host));
+            assert!(!left.activity().ended);
 
             let latest = ResumeOpts::new(ResumeTarget::Latest, root.join("project"));
             let again = sessions.resume(latest).await.expect("it is joined").session;
@@ -362,6 +365,113 @@ fn a_terminal_says_once_what_else_runs() {
             assert_eq!(opened.notes, [] as [&str; 0]);
             let ended = alone.close(opened.session, EndReason::Completed).await;
             ended.expect("it ends");
+        },
+    );
+}
+
+/// What the terminal says of a session it lost is what the host does with it.
+#[test]
+fn a_session_whose_terminal_is_lost_ends_as_the_user_wants() {
+    at_home(
+        "host::hosted::tests::a_session_whose_terminal_is_lost_ends_as_the_user_wants",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let config = root.join("home/.servo/config.json");
+            let text = std::fs::read_to_string(&config).expect("read");
+            for (wanted, ends) in [("detach", false), ("finish_turn", true), ("stop", true)] {
+                let mut value: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+                value["session"]["on_disconnect"] = wanted.into();
+                std::fs::write(&config, value.to_string()).expect("write");
+                let (first, second) = (hosted(&root), hosted(&root));
+                let open = async |at: &Hosted| {
+                    let opened = at.resume(stored(&root, STORED)).await;
+                    opened.expect("it opens").session
+                };
+                let (shown, other) = (open(&first).await, open(&second).await);
+                let host = pid(&root, &shown.id()).expect("it has a host");
+                eventually("both are counted", || shown.activity().surfaces == Some(2)).await;
+                let lost = first.leave(Arc::clone(&shown), EndReason::Interrupted);
+                lost.await.expect("nothing is waited for");
+                assert!(!shown.activity().ended, "{wanted}: another one shows it");
+
+                eventually("one is counted", || other.activity().surfaces == Some(1)).await;
+                let lost = second.leave(Arc::clone(&other), EndReason::Interrupted);
+                lost.await.expect("nothing is waited for");
+                assert_eq!(other.activity().ended, ends, "{wanted}");
+                if !ends {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    assert!(runs(host), "{wanted}");
+                    let again = open(&first).await;
+                    let closed = first.close(again, EndReason::Completed);
+                    closed.await.expect("it ends");
+                }
+                eventually("the host is gone", || !runs(host)).await;
+            }
+
+            // Nothing is in this one, so there is nothing that could go on.
+            std::fs::write(&config, &text).expect("write");
+            let sessions = hosted(&root);
+            let opened = sessions.create(new_in(&root)).await.expect("it opens");
+            let host = pid(&root, &opened.session.id()).expect("it has a host");
+            let lost = sessions.leave(Arc::clone(&opened.session), EndReason::Interrupted);
+            lost.await.expect("nothing is waited for");
+            assert!(opened.session.activity().ended);
+            eventually("the host is gone", || !runs(host)).await;
+        },
+    );
+}
+
+#[test]
+fn a_host_that_hangs_holds_nobody_up() {
+    at_home(
+        "host::hosted::tests::a_host_that_hangs_holds_nobody_up",
+        |root| async move {
+            let sessions = hosted(&root);
+            let open = async || {
+                let opened = sessions.create(new_in(&root)).await;
+                opened.expect("it opens").session
+            };
+            let (left, closed) = (open().await, open().await);
+            let hosts = [&left, &closed].map(|session| {
+                let host = pid(&root, &session.id()).expect("it has a host");
+                nix::unistd::Pid::from_raw(host.cast_signed())
+            });
+            for host in hosts {
+                nix::sys::signal::kill(host, nix::sys::signal::SIGSTOP).expect("it is ours");
+            }
+            // More than the host has room for, so not even this gets through.
+            let waits = Arc::clone(&left);
+            let waits = tokio::spawn(async move { waits.send("x".repeat(1 << 22).into()).await });
+            let (leaving, closing) = tokio::join!(
+                sessions.leave(Arc::clone(&left), EndReason::Completed),
+                sessions.close(Arc::clone(&closed), EndReason::Completed),
+            );
+            let waited = tokio::time::timeout(Duration::from_secs(5), waits).await;
+            for host in hosts {
+                nix::sys::signal::kill(host, nix::sys::signal::SIGKILL).expect("it is ours");
+            }
+            let waited = waited
+                .expect("nothing waits for it any more")
+                .expect("ends");
+            assert!(waited.is_err(), "it was never taken");
+            let said = |came: Result<()>| match came {
+                Err(Error::Timeout(said)) => said,
+                other => panic!("it is given up: {other:?}"),
+            };
+            assert_eq!(
+                said(leaving),
+                format!(
+                    "session {} did not answer within 5 seconds, so it was left running",
+                    left.id()
+                )
+            );
+            assert_eq!(
+                said(closing),
+                format!(
+                    "session {} did not end within 10 seconds, so it was left running",
+                    closed.id()
+                )
+            );
         },
     );
 }

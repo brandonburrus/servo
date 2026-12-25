@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -576,6 +576,7 @@ async fn a_closer_does_not_keep_a_session_whose_handles_went_alive() {
         calls: calls.downgrade(),
         idle: Arc::default(),
         attached: crate::AttachedEnv::default(),
+        owner: Weak::new(),
     };
     drop(calls);
     assert!(

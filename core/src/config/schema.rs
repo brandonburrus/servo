@@ -836,19 +836,36 @@ const LOGGING: Node = Node::Object(&[
     ),
 ]);
 
-const SESSION: Node = Node::Object(&[entry(
-    "auto_title",
-    Project,
-    NextSession,
-    doc(
-        Json("true"),
-        "Title a new session from its first message. The message is sent once to the \
-         `summarizer` model role (the default model when none is set) for a title of a few \
-         words, which a listing shows instead of the first line of the message. `false` \
-         makes no request.",
+const SESSION: Node = Node::Object(&[
+    entry(
+        "auto_title",
+        Project,
+        NextSession,
+        doc(
+            Json("true"),
+            "Title a new session from its first message. The message is sent once to the \
+             `summarizer` model role (the default model when none is set) for a title of a few \
+             words, which a listing shows instead of the first line of the message. `false` \
+             makes no request.",
+        ),
+        Node::Bool,
     ),
-    Node::Bool,
-)]);
+    entry(
+        "on_disconnect",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""detach""#),
+            "What a session that runs in a process of its own does when its last terminal is \
+             lost: its window is closed, its connection drops, or it is killed. `detach` goes \
+             on without a terminal. `finish_turn` lets the turn that is running end, refuses \
+             whatever it asks you, then stops the jobs and agents and ends the session. `stop` \
+             ends it at once. The conversation is kept in every case. A session that runs in \
+             the terminal's own process always ends with it.",
+        ),
+        Node::OneOf(&["detach", "finish_turn", "stop"]),
+    ),
+]);
 
 const TRUST: Node = Node::Object(&[entry(
     "deny_behavior",
@@ -1741,8 +1758,8 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              \"permissions\": { \"commands\": { \"git push\": \"ask\" } }",
         ),
         "session" => Some(
-            "session.auto_title is the only session setting this build reads; \
-             worktree settings are worktree.root and worktree.auto",
+            "the session settings this build reads are session.auto_title and \
+             session.on_disconnect; worktree settings are worktree.root and worktree.auto",
         ),
         "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
             "roles is not a capability: model roles are chosen with model.default, \

@@ -103,6 +103,16 @@ enum Call {
     Hold {
         reply: oneshot::Sender<Option<Held>>,
     },
+    /// Take nothing more in if nothing runs and `quiet` agrees, and say whether that is so.
+    Shut {
+        quiet: Box<dyn FnOnce() -> bool + Send>,
+        reply: oneshot::Sender<bool>,
+    },
+    /// Say when the turn that runs is over, and start none until `go_on` is dropped.
+    Pause {
+        over: oneshot::Sender<()>,
+        go_on: oneshot::Receiver<()>,
+    },
     /// End the session, and stop driving it.
     End {
         reason: EndReason,
@@ -142,6 +152,7 @@ pub struct Closer {
     calls: mpsc::WeakUnboundedSender<Call>,
     idle: Arc<Idle>,
     attached: AttachedEnv,
+    owner: Weak<Approvals>,
 }
 
 impl fmt::Debug for Closer {
@@ -190,6 +201,43 @@ impl Closer {
             .map_err(|_| Error::Other("the session is no longer running".to_owned()))?
     }
 
+    /// Take nothing more in if no turn runs or waits and `quiet` agrees, and say whether
+    /// that is so. Whoever sends the session something from then on is told that it is no
+    /// longer running, and [`close`](Self::close) is left to do.
+    ///
+    /// Both are looked at where the session takes everything in, so a message that its
+    /// sender was told is taken is never one that came too late.
+    pub async fn shut_if(&self, quiet: impl FnOnce() -> bool + Send + 'static) -> bool {
+        // One that has ended takes nothing in either.
+        let Some(calls) = self.calls.upgrade() else {
+            return true;
+        };
+        let (reply, shut) = oneshot::channel();
+        let quiet = Box::new(quiet);
+        let _ = calls.send(Call::Shut { quiet, reply });
+        drop(calls);
+        shut.await.unwrap_or(true)
+    }
+
+    /// Have the turn that runs be the last one, and refuse whatever it asks the owner, for
+    /// as long as what this gives is held.
+    #[must_use]
+    pub fn last_turn(&self) -> LastTurn {
+        if let Some(owner) = self.owner.upgrade() {
+            owner.nobody_answers(true);
+        }
+        let (over, is_over) = oneshot::channel();
+        let (held, go_on) = oneshot::channel();
+        if let Some(calls) = self.calls.upgrade() {
+            let _ = calls.send(Call::Pause { over, go_on });
+        }
+        LastTurn {
+            owner: self.owner.clone(),
+            over: Some(is_over),
+            _held: held,
+        }
+    }
+
     /// Have `act` run when the session has ended and is about to let go of its log and
     /// its lock, however it ended. Once, and at once when that is past. One that is given
     /// later takes the place of an earlier one.
@@ -232,6 +280,33 @@ impl Closer {
     pub fn is_log_failure(&self, error: &Error) -> bool {
         self.log_failure()
             .is_some_and(|failure| *error == unlogged(failure))
+    }
+}
+
+/// The last turn of a session, from [`Closer::last_turn`]. When this is dropped it is not:
+/// the owner is asked again, and what waits starts.
+#[derive(Debug)]
+pub struct LastTurn {
+    owner: Weak<Approvals>,
+    over: Option<oneshot::Receiver<()>>,
+    _held: oneshot::Sender<()>,
+}
+
+impl LastTurn {
+    /// Wait until it is over, or until the session is.
+    pub async fn over(&mut self) {
+        if let Some(over) = &mut self.over {
+            let _ = over.await;
+            self.over = None;
+        }
+    }
+}
+
+impl Drop for LastTurn {
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.upgrade() {
+            owner.nobody_answers(false);
+        }
     }
 }
 
@@ -473,6 +548,7 @@ pub(crate) fn launch(
         calls: calls.downgrade(),
         idle: Arc::clone(&idle),
         attached,
+        owner: Arc::downgrade(&approvals),
     };
     let driver_handle = Arc::new(Driven {
         approvals,
@@ -2491,7 +2567,13 @@ fn serve_while_running(
             cancel.cancel();
             Some(call)
         }
-        call @ (Call::SetModel { .. } | Call::SetReasoning { .. }) => Some(call),
+        call @ (Call::SetModel { .. } | Call::SetReasoning { .. } | Call::Pause { .. }) => {
+            Some(call)
+        }
+        Call::Shut { reply, .. } => {
+            let _ = reply.send(false);
+            None
+        }
         // Idle-only: a reload mid-turn would change the prompt and wiring under
         // the turn that is running, so it is refused at once rather than deferred.
         Call::Reload { reply } => {
@@ -2678,6 +2760,37 @@ async fn serve_idle(
             );
             finish_idle(mailbox, session, ids, queue, idle, left, false).await
         }
+        Call::Pause { over, go_on } => {
+            idle.begin_between();
+            let cancel = CancellationToken::new();
+            let paused = async {
+                let _ = over.send(());
+                tokio::select! {
+                    _ = go_on => {}
+                    () = cancel.cancelled() => {}
+                }
+            };
+            let ((), left) = hold(paused, &cancel, ids, mailbox, queue, idle).await;
+            finish_idle(mailbox, session, ids, queue, idle, left, false).await
+        }
+        Call::Shut { quiet, reply } => {
+            let shut = idle.busy() == 0 && quiet();
+            let _ = reply.send(shut);
+            if !shut {
+                return Served::Continue;
+            }
+            // Whoever sent what comes in now is told that the session is gone, which it is
+            // as soon as the one who had it shut closes it.
+            loop {
+                match mailbox.recv(queue).await {
+                    Some(call @ Call::End { .. }) => {
+                        break serve(call, session, ids, queue, idle).await;
+                    }
+                    Some(_) => {}
+                    None => break Served::Gone,
+                }
+            }
+        }
         call => serve(call, session, ids, queue, idle).await,
     }
 }
@@ -2843,6 +2956,12 @@ async fn serve(
             let _ = reply.send((!begun).then(|| Held::back(session, queue, idle)));
             Served::Continue
         }
+        // These two are `serve_idle`'s as well.
+        Call::Shut { reply, .. } => {
+            let _ = reply.send(false);
+            Served::Continue
+        }
+        Call::Pause { .. } => Served::Continue,
         // The end itself is run by `end`, which owns the child-first order and is
         // also the path a dropped mailbox takes.
         Call::End {

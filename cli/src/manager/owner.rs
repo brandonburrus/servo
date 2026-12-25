@@ -7,13 +7,16 @@
 
 use std::sync::{Arc, PoisonError};
 
-use servo_agent_core::{AttachedEnv, Background, LastReply, SinkError, TuiConfig};
+use servo_agent_core::{
+    AttachedEnv, Background, Closer, LastReply, OnDisconnect, ProjectConfigPolicy, SinkError,
+    TuiConfig, load_session_config,
+};
 use servo_agent_sdk::{
     AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, SessionId, Warning,
 };
 use tokio::task::JoinHandle;
 
-use super::{Manager, Registered, failed, refusal};
+use super::{Manager, Registered, failed, holds, refusal};
 use crate::args::Fail;
 use crate::assemble::{self, OpenError};
 use crate::hint;
@@ -126,6 +129,30 @@ impl Manager {
     pub(crate) fn attached_env(&self, session: &Arc<dyn SessionHandle>) -> AttachedEnv {
         self.registered(session, |registered| registered.closer.attached_env())
             .unwrap_or_default()
+    }
+
+    /// What ends `session` from outside its driver, until it is being closed.
+    pub(crate) fn closer(&self, session: &Arc<dyn SessionHandle>) -> Option<Closer> {
+        self.registered(session, |registered| registered.closer.clone())
+    }
+
+    /// Whether `session` is being closed or was. Its hooks can take minutes, and it says that
+    /// it has ended only after them.
+    pub(crate) fn is_closing(&self, session: &Arc<dyn SessionHandle>) -> bool {
+        self.closed()
+            .iter()
+            .any(|(handle, _)| holds(handle, session))
+    }
+
+    /// What this process does with a session whose terminal is lost, as the user's config has
+    /// it now. One that cannot be read says nothing, and then the session goes on.
+    pub(crate) fn on_disconnect(&self) -> OnDisconnect {
+        self.config_sources()
+            .ok()
+            .map(|sources| sources.with_project_config(ProjectConfigPolicy::UserOnly))
+            .and_then(|sources| load_session_config(&sources).ok())
+            .unwrap_or_default()
+            .on_disconnect
     }
 
     /// Write to the diagnostic log where a thread of this process panics, and nothing to
