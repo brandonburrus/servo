@@ -704,7 +704,17 @@ fn a_worktree_starts_at_the_branch_tag_or_commit_it_is_asked_to() {
     git(&repo, &["tag", "v1"]).expect("a tag");
     git(
         &repo,
-        &["commit", "--quiet", "--allow-empty", "-m", "a newer one"],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "a newer one",
+        ],
     )
     .expect("a commit");
     let old = at(&repo, "old");
