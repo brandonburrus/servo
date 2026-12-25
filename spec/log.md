@@ -60,6 +60,9 @@
   being written, is still seen through, and `servo run` then says so and ends at a second signal.
 - A host that was killed leaves its [sockets](tech/detached-sessions.md#finding-and-starting-a-host), and the next
   host that starts clears them. All sockets of a process now share the first part of their name.
+- A [client that misbehaves](tech/protocols.md#session-connection) has limits: 256 calls that wait for their answers,
+  and 4 KiB for the reason to refuse a command. When a session ends, whatever a client still waits for shares one
+  deadline of 5 seconds, so it hears of the ending rather than taking its host for lost.
 
 ## 2026-12-24
 

@@ -281,7 +281,8 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
   the `data` of one `id` is the message. Other messages may come between them.
 - **Socket:** `run/servo-<uid>/<ulid>-<number>.sock` or the shorter folder, as for the dispatcher, with
   mode `0600` in a folder of mode `0700`. The ULID is one for all sockets of a process. The host also
-  checks that the other side is the same user. It serves at most 64 clients at once.
+  checks that the other side is the same user. It serves at most 64 clients at once. A client can have 256
+  calls waiting for their answers, and 8 more to `interrupt` and `stop` with. Another one is refused.
 - **Greeting:** the first call is `hello`. Before it, and when the protocol number differs, the host answers
   only `stop` (and `leave`, once greeted) and refuses the rest with `-32010`. `hello` and `stop` never change.
   A client that has not said hello within 5 seconds is let go.
@@ -340,13 +341,13 @@ agent the session does not have, and one spelled in another way than `state` spe
 | `interrupt` | Ends the agent, with its jobs and everything it started. Refused for one that has ended | The agent as `state` lists it, once it has ended |
 
 **Permission answers.** The first one to reach the session counts. A `permission_request` hook, an interrupt, another
-client, and an answer to another question that covers this one close it too, and an answer that comes after is refused. For
-`session` and `always` the globs are checked as the terminal's own are: each has to parse, be of a kind and a use the
-question asks about, and hold no character that [cannot be seen](permissions.md#security). A glob is at most 4 KiB. There
-are no more of them than things the question asks about. None is taken for a line that could not be read whole, and `always`
-is refused where [an `allow` entry would not settle it](permissions.md#asking-the-owner). A refused answer leaves the
-question open and writes nothing. A glob that does not cover the command is taken, as in the terminal, so the client has to
-show that it does not.
+client, and an answer to another question that covers this one close it too, and an answer that comes after is refused.
+For `session` and `always` the globs are checked as the terminal's own are: each has to parse, be of a kind and a use
+the question asks about, and hold no character that [cannot be seen](permissions.md#security). A glob is at most 4 KiB,
+and so is a reason to refuse. There are no more of them than things the question asks about. None is taken for a line
+that could not be read whole, and `always` is refused where [an `allow` entry would not settle
+it](permissions.md#asking-the-owner). A refused answer leaves the question open and writes nothing. A glob that does not
+cover the command is taken, as in the terminal, so the client has to show that it does not.
 
 Only for an `always` that counts does the host write the entries to the owner's config. The client is answered, and the turn
 goes on, once they are there. They are written also when the client has left in between. If a write fails, the answer holds
@@ -402,6 +403,10 @@ of a command's output are dropped and counted in `lagged`, for the session and e
 `queue.changed` and `session.attention` are sent again when they were among the dropped. `Client` does its part for a surface that is busy: past 8 MiB
 that the surface has not taken, it stops reading, which the host then sees. While a call waits for its answer it reads on,
 drops and counts pieces itself, and keeps the rest.
+
+**The end.** Once the session has ended, a client is given the answers it still waits for, the last events, and
+`state` with the phase `ended`, and then the connection closes. The host waits at most 5 seconds for all that is slow
+about this, such as a command that goes on. It drops the calls that are not answered by then, never the `state`.
 
 **A client that leaves** in the middle of a slash command does not stop it. What the command asks is then answered with
 nothing: an empty line, no choice, a closed page. The command counts in `running.slash` until it ends. Its asides stop. A `reload` it asked for also goes on, for the others.

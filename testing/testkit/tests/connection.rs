@@ -44,17 +44,18 @@ use servo_agent_sdk::protocol::connection::{
     TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult, BackgroundProcesses,
-    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, BoxStream,
-    ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, Event, EventPayload, ForkOpts, Forked,
-    FrontendHost, FrontendServices, ListFilter, Listing, ModelDelta, ModelRequest, Moment,
-    NewSession, NoticeKind, Opened, Page, PageRow, PickItem, PickResult, Presentation,
-    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv,
-    Provider, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningInfo, RegisteredHook,
-    Result, ResumeOpts, Role, SandboxPosture, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionId, SessionOps, SessionRef, SessionSurfaces, Sessions,
-    SlashCommand, SlashCommandEntry, Spawned, StatusContribution, StreamItem, SwitchTo, Switched,
-    TextDelta, TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
+    AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult,
+    BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeListener, BoxStream, ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, Event,
+    EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing,
+    ModelDelta, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PageRow, PickItem,
+    PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply, QueueId, QueuedInput,
+    ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionOps,
+    SessionRef, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned,
+    StatusContribution, StreamItem, SwitchTo, Switched, TextDelta, TransientPayload, TurnReason,
+    Warning, WatchFrom, WireRequest,
 };
 use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply, tool_call_reply};
 use tokio::io::{
@@ -62,6 +63,8 @@ use tokio::io::{
 };
 use tokio::task::JoinHandle;
 
+#[path = "connection/limits.rs"]
+mod limits;
 #[path = "connection/remote.rs"]
 mod remote;
 #[path = "connection/remote_agents.rs"]
@@ -182,6 +185,7 @@ struct Hosted {
     efforts: Vec<String>,
     /// What says which model and effort it is on now.
     log: Arc<RecordingSink>,
+    listing: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Hosted {
@@ -244,6 +248,11 @@ impl SessionOps for Hosted {
         }
         self.names.lock().unwrap().push(title.to_owned());
         Ok(())
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        let _held = self.listing.lock().await;
+        Ok(Vec::new())
     }
 }
 
@@ -390,6 +399,8 @@ struct Host {
     jobs: Arc<Jobs>,
     /// What it was called, one after the other.
     names: Arc<Mutex<Vec<String>>>,
+    /// Held by a test for as long as the agents cannot be listed.
+    listing: Arc<tokio::sync::Mutex<()>>,
     owner: Arc<Owner>,
 }
 
@@ -463,12 +474,14 @@ impl Host {
         };
         let jobs = Arc::new(Jobs::default());
         let names = Arc::<Mutex<Vec<String>>>::default();
+        let listing = Arc::<tokio::sync::Mutex<()>>::default();
         let hosted = Arc::new(Hosted {
             cwd: cwd.clone(),
             jobs: Arc::clone(&jobs),
             names: Arc::clone(&names),
             efforts: efforts.iter().map(ToString::to_string).collect(),
             log: Arc::clone(&sink),
+            listing: Arc::clone(&listing),
         });
         session.share_context(&servo_agent_core::SharedContext::default());
         session.set_slash_commands(contributed.commands.clone());
@@ -498,6 +511,7 @@ impl Host {
             blobs,
             jobs,
             names,
+            listing,
             owner,
         }
     }

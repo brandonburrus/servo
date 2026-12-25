@@ -228,6 +228,7 @@ impl Tree {
             blobs: Arc::default(),
             jobs: Arc::default(),
             names: Arc::default(),
+            listing: Arc::default(),
             owner,
             session: started.session,
         };
