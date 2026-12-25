@@ -1055,6 +1055,7 @@ fn asked(id: &str, items: Vec<crate::PermissionItem>) -> CommittedPayload {
         items,
         unreadable: None,
         rerun: false,
+        agent: None,
     }
 }
 
