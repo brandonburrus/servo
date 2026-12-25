@@ -113,7 +113,8 @@ resolved, as one started after `cd` does.
 - **There is no short form.** `-C` would be one key away from `-c`, which sets config.
 - **From a `bash` call it is taken only after `run`.** An entry such as `"servo run": "deny"` matches the
   words a command starts with, so `servo --cwd ../api run` would pass it by. The form before a command is
-  refused as `-c` is, before anything else is read. After `run`, the [permission check](permissions.md)
+  refused as `-c` is, before anything else is read, for every command and for the model of a session and its agents alike.
+  The permission check also reads it as `servo run` in that folder, since a command can unset `SERVO_BASH`. After `run`, the [permission check](permissions.md)
   holds the path against `read` rules, as any argument.
 
 ## Choosing at the start
@@ -121,6 +122,16 @@ resolved, as one started after `cd` does.
 Plain `servo` takes `-m`, `--effort` (or `--thinking`), `--worktree[=NAME]`, and `--no-worktree` with
 the meaning they have on `servo run`. They are about the session it opens: `/new` goes back to config,
 as it does for `--permissions`.
+
+### What the SDK gains
+
+These carry the choices to a frontend, and all of them add to what is there:
+
+- `FrontendStart.effort` and `FrontendStart.worktree`, beside the `model` it has.
+- `Opened.notes`: what to tell the owner about where a session works, such as the worktree made for it. Nothing is wrong,
+  so they are not `warnings`.
+- The module `resume`, with the title matcher and the search for a checkout. The CLI and `/resume` both use it, so the
+  same words name the same session in both.
 
 ## Further options
 
@@ -223,10 +234,6 @@ CI job or a one-time look at a repository does not want.
 
 **The event that records `--read-only`** goes to the owner before it is built. Today only an agent's record can say that
 it is read-only. A nested run of such a session has to be read-only too.
-
-**The SDK types** that carry these choices go to the owner before they change: `ResumeTarget` knows only the
-latest session and an ID, and `FrontendStart` has a model but no effort level or worktree. The title
-matcher is private to the terminal's crate and has to move to where the CLI can use it.
 
 The owner accepted these commands as ideas. Each contract goes to the owner before it is built.
 
