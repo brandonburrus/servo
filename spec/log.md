@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- A command that opens another session [leaves the one on screen](tech/detached-sessions.md#leaving-and-coming-back) as
+  `/detach` does when that one has a process of its own, and the new one says what goes on there. `/fork` works during a
+  turn there. A host waits for a slash command that is still at work after its session [ended](tech/detached-sessions.md#when-a-host-ends).
 - A person [leaves a session](tech/detached-sessions.md#leaving-and-coming-back) that has a process of its own with
   `/detach`, or with the new first row of the `/quit` question, and `session.on_disconnect` says what a lost terminal
   does. That process [ends by itself](tech/detached-sessions.md#when-a-host-ends) when nobody needs it, and in order at a

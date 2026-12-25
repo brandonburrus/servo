@@ -59,7 +59,10 @@ session in one (`cli/src/host.rs`).
 - **A slash command runs in a task of its own** and outlives its client. It reaches the
   client only through `Link`, which answers "nobody" once the client has left. `reload`
   has a task of its own too, since it changes what every client is told. Other calls are
-  dropped with the client.
+  dropped with the client. It can outlive the session too, so `Listener::serve` returns, and
+  the process ends, only once no command is counted in `Attendance`.
+- **`Activity::surfaces` in the host comes from `Closer::shown_by`.** It is how a slash
+  command, which runs here, knows that a switch does not end the session.
 - **Never answer `Malformed { id: None }`.** The other end's own refusal of an unreadable
   line arrives as that, and two ends that answered it would never stop.
 - **A stream that ends without `activity.phase = ended` is a lost host.** `Served::ended`

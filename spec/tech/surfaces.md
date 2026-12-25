@@ -594,8 +594,9 @@ session is placed, opened, or closed.
   of all these at a time.
 - **A new session is made ready out of sight** and then shown in one step. It gets the draft, the
   input history, the held lines, what the command printed, and the question about leaving when that
-  is up. The old session is closed after that. A command waits for that close, because it can need
-  the log or the worktree that the old session holds, and so does leaving.
+  is up. The old session is closed after that, or [left to go on](detached-sessions.md#leaving-and-coming-back)
+  when it has a process of its own. A command waits for that, because it can need the log or the
+  worktree that the old session holds, and so does leaving.
 - **The line works meanwhile.** One entered while a session is placed or opened or a command runs is
   [held](#held-lines). Behind a command that replaces the session, it goes to the new one. Words
   entered while a prompt is placed join the turn that prompt starts, as they would have a moment

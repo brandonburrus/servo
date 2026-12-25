@@ -721,7 +721,8 @@ pub trait Sessions: Send + Sync + 'static {
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
-    /// calls this for the session it is replacing, after the replacement is open.
+    /// calls this for the session it is replacing, after the replacement is open, or
+    /// [`leave`](Self::leave) for one that goes on without it.
     /// Closing a handle that was already closed does nothing, so a command may
     /// close the session it leaves before the surface that shows it does.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;

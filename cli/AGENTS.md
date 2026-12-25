@@ -48,7 +48,7 @@ each surface does is in `spec/tech/surfaces.md`.
   host that has ended is not an answer: look again, and join or start the next one.
 - **A host stands in its session's folder, a terminal where it was started.** So what a
   command in a host does to its process's folder says nothing about the terminal's, which
-  `Hosted::close` moves out of one that is gone.
+  `Hosted::close` and `Hosted::leave` move out of one that is gone.
 - **A host ends by itself in one place** (`src/host/staying.rs`), and through the door
   (`Listener::door`): shut it, look once more for a client or a message, and only then end.
   Whatever else would end a host has to go the same way, or it drops who arrives just then.
