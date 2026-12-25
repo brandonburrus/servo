@@ -18,13 +18,14 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
-    Delivery, EndReason, Error, PermissionReport, Result, SessionHandle, Sessions, Warning,
+    Delivery, EndReason, Error, PermissionReport, Result, SessionHandle, Sessions, TurnId, Warning,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::frontend::command::Ran;
 use crate::held::{Ahead, Position, Work};
+use crate::queue::Ticket;
 
 /// What a call is for, which decides what waits for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,11 +60,14 @@ impl Kind {
 
 /// What a call came to.
 pub(crate) enum Came {
-    /// The prompt started its turn, or could not.
-    Sent(Result<()>),
-    /// The session said where `line` went, or would not take it.
+    /// The prompt of `ticket` started its turn, or could not.
+    Sent {
+        ticket: Ticket,
+        taken: Result<TurnId>,
+    },
+    /// The session said where the line of `ticket` went, or would not take it.
     Steered {
-        line: String,
+        ticket: Ticket,
         taken: Result<Delivery>,
     },
     /// Something there is only word of when it fails, and then with `hint`.

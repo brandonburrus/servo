@@ -88,12 +88,8 @@ async fn a_steered_line_that_names_a_skill_shows_where_it_was_delivered() {
 
     assert_eq!(steered.steers(), [naming()]);
     assert!(steered.inputs().is_empty(), "it starts no turn");
-    let steering = shared.app().steering.clone();
-    let steering: Vec<_> = steering
-        .iter()
-        .map(|line| (&line.text, &line.turn))
-        .collect();
-    assert_eq!(steering, [(&naming().text, &turn)]);
+    assert_eq!(shared.app().queue.steering(), [naming().text]);
+    assert!(shared.app().queue.queued().is_empty());
 
     let queued = Taking::delivering("queued", Delivery::Queued(TurnId::new("t2")));
     let manager = Where::placing(vec![Ok(Placed::Kept { note: None })]);
@@ -102,8 +98,12 @@ async fn a_steered_line_that_names_a_skill_shows_where_it_was_delivered() {
     send_skills(&shared, &mut session, &manager, true).await;
 
     assert_eq!(queued.steers(), [naming()]);
-    assert_eq!(shared.app().queued, [naming().text], "it waits in the dock");
-    assert!(shared.app().steering.is_empty());
+    assert_eq!(
+        shared.app().queue.queued(),
+        [naming().text],
+        "it waits in the dock"
+    );
+    assert!(shared.app().queue.steering().is_empty());
 }
 
 /// A line that names a skill comes back as any other steer does when it is refused.
@@ -1294,7 +1294,10 @@ async fn a_held_prompt_is_put_back_in_the_field() {
     .expect("the surface carries on");
 
     assert_eq!(shared.app().input.text(), "fix it");
-    assert!(shared.app().queued.is_empty(), "nothing waits to be sent");
+    assert!(
+        shared.app().queue.queued().is_empty(),
+        "nothing waits to be sent"
+    );
 }
 
 /// Only the first prompt a session is sent is a question of where it belongs:
@@ -1477,7 +1480,7 @@ async fn a_prompt_whose_turn_has_not_started_does_not_hold_the_loop() {
 
     start.send(()).expect("the send is still held");
     let sent = within(monitor.calls.next()).await.expect("one send");
-    let started = matches!(sent.came, Came::Sent(Ok(())));
+    let started = matches!(sent.came, Came::Sent { taken: Ok(_), .. });
     assert!(started, "the turn started");
     assert!(!monitor.calls.busy(&session));
 }
@@ -1553,7 +1556,7 @@ async fn a_moved_first_prompt_is_the_replacements_turn_on_screen() {
     .await
     .expect("the prompt is delivered");
 
-    assert_eq!(shared.app().queued, ["fix it"]);
+    assert_eq!(shared.app().queue.queued(), ["fix it"]);
     assert!(shared.app().status.busy(), "the replacement owes a turn");
 }
 

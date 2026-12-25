@@ -36,6 +36,7 @@ use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving};
 use crate::mention;
 use crate::menu::{Candidate, Menu, Offered, Source};
+use crate::queue::{Queue, Ticket};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
@@ -346,7 +347,7 @@ impl Tool {
 /// secret in it comes back with each one written `[redacted]` and the count the host
 /// appends after the words. The line is what the person wrote and the message is
 /// what the session kept, and the files of the second belong under the first.
-fn accepted(line: &str, sent: &str) -> bool {
+pub(crate) fn accepted(line: &str, sent: &str) -> bool {
     if line == sent {
         return true;
     }
@@ -840,17 +841,6 @@ impl Status {
     }
 }
 
-/// A line steered into a turn, waiting for the turn to commit it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SteeredLine {
-    /// The turn the session said took it. A turn that is already finishing while
-    /// the next one starts is told apart from it by this, not by arrival order.
-    pub(crate) turn: TurnId,
-    /// What was typed, which the committed message may differ from once redaction
-    /// and hooks have been through it.
-    pub(crate) text: String,
-}
-
 /// What a keypress asked the surface to do next.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -1322,9 +1312,6 @@ pub(crate) struct App {
     /// being opened. Apart from [`Status`], which is the session's and decides
     /// what a key does.
     pub(crate) activity: Option<String>,
-    /// The lines handed to the running turn that the session has not said it took,
-    /// oldest first.
-    pub(crate) handed: Vec<Line>,
     /// Whether a command, or the skills of a line, are at work beside the loop.
     pub(crate) running: bool,
     /// Whether that is a command that `Esc` cancels, and has not been asked to stop yet.
@@ -1532,7 +1519,6 @@ impl App {
             palette: Palette::default(),
             plugin_status: None,
             activity: None,
-            handed: Vec::new(),
             running: false,
             cancellable: false,
             placing: None,
@@ -2318,14 +2304,14 @@ impl App {
         servo_agent_sdk::Input::new(line).with_expand(std::mem::take(&mut self.expand))
     }
 
-    /// Send what is in the line, if anything is.
+    /// The line read last goes to the session as `input`. The ticket is for its answer.
     ///
     /// A line typed while a reply is still arriving joins the queue: the reply it
     /// was typed over stays where it is, and the next turn's events establish the
     /// state of the next one.
-    pub(crate) fn sent(&mut self, line: String) {
-        self.history.push(&line).ok();
-        self.queue(line);
+    pub(crate) fn sent(&mut self, input: &servo_agent_sdk::Input) -> Ticket {
+        self.history.push(&input.text).ok();
+        self.enqueue(&input.text, input)
     }
 
     /// A turn a command sent for the person, shown in the dock as the line they
@@ -2334,54 +2320,69 @@ impl App {
     /// The line is already in recall from [`App::slashed`], and what the session
     /// receives can be far longer than anything typed (a whole skill), so the dock
     /// names the command and the transcript shows the turn once it starts.
-    pub(crate) fn sent_by_command(&mut self, line: String) {
-        self.queue(line);
+    pub(crate) fn sent_by_command(&mut self, line: &str, input: &servo_agent_sdk::Input) -> Ticket {
+        self.enqueue(line, input)
     }
 
-    fn queue(&mut self, line: String) {
+    fn enqueue(&mut self, line: &str, input: &servo_agent_sdk::Input) -> Ticket {
         self.put_startup_warnings_away();
-        self.queued.push(line);
-        // The session owes a turn from the moment it is accepted. Nothing else
-        // says so until its `TurnStarted` arrives, and until then ctrl-c would
-        // quit the surface instead of stopping the turn.
+        let line = self.typed(line);
+        let ticket = self.queue.sent(line, &input.text, input.front);
+        self.awaits_a_turn();
+        ticket
+    }
+
+    /// The session owes a turn from the moment it is accepted. Nothing else says so until its
+    /// `TurnStarted` arrives, and until then ctrl-c would quit the surface instead of stopping
+    /// the turn.
+    fn awaits_a_turn(&mut self) {
         if !self.status.busy() {
             self.status = Status::Thinking;
         }
     }
 
-    /// The line read last is being handed to the running turn.
-    pub(crate) fn handing(&mut self) {
-        self.handed.extend(self.sending.take());
+    /// The line read last, if it is `line`, as it was typed.
+    fn typed(&self, line: &str) -> Line {
+        let read = self.sending.as_ref();
+        let read = read.filter(|read| read.draft.text == line);
+        read.cloned()
+            .unwrap_or_else(|| Line::plain(line.to_owned()))
     }
 
-    /// Take `line` out of the ones the session has yet to answer for, as it was typed.
-    pub(crate) fn answered_for(&mut self, line: &str) -> Option<Line> {
-        let mut handed = self.handed.iter();
-        let at = handed.position(|handed| handed.draft.text == line)?;
-        Some(self.handed.remove(at))
+    /// The line read last, which says `line`, goes to the running turn. The ticket is for its
+    /// answer.
+    pub(crate) fn handing(&mut self, line: &str) -> Ticket {
+        let line = self.typed(line);
+        self.sending = None;
+        self.queue.steered(line)
+    }
+
+    /// The session took the line of `ticket` for the turn that `delivery` names.
+    pub(crate) fn answered(&mut self, ticket: Ticket, delivery: &Delivery) -> Option<String> {
+        let (Delivery::Steered(turn) | Delivery::Queued(turn)) = delivery else {
+            return self.queue.answered(ticket, delivery, false);
+        };
+        let begun = self
+            .canonical
+            .turns()
+            .iter()
+            .any(|begun| begun.turn_id == *turn);
+        self.queue.answered(ticket, delivery, begun)
     }
 
     /// Book a line `steer` was handed where the session says it went.
     ///
-    /// A turn that had already decided its last reply, or none running at all,
-    /// cannot take a line, and the session queues it instead: it waits in the dock
-    /// a sent line does.
-    pub(crate) fn delivered(&mut self, line: String, delivery: &Delivery) {
-        match delivery {
-            Delivery::Steered(turn) => self.steered(line, turn.clone()),
-            Delivery::Queued(_) | _ => self.sent(line),
-        }
-    }
-
-    /// A line the running turn took: it waits in the steering dock until the turn
-    /// commits it, which can be a whole model round away.
-    ///
-    /// Unlike [`App::sent`] it starts nothing, so the status is the running
-    /// turn's own and stays that way.
-    pub(crate) fn steered(&mut self, line: String, turn: TurnId) {
+    /// The turn that runs reads it, which can be a whole model round away, and it starts
+    /// nothing. A turn that had already decided its last reply, or none running at all,
+    /// cannot take a line, and the session queues it instead.
+    pub(crate) fn delivered(&mut self, ticket: Ticket, delivery: &Delivery) {
         self.put_startup_warnings_away();
-        self.history.push(&line).ok();
-        self.steering.push(SteeredLine { turn, text: line });
+        if let Some(line) = self.answered(ticket, delivery) {
+            self.history.push(&line).ok();
+        }
+        if !matches!(delivery, Delivery::Steered(_)) {
+            self.awaits_a_turn();
+        }
     }
 
     /// A command begins, whose line is the block at `line` when it is shown.
@@ -2453,8 +2454,10 @@ impl App {
         problem: impl Into<String>,
         hint: impl Into<String>,
     ) {
-        let typed = self.sending.take();
-        self.not_taken(typed, line, problem, hint);
+        // As it was typed, with what was pasted into it still marked, where `line` is
+        // only the words made of it.
+        let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
+        self.not_taken(Some(typed), problem, hint);
     }
 
     /// Give back `line`, which the person took back before it was sent, with what waits
@@ -2464,22 +2467,21 @@ impl App {
         self.give_back_because(Some(typed), why);
     }
 
-    /// [`App::unsent`], for a line that was handed to the running turn and that the session
-    /// says it did not take. Others can have been read since.
+    /// [`App::unsent`], for the line of `ticket`, which was handed to the running turn and
+    /// which the session says it did not take. Others can have been read since.
     pub(crate) fn refused(
         &mut self,
-        line: String,
+        ticket: Ticket,
         problem: impl Into<String>,
         hint: impl Into<String>,
     ) {
-        let typed = self.answered_for(&line);
-        self.not_taken(typed, line, problem, hint);
+        let line = self.queue.taken_back(ticket);
+        self.not_taken(line, problem, hint);
     }
 
     fn not_taken(
         &mut self,
-        typed: Option<Line>,
-        line: String,
+        line: Option<Line>,
         problem: impl Into<String>,
         hint: impl Into<String>,
     ) {
@@ -2487,10 +2489,7 @@ impl App {
             problem: problem.into(),
             hint: hint.into(),
         });
-        // As it was typed, with what was pasted into it still marked, where `line` is
-        // only the words made of it.
-        let failed = typed.unwrap_or_else(|| Line::plain(line));
-        self.give_back_because(Some(failed), ERROR_ABOVE);
+        self.give_back_because(line, ERROR_ABOVE);
     }
 
     /// Give back every line that waits, which would otherwise be sent ahead of the one they
@@ -2829,8 +2828,7 @@ impl App {
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has
         // given up on.
-        self.queued.clear();
-        self.steering.clear();
+        self.queue.give_up();
     }
 
     /// What a keypress does.
@@ -3916,6 +3914,7 @@ fn holds_through_approval(action: KeyAction) -> bool {
 mod conversation;
 pub(crate) mod modal;
 pub(crate) mod permission;
+mod queue;
 
 #[cfg(test)]
 mod tests;

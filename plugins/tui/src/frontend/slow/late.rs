@@ -38,13 +38,16 @@ async fn a_skill_the_turn_would_not_take_says_why_once_and_leaves_nothing_behind
     let line = "follow /okf here with @missing.txt";
     desk.sends(line);
     desk.settles().await;
-    let handed = desk.shared.app().handed.clone();
-    let handed: Vec<&str> = handed.iter().map(|held| &*held.draft.text).collect();
-    assert_eq!(handed, [line], "it waits in the dock");
+    let steering = |desk: &Desk| desk.shared.app().queue.steering().len();
+    assert_eq!(
+        desk.shared.app().queue.steering(),
+        [line],
+        "it is in the dock"
+    );
     desk.gates.refuse(Call::Steer, WHY);
     desk.says_once(WHY).await;
 
-    assert!(desk.shared.app().handed.is_empty());
+    assert_eq!(steering(&desk), 0);
 }
 
 #[tokio::test(start_paused = true)]

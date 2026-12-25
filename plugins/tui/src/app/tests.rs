@@ -1193,14 +1193,14 @@ fn a_turn_that_ended_without_saying_so_settles_what_it_left_open() {
     let mut app = app();
     app.apply(started("c1"));
     app.apply(delta("half a reply"));
-    app.sent("a queued line".to_owned());
+    app.sent(&"a queued line".into());
     app.unreported();
     assert!(
         matches!(app.status, Status::Idle),
         "the surface leaves explaining a turn it could not report"
     );
     assert!(
-        app.queued.is_empty(),
+        app.queue.queued().is_empty(),
         "a turn nothing will start is not owed"
     );
     let tool = &tools(&app)[0];
@@ -2275,19 +2275,19 @@ fn the_status_previews_the_call_when_there_is_no_text_yet() {
 #[test]
 fn finishing_a_turn_leaves_the_turns_still_queued() {
     let mut app = app();
-    app.sent("second".to_owned());
-    app.sent("third".to_owned());
+    app.sent(&"second".into());
+    app.sent(&"third".into());
     app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("t1".to_owned()),
     }));
-    assert_eq!(app.queued, ["third"]);
+    assert_eq!(app.queue.queued(), ["third"]);
     app.apply(event(CommittedPayload::TurnFinished {
         turn_id: TurnId::from("t1".to_owned()),
         reason: TurnReason::Completed,
         stopped_by: None,
     }));
     assert_eq!(
-        app.queued,
+        app.queue.queued(),
         ["third"],
         "the turn that has not started is still queued"
     );
@@ -2314,8 +2314,8 @@ fn output_belongs_to_the_newest_running_call_with_that_id() {
 fn a_turn_sent_by_a_command_is_docked_as_its_line_and_not_recalled_twice() {
     let mut app = app();
     app.slashed("/review the diff");
-    app.sent_by_command("/review the diff".to_owned());
-    assert_eq!(app.queued, ["/review the diff"]);
+    app.sent_by_command("/review the diff", &"/review the diff".into());
+    assert_eq!(app.queue.queued(), ["/review the diff"]);
     assert!(
         matches!(app.status, Status::Thinking),
         "the session owes a turn from the moment it is sent"
@@ -2332,16 +2332,16 @@ fn a_turn_sent_by_a_command_while_one_runs_leaves_the_status_alone() {
     let mut app = app();
     app.apply(started("t1"));
     let before = app.status.busy();
-    app.sent_by_command("/review".to_owned());
+    app.sent_by_command("/review", &"/review".into());
     assert!(before && app.status.busy());
-    assert_eq!(app.queued, ["/review"]);
+    assert_eq!(app.queue.queued(), ["/review"]);
 }
 
 #[test]
 fn a_line_sent_mid_reply_does_not_split_it() {
     let mut app = app();
     app.apply(delta("half an answer"));
-    app.sent("queued".to_owned());
+    app.sent(&"queued".into());
     app.apply(delta(", and the rest"));
     assert_eq!(replies(&app), vec!["half an answer, and the rest"]);
 }
@@ -2650,7 +2650,13 @@ fn turn_id(id: &str) -> TurnId {
 
 /// The words of the lines waiting in the steering dock, oldest first.
 fn waiting(app: &App) -> Vec<&str> {
-    app.steering.iter().map(|line| line.text.as_str()).collect()
+    app.queue.steering()
+}
+
+/// Steer `line` into the turn `id`, which takes it.
+fn steered(app: &mut App, line: &str, id: &str) {
+    let ticket = app.handing(line);
+    app.delivered(ticket, &Delivery::Steered(turn_id(id)));
 }
 
 fn started_turn(app: &mut App, id: &str) {
@@ -2671,9 +2677,12 @@ fn finished_turn(app: &mut App, id: &str, reason: TurnReason) {
 fn a_steered_line_waits_in_its_own_dock_and_starts_nothing() {
     let mut app = app();
     app.status = Status::Working;
-    app.steered("use the v2 api".to_owned(), turn_id("t1"));
+    steered(&mut app, "use the v2 api", "t1");
     assert_eq!(waiting(&app), ["use the v2 api"]);
-    assert!(app.queued.is_empty(), "it is not a turn waiting to run");
+    assert!(
+        app.queue.queued().is_empty(),
+        "it is not a turn waiting to run"
+    );
     assert!(
         matches!(app.status, Status::Working),
         "the running turn's own state is untouched"
@@ -2686,11 +2695,11 @@ fn a_steered_line_waits_in_its_own_dock_and_starts_nothing() {
 #[test]
 fn a_line_waits_in_the_dock_the_session_says_it_went_to() {
     let mut app = app();
-    app.delivered("steered".to_owned(), &Delivery::Steered(turn_id("t1")));
-    app.delivered("queued".to_owned(), &Delivery::Queued(turn_id("t2")));
+    steered(&mut app, "steered", "t1");
+    let late = app.handing("queued");
+    app.delivered(late, &Delivery::Queued(turn_id("t2")));
     assert_eq!(waiting(&app), ["steered"]);
-    assert_eq!(app.steering[0].turn, turn_id("t1"));
-    assert_eq!(app.queued, ["queued"]);
+    assert_eq!(app.queue.queued(), ["queued"]);
 }
 
 /// A line leaves the dock when the turn that took it commits a steered message,
@@ -2701,8 +2710,8 @@ fn a_line_waits_in_the_dock_the_session_says_it_went_to() {
 fn a_committed_steered_message_leaves_the_dock_and_joins_the_transcript() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("first".to_owned(), turn_id("t1"));
-    app.steered("second".to_owned(), turn_id("t1"));
+    steered(&mut app, "first", "t1");
+    steered(&mut app, "second", "t1");
     app.apply(user_message("second", true));
     assert_eq!(
         waiting(&app),
@@ -2723,7 +2732,7 @@ fn a_committed_steered_message_leaves_the_dock_and_joins_the_transcript() {
 fn a_steered_message_does_not_clear_a_line_another_turn_took() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("for the next turn".to_owned(), turn_id("t2"));
+    steered(&mut app, "for the next turn", "t2");
     app.apply(user_message("something else", true));
     assert_eq!(waiting(&app), ["for the next turn"]);
     assert_eq!(user_blocks(&app), ["something else"]);
@@ -2733,15 +2742,15 @@ fn a_steered_message_does_not_clear_a_line_another_turn_took() {
 fn a_refused_steered_line_leaves_the_dock_and_keeps_the_one_behind_it() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.sent("queued before".to_owned());
-    app.steered("refused".to_owned(), turn_id("t1"));
-    app.steered("after".to_owned(), turn_id("t1"));
+    app.sent(&"queued before".into());
+    steered(&mut app, "refused", "t1");
+    steered(&mut app, "after", "t1");
     app.apply(event(CommittedPayload::SteerRefused {
         turn_id: turn_id("t1"),
     }));
     assert_eq!(waiting(&app), ["after"]);
     finished_turn(&mut app, "t1", TurnReason::Stopped);
-    assert_eq!(app.queued, ["after", "queued before"]);
+    assert_eq!(app.queue.queued(), ["after", "queued before"]);
     assert!(matches!(app.status, Status::Working));
 }
 
@@ -2749,7 +2758,7 @@ fn a_refused_steered_line_leaves_the_dock_and_keeps_the_one_behind_it() {
 fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("waiting".to_owned(), turn_id("t1"));
+    steered(&mut app, "waiting", "t1");
     app.apply(user_message("a new turn", false));
     assert_eq!(waiting(&app), ["waiting"]);
     assert_eq!(user_blocks(&app), ["a new turn"]);
@@ -2917,8 +2926,8 @@ fn an_audio_file_is_a_file_the_turn_carried() {
 fn a_steered_message_with_files_leaves_the_dock_by_its_words() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("first".to_owned(), turn_id("t1"));
-    app.steered("second".to_owned(), turn_id("t1"));
+    steered(&mut app, "first", "t1");
+    steered(&mut app, "second", "t1");
     app.apply(user_message_of(
         vec![image(Some("shot.png")), words("second")],
         true,
@@ -2939,13 +2948,13 @@ fn a_steered_message_with_files_leaves_the_dock_by_its_words() {
 fn lines_a_turn_never_read_move_to_the_front_of_the_queue_when_it_ends() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.sent("queued before".to_owned());
-    app.steered("never read".to_owned(), turn_id("t1"));
-    app.steered("also never read".to_owned(), turn_id("t1"));
+    app.sent(&"queued before".into());
+    steered(&mut app, "never read", "t1");
+    steered(&mut app, "also never read", "t1");
     finished_turn(&mut app, "t1", TurnReason::Interrupted);
-    assert!(app.steering.is_empty());
+    assert!(app.queue.steering().is_empty());
     assert_eq!(
-        app.queued,
+        app.queue.queued(),
         ["never read", "also never read", "queued before"],
         "the steered lines run first, in the order they were typed"
     );
@@ -2961,10 +2970,10 @@ fn lines_a_turn_never_read_move_to_the_front_of_the_queue_when_it_ends() {
 fn only_the_lines_of_the_turn_that_ended_are_queued() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("for the turn ending".to_owned(), turn_id("t1"));
-    app.steered("for the turn already running".to_owned(), turn_id("t2"));
+    steered(&mut app, "for the turn ending", "t1");
+    steered(&mut app, "for the turn already running", "t2");
     finished_turn(&mut app, "t1", TurnReason::Completed);
-    assert_eq!(app.queued, ["for the turn ending"]);
+    assert_eq!(app.queue.queued(), ["for the turn ending"]);
     assert_eq!(waiting(&app), ["for the turn already running"]);
 }
 
@@ -2972,20 +2981,20 @@ fn only_the_lines_of_the_turn_that_ended_are_queued() {
 fn a_turn_that_read_every_steered_line_leaves_nothing_to_requeue() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("read".to_owned(), turn_id("t1"));
+    steered(&mut app, "read", "t1");
     app.apply(user_message("read", true));
     finished_turn(&mut app, "t1", TurnReason::Completed);
-    assert!(app.steering.is_empty());
-    assert!(app.queued.is_empty());
+    assert!(app.queue.steering().is_empty());
+    assert!(app.queue.queued().is_empty());
     assert!(matches!(app.status, Status::Idle));
 }
 
 #[test]
 fn a_turn_nothing_will_start_is_not_owed_a_steered_line_either() {
     let mut app = app();
-    app.steered("waiting".to_owned(), turn_id("t1"));
+    steered(&mut app, "waiting", "t1");
     app.unreported();
-    assert!(app.steering.is_empty());
+    assert!(app.queue.steering().is_empty());
 }
 
 #[test]
@@ -3047,7 +3056,7 @@ fn a_retry_with_no_text_clears_what_the_attempt_before_it_streamed() {
 #[test]
 fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
     let mut app = app();
-    app.sent("a question".to_owned());
+    app.sent(&"a question".into());
     app.apply(delta("the reply begins"));
     app.settle(crate::view::Settled {
         top: 30,
@@ -3522,7 +3531,7 @@ fn a_replayed_capture_is_not_read_until_the_block_is_opened() {
 #[test]
 fn an_accepted_turn_is_busy_before_it_starts() {
     let mut app = app();
-    app.sent("go".to_owned());
+    app.sent(&"go".into());
     assert!(
         app.status.busy(),
         "a turn accepted but not started still stops ctrl-c from quitting"
@@ -3532,7 +3541,7 @@ fn an_accepted_turn_is_busy_before_it_starts() {
 #[test]
 fn a_turn_the_session_could_not_report_on_does_not_exit_clean() {
     let mut app = app();
-    app.sent("go".to_owned());
+    app.sent(&"go".into());
     app.unreported();
     assert!(
         !app.status.busy(),
@@ -3548,8 +3557,8 @@ fn a_turn_the_session_could_not_report_on_does_not_exit_clean() {
 #[test]
 fn a_turn_finishing_keeps_the_surface_busy_for_the_one_behind_it() {
     let mut app = app();
-    app.sent("first".to_owned());
-    app.sent("second".to_owned());
+    app.sent(&"first".into());
+    app.sent(&"second".into());
     let turn = TurnId::from("t1".to_owned());
     app.apply(event(CommittedPayload::TurnStarted {
         turn_id: turn.clone(),
@@ -3881,7 +3890,7 @@ fn a_line_whose_skill_cannot_be_loaded_failed() {
     pressed(&mut app, KeyCode::Enter);
     let input = app.wire(line);
     app.echoed(&input);
-    app.sent_by_command(line.to_owned());
+    app.sent_by_command(line, &line.into());
     app.waiting.bar(Ahead::Work(Work::Turn));
     chars(&mut app, "and this");
     pressed(&mut app, KeyCode::Enter);
@@ -3900,7 +3909,7 @@ fn a_line_whose_skill_cannot_be_loaded_failed() {
     }));
     assert!(!went_well(&app, line));
     assert_eq!(problems(&app), ["/okf could not be loaded"]);
-    assert!(app.queued.is_empty());
+    assert!(app.queue.queued().is_empty());
     assert!(!app.status.busy());
 
     app.finished(&TurnOutcome::new(turn_id("t1"), TurnReason::Stopped, ""));
@@ -3919,8 +3928,8 @@ fn a_steered_line_whose_skill_cannot_be_loaded_leaves_the_turn_running() {
     app.apply(user_said("fix it"));
     started_turn(&mut app, "t1");
     app.echoed(&servo_agent_sdk::Input::new(line));
-    app.steered(line.to_owned(), turn_id("t1"));
-    app.steered("and tabs".to_owned(), turn_id("t1"));
+    steered(&mut app, line, "t1");
+    steered(&mut app, "and tabs", "t1");
 
     app.apply(warned(
         "skill_not_loaded",
@@ -4471,7 +4480,7 @@ fn a_line_sent_before_there_is_a_session_waits_in_the_dock() {
     assert_eq!(app.release(true), None, "there is nothing to send it to");
 
     app.waiting.unbar();
-    app.sent("already queued".to_owned());
+    app.sent(&"already queued".into());
     assert_eq!(
         docked(&app),
         ["already queued", "fix it", "then test it"],
@@ -4539,7 +4548,7 @@ fn a_held_command_waits_for_the_turn_before_it() {
     app.waiting.unbar();
 
     assert_eq!(app.release(true), Some(Action::Send("fix it".to_owned())));
-    app.sent("fix it".to_owned());
+    app.sent(&"fix it".into());
     assert_eq!(app.release(false), None, "the turn is running");
     app.finished(&over());
     assert_eq!(app.release(true), Some(Action::Shell("make".to_owned())));
@@ -4559,7 +4568,7 @@ fn a_held_line_released_into_a_running_turn_joins_it_as_its_key_says() {
         chars(&mut app, "and this");
         app.key(KeyEvent::new(KeyCode::Enter, held));
         app.waiting.unbar();
-        app.sent("another".to_owned());
+        app.sent(&"another".into());
         assert_eq!(app.release(false), Some(said));
     }
 }
@@ -4599,7 +4608,7 @@ fn a_command_with_a_hidden_paste_is_shown_rather_than_held() {
 fn a_line_sent_behind_a_waiting_one_waits_too() {
     let mut app = holding(&["!make"]);
     app.waiting.unbar();
-    app.sent("busy".to_owned());
+    app.sent(&"busy".into());
     chars(&mut app, "fix it");
     assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
     assert_eq!(docked(&app), ["busy", "!make", "fix it"]);
@@ -4654,9 +4663,9 @@ fn the_session_is_told_where_a_line_names_a_file() {
     assert_eq!(sent, Action::Send(line.to_owned()));
     assert_eq!(named_in(&mut app, line), ["@notes.txt,"]);
     assert!(named_in(&mut app, line).is_empty(), "the names went once");
-    app.sent(line.to_owned());
+    app.sent(&line.into());
     assert_eq!(app.history.entries(), [line]);
-    assert_eq!(app.queued, [line]);
+    assert_eq!(app.queue.queued(), [line]);
 }
 
 /// What the session committed is what the transcript is built from: the typed
@@ -4738,7 +4747,7 @@ fn a_steered_line_with_a_file_leaves_the_dock_when_it_is_committed() {
     let sent = pressed(&mut app, KeyCode::Enter);
     assert_eq!(sent, Action::Steer(line.to_owned()));
     assert_eq!(named_in(&mut app, line), ["@notes.txt"]);
-    app.steered(line.to_owned(), turn_id("t1"));
+    steered(&mut app, line, "t1");
     assert_eq!(waiting(&app), [line]);
     let read = format!("{line}\n\n<file path=\"notes.txt\">\nx\n</file>");
     app.apply(user_message(&read, true));
@@ -5008,7 +5017,7 @@ fn a_finished_command_of_the_person_does_not_read_its_raw_capture_back() {
 fn a_line_typed_over_a_running_command_keeps_the_surface_busy_when_it_ends() {
     let mut app = app();
     app.apply(shell_started("shell_1", "sleep 1"));
-    app.queued.push("then fix it".to_owned());
+    app.sent(&"then fix it".into());
     app.apply(shell_finished("shell_1", "sleep 1", 0, ""));
     assert_eq!(app.status, Status::Thinking);
 
@@ -5309,7 +5318,7 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
     assert_eq!(app.scroll, 35);
     assert!(!app.follow, "paging down is still not following");
 
-    app.sent("cargo test".to_owned());
+    app.sent(&"cargo test".into());
     assert!(
         !app.follow,
         "a sent prompt leaves a reader where they were reading"
@@ -6904,7 +6913,7 @@ fn a_modified_arrow_leaves_the_list_and_walks_the_history() {
 #[test]
 fn floating_an_aside_adds_no_block_to_the_transcript() {
     let mut app = app();
-    app.sent("what is a mutex".to_owned());
+    app.sent(&"what is a mutex".into());
     let before = app.blocks.len();
 
     app.float("btw");
@@ -6978,7 +6987,7 @@ fn typing_while_the_box_is_up_does_not_reach_the_field() {
 #[test]
 fn closing_the_box_leaves_the_view_as_it_was() {
     let mut app = app();
-    app.sent("what is a mutex".to_owned());
+    app.sent(&"what is a mutex".into());
     let before = app.blocks.len();
     app.float("btw");
     app.landed(Ok("because".to_owned()));
@@ -9039,7 +9048,7 @@ fn a_recalled_line_that_is_sent_ends_the_walk() {
         pressed(&mut app, KeyCode::Enter),
         Action::Send("older".to_owned())
     );
-    app.sent("older".to_owned());
+    app.sent(&"older".into());
     key(&mut app, KeyCode::Down);
 
     assert_eq!(app.input.text(), "");
@@ -9472,17 +9481,16 @@ fn a_refused_steer_comes_back_as_it_was_typed_whatever_was_read_since() {
         pressed(&mut app, KeyCode::Enter),
         Action::Steer("!ls prints nothing".to_owned())
     );
-    app.handing();
+    let refused = app.handing("!ls prints nothing");
     chars(&mut app, "use tabs");
     pressed(&mut app, KeyCode::Enter);
-    app.handing();
+    app.handing("use tabs");
 
-    app.refused("!ls prints nothing".to_owned(), "no more room", "try again");
+    app.refused(refused, "no more room", "try again");
 
     assert_eq!(app.input.text(), "!ls prints nothing");
     assert!(!app.input.typed_at(0), "a paste is still a paste");
-    let handed = app.handed.iter().map(|line| line.draft.text.as_str());
-    assert_eq!(handed.collect::<Vec<_>>(), ["use tabs"]);
+    assert_eq!(waiting(&app), ["use tabs"]);
     assert_eq!(
         notes(&app),
         ["1 message was not sent because of the error above; it is back in the prompt"]

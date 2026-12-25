@@ -568,6 +568,7 @@ async fn read(
     app.set_theme(start.theme.clone());
     let folded = std::time::Instant::now();
     app.replay(drain(&mut stream), warnings);
+    app.read_queue(&*session).await;
     // The replayed log says where the session runs, which a resume of
     // another project's session needs: the title belongs to the session,
     // not to the directory `servo` was typed in.

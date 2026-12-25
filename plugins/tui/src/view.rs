@@ -309,18 +309,13 @@ impl<'a> From<&'a App> for View<'a> {
             follow: app.follow,
             preview: app.preview(),
             queued: app
-                .queued
-                .iter()
-                .map(String::as_str)
+                .queue
+                .queued()
+                .into_iter()
                 .chain(app.placing.as_deref())
                 .chain(app.waiting.texts())
                 .collect(),
-            steering: app
-                .steering
-                .iter()
-                .map(|line| line.text.as_str())
-                .chain(app.handed.iter().map(|line| line.draft.text.as_str()))
-                .collect(),
+            steering: app.queue.steering(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
             alternate_held: app.alternate_held(),

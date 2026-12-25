@@ -24,6 +24,7 @@ use crate::calls::{Came, Kind};
 use crate::files::Asking;
 use crate::held::Work;
 use crate::history::History;
+use crate::queue::Ticket;
 
 /// What the surface says while the manager settles where a session belongs.
 pub(super) const PLACING: &str = "Preparing the session";
@@ -83,6 +84,7 @@ impl Next {
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(model, History::at(None));
         app.replay(drain(&mut stream), &[]);
+        app.read_queue(&**session).await;
         // A session that has run no turn has no log to say where it works, and one
         // made in a new worktree does not work where the surface was started.
         let cwd = app
@@ -317,34 +319,36 @@ impl Attended<'_> {
         self.fell = None;
         match outgoing {
             Outgoing::Prompt(input) => {
-                self.shared.app().sent(input.text.clone());
-                self.starts(input);
+                let ticket = self.shared.app().sent(&input);
+                self.starts(ticket, input);
             }
             Outgoing::Shell(command) => self.call(Kind::Shell, |session| async move {
                 Came::Shell(session.run_shell(&command).await.map(drop))
             }),
             Outgoing::Turns { turns, line } => {
                 for turn in turns {
-                    self.shared.app().sent_by_command(line.clone());
-                    if !self.starts(Input::new(turn)) {
+                    let input = Input::new(turn);
+                    let ticket = self.shared.app().sent_by_command(&line, &input);
+                    if !self.starts(ticket, input) {
                         break;
                     }
                 }
             }
             Outgoing::Skills { input, steer: true } => {
-                self.shared.app().handing();
-                self.monitor.steer(&self.shared, self.session, input);
+                let ticket = self.shared.app().handing(&input.text);
+                self.monitor
+                    .steer(&self.shared, self.session, ticket, input);
             }
             Outgoing::Skills { input, .. } => {
-                self.shared.app().sent_by_command(input.text.clone());
-                self.starts(input);
+                let ticket = self.shared.app().sent_by_command(&input.text, &input);
+                self.starts(ticket, input);
             }
         }
     }
 
     /// Start a turn on `input`. Says whether it was handed to the session.
-    fn starts(&mut self, input: Input) -> bool {
-        match self.monitor.send(self.session, input) {
+    fn starts(&mut self, ticket: Ticket, input: Input) -> bool {
+        match self.monitor.send(&self.shared, self.session, ticket, input) {
             Ok(()) => {
                 self.monitor.watch(Arc::clone(self.session));
                 true

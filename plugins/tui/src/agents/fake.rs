@@ -12,9 +12,10 @@ use servo_agent_sdk::{
     AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision, ApprovalId,
     BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeListener, CallId, ChildHandle, ChildSpec, CommittedPayload, ContentPart,
-    Delivery, Error, Event, EventStream, ModelInfo, MsgId, PermissionAnswer, PermissionId,
-    PermissionMode, PermissionReport, QuestionId, QuestionReply, Result, SessionDriver, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome, TurnReason,
+    Delivery, Error, Event, EventStream, ModelInfo, Moment, MsgId, PermissionAnswer, PermissionId,
+    PermissionMode, PermissionReport, QuestionId, QuestionReply, QueuedInput, Result,
+    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId,
+    TurnOutcome, TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -179,6 +180,8 @@ pub(crate) struct FakeTree {
     /// The calls it sits on, each until the test says what it comes to.
     slow: Arc<Slow>,
     pub(crate) mode: Mutex<PermissionMode>,
+    /// What waits in it, for one that can say so.
+    pub(crate) waits: Mutex<Option<Vec<QueuedInput>>>,
 }
 
 type Slow = Mutex<Vec<(String, watch::Sender<Option<Result<()>>>)>>;
@@ -219,6 +222,7 @@ impl FakeTree {
             heard: Arc::default(),
             slow: Arc::default(),
             mode: Mutex::default(),
+            waits: Mutex::default(),
         };
         for info in agents {
             tree.add(info);
@@ -448,6 +452,14 @@ impl SessionDriver for FakeTree {
         lock(&self.watched).push(watched);
         let live = futures::stream::poll_fn(move |cx| events.poll_recv(cx));
         Ok(Box::pin(futures::stream::iter(replayed).chain(live)))
+    }
+
+    async fn watch(&self, _from: WatchFrom) -> Result<Watched> {
+        let Some(waits) = lock(&self.waits).clone() else {
+            return Err(Error::Invalid("this session cannot be watched".to_owned()));
+        };
+        let moment = Moment::default().with_queue(waits);
+        Ok(Watched::new(moment, self.subscribe(None).await?))
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
