@@ -490,8 +490,10 @@ fn words_that_name_no_one_session_are_refused_before_the_terminal_opens() {
             several.contains("Error: \"the shed\" matches the titles of 2 sessions"),
             "{several}"
         );
-        assert!(several.contains("tidy the shed  01AAA1"), "{several}");
-        assert!(several.contains("tidy the shed  01AAA2"), "{several}");
+        for id in ["01AAA1", "01AAA2"] {
+            let row = format!("{}  tidy the shed  {id}", project(&home));
+            assert!(several.contains(&row), "{several}");
+        }
         assert!(!several.contains("01BBB3"), "another folder's: {several}");
         assert!(several.contains("Hint: resume one by its id"), "{several}");
 

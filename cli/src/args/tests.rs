@@ -1298,7 +1298,10 @@ fn a_run_takes_its_session_after_a_space_when_a_task_follows() {
         ),
         // Attached, the word after it is the task, whatever it looks like.
         (&["-r=01ABC", "01DEF"][..], id("01ABC"), words("01DEF")),
-        // Words that are not an id stay the task they always were.
+        // The number of words decides, not how the first one looks.
+        (&["-r", "0", "do it"][..], id("0"), words("do it")),
+        (&["-r", "do", "it"][..], id("do"), words("it")),
+        // Alone, a word that is not an id is the task it always was.
         (&["-r", "do it"][..], Some(Resume::Latest), words("do it")),
         (
             &["-r", "continue"][..],
@@ -1306,6 +1309,12 @@ fn a_run_takes_its_session_after_a_space_when_a_task_follows() {
             words("continue"),
         ),
         (&["-r", "0"][..], Some(Resume::Latest), words("0")),
+        (&["-r", "01"][..], Some(Resume::Latest), words("01")),
+        (&["-r", "01ABC"][..], Some(Resume::Latest), words("01ABC")),
+        (&["-r", "02ABCD"][..], Some(Resume::Latest), words("02ABCD")),
+        (&["-r", "01ABCU"][..], Some(Resume::Latest), words("01ABCU")),
+        (&["-r=01ABCD", "01DEFG"][..], id("01ABCD"), words("01DEFG")),
+        (&["01ABCD"][..], None, words("01ABCD")),
         (
             &["-r", "007 is late"][..],
             Some(Resume::Latest),
@@ -1331,6 +1340,8 @@ fn a_lone_session_id_after_resume_is_not_sent_as_a_task() {
         &["run", "-r", "01KABC"][..],
         &["run", "--resume", "01kabc", "--json"][..],
         &["run", "-r", "01ARZ3NDEKTSV4RRFFQ69G5FAV"][..],
+        &["run", "01KABC", "-r"][..],
+        &["run", "-r", "-q", "01KABC"][..],
     ] {
         let error = parse_args(argv).unwrap_err();
         assert!(
@@ -1339,7 +1350,7 @@ fn a_lone_session_id_after_resume_is_not_sent_as_a_task() {
             error.problem
         );
         assert!(
-            error.hint.contains("write the task after it"),
+            error.hint.contains("write the id right after -r"),
             "{}",
             error.hint
         );
@@ -1349,7 +1360,11 @@ fn a_lone_session_id_after_resume_is_not_sent_as_a_task() {
 #[test]
 fn a_run_continues_one_session_with_one_task() {
     for (argv, said) in [
-        (&["run", "-r", "do", "it"][..], "run takes one task"),
+        // The id stands right after `-r`, so here it is a second task.
+        (
+            &["run", "-r", "-q", "01KABC", "do it"][..],
+            "run takes one task",
+        ),
         (
             &["run", "-r", "01ABC", "do", "it"][..],
             "run takes one task",

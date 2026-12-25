@@ -63,7 +63,10 @@ fn a_resume_with_only_children_is_pointed_at_their_ids() {
         cwd: "/work".to_owned(),
         only_children: false,
     };
-    assert_eq!(super::hint(&empty), "start one without --resume");
+    assert_eq!(
+        super::hint(&empty),
+        "start one without --resume; servo session ls --all shows every session"
+    );
 }
 
 /// A word that many titles hold would push the hint off the screen.

@@ -976,9 +976,10 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         limits: SpendLimits::default(),
         no_session: false,
     };
-    // The word right after a bare `-r`: the session when a task is given too, and
-    // otherwise the task.
+    // The word right after a `-r` with no `=`: the session when a task is given
+    // too, and otherwise the task.
     let mut after_resume = None;
+    let mut detached_resume = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
@@ -1090,13 +1091,9 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     ));
                 }
                 args.resume = Some(match parser.optional_value() {
-                    Some(value) => Resume::Id(value.into_string().map_err(|_| {
-                        Fail::new(
-                            "the session id has to be text",
-                            "it comes from servo session ls",
-                        )
-                    })?),
+                    Some(value) => Resume::Id(session_id(value)?),
                     None => {
+                        detached_resume = true;
                         after_resume = parser
                             .raw_args()?
                             .next_if(|word| !word.to_string_lossy().starts_with('-'));
@@ -1111,20 +1108,23 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         }
     }
     if let Some(word) = after_resume {
-        match (looks_like_id(&word), &args.task) {
-            (Some(id), Task::Missing) => {
-                return Err(Fail::new(
-                    format!("{id} looks like a session id, and there is no task for the session"),
-                    format!(
-                        "write the task after it, as servo run -r {id} <task>; if it is the task, \
-                         pipe it to servo run -r -"
-                    ),
-                ));
-            }
-            (Some(id), _) => args.resume = Some(Resume::Id(id)),
-            // Not an id, so it is the task, and the only one there may be.
-            (None, _) => set_task(&mut args.task, word)?,
+        match args.task {
+            Task::Missing => set_task(&mut args.task, word)?,
+            _ => args.resume = Some(Resume::Id(session_id(word)?)),
         }
+    }
+    if let Task::Text(word) = &args.task
+        && detached_resume
+        && args.resume == Some(Resume::Latest)
+        && looks_like_id(word)
+    {
+        return Err(Fail::new(
+            format!("{word} looks like a session id, and there is no task for the session"),
+            format!(
+                "write the id right after -r and then the task, as servo run -r {word} <task>; \
+                 if it is the task, pipe it to servo run -r -"
+            ),
+        ));
     }
     no_worktree_on_resume(args.resume.is_some(), &args.worktree)?;
     if args.resume.is_some() && args.no_session {
@@ -1160,18 +1160,24 @@ fn set_task(task: &mut Task, value: OsString) -> Result<(), Fail> {
     Ok(())
 }
 
-/// `word` when it has the shape of a session id or the start of one.
-///
-/// An id is a ULID, whose first digit stays `0` until the year 3084. Two characters
-/// are the fewest a person would copy, and one digit alone could be an answer.
-fn looks_like_id(word: &OsString) -> Option<String> {
-    let word = word.to_str()?;
+/// The session a run continues, which the store judges.
+fn session_id(value: OsString) -> Result<String, Fail> {
+    value.into_string().map_err(|_| {
+        Fail::new(
+            "the session id has to be text",
+            "it comes from servo session ls",
+        )
+    })
+}
+
+/// Whether `word` has the shape of a session id, or of enough of one that a person
+/// would copy it. An id is a ULID, and those made until the year 2039 start with `01`.
+fn looks_like_id(word: &str) -> bool {
     let base32 = |byte: u8| {
         byte.is_ascii_alphanumeric()
             && !matches!(byte.to_ascii_uppercase(), b'I' | b'L' | b'O' | b'U')
     };
-    ((2..=26).contains(&word.len()) && word.starts_with('0') && word.bytes().all(base32))
-        .then(|| word.to_owned())
+    (6..=26).contains(&word.len()) && word.starts_with("01") && word.bytes().all(base32)
 }
 
 /// The mode `--permissions` names.
@@ -2242,7 +2248,8 @@ Options:
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
       --effort LEVEL, --thinking LEVEL
                         Ask for a reasoning effort level the model supports
-  -r, --resume [<id>]   Continue a session: the id after a space or `=`, or the
+  -r, --resume [<id>]   Continue a session: the id right after it, when a task is
+                        given too, or after `=`. Without an id, the
                         latest one started in this checkout by a person, not a
                         child session (a child resumes by its id while the
                         session that started it is still stored)

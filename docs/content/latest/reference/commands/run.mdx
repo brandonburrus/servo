@@ -65,12 +65,23 @@ servo run -r 01K3TA "try the other approach"        # one session, by id
 servo run --resume=01K3TA "try the other approach"  # the same
 ```
 
-After a space, a word is the session only when a task is given too and the word
-has the shape of an id: 2 to 26 letters and digits that start with `0`, as every
-id does. Any other word is the task, sent to the latest session.
+After a space, the number of words decides. The word right after `-r` is the
+session when a task is given too. A single word is the task, sent to the latest
+session:
 
-An id with no task exits `2` and sends nothing, because it would otherwise reach
-the latest session as a prompt. To send such a word as the task, pipe it:
+| You type | Session | Task |
+|---|---|---|
+| `servo run -r "task"` | The latest | `task` |
+| `servo run "task" -r` | The latest | `task` |
+| `servo run -r <id> "task"` | `<id>` | `task` |
+| `servo run -r=<id> "task"` | `<id>` | `task` |
+| `servo run -r <id>` | None: exits `2` | |
+| `servo run -r -q <id> "task"` | None: exits `2` | |
+
+A single word that looks like an id exits `2` and sends nothing, because it would
+otherwise reach the latest session as a prompt. It looks like one when it starts
+with `01`, is 6 to 26 characters long, and has only the letters and digits ids
+use, in either case. To send such a word as the task, pipe it:
 `echo 01K3TA | servo run -r -`.
 
 `servo run` takes ids only. To open a session by the words of its title, use

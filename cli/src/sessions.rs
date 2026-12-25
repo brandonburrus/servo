@@ -118,7 +118,9 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         } => {
             "a child session is never the latest; resume one by its id, which servo session ls lists, while the session that started it is still stored"
         }
-        StoreError::NothingToResume { .. } => "start one without --resume",
+        StoreError::NothingToResume { .. } => {
+            "start one without --resume; servo session ls --all shows every session"
+        }
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Unsaved(_) => {
             "its sessions go when the run ends; servo session ls shows what is stored"
@@ -206,13 +208,16 @@ pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
 /// The refusal for words that several titles answer, which lists them so the next
 /// command can name one.
 fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
-    let headers = ["LAST-ACTIVITY", "TITLE", "ID"].map(str::to_owned).to_vec();
+    let headers = ["LAST-ACTIVITY", "DIR", "TITLE", "ID"]
+        .map(str::to_owned)
+        .to_vec();
     let rows = matched
         .iter()
         .take(CANDIDATES)
         .map(|meta| {
             let title = meta.title.clone().unwrap_or_default();
-            vec![stamp(&meta.updated_at), title, meta.id.to_string()]
+            let dir = meta.cwd.clone();
+            vec![stamp(&meta.updated_at), dir, title, meta.id.to_string()]
         })
         .collect();
     let mut problem = format!("{words:?} matches the titles of {} sessions", matched.len());
