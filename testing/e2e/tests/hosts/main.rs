@@ -71,7 +71,7 @@ impl Home {
     /// Run a command of the shell here, as in the terminal's build.
     fn servo_at(&self, folder: &Path, mock: &Mock, args: &[&str]) -> Output {
         harness::command_for("servo-fixture", self.path(), &mock.base_url())
-            .env("FIXTURE_HOSTS", "1")
+            .env("FIXTURE_COPIES", "1")
             .current_dir(folder)
             .args(args)
             .output()

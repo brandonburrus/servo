@@ -80,7 +80,7 @@ fn a_saved_session_takes_a_message_and_goes_on_by_itself() {
 
     // From a pipe, to the same process, and what comes of it is waited for.
     let mut sending = harness::command_for("servo-fixture", home.path(), &mock.base_url())
-        .env("FIXTURE_HOSTS", "1")
+        .env("FIXTURE_COPIES", "1")
         .args(["session", "send", &id, "-", "--wait"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -215,7 +215,7 @@ fn a_session_that_another_command_runs_is_neither_sent_to_nor_waited_for() {
         assert_eq!(refused.stdout, b"", "{refused:?}");
         // The agent of a session can do neither to any.
         let from_bash = harness::command_for("servo-fixture", home.path(), &mock.base_url())
-            .env("FIXTURE_HOSTS", "1")
+            .env("FIXTURE_COPIES", "1")
             .env("SERVO_BASH", "1")
             .args(args)
             .output()

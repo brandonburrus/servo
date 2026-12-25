@@ -26,8 +26,9 @@ each surface does is in `spec/tech/surfaces.md`.
 - **Plugin sets come from `plugins::register`**, never `PluginSet::load*`
   directly. `src/plugins.rs` holds the build's plugin list, in load order.
 - **A host is this program started as `servo-host`** (`src/host.rs`), a branch of
-  `dispatch` that no verb, page, or flag names. `servo run --detach` starts one. Only
-  `run_hosted` has a terminal's sessions use one, which only the end-to-end fixture calls.
+  `dispatch` that no verb, page, or flag names. Every session of a terminal has one, and
+  `servo run --detach` starts one. What opens and closes the session of a terminal is
+  `src/host/hosted.rs`; `run_in_process` is for tests alone.
 - **A host removes its file through `Manager::before_release`**, while it still has the
   session's lock. The next host of that session publishes as soon as the lock is free, so
   a file removed any later is that one's.

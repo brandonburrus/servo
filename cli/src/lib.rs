@@ -72,16 +72,27 @@ use verbs::{Load, Needs, Verb};
 /// a plugin command shim. A plugin in `plugins` whose id matches a shipped plugin
 /// replaces it in place; the rest are appended after the shipped plugins. This is
 /// a process entry point and installs its plugin list once per process.
+///
+/// Each session of a terminal runs in a process of its own, which is started from the
+/// program that calls this.
 pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
+    host::use_hosts();
+    run_in_process(program, plugins)
+}
+
+/// [`run`], with the sessions of a surface in its own process. For tests whose surface
+/// serves its session itself.
+#[doc(hidden)]
+pub fn run_in_process(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     plugins::install(program, plugins);
     dispatch(program, std::env::args_os())
 }
 
-/// [`run`], with each session of a terminal in a process of its own.
+/// Start the process of a session from this program itself, in place of a copy that no
+/// update changes. For tests, each of which has a home with no copy in it yet.
 #[doc(hidden)]
-pub fn run_hosted(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
-    host::use_hosts();
-    run(program, plugins)
+pub fn host_from_itself() {
+    host::from_itself();
 }
 
 /// Have a session's process end after `empty` once the session is empty and no surface shows

@@ -1,13 +1,14 @@
 //! Run one scenario against the real binary: start the mock, spawn `servo`,
 //! deliver signals, and check what was left behind.
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use servo_agent_core::host::ProgramCopies;
+use servo_agent_core::host::{HostFiles, ProgramCopies};
 
 use super::mock::Mock;
 use super::scenario::{Action, Expect, Name, ProcessExpect, Scenario, Since};
@@ -274,6 +275,55 @@ pub fn used_before(servo_home: &Path, program: &Path) {
     for program in [program, copy.path()] {
         let ran = Command::new(program).arg("--version").output();
         assert!(ran.expect("it runs").status.success());
+    }
+}
+
+/// The build to start in a terminal where a test asks for `name`, which is always the test
+/// build.
+///
+/// Each session of a terminal has a process of its own, and the shipped build starts that
+/// from a copy of itself in the Servo home. Every test has a new home, so on macOS each would
+/// wait for the check that [`used_before`] is about. The suite `hosts` has the flows with a
+/// copy, and one of the shipped build.
+///
+/// # Panics
+///
+/// If it is no build of `servo`.
+#[must_use]
+pub fn in_a_terminal(name: &str) -> PathBuf {
+    match name {
+        "servo" | "servo-fixture" => binary("servo-fixture"),
+        other => panic!("{other} has no terminal"),
+    }
+}
+
+/// The processes of the sessions in one Servo home. Dropping this kills those that are left,
+/// since a session goes on without the terminal that a test is done with.
+#[derive(Debug)]
+pub struct Hosts(PathBuf);
+
+impl Hosts {
+    /// Those of a program that has `variable` as its environment.
+    ///
+    /// # Panics
+    ///
+    /// If it has no home.
+    pub fn of(variable: impl Fn(&str) -> Option<OsString>) -> Self {
+        Self(match variable("SERVO_HOME") {
+            Some(home) => PathBuf::from(home),
+            None => Path::new(&variable("HOME").expect("a home")).join(".servo"),
+        })
+    }
+}
+
+impl Drop for Hosts {
+    fn drop(&mut self) {
+        for host in HostFiles::new(&self.0).list().unwrap_or_default().hosts {
+            let _ = Command::new("kill")
+                .args(["-KILL", &host.pid.to_string()])
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 }
 

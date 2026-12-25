@@ -393,3 +393,34 @@ fn a_sandboxed_command_cannot_connect_to_a_host() {
     home.stop_all();
     terminal.wait_for_exit();
 }
+
+/// The build that ships has no plugin of the tests, and runs its sessions from a copy.
+#[test]
+fn the_program_that_ships_opens_its_sessions_in_a_process_of_their_own() {
+    let home = Home::new();
+    let program = harness::binary("servo");
+    home.has_run(&program);
+    let mock = Mock::start(vec![says("The first answer."), says("The second answer.")]);
+    let open = |args: &[&str]| Terminal::of(&program, home.path(), &mock, args, |_| {});
+    let mut terminal = open(&["-p", "say something"]);
+    terminal.wait_for("The first answer.");
+    terminal.wait_until_idle();
+    let host = home.host();
+    let copies = home.servo().join("programs");
+    assert!(host.program.starts_with(&copies), "{:?}", host.program);
+    terminal.type_at("/detach\r");
+    assert_eq!(terminal.wait_for_exit(), 0, "{}", terminal.last_words());
+    assert!(runs(host.pid), "it goes on without a terminal");
+
+    let mut back = open(&["session", "resume", host.session.as_str()]);
+    back.wait_for("The first answer.");
+    back.wait_until_ready();
+    back.type_at("say more\r");
+    back.wait_for("The second answer.");
+    back.wait_until_idle();
+    assert_eq!(home.host().pid, host.pid);
+    back.type_at("/quit\r");
+    assert_eq!(back.wait_for_exit(), 0, "{}", back.last_words());
+    eventually("the host ended", || !runs(host.pid));
+    eventually("nothing is left", || home.nothing_runs());
+}

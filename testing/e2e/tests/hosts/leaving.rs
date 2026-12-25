@@ -185,7 +185,7 @@ fn a_person_leaves_a_session_at_work_comes_back_and_ends_it() {
     // One that runs in its terminal says why it cannot be left.
     let program = harness::binary("servo-fixture");
     let mut terminal = Terminal::of(&program, home.path(), &mock, &[], |command| {
-        command.env_remove("FIXTURE_HOSTS");
+        command.env("FIXTURE_IN_PROCESS", "1");
     });
     terminal.wait_until_ready();
     terminal.type_at("/detach\r");
@@ -284,7 +284,7 @@ fn quitting_after_a_refused_message_exits_alike_in_a_host_and_without_one() {
     for hosted in [false, true] {
         let mut terminal = Terminal::of(&program, home.path(), &mock, &[], |command| {
             if !hosted {
-                command.env_remove("FIXTURE_HOSTS");
+                command.env("FIXTURE_IN_PROCESS", "1");
             }
         });
         terminal.wait_until_ready();

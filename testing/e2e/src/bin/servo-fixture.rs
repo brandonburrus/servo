@@ -34,12 +34,15 @@ fn main() -> std::process::ExitCode {
         let millis = millis.parse().expect("a number of milliseconds");
         servo_agent::end_empty_after(std::time::Duration::from_millis(millis));
     }
-    let run = if std::env::var_os("FIXTURE_HOSTS").is_some() {
-        servo_agent::run_hosted
-    } else {
-        servo_agent::run
-    };
-    run("servo-fixture", plugins)
+    if std::env::var_os("FIXTURE_COPIES").is_none() {
+        servo_agent::host_from_itself();
+    }
+    // The surface over a connection serves its session itself.
+    let served = std::env::var_os("FIXTURE_CONNECTION").is_some();
+    if served || std::env::var_os("FIXTURE_IN_PROCESS").is_some() {
+        return servo_agent::run_in_process("servo-fixture", plugins);
+    }
+    servo_agent::run("servo-fixture", plugins)
 }
 
 /// A `tui` replacement that draws nothing: it opens the session bare `servo` would and

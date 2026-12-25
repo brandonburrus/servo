@@ -19,8 +19,6 @@ use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
 use servo_agent_e2e::common::screen::Screen;
 
-#[path = "tui/hosted.rs"]
-mod hosted;
 #[path = "tui/permissions.rs"]
 mod permissions;
 
@@ -65,8 +63,7 @@ struct Surface {
     raw: String,
     /// When it wrote last, as far as the test has read.
     wrote: Instant,
-    /// The processes that its sessions run in, if they do not run in its own.
-    _hosts: Option<hosted::Hosts>,
+    _hosts: harness::Hosts,
 }
 
 impl Surface {
@@ -136,11 +133,12 @@ impl Surface {
             })
             .expect("a pty");
 
-        let binary = hosted::binary(binary);
-        let mut command = CommandBuilder::new(harness::binary(binary));
+        let mut command = CommandBuilder::new(harness::in_a_terminal(binary));
         command.cwd(cwd);
         command.env_clear();
-        command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::iter::once(harness::notifiers()).chain(std::env::split_paths(&path));
+        command.env("PATH", std::env::join_paths(path).expect("a path"));
         command.env("HOME", home);
         command.env("TERM", "xterm-256color");
         command.env("SERVO_MODEL", "mock/scenario");
@@ -150,7 +148,7 @@ impl Surface {
         // No test reaches models.dev: a model the config gives no window is unknown.
         command.env("SERVO_MODELS_DEV_URL", "");
         env(&mut command);
-        let hosts = hosted::Hosts::of(&mut command);
+        let hosts = harness::Hosts::of(|name| command.get_env(name).map(ToOwned::to_owned));
         for arg in args {
             command.arg(*arg);
         }

@@ -17,7 +17,7 @@ struct Waiting(Child, BufReader<ChildStderr>, String);
 impl Waiting {
     fn start(home: &Home, mock: &Mock, id: &str, args: &[&str]) -> Self {
         let mut child = harness::command_for("servo-fixture", home.path(), &mock.base_url())
-            .env("FIXTURE_HOSTS", "1")
+            .env("FIXTURE_COPIES", "1")
             .args([&["session", "wait", id], args].concat())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -98,7 +98,7 @@ fn a_window_that_is_closed_ends_a_session_without_a_host() {
     }]);
     let program = harness::binary("servo-fixture");
     let mut terminal = Terminal::of(&program, home.path(), &mock, &[], |command| {
-        command.env_remove("FIXTURE_HOSTS");
+        command.env("FIXTURE_IN_PROCESS", "1");
     });
     terminal.wait_until_ready();
     terminal.type_at("count for me\r");

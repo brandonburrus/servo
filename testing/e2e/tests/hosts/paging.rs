@@ -93,7 +93,7 @@ fn resumed(home: &Home, mock: &Mock, id: &str, hosted: bool) -> Terminal {
     let resume = ["session", "resume", id];
     let mut terminal = Terminal::of(&program, home.path(), mock, &resume, |command| {
         if !hosted {
-            command.env_remove("FIXTURE_HOSTS");
+            command.env("FIXTURE_IN_PROCESS", "1");
         }
     });
     terminal.wait_for(&newest());

@@ -26,7 +26,9 @@ use std::time::Duration;
 use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
 use servo_agent_core::NotifyDetached;
 use servo_agent_core::connection::{Attendance, Listener, Server, socket_path};
-use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, ProgramCopies};
+use servo_agent_core::host::{
+    HostFile, HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy,
+};
 use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
@@ -66,6 +68,40 @@ static HOSTS: AtomicBool = AtomicBool::new(false);
 /// Open the sessions of a terminal in hosts from here on.
 pub(crate) fn use_hosts() {
     HOSTS.store(true, Ordering::Relaxed);
+}
+
+/// Whether hosts run from the program itself, in place of a copy of it.
+static FROM_ITSELF: AtomicBool = AtomicBool::new(false);
+
+/// Have hosts run from the program itself from here on.
+pub(crate) fn from_itself() {
+    FROM_ITSELF.store(true, Ordering::Relaxed);
+}
+
+/// What a host runs from.
+struct Runs {
+    program: PathBuf,
+    /// Not cleared away as unused for as long as somebody has this.
+    _copy: Option<ProgramCopy>,
+}
+
+impl Runs {
+    /// A copy of `program` in `home` that no update changes. `what` says what went wrong when
+    /// there can be none.
+    async fn from(home: &Path, program: PathBuf, what: &'static str) -> Result<Self, Fail> {
+        if FROM_ITSELF.load(Ordering::Relaxed) {
+            return Ok(Self {
+                program,
+                _copy: None,
+            });
+        }
+        let copies = ProgramCopies::new(home);
+        let copy = blocking(what, move || copies.prepare(&program, SERVO_VERSION)).await?;
+        Ok(Self {
+            program: copy.path().to_path_buf(),
+            _copy: Some(copy),
+        })
+    }
 }
 
 /// How long an empty session that no surface shows stays, where that is not the usual time.
@@ -146,17 +182,11 @@ fn failure(what: &str, why: &dyn std::fmt::Display) -> Fail {
 async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let home = sessions::home()?;
     // Held to the end, so that no other process clears it away as unused.
+    let program = std::env::current_exe()
+        .map_err(|error| failure("the session's process could not find its program", &error))?;
+    let what = "the session's process could not keep its program";
+    let runs = Runs::from(&home, program, what).await?;
     let copies = ProgramCopies::new(&home);
-    let program = {
-        let copies = copies.clone();
-        let program = std::env::current_exe()
-            .map_err(|error| failure("the session's process could not find its program", &error))?;
-        blocking(
-            "the session's process could not keep its program",
-            move || copies.prepare(&program, SERVO_VERSION),
-        )
-        .await?
-    };
     let Some((manager, opened, task)) = open(start).await? else {
         return Ok(Some(Answer::Locked));
     };
@@ -173,7 +203,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     }
     let host = Arc::new(Host {
         home,
-        program: program.path().to_path_buf(),
+        program: runs.program.clone(),
         manager,
         stop,
     });
@@ -285,7 +315,7 @@ fn staying(
 /// What every session of this process is served with.
 struct Host {
     home: PathBuf,
-    /// The copy of the program that this process keeps.
+    /// What this process runs from.
     program: PathBuf,
     manager: Arc<Manager>,
     /// Cancelled by a signal to stop. For a moment there can be two sessions, and it is for

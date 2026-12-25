@@ -71,7 +71,7 @@ impl Terminal {
         }
         command.cwd(home);
         command.env("TERM", "xterm-256color");
-        command.env("FIXTURE_HOSTS", "1");
+        command.env("FIXTURE_COPIES", "1");
         adjust(&mut command);
         command.args(args);
         let child = pair.slave.spawn_command(command).expect("it starts");

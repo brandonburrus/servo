@@ -241,7 +241,7 @@ fn a_command_of_the_agent_cannot_stop_a_session() {
     let (mut terminal, host) = answered(&home, &mock, home.path());
     let from_bash = |args: &[&str]| {
         harness::command_for("servo-fixture", home.path(), &mock.base_url())
-            .env("FIXTURE_HOSTS", "1")
+            .env("FIXTURE_COPIES", "1")
             .env("SERVO_BASH", "1")
             .args(args)
             .output()

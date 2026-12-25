@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
-use servo_agent_core::host::{HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy};
+use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{
     ConfigOverride, ProjectConfigPolicy, ProjectWalk, SessionStore, StoreError,
 };
@@ -20,7 +20,7 @@ use tokio::sync::OnceCell;
 use tokio::time::timeout;
 
 use super::start::{Asked, Launched, Start, launch};
-use super::{NAME, blocking};
+use super::{NAME, Runs, blocking};
 use crate::args::Fail;
 use crate::manager::failed;
 use crate::version::VERSION as SERVO_VERSION;
@@ -49,7 +49,7 @@ pub(crate) struct Hosts {
     client: ClientKind,
     /// The program a host is started from, by way of a copy that no update changes.
     program: PathBuf,
-    copy: OnceCell<ProgramCopy>,
+    runs: OnceCell<Runs>,
     patience: Duration,
 }
 
@@ -75,7 +75,7 @@ impl Hosts {
             home,
             client: ClientKind::Surface,
             program,
-            copy: OnceCell::new(),
+            runs: OnceCell::new(),
             patience: PATIENCE,
         }
     }
@@ -230,15 +230,9 @@ impl Hosts {
 
     /// Start a host, and wait up to `limit` for what it answers.
     async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
-        let copy = self.copy.get_or_try_init(|| async {
-            let (copies, program) = (ProgramCopies::new(&self.home), self.program.clone());
-            blocking(
-                "the program of the session's process could not be prepared",
-                move || copies.prepare(&program, SERVO_VERSION),
-            )
-            .await
-        });
-        let mut host = Command::new(copy.await?.path());
+        let what = "the program of the session's process could not be prepared";
+        let runs = || Runs::from(&self.home, self.program.clone(), what);
+        let mut host = Command::new(&self.runs.get_or_try_init(runs).await?.program);
         host.arg0(NAME);
         // It moves to the folder of its session, and these must not move with it.
         for (name, path) in servo_paths::relative(|name| std::env::var_os(name)) {
