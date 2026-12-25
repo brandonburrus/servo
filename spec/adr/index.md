@@ -28,7 +28,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Accepted, amended by 0016, 0024, 0029, 0042, 0081 | 2026-12-17 |
 | 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Accepted, amended by 0018, 0025, 0034, 0056, 0078, 0079, 0080, 0087 | 2026-12-14 |
 | 0016 | [Publish the sandbox plugin](0016-publish-the-sandbox-plugin.md) | Accepted, amended by 0020, 0024, 0026, 0029, 0042 | 2026-12-17 |
-| 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Accepted, amends 0011, amended by 0028, 0040, 0043, 0072, 0093 | 2026-12-17 |
+| 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Accepted, amends 0011, amended by 0028, 0040, 0043, 0072, 0093, 0095 | 2026-12-17 |
 | 0018 | [The executor detects denials, and the core tool path asks and reruns](0018-sandbox-escalation-in-the-tool-path.md) | Accepted, amends 0007, 0015, amended by 0030, 0054 | 2026-12-17 |
 | 0019 | [Model-managed context is committed edits applied by an SDK policy, selected by manifest priority](0019-model-managed-context-by-edits-and-priority-selection.md) | Accepted, amended by 0046, 0066 | 2026-12-17 |
 | 0020 | [Publish the context and compaction plugins](0020-publish-the-context-and-compaction-plugins.md) | Accepted, amends 0013, amended by 0026, 0028, 0029, 0042, 0046 | 2026-12-17 |
@@ -54,7 +54,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Accepted, amends 0013, 0017, 0038, amended by 0090 | 2026-12-21 |
 | 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Accepted, amends 0011, amended by 0053 | 2026-12-18 |
 | 0042 | [The workspace manifests define the published crate set](0042-published-set-from-manifests.md) | Accepted | 2026-12-20 |
-| 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056, 0065, 0072 | 2026-12-21 |
+| 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056, 0065, 0072, 0095 | 2026-12-21 |
 | 0044 | [Hooks stage changes on a scratch copy, and gating points fail closed](0044-hook-fault-policy-and-staged-events.md) | Accepted, amends 0003, 0029, 0034, amended by 0046 | 2026-12-21 |
 | 0045 | [Triage of the unverified review leads](0045-unverified-review-leads-triage.md) | Accepted, amended by 0049 | 2026-12-21 |
 | 0046 | [Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors](0046-typed-plugin-contract-and-host-only-sdk-surface.md) | Accepted, amends 0003, 0019, 0024, 0031, 0044, amended by 0051, 0052 | 2026-12-21 |
@@ -79,7 +79,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0065 | [The trust fingerprint leaves out the repository's own linked worktrees](0065-trust-walk-skips-linked-worktrees.md) | Accepted, amends 0043 | 2026-12-23 |
 | 0066 | [Compaction keeps the conversation and asks the summarizer directly](0066-compaction-keeps-the-conversation.md) | Accepted, amends 0019, 0029 | 2026-12-23 |
 | 0070 | [A mermaid diagram is drawn only when every label survives](0070-mermaid-drawn-or-shown-as-source.md) | Accepted | 2026-12-23 |
-| 0072 | [A linked worktree inherits its trusted checkout's trust](0072-linked-worktrees-inherit-trust.md) | Accepted, amends 0017, 0028, 0043 | 2026-12-23 |
+| 0072 | [A linked worktree inherits its trusted checkout's trust](0072-linked-worktrees-inherit-trust.md) | Accepted, amends 0017, 0028, 0043, amended by 0095 | 2026-12-23 |
 | 0073 | [A confirmed worktree removal may discard uncommitted work, including the session's own worktree](0073-confirmed-forced-worktree-removal.md) | Accepted, amends 0028, amended by 0094 | 2026-12-23 |
 | 0074 | [A person's command carries no agent marker, and the session learns by name a secret the CLI prints](0074-person-commands-and-learned-secrets.md) | Accepted, amends 0030, amended by 0054, 0078 | 2026-12-23 |
 | 0075 | [The manual is built into the binary from the site's own pages](0075-the-manual-is-built-in.md) | Accepted | 2026-12-23 |
@@ -101,3 +101,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0092 | [A session is found from anywhere in its checkout](0092-a-session-is-found-from-its-checkout.md) | Accepted, amends 0027 | 2026-12-24 |
 | 0093 | [A headless run can be trusted without saving it](0093-a-run-can-be-trusted-without-saving-it.md) | Accepted, amends 0017 | 2026-12-24 |
 | 0094 | [A closed session can be given another folder](0094-a-closed-session-can-be-moved.md) | Accepted, amends 0028, 0073 | 2026-12-24 |
+| 0095 | [The terminal draws before the project is trusted, and a start decides trust once](0095-draw-before-trust.md) | Accepted, amends 0017, 0043, 0072 | 2026-12-24 |
