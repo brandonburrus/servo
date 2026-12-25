@@ -1,0 +1,132 @@
+---
+title: servo trust
+description: "Inspect, grant, and revoke project trust for the current repository root."
+order: 41
+---
+
+`servo trust` manages the user trust decision for the current project. A trust
+identity is the canonical local project root (symlinks resolved, nearest
+ancestor with `.git`, or the canonical working directory outside a repository)
+plus a SHA-256 digest of the `.servo.json`, `SKILL.md`, and
+[agent definition](/reference/built-in-plugins/agents/#definition-files) files
+below it, excluding `.git`, so editing the project's config, skills, or agent
+definitions requires a new grant. It is stored outside config in `$SERVO_HOME/trust.json`
+(`~/.servo/trust.json` when `SERVO_HOME` is unset).
+
+## Synopsis
+
+```text
+servo trust [status [--json] | grant | revoke]
+```
+
+Without a subcommand it prints status, the same as `servo trust status`.
+
+## `servo trust status [--json]`
+
+Prints the canonical project root and whether it is trusted:
+
+```text
+Project: /path/to/project
+Trusted: yes
+```
+
+In a worktree the second line can also read `Trusted: yes, inherited from
+/path/to/project`, or name what keeps it untrusted:
+
+```text
+Trusted: no (it is a worktree of /path/to/project, but .servo.json differs there)
+```
+
+`--json` prints one object: `{"root":"/path/to/project","trusted":true}`.
+
+## `servo trust grant`
+
+Records the current project root and its current content digest in the trust
+store and prints `Trusted /path/to/project.`; granting an already trusted root
+with the same content says so and still exits 0. Trusting a project lets its
+`.servo.json` set plugin/built-in entries. Security-owned keys (provider
+endpoints and credentials, sandbox, telemetry, logging, `bash.env_strip`,
+host-owned plugin controls, `experimental`, and `trust.*`) remain user-only even
+for a trusted project.
+
+The store is versioned JSON (`version: 2`, sorted `trusted` entries of `root` and
+`content_sha256`, plus an optional sorted `approvals` array of
+`{root, plugin, entry, definition_sha256}` omitted when empty) and is written atomically
+with owner-only permissions. Each approval's root must be in `trusted`, its digest is 64
+lowercase hex, and it applies only while the root is trusted for its current content.
+Granting trust retains existing approvals for the root; grants do not approve servers.
+A missing store trusts nothing. A version 1 store is read without error but grants
+nothing until each project is granted again. A corrupt or unknown-version store,
+invalid or unknown approval fields, or an unapproved root is reported only when trust
+is consulted, for a headless project with gated config keys or before the TUI asks its
+startup trust question.
+
+## `servo trust revoke`
+
+Removes the current project root and its approvals from the store, whatever content it
+was granted for. Revoking a root that was not trusted says so and exits 0. In a
+worktree that inherits trust it says so and names the checkout to revoke.
+
+## Worktrees
+
+A linked worktree with no grant of its own is trusted when:
+
+- its repository's main checkout is trusted for its current files;
+- every `.servo.json`, `SKILL.md`, and agent definition in the worktree is at the
+  same path in that checkout, with the same contents.
+
+Files only the main checkout has, such as a skill inside an ignored dependency,
+do not matter. Settings that exist only there do not apply in the worktree.
+
+The worktree takes the answer from the main checkout every time, so revoking or
+changing the checkout ends it.
+
+Such a worktree also has the main checkout's MCP server approvals, so a server you
+approved there starts in the worktree too. An approval covers the server's
+definition, not the files it runs: a worktree made from someone else's branch
+runs that branch's copy of any script in the repository that an approved server
+points to, as long as the trust files match.
+
+`servo mcp approve` in such a worktree gives it a grant of its own, because an
+approval is recorded for a trusted root. That worktree then stays trusted, with
+what you approved there, after the main checkout is revoked or changes. Run
+`servo trust revoke` in the worktree to end it.
+
+A repository made with `git init --separate-git-dir` does not record where its
+main checkout is, so its worktrees are trusted on their own.
+
+## Prompts and denial
+
+Headless runs (`servo run`) never prompt: an untrusted project whose config sets
+gated keys exits 2 with an error naming the root and keys and a hint to run
+`servo trust grant`.
+
+Bare `servo` asks inside the TUI before opening a session: a question box
+replaces the prompt field and offers `Trust` and `Decline` (`j`/`k` or the arrow
+keys move, Enter or Space chooses, and Esc or Ctrl-C declines). It asks for any
+untrusted project workspace (a repository or a directory with project config),
+even when the config sets no gated keys. Accepting records the root and its
+current content digest and loads the project's config; the answer re-checks the
+content and refuses the grant if it changed while the question was open.
+Declining follows the user-only `trust.deny_behavior`:
+
+- `quit` (default): exit without starting a session.
+- `no_config`: start with every layer of the untrusted project's config skipped
+  and a visible notice naming its keys.
+
+A child session inherits the parent surface's policy and never prompts on its
+own. Security-key violations remain hard errors regardless of trust or deny
+behavior.
+
+## Agent access
+
+`servo trust` changes a person's trust decision, so it is hidden from the root
+help and refused under a bash tool call (`SERVO_BASH`). `SERVO_BASH` is an
+implicit guardrail, not a security boundary; the real boundary is ownership and
+permissions on the trust store.
+
+## Related
+
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
+- [config.json reference](/reference/configuration/config-json/)
+- [servo secret](/reference/commands/secret/)
