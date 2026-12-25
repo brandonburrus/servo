@@ -35,6 +35,13 @@ if you moved or removed it.
 The prompt continues the earlier conversation, with its next message becoming
 the next turn.
 
+A session comes back on the model, reasoning effort, and permission mode it last
+used. Name others to change them:
+
+```sh
+servo -r "login test" -m openai/gpt-6.2-sol --effort high
+```
+
 ## Run one-shot tasks against a session
 
 `servo run` resumes without opening the terminal interface:

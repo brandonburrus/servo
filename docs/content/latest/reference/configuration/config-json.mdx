@@ -21,7 +21,7 @@ Later layers override earlier ones, key by key:
 | 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` and `permissions` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
 | 4 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
-| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|manual` on `servo run`; `--permissions` on bare `servo` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
+| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|manual` on `servo run`; the model, effort, and permission options on bare `servo` and `servo session resume` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo` for
 config, sessions, history, logs, the project trust store (`trust.json`), user
@@ -1231,7 +1231,7 @@ reasoning effort list and default. Credential values (environment variables or
 keychain secrets) are resolved only on first use, so an unset variable or locked
 keychain does not block startup.
 
-`servo run --effort` validates the requested level against the resolved model
+`--effort` validates the requested level against the resolved model
 before the session is built. `servo session inspect --system-prompt` and
 `servo plugin ls` load config with the model and key checks relaxed, so they can
 report what the build would assemble without a configured provider.

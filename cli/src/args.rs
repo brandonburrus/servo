@@ -302,6 +302,12 @@ pub(crate) struct TerminalArgs {
     pub resume: Option<Reopen>,
     /// `--permissions`: what happens to a command no entry decides.
     pub permissions: Option<PermissionMode>,
+    /// `-m`: the model to work on, in place of the configured or stored one.
+    pub model: Option<String>,
+    /// `--effort`: the reasoning level to work at.
+    pub effort: Option<ReasoningEffort>,
+    /// `--worktree[=<name>]` or `--no-worktree`, for a new session.
+    pub worktree: WorktreeChoice,
 }
 
 /// Which stored session the terminal brings back.
@@ -599,6 +605,27 @@ impl fmt::Display for Fail {
 }
 
 impl Fail {
+    /// The failure [`Fail::message`] wrote as one line, or `hint` when `text` has no
+    /// hint of its own. A hint may hold brackets, so the last one opened is not
+    /// always where it starts.
+    pub(crate) fn read(text: &str, hint: &str) -> Self {
+        let mut depth = 0_i32;
+        let opens = text.char_indices().rev().find(|(_, letter)| {
+            depth += match letter {
+                ')' => 1,
+                '(' => -1,
+                _ => 0,
+            };
+            depth == 0
+        });
+        match opens {
+            Some((at, _)) if text.ends_with(')') && text[..at].ends_with(' ') => {
+                Self::new(&text[..at - 1], &text[at + 1..text.len() - 1])
+            }
+            _ => Self::new(text, hint),
+        }
+    }
+
     /// The same failure with more said after its hint.
     pub(crate) fn hint_more(mut self, more: &str) -> Self {
         self.hint.push_str(more);
@@ -652,6 +679,7 @@ pub(crate) fn parse_invocation(
     let mut cwd = None;
     let (command, verb) = loop {
         let Some(arg) = parser.next()? else {
+            no_worktree_on_resume(terminal.resume.is_some(), &terminal.worktree)?;
             break (Command::Tui(terminal), &verbs::BARE);
         };
         match arg {
@@ -664,6 +692,22 @@ pub(crate) fn parse_invocation(
             Long("permissions") => {
                 terminal.permissions = Some(permission_mode(&mut parser)?);
                 about_session.get_or_insert(("--permissions", "--permissions manual"));
+            }
+            Short('m') | Long("model") => {
+                terminal.model = Some(model_name(&mut parser)?);
+                about_session.get_or_insert(("--model", "--model <model>"));
+            }
+            Long("effort") | Long("thinking") => {
+                set_effort(&mut terminal.effort, &mut parser)?;
+                about_session.get_or_insert(("--effort", "--effort <level>"));
+            }
+            Long("worktree") => {
+                new_worktree(&mut terminal.worktree, &mut parser)?;
+                about_session.get_or_insert(("--worktree", "--worktree"));
+            }
+            Long("no-worktree") => {
+                no_worktree(&mut terminal.worktree)?;
+                about_session.get_or_insert(("--no-worktree", "--no-worktree"));
             }
             Long("cwd") => set_cwd(&mut cwd, &mut parser)?,
             Short('c') => {
@@ -991,34 +1035,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     }
                 }
             }
-            Long("effort") | Long("thinking") => {
-                let value = parser.value()?.into_string().map_err(|_| {
-                    Fail::new(
-                        "--effort takes a level",
-                        "pass one of the model's reasoning effort levels",
-                    )
-                })?;
-                let effort = ReasoningEffort::parse(&value).map_err(|error| {
-                    Fail::new(
-                        format!(
-                            "--effort {value} is not a reasoning level: {}",
-                            error.message()
-                        ),
-                        "pass a single level name, such as low, medium, or high",
-                    )
-                })?;
-                if let Some(existing) = &args.effort
-                    && existing != &effort
-                {
-                    return Err(Fail::new(
-                        format!(
-                            "conflicting reasoning efforts were given: {existing} and {effort}"
-                        ),
-                        "pass --effort or --thinking only once",
-                    ));
-                }
-                args.effort = Some(effort);
-            }
+            Long("effort") | Long("thinking") => set_effort(&mut args.effort, parser)?,
             Long("approve") => {
                 let value = parser.value()?.into_string().ok();
                 let policy = value
@@ -1046,12 +1063,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             }
             Long("no-stream") => args.no_stream = true,
             Long("json") => args.json = true,
-            Short('m') | Long("model") => {
-                let value = parser.value()?.into_string().map_err(|_| {
-                    Fail::new("--model takes text", "use provider/model, or just model")
-                })?;
-                args.model = Some(value);
-            }
+            Short('m') | Long("model") => args.model = Some(model_name(parser)?),
             Long("agent") => {
                 let value = parser.value()?.into_string().map_err(|_| {
                     Fail::new("--agent takes text", "use the name of an agent definition")
@@ -1086,28 +1098,8 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     }
                 });
             }
-            Long("worktree") => {
-                if args.worktree == WorktreeChoice::Off {
-                    return Err(worktree_conflict());
-                }
-                // On `=` only: the word after the flag is the task.
-                let name = match parser.optional_value() {
-                    Some(value) => Some(value.into_string().map_err(|_| {
-                        Fail::new(
-                            "the worktree name has to be text",
-                            "use lowercase letters, digits, ., _, and -",
-                        )
-                    })?),
-                    None => None,
-                };
-                args.worktree = WorktreeChoice::New(name);
-            }
-            Long("no-worktree") => {
-                if matches!(args.worktree, WorktreeChoice::New(_)) {
-                    return Err(worktree_conflict());
-                }
-                args.worktree = WorktreeChoice::Off;
-            }
+            Long("worktree") => new_worktree(&mut args.worktree, parser)?,
+            Long("no-worktree") => no_worktree(&mut args.worktree)?,
             Value(value) => set_task(&mut args.task, value)?,
             other => return Err(other.unexpected().into()),
         }
@@ -1128,12 +1120,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             (None, _) => set_task(&mut args.task, word)?,
         }
     }
-    if args.resume.is_some() && matches!(args.worktree, WorktreeChoice::New(_)) {
-        return Err(Fail::new(
-            "--worktree cannot be used with --resume",
-            "a resumed session keeps the directory it was started in; drop --worktree",
-        ));
-    }
+    no_worktree_on_resume(args.resume.is_some(), &args.worktree)?;
     if args.resume.is_some() && args.no_session {
         return Err(Fail::new(
             "--no-session cannot be used with --resume",
@@ -1195,6 +1182,83 @@ fn permission_mode(parser: &mut lexopt::Parser) -> Result<PermissionMode, Fail> 
         })
 }
 
+/// Read the model after `-m`.
+fn model_name(parser: &mut lexopt::Parser) -> Result<String, Fail> {
+    parser
+        .value()?
+        .into_string()
+        .map_err(|_| Fail::new("--model takes text", "use provider/model, or just model"))
+}
+
+/// Read the level after `--effort`, which may be repeated but not contradicted.
+fn set_effort(
+    effort: &mut Option<ReasoningEffort>,
+    parser: &mut lexopt::Parser,
+) -> Result<(), Fail> {
+    let value = parser.value()?.into_string().map_err(|_| {
+        Fail::new(
+            "--effort takes a level",
+            "pass one of the model's reasoning effort levels",
+        )
+    })?;
+    let given = ReasoningEffort::parse(&value).map_err(|error| {
+        Fail::new(
+            format!(
+                "--effort {value} is not a reasoning level: {}",
+                error.message()
+            ),
+            "pass a single level name, such as low, medium, or high",
+        )
+    })?;
+    if let Some(existing) = effort
+        && *existing != given
+    {
+        return Err(Fail::new(
+            format!("conflicting reasoning efforts were given: {existing} and {given}"),
+            "pass --effort or --thinking only once",
+        ));
+    }
+    *effort = Some(given);
+    Ok(())
+}
+
+/// Read `--worktree[=<name>]`. A name comes on `=` only: the word after the flag is
+/// a task.
+fn new_worktree(choice: &mut WorktreeChoice, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    if *choice == WorktreeChoice::Off {
+        return Err(worktree_conflict());
+    }
+    let name = match parser.optional_value() {
+        Some(value) => Some(value.into_string().map_err(|_| {
+            Fail::new(
+                "the worktree name has to be text",
+                "use lowercase letters, digits, ., _, and -",
+            )
+        })?),
+        None => None,
+    };
+    *choice = WorktreeChoice::New(name);
+    Ok(())
+}
+
+fn no_worktree(choice: &mut WorktreeChoice) -> Result<(), Fail> {
+    if matches!(choice, WorktreeChoice::New(_)) {
+        return Err(worktree_conflict());
+    }
+    *choice = WorktreeChoice::Off;
+    Ok(())
+}
+
+fn no_worktree_on_resume(resuming: bool, choice: &WorktreeChoice) -> Result<(), Fail> {
+    if resuming && matches!(choice, WorktreeChoice::New(_)) {
+        return Err(Fail::new(
+            "--worktree cannot be used with --resume",
+            "a resumed session keeps the directory it was started in; drop --worktree",
+        ));
+    }
+    Ok(())
+}
+
 /// The refusal for asking for a worktree and for none in one run.
 fn worktree_conflict() -> Fail {
     Fail::new(
@@ -1220,9 +1284,15 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
 pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut resume = None;
+    let mut terminal = TerminalArgs::default();
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionResume)),
+            Long("permissions") => terminal.permissions = Some(permission_mode(parser)?),
+            Short('m') | Long("model") => terminal.model = Some(model_name(parser)?),
+            Long("effort") | Long("thinking") => set_effort(&mut terminal.effort, parser)?,
+            Long("worktree") => new_worktree(&mut terminal.worktree, parser)?,
+            Long("no-worktree") => no_worktree(&mut terminal.worktree)?,
             Value(value) => {
                 if resume.is_some() {
                     return Err(Fail::new(
@@ -1235,10 +1305,9 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Session(SessionArgs::Resume(TerminalArgs {
-        resume: Some(resume.unwrap_or(Reopen::Latest)),
-        ..TerminalArgs::default()
-    })))
+    no_worktree_on_resume(true, &terminal.worktree)?;
+    terminal.resume = Some(resume.unwrap_or(Reopen::Latest));
+    Ok(Command::Session(SessionArgs::Resume(terminal)))
 }
 
 /// `servo session fork <id> [--at <turn>]`.
@@ -1922,7 +1991,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
             // The index stays a list of what this caller can actually invoke.
             let text = hide_denied_commands(text, topic);
             match topic {
-                HelpTopic::Root => without_options(&text, &["-c", "-r", "--permissions"])
+                HelpTopic::Root => without_options(&text, &ROOT_FOR_A_PERSON)
                     .replace("List, enable, or disable plugins", "List plugins")
                     .replace(
                         "List, add, or remove MCP servers, or log in to one",
@@ -1992,6 +2061,17 @@ fn hide_denied_commands(text: &str, topic: HelpTopic) -> String {
     kept
 }
 
+/// The options of bare `servo` that only a person can use.
+const ROOT_FOR_A_PERSON: [&str; 7] = [
+    "-c",
+    "-r",
+    "-m",
+    "--permissions",
+    "--effort",
+    "--worktree",
+    "--no-worktree",
+];
+
 /// Where a help page puts an option that has no short form.
 const LONG_ONLY_INDENT: usize = 6;
 
@@ -2053,6 +2133,15 @@ Options:
       --permissions <mode>
                          With no command: start the session in permission mode
                          `all` or `manual`
+  -m, --model <model>    With no command: work on this model, as provider/model or
+                         just model
+      --effort <level>   With no command: work at this reasoning level, one the
+                         model supports; --thinking is the same
+      --worktree[=<name>]
+                         With no command: work in a new git worktree on branch
+                         `<prefix>/<name>`, which is random without a name
+      --no-worktree      With no command: work in this directory even when
+                         worktree.auto is on
   -h, --help             Show this text, or the one for a command
   -V, --version          Print the version and the build target
 
@@ -2205,7 +2294,7 @@ Options:
 ";
 
 pub(crate) const SESSION_RESUME_HELP: &str = "\
-Usage: servo session resume [<session>]
+Usage: servo session resume [options] [<session>]
 
 Resume a session in the terminal, keeping its transcript. `servo --resume` is the
 same operation.
@@ -2215,6 +2304,13 @@ Arguments:
                prints it; or words from the title of a session in this repository,
                its worktrees included. Without it, the latest session a person
                started in this checkout, or in this directory outside git
+
+Options:
+  -m, --model <model>     Continue on this model instead of the stored one
+      --effort <level>    Continue at this reasoning level, one the model supports;
+                          --thinking is the same
+      --permissions <mode>
+                          Continue in permission mode `all` or `manual`
 
 Words that name several sessions list them and exit 2; a child session resumes by
 its id while the session that started it is still stored.

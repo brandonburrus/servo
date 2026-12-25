@@ -45,6 +45,9 @@ pub struct Opened {
     /// manager itself, because the surface that asked is the one that knows where
     /// a warning can be seen without wrecking its layout.
     pub warnings: Vec<Warning>,
+    /// Where the session works, when that is not the directory it was asked for: the
+    /// worktree made for it. Nothing is wrong, so a frontend shows these plainly.
+    pub notes: Vec<String>,
 }
 
 impl Opened {
@@ -54,10 +57,14 @@ impl Opened {
         Self {
             session,
             warnings: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
-    with_fields!(with_warnings => warnings: Vec<Warning>);
+    with_fields!(
+        with_warnings => warnings: Vec<Warning>,
+        with_notes => notes: Vec<String>,
+    );
 }
 
 impl fmt::Debug for Opened {

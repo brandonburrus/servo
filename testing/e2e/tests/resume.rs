@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use serde_json::json;
 use servo_agent_e2e::common::agents::{Workspace, says};
 use servo_agent_e2e::common::mock::Mock;
 
@@ -138,4 +139,72 @@ fn a_run_works_in_the_folder_it_is_given_with_the_callers_files() {
 
     let named = work.servo(&mock, &["--cwd", project, "-r", "parser"]);
     assert_eq!(named.status.code(), Some(2), "{named:?}");
+}
+
+/// The options a run takes about its session mean the same in the terminal, for a new
+/// session and for one brought back.
+#[test]
+fn a_terminal_session_starts_and_resumes_on_what_the_command_line_asks() {
+    let work = Workspace::repo();
+    work.configure(&json!({
+        "providers": { "mock": { "capabilities": {
+            "reasoning": { "efforts": ["low", "high"] }
+        } } }
+    }));
+    let mock = Mock::start(vec![says("The parser is fixed."), says("The tests pass.")]);
+    work.succeeds(&mock, &["trust", "grant"]);
+
+    let mut fresh = work.terminal(
+        &mock,
+        &["-m", "mock/chosen", "--effort", "high", "--worktree=fix"],
+    );
+    fresh.wait_for("Working in worktree");
+    fresh.enter("repair the parser");
+    fresh.wait_for("The parser is fixed.");
+    fresh.kill();
+    let created = work.log_of("repair the parser")[0].clone();
+    assert_eq!(created["cwd"], work.worktree("fix").to_str().expect("utf8"));
+
+    let mut resumed = work.terminal(
+        &mock,
+        &[
+            "session",
+            "resume",
+            "parser",
+            "-m",
+            "mock/other",
+            "--effort",
+            "low",
+            "--permissions",
+            "manual",
+        ],
+    );
+    resumed.wait_for("The parser is fixed.");
+    resumed.enter("run the tests");
+    resumed.wait_for("The tests pass.");
+
+    let sent: Vec<_> = mock
+        .requests()
+        .iter()
+        .map(|request| {
+            (
+                request["model"].clone(),
+                request["reasoning_effort"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (json!("chosen"), json!("high")),
+            (json!("other"), json!("low"))
+        ]
+    );
+    let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
+    assert!(log.contains("\"manual\""), "the mode is saved: {log}");
+
+    let refused = work.servo(&mock, &["-m", "nobody/model"]);
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert_eq!(refused.status.code(), Some(2), "{said}");
+    assert_eq!(said.matches("Hint: ").count(), 1, "{said}");
 }

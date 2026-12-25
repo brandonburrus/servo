@@ -277,7 +277,11 @@ fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
         Some(Reopen::Latest) => Some(ResumeTarget::Latest),
         Some(Reopen::Named(words)) => Some(ResumeTarget::Id(sessions::find(words)?.to_string())),
     };
-    Ok(FrontendStart::default().with_resume(resume))
+    Ok(FrontendStart::default()
+        .with_resume(resume)
+        .with_model(terminal.model.clone())
+        .with_effort(terminal.effort.clone())
+        .with_worktree(terminal.worktree.clone()))
 }
 
 /// One plugin command, run the way a shim would run it.
@@ -509,7 +513,12 @@ fn surface(
         .with_worktrees(worktrees);
     match runtime.block_on(chosen.frontend.run(host, start)) {
         Ok(code) => ExitCode::from(code),
-        Err(error) => missing(&error.to_string(), "the session could not be started"),
+        // What an option asked for can be refused only once the session opens, and
+        // that refusal has its own hint.
+        Err(error) => usage(Fail::read(
+            &error.to_string(),
+            "the session could not be started",
+        )),
     }
 }
 

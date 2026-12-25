@@ -26,8 +26,8 @@ use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
-    FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion,
+    FrontendStart, OpenOptions, Opened, Placed, PromptAdornment, Result, ResumeOpts,
+    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion,
     StatusContribution, StreamItem, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
@@ -171,6 +171,7 @@ impl Frontend for Interactive {
         let Opened {
             session: opened,
             mut warnings,
+            notes,
             ..
         } = open(&*caps.sessions, &start, &here).await?;
         // Waiting here lets the warm-up overlap the session open without ever
@@ -187,6 +188,7 @@ impl Frontend for Interactive {
                 host,
                 start,
                 warnings,
+                notes,
                 &mut kept,
                 Handoff {
                     commands,
@@ -325,6 +327,7 @@ impl Interactive {
         host: FrontendHost,
         start: FrontendStart,
         warnings: Vec<Warning>,
+        notes: Vec<String>,
         session: &mut Arc<dyn SessionHandle>,
         handoff: Handoff,
         signals: Arc<Signals>,
@@ -346,6 +349,9 @@ impl Interactive {
         app.set_theme(start.theme.clone());
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
+        if !notes.is_empty() {
+            app.feedback(notes.join("\n"));
+        }
         // The replayed log says where the session runs, which a resume of
         // another project's session needs: the title belongs to the session,
         // not to the directory `servo` was typed in.
@@ -2167,12 +2173,14 @@ fn exit_code(reason: TurnReason) -> u8 {
 
 /// Open the session the start describes, resuming when it named one.
 async fn open(sessions: &dyn Sessions, start: &FrontendStart, here: &Path) -> Result<Opened> {
+    let mut asked = OpenOptions::default();
+    asked.effort.clone_from(&start.effort);
     match &start.resume {
         Some(target) => {
             // The model goes in the resume rather than after it: it is applied
             // before the stored provider is set up, so a session whose provider
             // was removed still opens on the model that was named.
-            let mut opts = ResumeOpts::new(target.clone(), here);
+            let mut opts = ResumeOpts::new(target.clone(), here).with_open(asked);
             if let Some(model) = start.model.clone() {
                 opts = opts.with_model(model);
             }
@@ -2185,7 +2193,8 @@ async fn open(sessions: &dyn Sessions, start: &FrontendStart, here: &Path) -> Re
             sessions.resume(opts).await
         }
         None => {
-            let mut opts = CreateOpts::none().with_cwd(here);
+            let mut opts = CreateOpts::none().with_cwd(here).with_open(asked);
+            opts.worktree = start.worktree.clone();
             if let Some(model) = start.model.clone() {
                 opts = opts.with_model(model);
             }

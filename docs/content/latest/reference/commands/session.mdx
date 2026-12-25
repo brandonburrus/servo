@@ -104,7 +104,19 @@ working directory, not the current one. That holds for a session started in
 another folder of the checkout: it still runs in its own folder.
 
 A session started in a worktree resumes in that worktree, and a resume never
-creates another one.
+creates another one: `--worktree` exits 2.
+
+These options change how the session continues, through `servo -r` as well:
+
+| Option | Meaning |
+|---|---|
+| `-m`, `--model <model>` | Continue on this model instead of the stored one. |
+| `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
+| `--permissions <mode>` | Continue in permission mode `all` or `manual`, which is saved with the session. |
+
+```sh
+servo -r "login test" -m openai/gpt-6.2-sol --effort high
+```
 
 ## `servo session fork <id> [--at <turn>]`
 

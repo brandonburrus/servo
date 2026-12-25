@@ -1525,6 +1525,116 @@ fn a_terminal_resume_takes_one_session_and_no_task() {
     assert_eq!(error.problem, "session resume takes one session");
 }
 
+#[test]
+fn a_terminal_session_takes_the_model_effort_and_worktree_run_takes() {
+    let effort = |level| Some(ReasoningEffort::parse(level).unwrap());
+    let asked = terminal_of(&["-m", "a/b", "--thinking", "high", "--worktree=fix"]);
+    assert_eq!(asked.model.as_deref(), Some("a/b"));
+    assert_eq!(asked.effort, effort("high"));
+    assert_eq!(asked.worktree, WorktreeChoice::New(Some("fix".to_owned())));
+    assert_eq!(asked.resume, None);
+    assert_eq!(
+        terminal_of(&["--worktree"]).worktree,
+        WorktreeChoice::New(None)
+    );
+    assert_eq!(
+        terminal_of(&["--no-worktree"]).worktree,
+        WorktreeChoice::Off
+    );
+    assert_eq!(terminal_of(&[]), TerminalArgs::default());
+
+    // Both spellings of a resume take them, before the session or after it.
+    let resumed = TerminalArgs {
+        resume: reopened("01ABC"),
+        permissions: Some(PermissionMode::Manual),
+        model: Some("a/b".to_owned()),
+        effort: effort("low"),
+        worktree: WorktreeChoice::Off,
+    };
+    let options = [
+        "--permissions",
+        "manual",
+        "--model=a/b",
+        "--effort",
+        "low",
+        "--no-worktree",
+    ];
+    for argv in [
+        [&["-r", "01ABC"][..], &options].concat(),
+        [&options[..], &["--resume=01ABC"]].concat(),
+        [&["session", "resume", "01ABC"][..], &options].concat(),
+        [&["session", "resume"][..], &options, &["01ABC"]].concat(),
+    ] {
+        assert_eq!(terminal_of(&argv), resumed, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_terminal_session_refuses_options_that_disagree() {
+    for (argv, problem) in [
+        (
+            &["--effort", "low", "--thinking", "high"][..],
+            "conflicting reasoning efforts were given: low and high",
+        ),
+        (
+            &["--worktree", "--no-worktree"][..],
+            "--worktree and --no-worktree cannot be used together",
+        ),
+        (
+            &["-r", "--worktree"][..],
+            "--worktree cannot be used with --resume",
+        ),
+        (
+            &["--worktree=x", "-r", "01ABC"][..],
+            "--worktree cannot be used with --resume",
+        ),
+        (
+            &["session", "resume", "--worktree"][..],
+            "--worktree cannot be used with --resume",
+        ),
+        // They are about the session bare `servo` opens, and a command opens none.
+        (
+            &["-m", "a/b", "run", "x"][..],
+            "--model before run is about no session",
+        ),
+        (
+            &["--effort", "low", "doctor"][..],
+            "--effort before doctor is about no session",
+        ),
+        (
+            &["--worktree", "run", "x"][..],
+            "--worktree before run is about no session",
+        ),
+        (
+            &["--no-worktree", "run", "x"][..],
+            "--no-worktree before run is about no session",
+        ),
+    ] {
+        assert_eq!(
+            parse_args(argv).unwrap_err().to_string(),
+            problem,
+            "{argv:?}"
+        );
+    }
+    assert!(parse_args(&["-m"]).is_err());
+    assert!(parse_args(&["--effort", ""]).is_err());
+}
+
+#[test]
+fn a_failure_said_as_one_line_reads_back_as_two() {
+    for (problem, hint) in [
+        ("it broke", "fix it"),
+        ("it (the thing) broke", "run servo (or not) again"),
+    ] {
+        let read = Fail::read(&Fail::new(problem, hint).message(), "other");
+        assert_eq!((read.problem.as_str(), read.hint.as_str()), (problem, hint));
+    }
+    for text in ["no hint", "an open (bracket", "f(x)", "", "a) b"] {
+        let read = Fail::read(text, "other");
+        assert_eq!((read.problem.as_str(), read.hint.as_str()), (text, "other"));
+    }
+}
+
 fn cwd_of(argv: &[&str]) -> Option<PathBuf> {
     invoke(argv)
         .unwrap_or_else(|fail| panic!("{argv:?}: {fail}"))
@@ -1727,7 +1837,7 @@ fn help_names_the_command_to_describe() {
 fn the_index_carries_no_command_options() {
     let index = help(HelpTopic::Root, Access::Human);
     assert!(index.contains("Commands:"));
-    for flag in ["--json", "--no-stream", "--quiet", "--model"] {
+    for flag in ["--json", "--no-stream", "--quiet", "--agent"] {
         assert!(!index.contains(flag), "root help mentions {flag}");
     }
     assert!(!index.contains("a small coding agent with one tool"));
