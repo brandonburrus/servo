@@ -41,6 +41,7 @@ mod usage;
 mod verbs;
 mod version;
 mod worktree;
+mod worktree_cmd;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -184,6 +185,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Worktree(worktree_args) => {
+            match worktree_cmd::run(worktree_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Sandbox(SandboxArgs::Status { json }) => {
             match sandbox::status(json, verb, &overrides) {
                 Ok(code) => ExitCode::from(code),

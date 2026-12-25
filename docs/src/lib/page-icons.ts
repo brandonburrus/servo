@@ -66,6 +66,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/commands/config': 'settings',
   'reference/commands/trust': 'message-circle-dashed-check',
   'reference/commands/mcp': 'brand-mcp',
+  'reference/commands/worktree': 'split',
   'reference/help': 'info',
   'reference/help/commands': 'info',
   'reference/keybinds': 'command',

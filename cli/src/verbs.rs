@@ -13,7 +13,7 @@ use servo_agent_core::ProjectConfigPolicy;
 
 use crate::args::{
     self, Access, Command, ConfigArgs, Fail, HelpTopic, McpArgs, PluginArgs, SandboxArgs,
-    SecretArgs, SecretSub, SkillArgs, TrustArgs,
+    SecretArgs, SecretSub, SkillArgs, TrustArgs, WorktreeArgs,
 };
 
 /// Whether a verb is available to a bash tool call.
@@ -33,6 +33,7 @@ pub(crate) enum Denial {
     SessionResume,
     Secret,
     Trust,
+    WorktreeRm,
     Config,
     PluginToggle,
     McpAdmin,
@@ -66,6 +67,10 @@ impl Denial {
             Self::Trust => Fail::new(
                 "servo trust is not available from a bash tool call",
                 "ask a person to trust or revoke a project",
+            ),
+            Self::WorktreeRm => Fail::new(
+                "servo worktree rm is not available from a bash tool call",
+                "ask a person to remove worktrees; servo worktree ls lists them",
             ),
             Self::Config => Fail::new(
                 "servo config is not available from a bash tool call",
@@ -227,6 +232,8 @@ const USER_CONFIG: Needs = Needs {
     writes_config: true,
     ..NOTHING
 };
+/// A worktree is the person's own, so an untrusted project's settings are left out.
+const WORKTREE_ADMIN: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Listing);
 /// `servo doctor` collects every plugin problem itself instead of loading a set.
 const DIAGNOSIS: Needs = Needs {
     trust: Trust::Under(ProjectConfigPolicy::SkipUntrusted),
@@ -258,6 +265,10 @@ const BUDGETING: Option<Owner> = Some(Owner {
 const MCP: Option<Owner> = Some(Owner {
     id: "mcp",
     off: None,
+});
+const WORKTREE: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_worktree::ID,
+    off: Some("the worktree plugin is off, so servo lists and removes no worktrees"),
 });
 const SANDBOX: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_sandbox::PLUGIN_ID,
@@ -365,6 +376,39 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::TRUST_HELP,
         needs: NOTHING,
         plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "worktree",
+        aliases: &[],
+        topic: HelpTopic::Worktree,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::WORKTREE_HELP,
+        needs: WORKTREE_ADMIN,
+        plugin: WORKTREE,
+    },
+    Verb {
+        parent: HelpTopic::Worktree,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::WorktreeLs,
+        access: ALLOWED,
+        parse: |line| args::json_only(line, |json| Command::Worktree(WorktreeArgs::Ls { json })),
+        help: args::WORKTREE_LS_HELP,
+        needs: WORKTREE_ADMIN,
+        plugin: WORKTREE,
+    },
+    Verb {
+        parent: HelpTopic::Worktree,
+        name: "rm",
+        aliases: REMOVE,
+        topic: HelpTopic::WorktreeRm,
+        access: denied(Denial::WorktreeRm),
+        parse: args::worktree_rm,
+        help: args::WORKTREE_RM_HELP,
+        needs: WORKTREE_ADMIN,
+        plugin: WORKTREE,
     },
     Verb {
         parent: HelpTopic::Root,

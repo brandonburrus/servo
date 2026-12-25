@@ -1498,7 +1498,7 @@ impl Manager {
 /// The session working in `path` or below it, with the process that holds it:
 /// one this manager has open, or a stored one whose lock a process holds. A run that
 /// is not saved works in its directory like any other, so its sessions count too.
-fn holder_of(
+pub(crate) fn holder_of(
     store: &SessionStore,
     live: &[(SessionId, PathBuf)],
     path: &Path,

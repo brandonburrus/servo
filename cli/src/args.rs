@@ -57,6 +57,7 @@ pub(crate) enum Command {
     Session(SessionArgs),
     Secret(SecretArgs),
     Trust(TrustArgs),
+    Worktree(WorktreeArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
     Doctor(DoctorArgs),
@@ -372,6 +373,20 @@ pub(crate) enum TrustArgs {
     },
 }
 
+/// `servo worktree`: the worktrees of the repository this directory is in.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum WorktreeArgs {
+    Ls {
+        json: bool,
+    },
+    Rm {
+        /// The worktree's name, or a path to it.
+        name: String,
+        /// Do not ask, where nothing would be lost.
+        yes: bool,
+    },
+}
+
 /// `servo plugin`: what to ask about the plugins this build installs.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PluginArgs {
@@ -485,6 +500,9 @@ pub(crate) enum HelpTopic {
     TrustGrant,
     TrustRevoke,
     TrustLs,
+    Worktree,
+    WorktreeLs,
+    WorktreeRm,
     Plugin,
     PluginLs,
     PluginEnable,
@@ -992,6 +1010,31 @@ pub(crate) fn trust_revoke_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         }
     }
     Ok(Command::Trust(TrustArgs::Revoke { path }))
+}
+
+/// `servo worktree rm <name|path> [--yes]`.
+pub(crate) fn worktree_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut name = None;
+    let mut yes = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("yes") => yes = true,
+            Value(value) if name.is_none() => {
+                name = Some(value.into_string().map_err(|_| {
+                    Fail::new("a worktree's name has to be text", "see servo worktree ls")
+                })?);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name.filter(|name| !name.is_empty()).ok_or_else(|| {
+        Fail::new(
+            "worktree rm needs a worktree's name or path",
+            "servo worktree ls lists them",
+        )
+    })?;
+    Ok(Command::Worktree(WorktreeArgs::Rm { name, yes }))
 }
 
 /// The value of the limit `name`, as `parse` reads it.
@@ -2166,6 +2209,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
             match topic {
                 HelpTopic::Root => without_options(&text, &ROOT_FOR_A_PERSON)
                     .replace("List, enable, or disable plugins", "List plugins")
+                    .replace("List or remove git worktrees", "List git worktrees")
                     .replace(
                         "List, add, or remove MCP servers, or log in to one",
                         "List MCP servers and their tools",
@@ -2291,6 +2335,7 @@ Commands:
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   trust <cmd>            Show, grant, or revoke trust for this project root
+  worktree <cmd>         List or remove git worktrees
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
   doctor [options]       Diagnose the installation and environment
@@ -2744,6 +2789,40 @@ Aliases: `list`.
 Options:
   --json    Print one JSON array of `root`, `status`, and `approvals`, the number
             of approved MCP servers
+";
+
+pub(crate) const WORKTREE_HELP: &str = "\
+Usage: servo worktree <cmd>
+
+The worktrees of this repository. Without a command, list them.
+
+Sub-commands:
+  ls [options]                 List every worktree (alias: list)
+  rm <name|path> [options]     Remove one Servo created (aliases: remove, delete)
+";
+
+pub(crate) const WORKTREE_LS_HELP: &str = "\
+Usage: servo worktree ls [options]
+
+List every worktree of this repository with its branch, whether Servo created it,
+the session open in it, and its uncommitted and unmerged counts.
+Aliases: `list`.
+
+Options:
+  --json    Print one JSON array
+";
+
+pub(crate) const WORKTREE_RM_HELP: &str = "\
+Usage: servo worktree rm <name|path> [--yes]
+
+Remove a worktree Servo created, after showing what is lost and asking. Its branch
+is kept unless git has merged it. The main checkout, a locked worktree, and one a
+session is open in are never removed. While a `worktree_remove` hook is configured,
+use /worktree rm in a session, which runs it.
+Aliases: `remove`, `delete`.
+
+Options:
+  --yes    Do not ask. Refused when uncommitted work or commits would be lost
 ";
 
 pub(crate) const PLUGIN_HELP: &str = "\
