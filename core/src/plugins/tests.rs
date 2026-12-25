@@ -2303,8 +2303,7 @@ fn configured_selections_are_checked_against_registered_ids() {
     assert!(
         bad_api.problem().contains("x")
             && bad_api.problem().contains("messages")
-            && bad_api.hint().contains("F9 / S23")
-            && !bad_api.hint().contains("F13"),
+            && bad_api.hint().contains("registered apis: chat_completions"),
         "{bad_api}"
     );
     let bad_executor = set
@@ -3437,7 +3436,10 @@ fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_ses
         .validate_runtime(&runtime("messages", "vm"))
         .expect_err("no encoder");
     assert!(error.problem().contains("api messages"), "{error}");
-    assert!(error.hint().contains("planned"), "{error}");
+    assert!(
+        error.hint().contains("registered apis: served-api"),
+        "{error}"
+    );
 
     let error = set
         .validate_runtime(&runtime("other", "vm"))

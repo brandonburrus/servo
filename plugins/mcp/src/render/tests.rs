@@ -149,7 +149,7 @@ fn all_lists_every_tool_past_the_cap() {
         grep: None,
         all: true,
     };
-    let text = tool_list_matching("srv", "stdio", &many_tools(100), false, false, narrow);
+    let text = tool_list_matching("srv", "stdio", &many_tools(100), &|_| false, false, narrow);
 
     assert!(text.contains("tool-099"), "{text}");
     assert!(!text.contains("more;"), "{text}");
@@ -162,7 +162,7 @@ fn a_grep_that_matches_nothing_offers_the_closest_names() {
         tool("list_issues", Some("Show them."), json!({})),
         tool("search_code", Some("Look through files."), json!({})),
     ];
-    let text = tool_list_matching("gh", "http", &tools, false, false, grep("isue"));
+    let text = tool_list_matching("gh", "http", &tools, &|_| false, false, grep("isue"));
 
     assert!(
         text.ends_with("Nothing matches \"isue\". Close names: create_issue, list_issues\n"),
@@ -173,7 +173,7 @@ fn a_grep_that_matches_nothing_offers_the_closest_names() {
 #[test]
 fn a_grep_close_to_no_name_points_at_all() {
     let tools = [tool("search_code", None, json!({}))];
-    let text = tool_list_matching("gh", "http", &tools, false, false, grep("zzzz\u{1b}"));
+    let text = tool_list_matching("gh", "http", &tools, &|_| false, false, grep("zzzz\u{1b}"));
 
     assert!(
         text.ends_with("Run mcp-gh --all to list every tool.\n"),
@@ -189,7 +189,7 @@ fn grep_narrows_the_listing_case_insensitively_by_name_and_description() {
         tool("write_file", Some("Write a FILE."), json!({})),
         tool("search", Some("Find things."), json!({})),
     ];
-    let text = tool_list_matching("srv", "stdio", &tools, false, false, grep("file"));
+    let text = tool_list_matching("srv", "stdio", &tools, &|_| false, false, grep("file"));
     assert!(
         text.starts_with("srv: stdio server, 2 of 3 tools\n\n"),
         "{text}"
@@ -205,7 +205,7 @@ fn a_capped_grep_listing_still_reports_the_number_matching() {
         "srv",
         "stdio",
         &many_tools(100),
-        false,
+        &|_| false,
         false,
         grep("generated"),
     );
@@ -218,24 +218,23 @@ fn a_capped_grep_listing_still_reports_the_number_matching() {
     );
 }
 
-fn tagged(name: &str, description: Option<&str>, read_only: bool) -> Tool {
-    let mut tool = tool(name, description, json!({}));
-    let mut tags = rmcp::model::ToolAnnotations::new();
-    tags.read_only_hint = Some(read_only);
-    tool.annotations = Some(tags);
-    tool
-}
-
 #[test]
 fn a_read_only_listing_marks_what_cannot_be_called_and_says_what_the_mark_means() {
     let tools = [
-        tagged("read", Some("Read it."), true),
-        tagged("write", Some("\n  Write it.\nMore."), false),
+        tool("read", Some("Read it."), json!({})),
+        tool("write", Some("\n  Write it.\nMore."), json!({})),
         tool("bare", None, json!({})),
     ];
 
     assert_eq!(
-        tool_list_matching("srv", "stdio", &tools, true, false, Narrow::default()),
+        tool_list_matching(
+            "srv",
+            "stdio",
+            &tools,
+            &|tool| tool.name != "read",
+            false,
+            Narrow::default()
+        ),
         "srv: stdio server, 3 tools\n\
          [refused] marks a tool this read-only session cannot call\n\n\
          bare   [refused]\n\
@@ -247,16 +246,23 @@ fn a_read_only_listing_marks_what_cannot_be_called_and_says_what_the_mark_means(
 #[test]
 fn a_read_only_listing_with_nothing_to_mark_does_not_explain_the_mark() {
     let tools = [
-        tagged("read", Some("Read it."), true),
-        tagged("write", None, false),
+        tool("read", Some("Read it."), json!({})),
+        tool("write", None, json!({})),
     ];
 
     assert_eq!(
-        tool_list_matching("srv", "stdio", &tools, true, false, grep("read")),
+        tool_list_matching(
+            "srv",
+            "stdio",
+            &tools,
+            &|tool| tool.name != "read",
+            false,
+            grep("read")
+        ),
         "srv: stdio server, 1 of 2 tools\n\nread  Read it.\n"
     );
     assert_eq!(
-        tool_list_matching("srv", "stdio", &[], true, false, Narrow::default()),
+        tool_list_matching("srv", "stdio", &[], &|_| true, false, Narrow::default()),
         "srv: stdio server, 0 tools\n"
     );
 }

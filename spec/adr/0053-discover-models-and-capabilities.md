@@ -141,8 +141,9 @@ A declaration always wins. Otherwise:
   turns effort off.
 - **Unchanged**: listing never grants anything. It does not add a provider, choose a
   model, or set a price.
-- **Order**: rule 1 and the effort levels stand alone and can ship first. Rules 2 to 4 land with
-  provider management (`F103`), and rule 5 after them. The slices are in `F126`.
+- **Order**: rule 1 and the effort levels stand alone and can ship first. Rules 2 to 4 follow the
+  provider APIs (`F9`) and land before provider management (`F103`), whose setup, model picker, and
+  `test --probe` call them, and rule 5 after them. The slices are in `F126`.
 
 ## Revisit When
 

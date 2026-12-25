@@ -96,7 +96,7 @@ The published file describes the latest release.
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `session` | No | object | `auto_title: true` |
-| `experimental` | Yes | object | reserved |
+| `experimental` | Yes | object | none; nothing in it is read |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
 | `permissions` | `approval` is user-only; the rest may only be kept or tightened | object | `mode: "all"`, no entries, `approval.headless: "never"` |
 | `<plugin id>` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |

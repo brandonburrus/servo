@@ -16,6 +16,9 @@ Anyone should be able to use a model without editing a config file, and keep wor
 provider is down. This spec covers setting a provider up, choosing a model, and switching to a
 backup. The [provider APIs](provider-apis.md) spec covers what goes over the wire.
 
+Setup is built after the provider APIs (`F9`) and model discovery (`F126`), so every preset below
+works and the model step has a list to show on the day setup ships.
+
 The owner approved the commands, flags, config keys, key bindings, and events below. A change
 to one goes back to the owner before it is built.
 
@@ -108,7 +111,8 @@ is used, setup shows the host and the variable and asks for a yes. It also:
   are an error naming both. A model that matches none uses `api`.
 - **`base_url_by_api`** is for a provider whose URL differs by API.
 - All are user-only, like every key that decides where a key or a conversation is sent. So are
-  `backup` and `backup_switch` [below](#backup-models), unlike the other `model` keys: a
+  `backup` and `backup_switch` [below](#backup-models), as `model.permissions` is
+  ([auto permissions](auto-permissions.md)) and unlike the model roles a project may set: a
   repository must not be able to choose where a conversation goes during an outage.
 - A provider with no `preset` keeps working as it does today, `chat_completions` included.
 - A provider's catalog facts and prices are looked up by its preset's catalog name, so
@@ -161,7 +165,9 @@ servo provider add <preset|url> [--name NAME] [--api API] [--model ID] [--defaul
 servo provider ls | show <name> | rm <name> | test <name> [--probe]
 ```
 
-- `add` asks nothing. What is missing is an error that names the flag.
+- `add` asks nothing. What is missing is an error that names the flag. A name that is already
+  configured, and an API that no enabled plugin implements, are refused: only the guided setup offers
+  another name.
 - `rm` removes the config entry and the stored key, and refuses while a model role or a backup
   names the provider.
 - `test` runs the check. `--probe` also sends the paid requests that
@@ -277,7 +283,7 @@ on the one the parent is using now, because the outage is still on.
 | Failure | What happens |
 |---|---|
 | The keychain is locked or refuses | Setup says so and offers the variable |
-| Two providers would have one name | The second is offered as `<name>-2`, and can be renamed |
+| Two providers would have one name | In the guided setup the second is offered as `<name>-2`, and can be renamed. `servo provider add` refuses it |
 | A local server stops | Its models show as not running. A request fails with the address |
 | A preset is removed in a later version | The config entry fails with the keys to set by hand |
 | The catalog was never downloaded | Built-in presets work. Search finds only those |

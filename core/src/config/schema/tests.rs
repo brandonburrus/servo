@@ -818,19 +818,20 @@ fn a_project_file_may_not_choose_the_theme() {
 }
 
 #[test]
-fn an_unknown_session_key_points_at_storage_limit_and_worktree_settings() {
-    // `session` ships `auto_title` alone: the storage limit is still
-    // planned, and worktree settings shipped as the `worktree` plugin's
-    // entry instead, so the hint points there rather than claiming F101.
+fn an_unknown_session_key_points_at_auto_title_and_worktree_settings() {
+    // Worktree settings live in the `worktree` plugin's entry, so the hint
+    // points there.
     let unknown = user(json!({ "providers": {}, "session": { "storage_limit": "32GiB" } }))
         .expect_err("an unknown session key after providers is still rejected");
     assert_eq!(
         unknown.problem(),
         "sets session.storage_limit, which this build does not read"
     );
-    assert!(unknown.hint().contains("S443"), "{}", unknown.hint());
-    assert!(!unknown.hint().contains("F101"), "{}", unknown.hint());
-    assert!(!unknown.hint().contains("S342"), "{}", unknown.hint());
+    assert!(
+        unknown.hint().contains("session.auto_title"),
+        "{}",
+        unknown.hint()
+    );
     assert!(
         unknown.hint().contains("worktree.root") && unknown.hint().contains("worktree.auto"),
         "{}",
@@ -839,7 +840,7 @@ fn an_unknown_session_key_points_at_storage_limit_and_worktree_settings() {
 }
 
 #[test]
-fn external_plugin_fields_are_rejected_until_the_subprocess_host_exists() {
+fn external_plugin_fields_are_rejected() {
     for (field, value) in [
         ("command", json!("servo-plugin-hello")),
         ("args", json!([])),
@@ -847,13 +848,16 @@ fn external_plugin_fields_are_rejected_until_the_subprocess_host_exists() {
         let mut entry = serde_json::Map::new();
         entry.insert(field.to_owned(), value);
         let error = user(json!({ "headless": Value::Object(entry) }))
-            .expect_err("external host fields are not read yet");
+            .expect_err("external host fields are not read");
         assert_eq!(
             error.problem(),
             format!("sets headless.{field}, which this build does not read")
         );
-        assert!(error.hint().contains("F53"), "{}", error.hint());
-        assert!(error.hint().contains("S142"), "{}", error.hint());
+        assert!(
+            error.hint().contains("remove the field"),
+            "{}",
+            error.hint()
+        );
     }
 
     user(json!({ "headless": { "disabled": true, "hook_timeout_s": 5 } }))

@@ -112,17 +112,14 @@ fn a_config_that_sets_no_permission_reads_as_the_default() {
 }
 
 #[test]
-fn a_mode_where_a_model_decides_is_refused_as_not_available() {
+fn auto_is_refused_like_any_value_that_is_not_a_mode() {
     let checkout = Checkout::new(&json!({"mode": "auto"}), &[]);
 
     let error = checkout.refused();
 
     assert_eq!(error.source(), Some(checkout.user().as_str()));
     assert!(error.problem().contains("permissions.mode"), "{error}");
-    assert_eq!(
-        error.hint(),
-        "a mode where a model decides is not available in this version; use all or manual"
-    );
+    assert_eq!(error.hint(), "use all or manual");
 }
 
 #[test]

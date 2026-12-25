@@ -8,7 +8,7 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 
 - `config.rs` parses and validates the `mcp` block per file and applies precedence
   (nearest file wins whole, losers reported as shadowed). It reads
-  `PluginConfig::layers()`, never the merged settings, because core merges objects key
+  `PluginConfig::extension::<Vec<SettingsLayer>>()`, never the merged settings, because core merges objects key
   by key and would build a server neither file wrote. `ServerDef::definition_sha256()`
   hashes `servo-mcp-server-definition-v1\0` plus the compact JSON of the anchored
   `to_json()`, so every effective field invalidates a project approval when changed;
@@ -37,13 +37,17 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 - `command.rs`, `args.rs`, `render.rs` are what the model sees: listing, flags
   generated from the tool's input schema, and result printing with exit codes.
 - A read-only session (`Invocation::read_only`) may call only a tool its server tags
-  `readOnlyHint: true` and not destructive (`read_only_refusal` in `command.rs`). It reads
+  `readOnlyHint: true` and not destructive (`unfit` in `command.rs`), or one without a
+  `readOnlyHint` that the owner spelled out in an `allow` entry
+  (`SessionOps::allowed_by_name`). It reads
   the tags through `Server::current_tools`, never the kept list: a server need not
   announce that a tag changed. It calls through `Server::call_checked`, on the connection
   that listed the tags and no other: one that was made since may have other tags.
 - In the permission mode `manual`, `McpCommand::effect` vouches for the same tools, by the
   same function and the current tags. It runs before the call and may be on a connection
-  the call does not use, so it only spares a question and refuses nothing.
+  the call does not use, so it only spares a question and refuses nothing. For the others it
+  says `CommandEffect::Writes`, so core asks nobody in a read-only session, and `run` has to
+  refuse there.
 - `escape.rs` renders all server-originated text for output. Human prose keeps
   newline and tab and spells other controls, DEL/C1, and bidi formatting as
   `\u{...}`; serialized JSON uses `escape_json` (`\uXXXX`) so it stays valid

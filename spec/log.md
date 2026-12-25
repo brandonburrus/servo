@@ -2,6 +2,117 @@
 
 ## 2026-12-24
 
+- The owner approved `servo session move` ([ADR-0094](adr/0094-a-closed-session-can-be-moved.md)), `servo -p`, `servo run --max-time`, and the
+  [commands of `F170`](tech/surfaces.md#cli-surface). `-p` acts as if typed, slash commands and `!` included.
+- A review of those contracts changed how agents, forks, and `/undo` follow a [move](tech/starting-sessions.md#moving-a-session), and how a run
+  that hits `--max-time` ends. The owner approved `FrontendStart.prompt`, and hooks outside a session for later (`F174`).
+- The owner refused `--cwd` from a `bash` call, before a command and after `run`, and approved [what the SDK gains](tech/starting-sessions.md#what-the-sdk-gains) for `F169`.
+- [Starting and resuming](tech/starting-sessions.md#resuming): how many matching titles are listed, an empty session, and how to
+  send a word that looks like an ID.
+- Dropped a `servo skill add` command: `npx skills` already installs into folders that Servo reads.
+- The owner compared Servo's commands with those of six other agents and approved thirteen additions:
+  [further start options](tech/starting-sessions.md#further-options) (`F172`, [ADR-0093](adr/0093-a-run-can-be-trusted-without-saving-it.md)), `config ls --resolved`,
+  `mcp logout`, `mcp add-json`, and `session ls --limit` (`F170`), and [`servo uninstall`](tech/distribution.md#servo-uninstall) (`F173`).
+- The owner reviewed every command. Approved [start and resume options](tech/starting-sessions.md) (`F169`) with
+  [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md): `servo -r`, `--cwd`, and sessions found from anywhere in a
+  checkout. Added small administration commands (`F170`), whose contracts are still open. For planned commands, `session attach`
+  is an alias of `resume`, `session rm` leads and `delete` is its alias, and `run --name`, `session wait --progress`,
+  `automation test`, and `servo -s --cwd` are new. Shell completions (`F171`) are no longer deferred. The [command table](tech/surfaces.md#cli-surface) lists the planned session
+  commands it had left out.
+- Built `S590`: an `allow` entry that spells out an MCP server and a tool, such as `"mcp-github search_issues"`, opens the
+  tool to [read-only agents](tech/subagents.md#read-only-agents) when the server does not tag it. A broader entry does not, by
+  owner decision. In `manual`, a tool that a read-only agent may not call is refused
+  [without a question](tech/permissions.md#how-a-command-is-decided).
+- Corrected the new designs after a review on the pull request, without changing what the owner decided. Among them: no two
+  file labels in a prompt are the same, a picture covers fields for passwords, cards, and codes, a limit is checked before
+  each `auto` review, and a running automation's share is set aside from the new day at midnight. In the
+  browser, each of a session's own servers has a profile and a proxy password of its own.
+  [ADR-0091](adr/0091-more-checks-are-required-on-main.md) records which checks `main` requires.
+- A command hook that exits without reading its input is judged by its exit code and output, so its block or deny is no
+  longer dropped at random ([ADR-0090](adr/0090-a-hook-may-answer-without-reading-its-input.md)).
+- The owner approved the [Linux app](tech/linux-app.md) (`F160`, `F167`) with [ADR-0088](adr/0088-the-linux-app-is-electron-and-needs-no-server.md): Electron,
+  a `.deb` without a signature, and no server. Nothing was tried on Linux.
+- The owner approved [canvases](tech/canvases.md) (`F68`, `F165`) and the [browser canvas](tech/browser.md) (`F164`), with
+  [ADR-0085](adr/0085-pages-and-panels-share-one-locked-frame.md) and
+  [ADR-0086](adr/0086-a-browser-the-model-drives-asks-for-each-site.md), and letting a job
+  [listen on a port that the owner allowed](tech/executors.md#listening-on-this-computer) (`F166`,
+  [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)). The frame of a page and the sandbox rule were tried on macOS 26.6. Nothing is built.
+- The owner approved the [web interface](tech/web.md) (`F71`, with `S735` to `S737`) and
+  [ADR-0084](adr/0084-the-web-interface-signs-in-with-a-key.md). `servo web` listens on loopback only, and
+  other devices come through Tailscale or SSH. That settles a contradiction between the roadmap and the command
+  table, which allowed any address behind a flag. A browser is let in with a one-time code and is known by a key
+  from then on, because browsers send a `localhost` cookie to every port, the owner's dev servers included. Changes
+  and agents (`F163`) come in a second release, which the Linux app waits for, and passkeys (`F162`) are planned
+  as the later default. [`servo rpc`](tech/rpc.md) gains `folders.list` and a way to change how a session is open.
+- The owner approved the [Mac app](tech/mac-app.md), [`servo rpc`](tech/rpc.md), and `/usage`, and
+  [automations](tech/automations.md) (`F100`, with `S732` to `S734`) and
+  [ADR-0083](adr/0083-automations-run-from-a-small-service.md): one file each, started by a time or by a check that the model can
+  write, sent to a new session, one that goes on, or wherever a small model decides. Webhooks are parked.
+- Chose embedded Chromium (CEF) for the browser canvas (`F68`), downloaded by the app and signed by the release
+  workflow, by owner decision. The [open questions](product/open-questions.md) say what a prototype has to show.
+- Replaced the plan of one Tauri app with a native [Mac app](tech/mac-app.md) (`F66`, `F158`) over
+  [`servo rpc`](tech/rpc.md) (`F157`), by owner decision ([ADR-0082](adr/0082-native-mac-app-over-servo-rpc.md)). Linux and
+  Windows get the web interface in a window later (`F160`, `F161`). The conversation is made in the session's host as blocks,
+  so every surface shows the same one. The milestone for desktop and web became four, and those after it were renumbered: Mac app
+  (`M14`), automations (`M15`, as before), web interface (`M16`), canvases (`M17`), Linux app (`M18`), plugin RPC (`M16` to
+  `M19`), workflows (`M17` to `M20`), and platforms (`M18` to `M21`). `F69` is folded into `F66`. `/usage` (`S330`) has a design.
+- The owner approved a [GitHub Action](tech/github-action.md) (`F156`, `S713` to `S716`, no priority set). It runs a task
+  in a workflow with the Servo of the same version, refuses a run that an outsider started or whose code is not
+  the repository's own, and returns outputs and a patch that a second job without a model can post. A built-in
+  pull request review, `@servo` in comments, and a Marketplace repository are parked.
+- The owner approved [distribution and updates](tech/distribution.md) (`F75`, `F76`, with `S711` and `S712`) and
+  [ADR-0081](adr/0081-release-binaries-built-in-ci.md). CI builds four binaries from the release tag into
+  a draft that `/release` checks and publishes, a script installs one, `servo update` replaces it after
+  checking the release's checksums, and the terminal looks for a newer version once a day. Nothing is
+  built.
+- Closed the gaps the review left in approved designs, by owner decision. The sessions screen filters by
+  title and folder until the session library widens it. Forks and session deletion follow the rule
+  subagents shipped: a folder ignored as a whole does not keep a worktree. A review in `auto` is a side
+  request, and a project can ask for `manual` but never for `auto`. A kept session can be deleted after a
+  question that says so. [Provider APIs](tech/provider-apis.md) says what each request setting does on
+  each new API and how each API's errors become kinds, five of them new. Without a decision needed: a
+  fork is trusted as any linked worktree is, trimming spares what `/diff` compares with, and
+  `--on-ask wait` needs `--detach`.
+- Five terminal features have a design the owner approved; nothing is built.
+  [Session preferences](tech/session-preferences.md) (`F94`) says where a session's model, effort,
+  and delivery come from and when a change applies, in the commands that exist.
+  [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
+  a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)
+  (`S332`, `S333`) drops, summarizes, and pins messages from the page.
+  [Vim-style editing](tech/vim-editing.md) (`S300`) adds modes to the prompt field.
+  [Title and status rows](tech/title-and-status-rows.md) (`F155`, new, with `S706` to `S710`) gives
+  the planned `tui.components` key an owner: named components, and programs as components from user
+  config only. `F94` no longer lists `S40`, which it never needed. The designs were reviewed against
+  `main` after subagents (`F54`) landed.
+- Settled the contradictions the review found between planned designs, by owner decision. A turn
+  snapshot ([fork worktrees](tech/fork-worktrees.md)) is written in the sandbox by a spawn that may
+  write one folder of its own plugin's state, an addition to `SpawnSpec`, and waits for the typed
+  turn-end hook of `F125`. An agent's sandbox rerun is answered by the headless policy and never
+  waits for the owner. `/provider` and `servo provider` follow [provider setup](tech/provider-setup.md):
+  `rm`, a change applied at once, and a taken name refused by the scripted command and offered as
+  `<name>-2` by the guided setup. No credential key is planned beyond `api_key_env` and
+  `api_key_secret`. The session connection's `answer` call carries a permission answer with `F136`.
+  [ADR-0050](adr/0050-accepted-review-risks.md) and [ADR-0063](adr/0063-provider-apis-and-thinking.md)
+  say what the ruleset and the SDK now do, and golden log fixtures are stated as they exist, from
+  0.9.0 and without 0.11.0.
+- Reordered three sets of features after the same review, by owner decision. The headless run flags
+  (`F91`) and notifications, now their own feature (`F154`, with `S522` and `S523` from `F125`), come
+  before detached sessions (`F136`), which use both, so they join the detached-sessions milestone;
+  `/diff` and `/cost` (`F125`) follow `F136` and are built over the session connection. Detached
+  sessions no longer wait for storage limits (`F135`): a host removes the program copies nobody
+  holds when it starts, and the sessions screen keeps what was seen in a file of its own. In the
+  providers milestone the order is the provider APIs (`F9`), discovery (`F126`), then provider
+  management (`F103`), so every preset works and setup can list models, and `S525` no longer waits
+  for `F103`. No milestone was renumbered.
+- Corrected the technical specs where the code had moved past them, after a review of every topic
+  spec against the code. No behavior changed. The larger ones: `CommandSpec` has no `kind`, and a
+  hosted or external command is chosen by how it is registered; `user_message` hooks run before
+  `turn_start`; a `permission_request` hook can answer a sandbox rerun (`by: "hook"`); a
+  `content_filter` ending is its own warning and the reply's calls still run; the MCP client answers
+  elicitation; `SessionHandle` is three traits; and `developer.message` carries text. The
+  [providers](tech/providers.md) and [protocols](tech/protocols.md) specs no longer list delivered
+  slices as planned, the plugin table marks the plugins that are not built, and the CLI table gains
+  `servo trust` and `servo mcp approve`.
 - The full gate runs only in CI. `task verify:changed` answers a build or gate input with the audits
   and invariants instead of `task verify` ([quality](tech/quality.md#testing-strategy)).
 - `servo run --no-session` keeps no session of the run or its agents, also after a crash

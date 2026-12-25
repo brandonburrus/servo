@@ -1466,8 +1466,8 @@ at the size of the band, so the two read as one kind of object.
   than as a label competing with the model. **One cell** separates the path from
   the glyph: two cells is the gap between two groups, and a path and the branch
   it is on are one answer to one question. The rest of the row's colour belongs
-  to the token counts on its right, and to the retry or stop state when there is
-  one. The counts read `820 in · 1.2k out`, and when the endpoint reported the
+  to the token counts on its right. A retry or a stop is on the readout, not here.
+  The counts read `820 in · 1.2k out`, and when the endpoint reported the
   tokens the model spent thinking, `· 420 reasoning` follows the output count:
   they are part of the output, so the line names them beside it and never adds
   them to it. A reply that reported none, or zero, draws the two counts alone.
@@ -1588,10 +1588,9 @@ at the size of the band, so the two read as one kind of object.
   the status row gives up the preview before the effort segment and clips the
   model only when the row cannot hold it either, and the title row loses the
   branch before the checkout.
-- **Not on a row yet:** the session id is printed on exit, and usage has no
-  progress bar because the protocol carries no context window. The six
-  `tui.components.*` keys that will make these rows configurable are not
-  available yet.
+- **Not on a row yet:** the session id is printed on exit, and how full the
+  context window is. Both become components when `tui.components` makes these
+  rows configurable ([title and status rows](tech/title-and-status-rows.md)).
 
 ### Markdown
 

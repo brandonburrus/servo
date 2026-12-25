@@ -104,11 +104,7 @@ impl Block {
                 &self.origins,
                 &key(&["mode"]),
                 format!("permissions.mode is {value}, which is not a permission mode"),
-                if value == "auto" {
-                    "a mode where a model decides is not available in this version; use all or manual"
-                } else {
-                    "use all or manual"
-                },
+                "use all or manual",
             )),
         }
     }

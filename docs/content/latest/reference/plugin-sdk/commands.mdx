@@ -53,8 +53,14 @@ invoked the command, so what an external command starts speaks for that caller.
 `SERVO_BASH` is left off for a process of a command a person ran with `!`.
 
 `Invocation` carries `argv`, `cwd`, `env`, `stdin: Option<Vec<u8>>`,
-`session: Option<Arc<dyn SessionOps>>`, `call_id: Option<CallId>`, and
-`cancel: CancellationToken`.
+`session: Option<Arc<dyn SessionOps>>`, `call_id: Option<CallId>`,
+`read_only: bool`, and `cancel: CancellationToken`.
+
+`read_only` says that the session has no write access to its project. Such a session
+is offered only commands whose `honors_read_only()` answers `true`, and each of them
+refuses what may change something. When a command cannot tell whether a call does,
+`SessionOps::allowed_by_name(argv)` says whether an `allow` entry of the owner spells
+out the command and its first argument. `argv` starts with the command's name.
 
 `call_id` is the `bash` call the command was invoked from, while that call runs. A
 command that starts a background job passes it on in
@@ -123,6 +129,7 @@ reads `argv`.
 | `CommandEffect` | Meaning in `manual` |
 |---|---|
 | `Session` | Nothing beyond the session, such as listing its jobs. It runs without a question. |
+| `Writes` | Something a read-only session may not do, which the command refuses there by itself. The owner is asked, except in a read-only session, where a yes would change nothing. It counts as `Acts` unless `honors_read_only()` answers `true`. |
 | `Acts` (default) | Something outside the session, or the command cannot say. The owner is asked. |
 
 `effect` is async and may take a moment, such as connecting to a server to read a

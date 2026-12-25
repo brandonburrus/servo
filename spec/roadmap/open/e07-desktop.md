@@ -11,15 +11,44 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e07-desktop.md](../delivered/e07-desktop.md)
 
-- [ ] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F65`)
+- [ ] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F66`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
   - [ ] **S184** — View events, prompt/context, and stored requests and their verification status.
-  - [ ] **S323** — Offer rich desktop and web diff inspection with hunks, highlighting, and layout options without editing.
-- [ ] **F69 — Additional desktop inputs** (M14) (P3)
-  - [ ] **S188** — Attach an image and inspect how it reaches the request (after `F14`).
-- [ ] **F66 — Shared desktop sessions** (M14) (P3) (after `F65`)
-  - [ ] **S182** — Drive a `servo` process from Tauri without linking the TUI.
-  - [ ] **S183** — Open CLI sessions from desktop and vice versa, while enforcing the existing writer lock.
-- [ ] **F68 — Extensions and canvases** (M14) (P3) (after `F66`)
-  - [ ] **S185** — Design and document the extension/canvas contribution boundary.
-  - [ ] **S186** — Open a canvas through that boundary and manage it independently of the session turn.
-  - [ ] **S187** — Deliver a first browser canvas distinct from browser access to Servo itself.
+- [ ] **F66 — Mac app** (M14) (P3) (after `F157`, `F139`, `F125`, `F75`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/mac-app.md))
+  - [ ] **S182** — Drive Servo from a native Mac app through `servo rpc`, linking no crate of Servo's and carrying a `servo` of its own version.
+  - [ ] **S183** — Open a session that a terminal has open, and the other way around, with both able to type and to answer.
+  - [ ] **S722** — Show every session in a sidebar by what needs the owner, in windows and tabs, where closing one stops nothing.
+  - [ ] **S723** — Show and drive the whole conversation: steering, waiting messages, slash commands, completion, search, and questions and approvals that no stray key can answer.
+  - [ ] **S188** — Attach files by drop and paste, and show pictures.
+  - [ ] **S323** — Show changes with hunks, colors, and one or two columns, comment on lines, and show the tree of agents.
+  - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.
+  - [ ] **S725** — Show who needs the owner in the menu bar, and start or steer a session from a small window with a shortcut.
+  - [ ] **S726** — Release the app signed and notarized with each version, signed in CI after the owner approves, and update it.
+- [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
+  - [ ] **S727** — Show sessions in widgets.
+  - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
+  - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
+- [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
+  - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.
+  - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.
+  - [ ] **S753** — Release a `.deb` for both processors with each version, with Chromium's sandbox working on current Ubuntu.
+  - [ ] **S754** — Update the app after the administrator's password, through a small program that takes nothing from the owner's side, and refuse a release whose Electron is no longer maintained.
+  - [ ] **S755** — Give each page and panel a view with its own proxy, and prove it with the frame's test.
+- [ ] **F167 — Browser canvas on Linux** (M18) (P3) (after `F160`, `F164`) ([spec](../../tech/linux-app.md#the-browser-canvas))
+  - [ ] **S756** — Drive the app's own Chromium with the `browser` command, with a store and a proxy for each profile.
+- [ ] **F161 — Windows app** (M21) (P5) (after `F160`, `F41`)
+  - [ ] **S731** — Offer the same app on Windows, once Servo runs there.
+- [ ] **F68 — Canvases and pages** (M17) (P3) (after `F66`, `F71`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md))
+  - [ ] **S185** — Run a page in a locked frame in the Mac app and the web interface, and prove in a test that no known way out works beyond those the design names.
+  - [ ] **S186** — Show, replace, read, and close a page with `canvas`, answered once it is drawn, and bring it back with its session.
+  - [ ] **S741** — Ask the owner about each site a page wants, for that page and session, with entries in config.
+  - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a note.
+- [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [spec](../../tech/browser.md))
+  - [ ] **S743** — Show in a prototype that Chromium starts from beside a signed app with its sandbox on, or put it inside. It waits for nothing and can be done now.
+  - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab that the owner sees and can take over.
+  - [ ] **S744** — Open a session's own servers freely and ask about every other site, held by the plugin and by a proxy, with passwords, files, and scripts left to the owner.
+  - [ ] **S745** — Give the model pictures from a command, over every provider API.
+  - [ ] **S746** — Publish a signed Chromium for each new CEF after the owner approves, download it on first use, update it, and say when it is old.
+- [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))
+  - [ ] **S747** — Show the pages of MCP servers (MCP Apps), with their calls decided by the permission rules.
+  - [ ] **S748** — Let a plugin add a panel through the SDK that calls the plugin, follows the session, and keeps data.
+  - [ ] **S749** — Let a panel start, message, and stop sessions of its project, once the owner approved that plugin.
