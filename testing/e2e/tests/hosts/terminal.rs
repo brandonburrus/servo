@@ -139,6 +139,12 @@ impl Terminal {
         self.until(&format!("showed {wanted:?}"), |text| text.contains(wanted));
     }
 
+    pub(crate) fn wait_until_gone(&mut self, unwanted: &str) {
+        self.until(&format!("dropped {unwanted:?}"), |text| {
+            !text.contains(unwanted)
+        });
+    }
+
     /// Press `key` until the screen shows `wanted`: a question takes none until it has stood
     /// long enough to be read. Each press has longer than that to work before the next.
     pub(crate) fn press_until(&mut self, key: &str, wanted: &str) {

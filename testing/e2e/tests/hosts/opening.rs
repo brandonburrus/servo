@@ -45,6 +45,59 @@ fn two_terminals_that_open_a_session_at_once_show_the_same_one() {
     eventually("nothing is left", || home.nothing_runs());
 }
 
+/// What one of them sends, changes, and drops is what the other shows as well.
+#[test]
+fn two_terminals_show_the_same_messages_waiting() {
+    let home = Home::new();
+    let endless = Reply {
+        delay_ms: 60_000,
+        ..says("too late")
+    };
+    let mock = Mock::start(vec![says("The first answer."), endless]);
+    let id = saved(&home, &mock);
+    let open = || Terminal::open(home.path(), &mock, &["session", "resume", &id]);
+    let (mut one, mut other) = (open(), open());
+    one.wait_until_ready();
+    other.wait_until_ready();
+    one.type_at("take your time\r");
+    let (docs, tests) = ("\u{25c6} write the docs", "\u{25c6} write the tests");
+    one.wait_for("Enter Queue");
+    one.type_at("write the docs\u{1b}\r");
+    one.wait_for(docs);
+    other.wait_for(docs);
+    other.type_at("write the tests\u{1b}\r");
+    other.wait_for(tests);
+    one.wait_for(tests);
+
+    other.type_at("\u{1b}[1;3A");
+    other.wait_for("Editing queued message");
+    one.wait_until_gone(docs);
+    other.type_at(" in French\r");
+    let changed = format!("{docs} in French");
+    for terminal in [&mut one, &mut other] {
+        terminal.wait_for(&changed);
+        let shown = terminal.text();
+        let row = |line: &str| shown.lines().position(|row| row.contains(line));
+        assert!(row(&changed) < row(tests), "it kept its place:\n{shown}");
+    }
+
+    one.type_at("\u{18}");
+    one.wait_for("2 messages were dropped");
+    for terminal in [&mut one, &mut other] {
+        terminal.wait_until_gone("Queued Messages");
+    }
+    assert_eq!(mock.received(), 2, "the model read neither");
+    let host = home.host();
+    one.type_at("\u{1b}");
+    one.wait_until_idle();
+    other.wait_until_idle();
+    other.type_at("/quit\r");
+    other.wait_for_exit();
+    eventually("the host ended", || !runs(host.pid));
+    drop(one);
+    eventually("nothing is left", || home.nothing_runs());
+}
+
 /// A project of `home` that holds a skill, and that nobody was asked about yet.
 fn project(home: &Home) -> PathBuf {
     let project = home.path().join("project");

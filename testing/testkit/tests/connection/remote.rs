@@ -471,6 +471,39 @@ async fn a_message_can_be_sent_to_the_front_of_the_queue() {
     assert_eq!(names::said(&log.events), ["go", "one, please", "two"]);
 }
 
+/// Two people press the key for the same message. One of them has it, and what the other is
+/// told is true: it is not in the list any more.
+#[tokio::test]
+async fn a_message_that_two_clients_take_goes_to_one_of_them() {
+    let host = Host::start();
+    let (one, _left) = joined(&host).await;
+    let (other, _left) = joined(&host).await;
+    one.send("go".into()).await.expect("it starts");
+    host.model.reply(0).await;
+    one.send("one".into()).await.expect("it is queued");
+    other.send("two".into()).await.expect("it is queued");
+    assert_eq!(in_order(&one).await, ["one", "two"]);
+    assert_eq!(in_order(&other).await, ["one", "two"]);
+
+    let queue = one.watch(WatchFrom::Newest(1)).await.unwrap().moment.queue;
+    let (first, second) = (&queue[0].id, &queue[1].id);
+    let taken = tokio::join!(one.take_queued(first), other.take_queued(first));
+    let had: Vec<_> = [taken.0, taken.1].into_iter().flatten().collect();
+    assert_eq!(had.len(), 1, "{had:?}");
+    assert_eq!(had[0].text, "one");
+    // One that takes it back up, and one that wants it gone.
+    let (taken, dropped) = tokio::join!(one.take_queued(second), other.drop_queued(second));
+    assert_ne!(taken.is_ok(), dropped.is_ok());
+    for client in [&one, &other] {
+        assert_eq!(in_order(client).await, [""; 0]);
+    }
+
+    host.model.say(0, "done").await;
+    soon("the turn ends", one.wait_idle()).await.unwrap();
+    let log = one.history(u64::MAX, 100).await.unwrap();
+    assert_eq!(names::said(&log.events), ["go"]);
+}
+
 /// Only the surface knows which names the person typed, and only the host has the files.
 #[tokio::test]
 async fn the_names_in_a_message_go_with_it_and_come_back_with_it() {
