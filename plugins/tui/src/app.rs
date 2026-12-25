@@ -33,7 +33,7 @@ use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
-use crate::leaving::{Answer, Leaving};
+use crate::leaving::{Answer, Leaving, Parting};
 use crate::mention;
 use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::queue::{End, Queue, Ticket};
@@ -866,6 +866,8 @@ pub(crate) enum Action {
     Cancel,
     /// Leave, or ask first when that would end something.
     Quit,
+    /// Leave the session, which goes on.
+    Detach,
     /// Answer the approval request on screen.
     Resolve(ApprovalId, ApprovalDecision),
     /// Answer or decline the owner question on screen.
@@ -1427,6 +1429,12 @@ pub(crate) struct App {
     pub(crate) startup_standing: Standing,
     /// Whether the surface is done.
     pub(crate) quit: bool,
+    /// What becomes of the session when the person leaves. The loop leaves at any but the
+    /// first, once what they sent has reached the session.
+    pub(crate) parting: Parting,
+    /// How many surfaces show the session, if it has a process of its own and can go on
+    /// without them.
+    pub(crate) surfaces: Option<usize>,
     /// Whether the person asked to leave, which the loop answers: only the session
     /// knows what leaving would end.
     pub(crate) leave: bool,
@@ -1568,6 +1576,8 @@ impl App {
             startup_pick: None,
             startup_standing: Standing::default(),
             quit: false,
+            parting: Parting::default(),
+            surfaces: None,
             leave: false,
             leaving: None,
             agents: None,
@@ -1641,6 +1651,7 @@ impl App {
         // Whoever is asked whether to leave is asked still.
         self.leave = from.leave;
         self.leaving = from.leaving.take();
+        self.parting = from.parting;
         self.waiting = std::mem::take(&mut from.waiting);
         self.held = std::mem::take(&mut from.held);
         self.adornment_ticks = from.adornment_ticks;
@@ -2211,8 +2222,8 @@ impl App {
     /// only matters while a turn runs: with nothing running there is no turn to
     /// steer, so both keys start one.
     ///
-    /// A line that cannot go yet waits. The command that leaves does not: it asks nothing
-    /// of the session.
+    /// A line that cannot go yet waits. The commands that leave do not: they ask nothing of
+    /// the session.
     fn submit(&mut self, alternate: bool) -> Action {
         if self.input.is_empty() {
             return Action::None;
@@ -2225,6 +2236,12 @@ impl App {
             return Action::None;
         }
         self.input.clear();
+        let typed = line.draft.typed_at(0);
+        // Where the session cannot go on, the line waits its turn to be told so.
+        if typed && self.surfaces.is_some() && crate::commands::detaches(&line.draft.text) {
+            self.history.reset();
+            return Action::Detach;
+        }
         if !self.waiting.takes() {
             // Nothing waits, so whatever is sent from here on they sent themselves.
             self.seen = true;
@@ -2237,7 +2254,7 @@ impl App {
             return action;
         }
         self.history.reset();
-        if line.draft.typed_at(0) && crate::commands::leaves(&line.draft.text) {
+        if typed && crate::commands::leaves(&line.draft.text) {
             return Action::Quit;
         }
         // A command is no sign that they have read what is above it.
@@ -2935,6 +2952,7 @@ impl App {
         if let Some(leaving) = &mut self.leaving {
             match leaving.key(&keymap, &key) {
                 Answer::Stay => {}
+                Answer::Detach => self.parts(Parting::Detached),
                 Answer::Stop => self.quit = true,
                 Answer::Cancel => {
                     self.leaving = None;
@@ -3279,6 +3297,9 @@ impl App {
         // character: what a row replaces stops at its edge.
         let mut menu = menu;
         menu.range = self.input.outside(menu.range.clone());
+        if menu.source == Source::Commands && self.surfaces.is_none() {
+            menu.rows.retain(|row| row.name != crate::commands::DETACH);
+        }
         let anchor = menu.range.start;
         // A pasted slash or `@` names nothing: it is text, and offers nothing.
         if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
@@ -3573,6 +3594,12 @@ impl App {
             | KeyAction::AgentsClose => {}
         }
         Action::None
+    }
+
+    /// Leave the session, which goes on for the reason `parting`.
+    pub(crate) fn parts(&mut self, parting: Parting) {
+        self.leaving = None;
+        self.parting = parting;
     }
 
     /// What ctrl-c does, which depends on what is happening.

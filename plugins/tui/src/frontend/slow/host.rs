@@ -10,15 +10,16 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses, BackgroundStatus,
-    BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId, ChildHandle, ChildSpec,
-    CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry,
-    CreateOpts, Delivery, EndReason, Error, Event, EventStream, ForkOpts, Forked, HistoryPage,
-    Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode,
-    PermissionPattern, PermissionReport, Placed, Presentation, QuestionId, QuestionReply, QueueId,
-    Result, ResumeOpts, SessionControl, SessionDriver, SessionHandle, SessionId, SessionOps,
-    SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned,
-    StatusContribution, ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+    Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses,
+    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
+    ChildHandle, ChildSpec, CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply,
+    ConfigChange, ConfigEntry, CreateOpts, Delivery, EndReason, Error, Event, EventStream,
+    ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer,
+    PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed, Presentation,
+    QuestionId, QuestionReply, QueueId, Result, ResumeOpts, SessionControl, SessionDriver,
+    SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
+    SlashCommandEntry, Spawned, Standing, StatusContribution, ThemeAdmin, ThemeList, TurnId,
+    TurnOutcome, TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -248,6 +249,11 @@ impl Sessions for SlowHost {
         lock(&self.did).push(format!("close {}", session.id()));
         Ok(())
     }
+
+    async fn leave(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        lock(&self.did).push(format!("leave {}", session.id()));
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -376,6 +382,14 @@ impl SessionRef for SlowSession {
     /// One that does not exist: a workspace is what a surface reads settings for.
     fn cwd(&self) -> Option<PathBuf> {
         Some(PathBuf::from("/slow/project"))
+    }
+
+    fn activity(&self) -> Activity {
+        self.tree.activity()
+    }
+
+    fn standing(&self) -> Standing {
+        self.tree.standing()
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {

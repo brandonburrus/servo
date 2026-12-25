@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{NewSession, SlashCommand, SwitchTo, TurnReason};
+use servo_agent_sdk::{Error, NewSession, SlashCommand, SwitchTo, TurnReason};
 
 use super::*;
 use crate::app::{Action, Block};

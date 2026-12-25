@@ -1039,7 +1039,12 @@ impl FrontendServices for Shared {
             .commands
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        listed(&commands)
+        let mut docs = listed(&commands);
+        drop(commands);
+        if self.app().surfaces.is_none() {
+            docs.retain(|doc| doc.name != crate::commands::DETACH);
+        }
+        docs
     }
 
     fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {

@@ -25,7 +25,7 @@ use tokio::time::Instant;
 
 use crate::app::{Action, App};
 use crate::frontend::{
-    Capabilities, NOTICE, TICK, beside, edit_line, end_reason, exit_code, finish, here, open,
+    Beside, Capabilities, NOTICE, TICK, edit_line, end_reason, exit_code, finish, here, open,
     pressed,
 };
 use crate::held::{self, Ahead};
@@ -276,6 +276,7 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         // running to stop and no box to answer. Named one by one so that an
                         // action a key can ask for is not dropped without a word.
                         Action::None
+                        | Action::Detach
                         | Action::Send(_)
                         | Action::Steer(_)
                         | Action::Slash(_)
@@ -569,9 +570,7 @@ async fn read(
     app.commands = start.presentation.commands;
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
-    let (jobs, agents) = beside(&*session);
-    app.set_background_jobs(jobs);
-    app.set_live_agents(agents);
+    Beside::of(&*session).show(&mut app);
     Ok(Ready {
         session,
         stream,

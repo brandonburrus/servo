@@ -1256,6 +1256,7 @@ fn help_lists_the_commands_in_the_order_a_session_uses_them() {
             "/changelog",
             "/reload",
             "/help",
+            "/detach",
             "/quit"
         ]
     );
@@ -1864,6 +1865,7 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
             "changelog",
             "reload",
             "help",
+            "detach",
             "quit",
             "mcp",
         ]

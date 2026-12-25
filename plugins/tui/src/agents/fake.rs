@@ -1,7 +1,7 @@
 //! A session with agents, jobs, and a turn, each going for as long as a test says.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -14,8 +14,8 @@ use servo_agent_sdk::{
     BackgroundWakeListener, CallId, ChildHandle, ChildSpec, CommittedPayload, ContentPart,
     Delivery, Error, Event, EventStream, HistoryPage, ModelInfo, Moment, MsgId, PermissionAnswer,
     PermissionId, PermissionMode, PermissionReport, QuestionId, QuestionReply, QueueId, Result,
-    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem,
-    TransientPayload, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
+    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, Standing,
+    StreamItem, TransientPayload, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -196,6 +196,10 @@ pub(crate) struct FakeTree {
     /// The calls it sits on, each until the test says what it comes to.
     slow: Arc<Slow>,
     pub(crate) mode: Mutex<PermissionMode>,
+    /// How many surfaces show it and what is left in it, for one that runs in a process of
+    /// its own.
+    pub(crate) hosted: Mutex<Option<(usize, Standing)>>,
+    pub(crate) ended: AtomicBool,
     /// What waits in it, for one that can say so.
     pub(crate) queue: Mutex<Option<FakeQueue>>,
 }
@@ -220,6 +224,13 @@ async fn answered(heard: &Mutex<Vec<String>>, slow: &Slow, call: String) -> Resu
 }
 
 impl FakeTree {
+    /// Run it in a process of its own, where `surfaces` show it. Something was sent to it,
+    /// and `empty` is whether that is done.
+    pub(crate) fn in_its_own_process(&self, surfaces: usize, empty: bool) {
+        let standing = Standing::default().with_used(true).with_empty(empty);
+        *lock(&self.hosted) = Some((surfaces, standing));
+    }
+
     pub(crate) fn of(agents: impl IntoIterator<Item = AgentInfo>) -> Arc<Self> {
         let tree = Self {
             agents: Mutex::default(),
@@ -242,6 +253,8 @@ impl FakeTree {
             heard: Arc::default(),
             slow: Arc::default(),
             mode: Mutex::default(),
+            hosted: Mutex::default(),
+            ended: AtomicBool::default(),
             queue: Mutex::default(),
         };
         for info in agents {
@@ -428,7 +441,14 @@ impl SessionRef for FakeTree {
     }
 
     fn activity(&self) -> Activity {
-        Activity::default().with_busy(*self.turn.borrow())
+        Activity::default()
+            .with_busy(*self.turn.borrow())
+            .with_ended(self.ended.load(Ordering::SeqCst))
+            .with_surfaces(lock(&self.hosted).map(|(surfaces, _)| surfaces))
+    }
+
+    fn standing(&self) -> Standing {
+        lock(&self.hosted).map_or_else(Standing::default, |(_, standing)| standing)
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {

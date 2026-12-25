@@ -2796,6 +2796,7 @@ pub(super) fn attended_on<'a>(
         files: Asking::default(),
         contributed: Contributed::default(),
         leaving: None,
+        parting: None,
         pressed: None,
         refused: None,
         stopped: false,
@@ -2882,6 +2883,215 @@ async fn leaving_asks_exactly_when_something_is_going() {
             decided(&mut attended).await;
             assert_eq!(asked_about(&attended).as_deref(), said);
         }
+    }
+}
+
+/// A session in a process of its own is ended without a question when nothing is in it, left
+/// when another terminal shows it, and otherwise the person says what becomes of it.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_can_go_on_is_ended_left_or_asked_about() {
+    use Parting::{Ends, ShownElsewhere};
+    let turn = Some("Still running: 1 turn");
+    let job = Some("Still running: 1 job");
+    let more = Some("This session is not done yet");
+    for (surfaces, empty, busy, jobs, said, parting) in [
+        (1, true, false, 0, None, Ends),
+        (1, false, true, 0, turn, Ends),
+        (1, false, false, 1, job, Ends),
+        // It is told of a moment later than what is counted.
+        (1, true, false, 1, job, Ends),
+        (1, false, false, 0, more, Ends),
+        (2, true, false, 0, None, ShownElsewhere),
+        (2, false, true, 1, None, ShownElsewhere),
+    ] {
+        let tree = FakeTree::of([]);
+        tree.in_its_own_process(surfaces, empty);
+        tree.turn.send_replace(busy);
+        tree.jobs.store(jobs, Ordering::SeqCst);
+        let mut session: Arc<dyn SessionHandle> = tree.clone();
+        let mut attended = attended(&mut session, Signals::none());
+        attended.act(Action::Quit).await.expect("taken");
+        decided(&mut attended).await;
+        // One that is left is so once what was sent to it has arrived.
+        attended.answer_leaving();
+        let case = format!("{surfaces} surfaces, empty: {empty}, turn: {busy}, {jobs} jobs");
+        assert_eq!(asked_about(&attended).as_deref(), said, "{case}");
+        let app = attended.shared.app();
+        assert_eq!(app.parting, parting, "{case}");
+        if let Some(leaving) = &app.leaving {
+            assert_eq!(leaving.question.choices.len(), 3, "{case}");
+        }
+    }
+}
+
+/// While the question stands, another terminal can join, and the session can come to rest or
+/// end.
+#[tokio::test(start_paused = true)]
+async fn what_becomes_of_a_session_under_the_question_answers_it() {
+    for (happens, parting) in [
+        (0, Parting::Ends),
+        (1, Parting::ShownElsewhere),
+        (2, Parting::Ends),
+    ] {
+        let tree = FakeTree::of(working(1));
+        tree.in_its_own_process(1, false);
+        let mut session: Arc<dyn SessionHandle> = tree.clone();
+        let mut attended = attended(&mut session, Signals::none());
+        attended.shared.quit();
+        decided(&mut attended).await;
+        assert!(asked_about(&attended).is_some());
+        match happens {
+            0 => {
+                tree.get("1").end(AgentState::Finished);
+                attended.tick();
+                assert_eq!(
+                    asked_about(&attended).as_deref(),
+                    Some("This session is not done yet"),
+                    "the model has not read what the agent answered"
+                );
+                tree.in_its_own_process(1, true);
+            }
+            1 => tree.in_its_own_process(2, false),
+            _ => {
+                tree.get("1").end(AgentState::Finished);
+                tree.ended.store(true, Ordering::SeqCst);
+            }
+        }
+        attended.tick();
+        attended.answer_leaving();
+        assert_eq!(asked_about(&attended), None);
+        assert_eq!(attended.shared.app().parting, parting);
+    }
+}
+
+/// `/detach` asks nothing, whatever goes on. A session of this process says why it cannot be
+/// left running.
+#[tokio::test(start_paused = true)]
+async fn detaching_leaves_at_once_where_the_session_can_go_on() {
+    for (hosted, by_key) in [(true, true), (true, false), (false, false)] {
+        let tree = FakeTree::of(working(1));
+        tree.turn.send_replace(true);
+        if hosted {
+            tree.in_its_own_process(1, false);
+        }
+        let mut session: Arc<dyn SessionHandle> = tree;
+        let mut attended = attended(&mut session, Signals::none());
+        attended.shared.replace_slash_commands(Vec::new());
+        match by_key {
+            true => attended.act(Action::Detach).await.expect("taken"),
+            false => attended.run_slash("/detach".to_owned()),
+        }
+        attended.answer_leaving();
+        let app = attended.shared.app();
+        assert_eq!(app.quit, hosted);
+        assert!(app.leaving.is_none());
+        let said: Vec<_> = app
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Failure { problem, hint, .. } => Some((&**problem, &**hint)),
+                _ => None,
+            })
+            .collect();
+        if hosted {
+            assert_eq!(app.parting, Parting::Detached);
+            assert!(said.is_empty(), "{said:?}");
+        } else {
+            let why =
+                "this session cannot be left running: it runs in this terminal and ends with it";
+            let hint = "/quit ends and saves it, and servo session resume opens it again";
+            assert_eq!(said, [(why, hint)]);
+        }
+    }
+}
+
+/// What the process exits with, and what is done with the session: a person ends it or
+/// leaves it, and a terminal that is lost leaves the host to decide.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_goes_on_is_left_and_the_exit_code_says_how_it_went() {
+    let lost = || Error::Other("the terminal is gone".to_owned());
+    let quits = (Signals::none as fn() -> Signals, true);
+    let signalled = (Signals::raised as fn() -> Signals, true);
+    let keys_gone = (Signals::none as fn() -> Signals, false);
+    for ((signals, quit), parting, failure, ends, code, left) in [
+        (
+            quits,
+            Parting::Detached,
+            None,
+            false,
+            0,
+            Some(EndReason::Completed),
+        ),
+        (
+            quits,
+            Parting::ShownElsewhere,
+            None,
+            false,
+            0,
+            Some(EndReason::Completed),
+        ),
+        (quits, Parting::Ends, None, true, 3, None),
+        (
+            signalled,
+            Parting::Ends,
+            None,
+            false,
+            0,
+            Some(EndReason::Interrupted),
+        ),
+        (
+            signalled,
+            Parting::Ends,
+            None,
+            true,
+            3,
+            Some(EndReason::Interrupted),
+        ),
+        (
+            keys_gone,
+            Parting::Ends,
+            None,
+            false,
+            0,
+            Some(EndReason::Interrupted),
+        ),
+        (
+            keys_gone,
+            Parting::Ends,
+            None,
+            true,
+            3,
+            Some(EndReason::Interrupted),
+        ),
+        (
+            keys_gone,
+            Parting::Ends,
+            Some(lost()),
+            false,
+            1,
+            Some(EndReason::Error),
+        ),
+    ] {
+        let tree = FakeTree::of([]);
+        tree.in_its_own_process(1, false);
+        // Nobody waits for it to end.
+        tree.turn.send_replace(true);
+        tree.ended.store(ends, Ordering::SeqCst);
+        let mut session: Arc<dyn SessionHandle> = tree;
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        let attended = attended_on(shared, &manager, &mut session, signals());
+        attended.shared.app().quit = quit;
+        attended.shared.app().parting = parting;
+        let case = format!("{parting:?} {failure:?} {ends}");
+        let went = within(attended.leave(failure)).await;
+        assert_eq!(went, Ok(code), "{case}");
+        assert_eq!(
+            manager.closed().len(),
+            usize::from(left.is_none()),
+            "{case}"
+        );
+        assert_eq!(manager.left(), Vec::from_iter(left), "{case}");
     }
 }
 

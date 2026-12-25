@@ -124,6 +124,12 @@ gotcha there unless it spans files.
   while a turn, a command, an agent or a job is going. Only `App.quit` ends the
   loop, and a signal sets it directly. `leave` gives the terminal back before it
   waits for anything, then waits until every session is closed.
+- **A session in a process of its own has `Activity::surfaces`**, and goes on without
+  this one. To leave it running, call `App::parts` and never set `quit`: the loop
+  first sees off what the person sent. `leave` then lets go of the session before it
+  waits for a command, because only that ends the wait on a host that hangs.
+- **After the terminal is given back, print with `say`** (`frontend.rs`), never
+  `eprintln!`, which panics when the window is gone.
 - **`answers` in `app.rs` splits `agent.report`** on the lines that
   `Delivery::answers` in `core/src/agents/mail.rs` writes. Change the two together.
 - **A link travels as an underline colour** (`links.rs`), which `link` turns into

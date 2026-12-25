@@ -272,6 +272,12 @@ impl Calls {
             .max_by_key(|ahead| matches!(ahead, Ahead::Work(_)))
     }
 
+    /// Whether `session` has not answered yet what the person asked it to do.
+    pub(crate) fn asks(&self, session: &Arc<dyn SessionHandle>) -> bool {
+        self.of(session)
+            .any(|kind| matches!(kind, Kind::Ask | Kind::Mode | Kind::Shell))
+    }
+
     /// Whether `session` is still starting a command for the person's shell.
     pub(crate) fn start_a_command(&self, session: &Arc<dyn SessionHandle>) -> bool {
         self.of(session).any(|kind| kind == Kind::Shell)

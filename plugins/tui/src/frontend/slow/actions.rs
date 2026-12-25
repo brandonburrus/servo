@@ -26,6 +26,7 @@ const _: fn(&Action) -> fn() = |action| match action {
     Action::Edit => || (),
     Action::Interrupt => an_interrupt_does_not_hold_the_surface,
     Action::Quit => leaving_does_not_hold_the_surface,
+    Action::Detach => a_message_on_its_way_is_taken_before_the_session_is_left_running,
     Action::Resolve(..) => an_approval_does_not_hold_the_surface,
     Action::ResolveQuestion(..) => an_answer_does_not_hold_the_surface,
     Action::ResolvePermission(..) => a_permission_does_not_hold_the_surface,
@@ -144,6 +145,29 @@ async fn leaving_does_not_hold_the_surface() {
     let host = Arc::clone(&desk.host);
     assert_eq!(desk.ends().await, 0);
     assert_eq!(host.did(), ["close session-0"]);
+}
+
+/// Nor is the person held up by a session that never takes it.
+#[tokio::test(start_paused = true)]
+async fn a_message_on_its_way_is_taken_before_the_session_is_left_running() {
+    for (call, takes) in [(Call::Send, true), (Call::Place, true), (Call::Send, false)] {
+        let desk = Desk::stuck_on(call).await;
+        desk.session().tree.in_its_own_process(1, false);
+        desk.settles().await;
+        desk.sends("/detach");
+        desk.settles().await;
+        assert!(!desk.has_ended(), "{call:?}: it is still on its way");
+        if takes {
+            desk.gates.let_go(call);
+        }
+        let host = Arc::clone(&desk.host);
+        assert_eq!(desk.ends().await, 0);
+        let did = host.did();
+        match takes {
+            true => assert_eq!(did, ["send fix it", "leave session-0"], "{call:?}"),
+            false => assert_eq!(did, ["leave session-0"], "{call:?}"),
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]
