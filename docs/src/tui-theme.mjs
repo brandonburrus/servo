@@ -6,9 +6,9 @@ const LIGHT_BACKGROUND = '#edf1f6';
 const PAPER = LIGHT_BACKGROUND;
 const TARGET_CONTRAST = 4.6;
 
-const DARK_BACKGROUND = '#1a202a';
-const DARK_BAND = '#1c222c';
-const DARK_SELECTED = '#1f3436';
+const DARK_BACKGROUND = '#171d26';
+const DARK_BAND = '#191f28';
+const DARK_SELECTED = '#1c3032';
 const DARK_PROSE = '#e7ecf3';
 const DARK_DIM = '#a3adbc';
 const DARK_RULE = '#2a333f';
