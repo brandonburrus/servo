@@ -206,3 +206,34 @@ fn a_command_of_the_agent_cannot_start_a_host() {
     }
     assert!(home.never_had_a_host());
 }
+
+/// Whoever connects can approve commands too, so a sandboxed one must not get there, however
+/// much of the network it has.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_command_cannot_connect_to_a_host() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("An answer.")]);
+    let (mut terminal, host) = super::stopping::answered(&home, &mock, home.path());
+    // The sum is only in what it prints, not in the command.
+    let reach = format!(
+        "if printf hi | /usr/bin/nc -w 2 -U '{}'; then echo came-$((40 + 2)); \
+         else echo stayed-$((40 + 2)); fi",
+        host.socket.display()
+    );
+    let outside = Command::new("/bin/sh").args(["-c", &reach]).output();
+    let outside = outside.expect("it runs").stdout;
+    assert!(String::from_utf8_lossy(&outside).contains("came-42"));
+    for mode in ["off", "allowlist", "open"] {
+        let config = serde_json::json!({"sandbox": {"network": {"mode": mode}}});
+        std::fs::write(home.servo().join("config.json"), config.to_string()).expect("written");
+        let mock = Mock::start(vec![calls(&reach), says("Done.")]);
+        let ran = home.servo_at(home.path(), &mock, &["run", "-q", "reach it"]);
+        assert!(ran.status.success(), "{ran:?}");
+        let told = mock.requests()[1].to_string();
+        assert!(told.contains("stayed-42"), "{mode}: {told}");
+        assert!(!told.contains("came-42"), "{mode}: {told}");
+    }
+    home.stop_all();
+    terminal.wait_for_exit();
+}
