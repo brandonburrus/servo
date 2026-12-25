@@ -63,6 +63,32 @@ fn a_fork_has_a_host_of_its_own_beside_that_of_the_session_it_was_made_from() {
     eventually("nothing is left", || home.nothing_runs());
 }
 
+/// The theme is the owner's and not the folder's, which another session can have removed.
+#[test]
+fn a_theme_is_chosen_and_saved_when_the_folder_of_the_terminal_is_gone() {
+    let home = Home::new();
+    let folder = home.path().join("removed");
+    std::fs::create_dir(&folder).expect("a folder");
+    let mock = Mock::start(Vec::new());
+    let program = harness::binary("servo-fixture");
+    let mut terminal = Terminal::of(&program, home.path(), &mock, &[], |command| {
+        command.cwd(&folder);
+    });
+    terminal.wait_until_ready();
+    // The session is open once it answers this.
+    terminal.type_at("/theme nope\r");
+    terminal.wait_for("No theme is named nope");
+    std::fs::remove_dir(&folder).expect("it is empty");
+
+    terminal.type_at("/theme ansi\r");
+    terminal.wait_for("The theme is now ansi");
+    let config = std::fs::read_to_string(home.servo().join("config.json"));
+    assert!(config.expect("a config").contains("\"ansi\""));
+    terminal.type_at("/quit\r");
+    assert_eq!(terminal.wait_for_exit(), 0, "{}", terminal.last_words());
+    eventually("nothing is left", || home.nothing_runs());
+}
+
 /// There is no such turn to fork at, and then nothing is opened and nothing ends.
 #[test]
 fn a_command_that_fails_in_the_host_says_why_and_changes_nothing() {

@@ -157,10 +157,8 @@ impl Manager {
     }
 
     fn own_session_config(&self) -> SessionConfig {
-        self.config_sources()
-            .ok()
-            .map(|sources| sources.with_project_config(ProjectConfigPolicy::UserOnly))
-            .and_then(|sources| load_session_config(&sources).ok())
+        let sources = self.user_sources();
+        load_session_config(&sources.with_project_config(ProjectConfigPolicy::UserOnly))
             .unwrap_or_default()
     }
 

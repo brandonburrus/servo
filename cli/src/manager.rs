@@ -980,6 +980,14 @@ impl Manager {
         Ok(servo_agent_core::Sources::from_process()?.with_overrides(&self.inner.overrides))
     }
 
+    /// The sources of what is the owner's in every folder: the user config and the themes.
+    /// Another session can have removed the folder this process stands in, and nothing of
+    /// that is read from there.
+    fn user_sources(&self) -> servo_agent_core::Sources {
+        let here = std::env::current_dir().unwrap_or_default();
+        servo_agent_core::Sources::from_process_in(here).with_overrides(&self.inner.overrides)
+    }
+
     /// One config write, with `<id>.disabled` toggled for `session` when there is
     /// one: what that session is using is what a disable is refused for.
     fn write_config(
@@ -992,7 +1000,7 @@ impl Manager {
     ) -> Result<servo_agent_sdk::ConfigChange> {
         // An edit is one that whatever opens next has to see.
         self.take_startup();
-        let sources = self.config_sources().map_err(failed)?;
+        let sources = self.user_sources();
         write(&sources, &|id, enabled| self.toggle(session, id, enabled)).map_err(failed)
     }
 }
@@ -1860,8 +1868,7 @@ impl ConfigAdmin for Manager {
 impl ThemeAdmin for Manager {
     async fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
         self.on_blocking_pool("the theme listing", |manager| {
-            let sources = manager.config_sources().map_err(failed)?;
-            Ok(servo_agent_core::list_themes(&sources))
+            Ok(servo_agent_core::list_themes(&manager.user_sources()))
         })
         .await
     }
@@ -1869,8 +1876,8 @@ impl ThemeAdmin for Manager {
     async fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
         let name = name.to_owned();
         self.on_blocking_pool("the theme read", move |manager| {
-            let sources = manager.config_sources().map_err(failed)?;
-            servo_agent_core::load_theme(&sources, &name).map_err(|error| failed(error.into()))
+            servo_agent_core::load_theme(&manager.user_sources(), &name)
+                .map_err(|error| failed(error.into()))
         })
         .await
     }
