@@ -19,14 +19,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Attach, AttachmentId, Call, Data, DeliveryKind, DropQueued, History, Interrupt, Leave,
-    Open, Phase, ReadData, Reload, RunShell, SendInput, SendUnsent, Set, State, SteerInput, Stop,
-    TakeQueued,
+    Answer, Attach, AttachmentId, Call, Complete, Data, DeliveryKind, DropQueued, History,
+    Interrupt, Leave, Open, Phase, ReadData, Reload, RunShell, SendInput, SendUnsent, Set, State,
+    SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, ApprovalDecision, ApprovalId, ApprovalReport, Attachment, BackgroundProcesses,
-    CallId, ChildSpec, Delivery, Error, EventPayload, EventSink as _, EventStream, HistoryPage,
-    Input, ModelInfo, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo,
+    CallId, ChildSpec, Completions, Delivery, Error, EventPayload, EventSink as _, EventStream,
+    HistoryPage, Input, ModelInfo, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo,
     ReloadReport, Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef,
     SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
 };
@@ -418,6 +418,10 @@ impl SessionOps for RemoteSession {
     async fn rename(&self, title: &str) -> Result<()> {
         self.call(Set::Name(title.to_owned())).await.map(drop)
     }
+
+    async fn complete(&self, typed: &str) -> Result<Completions> {
+        self.call(Complete::file(typed)).await
+    }
 }
 
 #[async_trait]
@@ -458,7 +462,9 @@ impl SessionDriver for RemoteSession {
         let _sending = self.sending();
         let first = self.turnstile.lock().await;
         let files = self.upload(input.attachments).await?;
-        let sent = SendInput::new(input.text).with_attachments(files);
+        let sent = SendInput::new(input.text)
+            .with_attachments(files)
+            .with_expand(input.expand);
         Ok(self.hand_over(first, sent).await?.turn_id)
     }
 
@@ -466,7 +472,9 @@ impl SessionDriver for RemoteSession {
         let _sending = self.sending();
         let first = self.turnstile.lock().await;
         let files = self.upload(input.attachments).await?;
-        let steered = SteerInput::new(input.text).with_attachments(files);
+        let steered = SteerInput::new(input.text)
+            .with_attachments(files)
+            .with_expand(input.expand);
         let steered = self.hand_over(first, steered).await?;
         match steered.delivery {
             DeliveryKind::Steered => Ok(Delivery::Steered(steered.turn_id)),
@@ -530,7 +538,7 @@ impl SessionDriver for RemoteSession {
             )));
         }
         let taken = self.call(TakeQueued::new(id.clone())).await?;
-        Ok(Input::new(taken.text))
+        Ok(Input::new(taken.text).with_expand(taken.expand))
     }
 
     async fn drop_queued(&self, id: &QueueId) -> Result<()> {

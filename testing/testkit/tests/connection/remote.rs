@@ -10,7 +10,7 @@ use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::{ModelChoice, Providers, ReasoningProfile};
 use servo_agent_sdk::{
     Attachment, CommittedPayload, Delivery, EventStream, HistoryPage, Input, ModelInfo,
-    SessionDriver as _,
+    SessionDriver as _, mention_block,
 };
 
 /// A remote session on `host`, and the host's end of its connection.
@@ -429,6 +429,58 @@ async fn files_go_with_a_message_and_do_not_come_back() {
     invalid(session.take_queued(&queued.id).await, "a.png");
     let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
     assert_eq!(watched.moment.queue.len(), 1, "it still waits");
+}
+
+/// Only the surface knows which names the person typed, and only the host has the files.
+#[tokio::test]
+async fn the_names_in_a_message_go_with_it_and_come_back_with_it() {
+    let host = Host::start();
+    std::fs::write(host.cwd.join("a.txt"), "alpha").expect("a file");
+    let (session, _left) = joined(&host).await;
+    let named = |text: &str| Input::new(text).with_expand(names::one(4..10));
+    session.send(named("see @a.txt")).await.expect("it starts");
+    host.model.reply(0).await;
+    let steered = session.steer(named("and @a.txt")).await;
+    assert!(matches!(steered, Ok(Delivery::Steered(_))), "{steered:?}");
+    session.send(named("now @a.txt")).await.expect("it waits");
+    let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
+    let queue = watched.moment.queue;
+    let later = queue.iter().find(|queued| queued.text == "now @a.txt");
+    let taken = session.take_queued(&later.expect("it is listed").id).await;
+    assert_eq!(taken.expect("nobody read it"), named("now @a.txt"));
+
+    host.model.say(0, "one").await;
+    host.model.say(1, "two").await;
+    soon("the turn ends", session.wait_idle()).await.unwrap();
+    let block = mention_block("a.txt", "alpha");
+    let log = session.history(u64::MAX, 100).await.unwrap();
+    assert_eq!(
+        names::said(&log.events),
+        [format!("see @a.txt{block}"), format!("and @a.txt{block}")]
+    );
+}
+
+#[tokio::test]
+async fn file_names_are_completed_by_the_host() {
+    let host = Host::start();
+    std::fs::write(host.cwd.join("a.txt"), "alpha").expect("a file");
+    let (session, left) = joined(&host).await;
+    let found = soon("the workspace is read", async {
+        loop {
+            let found = session.complete("a.t").await.expect("the host answers");
+            if !found.reading {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert_eq!(found.rows.len(), 1);
+    assert_eq!(found, host.session.complete("a.t").await.unwrap());
+
+    left.abort();
+    let lost = soon("the host is gone", session.complete("a.t")).await;
+    assert!(lost.is_err(), "{lost:?}");
 }
 
 /// What `session` was left with, and what waits for the model.

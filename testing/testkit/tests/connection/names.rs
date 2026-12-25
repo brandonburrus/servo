@@ -6,12 +6,12 @@ use servo_agent_sdk::{SlashCommandOptions, mention_block};
 use super::*;
 
 /// The one name a text has, at `name`.
-fn one(name: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+pub(super) fn one(name: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
     vec![name]
 }
 
 /// What each message says that `events` record, and what they warn of after it.
-fn said(events: &[Event]) -> Vec<String> {
+pub(super) fn said(events: &[Event]) -> Vec<String> {
     let said = events.iter().filter_map(|event| match &event.payload {
         EventPayload::UserMessage { content, .. } => content.iter().find_map(|part| match part {
             servo_agent_sdk::ContentPart::Text { text } => Some(text.clone()),
