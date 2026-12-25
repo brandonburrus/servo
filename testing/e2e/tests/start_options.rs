@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Workspace, kinds, messages, printed, runs, says, stderr, text, to,
+    Terminal, Workspace, kinds, messages, printed, runs, says, stderr, text, to,
 };
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
@@ -696,4 +696,55 @@ fn a_detached_run_can_be_read_only() {
     detached(&work, &mock, &["--read-only", "look around"], "");
     let log = work.log_of("look around");
     assert_eq!(kinds(&log)[..2], ["session.created", "session.read_only"]);
+}
+
+#[test]
+fn a_session_goes_on_with_a_definition_of_its_own_project() {
+    let work = Workspace::repo();
+    work.configure(&json!({ "sandbox": { "mode": "none" } }));
+    let define = |care: &str| {
+        let text = format!("---\nname: local\ndescription: It is here.\n---\n{care}\n");
+        work.write(".servo/agents/local.md", &text);
+    };
+    define("Be careful.");
+    let mock = Mock::start(["one", "two", "three", "it is done"].map(says).into());
+    let _hosts = hosts(&work, &mock);
+    work.succeeds(&mock, &["trust", "grant"]);
+    work.succeeds(&mock, &["run", "begin"]);
+    let id = work.session_of("begin");
+    let elsewhere = |mut command: Command| {
+        command.current_dir(&work.home);
+        command
+    };
+
+    let args = ["run", "-r", &id, "--agent", "local", "second"];
+    ends(elsewhere(holding(&work, &mock, &args)));
+    let args = ["run", "-d", "-r", &id, "--agent", "local", "third"];
+    ends(elsewhere(holding(&work, &mock, &args)));
+    ends(holding(&work, &mock, &["session", "wait", &id]));
+    ends(holding(&work, &mock, &["session", "stop", &id]));
+    let mut servo = elsewhere(work.command(&mock));
+    servo.args(["session", "resume", &id, "--agent", "local"]);
+    let mut terminal = Terminal::start(&servo);
+    terminal.wait_for("three");
+    terminal.enter("fourth");
+    terminal.wait_for("it is done");
+
+    let told: Vec<bool> = mock
+        .requests()
+        .iter()
+        .map(told)
+        .map(|prompt| prompt.contains("Be careful."))
+        .collect();
+    assert_eq!(told, [false, true, true, true]);
+
+    drop(terminal);
+    ends(holding(&work, &mock, &["session", "stop", &id]));
+    let args = ["run", "-r", &id, "--agent", "absent", "fifth"];
+    refused(
+        &elsewhere(holding(&work, &mock, &args))
+            .output()
+            .expect("it runs"),
+        &["absent"],
+    );
 }

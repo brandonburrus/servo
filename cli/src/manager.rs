@@ -1314,7 +1314,14 @@ impl Manager {
         let mut first = self.take_first();
         let (mut model, mut open) = (model, open);
         if first.agent.is_some() {
-            let (dir, given) = (self.surface_dir(), overrides.clone());
+            // Where the session is, as its config is read there. In a host that is not where
+            // the terminal was started.
+            let stored = opening
+                .locked
+                .as_ref()
+                .and_then(servo_agent_core::LockedDir::cwd);
+            let dir = stored.map(PathBuf::from).or_else(|| self.surface_dir());
+            let given = overrides.clone();
             (first, model, open) = tokio::task::spawn_blocking(move || {
                 first.define(dir.as_deref(), &mut model, &mut open, policy, &given)?;
                 Ok((first, model, open))

@@ -148,9 +148,10 @@ pub(crate) async fn run(
     if simple {
         style::say(style::stderr(plugins::SIMPLE_NOTICE));
     }
+    let stored = opening.locked.as_ref().and_then(LockedDir::cwd);
+    let stored = stored.as_deref().map(Path::new);
     if trust {
-        let stored = opening.locked.as_ref().and_then(LockedDir::cwd);
-        given.trust = Some(trusted_for_this_run(stored.as_deref().map(Path::new))?);
+        given.trust = Some(trusted_for_this_run(stored)?);
     }
     let from_stdin = output_schema == Some(SchemaSource::Stdin);
     let task = read_text(task, "task", !from_stdin)?;
@@ -167,7 +168,10 @@ pub(crate) async fn run(
         read_only,
     };
     let run_as = agent
-        .map(|name| chosen.following(&name, resuming, policy, &given, access))
+        .map(|name| {
+            let spec = definition(&name, chosen.model.take(), stored, policy, &given)?;
+            chosen.following(spec, resuming, access)
+        })
         .transpose()?;
     let Chosen {
         model,
@@ -512,16 +516,13 @@ struct Chosen {
 }
 
 impl Chosen {
-    /// The definition `name` without what was chosen over it.
+    /// What is left of the definition `spec` without what was chosen over it.
     fn following(
         &mut self,
-        name: &str,
+        mut spec: ChildSpec,
         resuming: bool,
-        policy: ProjectConfigPolicy,
-        given: &Given,
         access: Access,
     ) -> Result<ChildSpec, Fail> {
-        let mut spec = definition(name, self.model.take(), None, policy, given)?;
         // The person asked for it, and is warned where nothing holds the session to it.
         spec.allow_unenforced_read_only |= self.read_only;
         // A resumed session keeps the directory it was started in.

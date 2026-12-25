@@ -7,7 +7,8 @@ use servo_agent_sdk::{RunTerms, SessionId, Warning};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Chosen, INTERRUPTED, Left, forked, read_text, trusted_for_this_run, warn, watch_interrupt,
+    Chosen, INTERRUPTED, Left, definition, forked, read_text, trusted_for_this_run, warn,
+    watch_interrupt,
 };
 use crate::answer::{AnswerSchema, SchemaSource};
 use crate::app::Given;
@@ -41,8 +42,11 @@ pub(super) async fn run(
     if args.simple {
         style::say(style::stderr(plugins::SIMPLE_NOTICE));
     }
+    let folder = resumed
+        .as_ref()
+        .filter(|_| args.trust || args.agent.is_some());
+    let folder = folder.map(folder_of).transpose()?;
     if args.trust {
-        let folder = resumed.as_ref().map(folder_of).transpose()?;
         given.trust = Some(trusted_for_this_run(folder.as_deref())?);
     }
     let from_stdin = args.output_schema == Some(SchemaSource::Stdin);
@@ -60,7 +64,9 @@ pub(super) async fn run(
     };
     let mut run_as = None;
     if let Some(name) = &args.agent {
-        let mut spec = chosen.following(name, resumed.is_some(), project, &given, access)?;
+        let model = chosen.model.take();
+        let spec = definition(name, model, folder.as_deref(), project, &given)?;
+        let mut spec = chosen.following(spec, resumed.is_some(), access)?;
         // They hold as long as the run does, as those of the command line do.
         let defined = std::mem::take(&mut spec.limits);
         limits.requests = limits.requests.or(defined.requests);
