@@ -62,7 +62,7 @@ const MESSAGE_MOST: usize = 64 * 1024 * 1024;
 /// How much a client may upload without sending it.
 const STAGED_MOST: usize = 128 * 1024 * 1024;
 /// How often what surrounds the conversation is read. Plugins say it only when asked.
-const STATE_EVERY: Duration = Duration::from_millis(100);
+pub(super) const STATE_EVERY: Duration = Duration::from_millis(100);
 /// How long a client has to say hello, and to take what it is still owed at the end.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How long a slash command may go on after its session has ended, which one that removes a
@@ -924,6 +924,7 @@ impl Served {
                         session.send_unsent(&asked.queue_id),
                     )
                     .await?;
+                shared.place.begun();
                 Ok(Sent::new(turn))
             }),
             Attach::METHOD => self.run(

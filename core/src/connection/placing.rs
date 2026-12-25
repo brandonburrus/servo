@@ -14,7 +14,7 @@ use servo_agent_sdk::protocol::connection::{Moved, Settled};
 use servo_agent_sdk::{Error, Result, SessionHandle, Warning};
 use tokio::sync::{OwnedMutexGuard, OwnedRwLockReadGuard, RwLock};
 
-use super::server::{Server, Shared};
+use super::server::{STATE_EVERY, Server, Shared};
 
 /// Moves the session of a [`Server`], or lets it stay.
 #[async_trait]
@@ -185,10 +185,23 @@ impl Shared {
 
     /// Settle where the session goes on, for a client that is about to send it something.
     pub(super) async fn settle(self: Arc<Self>) -> Result<Settled> {
-        if let Some(told) = self.place.told() {
-            return Ok(told);
-        }
-        let gate = Arc::clone(&self.place.gate).write_owned().await;
+        // Asked for again and again, and never waited for in line: whoever comes behind one that
+        // waits there does too, also an interrupt. A command holds the gate for as long as it
+        // likes, and a setting until the turn is over that it is made after.
+        let gate = loop {
+            if let Some(told) = self.place.told() {
+                return Ok(told);
+            }
+            // One with a turn has begun, whoever started that.
+            if self.session.activity().turn_ms.is_some() {
+                self.place.begun();
+                continue;
+            }
+            if let Ok(gate) = Arc::clone(&self.place.gate).try_write_owned() {
+                break gate;
+            }
+            tokio::time::sleep(STATE_EVERY).await;
+        };
         // Dropped with this when the client leaves.
         let there = Arc::new(());
         let asker = Asker {

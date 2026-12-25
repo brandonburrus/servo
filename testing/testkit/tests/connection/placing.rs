@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicUsize;
 
 use servo_agent_core::connection::{Asker, Goes, Placing};
 use servo_agent_core::{BlobStore as _, FirstNames};
-use servo_agent_sdk::protocol::connection::{Place, Settled};
+use servo_agent_sdk::protocol::connection::{Place, SendUnsent, Settled};
 use servo_agent_sdk::{EmptyResult, StoredSession, mention_block};
 use tokio::sync::{Notify, Semaphore};
 
@@ -416,6 +416,100 @@ async fn a_command_at_work_is_waited_for_and_one_that_asks_is_let_go() {
     two.mover.go();
     answered(settled).await.expect("it moved");
     assert_eq!(*two.old.names.lock().unwrap(), ["by the command"]);
+}
+
+/// As the task of a detached run is, and what a plugin or a job starts.
+async fn at_work_by_itself(host: &Host) {
+    let sent = host.session.send("go".into()).await;
+    sent.expect("it is taken");
+    host.model.reply(0).await;
+}
+
+/// The setting is made once the turn is over, and until then it holds the session where it is.
+#[tokio::test]
+async fn nobody_waits_behind_a_setting_that_waits_for_a_turn() {
+    let two = Two::new();
+    let (asks, other) = (two.old.join().await, two.old.join().await);
+    at_work_by_itself(&two.old).await;
+    let set = calling(&other, Set::Model("test/other".to_owned()));
+    settle().await;
+    let settled = calling(&asks, Place::default());
+    settle().await;
+    let steered = calling(&asks, SteerInput::new("and this"));
+    let steered = answered(steered).await.expect("the turn reads it");
+    assert_eq!(steered.delivery, DeliveryKind::Steered);
+    assert_eq!(answered(settled).await.unwrap(), Settled::default());
+    assert!(!set.is_finished(), "the turn runs");
+    let interrupted = calling(&asks, Interrupt::default());
+    answered(interrupted).await.expect("it stops");
+    // What the turn did not read is a turn of its own.
+    two.old.model.say(1, "done").await;
+    let last = soon("the turn ends", two.old.session.wait_idle()).await;
+    assert_eq!(last.unwrap().text, "done");
+    let _ = answered(set).await;
+    assert_eq!(read(&two.old), ["go", "and this"]);
+    assert_eq!(two.mover.asked(), 0);
+}
+
+/// A command can be at work for as long as it likes, and whoever asks where the session goes
+/// on waits for it. Nobody else does, and nobody at all once a turn has started.
+#[tokio::test]
+async fn nobody_else_waits_for_a_command_that_a_move_waits_for() {
+    let go = Arc::new(Notify::new());
+    let work = Arc::clone(&go);
+    let works = Doing::new(move |services, _| {
+        let work = Arc::clone(&work);
+        async move {
+            services.print("at work");
+            work.notified().await;
+            Ok(())
+        }
+        .boxed()
+    });
+    let commands = vec![Arc::new(SlashCommandEntry::ordinary(Arc::new(works)))];
+    let old = Contributed {
+        commands,
+        ..Contributed::default()
+    };
+    let two = Two::with(old, Contributed::default());
+    let (asks, mut runs) = (two.old.join().await, two.old.join().await);
+    let ran = runs.run();
+    assert!(matches!(runs.next().await, Some(HostSaid::Print(_))));
+    let settled = calling(&asks, Place::default());
+    settle().await;
+    let named = calling(&runs, Set::Name("tidy the shed".to_owned()));
+    answered(named).await.expect("it is named");
+    let interrupted = calling(&runs, Interrupt::default());
+    answered(interrupted).await.expect("idle is no error");
+    assert!(!settled.is_finished());
+
+    at_work_by_itself(&two.old).await;
+    assert_eq!(answered(settled).await.unwrap(), Settled::default());
+    let interrupted = calling(&asks, Interrupt::default());
+    answered(interrupted).await.expect("it stops");
+    let last = soon("the turn ends", two.old.session.wait_idle()).await;
+    assert_eq!(last.unwrap().reason, TurnReason::Interrupted);
+    assert!(!ran.is_finished());
+    go.notify_one();
+    answered(ran).await.expect("it ran");
+    assert_eq!(two.mover.asked(), 0);
+}
+
+/// Like any other message, one that was left from before begins the session.
+#[tokio::test]
+async fn a_session_that_was_sent_what_was_left_stays() {
+    let two = Two::new();
+    let mut host = left_with_messages().await;
+    host.server = host.server.placed_by(Arc::clone(&two.mover) as _);
+    let surface = host.join().await;
+    let sent = SendUnsent::new(QueueId::new("queue_3"));
+    surface.client.call(sent).await.expect("it is sent");
+    host.model.say(0, "done").await;
+    let ended = soon("the turn ends", host.session.wait_idle()).await;
+    ended.expect("it went well");
+    let settled = answered(calling(&surface, Place::default())).await;
+    assert_eq!(settled.unwrap(), Settled::default());
+    assert_eq!(two.mover.asked(), 0);
 }
 
 /// An interrupt reaches what was forwarded.
