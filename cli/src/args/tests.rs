@@ -1754,6 +1754,7 @@ fn an_agent_bash_call_cannot_name_a_folder_or_read_about_it() {
         let line = invoke(argv).unwrap();
         let refusal = Access::AgentBash.denies_cwd(&line).expect("refused");
         assert!(refusal.problem.contains("--cwd is not available"));
+        assert!(refusal.hint.starts_with("cd to that folder"), "{argv:?}");
         assert!(Access::Human.denies_cwd(&line).is_none(), "{argv:?}");
     }
     // Words that only mention it are a task.

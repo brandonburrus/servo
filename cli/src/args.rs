@@ -274,7 +274,7 @@ impl Access {
 pub(crate) fn cwd_refused() -> Fail {
     Fail::new(
         "--cwd is not available from a bash tool call",
-        "drop the option; servo works in the folder the command runs in",
+        "cd to that folder first, then run servo without --cwd",
     )
 }
 
