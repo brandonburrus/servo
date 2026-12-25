@@ -914,7 +914,12 @@ fn a_project_tui_rename_or_typo_gets_the_shape_hint_not_user_only() {
     check(json!({ "tui": { "bash_verbosity": "command" } }))
         .expect("rendering keys stay project-settable");
 
-    for key in ["disabled", "hook_timeout_s", "submit_while_running"] {
+    for key in [
+        "disabled",
+        "hook_timeout_s",
+        "submit_while_running",
+        "notifications",
+    ] {
         let error = check(json!({ "tui": { key: true } }))
             .expect_err("host-owned TUI controls are user-only");
         assert_eq!(
@@ -1138,6 +1143,8 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.bash_verbosity", json!("x"), Project, NextSession),
         ("tui.transcript_verbosity", json!("x"), Project, NextSession),
         ("tui.submit_while_running", json!("x"), UserOnly("tui.submit_while_running"), NextSession),
+        ("tui.notifications", json!({}), UserOnly("tui.notifications"), NextSession),
+        ("tui.notifications.detached", json!("x"), UserOnly("tui.notifications"), NextSession),
         ("tui.disabled", json!(true), UserOnly("tui.disabled"), NextSession),
         ("tui.hook_timeout_s", json!(1), UserOnly("tui.hook_timeout_s"), Reload),
         ("experimental", json!({}), UserOnly("experimental"), Restart),
