@@ -956,9 +956,6 @@ impl Shadow {
     /// rule also names counts as skipped, as it is by [`Shadow::capture`].
     pub(crate) fn holds(&self, paths: &[PathBuf]) -> Result<bool, Refusal> {
         let _guard = self.guard();
-        if self.head()?.is_none() {
-            return Ok(false);
-        }
         let mut args = vec!["ls-files", "--others", "--modified", "-z", "--"];
         let mut specs = Vec::new();
         let mut ruled = Vec::new();
@@ -976,13 +973,21 @@ impl Shadow {
             specs.push(format!(":(literal){name}"));
         }
         args.extend(specs.iter().map(String::as_str));
-        if !self.repo.output(&args, b"")?.bytes()?.is_empty() {
+        // A command waits for this, so git is asked for everything at once.
+        let (head, changed, matched) = std::thread::scope(|scope| {
+            let head = scope.spawn(|| self.head());
+            let changed = scope.spawn(|| self.repo.output(&args, b""));
+            let matched = self
+                .repo
+                .output(&["check-ignore", "--no-index", "-z", "--stdin"], &ruled);
+            (head.join(), changed.join(), matched)
+        });
+        let broken = |_| Refusal::new("asking git broke down");
+        if head.map_err(broken)??.is_none() || !changed.map_err(broken)??.bytes()?.is_empty() {
             return Ok(false);
         }
         // It fails when no rule matches, and says why only when something is wrong.
-        let matched = self
-            .repo
-            .output(&["check-ignore", "--no-index", "-z", "--stdin"], &ruled)?;
+        let matched = matched?;
         Ok(!matched.success && matched.stdout.is_empty() && matched.stderr.trim().is_empty())
     }
 

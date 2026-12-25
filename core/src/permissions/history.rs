@@ -238,12 +238,12 @@ impl History {
             } => {
                 let own = self.own(session);
                 own.waiting.remove(call_id);
-                push(&mut own.earlier, EarlierCommand::new(command, true));
+                push(&mut own.earlier, earlier(command, true));
             }
             EventPayload::ToolVetoed { call_id, .. } => {
                 let own = self.own(session);
                 if let Some(line) = own.waiting.remove(call_id) {
-                    push(&mut own.earlier, EarlierCommand::new(line, false));
+                    push(&mut own.earlier, earlier(&line, false));
                 }
             }
             EventPayload::PermissionRequested {
@@ -379,6 +379,11 @@ impl History {
     pub(crate) fn all_flags(&self) -> Vec<Flag> {
         self.flags.clone()
     }
+}
+
+/// `line` as a later review shows it: without its comments, which can argue for it.
+fn earlier(line: &str, ran: bool) -> EarlierCommand {
+    EarlierCommand::new(remembered_as(line).0, ran)
 }
 
 /// The command in the arguments of a `bash` call.
