@@ -58,8 +58,8 @@ use std::time::Duration;
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
 use servo_agent_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
-    ResumeTarget, SessionControl, SessionId, SessionSurfaces, Sessions, WorktreeAdmin,
-    WorktreeChoice,
+    ResumeTarget, SessionControl, SessionId, SessionSurfaces, Sessions, StorageAdmin,
+    WorktreeAdmin, WorktreeChoice,
 };
 
 use app::Given;
@@ -614,8 +614,9 @@ fn surface(
             run_as: None,
         }),
     );
+    let admin = Arc::new(storage::Admin::new(settings.clone()));
     let daily = storage::Daily::start(settings);
-    let ran = attend(runtime, &manager, chosen.frontend.as_ref(), start);
+    let ran = attend(runtime, &manager, admin, chosen.frontend.as_ref(), start);
     daily.say(false);
     if let Some(copy) = copy.filter(|_| !manager.has_opened()) {
         sessions::drop_fork(&copy);
@@ -682,6 +683,7 @@ fn see_out<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
 fn attend(
     runtime: tokio::runtime::Runtime,
     manager: &Arc<manager::Manager>,
+    storage: Arc<dyn StorageAdmin>,
     frontend: &dyn Frontend,
     start: FrontendStart,
 ) -> servo_agent_sdk::Result<u8> {
@@ -696,7 +698,8 @@ fn attend(
         .with_surfaces(surfaces)
         .with_config(config)
         .with_plugins(plugins)
-        .with_worktrees(worktrees);
+        .with_worktrees(worktrees)
+        .with_storage(storage);
     // A frontend can be left before it has asked the host for anything, or while the host
     // is still stopping what a killed servo left running, and neither may end this process
     // with that still going. The terminal has been given back by the time it is waited for.

@@ -7,12 +7,19 @@ use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 
-use servo_agent_core::storage::{self, Daily as Pass, Kinds, Survey, Trim, TrimRefusal, Trimmed};
+use async_trait::async_trait;
+use servo_agent_core::storage::{
+    self, Daily as Pass, Kinds, Survey, Trim, TrimRefusal, Trimmed, Unit,
+};
 use servo_agent_core::{
     ConfigOverride, LoadedConfig, OverLimit, ProjectConfigPolicy, SessionStore, Sources,
     StorageConfig,
 };
-use servo_agent_sdk::{LOGS_DIR, SessionId};
+pub(crate) use servo_agent_sdk::readable_size as size;
+use servo_agent_sdk::{
+    Error, LOGS_DIR, SessionId, StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport,
+    TrimRequest, TrimmedSession,
+};
 
 use crate::args::{Fail, StorageArgs, StorageTrimArgs};
 use crate::out::Out;
@@ -108,7 +115,7 @@ pub(crate) fn run(
             let mut out = Out::stdout();
             match json {
                 true => out.line(printable_json(shown.json(&context).to_string()))?,
-                false => out.text(shown.text(&context))?,
+                false => out.text(text(&shown.report(&context)))?,
             }
             Ok(0)
         }
@@ -147,24 +154,6 @@ pub(crate) fn keep(id: &str, kept: bool) -> Result<u8, Fail> {
     };
     Out::stdout().line(style::stdout(said))?;
     Ok(0)
-}
-
-/// `bytes` as a person reads it: `380 MiB`, `1.8 GiB`.
-pub(crate) fn size(bytes: u64) -> String {
-    let mut amount = bytes as f64;
-    let mut unit = "B";
-    for larger in ["KiB", "MiB", "GiB", "TiB"] {
-        // What would be shown as 1024 is one of the next.
-        if amount < 1023.5 {
-            break;
-        }
-        amount /= 1024.0;
-        unit = larger;
-    }
-    match unit != "B" && amount < 9.95 {
-        true => format!("{amount:.1} {unit}"),
-        false => format!("{amount:.0} {unit}"),
-    }
 }
 
 fn counted(count: usize, what: &str) -> String {
@@ -264,56 +253,60 @@ impl Shown {
         self.survey.units.iter().filter(|unit| unit.kept).count()
     }
 
-    fn text(&self, context: &Context) -> String {
-        let total = self.survey.total();
-        let limit = match context.config.limit {
-            Some(limit) => format!("{} of {}", size(total), size(limit)),
-            None => format!("{}, no limit", size(total)),
-        };
-        let row = |name: &str, bytes: u64, note: String| {
-            let share = match total {
-                0 => 0.0,
-                total => bytes as f64 * 100.0 / total as f64,
-            };
-            format!("  {name:<14}{:>9}{share:>6.0}%    {note}", size(bytes))
-        };
-        let mut lines = vec![format!("Storage  {limit}"), String::new()];
-        for (name, bytes, sessions) in self.kinds(&context.kinds) {
-            let note = match sessions {
-                0 => String::new(),
-                count => counted(count, "session"),
-            };
-            lines.push(row(&name, bytes, note));
-        }
+    /// What there is to show, for the shell and for a frontend.
+    fn report(&self, context: &Context) -> StorageReport {
+        let mut parts: Vec<_> = self
+            .kinds(&context.kinds)
+            .into_iter()
+            .map(|(name, bytes, sessions)| {
+                let note = match sessions {
+                    0 => String::new(),
+                    count => counted(count, "session"),
+                };
+                StoragePart::new(name, Some(bytes)).with_note(note)
+            })
+            .collect();
         let mut stored = counted(self.survey.units.len(), "session");
         if self.kept() > 0 {
             stored.push_str(&format!(", {} kept", self.kept()));
         }
-        lines.push(row("conversations", self.conversations(), stored));
-        lines.push(row("other", self.other(), String::new()));
+        parts.push(StoragePart::new("conversations", Some(self.conversations())).with_note(stored));
+        parts.push(StoragePart::new("other", Some(self.other())));
         if self.survey.unreadable > 0 {
             let note = "sessions that cannot be read".to_owned();
-            lines.push(row("unreadable", self.survey.unreadable, note));
+            parts
+                .push(StoragePart::new("unreadable", Some(self.survey.unreadable)).with_note(note));
         }
-
-        lines.extend([String::new(), "Outside the limit".to_owned()]);
-        let outside = |name: &str, bytes: Option<u64>, note: String| {
-            let bytes = bytes.map_or_else(|| "?".to_owned(), size);
-            format!("  {name:<14}{bytes:>9}           {note}")
-        };
         let made = match self.outside.checkouts {
             0 => String::new(),
             count => counted(count, "checkout"),
         };
-        lines.push(outside("worktrees", self.outside.worktrees, made));
-        lines.push(outside("voice model", self.outside.voice, String::new()));
-        lines.push(outside("logs", self.outside.logs, String::new()));
+        let largest = self.largest().into_iter().map(|unit| {
+            let trim = context.config.trim.iter();
+            StoredSize::new(unit.top.id.clone(), unit.sizes.total(), &unit.last_used)
+                .with_title(unit.top.title.clone())
+                .with_removable(trim.map(|kind| unit.sizes.kind(kind)).sum())
+                .with_kept(unit.kept)
+        });
+        StorageReport::new()
+            .with_total(self.survey.total())
+            .with_limit(context.config.limit)
+            .with_parts(parts)
+            .with_outside(vec![
+                StoragePart::new("worktrees", self.outside.worktrees).with_note(made),
+                StoragePart::new("voice model", self.outside.voice),
+                StoragePart::new("logs", self.outside.logs),
+            ])
+            .with_largest(largest.collect())
+            .with_next(self.next(context))
+    }
 
-        lines.extend([String::new(), self.next(context)]);
-        lines
-            .iter()
-            .map(|line| format!("{}\n", line.trim_end()))
-            .collect()
+    /// The largest sessions, the largest first.
+    fn largest(&self) -> Vec<&Unit> {
+        let mut units: Vec<_> = self.survey.units.iter().collect();
+        units.sort_by_key(|unit| std::cmp::Reverse(unit.sizes.total()));
+        units.truncate(LARGEST);
+        units
     }
 
     /// What the next pass does, in a sentence.
@@ -357,11 +350,9 @@ impl Shown {
                 serde_json::json!({ "name": name, "bytes": bytes, "sessions": sessions })
             })
             .collect();
-        let mut largest: Vec<_> = self.survey.units.iter().collect();
-        largest.sort_by_key(|unit| std::cmp::Reverse(unit.sizes.total()));
-        let largest: Vec<_> = largest
+        let largest: Vec<_> = self
+            .largest()
             .into_iter()
-            .take(LARGEST)
             .map(|unit| {
                 serde_json::json!({
                     "id": unit.top.id,
@@ -396,6 +387,35 @@ impl Shown {
             "next_trim": { "sessions": due.sessions, "bytes": due.bytes },
         })
     }
+}
+
+/// The report of `servo storage`, as the shell shows it.
+fn text(report: &StorageReport) -> String {
+    let total = report.total;
+    let limit = match report.limit {
+        Some(limit) => format!("{} of {}", size(total), size(limit)),
+        None => format!("{}, no limit", size(total)),
+    };
+    let read = |part: &StoragePart| part.bytes.map_or_else(|| "?".to_owned(), size);
+    let mut lines = vec![format!("Storage  {limit}"), String::new()];
+    lines.extend(report.parts.iter().map(|part| {
+        let share = match total {
+            0 => 0.0,
+            total => part.bytes.unwrap_or(0) as f64 * 100.0 / total as f64,
+        };
+        let (name, note) = (&part.name, &part.note);
+        format!("  {name:<14}{:>9}{share:>6.0}%    {note}", read(part))
+    }));
+    lines.extend([String::new(), "Outside the limit".to_owned()]);
+    lines.extend(report.outside.iter().map(|part| {
+        let (name, note) = (&part.name, &part.note);
+        format!("  {name:<14}{:>9}           {note}", read(part))
+    }));
+    lines.extend([String::new(), report.next.clone()]);
+    lines
+        .iter()
+        .map(|line| format!("{}\n", line.trim_end()))
+        .collect()
 }
 
 /// What `servo doctor` says about storage.
@@ -439,6 +459,26 @@ pub(crate) fn health(sources: &Sources) -> Result<Health, Fail> {
 /// Ask the person a yes-or-no question and answer what they typed.
 type Ask<'a> = &'a mut dyn FnMut(&str) -> io::Result<String>;
 
+/// The pass a person asks for: `kinds`, of the session `only` or of those the settings or
+/// `older_than` choose.
+fn asked(
+    context: &Context,
+    kinds: Vec<String>,
+    older_than: Option<u64>,
+    only: Option<SessionId>,
+) -> Trim {
+    let mut wanted = Trim {
+        kinds,
+        only,
+        ..Trim::by(&context.config)
+    };
+    if let Some(days) = older_than {
+        wanted.after_days = Some(days);
+        wanted.limit = None;
+    }
+    wanted
+}
+
 fn trim(context: &Context, args: StorageTrimArgs, ask: Option<Ask<'_>>) -> Result<u8, Fail> {
     let kinds = match args.kinds.is_empty() {
         true => context.config.trim.clone(),
@@ -449,16 +489,8 @@ fn trim(context: &Context, args: StorageTrimArgs, ask: Option<Ask<'_>>) -> Resul
         .session
         .map(|id| context.store.resolve(&id).map_err(sessions::fail))
         .transpose()?;
-    let mut wanted = Trim {
-        kinds,
-        only,
-        dry_run: true,
-        ..Trim::by(&context.config)
-    };
-    if let Some(days) = args.older_than {
-        wanted.after_days = Some(days);
-        wanted.limit = None;
-    }
+    let mut wanted = asked(context, kinds, args.older_than, only);
+    wanted.dry_run = true;
     let run = |wanted: &Trim| storage::trim(&context.store, &context.kinds, wanted);
     let would = match run(&wanted) {
         Ok(would) => would,
@@ -562,6 +594,77 @@ fn refuse(refusal: &TrimRefusal) -> Result<u8, Fail> {
     eprintln!("{}", style::error(refusal));
     eprintln!("{}", style::hint(hint));
     Ok(1)
+}
+
+/// What a frontend asks about storage, under the settings of this command.
+pub(crate) struct Admin(Vec<ConfigOverride>);
+
+impl Admin {
+    pub(crate) fn new(overrides: Vec<ConfigOverride>) -> Self {
+        Self(overrides)
+    }
+
+    /// Run `work` where it may read every session, which takes a while.
+    async fn beside<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Context) -> servo_agent_sdk::Result<T> + Send + 'static,
+    ) -> servo_agent_sdk::Result<T> {
+        let overrides = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            let context = settings(ProjectConfigPolicy::IgnoreUntrusted, &overrides)
+                .and_then(|sources| Context::read(&sources))
+                .map_err(failed)?;
+            work(&context)
+        })
+        .await
+        .map_err(|error| Error::Other(format!("the storage work did not finish: {error}")))?
+    }
+}
+
+#[async_trait]
+impl StorageAdmin for Admin {
+    async fn storage(&self) -> servo_agent_sdk::Result<StorageReport> {
+        self.beside(|context| Ok(Shown::read(context).map_err(failed)?.report(context)))
+            .await
+    }
+
+    async fn trim(&self, request: TrimRequest) -> servo_agent_sdk::Result<TrimReport> {
+        self.beside(move |context| {
+            let kinds = match request.kinds.is_empty() {
+                true => context.config.trim.clone(),
+                false => request.kinds,
+            };
+            context.known(&kinds).map_err(failed)?;
+            let mut wanted = asked(context, kinds, request.older_than_days, request.session);
+            wanted.dry_run = request.preview;
+            let done = storage::trim(&context.store, &context.kinds, &wanted).map_err(refused)?;
+            let freed = done.freed.into_iter().map(|freed| {
+                TrimmedSession::new(freed.id, freed.title, freed.kinds.into_iter().collect())
+            });
+            Ok(TrimReport::new(done.total)
+                .with_freed(freed.collect())
+                .with_failed(done.failed))
+        })
+        .await
+    }
+
+    async fn keep(&self, session: &SessionId, kept: bool) -> servo_agent_sdk::Result<bool> {
+        let id = session.clone();
+        self.beside(move |context| storage::keep(&context.store, &id, kept).map_err(refused))
+            .await
+    }
+}
+
+fn failed(fail: Fail) -> Error {
+    Error::Other(fail.message())
+}
+
+/// A refusal is what a person can act on; what the store could not do is a failure.
+fn refused(refusal: TrimRefusal) -> Error {
+    match refusal {
+        TrimRefusal::Store(error) => failed(sessions::fail(error)),
+        refusal => Error::Invalid(refusal.to_string()),
+    }
 }
 
 /// The cleanup that a start runs beside its own work.

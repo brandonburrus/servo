@@ -17,6 +17,10 @@ use super::*;
 use crate::tests::{in_throwaway_home, store_session};
 use crate::worktree::testing::repository;
 
+fn admin() -> Arc<dyn servo_agent_sdk::StorageAdmin> {
+    Arc::new(crate::storage::Admin::new(Vec::new()))
+}
+
 /// A file that has stopped answering: a pipe in its place, which whatever reads it waits
 /// on until it is let go of. The file itself is back for every read after that one.
 struct Stalled {
@@ -556,7 +560,13 @@ fn leftover(root: &Path) -> PathBuf {
 fn attended(resume: Option<ResumeTarget>, frontend: &Left) -> Result<u8> {
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     let manager = Arc::new(for_surface(resume));
-    crate::attend(runtime, &manager, frontend, FrontendStart::default())
+    crate::attend(
+        runtime,
+        &manager,
+        admin(),
+        frontend,
+        FrontendStart::default(),
+    )
 }
 
 fn resuming() -> Option<ResumeTarget> {
@@ -753,7 +763,13 @@ fn a_surface_that_is_left_waits_for_a_setting_to_be_written() {
             let run = std::thread::spawn(move || {
                 let runtime = tokio::runtime::Runtime::new().expect("a runtime");
                 let manager = Arc::new(for_surface(None));
-                crate::attend(runtime, &manager, &frontend, FrontendStart::default())
+                crate::attend(
+                    runtime,
+                    &manager,
+                    admin(),
+                    &frontend,
+                    FrontendStart::default(),
+                )
             });
             left.recv_timeout(Duration::from_secs(5)).expect("left");
 

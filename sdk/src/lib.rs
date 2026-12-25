@@ -99,6 +99,8 @@ pub mod signals;
 mod spend;
 #[cfg(feature = "plugin")]
 mod status;
+#[cfg(feature = "plugin")]
+mod storage;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(feature = "plugin")]
@@ -264,6 +266,11 @@ pub use spend::{
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;
+#[cfg(feature = "plugin")]
+pub use storage::{
+    StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest, TrimmedSession,
+    readable_size,
+};
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]

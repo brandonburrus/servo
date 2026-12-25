@@ -9,8 +9,8 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::{Aside, Print, ShowPage};
 use servo_agent_sdk::{
     AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, NoticeKind, Page, PickItem,
-    PickParams, PluginAdmin, Result, SessionControl, SessionSurfaces, Sessions, SubmitParams,
-    SwitchTo, Switched, WarnParams, Warning, WorktreeAdmin,
+    PickParams, PluginAdmin, Result, SessionControl, SessionSurfaces, Sessions, StorageAdmin,
+    SubmitParams, SwitchTo, Switched, WarnParams, Warning, WorktreeAdmin,
 };
 
 use super::link::{Link, Unanswered};
@@ -147,6 +147,10 @@ impl FrontendServices for Services {
 
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.host.frontend.worktrees()
+    }
+
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.host.frontend.storage()
     }
 
     /// The client opens it: a host has one session, and the client is what shows
