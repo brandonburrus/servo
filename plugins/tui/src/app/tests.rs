@@ -7011,14 +7011,13 @@ fn escape_with_running_jobs_asks_before_force_stopping_them() {
     }
 
     app.force_stop = true;
-    app.force_stop_shown = true;
+    app.read_the_box();
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
         Action::ForceStop,
         "Enter is the way to stop them"
     );
     assert!(!app.force_stop, "the question closes on its answer");
-    assert!(!app.force_stop_shown, "the shown state closes with it");
 
     app.force_stop = true;
     app.status = Status::Thinking;
@@ -7070,13 +7069,13 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         force_stop_shown: true,
         answer_top: None,
     });
+    app.read_the_box();
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
         Action::ForceStop,
         "once drawn, Enter stops the jobs"
     );
     assert!(!app.force_stop);
-    assert!(!app.force_stop_shown);
 }
 
 /// Prompt adornments advance on every tick, including while the session is
@@ -7272,18 +7271,201 @@ fn question_answer(app: &App) -> &str {
     app.question.as_ref().expect("a question").answer.text()
 }
 
+/// Ask, and leave the question on screen for as long as it takes to be read.
+fn ask(app: &mut App, question: StreamItem) {
+    app.apply(question);
+    app.read_the_box();
+}
+
+/// Put the box that is up on the screen, and let the reader find nothing left to read.
+fn shown(app: &mut App) {
+    app.settle(crate::view::Settled {
+        force_stop_shown: app.force_stop,
+        ..crate::view::Settled::default()
+    });
+    app.caught_up();
+}
+
+/// What was typed before a question was on screen was typed at the draft, so it is the
+/// draft's, and the `Enter` that would have sent it answers nothing.
+#[test]
+fn a_question_takes_nothing_that_was_typed_before_it_was_on_screen() {
+    let mut app = app();
+    app.input.insert("fix the ");
+    app.apply(owner_question("q1", "Name?"));
+    for ch in "json".chars() {
+        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    app.paste(" parser");
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(question_answer(&app), "");
+    assert!(!app.question.as_ref().expect("open").blank, "nobody tried");
+    assert_eq!(app.input.text(), "fix the json parser");
+
+    shown(&mut app);
+    pressed(&mut app, KeyCode::Char('x'));
+    assert_eq!(question_answer(&app), "x");
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert!(app.question.is_some(), "it has not stood long enough");
+    assert_eq!(app.input.text(), "fix the json parser");
+
+    app.read_the_box();
+    assert!(matches!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::ResolveQuestion(_, QuestionReply::Answered(answer)) if answer == "x"
+    ));
+}
+
+/// Neither letters nor arrows typed at the prompt move or mark a choice.
+#[test]
+fn a_choice_question_moves_only_for_a_key_typed_at_it() {
+    let mut app = app();
+    app.apply(owner_question_with("q1", "Which?", None, &["a", "b"], true));
+    for code in [KeyCode::Char('j'), KeyCode::Down, KeyCode::Char(' ')] {
+        pressed(&mut app, code);
+    }
+    let open = app.question.as_ref().expect("open");
+    assert_eq!((open.pick, open.selected.contains(&true)), (0, false));
+    assert_eq!(app.input.text(), "j ");
+
+    shown(&mut app);
+    pressed(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.question.as_ref().expect("open").pick, 1);
+}
+
+/// A screen the question covers has no line to go on with.
+#[test]
+fn what_was_typed_at_the_agents_screen_does_not_reach_the_draft() {
+    let mut app = app();
+    app.agents = Some(crate::agents::Screen::new(&app));
+    app.apply(owner_question("q1", "Name?"));
+    pressed(&mut app, KeyCode::Char('x'));
+    assert_eq!((app.input.text(), question_answer(&app)), ("", ""));
+}
+
+/// Refusing grants nothing, so it does not wait to be meant.
+#[test]
+fn a_question_nobody_has_seen_yet_can_be_declined() {
+    let mut app = app();
+    app.apply(owner_question("q1", "Name?"));
+    assert!(matches!(
+        pressed(&mut app, KeyCode::Esc),
+        Action::ResolveQuestion(_, QuestionReply::Declined)
+    ));
+}
+
+/// A box that gives way to a question gives it a new start, however long the question had
+/// stood before: the second press of a double `Enter` was meant for the box.
+#[test]
+fn a_double_enter_on_a_box_does_not_answer_the_question_behind_it() {
+    for permission in [false, true] {
+        let mut app = app();
+        app.apply(owner_question_full("q1", "Go?", None, &[], false, true));
+        shown(&mut app);
+        app.read_the_box();
+        match permission {
+            true => app.apply(crate::app::permission::tests::Asking::push().event()),
+            false => app.apply(asked(narrow())),
+        };
+        shown(&mut app);
+        app.read_the_box();
+        assert_ne!(pressed(&mut app, KeyCode::Enter), Action::None);
+        shown(&mut app);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert!(app.question.is_some());
+        app.read_the_box();
+        assert!(matches!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::ResolveQuestion(..)
+        ));
+    }
+}
+
+/// An `Enter` typed before the question about the jobs was on screen was not typed at it,
+/// even when it is read after the frame.
+#[test]
+fn an_enter_typed_ahead_of_the_force_stop_question_does_not_confirm_it() {
+    let mut app = app();
+    app.set_background_jobs(1);
+    pressed(&mut app, KeyCode::Esc);
+    app.settle(crate::view::Settled {
+        force_stop_shown: true,
+        ..crate::view::Settled::default()
+    });
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert!(app.force_stop, "the question stays");
+    app.caught_up();
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    app.read_the_box();
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::ForceStop);
+}
+
+/// Reaching the end of a command is what makes running it without the sandbox available,
+/// so a page turned before the box was on screen has turned the transcript's.
+#[test]
+fn an_approval_is_paged_only_by_a_key_typed_at_it() {
+    let mut app = app();
+    app.apply(asked(narrow()));
+    app.settle(crate::view::Settled {
+        top: 40,
+        bottom: 40,
+        follow: true,
+        height: 10,
+        ..crate::view::Settled::default()
+    });
+    let approval = app.approval.as_ref().expect("a box");
+    approval.record(0, 4, 20, false);
+    let scroll = |app: &App| app.approval.as_ref().expect("a box").scroll();
+
+    pressed(&mut app, KeyCode::PageUp);
+    assert_eq!((scroll(&app), app.scroll), (0, 30));
+    pressed(&mut app, KeyCode::PageDown);
+    assert_eq!((scroll(&app), app.scroll), (0, 40));
+
+    app.caught_up();
+    pressed(&mut app, KeyCode::PageDown);
+    assert_eq!((scroll(&app), app.scroll), (3, 40));
+}
+
+/// The wheel over a box nobody has seen is the transcript's too.
+#[test]
+fn the_wheel_moves_a_box_only_once_it_was_on_screen() {
+    let mut app = app();
+    app.apply(asked(narrow()));
+    answering(&mut app);
+    let approval = app.approval.as_ref().expect("a box");
+    approval.record(0, 4, 20, false);
+    let scroll = |app: &App| app.approval.as_ref().expect("a box").scroll();
+    assert!(notched(&mut app, true, 18));
+    assert_eq!((scroll(&app), app.scroll), (0, 12));
+
+    app.caught_up();
+    assert!(notched(&mut app, true, 18));
+    assert_eq!((scroll(&app), app.scroll), (2, 12));
+
+    let mut app = self::app();
+    app.apply(owner_question_with(
+        "q1",
+        "Which?",
+        None,
+        &["a", "b"],
+        false,
+    ));
+    answering(&mut app);
+    assert!(notched(&mut app, true, 18));
+    let pick = app.question.as_ref().expect("a question").pick;
+    assert_eq!((pick, app.scroll), (0, 12));
+}
+
 /// Enter submits, Shift+Enter writes a new line, a remapped prompt newline
 /// does the same, and the explicit alternate submit still answers.
 #[test]
 fn a_question_submits_on_enter_and_takes_newlines_from_shift_enter() {
     let mut app = keyed(r#"{ "prompt": { "newline": "alt+j" } }"#);
-    app.apply(owner_question_with(
-        "q1",
-        "What should the title be?",
-        Some("Title"),
-        &[],
-        false,
-    ));
+    ask(
+        &mut app,
+        owner_question_with("q1", "What should the title be?", Some("Title"), &[], false),
+    );
     let open = app.question.as_ref().expect("open");
     assert_eq!(open.text, "What should the title be?");
     assert_eq!(open.title.as_deref(), Some("Title"));
@@ -7315,7 +7497,7 @@ fn a_question_submits_on_enter_and_takes_newlines_from_shift_enter() {
     ));
     assert!(app.question.is_none());
 
-    app.apply(owner_question("q2", "Second?"));
+    ask(&mut app, owner_question("q2", "Second?"));
     app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
     let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
     assert!(matches!(
@@ -7331,13 +7513,10 @@ fn a_question_submits_on_enter_and_takes_newlines_from_shift_enter() {
 #[test]
 fn a_single_choice_question_submits_the_picked_offered_choice() {
     let mut app = app();
-    app.apply(owner_question_with(
-        "q1",
-        "Which checks?",
-        None,
-        &["Lint", "Tests"],
-        false,
-    ));
+    ask(
+        &mut app,
+        owner_question_with("q1", "Which checks?", None, &["Lint", "Tests"], false),
+    );
     app.paste("ignored");
     app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
@@ -7368,13 +7547,16 @@ fn a_single_choice_question_submits_the_picked_offered_choice() {
 #[test]
 fn a_multi_select_question_requires_and_orders_its_selected_choices() {
     let mut app = app();
-    app.apply(owner_question_with(
-        "q1",
-        "Which checks?",
-        None,
-        &["Lint", "Tests", "Docs"],
-        true,
-    ));
+    ask(
+        &mut app,
+        owner_question_with(
+            "q1",
+            "Which checks?",
+            None,
+            &["Lint", "Tests", "Docs"],
+            true,
+        ),
+    );
     assert_eq!(
         app.question.as_ref().expect("open").selected,
         [false, false, false]
@@ -7424,13 +7606,10 @@ fn a_multi_select_question_requires_and_orders_its_selected_choices() {
 #[test]
 fn a_choice_question_moves_with_j_k_and_submits_optional_context() {
     let mut app = app();
-    app.apply(owner_question_with(
-        "q1",
-        "Which checks?",
-        None,
-        &["Lint", "Tests"],
-        false,
-    ));
+    ask(
+        &mut app,
+        owner_question_with("q1", "Which checks?", None, &["Lint", "Tests"], false),
+    );
     app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
     assert_eq!(app.question.as_ref().expect("open").pick, 1);
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
@@ -7462,13 +7641,10 @@ fn a_choice_question_moves_with_j_k_and_submits_optional_context() {
 #[test]
 fn a_multi_select_question_keeps_its_alert_while_editing_context() {
     let mut app = app();
-    app.apply(owner_question_with(
-        "q1",
-        "Which checks?",
-        None,
-        &["Lint", "Tests"],
-        true,
-    ));
+    ask(
+        &mut app,
+        owner_question_with("q1", "Which checks?", None, &["Lint", "Tests"], true),
+    );
     assert_eq!(
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
         Action::None
@@ -7535,7 +7711,7 @@ fn a_queued_choice_question_restores_its_metadata() {
 fn a_blank_question_submit_is_refused_and_keeps_the_prompt_draft() {
     let mut app = app();
     app.input.insert("prompt draft");
-    app.apply(owner_question("q1", "Name?"));
+    ask(&mut app, owner_question("q1", "Name?"));
     for ch in [' ', '\t'] {
         app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }
@@ -7553,14 +7729,10 @@ fn a_blank_question_submit_is_refused_and_keeps_the_prompt_draft() {
 #[test]
 fn a_question_that_allows_blank_submits_an_empty_answer() {
     let mut app = app();
-    app.apply(owner_question_full(
-        "q1",
-        "Optional note?",
-        None,
-        &[],
-        false,
-        true,
-    ));
+    ask(
+        &mut app,
+        owner_question_full("q1", "Optional note?", None, &[], false, true),
+    );
     let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(matches!(
         action,
@@ -7619,7 +7791,7 @@ fn an_external_question_resolution_advances_the_queue() {
 #[test]
 fn an_approval_stands_in_front_of_a_question_and_restores_its_draft() {
     let mut app = app();
-    app.apply(owner_question("q1", "Name?"));
+    ask(&mut app, owner_question("q1", "Name?"));
     for ch in "draft".chars() {
         app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }
@@ -7678,7 +7850,7 @@ fn replaying_never_opens_a_question_modal() {
 #[test]
 fn a_question_accepts_sanitized_multiline_paste_and_editing() {
     let mut app = app();
-    app.apply(owner_question("q1", "Details?"));
+    ask(&mut app, owner_question("q1", "Details?"));
     app.input.insert("prompt");
     app.paste("line one\r\nline two");
     let pasted = question_answer(&app).to_owned();
@@ -8393,14 +8565,10 @@ fn answering(app: &mut App) {
 #[test]
 fn the_wheel_over_a_choice_question_moves_its_pointer_and_above_it_reads_back() {
     let mut app = app();
-    app.apply(owner_question_full(
-        "q1",
-        "Which?",
-        None,
-        &["a", "b"],
-        false,
-        false,
-    ));
+    ask(
+        &mut app,
+        owner_question_full("q1", "Which?", None, &["a", "b"], false, false),
+    );
     answering(&mut app);
     let pick = |app: &App| app.question.as_ref().expect("a question").pick;
 
@@ -8419,7 +8587,10 @@ fn the_wheel_over_a_choice_question_moves_its_pointer_and_above_it_reads_back() 
 #[test]
 fn the_wheel_over_a_written_answer_moves_between_its_lines() {
     let mut app = app();
-    app.apply(owner_question_full("q1", "Why?", None, &[], false, false));
+    ask(
+        &mut app,
+        owner_question_full("q1", "Why?", None, &[], false, false),
+    );
     answering(&mut app);
     assert!(notched(&mut app, true, 18), "one line: the transcript's");
     assert_eq!(app.scroll, 12);
@@ -8470,6 +8641,7 @@ fn the_wheel_over_an_approval_scrolls_a_command_that_overflows() {
     let mut app = app();
     app.apply(asked(narrow()));
     answering(&mut app);
+    app.read_the_box();
     // As a draw of a command three rows longer than its five would have said.
     app.approval.as_ref().expect("a box").record(0, 5, 3, false);
     let scroll = |app: &App| app.approval.as_ref().expect("a box").scroll();

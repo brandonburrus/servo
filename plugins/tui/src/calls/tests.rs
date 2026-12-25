@@ -909,6 +909,7 @@ async fn jobs_are_stopped_without_holding_the_loop() {
         session.sits_on("stop jobs");
         desk.press(KeyCode::Esc, KeyModifiers::NONE);
         settled().await;
+        desk.shared.app().read_the_box();
         desk.press(KeyCode::Enter, KeyModifiers::NONE);
         desk.asks("stop jobs").await;
         desk.is_live("half a line").await;

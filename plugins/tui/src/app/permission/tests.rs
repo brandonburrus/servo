@@ -716,7 +716,8 @@ fn a_question_from_a_job_closes_the_force_stop_pop_up() {
     app.set_background_jobs(1);
     press(&mut app, KeyCode::Esc);
     drawn(&mut app, 80, 24);
-    assert!(app.force_stop && app.force_stop_shown);
+    assert!(app.force_stop);
+    app.read_the_box();
     app.apply(
         Asking {
             call_id: None,
