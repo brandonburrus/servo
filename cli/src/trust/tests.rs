@@ -383,7 +383,11 @@ fn revoke_takes_another_project_by_a_folder_in_it_or_by_a_gone_root() {
             "{}",
             fail.message()
         );
-        assert!(fail.message().contains("servo trust ls"), "{unknown:?}");
+        assert!(
+            fail.message().contains("servo trust ls"),
+            "{}",
+            fail.message()
+        );
     }
     let listed = output(TrustArgs::Ls { json: false }, &changed, &env);
     assert_eq!(listed.lines().count(), 2, "one grant is left: {listed}");
