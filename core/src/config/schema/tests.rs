@@ -35,6 +35,7 @@ fn a_key_core_reads_is_located_in_core() {
         "logging.level",
         "session.auto_title",
         "session.on_disconnect",
+        "session.on_ask_detached",
         "trust.deny_behavior",
         "permissions.mode",
         r#"permissions.commands."git push""#,
@@ -830,7 +831,8 @@ fn an_unknown_session_key_points_at_the_session_and_worktree_settings() {
     );
     assert!(
         unknown.hint().contains("session.auto_title")
-            && unknown.hint().contains("session.on_disconnect"),
+            && unknown.hint().contains("session.on_disconnect")
+            && unknown.hint().contains("session.on_ask_detached"),
         "{}",
         unknown.hint()
     );
@@ -1167,6 +1169,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("session", json!({}), Project, NextSession),
         ("session.auto_title", json!(true), Project, NextSession),
         ("session.on_disconnect", json!("x"), UserOnly("session.on_disconnect"), Reload),
+        ("session.on_ask_detached", json!("x"), UserOnly("session.on_ask_detached"), Reload),
         ("theme", json!("x"), UserOnly("theme"), Restart),
         ("any", json!({}), Trust("any"), Reload),
         ("any.disabled", json!(true), UserOnly("any.disabled"), Reload),

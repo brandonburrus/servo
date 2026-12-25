@@ -274,6 +274,11 @@ fn a_section_value_of_the_wrong_kind_is_refused_by_its_full_key() {
             "a string",
         ),
         (
+            json!({"session": {"on_ask_detached": 10}}),
+            "session.on_ask_detached",
+            "a string",
+        ),
+        (
             json!({"telemetry": {"otlp": 1}}),
             "telemetry.otlp",
             "an object",
@@ -333,6 +338,10 @@ fn a_value_outside_its_allowed_set_is_refused_with_the_accepted_spellings() {
         (
             json!({"session": {"on_disconnect": "quit"}}),
             "detach, finish_turn, or stop",
+        ),
+        (
+            json!({"session": {"on_ask_detached": "fail"}}),
+            "wait, refuse, or a time such as 10m",
         ),
         (
             json!({"permissions": {"approval": {"headless": "maybe"}}}),

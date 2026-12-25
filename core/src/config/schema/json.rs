@@ -96,6 +96,10 @@ fn node_schema(node: &Node) -> Value {
     match node {
         Node::String => json!({ "type": "string" }),
         Node::OneOf(values) => json!({ "type": "string", "enum": values }),
+        Node::OneOfOrTime(values) => json!({
+            "type": "string",
+            "pattern": format!("^({}|0*[1-9][0-9]*[smh])$", values.join("|")),
+        }),
         Node::Integer => json!({ "type": "integer", "minimum": 0 }),
         Node::Number => json!({ "type": "number", "minimum": 0 }),
         Node::Bool => json!({ "type": "boolean" }),

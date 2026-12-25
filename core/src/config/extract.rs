@@ -25,11 +25,11 @@ use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OnDisconnect, OtlpConfig,
-    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities,
-    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam,
-    ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig,
+    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OnAskDetached, OnDisconnect,
+    OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
+    RequestKnobs, RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig,
+    TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -1507,10 +1507,23 @@ fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, C
             ));
         }
     };
+    let path = key("session.on_ask_detached");
+    let on_ask_detached = match string_field(session, "on_ask_detached", origins, &path)? {
+        None => OnAskDetached::default(),
+        Some(value) => OnAskDetached::parse(&value).ok_or_else(|| {
+            located(
+                origins,
+                &path,
+                format!("session.on_ask_detached is {value:?}, which it cannot be"),
+                "set session.on_ask_detached to wait, refuse, or a time such as 10m, in s, m, or h",
+            )
+        })?,
+    };
     Ok(SessionConfig {
         auto_title: bool_field(session, "auto_title", origins, &key("session.auto_title"))?
             .unwrap_or(SessionConfig::default().auto_title),
         on_disconnect,
+        on_ask_detached,
     })
 }
 

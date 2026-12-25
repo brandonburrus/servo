@@ -1,6 +1,8 @@
 //! What a loaded configuration holds: the settings types, the sources they are
 //! read from, and the questions a [`Config`] answers about its own values.
 
+use std::time::Duration;
+
 use super::*;
 
 /// The only encoder this build ships: the OpenAI-compatible Chat Completions
@@ -681,6 +683,8 @@ pub struct SessionConfig {
     /// What becomes of a session in a process of its own when the last terminal that
     /// shows it is lost.
     pub on_disconnect: OnDisconnect,
+    /// What becomes of a question for the owner while no terminal shows the session.
+    pub on_ask_detached: OnAskDetached,
 }
 
 impl Default for SessionConfig {
@@ -688,6 +692,7 @@ impl Default for SessionConfig {
         Self {
             auto_title: true,
             on_disconnect: OnDisconnect::default(),
+            on_ask_detached: OnAskDetached::default(),
         }
     }
 }
@@ -713,6 +718,39 @@ impl OnDisconnect {
             Self::FinishTurn => "finish_turn",
             Self::Stop => "stop",
         }
+    }
+}
+
+/// What becomes of a question for the owner while nobody is there to answer it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnAskDetached {
+    /// It waits until somebody is.
+    #[default]
+    Wait,
+    /// It is refused.
+    Refuse,
+    /// It waits this long, and is refused then.
+    After(Duration),
+}
+
+impl OnAskDetached {
+    /// The value spelled in config: `wait`, `refuse`, or a time such as `90s`, `10m`, or `2h`.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "wait" => return Some(Self::Wait),
+            "refuse" => return Some(Self::Refuse),
+            _ => {}
+        }
+        let (count, seconds) = [("s", 1), ("m", 60), ("h", 60 * 60)]
+            .into_iter()
+            .find_map(|(unit, seconds)| Some((value.strip_suffix(unit)?, seconds)))?;
+        // A number is also read with a sign.
+        if !count.bytes().all(|digit| digit.is_ascii_digit()) {
+            return None;
+        }
+        let seconds = count.parse::<u64>().ok()?.checked_mul(seconds)?;
+        (seconds > 0).then(|| Self::After(Duration::from_secs(seconds)))
     }
 }
 

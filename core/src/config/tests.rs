@@ -2757,6 +2757,53 @@ fn a_lost_terminal_leaves_its_session_running_unless_the_user_says_not_to() {
     );
 }
 
+#[test]
+fn a_question_waits_for_a_terminal_unless_the_user_says_not_to() {
+    assert_eq!(
+        SessionConfig::default().on_ask_detached,
+        OnAskDetached::Wait
+    );
+    let after = |seconds| OnAskDetached::After(std::time::Duration::from_secs(seconds));
+    for (word, wanted) in [
+        ("wait", OnAskDetached::Wait),
+        ("refuse", OnAskDetached::Refuse),
+        ("90s", after(90)),
+        ("10m", after(600)),
+        ("2h", after(7200)),
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_ask_detached": word }));
+        let session = load(&sources, None).expect("loads").session;
+        assert_eq!(session.on_ask_detached, wanted, "{word}");
+        assert_eq!(session.on_disconnect, OnDisconnect::Detach);
+    }
+
+    // The last two are more seconds than can be counted.
+    for word in [
+        "",
+        "never",
+        "10",
+        "m",
+        "0m",
+        "-1m",
+        "+1m",
+        "1.5h",
+        "10 m",
+        "10M",
+        "1d",
+        "1h30m",
+        "99999999999999999999s",
+        "9999999999999999h",
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_ask_detached": word }));
+        let refused = error(&sources, None);
+        assert!(
+            refused.problem().contains("session.on_ask_detached"),
+            "{word}: {refused}"
+        );
+        assert!(refused.hint().contains("10m"), "{word}: {refused}");
+    }
+}
+
 /// A terminal that is lost asks after a session that already runs, whose config may have
 /// been changed since.
 #[test]
@@ -2801,6 +2848,26 @@ fn a_project_cannot_say_what_becomes_of_a_session_whose_terminal_is_lost() {
         );
         assert!(refused.problem().contains("only user config"), "{refused}");
     }
+}
+
+/// A project that could have questions wait or be refused would decide for the person whom
+/// they are for.
+#[test]
+fn a_project_cannot_say_what_becomes_of_a_question() {
+    let user = json!({
+        "model": {"default": "openai/gpt-5"},
+        "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+        "session": {"on_ask_detached": "10m"},
+    });
+    let dir = tree(&[
+        ("home/config.json", &user.to_string()),
+        (".git/HEAD", ""),
+        (".servo.json", r#"{"session": {"on_ask_detached": "wait"}}"#),
+    ]);
+    let refused = error(&project_sources(&dir), None);
+    let problem = refused.problem();
+    assert!(problem.contains("session.on_ask_detached"), "{refused}");
+    assert!(problem.contains("only user config"), "{refused}");
 }
 
 #[test]

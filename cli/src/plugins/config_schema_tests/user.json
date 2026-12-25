@@ -78,7 +78,7 @@
     "otlp": { "endpoint": "http://localhost:4317", "protocol": "grpc", "include_content": false }
   },
   "logging": { "level": "debug", "include_content": false },
-  "session": { "auto_title": false, "on_disconnect": "finish_turn" },
+  "session": { "auto_title": false, "on_disconnect": "finish_turn", "on_ask_detached": "10m" },
   "trust": { "deny_behavior": "no_config" },
   "permissions": {
     "approval": { "headless": "always", "roots": ["/srv/work"], "hosts": ["example.com"] }
