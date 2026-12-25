@@ -227,8 +227,8 @@ fn chosen<'a>(
 
 /// A removal Servo will not do: the two lines, and exit `1`.
 fn refuse(problem: &str, hint: &str) -> Result<u8, Fail> {
-    eprintln!("{}", style::error(problem));
-    eprintln!("{}", style::hint(hint));
+    style::say(style::error(problem));
+    style::say(style::hint(hint));
     Ok(1)
 }
 

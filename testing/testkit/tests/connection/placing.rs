@@ -73,7 +73,7 @@ impl Two {
         let mut old = Host::with(old);
         let first = FirstNames {
             session: old.session.id(),
-            folder: old.cwd.clone(),
+            folder: old.cwd.to_path_buf(),
             protected: Vec::new(),
             commands: Vec::new(),
         };

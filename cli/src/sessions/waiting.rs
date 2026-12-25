@@ -143,11 +143,10 @@ impl View {
         self.sink.settle();
         let id = &self.id;
         let need = need.line();
-        eprintln!("{}", style::stderr(format_args!("{need} (session {id})")));
-        eprintln!(
-            "{}",
-            style::hint(format_args!("servo session resume {id} opens it"))
-        );
+        style::say(style::stderr(format_args!("{need} (session {id})")));
+        style::say(style::hint(format_args!(
+            "servo session resume {id} opens it"
+        )));
     }
 
     /// Say what the session came to, by its log.
@@ -195,7 +194,7 @@ impl View {
             [style::error(why), style::hint(hint)]
         });
         for line in misfit.chain(failure).chain(ending.lines) {
-            eprintln!("{line}");
+            style::say(line);
         }
         Ok(ending.exit_code)
     }

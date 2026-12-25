@@ -154,7 +154,7 @@ only that one, and the session goes on in the other.
 | You leave a session you never used | It ends at once and is not listed. |
 | It has been idle for 10 minutes and no terminal shows it | It ends and is saved, like one you quit. |
 | The computer restarts or shuts down | It ends. `servo -r` opens it from what was saved, with the turn it was in marked interrupted. Nothing starts again by itself. |
-| You log out of a Linux system with `KillUserProcesses=yes` in `logind.conf` | The system ends every program you started, sessions included. They are saved, as at a restart. |
+| You log out of a Linux system with `KillUserProcesses=yes` in `logind.conf` | The system ends every program you started, sessions included. They are saved, as at a restart. `servo doctor` warns about it. |
 
 A background job that never finishes, such as a dev server, keeps its session running until
 you stop the job or the session.

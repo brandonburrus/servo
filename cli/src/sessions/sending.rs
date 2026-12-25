@@ -28,7 +28,7 @@ pub(crate) fn run(args: SendArgs, verb: &Verb, overrides: Vec<ConfigOverride>) -
     let sending = async {
         let reached = hosts.open_stored(id.clone(), overrides, project).await?;
         for note in &reached.notes {
-            eprintln!("{}", style::stderr(note));
+            style::say(style::stderr(note));
         }
         reached.warnings.iter().for_each(warn);
         let session = reached.session;

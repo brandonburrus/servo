@@ -1475,14 +1475,20 @@ impl Sources {
     /// The command line's `-c` overrides are not part of the process: whoever
     /// parsed them adds them with [`Sources::with_overrides`].
     pub fn from_process() -> Result<Self, ConfigError> {
-        let env: BTreeMap<String, String> = crate::env::vars().collect();
         let cwd = std::env::current_dir().map_err(|error| {
             ConfigError::global(
                 format!("could not read the working directory: {error}"),
                 "run servo from a directory that exists",
             )
         })?;
-        Ok(Self {
+        Ok(Self::from_process_in(cwd))
+    }
+
+    /// Read the real environment, for a process that works in `cwd`.
+    #[must_use]
+    pub fn from_process_in(cwd: PathBuf) -> Self {
+        let env: BTreeMap<String, String> = crate::env::vars().collect();
+        Self {
             user_config: files::user_config_path(&env),
             cwd,
             env,
@@ -1490,7 +1496,7 @@ impl Sources {
             overrides: Vec::new(),
             held: None,
             walk: ProjectWalk::default(),
-        })
+        }
     }
 
     /// Where sessions live: `SERVO_HOME`, else `~/.servo`.

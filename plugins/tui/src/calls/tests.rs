@@ -178,8 +178,8 @@ async fn a_steer_the_session_refuses_is_reported() {
     assert!(steering(&desk).is_empty());
 }
 
-/// A line the session would not take is nowhere but in the prompt, ahead of what the person
-/// has begun since, and the turn it was meant for goes on.
+/// A line the session would not take is in the prompt, ahead of what the person has begun
+/// since, and the turn it was meant for goes on.
 #[tokio::test(start_paused = true)]
 async fn a_steer_the_session_refuses_gives_its_line_back() {
     let desk = working().await;
@@ -203,7 +203,10 @@ async fn a_steer_the_session_refuses_gives_its_line_back() {
     desk.shows("retry the steer once the turn is running").await;
     assert_eq!(steering(&desk), ["use tabs"], "the other was taken");
     assert!(desk.busy(), "the turn goes on");
-    assert!(!desk.recall().contains(&"be quick".to_owned()));
+    assert!(
+        desk.recall()
+            .ends_with(&["be quick", "use tabs"].map(str::to_owned))
+    );
 
     desk.writes(" docs");
     session.answers("steer be quick\nthen the docs", Ok(()));

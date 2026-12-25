@@ -99,7 +99,7 @@ pub(super) async fn run(
     };
     if !args.quiet {
         for note in &begun.notes {
-            eprintln!("{}", style::stderr(note));
+            style::say(style::stderr(note));
         }
     }
     begun.warnings.iter().for_each(warn);

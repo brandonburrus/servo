@@ -27,6 +27,7 @@ pub(super) struct Opening {
 
 /// Opens the sessions of the agents of one tree.
 pub(super) struct Team {
+    /// The host's, which removes it: a team and its sessions hold on to each other for good.
     cwd: PathBuf,
     children: Children,
     /// Every opening there was, oldest first.
@@ -40,9 +41,9 @@ pub(super) struct Team {
 }
 
 impl Team {
-    fn new() -> Arc<Self> {
+    fn new(cwd: &Path) -> Arc<Self> {
         Arc::new(Self {
-            cwd: tempdir(),
+            cwd: cwd.to_path_buf(),
             children: Children::new(),
             openings: Mutex::default(),
             logs: Mutex::default(),
@@ -178,7 +179,8 @@ impl Tree {
         permissions: Option<&PermissionsConfig>,
         config: Option<Arc<dyn ConfigAdmin>>,
     ) -> Self {
-        let team = Team::new();
+        let cwd = tempdir();
+        let team = Team::new(&cwd);
         let id = SessionId::from("sess_top");
         let place = Place::default();
         let (mut session, fanout, model) = team.session(&id, 0, None, place.clone());
@@ -218,7 +220,7 @@ impl Tree {
             frontend = frontend.with_config(config);
         }
         let host = Host {
-            cwd: team.cwd.clone(),
+            cwd,
             server: Server::new(Arc::clone(&started.session), frontend, "1.2.3").lending(attached),
             model,
             disk_full: Arc::default(),

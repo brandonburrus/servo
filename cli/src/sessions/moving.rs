@@ -108,10 +108,7 @@ pub(super) fn settle_tree(store: &SessionStore, session: &SessionId) -> Result<b
 fn settle(locked: &LockedDir) -> bool {
     let (_, _, unsettled, recovery) = crate::run::reconcile(locked);
     for warning in recovery {
-        eprintln!(
-            "{}",
-            style::stderr(format_args!("warning: {}", warning.message))
-        );
+        style::say(style::stderr(format_args!("warning: {}", warning.message)));
     }
     !unsettled
 }
@@ -165,10 +162,7 @@ fn locked_tree(store: &SessionStore, session: &SessionId) -> Result<Vec<LockedDi
 fn opened(locked: LockedDir) -> Result<OpenSession, Fail> {
     let (open, torn) = assemble::scan(locked).map_err(assemble::OpenError::into_fail)?;
     if let Some(warning) = torn {
-        eprintln!(
-            "{}",
-            style::stderr(format_args!("warning: {}", warning.message))
-        );
+        style::say(style::stderr(format_args!("warning: {}", warning.message)));
     }
     Ok(open)
 }

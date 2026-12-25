@@ -410,7 +410,7 @@ impl EventSink for Disk {
 /// A session, and the host's end of any number of connections to it.
 #[derive(Clone)]
 struct Host {
-    cwd: PathBuf,
+    cwd: Folder,
     server: Server,
     model: Arc<Model>,
     sink: Arc<RecordingSink>,
@@ -504,7 +504,7 @@ impl Host {
         let listing = Arc::<tokio::sync::Mutex<()>>::default();
         let hosted = Arc::new(Hosted {
             id,
-            cwd: cwd.clone(),
+            cwd: cwd.to_path_buf(),
             jobs: Arc::clone(&jobs),
             names: Arc::clone(&names),
             efforts: efforts.iter().map(ToString::to_string).collect(),
@@ -674,7 +674,28 @@ async fn soon<T>(what: &str, work: impl Future<Output = T>) -> T {
         .unwrap_or_else(|_| panic!("{what}: nothing happened"))
 }
 
-fn tempdir() -> PathBuf {
+/// A folder of a test's own, which goes with the last that holds it.
+#[derive(Clone, Debug)]
+struct Folder(Arc<Made>);
+
+#[derive(Debug)]
+struct Made(PathBuf);
+
+impl std::ops::Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0.0
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tempdir() -> Folder {
     static NAMED: AtomicU32 = AtomicU32::new(0);
     loop {
         let path = std::env::temp_dir().join(format!(
@@ -684,7 +705,7 @@ fn tempdir() -> PathBuf {
         ));
         // An earlier process can have had this number, and its files are still there.
         match std::fs::create_dir(&path) {
-            Ok(()) => return path,
+            Ok(()) => return Folder(Arc::new(Made(path))),
             Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{path:?}"),
         }
     }
@@ -2562,10 +2583,10 @@ async fn what_plugins_draw_is_told_when_it_changes() {
 // The socket.
 
 /// A folder of a test's own that nobody else can look into.
-fn private_folder() -> PathBuf {
+fn private_folder() -> Folder {
     use std::os::unix::fs::PermissionsExt as _;
     let folder = tempdir();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&*folder, std::fs::Permissions::from_mode(0o700)).unwrap();
     folder
 }
 
@@ -2573,7 +2594,8 @@ fn private_folder() -> PathBuf {
 async fn clients_connect_over_a_private_socket_until_the_session_ends() {
     use std::os::unix::fs::PermissionsExt as _;
     let host = Host::start();
-    let path = private_folder().join("s.sock");
+    let folder = private_folder();
+    let path = folder.join("s.sock");
     let listener = host.server.listen(&path).expect("it listens");
     assert_eq!(listener.path(), path);
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
@@ -2598,7 +2620,8 @@ async fn clients_connect_over_a_private_socket_until_the_session_ends() {
 #[tokio::test]
 async fn a_client_of_another_user_is_not_served() {
     let host = Host::start();
-    let path = private_folder().join("s.sock");
+    let folder = private_folder();
+    let path = folder.join("s.sock");
     let listener = host.server.listen(&path).expect("it listens");
     tokio::spawn(listener.serve());
     let greeting = serde_json::json!({
@@ -2623,7 +2646,8 @@ async fn a_client_of_another_user_is_not_served() {
 /// It would be told whatever the person types, and could show them what it likes.
 #[tokio::test]
 async fn a_host_of_another_user_is_told_nothing() {
-    let path = private_folder().join("s.sock");
+    let folder = private_folder();
+    let path = folder.join("s.sock");
     let listener = UnixListener::bind(&path).expect("it listens");
     let hello = Hello::new(ClientKind::Surface, "1.2.3");
 
@@ -2644,7 +2668,7 @@ async fn a_socket_is_not_opened_where_others_can_reach_it() {
     use std::os::unix::fs::PermissionsExt as _;
     let host = Host::start();
     let folder = tempdir();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&*folder, std::fs::Permissions::from_mode(0o755)).unwrap();
     let refused = host.server.listen(&folder.join("s.sock"));
     assert!(
         matches!(&refused, Err(Error::Other(why)) if why.contains("not private")),
@@ -2654,7 +2678,7 @@ async fn a_socket_is_not_opened_where_others_can_reach_it() {
 }
 
 /// A Servo home, and a way for a socket where its sessions keep theirs.
-fn socket_in_home() -> (PathBuf, PathBuf) {
+fn socket_in_home() -> (Folder, PathBuf) {
     let home = tempdir();
     let of_user = socket_path();
     let folder = of_user
@@ -2724,7 +2748,8 @@ async fn a_socket_that_is_not_in_servos_folder_is_not_connected_to() {
     let (home, socket) = socket_in_home();
     drop(Host::start().server.listen(&socket).expect("a folder"));
     let folder = socket.parent().unwrap();
-    let elsewhere = tempdir().join("s.sock");
+    let other = tempdir();
+    let elsewhere = other.join("s.sock");
     let ours = std::process::id();
 
     for (named, bound) in [

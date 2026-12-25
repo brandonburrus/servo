@@ -267,6 +267,29 @@ fn a_session_whose_terminal_is_lost_with_a_question_in_it_ends_as_the_config_say
     }
 }
 
+/// The config is the owner's and not the folder's, which another session can have removed.
+#[test]
+fn a_session_whose_folder_is_gone_still_ends_as_the_config_says() {
+    let home = Home::new();
+    let config = serde_json::json!({"session": {"on_disconnect": "stop"}});
+    std::fs::write(home.servo().join("config.json"), config.to_string()).expect("a config");
+    let folder = home.path().join("removed");
+    std::fs::create_dir(&folder).expect("a folder");
+    let mock = Mock::start(vec![says("An answer.")]);
+    let program = harness::binary("servo-fixture");
+    let first = ["-p", "say something"];
+    let mut terminal = Terminal::of(&program, home.path(), &mock, &first, |command| {
+        command.cwd(&folder);
+    });
+    terminal.wait_for("An answer.");
+    terminal.wait_until_idle();
+    let host = shown(&home);
+    std::fs::remove_dir(&folder).expect("it is empty");
+    terminal.signal("HUP");
+    terminal.wait_for_exit();
+    eventually("the host ended", || !runs(host.pid));
+}
+
 /// A first message that a hook refused ran no turn, so quitting afterwards says the same
 /// wherever the session runs.
 #[test]

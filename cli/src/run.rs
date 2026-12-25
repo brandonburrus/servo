@@ -190,17 +190,14 @@ pub(crate) async fn run(
 
     if !quiet {
         for line in &opened.notes {
-            eprintln!("{}", style::stderr(line));
+            style::say(style::stderr(line));
         }
     }
     for warning in &opened.warnings {
         warn(warning);
     }
     for warning in &opened.shadowed {
-        eprintln!(
-            "{}",
-            style::stderr(format_args!("servo: {}", warning.message))
-        );
+        style::say(style::stderr(format_args!("servo: {}", warning.message)));
     }
     let mode = if json {
         Mode::Jsonl
@@ -270,7 +267,7 @@ pub(crate) async fn run(
         finished.code = LIMITED;
         finished.reason = EndReason::Interrupted;
         for line in time_lines(&limit.typed, !no_session) {
-            eprintln!("{line}");
+            style::say(line);
         }
     }
     let result = match &schema {
@@ -278,7 +275,7 @@ pub(crate) async fn run(
             let reply = manager.last_reply(&session);
             let result = checked(schema, &reply, sink.cut_short());
             for line in misfit_lines(&result, json) {
-                eprintln!("{line}");
+                style::say(line);
             }
             if !result.valid {
                 finished.code = MISFIT;
@@ -306,13 +303,10 @@ pub(crate) async fn run(
             }
         }
         Some(_) if finished.code == 1 && sink.schema_refused() => {
-            eprintln!(
-                "{}",
-                style::hint(
-                    "the endpoint did not take the --output-schema; leave out what it names, \
-                     or choose another model with -m"
-                )
-            );
+            style::say(style::hint(
+                "the endpoint did not take the --output-schema; leave out what it names, \
+                     or choose another model with -m",
+            ));
             finished.code = 2;
             None
         }
@@ -322,17 +316,14 @@ pub(crate) async fn run(
         background.set_wake_listener(None);
     }
     for line in refused_lines(&sink.refused()) {
-        eprintln!("{line}");
+        style::say(line);
     }
     for agent in session.agents().await.unwrap_or_default() {
         if agent.state.is_live() && !agent.id.contains('.') {
-            eprintln!(
-                "{}",
-                style::stderr(format_args!(
-                    "servo: agent {} ({}) was still working and is stopped",
-                    agent.id, agent.label
-                ))
-            );
+            style::say(style::stderr(format_args!(
+                "servo: agent {} ({}) was still working and is stopped",
+                agent.id, agent.label
+            )));
         }
     }
     // The session is over either way, so `session.end` hooks run on both paths: a
@@ -424,10 +415,7 @@ fn refused_lines(refused: &[String]) -> Vec<String> {
 
 /// A line the run has to say about itself, apart from what the session says.
 pub(crate) fn warn(warning: &Warning) {
-    eprintln!(
-        "{}",
-        style::stderr(format_args!("warning: {}", warning.message))
-    );
+    style::say(style::stderr(format_args!("warning: {}", warning.message)));
 }
 
 /// Where a fresh run asks to work, given its flags and who started it: a checkout
@@ -619,7 +607,7 @@ impl Conversation<'_> {
                 print_answer(&turn.text, self.sink);
             }
             for line in stop_lines(turn.reason, turn.stopped_by.as_ref(), self.saved) {
-                eprintln!("{line}");
+                style::say(line);
             }
             finished = Finished {
                 code: exit_code(turn.reason, turn.stopped_by.as_ref()),
@@ -676,7 +664,7 @@ impl Conversation<'_> {
             .unwrap_or_else(|| "the turn failed".to_owned());
         let failure = self.manager.log_failure(self.session);
         for line in failure_lines(self.sink.told(), failure.as_ref(), &error) {
-            eprintln!("{line}");
+            style::say(line);
         }
         // `failure_lines` names the log whenever it has a failure to name.
         Finished {
@@ -1182,10 +1170,9 @@ fn delivered(written: Result<(), String>) -> u8 {
     match written {
         Ok(()) => 0,
         Err(why) => {
-            eprintln!(
-                "{}",
-                style::error(format_args!("the answer could not be written: {why}"))
-            );
+            style::say(style::error(format_args!(
+                "the answer could not be written: {why}"
+            )));
             1
         }
     }
@@ -1243,14 +1230,14 @@ fn report_teardown_failure(
         && !named
     {
         for line in log_failure_lines(failure) {
-            eprintln!("{line}");
+            style::say(line);
         }
     }
     // A command that would not stop is the log missing a `command.finished`, and
     // it is said whether or not a write was already named: it is the other way a
     // run can end with a record that is short.
     if let Some(error) = stopping {
-        eprintln!("{}", style::error(error));
+        style::say(style::error(error));
     }
     // A failure outranks only a clean exit. `max` leaves the more specific codes
     // alone: an interrupt (3) or a limit stop (4) still says why the run ended,
