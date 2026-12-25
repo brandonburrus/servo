@@ -6,7 +6,7 @@
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, says, stderr};
+use servo_agent_e2e::common::agents::{Workspace, runs, says, stderr};
 use servo_agent_e2e::common::harness::API_KEY;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::mock::reviewer::{Review, Verdict};
@@ -114,10 +114,6 @@ impl World {
         assert_ne!(output.status.code(), Some(0), "{output:?}");
         assert_eq!(self.mock.received(), 0, "it started");
         stderr(&output)
-    }
-
-    fn terminal(&self) -> Terminal {
-        self.workspace.terminal(&self.mock, &[])
     }
 
     fn has(&self, name: &str) -> bool {
