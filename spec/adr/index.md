@@ -65,7 +65,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0051 | [Plugins tag a stop with a kind; CLI verbs stay built in](0051-stop-kind-and-plugin-cli-verbs.md) | Accepted, amends 0029, 0046 | 2026-12-22 |
 | 0052 | [The SDK contract is extensible, owned, serializable, and narrowed](0052-sdk-contract-shape.md) | Accepted, amends 0046, 0048 | 2026-12-22 |
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |
-| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Accepted, amends 0011, 0018, 0074, amended by 0062, 0064 | 2026-12-22 |
+| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Accepted, amends 0011, 0018, 0074, amended by 0062, 0064, 0098 | 2026-12-22 |
 | 0055 | [Voice input is a plugin that transcribes locally with Nemotron and never sends](0055-local-voice-input.md) | Proposed | 2026-12-22 |
 | 0056 | [A subagent is a background job backed by a child session, and budgets cover the whole tree](0056-subagents-are-background-jobs.md) | Accepted, amends 0015, 0029, 0036, 0043 | 2026-12-22 |
 | 0057 | [Background job logs are redacted as they are written](0057-redact-job-logs-as-written.md) | Accepted, amends 0036 | 2026-12-22 |
@@ -104,4 +104,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0095 | [A link in an endpoint's error keeps only its site](0095-a-link-in-an-endpoints-error-keeps-its-site.md) | Accepted | 2026-12-24 |
 | 0096 | [A wait longer than every retry left is not retried](0096-a-wait-past-every-retry-is-not-retried.md) | Accepted, amends 0050 | 2026-12-24 |
 | 0097 | [The terminal draws before the project is trusted, and a start decides trust once](0097-draw-before-trust.md) | Accepted, amends 0017, 0043, 0072 | 2026-12-24 |
-| 0098 | [A workflow is a folder that Servo runs, and its steps are agents of the session](0098-a-workflow-is-a-folder-that-servo-runs.md) | Proposed, amends 0043 | 2026-12-25 |
+| 0098 | [A workflow is a folder that Servo runs, and its steps are agents of the session](0098-a-workflow-is-a-folder-that-servo-runs.md) | Proposed, amends 0043, 0054 | 2026-12-25 |

@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 **Date**: 2026-12-25
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0056](0056-subagents-are-background-jobs.md)
-**Amends**: [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
+**Amends**: [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md) · [ADR-0054](0054-command-permissions.md)
 
 ## Context
 
@@ -39,6 +39,10 @@ worktrees, and log as any other agent, so there is no second loop and no second 
 workflow get no access to the session, because a step can write the code that they run.
 
 **A session runs one workflow at a time**, until it has finished, failed, or been stopped. Two at once are one workflow that uses both.
+
+**The model starts a workflow only with the owner's yes**, in every permission mode, until an `allow` entry in the user's config turns that off.
+ADR-0054 lets a command that no entry names run in the mode `all`. This is the first that asks by itself, because one line can start hours of
+paid work. It uses the permission rules and no setting of its own, so a project cannot turn it off and one workflow can be allowed alone.
 
 **Workflows can be nested and never go in a circle.** One that leads back to itself is refused before anything runs. The rule
 holds by itself, whatever the limit on levels is.

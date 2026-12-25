@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 
 # Workflows
 
-**Status**: Approved by the owner on 2026-12-25, except the names and signatures of the [SDK additions](#sdk-additions). Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, except the names and signatures of the [SDK additions](#sdk-additions) and the entry that turns off [the question at a start](#when-the-model-starts-one). Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F58`) · **Decisions**: [ADR-0098](../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [ADR-0056](../adr/0056-subagents-are-background-jobs.md)
 
 A workflow is a plan that Servo carries out: which agents work, on what, in what order, and what each
@@ -34,6 +34,7 @@ what has not started.
 - The loop is fixed. A step that needs a model is an ordinary [agent](subagents.md), and Servo decides
   only which one starts next.
 - A session runs one workflow at a time ([one run at a time](#one-run-at-a-time)).
+- The model starts a workflow only with the owner's yes, unless the owner turned that off ([when the model starts one](#when-the-model-starts-one)).
 - Everything is removable: without the plugin there is no command, no prompt text, and no `servo workflow`.
 - The prompt says what `workflow` does. It does not say when to use it.
 
@@ -403,9 +404,57 @@ hint: a session runs one workflow at a time; stop it with `workflow stop`, or st
   is not needed, because the end is always delivered.
 - **Exit codes** are those of `agent`: `0`, `2` for what cannot be read or is refused, and `1` for any other failure, a failed
   `check` included.
-- **In the permission mode `manual`**, `start`, `change`, `redo`, and `resume` ask as any command that acts does. The others
+- **In the permission mode `manual`**, `change`, `redo`, and `resume` ask as any command that acts does, and `start` [asks in every mode](#when-the-model-starts-one). The others
   touch only the session, and `save` asks in every mode ([saving](#changing-a-run)). Each command of a workflow is decided by itself,
   when it runs.
+
+### When the model starts one
+
+**`workflow start` asks the owner first, in every permission mode**, `all` and `auto` included. One command can start many agents that work for
+hours, and the owner should know before it does.
+
+```
+  Start the workflow autoresearch?
+
+  Improve a model by running experiments and keeping what works
+  start = 4ac477c
+
+  Search    up to 100 steps, chosen by next.py
+  Report
+  Limits    20 USD, 8 hours
+
+    No
+    Once
+    This session
+    Always
+```
+
+- **It is a [permission question](permissions.md#asking-the-owner)** with the same box, answers, and records. `No` is selected first, and a reason
+  can be typed for the model.
+- **It comes after the check and before anything runs**, `setup` included. So nobody is asked about a workflow that has a mistake.
+- **What was shown is what runs.** Servo copies the workflow before it asks. The box has the description, the inputs, the steps as an outline, and
+  the limits, or that there are none.
+- **"This session" and "always" are for the workflow's name**: `workflow start autoresearch`. A workflow that is started by its path has only `No` and
+  `Once`, because its files can be others the next time. An entry goes by the name alone, so it also covers a workflow of that name in another
+  trusted project.
+- **A yes is for the whole run**, so `change`, `redo`, and `resume` ask later only in the mode `manual`. Raising the limits always asks.
+- **The owner's own starts are not asked about**: `/<name>`, `/workflows start`, `!workflow start`, and `servo run --workflow` in a shell. A request in
+  the conversation is, because the model then runs the command and Servo cannot tell why.
+- **Where nobody can answer** it is refused, as [in any headless run](permissions.md#headless-runs), or waits, as
+  [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached) says.
+
+**It is turned off** in the user's config, for all workflows or for one. "Always" writes the second entry, and the owner can shorten it to the first:
+
+```jsonc
+"permissions": {
+  "commands": {
+    "workflow start": "allow",
+    "workflow start autoresearch": "allow"
+  }
+}
+```
+
+A project cannot turn it off, because a project's config may only restrict. It can turn it on again with `ask`.
 
 ### For a step
 
@@ -522,7 +571,7 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 /build-feature add a dark mode to the settings
 ```
 
-- **It starts at once and asks no model.** The run's end arrives in the conversation like any other.
+- **It starts at once**, without a model request and without [a question](#when-the-model-starts-one), because the owner typed it. The run's end arrives in the conversation like any other.
 - **Words like `start=HEAD` come first**, and only a name that is an input counts as one. What follows is text for the first required input that
   has no value yet, or else for the first optional one. So `/build-feature fix a=b in the parser` is all text. Text that no input is left for is refused.
 - **Servo asks for every required input that is still missing**, one at a time.
@@ -544,6 +593,7 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 - **There is no `servo workflow run`**, because `servo run` has the limits, the output formats, and the exit codes already.
 - **`servo run --workflow` exits** `1` when the workflow failed or was stopped and `4` when a limit ended it, whatever the coordinator says about it.
   Otherwise the codes are those of `servo run`.
+- **Under `SERVO_BASH`** it is refused unless an entry allows `workflow start <name>`. The model could otherwise start one without the question.
 - **It is refused** with a task, `--resume`, or `--agent`, inside a workflow, and for a workflow with an `ask` step, since nobody could answer.
 
 ## The graph
@@ -616,6 +666,7 @@ Names and signatures go to the owner before they are built.
 | A worktree that a run owns | Several agents and commands use it, and no agent that ends removes it |
 | One account for several agents | Spending of a run's steps and helpers, checked before each request, and a limit on time |
 | A question without a `bash` call | For an `ask` step. Only a live call can ask today |
+| A command that asks unless an entry allows it | For `workflow start`, in every mode, with text of its own in the question. In the mode `all` nothing asks today without an entry |
 | The last line of a child's prompt | A step ends with its command and not with a request for a summary, which is fixed in core today |
 | Who a command is offered to | The coordinator, a step, and any other agent see different parts of `workflow`, or none |
 | Definitions and skills from a folder | `agents/` and `skills/` of a workflow. Reading a definition is in the `agents` plugin today, and plugins depend only on the SDK |
@@ -629,6 +680,7 @@ Servo from starting. The skill is kept and the workflow is named in a warning.
 - **Text from outside is the main danger**: a web page or an issue that a step read. Results are typed, marked as data, and never part of a
   command line as anything but one argument. Neither a step nor a command of the workflow can change the plan.
 - **The coordinator can**, and so can what its own commands run, because `workflow` is one of its commands. That is why a change prints what it applied.
+- **The question at a start is about cost and intent**, and is no security boundary. The model can change a run that was approved, and can start agents one by one.
 - **An `ask` step is no security boundary.** The coordinator can change a workflow so that it does not ask. What it may do is decided by the
   [permission rules](permissions.md), which hold for every step.
 - **Agent definitions and skills in a workflow speak with the authority of a system prompt.** They come only from a trusted project, from the
@@ -659,6 +711,7 @@ End-to-end tests with a scripted model are the acceptance test for `F58`.
 | Isolation | A `run` command that calls `workflow` and `agent`, and one that writes to the run's folder; a link in a workflow; hostile code beside `setup` |
 | Dynamic | Grow, finish, finish while steps run, failed steps, each refused answer, a crash, a script corrected during a run, two steps that end during one call |
 | One at a time | A second start refused while running, blocked, limited, and interrupted; allowed after each end; two workflows in one |
+| The question at a start | Each answer, in each mode; a script that calls `workflow start`; `servo run --workflow` from a `bash` call; an entry for all and for one; a project that allows and one that asks; files changed while it waits; a folder; nobody there; none for the owner's own starts |
 | Repairs | Each of the four, a change that has a mistake, a change during a loop, an `ask` step |
 | Levels | A sub-workflow, a used one with its own, a fourth level; a circle of one, two, and three workflows, one that a change would make, and `servo run --workflow` from a step and a command |
 | Preparing | A first start, a second, a changed script, a new Servo, a `setup` that fails or needs the network; `servo workflow setup` before a start, twice, without a terminal, and beside a session that prepares the same |

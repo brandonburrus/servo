@@ -172,6 +172,10 @@ environment, and the shim sends it back:
 A job's token also settles what the line that started the job was allowed. A job the owner refused
 once is not asked for again, because a turn can be interrupted and a job would go on asking.
 
+**Planned: a command that asks unless an entry allows it** (`F58`). `workflow start` says so by itself, and then the question comes in every
+mode, after row 4 of the table and before the rows that let it run. An `allow` entry or an answer settles it, and a project cannot allow it.
+`/permissions` lists it among the entries as built in. The question shows [the workflow](workflows.md#when-the-model-starts-one) in place of the line.
+
 **Planned: a command that only the model's own line can use** (`F164`, `F166`). `browser`, and `job start`
 with `--port`, reach further than the sandbox that a script runs in, so a script must not be able to use
 them. Such a command says so (`Command::model_only`), and then:
