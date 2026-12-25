@@ -16,7 +16,7 @@ the topic that owns the contract you are changing.
 
 ## Surfaces and extension
 
-* [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the planned session host.
+* [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the session host.
 * [Plugin system](plugin-system.md) - The `servo-agent-sdk` plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [Agent visibility](visibility.md) - The planned /diff and /cost screens, cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags.

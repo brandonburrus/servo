@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- [Detached sessions](tech/detached-sessions.md) are delivered: every session of a terminal runs in a process of its own.
+  [ADR-0062](adr/0062-a-session-has-its-own-host.md) is accepted, the spec names the tests of each area, and the
+  [sessions screen](tech/sessions-screen.md) keeps unsent text coming back. Outliving a Linux logout is a new slice of `F160`.
 - [`servo run --detach`](tech/detached-sessions.md#servo-run---detach) leaves a run to a process of its own, and `--name` names
   the session of any run. The log has the run from `run.started` to `run.ended`, so a crash keeps its terms and `wait` needs
   nothing else. This is the first command that ships and starts such a process. `--on-ask wait` is still to come.

@@ -1098,17 +1098,18 @@ the line already ran once and was stopped at a guarded file.
 
 - **It has the field's place**, in the same rounded frame, drawn as the
   [trust question](#trust-question) is: `Still running: 1 turn, 2 agents, 1 job` in `PROSE`,
-  a blank row, then `Stop     end everything and quit` and `Cancel`, the chosen row in
-  `ACCENT` behind `›`. `Stop` is chosen when it opens. It names only what there is, singular
+  a blank row, then `Detach   keep working, come back with servo session resume`,
+  `Stop     end everything and quit`, and `Cancel`, the chosen row in `ACCENT` behind `›`.
+  `Detach` is chosen when it opens. The question names only what there is, singular
   at one. A `!` command is `1 command`.
 - **The status row teaches** `j+k Move`, `Enter Choose`, `Esc Cancel`, from the picker's
   keys. `Esc` and `Ctrl+C` both cancel, so a second `Ctrl+C` is never a yes. Any other key
   is dropped, and so is a paste.
 - **Nothing unseen is confirmed.** An arrow counts only when it was
-  [typed with the box on screen](tech/surfaces.md#keys-typed-before-a-box), and `Stop` can be
-  taken only once the box has been there for 500 ms. `Enter` takes only a choice the last frame showed, and
+  [typed with the box on screen](tech/surfaces.md#keys-typed-before-a-box), and `Detach` and
+  `Stop` can be taken only once the box has been there for 500 ms. `Enter` takes only a choice the last frame showed, and
   a held Enter's repeats take nothing. Some terminals report a repeat as a new press, so
-  `Stop` also wants half a second without an `Enter` before the one that takes it. A short
+  both also want half a second without an `Enter` before the one that takes it. A short
   terminal gives up the blank row first.
 - **The counts are live**, and once nothing is left the surface leaves: the person
   already asked to, and there is nothing to ask about.

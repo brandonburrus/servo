@@ -504,8 +504,8 @@ parent is an agent itself, which may be waiting for the one that was stopped.
 
 **Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves
 background agents alone. **Quitting** with agents or jobs still going
-asks first, naming how many of each, and offers to stop them or to stay. Leaving them running
-comes with [detached sessions](detached-sessions.md#quit).
+asks first, naming how many of each, and offers to [leave them running](detached-sessions.md#quit), to
+stop them, or to stay.
 
 **`servo run --agent <name>`** runs a whole headless session as a definition: its
 instructions, model, effort, commands, limits, and `read_only` or `worktree`. Flags on the
@@ -643,5 +643,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-Notifications come with `F154`, and `/cost` and
+Notifications in the terminal come with `F154`, and `/cost` and
 `/diff` with `F125`.

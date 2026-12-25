@@ -16,12 +16,13 @@ The loop is fixed and the model sees one tool. Everything else the model can do 
 
 ## Process model
 
-One Servo process per session ([ADR-0005](../adr/0005-process-per-session.md)). The process contains:
+One Servo process per session ([ADR-0005](../adr/0005-process-per-session.md)). A terminal is not in it: it is a
+client of the session's [host](detached-sessions.md#how-it-is-split). The process contains:
 
 ```mermaid
 flowchart TB
   subgraph servo process
-    FE[Frontend<br/>tui / headless] -->|SessionHandle| SM[Sessions]
+    FE[Session connection<br/>or headless run] -->|SessionHandle| SM[Sessions]
     SM --> S[Session actor<br/>tokio task]
     S --> LOOP[Agent loop]
     LOOP --> PB[Prompt builder]
