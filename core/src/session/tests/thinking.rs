@@ -754,11 +754,11 @@ async fn a_rejection_drops_the_thinking_of_every_producer_rule_too() {
 #[tokio::test]
 async fn a_redacted_reply_keeps_only_provider_data_that_signs_nothing() {
     let data = |name: &str| Some(ProviderOpaque::new(json!({ "signature": name })));
-    let reply = |secret: &str| {
+    let reply = |word: &str| {
         vec![
             Ok(thought("thought")),
             Ok(ModelDelta::Text(
-                TextDelta::new(format!("it is {secret}"))
+                TextDelta::new(format!("it is {word}"))
                     .with_block(Some(1))
                     .with_opaque(data("text")),
             )),
@@ -779,11 +779,11 @@ async fn a_redacted_reply_keeps_only_provider_data_that_signs_nothing() {
         ("interactions", vec![]),
         ("chat_completions", vec!["thought", "text", "call"]),
     ] {
-        for (secret, expected) in [
+        for (word, expected) in [
             ("session-secret", kept),
             ("nothing", vec!["thought", "text", "call"]),
         ] {
-            let mut run = Run::on(api, [reply(secret), says("b", "b")]);
+            let mut run = Run::on(api, [reply(word), says("b", "b")]);
             run.session.set_redaction(test_redaction());
             run.say("one").await;
             let recorded = run
@@ -798,7 +798,7 @@ async fn a_redacted_reply_keeps_only_provider_data_that_signs_nothing() {
                 .iter()
                 .filter_map(|block| block.opaque()?.value()["signature"].as_str())
                 .collect();
-            assert_eq!(signatures, expected, "{api} said {secret}");
+            assert_eq!(signatures, expected, "{api} said {word}");
         }
     }
 }
