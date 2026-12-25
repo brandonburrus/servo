@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers};
+use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
     CommittedPayload, ContentPart, Denial, EndReason, Error, Escalation, FrontendServices, MsgId,
     PermissionCause, PermissionItem, PermissionMode, PermissionVerdict, TurnId, TurnReason,
@@ -473,6 +474,252 @@ async fn what_was_sent_behind_a_shell_command_that_did_not_start_comes_back() {
     settled().await;
     assert!(took(&session).is_empty(), "{:?}", took(&session));
     assert!(desk.recall().contains(&"!touch mark".to_owned()));
+}
+
+fn exits(code: i32) -> ExecOutcome {
+    ExecOutcome::new(1, "").with_exit_code(Some(code))
+}
+
+/// How the command of the person's that is running says that it is over.
+fn shell_ends(session: &FakeTree, outcome: ExecOutcome) {
+    session.commit(CommittedPayload::ShellFinished {
+        shell_id: "shell-1".into(),
+        msg_id: MsgId::from("said"),
+        command: "make".to_owned(),
+        outcome,
+    });
+}
+
+impl Desk {
+    /// Have the command the session was sitting on start, and go on running.
+    async fn starts(&self, command: &str) {
+        let session = self.host.session();
+        *session.exits.lock().expect("not poisoned") = None;
+        session.answers(&format!("!{command}"), Ok(()));
+        session.commit(CommittedPayload::ShellStarted {
+            shell_id: "shell-1".into(),
+            command: command.to_owned(),
+            timeout_s: 120,
+        });
+        self.until("running", |desk| desk.shared.app().person_running())
+            .await;
+    }
+
+    /// Send `lines` while `!make` is still being started.
+    async fn sends_behind_a_start(&self, lines: &[&str]) {
+        self.host.session().sits_on("!make");
+        self.sends("!make");
+        self.asks("!make").await;
+        for line in lines {
+            self.sends(line);
+        }
+        self.until("they wait", |desk| desk.waiting() == lines.len())
+            .await;
+    }
+}
+
+/// A command sent while another is being started waits for how that one ends, as it does
+/// when both were sent before the session opened.
+#[tokio::test(start_paused = true)]
+async fn a_command_sent_while_another_starts_goes_only_when_that_one_succeeds() {
+    let stopped = exits(0).with_interrupted(true);
+    let timed_out = ExecOutcome::new(1, "").with_timed_out(true);
+    for (name, outcome, sent, draft) in [
+        ("succeeded", exits(0), vec!["!make", "!deploy"], ""),
+        ("failed", exits(7), vec!["!make"], ""),
+        ("stopped", stopped, vec!["!make"], "!deploy"),
+        ("timed out", timed_out, vec!["!make"], "!deploy"),
+        (
+            "never ran",
+            ExecOutcome::new(1, ""),
+            vec!["!make"],
+            "!deploy",
+        ),
+    ] {
+        let desk = resting().await;
+        let session = Arc::clone(desk.host.session());
+        desk.sends_behind_a_start(&["!deploy"]).await;
+        desk.starts("make").await;
+        settled().await;
+        assert_eq!(took(&session), ["!make"], "{name}: it is running");
+
+        shell_ends(&session, outcome);
+        settled().await;
+        assert_eq!(took(&session), sent, "{name}");
+        assert_eq!(desk.shared.app().input.text(), draft, "{name}");
+        assert_eq!(desk.waiting(), 0, "{name}");
+        let kept = desk.recall().contains(&"!deploy".to_owned());
+        assert_eq!(kept, name == "succeeded" || name == "failed", "{name}");
+    }
+}
+
+/// Words are for after the command too, and go however it exited, unless it was stopped.
+#[tokio::test(start_paused = true)]
+async fn words_sent_while_a_command_starts_wait_for_its_end() {
+    let stopped = exits(0).with_interrupted(true);
+    for (name, outcome, sent, draft) in [
+        ("succeeded", exits(0), vec!["!make", "then this"], ""),
+        ("failed", exits(7), vec!["!make", "then this"], ""),
+        ("stopped", stopped, vec!["!make"], "then this"),
+    ] {
+        let desk = resting().await;
+        let session = Arc::clone(desk.host.session());
+        desk.sends_behind_a_start(&["then this"]).await;
+        desk.starts("make").await;
+        settled().await;
+        assert_eq!(took(&session), ["!make"], "{name}: it is running");
+        desk.shows("then this").await;
+
+        shell_ends(&session, outcome);
+        settled().await;
+        assert_eq!(took(&session), sent, "{name}");
+        assert_eq!(desk.shared.app().input.text(), draft, "{name}");
+        assert_eq!(desk.waiting(), 0, "{name}");
+    }
+}
+
+/// Asking to leave and staying after all changes nothing for a line that waited already.
+#[tokio::test(start_paused = true)]
+async fn staying_after_all_leaves_a_waiting_command_behind_the_one_that_starts() {
+    for (code, sent) in [(0, vec!["!make", "!deploy"]), (7, vec!["!make"])] {
+        let desk = resting().await;
+        let session = Arc::clone(desk.host.session());
+        desk.sends_behind_a_start(&["!deploy"]).await;
+        desk.sends("/quit");
+        desk.shows("Still running: 1 command").await;
+        desk.press(KeyCode::Esc, KeyModifiers::NONE);
+        desk.until("stays", |desk| desk.shared.app().leaving.is_none())
+            .await;
+        assert_eq!(desk.waiting(), 1);
+
+        desk.starts("make").await;
+        shell_ends(&session, exits(code));
+        settled().await;
+        assert_eq!(took(&session), sent, "{code}");
+        assert_eq!(desk.waiting(), 0, "{code}");
+    }
+}
+
+/// A command behind a mode change also waits for the turn that is running, which can end
+/// before the session takes the mode and after it.
+#[tokio::test(start_paused = true)]
+async fn a_command_behind_a_mode_change_goes_only_when_the_running_turn_completes() {
+    for (reason, sent, draft) in [
+        (TurnReason::Completed, vec!["go", "!make"], ""),
+        (TurnReason::Interrupted, vec!["go"], "!make"),
+        (TurnReason::Error, vec!["go"], "!make"),
+    ] {
+        for mode_first in [true, false] {
+            let desk = working().await;
+            let session = Arc::clone(desk.host.session());
+            session.sits_on("mode Manual");
+            desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+            desk.asks("mode Manual").await;
+            desk.sends("!make");
+            desk.until("waits", |desk| desk.waiting() == 1).await;
+            if mode_first {
+                session.answers("mode Manual", Ok(()));
+                settled().await;
+                assert_eq!(took(&session), ["go"], "the turn is running");
+                session.finish_turn(reason);
+            } else {
+                session.finish_turn(reason);
+                settled().await;
+                assert_eq!(took(&session), ["go"], "the mode is not settled");
+                session.answers("mode Manual", Ok(()));
+            }
+            settled().await;
+            assert_eq!(took(&session), sent, "{reason:?} {mode_first}");
+            assert_eq!(desk.shared.app().input.text(), draft, "{reason:?}");
+            assert_eq!(desk.waiting(), 0, "{reason:?} {mode_first}");
+        }
+    }
+}
+
+/// Words behind a mode change would have joined the turn that was running, so they are not
+/// a turn of their own once it was stopped.
+#[tokio::test(start_paused = true)]
+async fn words_behind_a_mode_change_come_back_when_the_turn_they_were_for_is_stopped() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("mode Manual");
+    desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    desk.asks("mode Manual").await;
+    desk.sends("and this");
+    desk.until("waits", |desk| desk.waiting() == 1).await;
+    session.finish_turn(TurnReason::Interrupted);
+    session.answers("mode Manual", Ok(()));
+    desk.draft_is("and this").await;
+    settled().await;
+    assert_eq!(took(&session), ["go"]);
+}
+
+/// The person's own command is as much ahead of a line behind a mode change as a turn is.
+#[tokio::test(start_paused = true)]
+async fn a_command_behind_a_mode_change_goes_only_when_the_running_command_succeeds() {
+    for (code, sent) in [(0, vec!["!make", "!deploy"]), (7, vec!["!make"])] {
+        let desk = resting().await;
+        let session = Arc::clone(desk.host.session());
+        desk.sends_behind_a_start(&[]).await;
+        desk.starts("make").await;
+        session.sits_on("mode Manual");
+        desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        desk.asks("mode Manual").await;
+        desk.sends("!deploy");
+        desk.until("waits", |desk| desk.waiting() == 1).await;
+        session.answers("mode Manual", Ok(()));
+        settled().await;
+        shell_ends(&session, exits(code));
+        settled().await;
+        assert_eq!(took(&session), sent, "{code}");
+        assert_eq!(desk.waiting(), 0, "{code}");
+    }
+}
+
+/// What was sent after the mode key was meant for the mode that was refused, and what was
+/// waiting before it was not.
+#[tokio::test(start_paused = true)]
+async fn a_refused_mode_gives_back_only_what_was_sent_after_the_key() {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    let session = Arc::clone(desk.host.session());
+    desk.sends("first");
+    desk.sends("second");
+    desk.until("both wait", |desk| desk.waiting() == 2).await;
+    desk.host.goes_on();
+    desk.ready().await;
+    desk.until("first", |_| took(&session) == ["first"]).await;
+
+    session.sits_on("mode Manual");
+    desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    desk.asks("mode Manual").await;
+    desk.sends("after the key");
+    desk.until("both wait", |desk| desk.waiting() == 2).await;
+    session.answers(
+        "mode Manual",
+        Err(Error::Other("the log is full".to_owned())),
+    );
+    desk.draft_is("after the key").await;
+    assert_eq!(desk.waiting(), 1);
+
+    session.finish_turn(TurnReason::Completed);
+    settled().await;
+    assert_eq!(took(&session), ["first", "second"]);
+}
+
+/// The same for a line sent after asking to leave, when the person stays.
+#[tokio::test(start_paused = true)]
+async fn the_question_about_leaving_gives_back_only_what_was_sent_after_asking() {
+    let desk = resting().await;
+    let session = Arc::clone(desk.host.session());
+    session.turn.send_replace(true);
+    desk.sends_behind_a_start(&["!deploy"]).await;
+    desk.sends("/quit");
+    desk.sends("one more thing");
+    desk.until("both wait", |desk| desk.waiting() == 2).await;
+    desk.shows("Still running: 1 command").await;
+    assert_eq!(desk.shared.app().input.text(), "one more thing");
+    assert_eq!(desk.waiting(), 1);
 }
 
 /// Jobs are given time to end before they are killed, and nobody waits for that.

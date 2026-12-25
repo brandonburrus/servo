@@ -28,6 +28,7 @@ use crate::frontend::{
     Capabilities, NOTICE, TICK, asked, beside, drain, edit_line, end_reason, exit_code, finish,
     here, open, pressed, protected,
 };
+use crate::held::{self, Ahead};
 use crate::history::History;
 use crate::keymap::Keymap;
 use crate::surface::{Shared, Signals, Tty, tty};
@@ -129,7 +130,11 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
     app.keymap = Arc::new(keymap);
     app.set_theme(start.theme.clone());
     app.commands = start.presentation.commands;
-    app.waiting.bar();
+    // Then a task that was named goes first.
+    app.waiting.bar(match start.task {
+        Some(_) => Ahead::Work(held::Work::Turn),
+        None => Ahead::Answer(None),
+    });
     app
 }
 

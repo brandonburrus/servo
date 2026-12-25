@@ -36,7 +36,7 @@ use crate::app::{Action, App, Block, Compactor, NoteKind};
 use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
 use crate::editor::Edited;
-use crate::held::{Ending, Work};
+use crate::held::{Ahead, Ending, Position, Work};
 use crate::history::{self, History};
 use crate::keymap_file;
 use crate::leaving::{Going, Leaving};
@@ -230,7 +230,6 @@ async fn attend(
             let mut app = shared.app();
             app.placed = true;
             app.sent(task.clone());
-            app.waiting.behind(Work::Turn);
         }
         if let Err(error) = monitor.send(session, task.clone(), &task) {
             shared.give_back().await;
@@ -301,8 +300,8 @@ struct Attended<'a> {
 /// agree. With a turn in flight it is asked once: the person is leaving mid-turn.
 struct Asked {
     until: Instant,
-    /// That no line waited then: the ones that do now were sent after it.
-    ahead: bool,
+    /// The lines sent since were sent after it.
+    since: Position,
 }
 
 impl Attended<'_> {
@@ -405,20 +404,39 @@ impl Attended<'_> {
     async fn release(&mut self) -> Result<bool> {
         let idle = self.at_rest();
         let unsaid = self.is_owed_an_ending(idle);
-        let held = self.leaving.is_some()
-            || self.monitor.settling.is_some()
-            || self.monitor.calls.hold_lines(self.session);
+        let ahead = self.ahead();
         let action = {
             let mut app = self.shared.app();
-            match held {
-                true => app.waiting.bar(),
-                false => app.waiting.unbar(),
+            match ahead {
+                Some(ahead) => app.waiting.bar(ahead),
+                None => app.waiting.unbar(),
             }
             if unsaid { None } else { app.release(idle) }
         };
         match action {
             Some(action) => self.act(action).await.map(|()| true),
             None => Ok(false),
+        }
+    }
+
+    /// What a line that is sent now has to wait for, when it cannot go yet. A command that
+    /// starts was sent last of all, whatever is still to be heard of a turn before it.
+    fn ahead(&self) -> Option<Ahead> {
+        let beside = self.under_way();
+        match self.monitor.calls.ahead(self.session, beside) {
+            Some(Ahead::Work(work)) => Some(Ahead::Work(work)),
+            _ if self.monitor.settling.is_some() => Some(Ahead::Work(Work::Turn)),
+            None if self.leaving.is_some() => Some(Ahead::Answer(beside)),
+            asked => asked,
+        }
+    }
+
+    /// The work that goes on, and is not over before it is known how it ended.
+    fn under_way(&self) -> Option<Work> {
+        let app = self.shared.app();
+        match app.person_running() {
+            true => Some(Work::Shell),
+            false => (app.status.busy() || self.monitor.watching.is_some()).then_some(Work::Turn),
         }
     }
 
@@ -563,7 +581,6 @@ impl Attended<'_> {
                 self.monitor.settling = Some(Settling {
                     outcome: ended.ok(),
                     patience: Patience::new(),
-                    ahead: self.shared.app().waiting.is_empty(),
                 });
                 if closed {
                     self.settle();
@@ -706,8 +723,8 @@ impl Attended<'_> {
             Came::Mode {
                 changed,
                 report,
-                ahead,
-            } => self.mode_settled(changed, report, ahead),
+                since,
+            } => self.mode_settled(changed, report, since),
         }
         self.dirty = true;
     }
@@ -816,7 +833,7 @@ impl Attended<'_> {
         if std::mem::take(&mut self.shared.app().leave) && self.leaving.is_none() {
             self.leaving = Some(Asked {
                 until: Instant::now() + QUIET,
-                ahead: self.shared.app().waiting.is_empty(),
+                since: self.shared.app().waiting.position(),
             });
         }
         let Some(asked) = &self.leaving else {
@@ -827,7 +844,7 @@ impl Attended<'_> {
         if turn && !self.shared.app().status.busy() && Instant::now() < asked.until {
             return;
         }
-        let ahead = asked.ahead;
+        let since = asked.since;
         self.leaving = None;
         refresh_background(&self.shared, &**self.session);
         let going = self.going(turn);
@@ -835,9 +852,7 @@ impl Attended<'_> {
         match going.any() {
             true => {
                 app.leaving = Some(Leaving::new(going));
-                if ahead {
-                    app.give_back(None);
-                }
+                app.give_back_since(since);
             }
             false => app.quit = true,
         }
@@ -1300,8 +1315,6 @@ struct Settling {
     /// How it ended, or none when the session could not say.
     outcome: Option<TurnOutcome>,
     patience: Patience,
-    /// That no line waited when it ended: the ones that do now were sent after it.
-    ahead: bool,
 }
 
 impl Settling {
@@ -1310,12 +1323,6 @@ impl Settling {
         match &self.outcome {
             Some(outcome) => app.finished(outcome),
             None => app.unreported(),
-        }
-        let ending = self
-            .outcome
-            .map_or(Ending::Failed, |outcome| Ending::of_turn(outcome.reason));
-        if self.ahead && ending != Ending::Done {
-            app.give_back(None);
         }
     }
 }

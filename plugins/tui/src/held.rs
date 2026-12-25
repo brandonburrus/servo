@@ -8,6 +8,9 @@
 //! One that has gone holds the rest until its work is said to have done well. Anything
 //! else sends none of them, saying nothing included, so a way for work to end that nobody
 //! thought of is one that holds them back.
+//!
+//! The first line waits for work too when it was not one of these that started it: whatever
+//! holds lines back says what is [`Ahead`] of them, and it is kept as the line is.
 
 use std::collections::VecDeque;
 
@@ -24,6 +27,19 @@ pub(crate) enum Work {
     Shell,
     /// A `/` command of the surface or of a plugin.
     Command,
+}
+
+/// What a line that is sent now has to wait for. Nothing holds lines back without saying it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ahead {
+    /// Work that has to be said to have gone well.
+    Work(Work),
+    /// An answer: whether there is a session, a mode, somebody who stays. Whoever asked
+    /// takes back what was sent since when it is a refusal ([`Held::position`]).
+    ///
+    /// With it is the work that goes on meanwhile, which has to go well too. Only words that
+    /// were sent while a turn runs do not wait for its end: they join it.
+    Answer(Option<Work>),
 }
 
 /// How work came to an end, from the best to the worst.
@@ -100,15 +116,57 @@ pub(crate) struct Back {
     pub(crate) history: Vec<String>,
 }
 
-/// The line that was let go while others waited behind it.
+impl Back {
+    /// The field is read by its first character, so lines put in it together would all be
+    /// what the first one is: the words after a `!` line would be run by the shell. One
+    /// line with nothing to put it with goes back as it was typed. Otherwise only words
+    /// go to the field, and each command to the history, to be recalled by itself.
+    fn of(lines: Vec<Line>, field_is_empty: bool) -> Self {
+        let whole = field_is_empty && lines.len() == 1;
+        let (commands, words): (Vec<Line>, Vec<Line>) = lines
+            .into_iter()
+            .partition(|line| !whole && line.is_command());
+        Self {
+            field: words.into_iter().map(|line| line.draft).reduce(Draft::then),
+            history: commands.into_iter().map(|line| line.draft.text).collect(),
+        }
+    }
+}
+
+/// How many lines had been held when something happened, which tells the ones sent since
+/// from the ones that waited already.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Position(u64);
+
+#[derive(Debug)]
+struct Waiting {
+    position: Position,
+    line: Line,
+}
+
+/// The work that the first line waits on, and the rest behind it.
 #[derive(Debug)]
 struct Out {
     work: Work,
     /// The worst that has been said of how it ended, or nothing yet.
     ending: Option<Ending>,
+    /// Whether it is a turn that words join while it goes on.
+    joined: bool,
 }
 
 impl Out {
+    fn of(ahead: Ahead) -> Option<Self> {
+        let work = match ahead {
+            Ahead::Work(work) => work,
+            Ahead::Answer(beside) => beside?,
+        };
+        Some(Self {
+            work,
+            ending: None,
+            joined: ahead == Ahead::Answer(Some(Work::Turn)),
+        })
+    }
+
     fn went_well(&self) -> bool {
         matches!(self.ending, Some(Ending::Done | Ending::Exited))
     }
@@ -117,66 +175,76 @@ impl Out {
 /// The lines that are waiting, oldest first.
 #[derive(Debug, Default)]
 pub(crate) struct Held {
-    lines: VecDeque<Line>,
-    /// Whether nothing may go yet.
-    barred: bool,
-    /// The line whose work the rest wait on.
+    lines: VecDeque<Waiting>,
+    /// What nothing may go before.
+    bar: Option<Ahead>,
+    /// What the first line waits on, while there is one.
     out: Option<Out>,
+    /// Where the next line goes.
+    next: Position,
 }
 
 impl Held {
-    /// Let nothing go until [`Held::unbar`]: there is nothing to send a line to, or
-    /// something is going on that a line has to come after.
-    pub(crate) fn bar(&mut self) {
-        self.barred = true;
+    /// Let nothing go until [`Held::unbar`], and have a line that is sent meanwhile wait for
+    /// `ahead` from then on.
+    pub(crate) fn bar(&mut self, ahead: Ahead) {
+        self.bar = Some(ahead);
     }
 
     pub(crate) fn unbar(&mut self) {
-        self.barred = false;
+        self.bar = None;
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.lines.is_empty()
+    /// Where a line sent now would go, to take back what is sent from now on
+    /// ([`Held::take_back_since`]).
+    pub(crate) fn position(&self) -> Position {
+        self.next
     }
 
     /// Whether a line sent now has to wait: nothing may go, or one is waiting ahead of it.
     pub(crate) fn takes(&self) -> bool {
-        self.barred || !self.lines.is_empty()
+        self.bar.is_some() || !self.lines.is_empty()
     }
 
+    /// Have `line` wait, behind the line ahead of it or else behind what nothing may go
+    /// before. That is written down now: once the bar is lifted nobody knows it any more.
     pub(crate) fn push(&mut self, line: Line) {
-        self.lines.push_back(line);
+        if self.lines.is_empty() {
+            self.out = self.bar.and_then(Out::of);
+        }
+        let position = self.next;
+        self.next = Position(position.0 + 1);
+        self.lines.push_back(Waiting { position, line });
     }
 
     /// The line whose turn it is, if it can go. `idle` is whether the session is at rest,
     /// which a command for the shell has to wait for, and everything behind it with it.
-    /// Behind a line that has gone, the next one waits for it to have gone well too.
+    /// Behind work, the first line waits for that to have gone well too.
     pub(crate) fn next(&mut self, idle: bool) -> Option<Line> {
-        let behind = self
-            .out
-            .as_ref()
-            .is_some_and(|out| !(idle && out.went_well()));
-        if self.barred || behind || (!idle && self.lines.front()?.runs_a_command()) {
+        let first = &self.lines.front()?.line;
+        let may = match &self.out {
+            None => idle || !first.runs_a_command(),
+            Some(out) if idle => out.went_well(),
+            Some(out) => out.joined && !first.is_command() && out.ending != Some(Ending::Failed),
+        };
+        if self.bar.is_some() || !may {
             return None;
         }
-        let line = self.lines.pop_front()?;
-        self.behind(line.work());
+        let line = self.lines.pop_front()?.line;
+        self.out = match self.lines.is_empty() {
+            true => None,
+            false => Out::of(Ahead::Work(line.work())),
+        };
         Some(line)
     }
 
-    /// Have the lines that wait do so for `work`, which has just been started: a line that
-    /// was let go, or the task the surface was started with.
-    pub(crate) fn behind(&mut self, work: Work) {
-        self.out = (!self.lines.is_empty()).then_some(Out { work, ending: None });
-    }
-
-    /// Whether the line that was let go is over with nothing to say that it went well, so
-    /// that nothing waiting is to be sent.
+    /// Whether the work ahead is over with nothing to say that it went well, so that nothing
+    /// waiting is to be sent.
     pub(crate) fn stalled(&self, idle: bool) -> bool {
         idle && !self.lines.is_empty() && self.out.as_ref().is_some_and(|out| !out.went_well())
     }
 
-    /// Whether lines wait and nothing has been said of how the one ahead of them ended.
+    /// Whether lines wait and nothing has been said of how the work ahead of them ended.
     pub(crate) fn unsaid(&self) -> bool {
         !self.lines.is_empty() && self.out.as_ref().is_some_and(|out| out.ending.is_none())
     }
@@ -198,7 +266,7 @@ impl Held {
         let Some(out) = &mut self.out else {
             return Vec::new();
         };
-        // Only the line's own work can say it went well. Anything that failed holds.
+        // Only the work itself can say it went well. Anything that failed holds.
         if out.work != work && ending != Ending::Failed {
             return Vec::new();
         }
@@ -206,35 +274,38 @@ impl Held {
         if ending != Ending::Exited {
             return Vec::new();
         }
-        let (commands, words): (VecDeque<Line>, VecDeque<Line>) = std::mem::take(&mut self.lines)
-            .into_iter()
-            .partition(Line::is_command);
+        let lines = std::mem::take(&mut self.lines).into_iter();
+        let (commands, words): (VecDeque<Waiting>, VecDeque<Waiting>) =
+            lines.partition(|waiting| waiting.line.is_command());
         self.lines = words;
-        commands.into_iter().map(|line| line.draft.text).collect()
+        let commands = commands.into_iter();
+        commands.map(|waiting| waiting.line.draft.text).collect()
     }
 
     /// What each line says, as the person typed it.
     pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
-        self.lines.iter().map(|line| line.draft.text.as_str())
+        self.lines
+            .iter()
+            .map(|waiting| waiting.line.draft.text.as_str())
     }
 
     /// Take back everything that waits, behind `failed` when a line did not go.
-    ///
-    /// The field is read by its first character, so lines put in it together would all be
-    /// what the first one is: the words after a `!` line would be run by the shell. One
-    /// line with nothing to put it with goes back as it was typed. Otherwise only words
-    /// go to the field, and each command to the history, to be recalled by itself.
     pub(crate) fn take_back(&mut self, failed: Option<Line>, field_is_empty: bool) -> Back {
-        self.out = None;
-        let lines: Vec<Line> = failed.into_iter().chain(self.lines.drain(..)).collect();
-        let whole = field_is_empty && lines.len() == 1;
-        let (commands, words): (Vec<Line>, Vec<Line>) = lines
-            .into_iter()
-            .partition(|line| !whole && line.is_command());
-        Back {
-            field: words.into_iter().map(|line| line.draft).reduce(Draft::then),
-            history: commands.into_iter().map(|line| line.draft.text).collect(),
-        }
+        let waiting = self.split_off(Position::default());
+        Back::of(failed.into_iter().chain(waiting).collect(), field_is_empty)
+    }
+
+    /// Take back what was sent since `position` was read, and leave what waited then.
+    pub(crate) fn take_back_since(&mut self, position: Position, field_is_empty: bool) -> Back {
+        Back::of(self.split_off(position), field_is_empty)
+    }
+
+    fn split_off(&mut self, position: Position) -> Vec<Line> {
+        let kept = self
+            .lines
+            .partition_point(|waiting| waiting.position < position);
+        let taken = self.lines.split_off(kept);
+        taken.into_iter().map(|waiting| waiting.line).collect()
     }
 }
 

@@ -22,6 +22,8 @@ use servo_agent_sdk::{
 };
 use tokio::time::Instant;
 
+use crate::held::{Ahead, Position, Work};
+
 /// What a call is for, which decides what waits for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -36,6 +38,18 @@ pub(crate) enum Kind {
     /// Closing the session, which is not on screen any more. Only leaving waits for it, and
     /// a command that could want what it still holds.
     Close,
+}
+
+impl Kind {
+    /// What a line sent after such a call waits for, when it has to wait. `beside` is the
+    /// work that goes on meanwhile.
+    fn ahead(self, beside: Option<Work>) -> Option<Ahead> {
+        match self {
+            Self::Refresh | Self::Ask | Self::Close => None,
+            Self::Mode => Some(Ahead::Answer(beside)),
+            Self::Shell => Some(Ahead::Work(Work::Shell)),
+        }
+    }
 }
 
 /// What a call came to.
@@ -63,12 +77,11 @@ pub(crate) enum Came {
     /// The session was closed, or not properly.
     Closed(Result<()>),
     /// What decides the session's commands, and whether changing it went well when that is
-    /// what was asked. `ahead` is that no line waited then: the ones that do now were
-    /// sent after it.
+    /// what was asked. The lines sent `since` were sent after it.
     Mode {
         changed: Result<()>,
         report: Option<PermissionReport>,
-        ahead: bool,
+        since: Position,
     },
 }
 
@@ -176,23 +189,32 @@ impl Calls {
 
     /// Whether `session` is still to do something it was asked to.
     pub(crate) fn busy(&self, session: &Arc<dyn SessionHandle>) -> bool {
-        self.any(session, |kind| kind != Kind::Refresh)
+        self.of(session).any(|kind| kind != Kind::Refresh)
     }
 
-    /// Whether a line sent to `session` now has to wait for what was asked before it.
-    pub(crate) fn hold_lines(&self, session: &Arc<dyn SessionHandle>) -> bool {
-        self.any(session, |kind| matches!(kind, Kind::Mode | Kind::Shell))
+    /// What a line sent to `session` now has to wait for of what was asked before it, while
+    /// `beside` goes on. Work that starts is more to wait for than an answer.
+    pub(crate) fn ahead(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        beside: Option<Work>,
+    ) -> Option<Ahead> {
+        self.of(session)
+            .filter_map(|kind| kind.ahead(beside))
+            .max_by_key(|ahead| matches!(ahead, Ahead::Work(_)))
     }
 
     /// Whether `session` is still starting a command for the person's shell.
     pub(crate) fn start_a_command(&self, session: &Arc<dyn SessionHandle>) -> bool {
-        self.any(session, |kind| kind == Kind::Shell)
+        self.of(session).any(|kind| kind == Kind::Shell)
     }
 
-    fn any(&self, session: &Arc<dyn SessionHandle>, is: impl Fn(Kind) -> bool) -> bool {
-        self.out
-            .iter()
-            .any(|call| is(call.kind) && Arc::ptr_eq(&call.session, session))
+    /// What `session` was asked for.
+    fn of(&self, session: &Arc<dyn SessionHandle>) -> impl Iterator<Item = Kind> {
+        let calls = self.out.iter();
+        calls
+            .filter(|call| Arc::ptr_eq(&call.session, session))
+            .map(|call| call.kind)
     }
 }
 

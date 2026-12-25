@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
 use crate::files::Index;
-use crate::held::{Ending, Held, Line, Work};
+use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -2259,6 +2259,19 @@ impl App {
     /// goes to the field goes ahead of what has been typed since ([`Held::take_back`]).
     pub(crate) fn give_back(&mut self, failed: Option<Line>) {
         let back = self.waiting.take_back(failed, self.input.is_empty());
+        self.come_back(back);
+    }
+
+    /// Give back the lines sent since `position`, which something they were sent after was
+    /// refused to. The ones that waited already go on waiting.
+    pub(crate) fn give_back_since(&mut self, position: Position) {
+        let back = self
+            .waiting
+            .take_back_since(position, self.input.is_empty());
+        self.come_back(back);
+    }
+
+    fn come_back(&mut self, back: Back) {
         if let Some(draft) = back.field {
             // A walk through the history left armed would put its next entry over this.
             self.come_back_to_draft(true);

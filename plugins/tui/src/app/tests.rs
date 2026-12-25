@@ -4,6 +4,9 @@ use servo_agent_sdk::{
     BlobRef, Capabilities, CommittedPayload, Denial, ErrorKind, Event, FinishReason, MsgId, ReqId,
     SessionId, Sha256Hex, StoppedBy, TurnId,
 };
+
+use crate::held::Ahead;
+
 fn app() -> App {
     let mut app = App::new("a/model".to_owned(), History::at(None));
     app.transcript = TranscriptVerbosity::Full;
@@ -4375,7 +4378,7 @@ fn skill(name: &str) -> Candidate {
 /// A surface with no session yet, where each of `lines` was typed and sent.
 fn holding(lines: &[&str]) -> App {
     let mut app = app();
-    app.waiting.bar();
+    app.waiting.bar(Ahead::Answer(None));
     for line in lines {
         chars(&mut app, line);
         assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None, "{line}");
@@ -8659,7 +8662,7 @@ fn a_walk_through_the_history_does_not_put_its_next_entry_over_what_came_back() 
     let mut app = app();
     app.history.push("older").unwrap();
     app.history.push("newer").unwrap();
-    app.waiting.bar();
+    app.waiting.bar(Ahead::Answer(None));
     chars(&mut app, "held");
     pressed(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Up);
@@ -8677,7 +8680,7 @@ fn a_walk_through_the_history_does_not_put_its_next_entry_over_what_came_back() 
 fn drafting(lines: &[&str], draft: &str) -> App {
     let mut app = app();
     app.history.push("older").expect("kept");
-    app.waiting.bar();
+    app.waiting.bar(Ahead::Answer(None));
     for line in lines {
         chars(&mut app, line);
         assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None, "{line}");

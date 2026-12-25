@@ -29,7 +29,7 @@ fn pasted(text: &str) -> Line {
 fn lines_go_in_the_order_they_were_sent_once_they_may() {
     let mut held = Held::default();
     assert!(!held.takes(), "a line sent now goes now");
-    held.bar();
+    held.bar(Ahead::Answer(None));
     assert!(held.takes());
     held.push(typed("one"));
     held.push(typed("two"));
