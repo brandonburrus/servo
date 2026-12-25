@@ -14119,6 +14119,114 @@ async fn the_kind_and_hint_of_a_stop_reach_the_turn_and_the_log() {
     assert_eq!(stopped_by.as_ref(), Some(&expected));
 }
 
+/// A plugin's reason can quote what it looked at, a token in a prompt for one. The log,
+/// the host that prints the turn, and the hooks that hear it end all get the same words.
+#[tokio::test]
+async fn a_secret_in_the_reason_of_a_stop_reaches_nobody() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let (end, heard) = configured("command#0", servo_agent_sdk::HookPoint::TurnEnd, |_| {
+        servo_agent_sdk::HookOutcome::Continue
+    });
+    let gate = pointed("guard", servo_agent_sdk::HookPoint::TurnStart, |_| {
+        Ok(TestOutcome::Stop {
+            reason: "the prompt holds session-secret".to_owned(),
+        })
+    });
+    let mut session = configured_session(
+        &cwd,
+        &keeps,
+        Arc::new(UnusedProvider),
+        vec![end, gate],
+        instructed_prompt(),
+        asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+    );
+    session.set_redaction(test_redaction());
+
+    let turn = session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a stopped turn is not a failure");
+
+    let clean = "the prompt holds [redacted]";
+    assert_eq!(turn.stopped_by.expect("a plugin stopped it").reason, clean);
+    let told = take_seen(&heard);
+    assert_eq!(
+        told[0].stopped_by.as_ref().expect("who stopped it")["reason"],
+        clean
+    );
+    let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+    assert!(events.contains(clean), "{events}");
+    assert!(!events.contains("session-secret"), "{events}");
+}
+
+/// A blocked prompt and a blocked model switch give their reason in words of their own.
+#[tokio::test]
+async fn a_secret_in_the_reason_of_a_block_reaches_nobody() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let blocks = |point| {
+        handled("guard", point, |_: &servo_agent_sdk::HookPayload| {
+            servo_agent_sdk::HookOutcome::Block {
+                reason: "it holds session-secret".to_owned(),
+            }
+        })
+    };
+    let mut set = settings(&cwd);
+    set.providers = Some(Arc::new(AnyModel {
+        refuse: "nobody/none",
+    }));
+    set.hooks = vec![
+        blocks(servo_agent_sdk::HookPoint::UserMessage),
+        blocks(servo_agent_sdk::HookPoint::PreModelSwitch),
+    ];
+    let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+    session.set_redaction(test_redaction());
+
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a blocked turn is a completed turn");
+    let error = session
+        .set_model("beta/other")
+        .await
+        .expect_err("the gate refuses the switch")
+        .to_string();
+
+    assert!(error.contains("it holds [redacted]"), "{error}");
+    let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+    assert!(
+        events.contains("the prompt was blocked by guard: it holds [redacted]"),
+        "{events}"
+    );
+    assert!(!events.contains("session-secret"), "{events}");
+}
+
+/// The model is told why its call was refused, in the same words as the log.
+#[tokio::test]
+async fn a_secret_in_the_reason_of_a_refused_call_is_kept_from_the_model() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([running("echo hi"), saying("understood", FinishReason::STOP)]);
+    let gate = pointed("gate", servo_agent_sdk::HookPoint::ToolBefore, |_| {
+        Ok(TestOutcome::Deny {
+            reason: "it holds session-secret".to_owned(),
+        })
+    });
+    let mut session = session_watched(&cwd, &keeps, provider.clone(), vec![gate]);
+    session.set_redaction(test_redaction());
+    session
+        .send("run it", &CancellationToken::new())
+        .await
+        .expect("a refused call is not a failed turn");
+
+    let asked = provider.asked();
+    let told = results_in(asked.last().expect("two requests"));
+    assert_eq!(told, ["denied by gate: it holds [redacted]"]);
+    let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+    assert!(!events.contains("session-secret"), "{events}");
+}
+
 /// The identity view, counted. It keeps the identity id, so the session treats
 /// what it shows as recomputable from the log.
 #[derive(Debug, Default)]

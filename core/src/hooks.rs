@@ -549,7 +549,7 @@ impl HookChain {
                 message
             };
             let outcome = match answer {
-                Ok(Ok(Ok(outcome))) => outcome,
+                Ok(Ok(Ok(outcome))) => scrubbed(outcome, &ctx),
                 Ok(Ok(Err(error))) => {
                     let message = failed("error", format!("the hook raised: {error}"));
                     hook_span.finish("fault", true, Some(&message));
@@ -1019,6 +1019,8 @@ impl HookChain {
             match decide(&mut input, answer) {
                 Step::Continue => hook_span.finish("continue", false, None),
                 Step::Stop { reason, kind, hint } => {
+                    let reason = self.inner.state.redact(&reason);
+                    let hint = hint.map(|hint| self.inner.state.redact(&hint));
                     hook_span.finish("stop", false, Some(&reason));
                     return (
                         input,
@@ -1031,6 +1033,7 @@ impl HookChain {
                     );
                 }
                 Step::Deny(reason) => {
+                    let reason = self.inner.state.redact(&reason);
                     hook_span.finish("deny", false, Some(&reason));
                     return (
                         input,
@@ -1052,6 +1055,8 @@ impl HookChain {
     /// verdict to stop it, so the hook stays active and the scratch copy is
     /// dropped. A fail-open hook is turned off and the point goes on.
     fn fault(&self, entry: &Entry, point: HookPoint, message: String) -> Option<Verdict> {
+        // The error a hook raised can quote what it was working on.
+        let message = self.inner.state.redact(&message);
         let fail_open = entry.policy == FaultPolicy::FailOpen;
         if self.faults().note_fault(&entry.key, fail_open) {
             self.inner.emitter.commit(CommittedPayload::PluginError {
@@ -1090,6 +1095,20 @@ impl std::fmt::Debug for HookChain {
             .field("off", &self.faults().count())
             .finish_non_exhaustive()
     }
+}
+
+/// `outcome` with its reason as anybody may be told it. A verdict's reason is logged, shown,
+/// sent to other processes, and read by the model, so it is scrubbed before it is one.
+fn scrubbed(mut outcome: HookOutcome, ctx: &SessionCtx) -> HookOutcome {
+    if let HookOutcome::Stop { reason }
+    | HookOutcome::Deny { reason }
+    | HookOutcome::Allow { reason }
+    | HookOutcome::Ask { reason }
+    | HookOutcome::Block { reason } = &mut outcome
+    {
+        *reason = ctx.redact(reason);
+    }
+    outcome
 }
 
 /// The chain's maps are only swapped whole, so a panic elsewhere cannot leave
