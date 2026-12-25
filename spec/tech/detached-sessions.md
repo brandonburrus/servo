@@ -54,6 +54,11 @@ Two words are used the same way everywhere below:
 - **Empty**: finished, and also no job, no `!` command, and no slash command at work. A development
   server running as a job keeps a session from being empty, not from being finished.
 
+`SessionRef::standing()` answers both, and whether the session is **used**: whether it has recorded
+anything the owner did, which includes starting an agent. A choice of reasoning effort alone does not
+count, because the record of it does not say whether the owner made it. A slash command runs in the
+surface, where the session does not see it, so the surface has to add that to empty.
+
 ## Leaving and coming back
 
 ```

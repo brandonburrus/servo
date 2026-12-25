@@ -17,6 +17,7 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::attention::tests::Heard;
 use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
 use crate::permissions::Permissions;
 use crate::{
@@ -1058,4 +1059,29 @@ async fn a_command_the_owner_typed_is_not_stopped_by_a_file_entry() {
 
     assert_eq!(guard.approved(), [["everything"]]);
     assert!(log.questions().is_empty());
+}
+
+#[tokio::test]
+async fn the_owner_is_told_that_a_permission_waits() {
+    let log = Log::default();
+    let asks = config(PermissionMode::All, &[("printf", PermissionVerdict::Ask)]);
+    let mut session = session(&["printf x", "printf y"], &asks, true, &log);
+    let heard = Heard::by(&session.approvals());
+
+    let answers = vec![PermissionAnswer::Once, PermissionAnswer::deny(None)];
+    answered(&mut session, &log, answers).await;
+
+    assert_eq!(heard.lines(), ["Needs you: permission"; 2]);
+}
+
+/// What the config decides holds nobody up.
+#[tokio::test]
+async fn the_owner_is_not_told_of_a_command_that_needs_no_answer() {
+    let log = Log::default();
+    let allows = config(PermissionMode::All, &[]);
+    let mut session = session(&["printf x"], &allows, true, &log);
+    let heard = Heard::by(&session.approvals());
+    run(&mut session).await;
+    assert_eq!(log.started(), ["printf x"]);
+    assert_eq!(heard.lines(), [""; 0]);
 }

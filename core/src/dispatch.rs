@@ -27,7 +27,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use servo_agent_sdk::{
     CallId, CommittedPayload, EmptyResult, Error, FileRule, InvocationId, InvokeParams,
     InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED, METHOD_SESSION_RENAME,
-    Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId, QuestionOutcome,
+    Notification, OUTPUT_CHUNK, OutputParams, OwnerNeed, QuestionHost, QuestionId, QuestionOutcome,
     QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, RenameParams, RenameResult, Request,
     Response, Result as SdkResult, RpcError, STDIN_LIMIT, SecretResolvedParams, SessionId, Stream,
     VERSION, Warning,
@@ -1589,7 +1589,7 @@ impl QuestionHost for ModelQuestionHost {
             release,
         )?;
         self.emitter.commit(CommittedPayload::QuestionRequested {
-            question_id,
+            question_id: question_id.clone(),
             call_id: self.call_id.clone(),
             question: request.question,
             title: request.title,
@@ -1603,6 +1603,7 @@ impl QuestionHost for ModelQuestionHost {
             ));
         }
         attempt.mark_requested();
+        self.wiring.owner.waits(&question_id, OwnerNeed::Question);
 
         let reply = tokio::select! {
             biased;

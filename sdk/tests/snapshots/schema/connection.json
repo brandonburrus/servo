@@ -3016,6 +3016,46 @@
             "queue"
           ],
           "type": "object"
+        },
+        {
+          "description": "Broadcast only: the session needs its owner, stopped with an error, or has\nfinished. A session with nobody to tell, such as a headless run's, sends none.",
+          "properties": {
+            "agents": {
+              "description": "How many agents of the session ended during the work, on `finished`.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string"
+            },
+            "line": {
+              "description": "What to show, which is one of a few fixed lines and never holds a command, a\nquestion, or an answer.",
+              "type": "string"
+            },
+            "type": {
+              "const": "session.attention",
+              "type": "string"
+            },
+            "work_ms": {
+              "description": "How long the work took, on `finished`: from the owner's last message that was\nread, or from the last agent they started.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "kind",
+            "line"
+          ],
+          "type": "object"
         }
       ],
       "properties": {

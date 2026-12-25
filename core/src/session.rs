@@ -60,6 +60,7 @@ use turn_state::TurnState;
 use crate::Attachment;
 use crate::agents::{AgentTable, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
+use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
@@ -710,7 +711,10 @@ impl Drop for QuestionCleanup {
 /// instead: the model reads it as conversation, but it is not someone typing.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum TurnOrigin {
-    User,
+    User {
+        /// When they sent it, if the task that drives the session took it from them.
+        sent: Option<Moment>,
+    },
     Developer {
         trigger: Option<WakeTrigger>,
     },
@@ -1158,6 +1162,11 @@ impl Session {
             self.settings.session_id.clone(),
         )));
         self.place = place;
+    }
+
+    /// How many sessions sit above this one.
+    pub(crate) fn depth(&self) -> u8 {
+        self.settings.depth
     }
 
     /// Where the session sits.
@@ -2351,7 +2360,8 @@ impl Session {
             // A driver answers its sender once the turn's start is recorded, and
             // a refused message records none.
             .inspect_err(|error| self.report_turn_start(Err(error.clone())))?;
-        self.begin_turn(turn_id, input, attachments, TurnOrigin::User, cancel)
+        let origin = TurnOrigin::User { sent: None };
+        self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
     }
 
@@ -2364,9 +2374,10 @@ impl Session {
         turn_id: TurnId,
         input: &str,
         files: Vec<ContentPart>,
+        sent: Option<Moment>,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
-        self.begin_turn(turn_id, input, files, TurnOrigin::User, cancel)
+        self.begin_turn(turn_id, input, files, TurnOrigin::User { sent }, cancel)
             .await
     }
 
@@ -2945,7 +2956,15 @@ impl Session {
         mut text: String,
         attachments: Vec<ContentPart>,
         steered: bool,
+        sent: Option<Moment>,
     ) -> String {
+        // An agent's messages belong to the work of the session the owner opened, which
+        // hears of the ones that are the owner's where they are sent.
+        if let Some(sent) = sent
+            && self.depth() == 0
+        {
+            self.place.tree.attention().owner_spoke(sent);
+        }
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
         }
@@ -3131,7 +3150,7 @@ impl Session {
                 self.warn_blocked_user_message(&verdict);
                 return ControlFlow::Break(verdict);
             }
-            self.record_user_message(text, message.files, true);
+            self.record_user_message(text, message.files, true, message.sent);
             delivered = true;
         }
         ControlFlow::Continue(delivered)
@@ -3312,7 +3331,7 @@ impl Session {
         origin: &TurnOrigin,
         cancel: &CancellationToken,
     ) -> Option<Turn> {
-        if matches!(origin, TurnOrigin::User) && self.hooks.has(HookPoint::UserMessage) {
+        if matches!(origin, TurnOrigin::User { .. }) && self.hooks.has(HookPoint::UserMessage) {
             let verdict = self.user_message_hooks(text, "user", cancel).await;
             if cancel.is_cancelled() {
                 self.turn_started(turn_id);
@@ -3348,7 +3367,7 @@ impl Session {
     /// Commit the message that opens a turn.
     fn record_input(&mut self, text: String, attachments: Vec<ContentPart>, origin: TurnOrigin) {
         match origin {
-            TurnOrigin::User => {
+            TurnOrigin::User { sent } => {
                 // A session with no message from a person yet starts its title
                 // here, even if a developer turn ran first: a resume or a fork
                 // brings a person's history with it and keeps the title it has.
@@ -3357,7 +3376,7 @@ impl Session {
                     .entries()
                     .iter()
                     .any(|entry| matches!(entry.message, Message::User { .. }));
-                let text = self.record_user_message(text, attachments, false);
+                let text = self.record_user_message(text, attachments, false, sent);
                 if first {
                     self.title_from(&text);
                 } else {

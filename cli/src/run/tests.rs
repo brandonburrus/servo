@@ -1502,6 +1502,21 @@ fn a_json_run_streams_one_event_per_line_up_to_the_finished_turn() {
     assert_eq!(finished["reason"], "completed");
 }
 
+/// Nobody sits at a run, so whoever reads its events gets no word of what a person would
+/// be told, however the run ends.
+#[test]
+fn a_json_run_never_asks_for_its_owners_attention() {
+    for (reply, code) in [(says("done"), 0), (refuses(), 1)] {
+        let (url, _) = model(vec![reply; TO_SPARE]);
+        let home = home_asking(&url);
+        let ran = home
+            .servo_with(&["run", "--json", "go"], &KEY, "")
+            .exits(code);
+        assert!(ran.stdout.contains("\"turn.finished\""), "{}", ran.stdout);
+        assert!(!ran.stdout.contains("session.attention"), "{}", ran.stdout);
+    }
+}
+
 #[test]
 fn a_resumed_run_continues_the_conversation_it_left() {
     // A server each: a run can exit with its title request half sent, and one

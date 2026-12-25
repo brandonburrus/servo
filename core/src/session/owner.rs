@@ -6,16 +6,18 @@
 //! question can never resolve an approval or a permission, or the other way
 //! around.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
-    PermissionAnswer, PermissionId, QuestionId, QuestionOutcome, QuestionReply, Result,
+    OwnerNeed, PermissionAnswer, PermissionId, QuestionId, QuestionOutcome, QuestionReply, Result,
     display_safe,
 };
 use tokio::sync::oneshot;
 
+use crate::attention::Attention;
 use crate::events::Emitter;
 use crate::permissions::Allowed;
 
@@ -44,6 +46,9 @@ pub(crate) struct OwnerRequests {
     approvals: Mutex<HashMap<ApprovalId, PendingApproval>>,
     permissions: Mutex<HashMap<PermissionId, PendingPermission>>,
     questions: Mutex<HashMap<QuestionId, PendingQuestion>>,
+    /// How the owner is told that one waits, and the ones they were told of.
+    attention: OnceLock<Attention>,
+    told: Mutex<HashSet<String>>,
 }
 
 pub(crate) struct PendingQuestion {
@@ -71,6 +76,8 @@ impl OwnerRequests {
             approvals: Mutex::default(),
             permissions: Mutex::default(),
             questions: Mutex::default(),
+            attention: OnceLock::new(),
+            told: Mutex::default(),
         }
     }
 
@@ -85,6 +92,22 @@ impl OwnerRequests {
     /// Change who answers approvals, for the requests that come after.
     pub(crate) fn set_report(&self, report: ApprovalReport) {
         *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
+    }
+
+    /// Have the owner told through `attention` that something waits for them.
+    pub(crate) fn tell_through(&self, attention: Attention) {
+        let _ = self.attention.set(attention);
+    }
+
+    /// Tell the owner that the question `id` waits for them, once.
+    pub(crate) fn waits(&self, id: &impl fmt::Display, need: OwnerNeed) {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if !told.insert(id.to_string()) {
+            return;
+        }
+        if let Some(attention) = self.attention.get() {
+            attention.needs_you(need);
+        }
     }
 
     fn approvals(&self) -> MutexGuard<'_, HashMap<ApprovalId, PendingApproval>> {

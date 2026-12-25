@@ -14,6 +14,7 @@ emitting a session event or blocking a turn.
 pub trait StatusContribution: Send + Sync {
     fn id(&self) -> &str;
     fn status(&self) -> Option<String>;
+    fn needs_owner(&self) -> Option<OwnerNeed>;
 }
 ```
 
@@ -48,10 +49,26 @@ impl StatusContribution for KeychainStatus {
 ```
 
 The `secrets` plugin registers a `keychain` status that reports
-`Waiting for OS Keychain...` this way.
+`Waiting for OS Keychain...`. Its waits are counted for the whole process, so a
+store rebuilt by `/reload` or another loader is still observed by the surface
+that started earlier.
 
-Its wait flag is process-wide, so a store rebuilt by `/reload` or another loader
-is still observed by the surface that started earlier.
+## Waits that need the person
+
+`needs_owner()` says that the plugin cannot go on until the person acts, such as
+by unlocking the keychain. It returns `None` unless you implement it. Read
+in-process state here too, as in `status()`.
+
+A session that a person has open asks every status about once a second. When one
+starts to answer, the session broadcasts
+[`session.attention`](/reference/servo-events/) with the fixed line of that
+`OwnerNeed`, such as `Needs you: keychain`. It says nothing more about that status
+until `needs_owner()` has returned `None` and answers again.
+
+Answer only once the wait has lasted a couple of seconds, so an ordinary read
+announces nothing. The `secrets` plugin answers `OwnerNeed::Keychain` after a
+keychain operation has blocked for two seconds. A headless run has nobody to tell
+and never asks.
 
 ## How frontends receive statuses
 
