@@ -68,7 +68,11 @@ servo session ls [--running]
 servo session stop <id>... | --all
 ```
 
-- **`/detach`** leaves at once and prints how to come back. The session goes on.
+- **`/detach`** leaves at once and prints `Detached. Come back with: servo session resume <id>`. The
+  session goes on. Only what was sent and has not reached the session yet is waited for, at most 5
+  seconds. A line that still waits in the terminal is kept in its input history, and the way out says so.
+  A session that runs in the terminal's own process says that it cannot be left running, and `/help` and
+  completion leave the command out there.
 - **`servo session resume`**, or `servo -r` for short, joins a session that is running and opens one that is
   saved, so nobody has to know which state it is in. Without an ID it takes the running session of this
   [checkout](starting-sessions.md#which-session-is-taken-without-an-id), asks when there are several, and falls
@@ -115,15 +119,18 @@ Still running: 1 turn, 2 agents, 1 job
    Cancel
 ```
 
-Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves.
+A session that is not empty and has nothing to count, such as an agent's result that the model has not
+read, is `This session is not done yet`. A slash command counts as a command when leaving would end it.
+Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves, and
+says `Still open in another terminal, so nothing was ended.` before how to come back.
 
-Today it asks whenever a turn, a `!` command, an agent, or a job is going, with Stop and Cancel. The
-Detach row comes with this design.
+A session that runs in the terminal's own process has no Detach row. It is asked about when a turn, a `!`
+command, an agent, or a job is going.
 
 ### When the terminal is lost
 
-A closed window, a dropped SSH connection, or a killed client is not a `/quit`, and never asks. Today
-it ends the session. The user sets what happens, once no other surface is attached:
+A closed window, a dropped SSH connection, a killed client, or a signal to it is not a `/quit`, and never
+asks. The user sets what happens, once no other surface is attached:
 
 ```jsonc
 "session": { "on_disconnect": "detach" }   // "detach", "finish_turn", or "stop"
@@ -132,21 +139,25 @@ it ends the session. The user sets what happens, once no other surface is attach
 - **`detach`**, the default, is the same as `/detach`.
 - **`finish_turn`** lets the current turn end, then stops jobs and agents and ends the host. A question
   that waits in that turn is refused, or it could never end.
-- **`stop`** ends everything, as today.
+- **`stop`** ends everything.
 
-It is user-only.
+It is user-only. The host reads it when the terminal is lost, so a change holds for the sessions that run
+already, and `detach` holds when the config cannot be read. A client that a signal ended exits with `0`
+when its session goes on, and with `3` when the session ends.
 
 ### When a host ends
 
 A host that is empty and has no surface ends after 10 minutes, and the session is an ordinary saved
 one. Until then, coming back also finds its [named shells](named-shells.md) and its MCP servers. A job
-that never ends keeps its host, which `servo session ls` shows.
+that never ends keeps its host, which `servo session ls` shows. A session that is not
+[used](#what-counts-as-running) ends as its last surface leaves, and is in no listing. One whose first
+client never comes, because its start was killed, ends after a minute.
 
 Ending is safe against a client that arrives at that moment: the host stops accepting, looks once more
 for a connection or a queued message, and only then marks its file `ending` and goes. A client that is
 turned away waits for it to be gone and starts a new host.
 
-When the system asks it to stop, at shutdown for example, a host ends as "stop" does.
+`SIGTERM`, `SIGHUP`, and `SIGINT` end a host as `servo session stop` does, and so does a shutdown of the system.
 
 ## Several clients
 
@@ -350,7 +361,7 @@ Commands such as `/model`, `/config`, `/permissions`, `/inspect`, and `/reload` 
 A host that serves the desktop app must not link the terminal, so they are in a plugin of their own,
 `servo-agent-plugin-commands`, which is built. The terminal keeps
 those that act on it alone: `/quit`, `/new`, `/resume`, `/help`, `/copy`, `/theme`,
-`/keybinds`, `/changelog`, and the planned `/detach` and `/sessions`. A command says which side it is
+`/keybinds`, `/changelog`, `/detach`, and the planned `/sessions`. A command says which side it is
 for when it registers (`SlashCommandOptions::for_surface`), and the host is
 the default. A plugin that needs the owner's own machine, such as [voice](voice.md), is loaded by the
 terminal instead of the host.
@@ -513,7 +524,7 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 | The program goes on changing while a host starts | The start is refused after about 2 seconds, and says to try again when the update is done |
 | A process that removes a copy of the program is stopped in the middle | A start that needs that copy is refused after about 2 seconds. It names the lock's file and says to end that process |
 | A copy of the program is incomplete | The next start makes it again. While another process uses it, the start is refused and says to end that process |
-| The host does not answer | After 5 seconds the client says so and names `servo session stop`. `servo session ls` answers as always |
+| The host does not answer | After 5 seconds the client says so and names `servo session stop`. `servo session ls` answers as always. A terminal that ends the session gives it 10 seconds, as `servo session stop` does. Either way it exits with `1` and the host is left running |
 | The host ends while a client opens the session | The client opens it again, in a new host |
 | The host speaks another protocol | The client names the Servo version it is and `servo session stop`, which ends it |
 | Another process is where the host's file says it listens | Nothing is sent, and the client names the process |
@@ -569,8 +580,8 @@ a client that leaves in the middle of a list, a 32 MiB file, and a 3 MB message.
 2. The session's slash commands are in their own plugin, the queue can be read and taken from, and the
    session keeps the reply in progress: done.
 3. The connection, tested inside one process and from a second one: done.
-4. The host, with the terminal as its first client.
-5. `/detach`, attaching, `/quit`, and notifications.
+4. The host, with the terminal as its first client: built, and used by test builds only.
+5. `/detach`, attaching, `/quit`, and notifications. Notifications are left.
 6. `servo run --detach`, `wait`, and `send`.
 
 ## Decisions
