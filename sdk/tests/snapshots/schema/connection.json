@@ -1012,6 +1012,92 @@
         }
       ]
     },
+    "Complete": {
+      "description": "Ask for the ways to finish what the person at this client types. It changes nothing,\nso a client asks again as they go on typing, and reads only the last answer.\n\nWhat [`State`] says already is not asked for: the commands and the skills there are.",
+      "oneOf": [
+        {
+          "description": "The name of a file: see [`SessionOps::complete`](crate::SessionOps::complete).",
+          "properties": {
+            "kind": {
+              "const": "file",
+              "type": "string"
+            },
+            "typed": {
+              "description": "What was typed after the `@`, without the quotes around it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "typed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The arguments of a slash command, as the command offers them.",
+          "properties": {
+            "command": {
+              "description": "The name or an alias, without the slash.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "arguments",
+              "type": "string"
+            },
+            "typed": {
+              "description": "Everything typed after the name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "command",
+            "typed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Completion": {
+      "description": "One way to finish what a person types: the arguments of a [`SlashCommand`], or the\nname of a file.",
+      "properties": {
+        "detail": {
+          "description": "What the row says about it.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What the row shows, when the value is not what a person reads.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "Completions": {
+      "description": "The ways to finish what a person types, best first.",
+      "properties": {
+        "reading": {
+          "description": "Whether the files are still being read, so that asking again can find more.",
+          "type": "boolean"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Completion"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ContentPart": {
       "description": "A piece of user content.\n\nAn attachment never carries its bytes: `blob` names a payload in the\nsession's blob store, so the log stays small and a fork or a replay finds the\nsame bytes by hash. A request carries the bytes beside its messages, in\n[`ModelRequest::media`].\n\nNon-exhaustive so a provider plugin's wildcard arm is where it reports a\npart its dialect cannot send, and a later kind of part does not break it.",
       "oneOf": [
@@ -6924,6 +7010,14 @@
       },
       "reply": {
         "$ref": "#/$defs/StagedFile"
+      }
+    },
+    "complete": {
+      "params": {
+        "$ref": "#/$defs/Complete"
+      },
+      "reply": {
+        "$ref": "#/$defs/Completions"
       }
     },
     "data": {

@@ -10292,8 +10292,41 @@ fn reasoning_changes(keeps: &Keeps) -> Vec<Option<String>> {
         .collect()
 }
 
+/// What a reload protects is not named any more, by a completion or by a message.
+#[tokio::test]
+async fn a_reload_replaces_what_the_names_of_a_message_may_not_reach() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let posed = |protected: &str| {
+        let policy = servo_agent_sdk::NetworkPolicy::default();
+        let executor = Posed("posed", policy, vec![cwd.path().join(protected)]);
+        Shell::new(Arc::new(executor), ShellSettings::new(cwd.path()))
+    };
+    let mut session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        posed("a.txt"),
+        Emitter::new(Arc::new(Keeps::default())),
+    );
+    let mut fresh = refresh(cwd.path(), reload_prompt("after"));
+    fresh.shell = posed("b.txt");
+    let fresh = std::sync::Mutex::new(Some(fresh));
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        Ok(fresh.lock().unwrap().take().expect("one reload"))
+    })));
+    let handles = session.lookup();
+    let protected = || handles.here().folder.protected;
+    assert_eq!(protected(), [cwd.path().join("a.txt")]);
+    session.reload().await.expect("reloads");
+    assert_eq!(protected(), [cwd.path().join("b.txt")]);
+}
+
 /// An executor that only reports the confinement it was given.
-struct Posed(&'static str, servo_agent_sdk::NetworkPolicy);
+struct Posed(
+    &'static str,
+    servo_agent_sdk::NetworkPolicy,
+    Vec<std::path::PathBuf>,
+);
 
 impl servo_agent_sdk::Executor for Posed {
     fn id(&self) -> &str {
@@ -10308,6 +10341,7 @@ impl servo_agent_sdk::Executor for Posed {
         let mut posture = LocalExecutor::new().posture();
         posture.executor = self.0.to_owned();
         posture.network = self.1.clone();
+        posture.protected_paths.clone_from(&self.2);
         posture
     }
 
@@ -10363,7 +10397,7 @@ async fn reload_warnings(
         // The prompt stays the same: a reload that changes it also warns about
         // the cache, which is not what these tests are about.
         let mut fresh = refresh(&path, reload_prompt("before"));
-        fresh.shell = shell(Posed(name, network.clone()), &path);
+        fresh.shell = shell(Posed(name, network.clone(), Vec::new()), &path);
         fresh.warnings.clone_from(&host);
         fresh.ignored = host
             .iter()
@@ -10379,10 +10413,11 @@ async fn reload_warnings(
 async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
     use servo_agent_sdk::NetworkMode::{Allowlist, Off};
     let report = reload_warnings(
-        Posed("tight", policy(Off, &[], &[])),
+        Posed("tight", policy(Off, &[], &[]), Vec::new()),
         Posed(
             "loose",
             policy(Allowlist, &["a.test:443", "b.test"], &["c.test"]),
+            Vec::new(),
         ),
         &["a plugin warned", "a setting is ignored"],
     )
@@ -10420,7 +10455,10 @@ async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
 
 #[tokio::test]
 async fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
-    let same = || Posed("tight", policy(servo_agent_sdk::NetworkMode::Off, &[], &[]));
+    let same = || {
+        let off = policy(servo_agent_sdk::NetworkMode::Off, &[], &[]);
+        Posed("tight", off, Vec::new())
+    };
     let report = reload_warnings(same(), same(), &[]).await;
     assert_eq!(report.warnings, Vec::<servo_agent_sdk::Warning>::new());
     assert_eq!(report.attention, Vec::<servo_agent_sdk::Warning>::new());

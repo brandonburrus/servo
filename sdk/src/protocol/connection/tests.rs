@@ -8,7 +8,7 @@ use crate::protocol::{
     QueuedInput, SpendLimits, ToolDefinition, TransientPayload,
 };
 use crate::{
-    AgentInfo, AgentLoad, AgentSent, AgentState, PagePart, PageRow, PermissionEntry,
+    AgentInfo, AgentLoad, AgentSent, AgentState, Completion, PagePart, PageRow, PermissionEntry,
     PermissionModeSource, Role, StoredSession,
 };
 
@@ -107,6 +107,37 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
     called(&RunShell::new("ls"), "shell", json!({"command": "ls"}));
     called(&Reload {}, "reload", json!({}));
     called(&Leave {}, "leave", json!({}));
+}
+
+#[test]
+fn what_a_person_types_is_completed_by_its_kind() {
+    called(
+        &Complete::file("src/m"),
+        "complete",
+        json!({"kind": "file", "typed": "src/m"}),
+    );
+    called(
+        &Complete::arguments("model", "openai/"),
+        "complete",
+        json!({"kind": "arguments", "command": "model", "typed": "openai/"}),
+    );
+    shaped(&Completions::default(), json!({}));
+    let rows = vec![
+        Completion::new("src/main.rs", ""),
+        Completion::new("high", "Thinks longer").with_label("High"),
+    ];
+    shaped(
+        &Completions::new(rows).with_reading(true),
+        json!({
+            "rows": [
+                {"value": "src/main.rs"},
+                {"value": "high", "label": "High", "detail": "Thinks longer"},
+            ],
+            "reading": true,
+        }),
+    );
+    let unknown = json!({"kind": "weather", "typed": "su"});
+    serde_json::from_value::<Complete>(unknown).expect_err("there is no such kind");
 }
 
 /// It is typed into again, so its names have to be where they were.

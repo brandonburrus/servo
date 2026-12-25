@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::frontend::{
-    CommandDoc, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan, SwitchTo,
-    Switched,
+    CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
+    SwitchTo, Switched,
 };
 use crate::manager::Presentation;
 use crate::permissions::{PermissionAnswer, PermissionReport};
@@ -145,6 +145,7 @@ methods! {
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
+        Complete => "complete" -> Completions,
         ReadDetail => "page.detail" -> DetailText,
         CloseAside => "aside.close" -> EmptyResult,
         ReadData => "data" -> Data,
@@ -731,6 +732,46 @@ impl SlashEnded {
     #[must_use]
     pub fn new(outcome: SlashOutcome) -> Self {
         Self { outcome }
+    }
+}
+
+/// Ask for the ways to finish what the person at this client types. It changes nothing,
+/// so a client asks again as they go on typing, and reads only the last answer.
+///
+/// What [`State`] says already is not asked for: the commands and the skills there are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Complete {
+    /// The name of a file: see [`SessionOps::complete`](crate::SessionOps::complete).
+    File {
+        /// What was typed after the `@`, without the quotes around it.
+        typed: String,
+    },
+    /// The arguments of a slash command, as the command offers them.
+    Arguments {
+        /// The name or an alias, without the slash.
+        command: String,
+        /// Everything typed after the name.
+        typed: String,
+    },
+}
+
+impl Complete {
+    #[must_use]
+    pub fn file(typed: impl Into<String>) -> Self {
+        Self::File {
+            typed: typed.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn arguments(command: impl Into<String>, typed: impl Into<String>) -> Self {
+        Self::Arguments {
+            command: command.into(),
+            typed: typed.into(),
+        }
     }
 }
 

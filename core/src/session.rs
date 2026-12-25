@@ -950,7 +950,10 @@ impl Session {
             call_clocks: Arc::default(),
             owner_questions: false,
             redaction: RedactionBoundary::default(),
-            names: names::Lookup::default(),
+            names: names::Lookup::of(names::Folder {
+                root: PathBuf::from(&settings.cwd),
+                protected: shell.posture().protected_paths,
+            }),
             settings,
             prompt,
             prompt_sha256,
@@ -2177,6 +2180,7 @@ impl Session {
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
         self.names.skills.replace(refresh.slash_commands);
+        self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
         self.identity.seal(self.identity_records());
@@ -2728,13 +2732,7 @@ impl Session {
         if expand.is_empty() {
             return Some(Ok(names::Read::unnamed(text)));
         }
-        let Elsewhere { folder, skills } = elsewhere.unwrap_or_else(|| Elsewhere {
-            folder: names::Folder {
-                root: PathBuf::from(&self.settings.cwd),
-                protected: self.shell.posture().protected_paths,
-            },
-            skills: self.names.skills.clone(),
-        });
+        let Elsewhere { folder, skills } = elsewhere.unwrap_or_else(|| self.names.here());
         let named = names::skills(&text, &expand);
         let loaded = match skills.load(&named, cancel).await? {
             Ok(loaded) => loaded,

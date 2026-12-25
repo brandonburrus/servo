@@ -3467,6 +3467,7 @@ dependencies = [
  "criterion",
  "futures",
  "getrandom 0.4.4",
+ "ignore",
  "insta",
  "jiff",
  "jsonc-parser",

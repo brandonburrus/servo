@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
 use crate::attention::Standing;
+use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
@@ -491,6 +492,24 @@ pub trait SessionOps: SessionRef {
     async fn ask_summarizer(&self, _request: SummarizerRequest) -> Result<SummarizerReply> {
         Err(crate::Error::Invalid(
             "this session handle cannot ask the summarizer".to_owned(),
+        ))
+    }
+    /// The files and directories of the session's workspace that finish `typed`, which is
+    /// what a person typed after an `@`, without the quotes around it.
+    ///
+    /// Each value is a path from the workspace, with a `/` after the name of a directory.
+    /// A file that `typed` names in full comes first, which leaves nothing to choose.
+    /// Hidden files, what `.gitignore` leaves out, and what the session's sandbox protects
+    /// are not among them.
+    ///
+    /// The answer never waits for the workspace to be read, which begins when this is
+    /// first asked: [`Completions::reading`] says that it goes on. The arguments of a
+    /// slash command are completed by [`SlashCommand::completions`].
+    ///
+    /// [`SlashCommand::completions`]: crate::SlashCommand::completions
+    async fn complete(&self, _typed: &str) -> Result<Completions> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot complete the name of a file".to_owned(),
         ))
     }
 }

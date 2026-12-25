@@ -15,9 +15,9 @@ use futures::stream::{Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind, CloseAside, Data,
-    DeliveryKind, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave,
-    NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, ReadData, ReadDetail, Reload, RunShell,
+    AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind, CloseAside, Complete,
+    Data, DeliveryKind, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt,
+    Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, ReadData, ReadDetail, Reload, RunShell,
     RunSlash, Running, SendInput, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile,
     State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
@@ -31,6 +31,7 @@ use tokio::sync::Semaphore;
 use tokio::task::{AbortHandle, JoinSet, unconstrained};
 
 use super::agents::{self, About, Followed, Listed};
+use super::completing::complete;
 use super::link::Link;
 use super::permission;
 use super::services::Services;
@@ -783,6 +784,7 @@ impl Served {
             ReadData::METHOD => self.run(id, params, |asked: ReadData| async move {
                 read_data(session, asked).await
             }),
+            Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
             Leave::METHOD => {
                 let mut done = answered::<Leave>(id, Ok(EmptyResult::new()));
                 done.then = Then::Finish;

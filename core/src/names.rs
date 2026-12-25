@@ -16,14 +16,16 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{Error, Result, SlashCommandEntry, Warning, mention_block};
+use servo_agent_sdk::{Completions, Error, Result, SlashCommandEntry, Warning, mention_block};
 
 mod files;
+pub(crate) mod index;
 mod skills;
 
 use files::Refused;
+use index::Workspace;
 use skills::Skills;
 
 /// The most all the files of one message may be, in bytes, so that one naming many
@@ -35,7 +37,7 @@ const MESSAGE_LIMIT: usize = 1024 * 1024;
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
 /// Where the files a message names are read from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Folder {
     /// Where relative paths begin, and what a path must stay inside once links are
     /// followed: a link in the workspace that points out of it names nothing.
@@ -58,7 +60,7 @@ pub struct FirstNames {
     pub commands: Vec<Arc<SlashCommandEntry>>,
 }
 
-/// Where the names of a message are read, when that is not where its session works.
+/// Where the names of a message are read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Elsewhere {
     pub(crate) folder: Folder,
@@ -79,11 +81,42 @@ pub(crate) struct Names {
 pub(crate) struct Lookup {
     /// Empty until the host installs some.
     pub(crate) skills: Skills,
+    /// Where the session works.
+    folder: Arc<Mutex<Folder>>,
     /// Where the first thing the session is sent was typed, until that has come.
     first: Arc<Mutex<Option<Elsewhere>>>,
+    /// What is in `folder`, once somebody asks.
+    files: Workspace,
 }
 
 impl Lookup {
+    /// The lookup of a session that works in `folder`.
+    pub(crate) fn of(folder: Folder) -> Self {
+        Self {
+            folder: Arc::new(Mutex::new(folder)),
+            ..Self::default()
+        }
+    }
+
+    /// The session's sandbox protects `protected` from here on.
+    pub(crate) fn protect(&self, protected: Vec<PathBuf>) {
+        self.folder().protected = protected;
+    }
+
+    /// Where the names of a message are read that was typed where the session works.
+    pub(crate) fn here(&self) -> Elsewhere {
+        Elsewhere {
+            folder: self.folder().clone(),
+            skills: self.skills.clone(),
+        }
+    }
+
+    /// The files that finish `typed`.
+    pub(crate) fn complete(&self, typed: &str) -> Completions {
+        let folder = self.folder().clone();
+        self.files.complete(&folder, typed)
+    }
+
     pub(crate) fn set_first(&self, first: FirstNames) {
         let elsewhere = Elsewhere {
             folder: Folder {
@@ -108,7 +141,11 @@ impl Lookup {
         self.first().take()
     }
 
-    fn first(&self) -> std::sync::MutexGuard<'_, Option<Elsewhere>> {
+    fn folder(&self) -> MutexGuard<'_, Folder> {
+        self.folder.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn first(&self) -> MutexGuard<'_, Option<Elsewhere>> {
         self.first.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

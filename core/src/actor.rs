@@ -751,6 +751,10 @@ impl SessionOps for Driven {
     ) -> Result<servo_agent_sdk::SummarizerReply> {
         self.hosted.ask_summarizer(request).await
     }
+
+    async fn complete(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
+        Ok(self.names.complete(typed))
+    }
 }
 
 #[async_trait]

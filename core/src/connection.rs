@@ -10,6 +10,7 @@
 
 mod agents;
 mod client;
+mod completing;
 mod link;
 mod permission;
 mod server;
