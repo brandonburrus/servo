@@ -149,7 +149,7 @@ impl Terminal {
         loop {
             let line = self.reports.next_line().await.unwrap().expect("a report");
             match serde_json::from_str(&line).unwrap() {
-                Report::Alive => {}
+                Report::Alive | Report::Ready { .. } => {}
                 report => return report,
             }
         }

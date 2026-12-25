@@ -26,7 +26,8 @@ impl SlashCommand for VoiceCommand {
         "Starts recording, or stops the recording that is on. What you say appears in the \
          prompt field, and nothing is sent until you press Enter.\n\nSpeech is recognized on \
          this machine and audio never leaves it. The first time, Servo asks before it \
-         downloads the model."
+         downloads the model. The first recording takes a few seconds to show words, while the \
+         model loads."
     }
 
     fn echoed(&self) -> bool {

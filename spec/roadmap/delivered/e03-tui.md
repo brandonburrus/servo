@@ -138,3 +138,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S763** — Take typing while a slash command runs, holding a line entered meanwhile, and cancel only a command that says it can be cancelled. ([command](../../../plugins/tui/src/frontend/command.rs), [boxes](../../../plugins/tui/src/app/modal.rs), [test](../../../plugins/tui/src/frontend/command/tests.rs))
   - [x] **S764** — Keep frames and keys going while a session is placed in a worktree or replaced, with the draft, the input history, and the held lines going to the new one. ([placing](../../../plugins/tui/src/frontend/placing.rs), [test](../../../plugins/tui/src/frontend/slow/late.rs))
   - [x] **S765** — Fail a test in CI when any action of the surface stops frames or typing, against a host whose calls never finish. ([test](../../../plugins/tui/src/frontend/slow/actions.rs))
+- [x] **F128 — Voice input** (M12) (P2) ([ADR-0055](../../adr/0055-local-voice-input.md), [spec](../../tech/voice.md))
+  - [x] **S533** — Choose the runtime by a trial that measures delay, memory, download size, accuracy on coding prompts, and the static Linux build.
+  - [x] **S189** — Transcribe voice into editable input without silently sending it, with a key that toggles or, by config, is held.
+  - [x] **S531** — Choose the model from `voice.language`: `en` by default, or a locale or `auto` for the multilingual model.
+  - [x] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.

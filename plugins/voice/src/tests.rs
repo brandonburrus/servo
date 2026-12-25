@@ -13,11 +13,11 @@ fn registered(settings: serde_json::Value) -> Result<Contributions> {
 }
 
 #[test]
-fn it_adds_a_source_of_text_a_command_and_the_status_of_its_download() {
+fn it_adds_a_source_of_text_a_command_and_the_status_of_its_model() {
     let contributions = registered(serde_json::json!({})).expect("registers");
     assert_eq!(contributions.dictations()[0].item().id(), "voice");
     assert_eq!(contributions.slash_commands()[0].item().name(), "voice");
-    assert_eq!(contributions.statuses()[0].item().id(), "download");
+    assert_eq!(contributions.statuses()[0].item().id(), "model");
     assert!(contributions.commands().is_empty(), "nothing for the agent");
     assert!(contributions.hooks().is_empty());
 }

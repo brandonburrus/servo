@@ -21,7 +21,7 @@ use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Resu
 use command::VoiceCommand;
 use models::Kit;
 use settings::Settings;
-use setup::{DownloadStatus, Setup};
+use setup::{ModelStatus, Setup};
 use source::{Launch, Voice};
 
 /// The plugin id, which is also its config entry.
@@ -98,7 +98,7 @@ impl Plugin for VoicePlugin {
         let dir = home.as_deref().map(models_dir).unwrap_or_default();
         let setup = Arc::new(Setup::new(settings, kit, dir));
         registry.slash_command(Arc::new(VoiceCommand(Arc::clone(&setup))));
-        registry.status(Arc::new(DownloadStatus(Arc::clone(&setup))));
+        registry.status(Arc::new(ModelStatus(Arc::clone(&setup))));
         registry.dictation(Arc::new(Voice::new(setup, launch)));
         Ok(())
     }

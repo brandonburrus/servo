@@ -91,12 +91,7 @@ impl Dictation for Voice {
             let (ask, asks) = unbounded_channel();
             // The other end is right here.
             let _ = ask.send(asked);
-            tokio::spawn(attend(
-                launch.clone(),
-                self.setup.settings.language.name(),
-                self.setup.settings.max_recording_s,
-                asks,
-            ));
+            tokio::spawn(attend(launch.clone(), Arc::clone(&self.setup), asks));
             *helper = Some(ask);
         }
         let events = stream::unfold(events, |mut events| async move {
@@ -110,12 +105,7 @@ impl Dictation for Voice {
 
 /// Have a helper do what is asked, one recording after another. A helper that sat idle has
 /// ended by itself, and the next recording starts another.
-async fn attend(
-    launch: Launch,
-    language: &'static str,
-    limit_s: u64,
-    mut asks: UnboundedReceiver<Asked>,
-) {
+async fn attend(launch: Launch, setup: Arc<Setup>, mut asks: UnboundedReceiver<Asked>) {
     while let Some(asked) = asks.recv().await {
         let mut helper = match Helper::start(&launch) {
             Ok(helper) => helper,
@@ -126,7 +116,10 @@ async fn attend(
         };
         let mut next = Some(asked);
         while let Some(asked) = next.take() {
-            if let Err(why) = helper.record(asked, language, limit_s).await {
+            setup.set_loading(true);
+            let recorded = helper.record(asked, &setup).await;
+            setup.set_loading(false);
+            if let Err(why) = recorded {
                 helper.kill();
                 fail(&why.said, why.message);
                 break;
@@ -206,19 +199,14 @@ impl Helper {
         self.orders.flush().await
     }
 
-    async fn record(
-        &mut self,
-        asked: Asked,
-        language: &str,
-        limit_s: u64,
-    ) -> std::result::Result<(), CutShort> {
+    async fn record(&mut self, asked: Asked, setup: &Setup) -> std::result::Result<(), CutShort> {
         let Asked { said, mut stop } = asked;
         self.recording += 1;
         let recording = self.recording;
         let start = Order::Start {
             recording,
-            language: language.to_owned(),
-            limit_s,
+            language: setup.settings.language.name().to_owned(),
+            limit_s: setup.settings.max_recording_s,
         };
         let mut sent = self.order(&start).await;
         let mut stopping = false;
@@ -255,6 +243,10 @@ impl Helper {
                         continue;
                     }
                     let event = match report {
+                        Report::Ready { .. } => {
+                            setup.set_loading(false);
+                            continue;
+                        }
                         Report::Partial { text, .. } => DictationEvent::Partial(text),
                         Report::Settled { text, .. } => DictationEvent::Settled(text),
                         Report::Warning { message, hint, .. } => {

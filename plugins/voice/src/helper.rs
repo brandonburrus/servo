@@ -282,6 +282,9 @@ impl<E: Engine> Helper<'_, E> {
             });
         };
         let pass_on = |progress: &mut Progress, what: Heard| {
+            if what == Heard::Ready {
+                let _ = say.send(Report::Ready { recording });
+            }
             if let Some((text, settled)) = progress.heard(what) {
                 let _ = say.send(match settled {
                     true => Report::Settled { recording, text },

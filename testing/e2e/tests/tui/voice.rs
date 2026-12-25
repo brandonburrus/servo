@@ -118,6 +118,8 @@ async fn be_the_program(home: PathBuf, speech: Speech) {
             upgrade.on_upgrade(move |socket| transcribe(socket, home, speech))
         }),
     );
+    // It loads its model before anyone can connect.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .expect("the port is free");
@@ -190,7 +192,9 @@ fn spoken_words_are_written_in_the_prompt_and_only_a_later_enter_sends_them() {
     let mut surface = desk.open();
     surface.type_at(CTRL_T);
     surface.wait_for("Recording");
+    surface.wait_for("Loading the voice model");
     surface.wait_for("Rename the parser. Then");
+    surface.wait_until_gone("Loading the voice model");
     // The first one stops the recording, so the last words can be read.
     surface.type_at(ENTER);
     surface.wait_for("Rename the parser. Then test it.");

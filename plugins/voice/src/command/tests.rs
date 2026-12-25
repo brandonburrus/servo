@@ -10,7 +10,7 @@ use super::*;
 use crate::download::{Artifact, hex};
 use crate::models::Model;
 use crate::settings::Settings;
-use crate::setup::DownloadStatus;
+use crate::setup::ModelStatus;
 
 /// A surface that writes down what it is told, and picks one row.
 #[derive(Default)]
@@ -137,7 +137,7 @@ async fn the_first_time_it_asks_then_downloads_then_records() {
         "pick: Download the voice model? [Download 1 MB, Not now]"
     );
     fetched(&setup).await;
-    let status = DownloadStatus(Arc::clone(&setup));
+    let status = ModelStatus(Arc::clone(&setup));
     assert_eq!(
         servo_agent_sdk::StatusContribution::status(&status).as_deref(),
         Some("Voice input is ready")
@@ -175,7 +175,7 @@ async fn a_download_that_failed_is_explained_before_it_is_offered_again() {
     voice(&setup, &surface).await.unwrap();
     assert_eq!(surface.said().len(), 2);
     fetched(&setup).await;
-    let status = DownloadStatus(Arc::clone(&setup));
+    let status = ModelStatus(Arc::clone(&setup));
     assert_eq!(
         servo_agent_sdk::StatusContribution::status(&status).as_deref(),
         Some("The voice model did not download, run /voice")

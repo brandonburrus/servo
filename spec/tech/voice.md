@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Voice input
 
-**Status**: Approved by the owner on 2026-12-22. Built, and not yet tried with a real microphone · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Delivered · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F128`) · **Decisions**: [ADR-0055](../adr/0055-local-voice-input.md)
 
 The `voice` plugin turns speech into text in the prompt field. It runs on the owner's
@@ -44,7 +44,7 @@ as long as the key is held, and letting go stops it as a second press would.
   Alacritty, foot, Rio, and Warp do, and Servo already asks them to. In others, such as Apple's
   Terminal and inside tmux, Servo says so once and the key toggles.
 - **Nothing said is lost at the start.** Recording begins with the press, also while the model is still
-  loading, and that audio is recognized once it has.
+  loading, and that audio is recognized once it has. A status says that the model loads.
 - A press shorter than 0.3 seconds records nothing and shows `Hold to record`.
 - When the terminal loses focus while the key is down, recording stops, because letting go may not be
   reported.

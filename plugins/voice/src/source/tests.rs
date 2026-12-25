@@ -4,6 +4,8 @@ use super::*;
 use crate::download::Artifact;
 use crate::models::{Kit, Model};
 use crate::settings::Settings;
+use crate::setup::ModelStatus;
+use servo_agent_sdk::StatusContribution as _;
 
 fn kit() -> Kit {
     let file = |name: &str| Artifact {
@@ -81,6 +83,42 @@ async fn one_helper_does_one_recording_after_another_and_stops_when_asked() {
         read("orders").lines().next().unwrap(),
         r#"{"do":"start","recording":1,"language":"en","limit_s":300}"#
     );
+}
+
+#[tokio::test]
+async fn the_status_says_that_the_model_loads_until_it_has() {
+    let home = tempfile::tempdir().unwrap();
+    let voice = voice(
+        home.path(),
+        r#"read -r order
+           while [ ! -e "$SERVO_HOME/loaded" ]; do echo '{"say":"alive"}'; sleep 0.05; done
+           echo '{"say":"ready","recording":1}'
+           echo '{"say":"partial","recording":1,"text":"Add"}'
+           read -r order"#,
+    );
+    let status = ModelStatus(Arc::clone(&voice.setup));
+    let mut recording = voice.start().unwrap();
+    assert_eq!(
+        status.status(),
+        None,
+        "a model that is loaded needs no words"
+    );
+    let said = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match status.status() {
+                Some(said) => break said,
+                None => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    });
+    let said = said.await.expect("it is said");
+    assert!(said.starts_with("Loading the voice model"), "{said}");
+    std::fs::write(home.path().join("loaded"), "").unwrap();
+    assert_eq!(
+        recording.next().await,
+        Some(DictationEvent::Partial("Add".to_owned()))
+    );
+    assert_eq!(status.status(), None);
 }
 
 #[tokio::test]

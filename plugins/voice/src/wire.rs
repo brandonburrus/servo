@@ -28,6 +28,10 @@ pub(crate) enum Order {
 pub(crate) enum Report {
     /// It is there. A helper that is silent is stuck.
     Alive,
+    /// The model is loaded, so words can follow.
+    Ready {
+        recording: u64,
+    },
     Partial {
         recording: u64,
         text: String,
@@ -58,7 +62,8 @@ impl Report {
     pub(crate) fn recording(&self) -> Option<u64> {
         match self {
             Self::Alive => None,
-            Self::Partial { recording, .. }
+            Self::Ready { recording }
+            | Self::Partial { recording, .. }
             | Self::Settled { recording, .. }
             | Self::Warning { recording, .. }
             | Self::Failed { recording, .. }

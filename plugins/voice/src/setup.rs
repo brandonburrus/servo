@@ -17,6 +17,10 @@ pub(crate) const NO_PROGRAM: &str =
 /// How long the status says how a download went.
 const TOLD: Duration = Duration::from_secs(8);
 
+/// How long the model may take to load before it is said. One that is loaded already takes
+/// no time, and needs no words.
+const UNNOTICED: Duration = Duration::from_millis(500);
+
 /// The files voice input needs, and what became of fetching them.
 pub(crate) struct Setup {
     pub(crate) settings: Settings,
@@ -24,6 +28,8 @@ pub(crate) struct Setup {
     pub(crate) kit: Option<Kit>,
     pub(crate) store: Store,
     fetching: Mutex<Fetching>,
+    /// Since when a recording waits for the model to load.
+    loading: Mutex<Option<Instant>>,
 }
 
 #[derive(Default)]
@@ -42,7 +48,17 @@ impl Setup {
             kit,
             store: Store::new(dir),
             fetching: Mutex::default(),
+            loading: Mutex::default(),
         }
+    }
+
+    /// Say whether a recording waits for the model to load.
+    pub(crate) fn set_loading(&self, loading: bool) {
+        *self.loading() = loading.then(Instant::now);
+    }
+
+    fn loading(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
+        self.loading.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether everything is here.
@@ -95,17 +111,23 @@ impl Setup {
     }
 }
 
-/// Says how the download goes, above the prompt.
-pub(crate) struct DownloadStatus(pub(crate) Arc<Setup>);
+/// Says above the prompt how the download goes, and that the model loads.
+pub(crate) struct ModelStatus(pub(crate) Arc<Setup>);
 
-impl StatusContribution for DownloadStatus {
+impl StatusContribution for ModelStatus {
     fn id(&self) -> &'static str {
-        "download"
+        "model"
     }
 
     fn status(&self) -> Option<String> {
         if let Some(percent) = self.0.percent() {
             return Some(format!("Downloading the voice model, {percent}%"));
+        }
+        if self.0.loading().is_some_and(|at| at.elapsed() > UNNOTICED) {
+            return Some(
+                "Loading the voice model, keep talking. The first words take a few seconds"
+                    .to_owned(),
+            );
         }
         match &*self.0.fetching() {
             Fetching::Done(at) if at.elapsed() < TOLD => Some("Voice input is ready".to_owned()),
