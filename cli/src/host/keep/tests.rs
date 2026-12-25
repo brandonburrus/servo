@@ -6,8 +6,8 @@ use servo_agent_core::host::{HostFiles, HostNews, NewsKind};
 use servo_agent_sdk::{
     Activity, AgentLoad, AttentionKind, ChildSpec, CommittedPayload, Error, Escalation,
     HistoryPage, Input, ModelInfo, Moment, QuestionId, Result, SessionDriver, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, Spawned, TransientPayload, TurnId, TurnOutcome,
-    Watched,
+    SessionOps, SessionRef, SessionSnapshot, Spawned, Standing, TransientPayload, TurnId,
+    TurnOutcome, Watched,
 };
 
 use super::*;
@@ -22,6 +22,9 @@ struct Told {
     surfaces: usize,
     closing: bool,
     waiting: Vec<Event>,
+    need: Option<OwnerNeed>,
+    /// Whether something goes on beside the turn, such as a job.
+    left: bool,
     /// Whoever listens to what happens in it.
     listening: Vec<UnboundedSender<StreamItem>>,
     /// Where it was asked to be watched from.
@@ -81,6 +84,10 @@ impl SessionRef for Still {
                 .with_busy(told.busy)
                 .with_ended(told.ended)
         })
+    }
+
+    fn standing(&self) -> Standing {
+        self.told(|told| Standing::default().with_empty(!told.busy && !told.left))
     }
 
     fn redact_text(&self, text: &str) -> String {
@@ -187,9 +194,13 @@ async fn looks() {
 }
 
 /// What the host knows beside its session.
-fn beside<T>(session: &Arc<Still>, read: fn(&Told) -> T) -> impl Fn() -> T + use<T> {
-    let session = Arc::clone(session);
-    move || session.told(read)
+fn beside(session: &Arc<Still>) -> Beside {
+    let [first, second, third] = [(); 3].map(|()| Arc::clone(session));
+    Beside {
+        surfaces: Box::new(move || first.told(|told| told.surfaces)),
+        closing: Box::new(move || second.told(|told| told.closing)),
+        needs: Box::new(move || third.told(|told| told.need)),
+    }
 }
 
 #[tokio::test]
@@ -202,8 +213,7 @@ async fn the_file_says_what_the_session_does_now() {
         Arc::clone(&file),
         record(),
         session.clone(),
-        beside(&session, |told| told.surfaces),
-        beside(&session, |told| told.closing),
+        beside(&session),
         None,
     ));
 
@@ -236,10 +246,22 @@ async fn the_file_says_what_the_session_does_now() {
     assert_eq!(read(home.path()).state, HostState::NeedsYou);
     assert_eq!(read(home.path()).line.as_deref(), Some("Which one?"));
 
+    // The keychain holds up the turn, and no question of the session's says so.
     session.set(|told| {
         told.waiting.clear();
-        told.busy = false;
+        told.need = Some(OwnerNeed::Keychain);
     });
+    looks().await;
+    assert_eq!(read(home.path()).state, HostState::NeedsYou);
+    let line = read(home.path()).line;
+    assert_eq!(line.as_deref(), Some("Unlock the OS keychain"));
+
+    // An agent or a job goes on after the turn that started it.
+    session.set(|told| (told.need, told.busy, told.left) = (None, false, true));
+    looks().await;
+    assert_eq!(read(home.path()).state, HostState::Working);
+
+    session.set(|told| told.left = false);
     looks().await;
     assert_eq!(read(home.path()).state, HostState::Idle);
     assert_eq!(read(home.path()).line, None);
@@ -277,8 +299,7 @@ async fn a_file_that_was_removed_is_not_written_again() {
         Arc::clone(&file),
         record(),
         session.clone(),
-        beside(&session, |told| told.surfaces),
-        beside(&session, |told| told.closing),
+        beside(&session),
         None,
     ));
     let taken = file.lock().expect("one at a time").take();
@@ -338,8 +359,7 @@ impl Keeping {
             file,
             record(),
             session.clone(),
-            beside(&session, |told| told.surfaces),
-            beside(&session, |told| told.closing),
+            beside(&session),
             Some(notify),
         ));
         looks().await;

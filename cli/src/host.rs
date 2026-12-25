@@ -17,6 +17,7 @@ mod staying;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,8 +33,8 @@ use servo_agent_core::host::{
 use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Input, OpenOptions, Opened, SessionHandle, Sessions as _,
-    SlashCommandEntry,
+    CreateOpts, EndReason, Input, OpenOptions, Opened, OwnerNeed, SessionHandle,
+    SessionSurfaces as _, Sessions as _, SlashCommandEntry, StatusContribution,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -45,10 +46,10 @@ use crate::manager::{Manager, Unopened};
 use crate::sessions;
 use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
-use keep::Kept;
+use keep::{Beside, Kept};
 use moving::{Mover, Next};
-use notify::{Notify, Program};
 pub(crate) use notify::by_name as notify_by_name;
+use notify::{Notify, Program};
 pub(crate) use open::{CHECK_IT, Hosts};
 pub(crate) use run::Run;
 use start::{Answer, Ready};
@@ -452,16 +453,19 @@ impl Host {
         }
         self.manager.log_panics(session.id());
         let attendance = listener.server().attendance();
-        let (counted, closing) = (attendance.clone(), Arc::clone(&self.manager));
-        let surfaces = move || counted.borrow().surfaces;
-        let of = Arc::clone(&session);
-        let closing = move || closing.is_closing(&of);
+        let counted = attendance.clone();
+        let (manager, of) = (Arc::clone(&self.manager), Arc::clone(&session));
+        let (statuses, whose) = (Arc::clone(&manager), Arc::clone(&of));
+        let beside = Beside {
+            surfaces: Box::new(move || counted.borrow().surfaces),
+            closing: Box::new(move || manager.is_closing(&of)),
+            needs: Box::new(move || need_of(&statuses.statuses(&whose).unwrap_or_default())),
+        };
         let kept = tokio::spawn(keep::keep(
             file,
             record,
             Arc::clone(&session),
-            surfaces,
-            closing,
+            beside,
             self.notifies(&session),
         ));
         let mut patience = Patience::default();
@@ -503,6 +507,14 @@ impl Host {
             NotifyDetached::Off => None,
         }
     }
+}
+
+/// What the first of `statuses` that waits for the owner needs of them. One that panics says
+/// nothing, and the session goes on.
+fn need_of(statuses: &[Arc<dyn StatusContribution>]) -> Option<OwnerNeed> {
+    statuses.iter().find_map(|status| {
+        catch_unwind(AssertUnwindSafe(|| status.needs_owner())).unwrap_or_default()
+    })
 }
 
 /// Answer whoever started this process.

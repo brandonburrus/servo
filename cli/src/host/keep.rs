@@ -6,7 +6,9 @@ use std::time::{Duration, SystemTime};
 use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_core::host::{HostFile, HostRecord, HostState};
 use servo_agent_core::rfc3339_millis;
-use servo_agent_sdk::{Event, EventPayload, EventStream, SessionHandle, StreamItem, WatchFrom};
+use servo_agent_sdk::{
+    Event, EventPayload, EventStream, OwnerNeed, SessionHandle, StreamItem, WatchFrom,
+};
 use tokio::time::MissedTickBehavior;
 
 use super::notify::{Notify, Telling};
@@ -23,17 +25,31 @@ pub(super) fn now() -> String {
     rfc3339_millis(SystemTime::now())
 }
 
-/// Keep `file`, which says `record`, right until `session` is over. `surfaces` says how many
-/// of them the host serves, and `closing` whether the session is being ended. While there is
-/// no surface, the owner hears by `notify` of what wants their attention.
+/// What a host knows of its session that the session does not.
+pub(super) struct Beside {
+    /// How many surfaces it is served to.
+    pub(super) surfaces: Box<dyn Fn() -> usize + Send + Sync>,
+    /// Whether it is being ended.
+    pub(super) closing: Box<dyn Fn() -> bool + Send + Sync>,
+    /// What a plugin waits for the owner with.
+    pub(super) needs: Box<dyn Fn() -> Option<OwnerNeed> + Send + Sync>,
+}
+
+/// Keep `file`, which says `record`, right until `session` is over, with what the host knows
+/// `beside` it. While there is no surface, the owner hears by `notify` of what wants their
+/// attention.
 pub(super) async fn keep(
     file: Kept,
     mut record: HostRecord,
     session: Arc<dyn SessionHandle>,
-    surfaces: impl Fn() -> usize,
-    closing: impl Fn() -> bool,
+    beside: Beside,
     notify: Option<Arc<dyn Notify>>,
 ) {
+    let Beside {
+        surfaces,
+        closing,
+        needs,
+    } = beside;
     let mut look = tokio::time::interval(LOOK);
     look.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut from = WatchFrom::Newest(1);
@@ -60,21 +76,21 @@ pub(super) async fn keep(
             Err(_) => Vec::new(),
         };
         let activity = session.activity();
-        let shown = surfaces();
+        let (shown, need) = (surfaces(), needs());
         let mut next = HostRecord {
             title: session.title().map(|title| session.redact_text(&title)),
             agents: u32::try_from(session.agent_load().running).unwrap_or(u32::MAX),
             surfaces: u32::try_from(shown).unwrap_or(u32::MAX),
-            line: waiting
-                .first()
-                .and_then(asks)
-                .map(|line| session.redact_text(&line)),
+            line: match waiting.first() {
+                Some(question) => asks(question).map(|line| session.redact_text(&line)),
+                None => need.and_then(wants),
+            },
             news: telling.news(&*session, shown > 0),
             state: if activity.ended || closing() {
                 HostState::Ending
-            } else if !waiting.is_empty() {
+            } else if !waiting.is_empty() || need.is_some() {
                 HostState::NeedsYou
-            } else if activity.busy {
+            } else if activity.busy || !session.standing().empty {
                 HostState::Working
             } else {
                 HostState::Idle
@@ -131,6 +147,12 @@ fn asks(question: &Event) -> Option<String> {
         EventPayload::QuestionRequested { question, .. } => Some(question.clone()),
         _ => None,
     }
+}
+
+/// What a plugin that waits with `need` wants of the owner. A question is one of the
+/// session's, and says so itself.
+fn wants(need: OwnerNeed) -> Option<String> {
+    (need == OwnerNeed::Keychain).then(|| "Unlock the OS keychain".to_owned())
 }
 
 /// Write `record`, unless the file was removed, and say whether it is written now.

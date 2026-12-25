@@ -450,3 +450,29 @@ async fn end(host: &HostRecord) {
         .expect("it ends");
     eventually("the host is gone", || !runs(host.pid)).await;
 }
+
+struct Waits(fn() -> Option<OwnerNeed>);
+
+impl StatusContribution for Waits {
+    fn id(&self) -> &'static str {
+        "waits"
+    }
+
+    fn status(&self) -> Option<String> {
+        None
+    }
+
+    fn needs_owner(&self) -> Option<OwnerNeed> {
+        self.0()
+    }
+}
+
+/// The file of a session is kept beside its plugins, and goes on being kept whatever one does.
+#[test]
+fn a_plugin_that_panics_hides_no_other_that_waits() {
+    let waits = |need: fn() -> Option<OwnerNeed>| Arc::new(Waits(need)) as Arc<_>;
+    let broken = waits(|| panic!("it is broken"));
+    let keychain = waits(|| Some(OwnerNeed::Keychain));
+    assert_eq!(need_of(&[waits(|| None), Arc::clone(&broken)]), None);
+    assert_eq!(need_of(&[broken, keychain]), Some(OwnerNeed::Keychain));
+}
