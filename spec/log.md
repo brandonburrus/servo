@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- Built the workflow, check script, and skill steps that put [binaries in a release](tech/distribution.md#how-a-release-is-made) (`S201`).
+  The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
+  the whole order on a release candidate first. `S201` stays open until one has run.
 - The terminal draws before it looks at the project (`F168`,
   [ADR-0097](adr/0097-draw-before-trust.md)). One walk of the tree decides on trust for a whole
   start, `SessionControl::startup()` replaces `startup_question()`, a line entered early is held,

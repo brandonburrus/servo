@@ -258,12 +258,14 @@ debug = "line-tables-only"
 debug = "line-tables-only"
 
 # Release artifacts built by the workspace (`task build:release`, `task
-# build:musl`) get LTO, one codegen unit, and stripped symbols. `cargo install`
-# ignores workspace profiles and builds with the default release profile.
+# build:musl`, and the release workflow) get thin LTO and stripped symbols. Full
+# LTO with one codegen unit takes 2.6 times as long for a somewhat smaller file,
+# which a release job has no room for. `cargo install` ignores workspace profiles
+# and builds with the default release profile.
 # Panic stays unwinding: plugin hooks rely on `catch_unwind`.
 [profile.dist]
 inherits = "release"
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 strip = true
 panic = "unwind"

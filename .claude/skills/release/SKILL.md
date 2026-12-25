@@ -1,11 +1,11 @@
 ---
 name: release
-description: Cuts a Servo release from the changes since the previous version tag. It writes the changelog, archives docs, bumps the workspace version, and opens one release PR; after that PR merges it publishes the crates locally, tags the release commit, and creates the GitHub Release that deploys the docs. Use when asked to release, cut a release, publish crates, or ship the next version.
+description: Cuts a Servo release from the changes since the previous version tag. It writes the changelog, archives docs, bumps the workspace version, and opens one release PR; after that PR merges it creates a draft GitHub Release, tags the release commit so CI builds the binaries, checks them, publishes the crates locally, and publishes the release, which deploys the docs. Use when asked to release, cut a release, publish crates, or ship the next version.
 ---
 
 # Release
 
-Cut a Servo release in two phases. Phase 1 prepares one release commit and opens a PR. Phase 2 runs only after that PR is merged into `main`: it publishes the crates locally, pushes the release tag, and creates the GitHub Release that deploys the docs.
+Cut a Servo release in two phases. Phase 1 prepares one release commit and opens a PR. Phase 2 runs only after that PR is merged into `main`: it creates a draft GitHub Release and pushes the release tag, waits for CI to build the binaries into the draft and checks them, publishes the crates locally, and publishes the release, which deploys the docs.
 
 Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the main checkout or a linked worktree.
 
@@ -16,8 +16,9 @@ Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the m
 - **Strictly user-facing changelog:** write `CHANGELOG.md` and `docs/content/changelog/$SLUG.md` for end users: new capabilities, configuration, commands, behavior changes, and observable fixes. Omit internal refactors, implementation details, test/build/CI/dependency churn, and developer API or SDK symbol inventories. Describe what a user can do or observe, not the APIs or internals added to implement it.
 - **Choose the version from the changes:** inspect commits since the previous final `v<major>.<minor>.<patch>` tag, review what changed, and choose between a minor and a patch bump. Use a minor bump for new features or capabilities and a patch bump for fixes, docs, tests, refactors, build, CI, or chores. A breaking change (`!` or `BREAKING CHANGE:`) does not require a major bump: classify it by what changed, like any other commit. Use a major bump only when the owner explicitly asks for major; never prompt for one on your own.
 - **Explicit input overrides:** an explicit version or tag from the owner wins. Never infer a major bump, and never choose a version that is already tagged or published.
-- **Prereleases:** support `v<version>-rc.<n>` only when the owner explicitly asks for a prerelease. Pass `true` as the second argument to `set-release-version.py`, create the GitHub Release with `--prerelease`, and never reuse a published version. If an rc tag already exists for the computed base version and the owner did not specify final or another rc, stop and ask.
+- **Prereleases:** support `v<version>-rc.<n>` only when the owner explicitly asks for a prerelease. Pass `true` as the second argument to `set-release-version.py`, create the draft with `--prerelease`, and never reuse a published version. If an rc tag already exists for the computed base version and the owner did not specify final or another rc, stop and ask.
 - **Never publish from the release branch.** Do not publish crates, push a tag, or create a GitHub Release until the release PR is merged into `main`.
+- **Nothing final before the binaries.** crates.io versions cannot be taken back, so no crate is published until the draft holds every checked file, and the release is published last.
 - **Never reuse a version.** crates.io versions are immutable. Check tags and the crates.io sparse index before writing anything; stop if the computed version already exists.
 - **Never run a release as a test.** Do not execute this workflow while changing the skill or release tooling.
 - **Local credentials only:** publishing uses the owner's local cargo credentials (cargo credential store or `CARGO_REGISTRY_TOKEN`) and `gh auth` for the PR and GitHub Release. Do not print, request, or store tokens. If authentication fails, stop and tell the owner to authenticate with `cargo login` or `gh auth login`.
@@ -35,18 +36,18 @@ Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the m
      RELEASE_COMMIT="$(git log --format='%H%x09%s' | awk -F '\t' -v prefix="chore: release v$WORKSPACE_VERSION" '$2 == prefix || (substr($2, 1, length(prefix)) == prefix && substr($2, length(prefix) + 1) ~ /^ \(#[0-9]+\)$/) { print $1; exit }')"
      ```
 
-     The optional ` (#<PR>)` suffix covers squash merges. If `$RELEASE_COMMIT` is non-empty and `v$WORKSPACE_VERSION` is absent both locally and from `git ls-remote --tags origin "refs/tags/v$WORKSPACE_VERSION"`, Phase 1 is already complete: continue with Phase 2. If both the release commit and tag exist, the current release is already complete; stay in Phase 1 to prepare the next version.
-   - Find the previous final tag:
+     The optional ` (#<PR>)` suffix covers squash merges. If `$RELEASE_COMMIT` is non-empty and `v$WORKSPACE_VERSION` is absent both locally and from `git ls-remote --tags origin "refs/tags/v$WORKSPACE_VERSION"`, Phase 1 is already complete: continue with Phase 2. If the tag exists too, ask `gh release view "v$WORKSPACE_VERSION" --json isDraft --jq .isDraft`: `false` means the current release is complete, so stay in Phase 1 to prepare the next version; `true` means it stopped partway, so continue with Phase 2; no release at all is covered under [Recovery](#recovery).
+   - Find the tag of the previous final release. It is asked of GitHub, since a version whose build failed leaves a tag that was never released:
 
      ```sh
-     PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Ev -- '-rc\.' | head -1)"
+     PREV_TAG="$(gh release view --json tagName --jq .tagName)"
      ```
 
      Verify `$PREV_TAG` is an ancestor of `HEAD` with `git merge-base --is-ancestor "$PREV_TAG" HEAD`. If there is no final tag, stop and ask for the baseline version.
    - Read `docs/versions.json`. Its `current` version must match either `$PREV_TAG` without the leading `v` or the latest tag's version when an rc release is current; otherwise stop and report the drift.
 
 2. **Choose the version.** Inspect the changes with `git log --no-merges --format='%h %s%n%b' "$PREV_TAG..HEAD"` and `git diff --stat "$PREV_TAG..HEAD"`. Review what changed and choose minor or patch per the rules above, and state the chosen version plus the commits that drove it. If there are no changes, stop.
-   - Check local and remote tags: both `git tag --list "v$VERSION"` and `git ls-remote --tags origin "refs/tags/v$VERSION"` must be empty.
+   - Check local and remote tags: both `git tag --list "v$VERSION"` and `git ls-remote --tags origin "refs/tags/v$VERSION"` must be empty. A tag left by a version that was given up takes its number with it: use the next patch number.
    - Check for an open release PR with `gh pr list --head "release/v$VERSION" --state open --json number,url`. If one exists, report it and stop instead of creating another.
    - Check the crates.io sparse index for every published crate derived from the manifests:
 
@@ -149,7 +150,8 @@ Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the m
    - Review `git diff --cached --stat`; do not include unrelated files.
    - Commit with `git commit -m "chore: release v$VERSION" -m "Refs: ADR-0014"`.
    - Push the branch with `git push -u origin "release/v$VERSION"`.
-   - Open a ready PR with `gh pr create --base main --head "release/v$VERSION" --title "chore: release v$VERSION" --body "<body>"`. The body must state the bump rationale, link `CHANGELOG.md` and `docs/content/changelog/$SLUG.md`, name the archived outgoing version, and note that publishing, tagging, and the GitHub Release happen after merge by rerunning `/release` from a clean checkout synced to `main`.
+   - Open a ready PR with `gh pr create --base main --head "release/v$VERSION" --title "chore: release v$VERSION" --body "<body>"`. The body must state the bump rationale, link `CHANGELOG.md` and `docs/content/changelog/$SLUG.md`, name the archived outgoing version, and note that tagging, the binaries, publishing, and the GitHub Release happen after merge by rerunning `/release` from a clean checkout synced to `main`.
+   - The push also builds the four release binaries, without uploading them (`.github/workflows/release.yml`). They are no required check, so before reporting, confirm with `gh run list --workflow release.yml --branch "release/v$VERSION"` that the run passed, or say that it has not finished. A fault found here costs nothing; after the tag it costs the version.
    - Stop and report the PR URL. Tell the owner to merge the PR and run `/release` again. Do not publish, tag, or create the GitHub Release in Phase 1.
 
 ## Phase 2: publish after the release PR merges
@@ -160,11 +162,27 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
    - `CHANGELOG.md` contains a `## [$VERSION]` section, `cli/changelog/$VERSION.md` exists, and `docs/content/changelog/$SLUG.md` exists.
    - `docs/versions.json` names `$VERSION` as `current` with `cratesPublished: true`.
    - Resolve `RELEASE_COMMIT` with the same subject lookup as Phase 1, using `VERSION`. It must be non-empty and an ancestor of `HEAD` (`git merge-base --is-ancestor "$RELEASE_COMMIT" HEAD`). If `main` advanced past the release commit, tag `$RELEASE_COMMIT`, not `HEAD`.
-   - Check local and remote tags. If the remote tag exists and the local tag does not, fetch it with `git fetch origin "refs/tags/v$VERSION:refs/tags/v$VERSION"`. If `v$VERSION` exists, verify `git rev-list -n 1 "v$VERSION"` equals `$RELEASE_COMMIT`; stop if not. If the tag and the GitHub Release both exist, report that the release is already complete and stop. If the tag exists but the GitHub Release does not, skip publishing and continue at step 3.
+   - Check local and remote tags. If the remote tag exists and the local tag does not, fetch it with `git fetch origin "refs/tags/v$VERSION:refs/tags/v$VERSION"`. If `v$VERSION` exists, verify `git rev-list -n 1 "v$VERSION"` equals `$RELEASE_COMMIT`; stop if not. If the GitHub Release is public, report that the release is already complete and stop. If it is a draft, continue with the first step below that is not done.
 
-2. **Publish the manifest-defined crates locally.** From the clean tree run `scripts/publish-crates.sh` with no `--allow-dirty`. The script derives the ordered published set from the manifests, preflights with `cargo package --workspace --locked` (excluding unpublished crates), skips versions already in the sparse index, and waits for each new version before publishing its dependents. If it fails partway, fix the cause, return to a clean checkout synced to `main`, and rerun the same command; published versions are skipped. Never delete or move a tag to recover.
+2. **Check before anything leaves this machine.** Both must pass:
 
-3. **Tag and create the GitHub Release.**
+   ```sh
+   python3 scripts/release-assets.py immutable
+   scripts/publish-crates.sh --preflight
+   ```
+
+   The first fails while the repository's immutable releases are off. Ask the owner to turn them on in the repository settings; never go on without them.
+
+3. **Create the draft, then push the tag.** Look at what is there first (`gh release view "v$VERSION" --json isDraft,assets`), and make only what is missing. The draft comes first, because the tag starts a workflow that uploads to it.
+   - Create the draft from the changelog body with its frontmatter stripped:
+
+     ```sh
+     awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' \
+       "docs/content/changelog/$SLUG.md" \
+       | gh release create "v$VERSION" --draft --target "$RELEASE_COMMIT" --title "$VERSION" --notes-file -
+     ```
+
+     Add `--prerelease` when `$VERSION` contains `-rc.`. Do not pass `--latest`. Never create it without `--draft`: a published release cannot be given files.
    - Create the annotated tag on the release commit when it does not exist, then push it:
 
      ```sh
@@ -174,24 +192,36 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
      git push origin "refs/tags/v$VERSION"
      ```
 
-   - Create the GitHub Release from the changelog body with its frontmatter stripped:
+4. **Wait for the binaries, then check them.** Find the run of `.github/workflows/release.yml` for the tag, which can take a few seconds to appear, and wait for it:
 
-     ```sh
-     awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' \
-       "docs/content/changelog/$SLUG.md" \
-       | gh release create "v$VERSION" --verify-tag --title "$VERSION" --notes-file -
-     ```
+   ```sh
+   RUN_ID="$(gh run list --workflow release.yml --branch "v$VERSION" --event push --limit 1 --json databaseId --jq '.[0].databaseId')"
+   gh run watch "$RUN_ID" --exit-status --compact
+   python3 scripts/release-assets.py check "$VERSION" "$RELEASE_COMMIT"
+   ```
 
-     Add `--prerelease` when `$VERSION` contains `-rc.`. Do not pass `--latest`.
-   - The published GitHub Release triggers `.github/workflows/docs-pages.yml`. Report the release URL and, when asked to verify deployment, check the resulting docs workflow run.
+   The check passes only when the draft holds exactly the four archives and `SHA256SUMS`, each archive matches its checksum, and each file has an attestation for this tag and commit. Do not go on until it passes. When the run fails, see [Recovery](#recovery).
+
+5. **Publish the manifest-defined crates locally.** From the clean tree run `scripts/publish-crates.sh` with no `--allow-dirty`. The script derives the ordered published set from the manifests, preflights with `cargo package --workspace --locked` (excluding unpublished crates), skips versions already in the sparse index, and waits for each new version before publishing its dependents. If it fails partway, fix the cause, return to a clean checkout synced to `main`, and rerun the same command; published versions are skipped. Never delete or move a tag to recover.
+
+6. **Publish the release.**
+
+   ```sh
+   python3 scripts/release-assets.py immutable && gh release edit "v$VERSION" --draft=false
+   ```
+
+   This locks the files and the tag, and triggers `.github/workflows/docs-pages.yml`. Report the release URL and, when asked to verify deployment, check the resulting docs workflow run.
 
 ## Recovery
 
 - **Release PR needs changes:** push updates to the release branch. Keep one release commit while the PR is open (`git commit --amend --no-edit` is fine); if the version changes, close the PR, delete the branch, and restart Phase 1 from a clean checkout synced to `main`.
-- **Publish failed partway:** rerun `scripts/publish-crates.sh` from a clean checkout synced to `main`. It skips versions already in the sparse index and resumes at the first missing crate. Do not create the tag until all derived published crates are published.
-- **Tag pushed but GitHub Release missing:** create the GitHub Release with `gh release create ... --verify-tag` from the changelog. Do not republish.
-- **Mistake after publish:** crates.io versions are immutable. Stop, do not reuse the version, and cut a new version with the normal flow.
+- **Phase 2 stopped partway:** run it again. Each step skips what is done: a public release is complete, a draft without all five files waits for the workflow or runs it again, and a draft that passes the check goes on with the crates.
+- **A build failed by accident** (a runner, the network): `gh run rerun "$RUN_ID" --failed`, on the same tag, then step 4 again.
+- **A build failed because of the code or the workflow:** the version is lost, because a tag is never moved. No crate has been published yet. Tell the owner, and once they agree delete the draft with `gh release delete "v$VERSION" --yes`, leaving the tag. Revert the release commit in a normal PR together with the fix, so the changelog, docs manifest, and workspace version name the last published release again, then start Phase 1. It takes the next number that has no tag.
+- **Publish failed partway:** rerun `scripts/publish-crates.sh` from a clean checkout synced to `main`. It skips versions already in the sparse index and resumes at the first missing crate. Do not publish the release until all derived published crates are published.
+- **Tag pushed but no GitHub Release:** ask the owner whether the version was given up. If it was not, create the draft as in step 3, never a public release, and run the tag's workflow again.
+- **Mistake after publish:** crates.io versions and published releases are immutable. Stop, do not reuse the version, and cut a new version with the normal flow.
 
 ## Related
 
-`spec/adr/0014-local-releases-with-the-release-skill.md` · `spec/adr/0013-publish-the-secrets-plugin.md` · `spec/adr/0016-publish-the-sandbox-plugin.md` · `spec/adr/0020-publish-the-context-and-compaction-plugins.md` · `spec/adr/0022-publish-the-context-files-plugin.md` · `spec/adr/0024-publish-the-skills-plugin.md` · `spec/adr/0026-publish-the-mcp-plugin.md` · `spec/adr/0028-worktree-plugin.md` · `spec/adr/0029-publish-the-budgeting-plugin.md` · `spec/adr/0032-btw-plugin-and-ephemeral-forks.md` · `spec/adr/0034-checkpoints-plugin.md` · `spec/adr/0040-user-hooks-and-mcp-elicitation.md` · `spec/adr/0042-published-set-from-manifests.md` · `docs/README.md` · `spec/tech/quality.md`
+`spec/adr/0014-local-releases-with-the-release-skill.md` · `spec/adr/0013-publish-the-secrets-plugin.md` · `spec/adr/0016-publish-the-sandbox-plugin.md` · `spec/adr/0020-publish-the-context-and-compaction-plugins.md` · `spec/adr/0022-publish-the-context-files-plugin.md` · `spec/adr/0024-publish-the-skills-plugin.md` · `spec/adr/0026-publish-the-mcp-plugin.md` · `spec/adr/0028-worktree-plugin.md` · `spec/adr/0029-publish-the-budgeting-plugin.md` · `spec/adr/0032-btw-plugin-and-ephemeral-forks.md` · `spec/adr/0034-checkpoints-plugin.md` · `spec/adr/0040-user-hooks-and-mcp-elicitation.md` · `spec/adr/0042-published-set-from-manifests.md` · `spec/adr/0081-release-binaries-built-in-ci.md` · `spec/tech/distribution.md` · `docs/README.md` · `spec/tech/quality.md`
