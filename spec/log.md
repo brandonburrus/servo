@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+- The dark `dark` TUI theme moved to a `#17151c` page, `#231f29` band, and `#2f293a`
+  selected fill, and the docs dark surfaces moved with it ([TUI design](DESIGN.md#themes)).
 - A plugin can write spoken text into the prompt field through `Registry::dictation`
   ([plugin system](tech/plugin-system.md#other-contribution-traits)), the prompt side of voice input
   (`F128`). `prompt.dictate` is `Ctrl+T`. `parakeet-rs` is out of the runtime trial, because its files are
