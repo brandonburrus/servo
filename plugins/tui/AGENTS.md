@@ -14,9 +14,16 @@ gotcha there unless it spans files.
   (`calls.rs`): the call reaches the session at once and in order, and what it comes
   to lands in `Attended::land`, which drops it when another session is on screen by
   then. A wait with a limit is a state with a deadline that every pass looks at
-  (`Settling`, `Asked`), never a timeout the loop sits in. Slash commands, inline
-  skills, placement, a switch and `Ctrl+E` are not there yet: they are awaited, and
-  draw and read keys for themselves.
+  (`Settling`, `Asked`), never a timeout the loop sits in. Placement, a switch and
+  `Ctrl+E` are not there yet: they are awaited.
+- **A slash command runs beside the loop, on a thread of its own**
+  (`frontend/command.rs`), because a plugin's code may block. One runs at a time, what
+  is sent meanwhile is held behind it, and it lands in `Attended::command_ended`. It
+  never reads a key: what it shows (`Shown` in `app/modal.rs`) is part of the `App`, the
+  loop routes keys to it, and the answer goes back over a channel.
+- **The session can end before the surface does.** A command closes it before it shows
+  the next, so a stream that is over (`Attended::over`) ends the loop only when no
+  command runs, and is never polled again.
 - **A close outlives the switch.** `Calls::close` runs on its own task and is the one
   answer still heard after a switch. A session holds its log until it is closed, so a
   slash command waits for it first (`until_closed`), or `/resume` finds the log taken.
@@ -49,8 +56,8 @@ gotcha there unless it spans files.
   force-stop question or the one about leaving is up, `App::handle` gives it every key
   and `App::paste` keeps pastes out of the prompt, so nothing but the box decides what
   Ctrl+C does to the turn behind it. A new box needs
-  both, and a `fixed` key that closes it. It also decides what the wheel does: in
-  `App::wheel_box`, or in its own loop in `surface.rs`.
+  both, and a `fixed` key that closes it. It also decides what the wheel does, in
+  `App::wheel_box`. What a command shows is routed in `app/modal.rs` instead.
 - **Four boxes can want the field's place, in a fixed order**: the sandbox approval,
   the question about leaving, permission questions oldest first, then the owner
   question. `App::handle`, `App::paste`, `App::wheel_box` and `View::from` each encode
@@ -112,8 +119,10 @@ one:
 - `opening.rs`: from the first frame until there is a session.
   `frontend.rs`: the loop after that, turning each `Action` into a session call.
   `calls.rs`: the calls that are out, and what each came to.
+  `frontend/command.rs`: a slash command at work beside the loop.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
+  `app/modal.rs`: the list, question or page a command shows, and its keys.
   `view.rs`: draws a `View` of the app and decides nothing.
 - `commands.rs`: the built-in slash commands. `keybinds.rs`: the `/keybinds`
   screen, which `frontend.rs` opens by name.

@@ -255,6 +255,11 @@ impl FakeTree {
         }
     }
 
+    /// Say nothing any more to whoever is listening, as a session that was closed does.
+    pub(crate) fn falls_silent(&self) {
+        lock(&self.watched).clear();
+    }
+
     /// End the turn that is running as `reason`.
     pub(crate) fn finish_turn(&self, reason: TurnReason) {
         *lock(&self.ends) = reason;

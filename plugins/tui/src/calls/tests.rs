@@ -855,10 +855,10 @@ async fn the_question_about_leaving_gives_back_only_what_was_sent_after_asking()
 type Making = (fn(&Desk), &'static str);
 
 /// How a call of `kind` is made and what the session hears of it, when a line sent after it
-/// waits for it.
+/// waits for it. A command is not the session's to refuse: `frontend::command` tests those.
 fn holds_lines(kind: Kind) -> Option<Making> {
     match kind {
-        Kind::Refresh | Kind::Ask | Kind::Close => None,
+        Kind::Refresh | Kind::Ask | Kind::Command | Kind::Close => None,
         Kind::Mode => Some((
             |desk| desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL),
             "mode Manual",

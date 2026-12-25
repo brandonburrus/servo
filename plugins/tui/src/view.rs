@@ -32,9 +32,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use crate::ansi;
+use crate::app::modal::Shown;
 use crate::app::{
-    App, Approval, Attachment, AttachmentKind, Block, NoteKind, Question, Status, Summary, Tool,
-    ToolState, Unit, carried_thought, group_normal_start, group_summary_stats, plain,
+    App, Approval, Attachment, AttachmentKind, Block, Front, NoteKind, Question, Status, Summary,
+    Tool, ToolState, Unit, carried_thought, group_normal_start, group_summary_stats, plain,
     unit_expandable, units,
 };
 use crate::aside::Aside;
@@ -266,19 +267,19 @@ impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
         let draft = app.input.as_draft();
         let prompt = app.input.text();
-        // The one of these on top has the field's place, in the order `App::handle`
-        // gives them the keys: an approval request, the question about leaving, which
-        // comes back once that is answered, a permission question, an owner question.
-        let leaving = app
-            .leaving
-            .as_ref()
-            .filter(|_| app.approval.is_none() && app.startup.is_none());
-        let modal = app.approval.is_some() || app.startup.is_some() || leaving.is_some();
-        let permission = app.permissions.front().filter(|_| !modal);
-        let question = app
-            .question
-            .as_ref()
-            .filter(|_| !modal && permission.is_none());
+        // The one of these in front has the field's place.
+        let front = app.front();
+        let approval = app.approval.as_ref().filter(|_| front == Front::Approval);
+        let leaving = app.leaving.as_ref().filter(|_| front == Front::Leaving);
+        let permission = app
+            .permissions
+            .front()
+            .filter(|_| front == Front::Permission);
+        let question = app.question.as_ref().filter(|_| front == Front::Question);
+        // A command's list, page or screen, which hides whatever floats over the
+        // transcript as well. An ask has the field, and the field its own list.
+        let up = app.shown();
+        let writing = matches!(up, None | Some(Shown::Ask { .. }));
         Self {
             blocks: &app.blocks,
             prompt,
@@ -293,7 +294,8 @@ impl<'a> From<&'a App> for View<'a> {
             usage: app.usage,
             status: &app.status,
             plugin_status: app.plugin_status.as_deref(),
-            activity: app.activity.as_deref(),
+            // A command that waits for the person is not something to report as busy.
+            activity: app.activity.as_deref().filter(|_| up.is_none()),
             cancellable: app.cancellable,
             scroll: app.scroll,
             window: app.window,
@@ -315,46 +317,52 @@ impl<'a> From<&'a App> for View<'a> {
             enhanced_keys: crate::terminal::enhanced_keys(),
             alternate_held: app.alternate_held(),
             keys: &app.keymap,
-            keybinds: app.keybinds.as_ref(),
+            keybinds: match up {
+                Some(Shown::Keybinds { editor, .. }) => Some(editor),
+                _ => None,
+            },
             // A question takes the keyboard from the screen, so it takes its place.
-            agents: app
-                .agents
-                .as_ref()
-                .filter(|_| !modal && permission.is_none() && question.is_none()),
+            agents: app.agents.as_ref().filter(|_| front == Front::Agents),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
             live_agents: app.live_agents,
-            force_stop: app.force_stop,
+            force_stop: app.force_stop && up.is_none(),
             commands: app.commands,
-            menu: app.list(),
-            picker: app.picker.as_ref(),
-            aside: app.aside.as_ref(),
-            page: app.page.as_ref(),
+            menu: app.list().filter(|_| writing),
+            picker: match up {
+                Some(Shown::List { picker, .. }) => Some(picker),
+                _ => None,
+            },
+            aside: app.aside.as_ref().filter(|_| up.is_none()),
+            page: match up {
+                Some(Shown::Page { pager, .. }) => Some(pager),
+                _ => None,
+            },
             startup: app
                 .startup
                 .as_ref()
-                .or_else(|| app.approval.as_ref().map(|approval| &approval.question))
+                .or_else(|| approval.map(|approval| &approval.question))
                 .or_else(|| leaving.map(|leaving| &leaving.question)),
-            startup_pick: match (&app.approval, leaving) {
+            startup_pick: match (approval, leaving) {
                 (Some(approval), _) => Some(approval.pick),
                 (None, Some(leaving)) => Some(leaving.pick),
                 (None, None) => app.startup_pick,
             },
-            startup_ready: app.approval.is_some()
+            startup_ready: approval.is_some()
                 || leaving.is_some()
                 || app.startup_standing.settled(),
-            approving: app.approval.is_some(),
+            approving: approval.is_some(),
             leaving: leaving.is_some(),
             question,
             permission,
             permissions: app.permissions.len(),
             hide_timers: app.plugin_status.is_some() || question.is_some(),
-            shown: match (&app.approval, leaving) {
+            shown: match (approval, leaving) {
                 (Some(approval), _) => Some(&approval.shown),
                 (None, leaving) => leaving.map(|leaving| &leaving.shown),
             },
-            approval: app.approval.as_ref(),
+            approval,
             ticks: app.ticks,
             adornment_ticks: app.adornment_ticks,
             palette: &app.palette,
@@ -502,7 +510,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             layout[5],
             view,
             rows,
-            view.picker.is_none()
+            // Under a list that came up in the middle of a line, that is still where
+            // letters go.
+            view.picker.is_none_or(|open| open.typing)
                 && view.keybinds.is_none()
                 && view.agents.is_none()
                 && view.aside.is_none()
@@ -911,14 +921,6 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
         };
     }
-    // While such a command runs it is the only key that does anything, and it is the
-    // surface's own rather than a binding: a moved `Cancel` does not move it.
-    if view.cancellable {
-        return vec![Hint {
-            keys: vec!["Esc".to_owned()],
-            verb: "Cancel",
-        }];
-    }
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
@@ -1112,10 +1114,11 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             .into_iter()
             .collect();
     }
-    if view.picker.is_some() {
+    if let Some(open) = view.picker {
+        let [previous, next, choose] = picker::keys_of(open.typing);
         return [
-            moving(keys, KeyAction::PickerPrevious, KeyAction::PickerNext, true),
-            hint(KeyAction::PickerChoose, "Choose"),
+            moving(keys, previous, next, !open.typing),
+            hint(choose, "Choose"),
             hint(KeyAction::PickerCancel, "Close"),
         ]
         .into_iter()
@@ -1144,6 +1147,11 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .into_iter()
         .flatten()
         .collect();
+    }
+    // While such a command runs the key does something else than it does at any other
+    // time. The rest of the field's keys do what they always do, and are not taught.
+    if view.cancellable {
+        return hint(KeyAction::Cancel, "Cancel").into_iter().collect();
     }
     // A line that opens with `!` is a command the next `Enter` runs rather than a
     // turn it sends, which is not what the key does anywhere else.

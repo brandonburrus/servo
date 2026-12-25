@@ -4079,10 +4079,15 @@ fn the_list_is_the_one_the_line_in_the_field_opens() {
 
     // A picker takes the field for itself and gives it back empty, and the
     // list is not left offering the rows of the line it was opened on.
-    app.picker = Some(crate::picker::Picker::new("t", Vec::new(), 3));
+    let (heard, rows) = tokio::sync::mpsc::unbounded_channel();
+    app.show_modal(modal::Shown::List {
+        picker: crate::picker::Picker::new("t", Vec::new(), 3),
+        heard,
+    });
     app.input.clear();
     assert_eq!(named(&app), None);
-    app.picker = None;
+    drop(rows);
+    assert!(app.close_abandoned());
     chars(&mut app, "/q");
     assert_eq!(named(&app).as_deref(), Some(&["quit".to_owned()][..]));
 }

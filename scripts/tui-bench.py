@@ -540,11 +540,10 @@ class Box:
     def answer(self, seen):
         """Say what terminal this is, the way a real one would.
 
-        The surface asks the primary device attributes question before it draws
-        its first frame and waits two seconds for an answer. A pty that never
-        answers is a terminal nobody has, and that wait would be counted as cold
-        start; a VT100 with advanced video is what iTerm2 and Ghostty look like
-        from here, so the box answers as one and the frame is timed alone.
+        The surface asks the primary device attributes question once its first
+        frame is up, and gives up on an answer after two seconds. A pty that never
+        answers is a terminal nobody has; a VT100 with advanced video is what
+        iTerm2 and Ghostty look like from here, so the box answers as one.
         """
         if b"\x1b[c" in seen:
             try:

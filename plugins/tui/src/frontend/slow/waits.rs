@@ -1,10 +1,10 @@
 //! The waits that are no [`Action`](crate::app::Action) of their own: the work behind a
 //! command, the place of a session, a switch to another one, a turn settling, and leaving.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{CommittedPayload, PermissionMode, TurnReason};
 
-use super::command::OFFERED;
+use super::command::{DONE, OFFERED};
 use super::desk::{Desk, TYPED};
 use super::host::Call;
 
@@ -51,6 +51,40 @@ async fn an_answer_kept_for_good_does_not_hold_the_surface() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_command_that_can_be_cancelled_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::Command);
+    desk.sends("/compute");
+    desk.stays_up_during(Call::Command).await;
+
+    desk.gates.let_go(Call::Command);
+    desk.lands_once(DONE).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_a_command_leaves_what_was_typed_meanwhile() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::Command);
+    desk.sends("/compute");
+    desk.stays_up_during(Call::Command).await;
+
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
+    desk.lands_once("/compute was cancelled").await;
+}
+
+/// A command that waits for a program or a file the plain way takes its whole thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_that_blocks_its_thread_does_not_hold_the_surface() {
+    let desk = Desk::on_threads().await;
+    desk.gates.hold(Call::Command);
+    desk.sends("/block");
+    desk.stays_up_during(Call::Command).await;
+
+    desk.gates.let_go(Call::Command);
+    desk.lands_once(DONE).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_skill_steered_into_a_turn_does_not_hold_the_surface() {
     let desk = Desk::in_a_turn().await;
     desk.gates.hold(Call::Steer);
@@ -91,6 +125,11 @@ async fn switches_past(call: Call, desk: Desk) {
     desk.until("a prompt", |desk| desk.host.did().len() >= 2)
         .await;
     assert!(*desk.host.session(1).tree.turn.borrow());
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_another_session_does_not_hold_the_surface() {
+    switches_past(Call::Open, Desk::stuck_on(Call::Open).await).await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -70,6 +70,7 @@ pub(crate) struct Conversation {
     pub(crate) person: Option<CallId>,
     /// The notes that say a compaction is running, until each says how it went.
     pub(crate) compacting: Compacting,
+    pub(super) own: Own,
 }
 
 /// What the log has said about one agent.
@@ -159,6 +160,27 @@ impl Compacting {
     }
 }
 
+/// What the running command put in the transcript, by where each block stands. The session
+/// goes on beside it, so its blocks are not simply the last ones.
+#[derive(Debug, Default)]
+pub(super) struct Own {
+    /// The line that ran it, when that is shown.
+    pub(super) line: Option<usize>,
+    /// Oldest first.
+    pub(super) said: Vec<usize>,
+}
+
+impl Own {
+    /// The block at `at` is gone, so the ones after it moved up.
+    fn shift(&mut self, at: usize) {
+        self.line = shifted(self.line, at);
+        self.said = std::mem::take(&mut self.said)
+            .into_iter()
+            .filter_map(|said| shifted(Some(said), at))
+            .collect();
+    }
+}
+
 impl Conversation {
     pub(crate) fn new(model: String) -> Self {
         Self {
@@ -204,6 +226,7 @@ impl Conversation {
             mention_notes: Vec::new(),
             person: None,
             compacting: Compacting::default(),
+            own: Own::default(),
         }
     }
 
@@ -1956,9 +1979,9 @@ impl Conversation {
     }
 
     /// Take one block out, keeping every saved block index naming its own block.
-    pub(crate) fn remove_block(&mut self, at: usize) {
+    pub(crate) fn remove_block(&mut self, at: usize) -> Block {
         let group = group_start_at(&self.blocks, self.transcript, at);
-        self.blocks.remove(at);
+        let removed = self.blocks.remove(at);
         self.reply = shifted(self.reply, at);
         self.expanded_reply = shifted(self.expanded_reply, at);
         if self.expanded_group == Some(at) {
@@ -1968,11 +1991,13 @@ impl Conversation {
         }
         self.command = shifted(self.command, at);
         self.compacting.shift(at);
+        self.own.shift(at);
         if self.turn_start > at {
             self.turn_start -= 1;
         }
         self.mark(group.min(at));
         self.refresh_frozen();
+        removed
     }
 
     /// Stop the reply that is streaming without closing its slot.
@@ -2222,11 +2247,21 @@ impl Conversation {
     /// that asked for it loses its green mark in the same call, so a failure and
     /// the turn it belongs to cannot contradict each other.
     pub(crate) fn failed(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
-        if let Some(at) = self
-            .blocks
+        let line = self.last_line();
+        self.unmark(line);
+        self.report(problem, hint);
+    }
+
+    /// Where the last line of the person's is.
+    pub(super) fn last_line(&self) -> Option<usize> {
+        self.blocks
             .iter()
             .rposition(|block| matches!(block, Block::User { .. }))
-        {
+    }
+
+    /// Take the mark of having gone well off the line at `at`.
+    pub(super) fn unmark(&mut self, at: Option<usize>) {
+        if let Some(at) = at {
             self.preserve(at);
             if let Some(Block::User { ran, .. }) = self.blocks.get_mut(at) {
                 *ran = false;
@@ -2236,7 +2271,6 @@ impl Conversation {
             // green diamond the failure just took away.
             self.mark(at);
         }
-        self.report(problem, hint);
     }
 
     /// A failure no turn of the person's is to blame for: a key that could do

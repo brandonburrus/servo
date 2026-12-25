@@ -164,7 +164,7 @@ pub(crate) async fn begin(
         return Ok(Ended::Ready(ready));
     }
     // Before the terminal is given back, because from then on Ctrl+C is a signal.
-    let again = SignalWatcher::install();
+    let mut again = SignalWatcher::install();
     // No prompt is left to give them back to. Whoever leaves on purpose has let go of them.
     let kept = match &over {
         Ok(Over::Came(_)) | Err(_) => shared.app().keep_queued(),
@@ -181,7 +181,7 @@ pub(crate) async fn begin(
         Ok(Over::Signalled) => (TurnReason::Interrupted, None),
         Err(error) => (TurnReason::Error, Some(error)),
     };
-    let code = work.abandon(caps, reason, again).await;
+    let code = work.abandon(caps, reason, &mut again).await;
     match ended {
         Some(error) => Err(error),
         None => Ok(Ended::Left(code)),
@@ -269,6 +269,7 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         | Action::InlineSkills { .. }
                         | Action::Shell(_)
                         | Action::Interrupt
+                        | Action::Cancel
                         | Action::Resolve(..)
                         | Action::ResolveQuestion(..)
                         | Action::ResolvePermission(..)
@@ -324,7 +325,8 @@ pub(crate) async fn without_terminal(
             },
         }
     };
-    let code = work.abandon(&caps, reason, SignalWatcher::install()).await;
+    let mut again = SignalWatcher::install();
+    let code = work.abandon(&caps, reason, &mut again).await;
     match ended {
         Some(error) => Err(error),
         None => Ok(code),
@@ -370,7 +372,7 @@ impl Work {
         self,
         caps: &Capabilities,
         reason: TurnReason,
-        again: Option<SignalWatcher>,
+        again: &mut Option<SignalWatcher>,
     ) -> u8 {
         drop(self.awaited);
         let what = match self.settled {
@@ -395,9 +397,9 @@ const PATIENCE: Duration = Duration::from_secs(1);
 ///
 /// The next signal `again` hears ends the process, as a second one ends `servo run`:
 /// nobody reads [`Signals`] any more, and what a signal does by itself is gone with it.
-async fn see_out<T>(
+pub(crate) async fn see_out<T>(
     what: &str,
-    mut again: Option<SignalWatcher>,
+    again: &mut Option<SignalWatcher>,
     work: impl Future<Output = T>,
 ) -> T {
     let told = async {
@@ -410,7 +412,7 @@ async fn see_out<T>(
         std::future::pending().await
     };
     let stopped = async {
-        if let Some(again) = &mut again
+        if let Some(again) = again
             && again.recv().await.is_some()
         {
             std::process::exit(exit_code(TurnReason::Interrupted).into());
