@@ -18,7 +18,8 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
-    Delivery, EndReason, Error, PermissionReport, Result, SessionHandle, Sessions, TurnId, Warning,
+    Delivery, EndReason, Error, HistoryPage, PermissionReport, Result, SessionHandle, Sessions,
+    TurnId, Warning,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -94,6 +95,11 @@ pub(crate) enum Came {
         changed: Result<()>,
         report: Option<PermissionReport>,
         since: Position,
+    },
+    /// The events that come before the one numbered `before`, or why they cannot be had.
+    Older {
+        before: u64,
+        page: Result<HistoryPage>,
     },
     /// The command came to an end.
     Ran(Ran),

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -12,12 +13,12 @@ use servo_agent_sdk::{
     AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses, BackgroundStatus,
     BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId, ChildHandle, ChildSpec,
     CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry,
-    CreateOpts, Delivery, EndReason, Error, EventStream, ForkOpts, Forked, Input, ListFilter,
-    Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode, PermissionPattern,
-    PermissionReport, Placed, Presentation, QuestionId, QuestionReply, QueueId, Result, ResumeOpts,
-    SessionControl, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned, StatusContribution,
-    ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason,
+    CreateOpts, Delivery, EndReason, Error, Event, EventStream, ForkOpts, Forked, HistoryPage,
+    Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode,
+    PermissionPattern, PermissionReport, Placed, Presentation, QuestionId, QuestionReply, QueueId,
+    Result, ResumeOpts, SessionControl, SessionDriver, SessionHandle, SessionId, SessionOps,
+    SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned,
+    StatusContribution, ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -48,7 +49,10 @@ pub(super) enum Call {
     Place,
     /// Another session, started or brought back.
     Open,
-    Subscribe,
+    /// What a session says at the moment it is put on screen.
+    Watch,
+    /// The part of its log before what is loaded.
+    History,
     /// The presentation settings of a workspace. They are read on the spot, so this call
     /// blocks its thread, and is only for a test that has others.
     Presentation,
@@ -168,6 +172,8 @@ pub(super) struct SlowHost {
     statuses: Vec<Arc<dyn StatusContribution>>,
     /// Whether the first prompt moves its session to a new worktree.
     pub(super) moves: Mutex<bool>,
+    /// What the next session to be opened has behind it.
+    pub(super) log: Mutex<Vec<Event>>,
 }
 
 impl SlowHost {
@@ -179,6 +185,7 @@ impl SlowHost {
             commands: Mutex::new(commands),
             statuses: vec![Arc::new(Beat::default())],
             moves: Mutex::default(),
+            log: Mutex::default(),
         }
     }
 
@@ -194,12 +201,15 @@ impl SlowHost {
 
     fn open(&self) -> Opened {
         let mut opened = lock(&self.opened);
+        let tree = FakeTree::of([]);
+        tree.has_logged(std::mem::take(&mut lock(&self.log)));
         let session = Arc::new(SlowSession {
             id: SessionId::new(format!("session-{}", opened.len())),
-            tree: FakeTree::of([]),
+            tree,
             gates: Arc::clone(&self.gates),
             did: Arc::clone(&self.did),
             mode: Mutex::default(),
+            shown: AtomicBool::default(),
         });
         opened.push(Arc::clone(&session));
         Opened::new(session)
@@ -343,6 +353,8 @@ pub(super) struct SlowSession {
     gates: Arc<Gates>,
     did: Arc<Mutex<Vec<String>>>,
     pub(super) mode: Mutex<PermissionMode>,
+    /// Whether the surface has asked for it to be put on screen.
+    shown: AtomicBool,
 }
 
 impl SlowSession {
@@ -490,8 +502,20 @@ impl SessionDriver for SlowSession {
     }
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        self.gates.pass(Call::Subscribe).await?;
         self.tree.subscribe(since).await
+    }
+
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        // `/new` asks the one on screen what it holds, which puts nothing there.
+        if !self.shown.swap(true, Ordering::Relaxed) {
+            self.gates.pass(Call::Watch).await?;
+        }
+        self.tree.watch(from).await
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        self.gates.pass(Call::History).await?;
+        self.tree.history(before, limit).await
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {

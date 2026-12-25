@@ -559,7 +559,7 @@ fn echo(shared: &Shared, line: &str) {
     } else {
         app.recall(line);
     }
-    let row = shown.then(|| app.blocks.len() - 1);
+    let row = shown.then(|| app.blocks.end() - 1);
     app.begin_command(row);
 }
 

@@ -1,8 +1,9 @@
 use servo_agent_sdk::{
     CommittedPayload, ContentPart, Delivery, Event, Input, QueueId, QueuedInput, StreamItem,
-    TransientPayload, TurnId, TurnReason, Withdrawal,
+    TranscriptVerbosity, TransientPayload, TurnId, TurnReason, Withdrawal,
 };
 
+use crate::app::older::log::{Log, opened};
 use crate::app::permission::tests::{app, event};
 use crate::app::{App, Block, Status};
 use crate::held::{Ahead, Line};
@@ -263,4 +264,50 @@ fn lines_that_come_back_together_are_in_the_order_they_were_sent() {
             "1 command was not run because you asked to stop; it is in input history",
         ]
     );
+}
+
+/// A session of which only the newest turn is loaded, with one that runs.
+fn with_older_messages() -> App {
+    let mut log = Log::default();
+    log.turn("first").reply(None, "The first answer.", &[]);
+    log.turn_ends("first", TurnReason::Completed);
+    let cut = log.next();
+    log.turn("second").reply(None, "The second answer.", &[]);
+    log.turn_ends("second", TurnReason::Completed);
+    let mut app = opened(log.from(cut), TranscriptVerbosity::Full);
+    assert!(app.older.is_some(), "there is more to load");
+    begins(&mut app, "t1");
+    app
+}
+
+fn said(app: &App) -> Vec<(&str, bool)> {
+    let lines = app.blocks.iter().filter_map(|block| match block {
+        Block::User { text, ran, .. } => Some((text.as_str(), *ran)),
+        _ => None,
+    });
+    lines.collect()
+}
+
+/// The transcript has numbers of its own while older messages are left to load.
+#[test]
+fn a_line_is_taken_back_from_a_session_with_older_messages() {
+    let mut app = with_older_messages();
+    let line = "follow /okf here";
+    let skill = 7..11;
+    let input = Input::new(line).with_expand(vec![skill]);
+    app.echoed(&input);
+    app.sent(&input);
+    lists(&mut app, &[waits("queue_1", "t2", line)]);
+    withdraws(&mut app, "queue_1", Withdrawal::Taken);
+    assert_eq!(said(&app), [("second", true)]);
+}
+
+#[test]
+fn a_command_that_did_not_run_is_marked_in_a_session_with_older_messages() {
+    let mut app = with_older_messages();
+    app.echoed(&"/review".into());
+    let ticket = app.sent_by_command("/review", &"the review skill".into());
+    let returned = app.queue.taken_back(ticket).expect("it was not read");
+    app.come_back_together(vec![returned], "you asked to stop");
+    assert_eq!(said(&app), [("second", true), ("/review", false)]);
 }

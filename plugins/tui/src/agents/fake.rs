@@ -1,6 +1,6 @@
 //! A session with agents, jobs, and a turn, each going for as long as a test says.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -9,13 +9,13 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision, ApprovalId,
-    BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    Activity, AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision,
+    ApprovalId, BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeListener, CallId, ChildHandle, ChildSpec, CommittedPayload, ContentPart,
-    Delivery, Error, Event, EventStream, ModelInfo, MsgId, PermissionAnswer, PermissionId,
-    PermissionMode, PermissionReport, QuestionId, QuestionReply, QueueId, Result, SessionDriver,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TransientPayload,
-    TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
+    Delivery, Error, Event, EventStream, HistoryPage, ModelInfo, Moment, MsgId, PermissionAnswer,
+    PermissionId, PermissionMode, PermissionReport, QuestionId, QuestionReply, QueueId, Result,
+    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem,
+    TransientPayload, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -150,6 +150,13 @@ impl ChildHandle for FakeAgent {
     }
 }
 
+/// The newest `limit` events of `log` before the one numbered `before`.
+pub(crate) fn page(log: &[Event], before: u64, limit: usize) -> HistoryPage {
+    let end = log.partition_point(|event| event.seq().is_some_and(|seq| seq < before));
+    let start = end.saturating_sub(limit);
+    HistoryPage::new(log[start..end].to_vec(), start > 0)
+}
+
 /// The session the agents are below.
 pub(crate) struct FakeTree {
     agents: Mutex<Vec<Arc<FakeAgent>>>,
@@ -167,6 +174,11 @@ pub(crate) struct FakeTree {
     pub(crate) files: Mutex<Vec<String>>,
     /// What a subscription replays before it goes quiet.
     pub(crate) log: Mutex<Vec<Event>>,
+    /// What a surface that joins it is told besides the log.
+    pub(crate) moment: Mutex<Moment>,
+    /// The model it says it is on, and where it says it works.
+    pub(crate) model: Mutex<String>,
+    pub(crate) cwd: Mutex<Option<PathBuf>>,
     /// The streams of whoever watches it, for what is committed from here on.
     watched: Mutex<Vec<mpsc::UnboundedSender<StreamItem>>>,
     /// The `seq` of the next event committed from here on.
@@ -218,6 +230,9 @@ impl FakeTree {
             named: Mutex::default(),
             files: Mutex::default(),
             log: Mutex::default(),
+            moment: Mutex::default(),
+            model: Mutex::default(),
+            cwd: Mutex::default(),
             watched: Mutex::default(),
             seq: AtomicU64::new(1000),
             ends: Mutex::new(TurnReason::Completed),
@@ -233,6 +248,13 @@ impl FakeTree {
             tree.add(info);
         }
         Arc::new(tree)
+    }
+
+    /// Have `log` behind it, and go on from there.
+    pub(crate) fn has_logged(&self, log: Vec<Event>) {
+        let last = log.last().and_then(Event::seq).unwrap_or(0);
+        self.seq.store(last + 1, Ordering::SeqCst);
+        *lock(&self.log) = log;
     }
 
     /// Sit on `call` from now on, until [`FakeTree::answers`] says what it comes to.
@@ -397,6 +419,18 @@ impl SessionRef for FakeTree {
         0
     }
 
+    fn model(&self) -> String {
+        lock(&self.model).clone()
+    }
+
+    fn cwd(&self) -> Option<PathBuf> {
+        lock(&self.cwd).clone()
+    }
+
+    fn activity(&self) -> Activity {
+        Activity::default().with_busy(*self.turn.borrow())
+    }
+
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
         Some(Arc::new(Jobs {
             running: Arc::clone(&self.jobs),
@@ -553,13 +587,6 @@ impl SessionDriver for FakeTree {
         Ok(Box::pin(futures::stream::iter(replayed).chain(live)))
     }
 
-    async fn watch(&self, _from: WatchFrom) -> Result<Watched> {
-        let Some(moment) = lock(&self.queue).as_ref().map(FakeQueue::moment) else {
-            return Err(Error::Invalid("this session cannot be watched".to_owned()));
-        };
-        Ok(Watched::new(moment, self.subscribe(None).await?))
-    }
-
     async fn take_queued(&self, id: &QueueId) -> Result<servo_agent_sdk::Input> {
         self.hears(format!("take {id}")).await?;
         self.withdraws(id, Withdrawal::Taken)
@@ -587,6 +614,29 @@ impl SessionDriver for FakeTree {
             .queues(|queue| queue.take(id))
             .expect("it was not sent");
         self.send(input).await
+    }
+
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        let WatchFrom::Newest(limit) = from else {
+            return Err(Error::Invalid("it is only joined at its end".to_owned()));
+        };
+        self.hears("watch".to_owned()).await?;
+        let log = lock(&self.log).clone();
+        let mut moment = lock(&self.moment).clone();
+        if let Some(queue) = &*lock(&self.queue) {
+            (moment.queue, moment.unsent) = queue.listed();
+        }
+        moment.page = page(&log, u64::MAX, limit);
+        moment.position = log.last().and_then(Event::seq).unwrap_or(0);
+        let (watched, mut events) = mpsc::unbounded_channel();
+        lock(&self.watched).push(watched);
+        let live = futures::stream::poll_fn(move |cx| events.poll_recv(cx));
+        Ok(Watched::new(moment, Box::pin(live)))
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        self.hears("history".to_owned()).await?;
+        Ok(page(&lock(&self.log), before, limit))
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {

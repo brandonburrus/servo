@@ -1,19 +1,11 @@
 //! What the app does with the messages that wait for the session ([`crate::queue`]).
 
-use servo_agent_sdk::{QueueId, QueuedInput, SessionHandle, UnsentInput, WatchFrom, Withdrawal};
+use servo_agent_sdk::{QueueId, QueuedInput, UnsentInput, Withdrawal};
 
 use super::{App, Block, Conversation, Status, accepted};
 use crate::queue::Returned;
 
 impl Conversation {
-    /// Show what waits in `session`, which its log does not say. One that cannot be watched
-    /// has nothing to say of it.
-    pub(crate) async fn read_queue(&mut self, session: &dyn SessionHandle) {
-        if let Ok(watched) = session.watch(WatchFrom::Newest(1)).await {
-            self.queue_changed(watched.moment.queue, watched.moment.unsent);
-        }
-    }
-
     /// The session says what waits in it, whoever sent it, and what was never sent.
     pub(super) fn queue_changed(&mut self, queue: Vec<QueuedInput>, unsent: Vec<UnsentInput>) {
         self.queue.listed(queue);
@@ -48,7 +40,7 @@ impl Conversation {
                 Block::User { text, .. } => *text == typed.draft.text,
                 _ => false,
             };
-            let at = self.blocks.iter().rposition(echo);
+            let at = self.blocks.rposition(echo);
             self.unmark(at);
         }
     }
@@ -65,7 +57,7 @@ impl Conversation {
             } => !marks.is_empty() && files.is_empty() && accepted(line, said),
             _ => false,
         };
-        if let Some(at) = self.blocks.iter().rposition(echo) {
+        if let Some(at) = self.blocks.rposition(echo) {
             self.remove_block(at);
         }
     }

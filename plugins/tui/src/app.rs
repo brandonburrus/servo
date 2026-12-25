@@ -40,6 +40,7 @@ use crate::queue::{End, Queue, Ticket};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
+pub(crate) use blocks::{Blocks, BlocksRef};
 use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
 use editing::{Ask, Editing};
@@ -486,17 +487,17 @@ impl Unit {
 }
 
 /// The units the transcript draws at the chosen verbosity.
-pub(crate) fn units(blocks: &[Block], transcript: TranscriptVerbosity) -> Vec<Unit> {
+pub(crate) fn units(blocks: BlocksRef<'_>, transcript: TranscriptVerbosity) -> Vec<Unit> {
     if transcript == TranscriptVerbosity::Full {
-        return (0..blocks.len()).map(Unit::Block).collect();
+        return (blocks.start()..blocks.end()).map(Unit::Block).collect();
     }
     let mut units = Vec::new();
-    let mut at = 0;
-    while at < blocks.len() {
+    let mut at = blocks.start();
+    while at < blocks.end() {
         if groupable(&blocks[at]) {
             let start = at;
             at += 1;
-            while at < blocks.len() && groupable(&blocks[at]) {
+            while at < blocks.end() && groupable(&blocks[at]) {
                 at += 1;
             }
             units.push(Unit::Group { start, end: at });
@@ -510,7 +511,7 @@ pub(crate) fn units(blocks: &[Block], transcript: TranscriptVerbosity) -> Vec<Un
 
 /// The first block of the group `at` belongs to, or `at` when it is alone.
 pub(crate) fn group_start_at(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     transcript: TranscriptVerbosity,
     at: usize,
 ) -> usize {
@@ -518,7 +519,7 @@ pub(crate) fn group_start_at(
         return at;
     }
     let mut start = at;
-    while start > 0 && blocks.get(start - 1).is_some_and(groupable) {
+    while start > blocks.start() && blocks.get(start - 1).is_some_and(groupable) {
         start -= 1;
     }
     start
@@ -569,7 +570,7 @@ fn active_member(block: &Block) -> bool {
 /// something takes its place; a settled thought has no result of its own and folds into the
 /// summary as soon as its clock closes.
 pub(crate) fn group_normal_start(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     unit: Unit,
@@ -578,7 +579,7 @@ pub(crate) fn group_normal_start(
         Unit::Block(at) => at,
         Unit::Group { start, end } => {
             let current = start.max(turn_start);
-            if busy && end == blocks.len() && current < end {
+            if busy && end == blocks.end() && current < end {
                 (current..end)
                     .find(|&at| active_member(&blocks[at]))
                     .or_else(|| {
@@ -652,7 +653,7 @@ impl Summary {
 /// What a folded work group adds up to, including a trailing prose reply's
 /// closed thought when the answer follows the group.
 pub(crate) fn group_summary_stats(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     unit: Unit,
@@ -661,7 +662,7 @@ pub(crate) fn group_summary_stats(
         return None;
     };
     let normal = group_normal_start(blocks, busy, turn_start, unit);
-    let mut summary = summary_stats(blocks.get(start..normal)?).unwrap_or_default();
+    let mut summary = summary_stats(blocks.slice(start..normal)?).unwrap_or_default();
     if normal == end
         && let Some(extra) = blocks.get(end).and_then(carried_thought)
     {
@@ -733,7 +734,7 @@ pub(crate) fn expandable(block: &Block) -> bool {
 
 /// Whether a unit offers anything for `Ctrl+O` to open or close.
 pub(crate) fn unit_expandable(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     transcript: TranscriptVerbosity,
@@ -1341,6 +1342,8 @@ pub(crate) struct App {
     /// A reader who paged up keeps the rows they are reading while a turn streams
     /// past them; only a view at the bottom follows what arrives.
     pub(crate) follow: bool,
+    /// How far the view is from what is not loaded of the session.
+    pub(crate) reading: Reading,
     /// How many rows of transcript the last draw showed.
     ///
     /// A page key moves by a page, and the draw is the only thing that knows how
@@ -1569,6 +1572,7 @@ impl App {
             leaving: None,
             agents: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
+            reading: Reading::default(),
             ticks: 0,
             adornment_ticks: 0,
             force_stop: false,
@@ -1864,6 +1868,7 @@ impl App {
         self.follow = settled.follow;
         self.viewport = settled.height;
         self.command = settled.command;
+        self.near_first(settled.near_first);
         if settled.follow {
             self.frozen = None;
             self.frozen_high = 0;
@@ -1888,7 +1893,7 @@ impl App {
             }
         }
         self.answer_top = settled.answer_top;
-        self.dirty = self.blocks.len();
+        self.dirty = self.blocks.end();
         self.touched.clear();
     }
 
@@ -1968,6 +1973,7 @@ impl App {
     /// Follow the newest row again, dropping the frozen transcript and the count
     /// of what arrived behind it.
     fn resume(&mut self) {
+        self.scrolls(false);
         self.follow = true;
         self.frozen = None;
         self.frozen_high = 0;
@@ -1980,11 +1986,14 @@ impl App {
     ///
     /// Down is clamped by the draw, which is the only thing that knows the
     /// transcript's height: asking for a row past the end lands on the end, and
-    /// landing there is what starts the view following again.
-    fn scroll_by(&mut self, up: bool, rows: usize) {
+    /// landing there is what starts the view following again. Says whether there is
+    /// something to draw.
+    fn scroll_by(&mut self, up: bool, rows: usize) -> bool {
         if rows == 0 || (!up && self.follow) {
-            return;
+            return false;
         }
+        let before = (self.scroll, self.follow);
+        let again = self.scrolls(up);
         if up {
             let from = if self.follow {
                 self.scroll.min(self.bottom)
@@ -1996,6 +2005,7 @@ impl App {
         } else {
             self.scroll = self.scroll.saturating_add(rows);
         }
+        again || (self.scroll, self.follow) != before
     }
 
     /// Half the rows the transcript last showed, and never none.
@@ -2031,9 +2041,7 @@ impl App {
         {
             return moved;
         }
-        let before = (self.scroll, self.follow);
-        self.scroll_by(!down, WHEEL);
-        (self.scroll, self.follow) != before
+        self.scroll_by(!down, WHEEL)
     }
 
     /// Give a notch to the box that is up, or `None` when it is the transcript's.
@@ -2432,9 +2440,9 @@ impl App {
 
     /// Do `say` for the running command, whose own the blocks that it adds are.
     pub(crate) fn by_command<T>(&mut self, say: impl FnOnce(&mut Self) -> T) -> T {
-        let from = self.blocks.len();
+        let from = self.blocks.end();
         let out = say(self);
-        let to = self.blocks.len();
+        let to = self.blocks.end();
         self.own.said.extend(from..to);
         out
     }
@@ -2780,7 +2788,7 @@ impl App {
         self.ended(Work::Turn, Ending::of_turn(outcome.reason));
         self.last = Some(outcome.reason);
         self.turn = None;
-        self.turn_start = self.blocks.len();
+        self.turn_start = self.blocks.end();
         self.status = Status::Idle;
         self.abandoned();
     }
@@ -2794,7 +2802,7 @@ impl App {
         self.ended(Work::Turn, Ending::Unsaid);
         self.last = Some(TurnReason::Error);
         self.turn = None;
-        self.turn_start = self.blocks.len();
+        self.turn_start = self.blocks.end();
         self.status = Status::Idle;
         self.abandoned();
     }
@@ -2815,8 +2823,8 @@ impl App {
                 *running = false;
             }
         }
-        let mut from = self.blocks.len();
-        for (at, block) in self.blocks.iter_mut().enumerate() {
+        let mut from = self.blocks.end();
+        for (at, block) in self.blocks.numbered_mut() {
             if let Block::Tool(tool) = block
                 && tool.state == ToolState::Running
             {
@@ -3504,19 +3512,28 @@ impl App {
             // row for the same gesture with a control. A hand on the vim keys pages
             // the same way the hand on the arrows does, so a reader watching a turn
             // run can read while writing.
-            KeyAction::ScrollHalfPageUp => self.scroll_by(true, self.half()),
-            KeyAction::ScrollHalfPageDown => self.scroll_by(false, self.half()),
-            KeyAction::ScrollLineUp => self.scroll_by(true, 1),
-            KeyAction::ScrollLineDown => self.scroll_by(false, 1),
+            KeyAction::ScrollHalfPageUp => {
+                self.scroll_by(true, self.half());
+            }
+            KeyAction::ScrollHalfPageDown => {
+                self.scroll_by(false, self.half());
+            }
+            KeyAction::ScrollLineUp => {
+                self.scroll_by(true, 1);
+            }
+            KeyAction::ScrollLineDown => {
+                self.scroll_by(false, 1);
+            }
             // The draw leaves the row it settled on in `scroll`, so paging up counts
             // from the row the reader is on: rows appended below do not move what
             // they were reading.
-            KeyAction::PageUp => self.scroll_by(true, self.viewport.max(1)),
-            KeyAction::PageDown => self.scroll_by(false, self.viewport.max(1)),
-            KeyAction::Top => {
-                self.follow = false;
-                self.scroll = 0;
+            KeyAction::PageUp => {
+                self.scroll_by(true, self.viewport.max(1));
             }
+            KeyAction::PageDown => {
+                self.scroll_by(false, self.viewport.max(1));
+            }
+            KeyAction::Top => self.go_to_first(),
             KeyAction::Follow => self.resume(),
             // The keys of the list, a box, an approval request, and a floated answer
             // are read where they have the keyboard. Named one by one so that an
@@ -3591,7 +3608,7 @@ impl App {
         let Some(at) = self.command else {
             return;
         };
-        let Some(unit) = units(&self.blocks, self.transcript)
+        let Some(unit) = units(self.blocks.all(), self.transcript)
             .into_iter()
             .find(|unit| unit.start() == at)
         else {
@@ -3605,7 +3622,7 @@ impl App {
                 return;
             }
             if !unit_expandable(
-                &self.blocks,
+                self.blocks.all(),
                 self.status.busy(),
                 self.turn_start,
                 self.transcript,
@@ -3666,8 +3683,9 @@ impl App {
     /// Close every expanded block, which is what escape does before a new one
     /// opens.
     fn collapse_expanded(&mut self) {
+        self.closes_all();
         let mut closed = Vec::new();
-        for (at, block) in self.blocks.iter_mut().enumerate() {
+        for (at, block) in self.blocks.numbered_mut() {
             if let Block::Tool(Tool { expanded, .. }) | Block::Report { expanded, .. } = block
                 && std::mem::take(expanded)
             {
@@ -3926,9 +3944,15 @@ fn holds_through_approval(action: KeyAction) -> bool {
         )
 }
 
+mod agent_steps;
+mod blocks;
 mod conversation;
 pub(crate) mod editing;
 pub(crate) mod modal;
+mod older;
+#[cfg(test)]
+pub(crate) use older::log;
+pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) mod permission;
 mod queue;
 

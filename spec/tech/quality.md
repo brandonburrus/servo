@@ -42,6 +42,10 @@ median / p95 in milliseconds:
 | `large --resume`, a session stored there | 24 / 27 | 133 / 154 |
 | `worktree`, a linked worktree of such a repository | 17 / 28 | 264 / 289 |
 
+The length of a session is measured with `--project empty --resume --messages N`. The surface draws [only its newest
+messages](surfaces.md#a-long-session), so what length adds is the session reading its log. On a busy machine, ready for a
+prompt was 59 / 101 at 100 messages, 72 / 86 at 1,000, and 222 / 348 at 10,000, whose p95 was over the target there.
+
 A linked worktree trusted through its main checkout has two trees to walk
 ([ADR-0097](../adr/0097-draw-before-trust.md)) and is ready later than the target. That is a known
 limit, which the owner accepted.

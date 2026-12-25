@@ -35,9 +35,9 @@ use crate::ansi;
 use crate::app::editing::Open;
 use crate::app::modal::Shown;
 use crate::app::{
-    App, Approval, Attachment, AttachmentKind, Block, Front, NoteKind, Question, Status, Summary,
-    Tool, ToolState, Unit, carried_thought, group_normal_start, group_summary_stats, plain,
-    unit_expandable, units,
+    Above, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind, Question,
+    Status, Summary, Tool, ToolState, Unit, carried_thought, group_normal_start,
+    group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
@@ -57,8 +57,8 @@ use servo_agent_sdk::Usage;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
-use cache::{Changed, Settings};
-pub(crate) use cache::{Rendered, Snapshot};
+use cache::{Changed, Settings, range};
+pub(crate) use cache::{Moved, Rendered, Snapshot};
 use scroll::{Pos, Sheet};
 
 /// How many rows of transcript the field may never take.
@@ -82,7 +82,7 @@ fn chrome(menu: usize, dock: usize) -> usize {
 
 /// What the view draws, borrowed so a test can build one without a session.
 pub(crate) struct View<'a> {
-    pub(crate) blocks: &'a [Block],
+    pub(crate) blocks: BlocksRef<'a>,
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
@@ -123,6 +123,8 @@ pub(crate) struct View<'a> {
     pub(crate) window: usize,
     /// Whether the transcript follows its newest row.
     pub(crate) follow: bool,
+    /// What there is above the first of `blocks`.
+    pub(crate) above: Above,
     /// The last line the reply being written has streamed, for the status row.
     pub(crate) preview: Option<Cow<'a, str>>,
     /// The turns sent that have not started, oldest first, and the lines after them that
@@ -294,7 +296,7 @@ impl<'a> From<&'a App> for View<'a> {
         let up = app.shown();
         let writing = matches!(up, None | Some(Shown::Ask { .. }));
         Self {
-            blocks: &app.blocks,
+            blocks: app.blocks.all(),
             prompt,
             cursor: app.input.cursor(),
             marks: prompt_marks(&draft, &app.candidates),
@@ -316,6 +318,7 @@ impl<'a> From<&'a App> for View<'a> {
             scroll: app.scroll,
             window: app.window,
             follow: app.follow,
+            above: app.above(),
             preview: app.preview(),
             queued: app
                 .queue
@@ -420,6 +423,8 @@ pub(crate) struct Settled {
     /// toggles: a reader who scrolled back to an earlier block is looking at that
     /// one, and the block below it may be off the screen.
     pub(crate) command: Option<usize>,
+    /// Whether the view is close to the first row loaded, with older ones to load.
+    pub(crate) near_first: bool,
     /// The transcript to keep frozen while the reader is scrolled away.
     pub(crate) frozen: Option<Snapshot>,
     /// Rows that have arrived below the frozen view since it froze.
@@ -442,6 +447,7 @@ impl Default for Settled {
             follow: true,
             height: 0,
             command: None,
+            near_first: false,
             frozen: None,
             unseen: 0,
             high: 0,
@@ -1320,6 +1326,7 @@ fn place<'a>(
         blocks: view.blocks,
         layout,
         kept: None,
+        marked: view.above != Above::Nothing,
     };
     let mut freeze = false;
     let mut unseen = 0usize;
@@ -1442,8 +1449,7 @@ fn window_rows(
         if animates
             && skip == 0
             && sheet.layout.get(index).is_some_and(|unit| {
-                view.blocks[unit.start()..unit.end()]
-                    .iter()
+                range(*unit, view.blocks)
                     .any(|block| matches!(block, Block::Reply { running: true, .. }))
             })
         {
@@ -1582,11 +1588,13 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         blocks: view.blocks,
         layout: &layout,
         kept,
+        marked: view.above != Above::Nothing,
     };
     // Rows above the one the view starts at are still there, and a transcript
     // that began mid-sentence would read as one that lost its beginning rather
     // than one scrolled away from it.
-    let marker = sheet.has_above(top);
+    let at_first = !sheet.has_above(top);
+    let marker = !at_first || view.above != Above::Nothing;
     let content = if marker {
         height.saturating_sub(1)
     } else {
@@ -1594,10 +1602,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     };
     let mut visible: Vec<Line<'static>> = Vec::with_capacity(height + 1);
     if marker {
-        visible.push(Line::from(Span::styled(
-            "  ⋯",
-            view.palette.style(Role::Dim),
-        )));
+        visible.push(marker_row(view, at_first, width));
     }
     let window = Window {
         view,
@@ -1608,6 +1613,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let Drawn { command, running } = window_rows(&mut visible, &mut sheet, &window);
     turn_spinner(&mut visible, running, usize::from(marker), view.ticks);
     let captured = sheet.anchor(top);
+    let near_first = view.above != Above::Nothing && !sheet.reaches(top, height * SCREENS_AHEAD);
     // Numbered last, when everything this draw lays out has been.
     let top_row = sheet.row_of(top);
     sheet.kept = None;
@@ -1631,12 +1637,37 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         // them would step past a row the reader never saw.
         height: content,
         command,
+        near_first,
         frozen: freeze,
         unseen,
         high,
         force_stop_shown: false,
         answer_top: None,
     }
+}
+
+/// How many screens of rows are loaded above the view before the person gets there.
+const SCREENS_AHEAD: usize = 3;
+
+/// The row that says there is more above the view. When that is not loaded, it says so to
+/// a person who has come to the first row there is.
+fn marker_row(view: &View<'_>, at_first: bool, width: usize) -> Line<'static> {
+    let (said, role) = match view.above {
+        Above::Failed if at_first => (
+            " Older messages could not be loaded. Scroll up to try again.",
+            Role::Warn,
+        ),
+        Above::ToFirst => (" Loading older messages", Role::Dim),
+        Above::Older if at_first => (" Loading older messages", Role::Dim),
+        _ => ("", Role::Dim),
+    };
+    Line::from(vec![
+        Span::styled("  ⋯", view.palette.style(Role::Dim)),
+        Span::styled(
+            clip(said, width.saturating_sub(3)).to_owned(),
+            view.palette.style(role),
+        ),
+    ])
 }
 
 /// A row that says how much has arrived below a frozen view, over the last row of
@@ -2007,7 +2038,7 @@ impl Ink {
 
 /// The summary row a group draws, if it draws one.
 fn group_summary_text(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     unit: Unit,

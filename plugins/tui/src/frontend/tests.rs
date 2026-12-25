@@ -4,7 +4,10 @@ use crate::opening::tests::unsent;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
 use futures::future::BoxFuture;
-use servo_agent_sdk::{CommittedPayload, Completion, Completions, SlashCommand, StoredSession};
+use servo_agent_sdk::{
+    CommittedPayload, Completion, Completions, Event, HistoryPage, Moment, SlashCommand,
+    StoredSession, WatchFrom, Watched,
+};
 use servo_agent_sdk::{NewSession, StartupAnswer, StartupStep, SwitchTo, WorktreeChoice};
 
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
@@ -775,7 +778,7 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
     let mut app = App::new(String::new(), History::at(None));
     app.commands = servo_agent_sdk::CommandLevel::Description;
     app.transcript = servo_agent_sdk::TranscriptVerbosity::Condensed;
-    apply_presentation(&mut app, Some(&manager), Some(&info.cwd));
+    apply_presentation(&mut app, Some(&manager), Path::new(&info.cwd));
     assert_eq!(app.commands, servo_agent_sdk::CommandLevel::Output);
     assert_eq!(app.transcript, servo_agent_sdk::TranscriptVerbosity::Full);
     assert_eq!(
@@ -1893,6 +1896,13 @@ impl SessionDriver for Taking {
         Ok(Box::pin(
             futures::stream::iter(replayed).chain(futures::stream::pending()),
         ))
+    }
+
+    async fn watch(&self, _from: WatchFrom) -> Result<Watched> {
+        let page = HistoryPage::new(self.log.clone(), false);
+        let position = self.log.last().and_then(Event::seq).unwrap_or(0);
+        let nothing = Box::pin(futures::stream::pending());
+        Ok(Watched::new(Moment::new(page, position), nothing))
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
