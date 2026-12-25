@@ -96,6 +96,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         servo_agent_plugin_agents::plugin(),
         servo_agent_plugin_btw::plugin(),
     ];
+    plugins.extend(voice());
     plugins.extend(tui());
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
     plugins.push(servo_agent_plugin_context_files::plugin());
@@ -117,6 +118,17 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         }
     }
     plugins
+}
+
+/// Voice input, when this build has the `voice` feature. The default build has it.
+#[cfg(feature = "voice")]
+fn voice() -> Vec<Arc<dyn Plugin>> {
+    vec![servo_agent_plugin_voice::plugin()]
+}
+
+#[cfg(not(feature = "voice"))]
+fn voice() -> Vec<Arc<dyn Plugin>> {
+    Vec::new()
 }
 
 /// The terminal frontend, when this build has the `tui` feature.

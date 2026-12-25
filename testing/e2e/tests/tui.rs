@@ -21,6 +21,9 @@ use servo_agent_e2e::common::screen::Screen;
 
 #[path = "tui/permissions.rs"]
 mod permissions;
+#[cfg(target_os = "linux")]
+#[path = "tui/voice.rs"]
+mod voice;
 
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up". The session may

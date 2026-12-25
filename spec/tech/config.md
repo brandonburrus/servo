@@ -769,7 +769,7 @@ place.
 Future domains, owned by existing roadmap slices, are:
 
 - **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
-  plugin entry, described in [voice input](voice.md).
+  plugin entry ships, with `language`, `record`, and `max_recording_s`, described in [voice input](voice.md).
 - **Providers and models** (`F13`/`F87`/`F112`/`F118`): no credential key is planned
   beyond `api_key_env` and `api_key_secret`, which ship. Explicit provider and model
   `pricing` already ships (`F12`/`S31`): user-only, USD per million tokens, both

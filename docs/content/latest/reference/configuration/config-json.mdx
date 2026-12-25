@@ -93,6 +93,7 @@ The published file describes the latest release.
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
 | `hooks` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | `handlers: []`; see below |
+| `voice` | Yes | object | `language: "en"`, `record: "toggle"`; see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `session` | No | object | `auto_title: true` |
@@ -104,8 +105,8 @@ The published file describes the latest release.
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
-`jobs`, `agents`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`,
-and `hooks`.
+`jobs`, `agents`, `btw`, `voice`, `tui`, `sandbox`, `context_files`, `skills`,
+`mcp`, `budgeting`, and `hooks`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
 read it, and a project `.servo.json` that sets it needs no trust for it.
@@ -1178,6 +1179,26 @@ with an error naming it. The
 [plugin reference](/reference/built-in-plugins/agents/#settings) has the rules for
 the directory lists.
 
+### `voice`
+
+The [voice plugin](/reference/built-in-plugins/voice/)'s entry: what you speak and
+how the key records. It is user-only.
+
+```jsonc
+{
+  "voice": { "language": "de-DE", "record": "hold" }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `language` | string | `"en"` | `en` for the English model. A [locale](/reference/built-in-plugins/voice/#languages) or `auto` for the multilingual one. |
+| `record` | string | `"toggle"` | `toggle` starts and stops with a press of the `dictate` key. `hold` records while it is held. |
+| `max_recording_s` | integer | `300` | The longest one recording runs, in seconds, from 1. |
+
+An absent key or `null` uses the default. Any other key, or a value a key does not
+take, is an error naming it.
+
 ### `hooks`
 
 Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`
@@ -1348,7 +1369,7 @@ left out below except where shown for the host-owned keys they still accept.
     }
   },
 
-  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, and
+  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, `voice`, and
   // `worktree` are the default-build plugins with settings of their own; see their own sections above.
   // `skills` also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of
   // `agents`, are computed from the environment (home directory, `SERVO_HOME`) rather than a fixed
@@ -1393,6 +1414,11 @@ left out below except where shown for the host-owned keys they still accept.
   },
   "jobs": {
     "max_log_bytes": 52428800
+  },
+  "voice": {
+    "language": "en",
+    "record": "toggle",
+    "max_recording_s": 300
   },
   "agents": {
     "max_depth": 2,

@@ -58,12 +58,9 @@ Both stream, and both write punctuation and capitals.
 
 <a id="the-trial"></a>
 
-### The runtime is not chosen yet
+### NeMo-Speech.cpp, if its numbers hold
 
-Two candidates, and a trial decides:
-
-`parakeet-rs` is out. Its author publishes these models at full precision only, which is over the
-download limit, and the smaller conversions are other people's uploads.
+There were two candidates:
 
 | | [`parakeet-rs`](https://crates.io/crates/parakeet-rs) | NVIDIA's `NeMo-Speech.cpp` |
 |---|---|---|
@@ -71,6 +68,14 @@ download limit, and the smaller conversions are other people's uploads.
 | Model files | Converted by the crate's author | Published by NVIDIA |
 | Download | about 2.5 GB | about 0.7 GB |
 | Fit | Links in, so the helper is `servo` itself; needs a native library with the default backend | A second program to ship |
+
+`parakeet-rs` is out. Its author publishes these models at full precision only, which is over the
+download limit, and the smaller conversions are other people's uploads.
+
+NeMo-Speech.cpp is a second program, and Servo does not ship it. The first use downloads NVIDIA's release
+archive beside the model, checked against a hash fixed in the build, which the owner approved on
+2026-12-25. Its C library is not linked, because the workspace forbids `unsafe`, and the static Linux build
+passes without it.
 
 The trial runs on the owner's Mac, on 50 dictated coding prompts, which are full of names and
 symbols. A runtime passes when it meets all of these:
@@ -82,8 +87,7 @@ symbols. A runtime passes when it meets all of these:
 | Download | At most 1 GB |
 | Words wrong, names and symbols left out | At most 10% |
 
-The owner decides if none passes. It also checks the static Linux build, and whether the multilingual
-model is as good at English. If it is, one model serves every language.
+The owner decides if it does not pass. It also checks whether the multilingual model is as good at English. If it is, one model serves every language.
 
 ## Alternatives Considered
 

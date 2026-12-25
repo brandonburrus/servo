@@ -17,6 +17,7 @@ members = [
   "plugins/secrets",
   "plugins/skills",
   "plugins/tui",
+  "plugins/voice",
   "plugins/worktree",
   "sdk",
   "testing/e2e",
@@ -57,6 +58,7 @@ servo-agent-plugin-mcp = { path = "plugins/mcp", version = "0.12.0" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.12.0" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.12.0" }
 servo-agent-plugin-skills = { path = "plugins/skills", version = "0.12.0" }
+servo-agent-plugin-voice = { path = "plugins/voice", version = "0.12.0" }
 servo-agent-plugin-worktree = { path = "plugins/worktree", version = "0.12.0" }
 
 # Only the crates below are third-party so far. Everything else the harness
@@ -95,7 +97,11 @@ boon = "0.6"
 # the drawing, and the two are versioned together: `ratatui`'s backend and the
 # event reader must be the same `crossterm` or a resize arrives twice.
 crossterm = { version = "0.29", default-features = false, features = ["events", "event-stream"] }
+# The microphone on macOS, for voice input. Linux does not build it.
+cpal = { version = "0.18", default-features = false }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+# Unpacks the speech program that voice input downloads.
+flate2 = "1"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 proptest = "1"
 # The dispatcher token is 256 bits from the operating system's generator. A token
@@ -211,6 +217,7 @@ serde-saphyr = { version = "3", default-features = false, features = ["deseriali
 # testing it means a pty, and a pty needs `openpty`, which needs `unsafe`. The
 # crate keeps that `unsafe`, so the workspace's ban still holds.
 portable-pty = "0.9"
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 tokio = { version = "1", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
@@ -230,6 +237,8 @@ rmcp = { version = "=3.16.0", default-features = false, features = [
 # rmcp no longer carries. It is the parser rmcp itself uses.
 sse-stream = "0.2"
 # Absolute URLs for MCP endpoints and OAuth redirects.
+# Voice input talks to the speech program over its WebSocket.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
 url = "2"
 
 [workspace.lints.rust]

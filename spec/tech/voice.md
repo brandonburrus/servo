@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Voice input
-description: "The planned voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior."
+description: "The voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior."
 tags: [spec, tech, plugins, voice]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Voice input
 
-**Status**: Approved by the owner on 2026-12-22. The prompt field's side is built, the plugin is not · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Built, and not yet tried with the real model and a real microphone · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F128`) · **Decisions**: [ADR-0055](../adr/0055-local-voice-input.md)
 
 The `voice` plugin turns speech into text in the prompt field. It runs on the owner's
@@ -71,23 +71,30 @@ is changed in the keybinds file like any other.
 
 ## The model
 
-- **Its size and needs depend on the runtime**, which the
-  [trial](../adr/0055-local-voice-input.md#the-trial) chooses. The owner approves those numbers
-  when it is done.
-- Nothing is downloaded until the first use. Servo then names the model, its size, its
-  source, and its license, and asks. Declining leaves voice off and asks again next time.
+- **NVIDIA's own program runs it**, `nemo-speech` from NeMo-Speech.cpp 0.4.0. Servo downloads the
+  release archive for the machine, 7 to 9 MB, beside the model, 700 or 742 MB. The owner approved that
+  on 2026-12-25, and approves the speed and memory when the
+  [trial](../adr/0055-local-voice-input.md#the-trial) has measured them.
+- Nothing is downloaded until the first use. Servo then names both files, their sizes, their
+  sources, and their licenses, and asks. Declining leaves voice off and asks again next time. The
+  download runs beside the session, and a status shows how far it is.
 - The files go to `<servo home>/models/voice/`. Each comes from a revision fixed in the build, is
   written under a temporary name, checked against a SHA-256 also fixed in the build, and only then
   renamed. A failed check deletes it. One terminal downloads at a time, and another waits for it.
 - An interrupted download resumes or restarts and never leaves a file that looks complete.
-- **Recording and recognition run in a helper process**, which sends the terminal only text. It ends
+- **Recording and recognition run in a helper process**, which sends the terminal only text. The helper is
+  `servo` itself, started under the name `servo-voice`. It starts `nemo-speech serve` on a free loopback
+  port with an empty environment and a random key for that start, and streams audio to it over a
+  WebSocket. The two end together, in one process group. The helper ends
   after 5 minutes without a recording, which gives all of its memory back, and at once when the
   terminal goes away. One that stops answering for 5 seconds is killed. One runs at a time on a
   machine, and a second terminal is told that voice is in use.
-- `servo storage` lists the files, and [trimming](storage.md) never removes them. `servo voice rm`
-  does. It is built into the CLI, since plugins do not add verbs
+- The planned `servo storage` lists the files, and [trimming](storage.md) never removes them.
+  `servo voice rm` does. It is built into the CLI, since plugins do not add verbs
   ([ADR-0051](../adr/0051-stop-kind-and-plugin-cli-verbs.md)). It and the helper are refused from a `bash`
   call.
+- **The microphone** is opened through CoreAudio on macOS. On Linux the helper runs `parecord`, or `arecord`
+  without it, because linking ALSA would break the static build.
 
 ## Privacy
 
@@ -107,6 +114,7 @@ Each case says what happened and what to do, and leaves the prompt field as it w
 | Case | What the owner is told |
 |---|---|
 | No microphone, as in a terminal over SSH | Voice needs a microphone on the machine the terminal runs on |
+| Neither `parecord` nor `arecord` on Linux | Which packages have them |
 | macOS refused access, which records only silence | After 3 seconds of complete silence: which terminal app may need the permission, and where to grant it |
 | No network for the first download | The model is not installed, and how to retry |
 | Recognition falls behind speech | A warning; recording continues and the text catches up |

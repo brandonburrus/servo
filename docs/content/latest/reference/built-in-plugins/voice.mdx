@@ -1,0 +1,109 @@
+---
+title: Voice
+description: "The voice built-in plugin: speech recognized on your machine and written in the prompt field, its settings, downloads, and privacy."
+order: 32
+---
+
+`voice` turns speech into text in the prompt field. It recognizes speech on your
+machine and never sends a message. The default build links the plugin. Setting
+`voice.disabled: true` in user config removes it.
+
+For a walkthrough, see [Voice Input](/docs/use/voice/).
+
+## Contributions
+
+- The [`/voice`](/reference/slash-commands/voice/) slash command.
+- A [dictation source](/reference/plugin-sdk/dictation/), which the terminal's
+  `dictate` key (`Ctrl+T`) records from.
+- A status above the prompt while the model downloads.
+
+It adds no hooks, prompt blocks, or commands for the model.
+
+## Settings
+
+```jsonc title="~/.servo/config.json"
+{
+  "voice": {
+    "language": "en",
+    "record": "toggle",
+    "max_recording_s": 300
+  }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `language` | string | `"en"` | What you speak. `en` uses the English model. A locale from [the list below](#languages), or `auto` to detect the language, uses the multilingual one. |
+| `record` | string | `"toggle"` | `toggle` starts a recording with one press of the key and stops it with the next. `hold` records while the key is held, in a terminal that reports when it is let go. |
+| `max_recording_s` | integer | `300` | The longest one recording runs, in seconds, from 1. |
+
+All three are user-only: a project `.servo.json` that sets one is an error. An
+unknown key or a value a key does not take is an error too, naming the key.
+
+`record` applies to the key. `/voice` always starts or stops. A press shorter than
+0.3 seconds with `hold` records nothing.
+
+## Languages
+
+The multilingual model transcribes these locales:
+
+`ar-AR`, `bg-BG`, `cs-CZ`, `da-DK`, `de-DE`, `en-GB`, `en-US`, `es-ES`, `es-US`,
+`et-EE`, `fi-FI`, `fr-CA`, `fr-FR`, `hi-IN`, `hr-HR`, `hu-HU`, `it-IT`, `ja-JP`,
+`ko-KR`, `nb-NO`, `nl-NL`, `pl-PL`, `pt-BR`, `pt-PT`, `ro-RO`, `ru-RU`, `sk-SK`,
+`sv-SE`, `tr-TR`, `uk-UA`, `vi-VN`, and `zh-CN`.
+
+## Downloads
+
+Nothing is downloaded until you agree to it in a session. Servo names each file,
+its size, its source, and its license, and asks.
+
+| File | Size | Source | License |
+|---|---|---|---|
+| English model, `nemotron-speech-streaming-en-0.6b` | 700 MB | `huggingface.co/nvidia` | NVIDIA Open Model License |
+| Multilingual model, `nemotron-3.5-asr-streaming-0.6b` | 742 MB | `huggingface.co/nvidia` | OpenMDW-1.1 |
+| NeMo-Speech.cpp 0.4.0, the program that runs either | 7 to 9 MB | `github.com/NVIDIA` | Apache-2.0 |
+
+They are kept in `~/.servo/models/voice/`, or under `SERVO_HOME` when it is set.
+Each build of Servo accepts exactly one version of each file: it checks the
+SHA-256 of what arrived and deletes a file that differs. A download that was cut
+off resumes, and only one terminal downloads at a time.
+
+[`servo voice rm`](/reference/commands/voice/) deletes them.
+
+## How it runs
+
+Recording and recognition run in a process of their own, which sends the terminal
+only text. That process starts NVIDIA's program, which listens on the loopback
+address behind a key made for each start.
+
+Both start with the first recording. They end after 5 minutes without a recording,
+or when the terminal closes, which gives back the memory the model takes. One
+terminal can record at a time.
+
+macOS records through the system's default input device. Linux records through
+`parecord`, or `arecord` when `parecord` is not installed.
+
+## Privacy
+
+- Audio stays in memory while it is recognized and is then dropped. It is not
+  written to disk, logged, or sent.
+- The text is ordinary prompt text. It reaches the model and the session log when
+  you send it, with the same redaction as typed text.
+- The microphone opens only when you press the key or run `/voice`. The model is
+  not told about either, and `servo voice` is refused from its `bash` tool.
+- macOS gives the microphone to your terminal app, and so to everything that runs
+  in it. A sandboxed command cannot record. A command that runs outside the
+  sandbox, a hook, or an MCP server may be able to.
+
+## Limits
+
+- `servo run` has no voice input.
+- Over SSH, the microphone would have to be on the remote machine.
+- A build without the `voice` Cargo feature leaves the plugin out.
+
+## Related
+
+- [Voice Input](/docs/use/voice/)
+- [`/voice`](/reference/slash-commands/voice/)
+- [`servo voice`](/reference/commands/voice/)
+- [Dictation](/reference/plugin-sdk/dictation/)
