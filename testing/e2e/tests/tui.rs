@@ -7583,7 +7583,7 @@ fn a_theme_chosen_by_name_repaints_the_page_and_is_saved() {
     let mock = Mock::start(Vec::new());
     let mut surface = start_truecolor(scratch.path(), &mock);
     surface.wait_for(SETTLED);
-    surface.wait_for_paint("48;2;32;29;38");
+    surface.wait_for_paint("48;2;23;21;28");
 
     surface.type_at("/theme light-high-contrast\r");
     surface.wait_for("The theme is now light-high-contrast");
@@ -7625,7 +7625,7 @@ fn an_unknown_theme_name_is_refused_and_nothing_is_written() {
     let mock = Mock::start(Vec::new());
     let mut surface = start_truecolor(scratch.path(), &mock);
     surface.wait_for(SETTLED);
-    surface.wait_for_paint("48;2;32;29;38");
+    surface.wait_for_paint("48;2;23;21;28");
     surface.raw.clear();
 
     surface.type_at("/theme solarized\r");
@@ -7660,7 +7660,7 @@ fn the_theme_list_previews_a_row_and_backing_out_restores_the_page() {
 
     surface.raw.clear();
     surface.type_at("\u{3}");
-    surface.wait_for_paint("48;2;32;29;38");
+    surface.wait_for_paint("48;2;23;21;28");
     surface.wait_until_gone("Enter Choose");
     assert!(
         !scratch.path().join(".servo/config.json").exists(),
