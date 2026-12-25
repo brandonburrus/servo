@@ -12,7 +12,8 @@ pub(crate) struct Context {
     pub provider: String,
     /// The api the encoder speaks.
     pub api: String,
-    /// The configured prefix, before the dialect's own path.
+    /// The configured prefix, before the dialect's own path, without the userinfo,
+    /// query, and fragment that can hold credentials.
     pub base_url: String,
     /// Where the key is read from: a variable or a keychain secret name.
     pub key: KeyHint,
