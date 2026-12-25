@@ -2,9 +2,9 @@
 //!
 //! The operations are shared with the terminal surface's `/config`, which reaches
 //! them through the session manager, so both surfaces refuse, validate, and
-//! report the same way. Only the user file is read or written: a project's
-//! `.servo.json` is never touched, and `-c` and the environment are not shown,
-//! because this is the file a `set` changes.
+//! report the same way. Only the user file is read or written, because it is the
+//! file a `set` changes. `--resolved` alone reads more: every layer, `-c` and the
+//! environment among them, to say what is in force here and what set it.
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write as _};
@@ -12,25 +12,52 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
 use serde_json::Value;
-use servo_agent_core::{ConfigKeyOwner, Sources};
+use servo_agent_core::{
+    ConfigKeyOwner, ConfigLayerRule, ConfigOverride, LoadedConfig, ProjectTrustGate,
+    ResolvedSetting, Sources,
+};
 use servo_agent_sdk::{ConfigApply, ConfigChange, ConfigEntry, PluginToggle};
 
 use crate::app;
 use crate::args::{ConfigArgs, Fail};
 use crate::out::Out;
 use crate::plugins;
+use crate::table::printable_json;
+use crate::verbs::Needs;
 
 /// What `servo config edit` opens when there is no config file yet: the line naming
 /// the schema an editor checks it against, as core's writers start a new file.
 const NEW_CONFIG_FILE: &str = "{\n  \"$schema\": \"https://getservo.dev/config.json\"\n}\n";
 
+/// The plugin keys whose plugin reads each file on its own, so that the merged value
+/// is one no plugin uses: an MCP server is one file's whole, and every file's hooks run.
+const LAYER_RULES: &[ConfigLayerRule] = &[
+    ConfigLayerRule::NearestWhole(&["mcp", "servers"]),
+    ConfigLayerRule::Together(&["hooks", "handlers"]),
+];
+
 /// Run one `servo config` command and return the exit code.
-pub(crate) fn run(args: ConfigArgs) -> Result<u8, Fail> {
+pub(crate) fn run(
+    args: ConfigArgs,
+    needs: Needs,
+    overrides: &[ConfigOverride],
+) -> Result<u8, Fail> {
+    match args {
+        ConfigArgs::Get {
+            key,
+            resolved: true,
+        } => return get_resolved(&app::sources_for(needs, overrides)?, &key),
+        ConfigArgs::List {
+            json,
+            resolved: true,
+        } => return list_resolved(&app::sources_for(needs, overrides)?, json),
+        _ => {}
+    }
     let sources = Sources::from_process()?;
     let toggle = |id: &str, enabled: bool| plugins::toggle(id, enabled);
     let mut out = Out::stdout();
     match args {
-        ConfigArgs::Get { key } => Ok(match get(&sources, &key)? {
+        ConfigArgs::Get { key, .. } => Ok(match get(&sources, &key)? {
             Some(value) => {
                 out.line(plain(&value))?;
                 0
@@ -39,7 +66,7 @@ pub(crate) fn run(args: ConfigArgs) -> Result<u8, Fail> {
             // a script reads the exit code.
             None => 1,
         }),
-        ConfigArgs::List { json } => {
+        ConfigArgs::List { json, .. } => {
             let entries = entries(&sources)?;
             if json {
                 for entry in &entries {
@@ -81,6 +108,111 @@ pub(crate) fn run(args: ConfigArgs) -> Result<u8, Fail> {
             Ok(0)
         }
     }
+}
+
+/// Every setting the layers `sources` names come to, and what was left out of them
+/// until its project is trusted.
+fn resolved(sources: &Sources) -> Result<(Vec<ResolvedSetting>, Vec<ProjectTrustGate>), Fail> {
+    let loaded = LoadedConfig::read(sources)?;
+    let settings = loaded.resolved_settings(LAYER_RULES);
+    Ok((settings, loaded.skipped().to_vec()))
+}
+
+/// `servo config ls --resolved`.
+fn list_resolved(sources: &Sources, json: bool) -> Result<u8, Fail> {
+    let (settings, skipped) = resolved(sources)?;
+    let mut out = Out::stdout();
+    if json {
+        for setting in &settings {
+            out.line(printable_json(resolved_json(setting).to_string()))?;
+            if out.is_closed() {
+                break;
+            }
+        }
+    } else if settings.is_empty() {
+        out.line("No file, variable, or -c sets a key here")?;
+    } else {
+        out.text(resolved_table(&settings))?;
+    }
+    for gate in &skipped {
+        eprintln!(
+            "{}",
+            crate::style::hint(format_args!(
+                "run servo trust grant in {} to put its settings in force",
+                gate.root()
+            ))
+        );
+    }
+    Ok(0)
+}
+
+/// `servo config get --resolved <key>`: the value alone on stdout, for a script, and
+/// what set it on stderr.
+fn get_resolved(sources: &Sources, key: &str) -> Result<u8, Fail> {
+    let key = servo_agent_core::parse_config_key(key)?;
+    let (settings, _) = resolved(sources)?;
+    let value = servo_agent_core::resolved_config_value(&settings, &key);
+    let about: Vec<&ResolvedSetting> = settings
+        .iter()
+        .filter(|setting| setting.key.starts_with(&key))
+        .collect();
+    if about.is_empty() {
+        locate(&key)?;
+    }
+    if let Some(value) = &value {
+        Out::stdout().line(plain(value))?;
+    }
+    for source in sources_of(&about) {
+        eprintln!("{}", crate::style::stderr(source));
+    }
+    Ok(u8::from(value.is_none()))
+}
+
+/// What set `settings`, a line for each source.
+fn sources_of(settings: &[&ResolvedSetting]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for waits in [false, true] {
+        for setting in settings.iter().filter(|it| it.waits_for_trust == waits) {
+            let line = match waits {
+                false => format!("Set by {}", setting.source),
+                true => format!("Waits for trust: {}", setting.source),
+            };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    lines
+}
+
+fn resolved_json(setting: &ResolvedSetting) -> Value {
+    serde_json::json!({
+        "key": servo_agent_core::config_key_text(&setting.key),
+        "value": setting.value,
+        "source": setting.source,
+        "waits_for_trust": setting.waits_for_trust,
+    })
+}
+
+/// The value comes last, because it can be long and nothing is aligned after it.
+fn resolved_table(settings: &[ResolvedSetting]) -> String {
+    let source = |setting: &ResolvedSetting| match setting.waits_for_trust {
+        true => format!("{} (waits for trust)", setting.source),
+        false => setting.source.clone(),
+    };
+    crate::table::render(
+        ["KEY", "SOURCE", "VALUE"].map(str::to_owned).to_vec(),
+        settings
+            .iter()
+            .map(|setting| {
+                vec![
+                    servo_agent_core::config_key_text(&setting.key),
+                    source(setting),
+                    setting.value.to_string(),
+                ]
+            })
+            .collect(),
+    )
 }
 
 /// Every leaf the user config sets, in key order.

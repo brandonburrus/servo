@@ -8,6 +8,9 @@
   `SKILL.md` ([roadmap](roadmap/open/e05-plugins.md)).
 - Goals (`F175`) and loops (`F176`) are no longer deferred. The owner wants each as a feature of its own, at a low
   priority. Neither has a design yet ([roadmap](roadmap/open/e05-plugins.md)).
+- Administration from the shell (`F170`) is delivered, with `servo config ls|get --resolved`, `servo mcp logout`,
+  `servo mcp add-json`, and `servo session ls --limit` ([commands](tech/surfaces.md#cli-surface)). A resolved listing shows
+  permissions, MCP servers, and hooks as they are applied, which is not how the layers merge.
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
   permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
   `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every
