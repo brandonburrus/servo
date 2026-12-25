@@ -91,8 +91,8 @@ protected path is still denied, then deduplicated. The current command's own
 session directory is readable after the protected denies, except its host-owned
 state (`blobs`, `outputs`, `bin`, `run`, `jobs`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
-`dropped.tmp`, `reaped`, `reaped.tmp`, and `unsaved`), which stays
-write-denied.
+`dropped.tmp`, `reaped`, `reaped.tmp`, `unsaved`, and `storage.json`), which
+stays write-denied.
 
 The whole Servo home is write-denied except that private session scratch and the
 session's own worktree, so `cache` (the models.dev prices a cost limit is

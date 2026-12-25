@@ -2811,6 +2811,7 @@ fn layout_separates_user_home_from_servo_home() {
         "reaped",
         "reaped.tmp",
         "unsaved",
+        "storage.json",
     ] {
         let path = canonical(&session).join(name);
         assert!(

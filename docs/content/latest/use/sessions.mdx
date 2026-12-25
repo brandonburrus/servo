@@ -197,6 +197,38 @@ jobs that were still running are checked on resume. See
 [How Sessions Remember](/docs/understand/sessions-and-memory/) for the full
 behavior.
 
+## Limit what sessions take on disk
+
+Servo keeps your conversations for good. The files around them can go: restore
+points for `/undo`, long command output, and logs of background jobs. Servo
+removes those from sessions you have not used for 30 days, and sooner when all
+sessions together take more than 16 GiB.
+
+See what is stored, and what goes next:
+
+```sh
+servo storage
+```
+
+A session without those files still resumes, but `/undo` cannot go back past what
+was removed. Keep everything of a session you may want to undo later:
+
+```sh
+servo session keep <id>
+```
+
+Change the limit or the age in your own config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": { "storage": { "limit": "40GiB", "trim_after_days": 90 } }
+}
+```
+
+Set `"over_limit": "warn"` there and Servo removes nothing by itself. It tells you
+when the sessions pass the limit, and you decide with
+[`servo storage trim`](/reference/commands/storage/#servo-storage-trim).
+
 ## Inspect what the model saw
 
 `servo session inspect` shows the prompt Servo assembled and the requests it
@@ -221,6 +253,8 @@ and output field.
 - Inside Servo, `/resume` switches sessions and `/fork` branches the one you are
   in.
 - `/model` and `/effort` change the model for the conversation that follows.
+- `servo storage` shows what sessions take on disk, and `servo session keep <id>`
+  protects one from the cleanup.
 - `servo session inspect` shows the prompt and the recorded requests.
 
 ## Next

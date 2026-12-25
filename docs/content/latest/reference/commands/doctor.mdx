@@ -7,7 +7,7 @@ order: 51
 `servo doctor` answers what this installation is and what environment it runs
 in. It checks the executable, every configuration layer it can read, plugin
 registration, credential sources, project trust, permission entries, terminal
-capability, Git, and the local diagnostic log. It is read-only: it never changes
+capability, Git, storage, and the local diagnostic log. It is read-only: it never changes
 a file, starts a session or executor, enters raw terminal mode, or makes a
 network request.
 
@@ -49,6 +49,7 @@ Checks always run in this fixed order:
 | `permissions` | The [permission](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs) mode a new session here starts in, and how many command and file entries apply, a project's included. Warns when there are file entries and `sandbox.mode` is `none`, because they are then checked only in the words of a command. Skips when configuration could not be loaded. JSON data has `mode`, `command_entries`, `file_entries`, and `files_enforced`. |
 | `terminal` | Read-only TTY state for stdin, stdout, and stderr; whether color is disabled by `NO_COLOR` or `TERM=dumb`; truecolor support from `COLORTERM`; and the terminal size when available. Piped output or missing capability is informational and never fails the check. Doctor does not enter raw mode or change terminal settings. |
 | `git` | `git --version` and the repository root from `git rev-parse --show-toplevel`, using bounded noninteractive probes. A working Git pass reports the version and says when the directory is not inside a repository. A missing or broken Git fails inside a repository and warns outside one; a repository that cannot be read fails. |
+| `storage` | What stored sessions take against [`session.storage.limit`](/reference/configuration/config-json/#session), and the free space on their disk. Warns when removing everything that may be removed would still leave them over the limit, when less than 1 GiB is free, or when `session.storage.trim` lists an unknown name. Skips when configuration could not be loaded. JSON data has `total_bytes`, `limit_bytes`, `free_bytes`, and `least_bytes`. |
 | `log` | The active diagnostic log path, current byte size (zero when the file is absent), and the next local-midnight rotation as an RFC 3339 UTC timestamp. It resolves `<servo_home>/logs/servo.log`, where `SERVO_HOME` overrides `~/.servo`. It fails only when the Servo home cannot be resolved. It never creates the directory or log file and never initializes the logger. |
 
 ## Human output
@@ -69,6 +70,7 @@ trust        PASS  project at /repo is trusted
 permissions  PASS  mode all, 2 command entries, 1 file entry
 terminal     PASS  stdin pipe, stdout pipe (color off), stderr pipe; no truecolor; size unavailable
 git          PASS  Git 2.47.1; repository at /repo
+storage      PASS  stored sessions take 1.8 GiB of 16 GiB; 212 GiB free on the disk
 log          PASS  active log /home/you/.servo/logs/servo.log is 0 bytes; next rotation at 2026-12-21T07:00:00.000Z
 ```
 

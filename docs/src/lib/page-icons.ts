@@ -58,6 +58,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/commands': 'square-code',
   'reference/commands/run': 'play',
   'reference/commands/session': 'message-circle-code',
+  'reference/commands/storage': 'file-database',
   'reference/commands/plugin': 'plug',
   'reference/commands/sandbox': 'scan-box',
   'reference/commands/completions': 'command',
