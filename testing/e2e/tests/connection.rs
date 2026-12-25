@@ -316,6 +316,27 @@ async fn a_client_that_joins_in_the_middle_of_a_command_sees_its_output() {
     }
 }
 
+/// A surface in another process is told why a plugin ended the turn, in its events and in
+/// the state, and never a credential the plugin quoted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_in_a_plugins_stop_reason_does_not_cross_the_connection() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![says("never asked")]);
+    let host = Host::start(scratch.path(), &mock, &[]);
+    let mut surface = host.join().await;
+    surface.open(Open::default()).await;
+
+    surface.send("fixture-quote").await;
+    surface.turns(1).await;
+    let moment = surface.open(Open::default()).await;
+
+    let events = serde_json::to_string(&surface.seen).expect("they serialize");
+    assert!(events.contains("the request holds "), "{events}");
+    assert!(!events.contains("scenario-key"), "{events}");
+    let moment = format!("{moment:?} {:?}", surface.state);
+    assert!(!moment.contains("scenario-key"), "{moment}");
+}
+
 /// The first question somebody asked, among `events`.
 fn question(events: &[Event]) -> Option<QuestionId> {
     events.iter().find_map(|event| match &event.payload {

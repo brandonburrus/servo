@@ -147,7 +147,10 @@ impl SlashCommand for AgentsSlash {
         };
         match answered {
             Ok(said) if lists && said != NONE => services.print(&said),
-            Ok(said) => services.notice(NoticeKind::Feedback, &said),
+            Ok(said) => {
+                services.done();
+                services.notice(NoticeKind::Feedback, &said);
+            }
             Err(error) => {
                 services.notice(NoticeKind::Feedback, &session.redact_text(error.message()));
             }

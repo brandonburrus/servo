@@ -288,9 +288,11 @@ servo -c model.default=openai/gpt-5-mini
 - It takes the same key and value syntax as `servo config set`, split at the
   first `=` that is not inside a quoted or bracketed segment. It is repeatable;
   overrides apply in the order given.
-- It applies to every config read in that process, including child sessions it
+- It applies to every config read in that session, including child sessions it
   runs in-process and `/reload`. It is never written to a file, and the commands
   a session runs do not inherit it.
+- It counts from the start of a session. When `servo -c ... -r` joins one that is running, it
+  changes nothing there, and a warning says so.
 - It sits above the environment and below the dedicated flags (`-m`/`--model`,
   `--bash-verbosity`, `--effort` /`--thinking`, `--approve`, `--permissions`). A `-c` of a key
   beats the environment variable for that key: `-c model.default=...` beats

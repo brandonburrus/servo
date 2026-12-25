@@ -7,6 +7,7 @@
 //! asks after the surface was left.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+use servo_agent_sdk::PageDetail;
 use tokio::sync::{mpsc, oneshot};
 
 use super::vim::Field;
@@ -35,7 +36,7 @@ pub(crate) enum Shown {
     },
     Page {
         pager: Pager,
-        heard: oneshot::Sender<()>,
+        heard: mpsc::UnboundedSender<Reading>,
     },
     Keybinds {
         editor: Box<Editor>,
@@ -54,6 +55,14 @@ pub(crate) enum Row {
     Taken(usize),
 }
 
+/// What the keys came to in a page.
+#[derive(Debug)]
+pub(crate) enum Reading {
+    /// A row was opened, whose detail the page has yet to be given.
+    Opened(usize, PageDetail),
+    Closed,
+}
+
 /// The line the person is writing, and where they are in the history with it.
 #[derive(Default)]
 pub(crate) struct Aside {
@@ -62,13 +71,20 @@ pub(crate) struct Aside {
     unsent: Option<Draft>,
 }
 
+impl Aside {
+    pub(super) fn draft(&self) -> Draft {
+        self.input.draft()
+    }
+}
+
 impl Shown {
     /// Whether nothing waits for it any more, the command that put it up being gone.
     fn abandoned(&self) -> bool {
         match self {
             Self::List { heard, .. } => heard.is_closed(),
             Self::Ask { heard, .. } => heard.is_closed(),
-            Self::Page { heard, .. } | Self::Keybinds { heard, .. } => heard.is_closed(),
+            Self::Page { heard, .. } => heard.is_closed(),
+            Self::Keybinds { heard, .. } => heard.is_closed(),
         }
     }
 }
@@ -146,7 +162,7 @@ impl App {
         out
     }
 
-    fn trade_field(&mut self, aside: &mut Aside) {
+    pub(super) fn trade_field(&mut self, aside: &mut Aside) {
         std::mem::swap(&mut self.input, &mut aside.input);
         std::mem::swap(&mut self.unsent, &mut aside.unsent);
         let walk = std::mem::take(&mut aside.walk);
@@ -203,11 +219,13 @@ impl App {
                 None => {}
             },
             Shown::Ask { .. } => self.ask_key(keymap, key),
-            Shown::Page { pager, .. } => {
-                if pager.key(keymap, *key) != Control::Stay {
-                    self.close_read();
+            Shown::Page { pager, heard } => match pager.key(keymap, *key) {
+                Control::Stay => {}
+                Control::Open(row, detail) => {
+                    let _ = heard.send(Reading::Opened(row, detail));
                 }
-            }
+                Control::Close => self.close_read(),
+            },
             Shown::Keybinds { editor, typing, .. } => {
                 let settled = up.standing.settled();
                 match keymap.startup(key) {
@@ -270,9 +288,21 @@ impl App {
 
     /// Close what is read rather than answered, and say that the person did.
     fn close_read(&mut self) {
-        if let Some(Shown::Page { heard, .. } | Shown::Keybinds { heard, .. }) = self.close_modal()
-        {
-            let _ = heard.send(());
+        match self.close_modal() {
+            Some(Shown::Page { heard, .. }) => {
+                let _ = heard.send(Reading::Closed);
+            }
+            Some(Shown::Keybinds { heard, .. }) => {
+                let _ = heard.send(());
+            }
+            _ => {}
+        }
+    }
+
+    /// Give the page that is up the `text` behind its `row`.
+    pub(crate) fn page_read(&mut self, row: usize, text: &str) {
+        if let Some(Shown::Page { pager, .. }) = self.modal.as_mut().map(|up| &mut up.shown) {
+            pager.read(row, text);
         }
     }
 

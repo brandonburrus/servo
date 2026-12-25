@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     AgentClosed, Answer, Aside, Call, CancelSlash, CloseAside, ForAgent, Hello, INVALID_PARAMS,
-    INVALID_REQUEST, Interrupt, PROTOCOL, Print, Progress, ShowPage, State, Stop, Tell,
+    INVALID_REQUEST, Interrupt, PROTOCOL, Print, Progress, RunSlash, ShowPage, State, Stop, Tell,
     UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
@@ -23,7 +23,9 @@ use tokio::net::UnixStream;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::agents::About;
-use super::wire::{self, Lane, Outbound, Reader, encode_call, encode_refusal, encode_reply};
+use super::wire::{
+    self, Lane, Outbound, Pushed, Reader, encode_call, encode_refusal, encode_reply,
+};
 use crate::socket;
 
 /// The most one message from a host may hold. A host sends its own log, which it
@@ -35,7 +37,8 @@ const UNREAD_MOST: usize = 8 * 1024 * 1024;
 /// How long a host has to answer the greeting.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-type Answered = std::result::Result<Box<RawValue>, RpcError>;
+/// An answer, and how many things the host had said by then.
+type Answered = (u64, std::result::Result<Box<RawValue>, RpcError>);
 
 /// A connection to a session's host. A clone is the same connection, which closes when
 /// every clone and its [`FromHost`] are gone.
@@ -48,8 +51,14 @@ struct Inner {
     out: Outbound,
     next: AtomicU64,
     /// Calls the host has not answered, or `None` once the connection is lost.
-    waiting: Mutex<Option<HashMap<u64, oneshot::Sender<Answered>>>>,
+    waiting: Mutex<Option<HashMap<u64, Waiting>>>,
     unread: Arc<Unread>,
+}
+
+/// A call the host has not answered.
+struct Waiting {
+    method: &'static str,
+    answer: oneshot::Sender<Answered>,
 }
 
 /// What the host said and the surface has not taken.
@@ -149,7 +158,11 @@ pub enum HostSaid {
     Ask(AskParams, Answering<AskParams>),
     Pick(PickParams, Answering<PickParams>),
     Page(ShowPage, Answering<ShowPage>),
+    /// The slash command this surface runs asks it to show another session.
     Switch(SwitchTo, Answering<SwitchTo>),
+    /// Another session took the place of this one, and the surface is to go to that. The
+    /// host asks for it as a command does, and only while this surface runs none.
+    Moved(SwitchTo, Answering<SwitchTo>),
 }
 
 /// The host's wait for one answer. Dropping it tells the host there will be none.
@@ -195,7 +208,39 @@ impl<C: Call> Drop for Answering<C> {
 }
 
 impl Client {
-    /// Connect to the host that listens at `socket`, and greet it.
+    /// Reach the host that is said to be process `pid` of the Servo home `home` and to
+    /// listen at `socket`, and tell it nothing yet.
+    ///
+    /// Any program of the owner can write the file that says so. Whoever connects sends
+    /// what the owner types, so it makes sure first that this is where a host of that home
+    /// listens, and that this process does. When it is not, the error is
+    /// [`Error::Invalid`], and asking again changes nothing. Any other error is of a host
+    /// that may just have ended.
+    pub async fn dial(home: &Path, socket: &Path, pid: u32) -> Result<UnixStream> {
+        let lost = |error| {
+            Error::Other(format!(
+                "the session's process {pid} could not be reached: {error}"
+            ))
+        };
+        let folder = socket.parent().unwrap_or(Path::new("")).canonicalize();
+        socket::check_socket_dir(home, &folder.map_err(lost)?).map_err(|why| {
+            Error::Invalid(format!(
+                "its process {pid} is said to listen in a folder that is not Servo's own: {why}"
+            ))
+        })?;
+        let stream = UnixStream::connect(socket).await.map_err(lost)?;
+        let peer = stream.peer_cred().map_err(lost)?;
+        let listens = peer.pid().map(i32::cast_unsigned);
+        if peer.uid() != socket::uid() || listens != Some(pid) {
+            let who = listens.map_or("another process".to_owned(), |it| format!("process {it}"));
+            return Err(Error::Invalid(format!(
+                "{who} listens at its socket, and not its own, {pid}"
+            )));
+        }
+        Ok(stream)
+    }
+
+    /// Connect to whoever listens at `socket`, and greet it.
     pub async fn connect(socket: &Path, hello: Hello) -> Result<Connected> {
         let stream = UnixStream::connect(socket).await.map_err(|error| {
             Error::Other(format!(
@@ -233,6 +278,7 @@ impl Client {
             inner: Arc::downgrade(&inner),
             out: out.clone(),
             tell,
+            said: 0,
             unread: Arc::clone(&unread),
             dropped: BTreeMap::new(),
         };
@@ -242,9 +288,14 @@ impl Client {
             futures::pin_mut!(reading, writing);
             tokio::select! {
                 () = &mut reading => {}
-                // Closed by the last clone of the client: the host is told by the
-                // stream ending, once what was queued has been written.
-                _ = &mut writing => {}
+                written = &mut writing => {
+                    // Closed by the last clone of the client: the host is told by the
+                    // stream ending, once what was queued has been written. A host that
+                    // takes nothing any more is gone, and what it said last is still there.
+                    if written.is_err() {
+                        reading.await;
+                    }
+                }
             }
         });
         let client = Self { inner };
@@ -266,51 +317,105 @@ impl Client {
         })
     }
 
+    /// Whether the connection has ended.
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        self.inner.waiting().is_none()
+    }
+
+    /// End the connection without a word, as a terminal that is lost does. What was asked of
+    /// the host before is still on its way, and whoever waits for an answer hears that there
+    /// will be none.
+    pub fn hang_up(&self) {
+        self.inner.out.close();
+        self.inner.waiting().take();
+    }
+
     /// Call the host and wait for its answer.
     ///
     /// The call is sent when this is first polled, and dropping it later does not take
     /// it back.
     pub async fn call<C: Call>(&self, call: C) -> Result<C::Reply> {
+        Ok(self.call_in_place(call).await?.1)
+    }
+
+    /// [`Client::call`], with how many things [`FromHost`] gives before what the host said
+    /// after its answer. Whoever takes those one by one knows by it when what the answer
+    /// is about has been taken too.
+    pub(super) async fn call_in_place<C: Call>(&self, call: C) -> Result<(u64, C::Reply)> {
+        self.begin(call, lane_of::<C>())?.answered().await
+    }
+
+    /// Queue `call` for the host, which is done once this returns.
+    pub(super) fn begin<C: Call>(&self, call: C, lane: Lane) -> Result<Called<C>> {
         let id = self.inner.next.fetch_add(1, Ordering::Relaxed);
         let message = encode_call(id, &call).map_err(|error| {
             Error::Other(format!("{} could not be written: {error}", C::METHOD))
         })?;
         drop(call);
         let (answer, answered) = oneshot::channel();
+        let method = C::METHOD;
         match self.inner.waiting().as_mut() {
-            Some(waiting) => waiting.insert(id, answer),
+            Some(waiting) => waiting.insert(id, Waiting { method, answer }),
             None => return Err(lost()),
         };
         self.inner.unread.read_on.notify_waiters();
-        // What must not wait behind a file that is still going out. It also overtakes a
-        // message long enough to be sent in pieces, and then finds the session without
-        // it. An answer that is itself that long keeps its place.
-        let lane = match C::METHOD {
-            Interrupt::METHOD
-            | Answer::METHOD
-            | CancelSlash::METHOD
-            | CloseAside::METHOD
-            | Stop::METHOD => Lane::Quick,
-            _ => Lane::Ordered,
-        };
-        self.inner.out.push(lane, message);
-        let reply = answered.await.map_err(|_| lost())?.map_err(Error::from)?;
-        serde_json::from_str(reply.get()).map_err(|error| {
-            Error::Decode(format!(
-                "the answer to {} could not be read: {error}",
-                C::METHOD
-            ))
+        Ok(Called {
+            pushed: self.inner.out.push(lane, message),
+            answered,
+            asked: PhantomData,
         })
     }
 }
 
-fn lost() -> Error {
+/// Where a call goes among the others.
+///
+/// Some must not wait behind a file that is still going out. All the same they go behind
+/// what is short: the host has to have the message that an interrupt is for, and the
+/// command that is cancelled. An aside is closed however much of anything is on its way.
+pub(super) fn lane_of<C: Call>() -> Lane {
+    match C::METHOD {
+        Interrupt::METHOD | Answer::METHOD | CancelSlash::METHOD | Stop::METHOD => Lane::PastLong,
+        CloseAside::METHOD => Lane::Quick,
+        _ => Lane::Ordered,
+    }
+}
+
+/// A call that is on its way to the host.
+pub(super) struct Called<C: Call> {
+    pub(super) pushed: Pushed,
+    answered: oneshot::Receiver<Answered>,
+    asked: PhantomData<fn(C)>,
+}
+
+impl<C: Call> Called<C> {
+    /// Wait for the answer, which comes with its place as in [`Client::call_in_place`].
+    pub(super) async fn answered(self) -> Result<(u64, C::Reply)> {
+        let (place, reply) = self.answered.await.map_err(|_| lost())?;
+        let reply = serde_json::from_str(reply.map_err(Error::from)?.get()).map_err(|error| {
+            Error::Decode(format!(
+                "the answer to {} could not be read: {error}",
+                C::METHOD
+            ))
+        })?;
+        Ok((place, reply))
+    }
+}
+
+/// What a call fails with when the connection ends before it is answered.
+pub(super) fn lost() -> Error {
     Error::Other("the connection to the session's host was lost".to_owned())
 }
 
 impl Inner {
-    fn waiting(&self) -> MutexGuard<'_, Option<HashMap<u64, oneshot::Sender<Answered>>>> {
+    fn waiting(&self) -> MutexGuard<'_, Option<HashMap<u64, Waiting>>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn runs_a_command(&self) -> bool {
+        let waiting = self.waiting();
+        let mut waiting = waiting.iter().flat_map(HashMap::values);
+        waiting.any(|call| call.method == RunSlash::METHOD)
     }
 }
 
@@ -320,6 +425,8 @@ struct Reading {
     inner: Weak<Inner>,
     out: Outbound,
     tell: mpsc::UnboundedSender<(HostSaid, usize)>,
+    /// How many things `tell` was given.
+    said: u64,
     unread: Arc<Unread>,
     /// The pieces dropped since the surface was last told of any, by the agent they were
     /// of or nothing for the session's.
@@ -350,7 +457,7 @@ impl Reading {
                     };
                     let waiting = inner.waiting().as_mut().and_then(|all| all.remove(&id));
                     if let Some(waiting) = waiting {
-                        let _ = waiting.send(result);
+                        let _ = waiting.answer.send((self.said, result));
                     }
                 }
                 wire::Incoming::Tell { method, params } => self.told(&method, &params),
@@ -397,7 +504,9 @@ impl Reading {
             *self.dropped.entry(whose).or_default() += 1;
             return;
         }
+        self.said += 1;
         for (whose, dropped) in std::mem::take(&mut self.dropped) {
+            self.said += 1;
             let _ = self
                 .tell
                 .send((event_of(whose, StreamItem::Lagged { dropped }), 0));
@@ -437,7 +546,12 @@ impl Reading {
             AskParams::METHOD => self.asking(id, params, HostSaid::Ask),
             PickParams::METHOD => self.asking(id, params, HostSaid::Pick),
             ShowPage::METHOD => self.asking(id, params, HostSaid::Page),
-            SwitchTo::METHOD => self.asking(id, params, HostSaid::Switch),
+            // By what was read before this, not by what the surface has taken: the answer to
+            // the command and this can be here before it has looked at either.
+            SwitchTo::METHOD => match self.inner.upgrade() {
+                Some(inner) if inner.runs_a_command() => self.asking(id, params, HostSaid::Switch),
+                _ => self.asking(id, params, HostSaid::Moved),
+            },
             _ => {
                 let problem = format!("this surface has no method {method}");
                 return self.refuse(id, UNKNOWN_METHOD, &problem);

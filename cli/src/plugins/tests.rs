@@ -103,8 +103,8 @@ fn the_build_links_the_commands_plugin_after_the_terminal() {
     assert_eq!(ids[commands - 1], "tui", "{ids:?}");
 }
 
-/// What the terminal registers is its own: every command it brings is for the surface,
-/// and every other command in the build is for the session.
+/// What the terminal registers is its own, and so is what needs its microphone. Every other
+/// command in the build is for the session.
 #[test]
 fn only_the_terminals_own_commands_are_for_the_surface() {
     let tui = surface("tui", &loaded(&PluginSettings::default())).expect("the surface starts");
@@ -118,6 +118,7 @@ fn only_the_terminals_own_commands_are_for_the_surface() {
     assert_eq!(
         named(true),
         [
+            "voice",
             "new",
             "resume",
             "copy",
@@ -125,6 +126,7 @@ fn only_the_terminals_own_commands_are_for_the_surface() {
             "keybinds",
             "changelog",
             "help",
+            "detach",
             "quit"
         ]
     );

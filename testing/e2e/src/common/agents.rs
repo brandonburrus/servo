@@ -1,6 +1,7 @@
 //! What tests of agents share: replies for one session among several, a workspace to
 //! run `servo` in, and what a request or a log says.
 
+use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -118,6 +119,7 @@ pub struct Terminal {
     screen: Arc<Mutex<Screen>>,
     /// The terminal goes away with this.
     _master: Box<dyn portable_pty::MasterPty + Send>,
+    _hosts: harness::Hosts,
 }
 
 impl Terminal {
@@ -137,7 +139,10 @@ impl Terminal {
                 pixel_height: 0,
             })
             .expect("a terminal");
-        let mut inside = CommandBuilder::new(command.get_program());
+        let build = Path::new(command.get_program()).file_name();
+        let build = build.and_then(OsStr::to_str).expect("a build of servo");
+        let (program, (name, value)) = harness::in_a_terminal(build);
+        let mut inside = CommandBuilder::new(program);
         inside.args(command.get_args());
         inside.cwd(command.get_current_dir().expect("a directory"));
         inside.env_clear();
@@ -145,6 +150,8 @@ impl Terminal {
             inside.env(name, value.unwrap_or_default());
         }
         inside.env("TERM", "xterm-256color");
+        inside.env(name, value);
+        let hosts = harness::Hosts::of(|name| inside.get_env(name).map(ToOwned::to_owned));
         let servo = pair.slave.spawn_command(inside).expect("servo starts");
         let mut written = pair.master.try_clone_reader().expect("a reader");
         let screen = Arc::new(Mutex::new(Screen::new(cols.into(), rows.into())));
@@ -175,6 +182,7 @@ impl Terminal {
             keys,
             screen,
             _master: pair.master,
+            _hosts: hosts,
         }
     }
 

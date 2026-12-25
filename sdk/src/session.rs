@@ -18,12 +18,13 @@ use std::sync::Arc;
 
 use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
 use crate::attention::Standing;
+use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
     ContextInfo, DEFAULT_MAX_DEPTH, Event, ModelRole, PermissionId, PermissionMode, QuestionId,
     QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits,
-    StoppedBy, TurnId, TurnReason,
+    StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 use async_trait::async_trait;
 
@@ -211,7 +212,8 @@ pub struct Activity {
     /// Whether a turn or a person's command is running, a turn is queued, or the
     /// session is ending.
     pub busy: bool,
-    /// Whether the session has ended: its hooks have run and its log is closed.
+    /// Whether the session has ended: its hooks have run and its log is closed. One that
+    /// this surface left, and that goes on, has not.
     pub ended: bool,
     /// How long the current turn has been running, when one is.
     pub turn_ms: Option<u64>,
@@ -221,6 +223,9 @@ pub struct Activity {
     /// The turn that ended last, when one has. Shared, because its text can be long and
     /// this is read often.
     pub last: Option<Arc<TurnOutcome>>,
+    /// How many surfaces show the session, this one included, when it goes on without them
+    /// in a process of its own. `None` for one that ends with the process of its surface.
+    pub surfaces: Option<usize>,
 }
 
 impl Activity {
@@ -230,6 +235,7 @@ impl Activity {
         with_turn_ms => turn_ms: Option<u64>,
         with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_last => last: Option<Arc<TurnOutcome>>,
+        with_surfaces => surfaces: Option<usize>,
     );
 }
 
@@ -493,6 +499,24 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot ask the summarizer".to_owned(),
         ))
     }
+    /// The files and directories of the session's workspace that finish `typed`, which is
+    /// what a person typed after an `@`, without the quotes around it.
+    ///
+    /// Each value is a path from the workspace, with a `/` after the name of a directory.
+    /// A file that `typed` names in full comes first, which leaves nothing to choose.
+    /// Hidden files, what `.gitignore` leaves out, and what the session's sandbox protects
+    /// are not among them.
+    ///
+    /// The answer never waits for the workspace to be read, which begins when this is
+    /// first asked: [`Completions::reading`] says that it goes on. The arguments of a
+    /// slash command are completed by [`SlashCommand::completions`].
+    ///
+    /// [`SlashCommand::completions`]: crate::SlashCommand::completions
+    async fn complete(&self, _typed: &str) -> Result<Completions> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot complete the name of a file".to_owned(),
+        ))
+    }
 }
 
 /// Operations that drive a session: a frontend runs them, a slash command does for
@@ -519,9 +543,10 @@ pub trait SessionDriver: SessionOps {
     /// A send that opens the next turn returns once its `turn.started` is in the
     /// log, so a surface that records something after awaiting it lands inside the
     /// turn. A turn already running is not cancelled: a send then queues behind it
-    /// and returns at once, which is what makes a frontend's send button safe to
-    /// press twice. The answer arrives
-    /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
+    /// and returns once the message is in the log, which is what makes a frontend's
+    /// send button safe to press twice. That can wait for the provider's key, as a
+    /// turn does, and is an error when the session is interrupted first. The answer
+    /// arrives as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
     ///
     /// Attached files are checked and kept before this answers, so a file the session
@@ -532,9 +557,9 @@ pub trait SessionDriver: SessionOps {
     /// A steered input joins the running turn: it is committed as a
     /// `user.message` with `steered` set at the turn's next round boundary, so the
     /// model reads it on its next request without the turn restarting. Once the
-    /// turn's last reply is decided, or when the session is idle, there is no turn
-    /// to steer and the input is queued as a turn of its own. The answer says which
-    /// happened, because a surface shows the two differently.
+    /// turn's last reply is decided or the turn is over, or when the session is idle,
+    /// there is no turn to steer and the input is queued as a turn of its own. The
+    /// answer says which happened, because a surface shows the two differently.
     ///
     /// Attached files are checked before this answers, whichever way the input
     /// is delivered: a refused file is an error and nothing of the input is
@@ -665,14 +690,32 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot read its history".to_owned(),
         ))
     }
-    /// Take back a message that is queued and not yet read, with its files.
+    /// Take back a message that is queued and not yet read, or unsent, with its files.
     ///
-    /// [`Moment::queue`] and the `queue.changed` event name what can be taken. One the
-    /// session has started on is refused, so a message is either edited or run, never
-    /// both.
+    /// [`Moment::queue`], [`Moment::unsent`], and the `queue.changed` event name what can
+    /// be taken. One the session has started on is refused, so a message is either edited
+    /// or run, never both. An unsent one comes back as the log has it, which is redacted.
     async fn take_queued(&self, id: &QueueId) -> Result<crate::Input> {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot take back message {id}"
+        )))
+    }
+    /// Drop a message that is queued and not yet read, or unsent.
+    ///
+    /// It is refused as [`take_queued`](Self::take_queued) is, and works for an unsent
+    /// message whose files cannot be read any more.
+    async fn drop_queued(&self, id: &QueueId) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot drop message {id}"
+        )))
+    }
+    /// Send a message of [`Moment::unsent`], as [`send`](Self::send) sends a new one.
+    ///
+    /// One that is refused, because the model does not take its files for example, stays
+    /// unsent.
+    async fn send_unsent(&self, id: &QueueId) -> Result<TurnId> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot send message {id}"
         )))
     }
     /// The folded log as it stands: the transcript, the turns, and the warnings.
@@ -791,9 +834,10 @@ pub struct Inspection {
 pub struct InspectedMessage {
     /// The id an edit names it by.
     pub id: crate::protocol::MsgId,
-    /// `user`, `assistant`, or `developer`. A tool result is counted into the
-    /// assistant message that made the call, as it is for a context edit, and a
-    /// finished `!` shell command folds into a `user` message.
+    /// `user`, `assistant`, `developer`, or `outside` for text that came from somewhere
+    /// else. A tool result is counted into the assistant message that made the call, as
+    /// it is for a context edit, and a finished `!` shell command folds into a `user`
+    /// message.
     pub role: String,
     /// The text the message adds to the transcript, in bytes, with the results of
     /// its tool calls: the size `context` reports for it.
@@ -1128,6 +1172,9 @@ pub struct Moment {
     pub waiting: Vec<Event>,
     /// Messages sent and not yet read by the model, in the order they will be.
     pub queue: Vec<QueuedInput>,
+    /// Messages left unsent when the session was last open, in the order they had.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsent: Vec<UnsentInput>,
     /// The `seq` of the last committed event, which is where to ask from again.
     pub position: u64,
 }
@@ -1147,6 +1194,7 @@ impl Moment {
         with_live => live: Vec<Event>,
         with_waiting => waiting: Vec<Event>,
         with_queue => queue: Vec<QueuedInput>,
+        with_unsent => unsent: Vec<UnsentInput>,
     );
 }
 
@@ -1188,7 +1236,7 @@ pub enum Delivery {
     /// session then runs it as the next turn instead of losing it.
     Steered(TurnId),
     /// As a turn of its own, named here: the session was idle, or the running turn
-    /// had already decided its last reply.
+    /// had already decided its last reply or was over.
     Queued(TurnId),
 }
 

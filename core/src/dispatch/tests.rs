@@ -13,7 +13,9 @@ mod checkpoint;
 
 use super::*;
 use crate::attention::tests::Heard;
+use crate::config::OnAskDetached;
 use crate::events::{DiscardEvents, EventSink, Fanout};
+use crate::session::nobody_at;
 
 struct Echo;
 
@@ -2817,6 +2819,28 @@ async fn a_model_question_is_recorded_without_its_answer_and_returns_the_reply()
 }
 
 struct QuestionIdText(String);
+
+#[tokio::test]
+async fn a_model_question_that_nobody_is_there_for_says_so() {
+    let log = QuestionLog::default();
+    let requests = Arc::new(OwnerRequests::default());
+    let _there = nobody_at(&requests, OnAskDetached::Refuse);
+    let clocks = Arc::new(CallClocks::default());
+    let host = model_host(&log, &requests, &CallId::from("call_1"), &clocks, None);
+    let question = QuestionRequest::new("which branch?");
+    let asked = tokio::time::timeout(Duration::from_secs(20), host.ask_question(&question)).await;
+    let refused = asked.expect("nobody is waited for").expect_err("no answer");
+    assert_eq!(refused.to_string(), "Invalid: nobody is there to answer");
+    let payloads = events(&log);
+    let [
+        EventPayload::QuestionRequested { .. },
+        EventPayload::QuestionResolved { outcome, .. },
+    ] = payloads.as_slice()
+    else {
+        panic!("a question and its end: {payloads:?}");
+    };
+    assert_eq!(*outcome, QuestionOutcome::Declined);
+}
 
 #[tokio::test]
 async fn a_question_refuses_blank_dead_and_cancelled_calls_without_recording() {

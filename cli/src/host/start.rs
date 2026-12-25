@@ -1,0 +1,252 @@
+//! What a host is started with, and what it answers.
+
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use servo_agent_core::{ProjectConfigPolicy, ProjectWalk};
+use servo_agent_sdk::{PermissionMode, ReasoningEffort, SessionId, Warning, WorktreeChoice};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::process::{Child, ChildStdout, Command};
+
+use super::run::Run;
+use crate::app::Given;
+use crate::args::Fail;
+
+/// What a host is started with, on its standard input. It asks for nothing after this.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Start {
+    pub(crate) session: Asked,
+    /// What the command line says of every config read, such as `-c`.
+    pub(crate) given: Given,
+    /// What came of asking whether the project is trusted.
+    pub(crate) project: ProjectConfigPolicy,
+    /// What was found in the project for that, so that the host does not walk it again.
+    pub(crate) walk: ProjectWalk,
+    /// `--permissions`.
+    pub(crate) permissions: Option<PermissionMode>,
+    /// `--effort`.
+    pub(crate) effort: Option<ReasoningEffort>,
+    /// `--read-only`.
+    pub(crate) read_only: bool,
+    /// `--name`.
+    pub(crate) name: Option<String>,
+    /// `--base`: where the branch of the worktree asked for starts.
+    pub(crate) base: Option<String>,
+    /// `--agent`, which the host reads. That of a run was read already.
+    pub(crate) agent: Option<String>,
+    /// What the session is opened to do, when nobody goes to it.
+    pub(crate) run: Option<Run>,
+}
+
+impl Start {
+    /// Open `session` as it is, with nothing else asked of it.
+    pub(crate) fn plain(session: Asked, given: Given, project: ProjectConfigPolicy) -> Self {
+        Self {
+            session,
+            given,
+            project,
+            walk: ProjectWalk::default(),
+            permissions: None,
+            effort: None,
+            read_only: false,
+            name: None,
+            base: None,
+            agent: None,
+            run: None,
+        }
+    }
+}
+
+/// The session a host is to open.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Asked {
+    Stored {
+        id: SessionId,
+        model: Option<String>,
+    },
+    New {
+        cwd: Option<PathBuf>,
+        model: Option<String>,
+        worktree: WorktreeChoice,
+        unsaved: bool,
+    },
+}
+
+/// The one line a host answers.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Answer {
+    Ready(Ready),
+    /// Another process has the session.
+    Locked,
+    Failed {
+        problem: String,
+        hint: String,
+        /// What the command that it was started for exits with.
+        code: u8,
+    },
+}
+
+impl From<&Fail> for Answer {
+    fn from(fail: &Fail) -> Self {
+        Self::Failed {
+            problem: fail.to_string(),
+            hint: fail.hint().to_owned(),
+            code: fail.code(),
+        }
+    }
+}
+
+/// Where a host that is ready is found.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Ready {
+    pub(super) session: SessionId,
+    pub(super) socket: PathBuf,
+    /// What the person should be told of how it opened, and of where it works.
+    pub(super) warnings: Vec<Warning>,
+    pub(super) notes: Vec<String>,
+}
+
+/// What came of starting a host.
+#[derive(Debug)]
+pub(super) enum Launched {
+    Ready(Starting, Ready),
+    /// Another process has the session.
+    Locked,
+}
+
+/// A host this process started. Dropping it ends the host, unless it was let go.
+#[derive(Debug)]
+pub(super) struct Starting(Option<Box<Child>>);
+
+impl Starting {
+    /// Its process, or `0`, which is none, once that has ended.
+    pub(super) fn pid(&self) -> u32 {
+        self.0.as_ref().and_then(|host| host.id()).unwrap_or(0)
+    }
+
+    /// The host goes on by itself from here.
+    pub(super) fn let_go(mut self) {
+        // Once it ends, the runtime clears away what is left of it.
+        self.0.take();
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        if let Some(host) = &mut self.0 {
+            let _ = host.start_kill();
+        }
+    }
+}
+
+/// The line a host says first, before it does anything else.
+pub(super) const RUNNING: &str = "running";
+
+/// How long the system may take to let a host run. macOS looks at a program that it has not
+/// run before, one at a time and for seconds when it is busy, which the host cannot help.
+const TO_RUN: Duration = Duration::from_secs(60);
+
+/// Start `host`, tell it what `start` says, and wait for its answer: up to `limit` from when
+/// it runs.
+pub(super) async fn launch(
+    mut host: Command,
+    start: &Start,
+    limit: Duration,
+) -> Result<Launched, Fail> {
+    let start_run = start.run.is_some();
+    let start = serde_json::to_vec(start)
+        .map_err(|error| cannot(format!("the session's process cannot be told: {error}")))?;
+    host.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        // A run says itself what it waits for, such as the keychain.
+        .stderr(match start_run {
+            true => Stdio::inherit(),
+            false => Stdio::piped(),
+        });
+    let mut child = host.spawn().map_err(|error| {
+        let program = host.as_std().get_program().display();
+        cannot(format!(
+            "the session's process {program} could not be started: {error}"
+        ))
+    })?;
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let starting = Starting(Some(Box::new(child)));
+    let mut stdout = stdout.map(BufReader::new);
+    let mut line = within(TO_RUN, "start", said(&mut stdout)).await?;
+    if !line.is_empty() {
+        let answered = async {
+            if let Some(mut stdin) = stdin {
+                // One that ended already has said why, or says nothing at all.
+                let _ = stdin.write_all(&start).await;
+            }
+            said(&mut stdout).await
+        };
+        line = within(limit, "answer", answered).await?;
+    }
+    if line.is_empty() {
+        let mut last_words = String::new();
+        if let Some(mut stderr) = stderr {
+            let _ = within(limit, "answer", stderr.read_to_string(&mut last_words)).await?;
+        }
+        let said = match last_words.trim() {
+            "" => String::new(),
+            words => format!(": {words}"),
+        };
+        return Err(cannot(format!(
+            "the session's process ended before it was ready{said}"
+        )));
+    }
+    match serde_json::from_str(&line) {
+        Ok(Answer::Ready(ready)) => Ok(Launched::Ready(starting, ready)),
+        // Those were its last words, and it is ending.
+        Ok(Answer::Locked) => {
+            starting.let_go();
+            Ok(Launched::Locked)
+        }
+        Ok(Answer::Failed {
+            problem,
+            hint,
+            code,
+        }) => {
+            starting.let_go();
+            Err(Fail::new(problem, hint).exiting(code))
+        }
+        Err(error) => Err(cannot(format!(
+            "what the session's process answered could not be understood: {error}"
+        ))),
+    }
+}
+
+/// The next line a host says, or nothing once it has ended. What cannot be read is no answer
+/// either.
+async fn said(stdout: &mut Option<BufReader<ChildStdout>>) -> String {
+    let mut line = String::new();
+    if let Some(stdout) = stdout {
+        let _ = stdout.read_line(&mut line).await;
+    }
+    line
+}
+
+/// Wait up to `limit` for a host to do `what`.
+async fn within<T>(limit: Duration, what: &str, work: impl Future<Output = T>) -> Result<T, Fail> {
+    tokio::time::timeout(limit, work).await.map_err(|_| {
+        let limit = limit.as_secs_f32();
+        cannot(format!(
+            "the session's process did not {what} within {limit} seconds"
+        ))
+    })
+}
+
+fn cannot(problem: String) -> Fail {
+    Fail::new(problem, HINT)
+}
+
+/// What to do about a host that did not start, when it did not say itself.
+pub(super) const HINT: &str = "try again, and run servo doctor if it happens again";
+
+#[cfg(test)]
+mod tests;

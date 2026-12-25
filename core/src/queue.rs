@@ -10,23 +10,47 @@
 //! the inbox, so the answer to "has the model read it" has one owner. Each of them
 //! takes a message off the board in the same hold of its own lock that removes it, so
 //! what is listed can be taken back.
+//!
+//! What still waited when the session was last open is on the board as well, in a list of
+//! its own. It is in neither place: nothing reads it until a person sends it.
+//!
+//! The board also writes the log's account of a message that waits, since it has both
+//! the name and the redacted text. A message is in the log before anything can read it
+//! and before its sender is told that it was taken.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{Input, QueueId, QueuedInput, TransientPayload, TurnId};
+use servo_agent_sdk::{
+    Attachment, BlobRef, CommittedPayload, ContentPart, Error, Event, EventPayload, Input, QueueId,
+    QueuedInput, Result, TransientPayload, TurnId, UnsentInput, Withdrawal,
+};
 
 use crate::events::Emitter;
-
-/// What a message says to a reader that did not type it.
-type Redact = Arc<dyn Fn(&str) -> String + Send + Sync>;
+use crate::names;
+use crate::plugins::without_notices;
+use crate::session::{BlobStore, blocking, store_error, stored_attachment};
+use crate::steer::Accepted;
 
 /// The list of what waits, shared by the queue and the inbox.
 #[derive(Clone, Default)]
 pub(crate) struct Board {
     lists: Arc<Mutex<Lists>>,
     /// Where a change is told, or nothing for a session nobody watches.
-    told: Option<(Emitter, Redact)>,
+    told: Option<Told>,
+}
+
+/// The session a board speaks for.
+#[derive(Clone)]
+struct Told {
+    emitter: Emitter,
+    /// What a message says to a reader that did not type it.
+    redact: Arc<dyn Fn(&str) -> String + Send + Sync>,
+    /// Writes what a log has to begin with, for a message that waits in a session with no
+    /// turn yet.
+    begin: Arc<dyn Fn() + Send + Sync>,
 }
 
 #[derive(Default)]
@@ -37,6 +61,11 @@ struct Lists {
     steered: Vec<QueuedInput>,
     /// Turns of their own.
     queued: Vec<QueuedInput>,
+    /// Left from when the session was last open, for a person to decide about.
+    unsent: Vec<Described>,
+    /// Where each message that is not its owner's came from, also once it was read: what
+    /// a message is does not change with where it waits.
+    outside: BTreeMap<QueueId, String>,
 }
 
 impl fmt::Debug for Board {
@@ -45,48 +74,124 @@ impl fmt::Debug for Board {
         f.debug_struct("Board")
             .field("steered", &lists.steered.len())
             .field("queued", &lists.queued.len())
+            .field("unsent", &lists.unsent.len())
             .finish_non_exhaustive()
     }
 }
 
 impl Board {
-    /// A board that tells `emitter` each change, with the text passed through `redact`.
+    /// A board that tells `emitter` each change, with the text passed through `redact`,
+    /// and has `begin` start a log that is still empty.
     pub(crate) fn telling(
         emitter: Emitter,
         redact: impl Fn(&str) -> String + Send + Sync + 'static,
+        begin: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         Self {
             lists: Arc::default(),
-            told: Some((emitter, Arc::new(redact))),
+            told: Some(Told {
+                emitter,
+                redact: Arc::new(redact),
+                begin: Arc::new(begin),
+            }),
         }
     }
 
-    /// Name `input` and describe it, before it is known where it will wait.
-    pub(crate) fn describe(&self, input: &Input) -> Described {
-        let id = {
+    /// List what `left` says was not sent, and go on naming messages from there.
+    pub(crate) fn restore(&self, left: Left) {
+        self.change(|lists| {
+            lists.named = left.named;
+            let outside = left.messages.iter();
+            let outside = outside.filter_map(|left| Some((left.id.clone(), left.from.clone()?)));
+            lists.outside = outside.collect();
+            lists.unsent = left.messages;
+            !lists.unsent.is_empty()
+        });
+    }
+
+    /// Where the message `id` came from, if that is not its owner.
+    pub(crate) fn outside(&self, id: &QueueId) -> Option<String> {
+        self.lists().outside.get(id).cloned()
+    }
+
+    /// The unsent message `id`, if nobody has decided about it.
+    pub(crate) fn unsent(&self, id: &QueueId) -> Option<Described> {
+        let lists = self.lists();
+        lists.unsent.iter().find(|left| left.id == *id).cloned()
+    }
+
+    /// Take the unsent message `id` to be sent. `false` when somebody else has decided
+    /// about it.
+    pub(crate) fn claim(&self, id: &QueueId) -> bool {
+        self.change(|lists| lists.claim(id))
+    }
+
+    /// Take the unsent message `id` away and record `why`, as [`claim`](Self::claim).
+    pub(crate) fn withdraw_unsent(&self, id: &QueueId, why: Withdrawal) -> bool {
+        self.change(|lists| {
+            let claimed = lists.claim(id);
+            if claimed {
+                self.strike(id, why);
+            }
+            claimed
+        })
+    }
+
+    /// Describe `message` by the name it has, or give it one, before it is known where it
+    /// will wait.
+    pub(crate) fn describe(&self, message: &Accepted) -> Described {
+        let id = message.queue_id.clone().unwrap_or_else(|| {
             let mut lists = self.lists();
             lists.named += 1;
-            QueueId::from(format!("queue_{}", lists.named))
+            QueueId::from(format!("{NAMED}{}", lists.named))
+        });
+        let redacted = |text: &String| match &self.told {
+            Some(told) => (told.redact)(text),
+            None => text.clone(),
         };
-        let text = match &self.told {
-            Some((_, redact)) => redact(&input.text),
-            None => input.text.clone(),
-        };
+        let text = redacted(&message.input.text);
+        let from = message.input.from.as_ref();
+        let from = from.map(|from| without_notices(&redacted(from)));
+        if let Some(from) = &from {
+            self.lists().outside.insert(id.clone(), from.clone());
+        }
         Described {
             id,
+            expand: names::moved(&message.input.text, &text, &message.input.expand),
             text,
-            files: input
-                .attachments
-                .iter()
-                .map(|file| file.name().to_owned())
-                .collect(),
+            files: message.files.clone(),
+            front: message.input.front,
+            from,
         }
     }
 
-    /// The message waits as `turn`, behind every other.
+    /// Write to the log that `message` waits, `steering` the running turn or for a turn of
+    /// its own. An error when the log did not take it, and then it is not safe.
+    pub(crate) fn record(&self, message: &Described, steering: bool) -> Result<()> {
+        let Some(told) = &self.told else {
+            return Ok(());
+        };
+        (told.begin)();
+        told.emitter.commit(CommittedPayload::MessageQueued {
+            queue_id: message.id.clone(),
+            text: message.text.clone(),
+            attachments: message.files.clone(),
+            expand: message.expand.clone(),
+            steering,
+            front: message.front && !steering,
+            from: message.from.clone(),
+        });
+        match told.emitter.failure() {
+            Some(failure) => Err(store_error(failure)),
+            None => Ok(()),
+        }
+    }
+
+    /// The message waits as `turn`, behind every other or ahead of them.
     pub(crate) fn queued(&self, message: Described, turn: TurnId) {
         self.change(|lists| {
-            lists.queued.push(message.reading_in(turn, false));
+            let at = if message.front { 0 } else { lists.queued.len() };
+            lists.queued.insert(at, message.reading_in(turn, false));
             true
         });
     }
@@ -100,14 +205,18 @@ impl Board {
     }
 
     /// The running turn ended without reading these, so each is a turn of its own
-    /// now, ahead of what was queued and in the order given.
+    /// now, ahead of what was queued and in the order given. The stream is told of each.
     pub(crate) fn requeued(&self, messages: Vec<(QueueId, TurnId)>) {
         self.change(|lists| {
             let mut ahead: Vec<QueuedInput> = Vec::new();
-            for (id, turn) in messages {
+            for (id, turn_id) in messages {
                 if let Some(at) = lists.steered.iter().position(|waits| waits.id == id) {
                     let mut waits = lists.steered.remove(at);
-                    waits.turn_id = turn;
+                    let from_turn = std::mem::replace(&mut waits.turn_id, turn_id.clone());
+                    if let Some(told) = &self.told {
+                        told.emitter
+                            .transient(TransientPayload::SteeringRequeued { from_turn, turn_id });
+                    }
                     waits.steering = false;
                     ahead.push(waits);
                 }
@@ -118,8 +227,23 @@ impl Board {
         });
     }
 
-    /// The message was read, refused, or taken back. One that is not listed changes
-    /// nothing.
+    /// The message will not be sent, and the log says `why`.
+    pub(crate) fn withdrawn(&self, id: &QueueId, why: Withdrawal) {
+        self.strike(id, why);
+        self.settled(id);
+    }
+
+    fn strike(&self, id: &QueueId, why: Withdrawal) {
+        if let Some(told) = &self.told {
+            told.emitter.commit(CommittedPayload::MessageWithdrawn {
+                queue_id: id.clone(),
+                why,
+            });
+        }
+    }
+
+    /// The message is off the queue, and its record says or will say how. One that is not
+    /// listed changes nothing.
     pub(crate) fn settled(&self, id: &QueueId) {
         self.change(|lists| {
             let waited = lists.len();
@@ -132,23 +256,27 @@ impl Board {
     /// The session ended, and nothing will be read.
     pub(crate) fn clear(&self) {
         self.change(|lists| {
-            let waited = lists.len();
+            let waited = lists.len() + lists.unsent.len();
             lists.steered.clear();
             lists.queued.clear();
+            lists.unsent.clear();
             waited > 0
         });
     }
 
-    /// Make a change, and tell of it if `make` says there was one.
-    fn change(&self, make: impl FnOnce(&mut Lists) -> bool) {
+    /// Make a change, tell of it if `make` says there was one, and say so here too.
+    fn change(&self, make: impl FnOnce(&mut Lists) -> bool) -> bool {
         // Told under the lock: two changes that raced would otherwise reach the
         // stream in the other order, and a surface keeps the last list it was given.
         let mut lists = self.lists();
-        if make(&mut lists)
-            && let Some((emitter, _)) = &self.told
-        {
-            emitter.transient(TransientPayload::QueueChanged { queue: lists.all() });
+        let changed = make(&mut lists);
+        if changed && let Some(told) = &self.told {
+            told.emitter.transient(TransientPayload::QueueChanged {
+                queue: lists.all(),
+                unsent: lists.unsent.iter().map(Described::unsent).collect(),
+            });
         }
+        changed
     }
 
     fn lists(&self) -> MutexGuard<'_, Lists> {
@@ -161,23 +289,168 @@ impl Lists {
         self.steered.len() + self.queued.len()
     }
 
+    fn claim(&mut self, id: &QueueId) -> bool {
+        let at = self.unsent.iter().position(|left| left.id == *id);
+        at.map(|at| self.unsent.remove(at)).is_some()
+    }
+
     fn all(&self) -> Vec<QueuedInput> {
         self.steered.iter().chain(&self.queued).cloned().collect()
     }
 }
 
-/// A message that has a name and is not on the board yet.
+/// What every message's name starts with, before its number.
+const NAMED: &str = "queue_";
+
+/// The messages that waited at the end of a log.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Left {
+    /// The highest number a message was named by.
+    named: u64,
+    /// In the order they would have been read.
+    pub(crate) messages: Vec<Described>,
+}
+
+impl Left {
+    /// What `events` say was still waiting after the last of them.
+    pub(crate) fn by(events: &[Event]) -> Self {
+        let mut left = Self::default();
+        // How many of the first ones wait in the running turn's inbox, which is read
+        // before the queue.
+        let mut steered = 0;
+        for event in events {
+            match &event.payload {
+                EventPayload::MessageQueued {
+                    queue_id,
+                    text,
+                    attachments,
+                    expand,
+                    steering,
+                    front,
+                    from,
+                } => {
+                    // An unsent one that was sent behind a turn is queued again, at its
+                    // new place.
+                    left.remove(queue_id, &mut steered);
+                    let number = queue_id.as_str().strip_prefix(NAMED);
+                    let number = number.and_then(|number| number.parse().ok());
+                    left.named = left.named.max(number.unwrap_or_default());
+                    let at = if *steering || *front {
+                        steered
+                    } else {
+                        left.messages.len()
+                    };
+                    steered += usize::from(*steering);
+                    let message = Described {
+                        id: queue_id.clone(),
+                        text: text.clone(),
+                        // A log can be edited, and these are cut out of the text.
+                        expand: names::held(text, expand.clone()),
+                        files: attachments.clone(),
+                        front: *front,
+                        from: from.clone(),
+                    };
+                    left.messages.insert(at, message);
+                }
+                EventPayload::UserMessage {
+                    queue_id: Some(id), ..
+                }
+                | EventPayload::OutsideMessage {
+                    queue_id: Some(id), ..
+                }
+                | EventPayload::MessageWithdrawn { queue_id: id, .. } => {
+                    left.remove(id, &mut steered);
+                }
+                // What the turn left unread is queued ahead of the others.
+                EventPayload::TurnFinished { .. } => steered = 0,
+                _ => {}
+            }
+        }
+        left
+    }
+
+    fn remove(&mut self, id: &QueueId, steered: &mut usize) {
+        if let Some(at) = self.messages.iter().position(|left| left.id == *id) {
+            self.messages.remove(at);
+            *steered -= usize::from(at < *steered);
+        }
+    }
+}
+
+/// A message that has a name, and is not in the queue yet or not any more.
+#[derive(Clone, Debug)]
 pub(crate) struct Described {
     pub(crate) id: QueueId,
     text: String,
-    files: Vec<String>,
+    /// Where its names are in `text`.
+    expand: Vec<Range<usize>>,
+    files: Vec<ContentPart>,
+    /// Whether it goes ahead of what is queued.
+    front: bool,
+    /// Where it came from, when it is not its owner's.
+    from: Option<String>,
 }
 
 impl Described {
     fn reading_in(self, turn: TurnId, steering: bool) -> QueuedInput {
-        QueuedInput::new(self.id, turn, self.text)
+        let files = self.names();
+        QueuedInput::new(self.id.clone(), turn, self.shown())
             .with_steering(steering)
-            .with_attachments(self.files)
+            .with_attachments(files)
+            .with_expand(self.expand)
+    }
+
+    /// The message as it can be sent or edited again, with its files read from `blobs`.
+    pub(crate) async fn reread(self, blobs: Option<Arc<dyn BlobStore>>) -> Result<Input> {
+        let input = Input::new(self.text.clone())
+            .with_expand(self.expand.clone())
+            .with_from(self.from.clone());
+        if self.files.is_empty() {
+            return Ok(input);
+        }
+        let blobs = blobs.ok_or_else(|| {
+            Error::Other("this session has no blob store, so its attachments are gone".to_owned())
+        })?;
+        let read = move || {
+            let files = self.stored().map(|(name, blob)| {
+                stored_attachment(blobs.as_ref(), blob).map(|bytes| Attachment::new(name, bytes))
+            });
+            files.collect::<Result<Vec<_>>>()
+        };
+        Ok(input.with_attachments(blocking(read).await?))
+    }
+
+    fn unsent(&self) -> UnsentInput {
+        UnsentInput::new(self.id.clone(), self.shown())
+            .with_attachments(self.names())
+            .with_expand(self.expand.clone())
+    }
+
+    /// What a list of what waits says of it. Whoever reads that is told what is not their
+    /// own.
+    fn shown(&self) -> String {
+        match &self.from {
+            Some(from) => format!("from {from}: {}", self.text),
+            None => self.text.clone(),
+        }
+    }
+
+    /// What its files are called.
+    fn names(&self) -> Vec<String> {
+        self.stored().map(|(name, _)| name.to_owned()).collect()
+    }
+
+    /// The name of each of its files, and where the bytes are.
+    fn stored(&self) -> impl Iterator<Item = (&str, &BlobRef)> {
+        self.files.iter().filter_map(|part| match part {
+            ContentPart::Document { name, blob, .. } | ContentPart::Audio { name, blob, .. } => {
+                Some((name.as_str(), blob))
+            }
+            ContentPart::Image { name, blob, .. } => {
+                Some((name.as_deref().unwrap_or_default(), blob))
+            }
+            _ => None,
+        })
     }
 }
 

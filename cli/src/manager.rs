@@ -7,13 +7,15 @@
 //! `servo run` opens through too, so the surfaces cannot drift.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Background, Closer, DiscardEvents, LoadedConfig, NewSession, OpenSession, ProjectConfigPolicy,
-    SessionStore, Sources, Started, StoreError, StoredLog, TuiConfig,
+    Background, Closer, DiscardEvents, FirstNames, Held, LoadedConfig, NewSession, OpenSession,
+    ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started, StoreError, StoredLog,
+    TuiConfig,
 };
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome, HookPayload,
@@ -40,7 +42,7 @@ use crate::telemetry::TelemetryCell;
 use crate::trust;
 use crate::unsaved;
 use crate::verbs::Load;
-use crate::worktree::{Placement, Worktrees};
+use crate::worktree::{Made, Placement, Worktrees};
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -91,6 +93,9 @@ struct Inner {
     /// What startup loaded, until a session is opened with it or an edit makes it
     /// old.
     startup_load: Mutex<Option<app::Startup>>,
+    /// What the process that began this start found in the project, for the first session
+    /// opened here.
+    walk: Mutex<ProjectWalk>,
     /// Where the surface's session settings come from, once startup has found that a
     /// session to bring back is stored somewhere other than here.
     cwd: OnceLock<PathBuf>,
@@ -163,6 +168,8 @@ struct Registered {
     deferred: Option<Deferred>,
     /// Weak like the session: only an owner that is still driving it asks.
     background: Weak<Background>,
+    /// Whether another session took its place, with everything it had.
+    moved: bool,
 }
 
 /// A session created with `WorktreeChoice::Auto`, whose place `worktree.auto`
@@ -231,6 +238,9 @@ pub(crate) struct Fresh {
     pub(crate) worktree: WorktreeChoice,
     /// Whether it is deleted once it has ended.
     pub(crate) unsaved: bool,
+    /// Where the first message was typed, for a session that is made because the one it was
+    /// typed in moves.
+    pub(crate) before: Option<FirstNames>,
     /// What the command line asked of it.
     pub(crate) first: First,
 }
@@ -251,6 +261,8 @@ struct Settled {
     open: OpenOptions,
     /// What to say about where the session was made.
     notes: Vec<String>,
+    /// Where the first message was typed, if that was in the session it takes the place of.
+    before: Option<FirstNames>,
     /// What the command line asked of it.
     first: First,
 }
@@ -307,6 +319,7 @@ impl Manager {
                 policy: Mutex::new(policy),
                 question: Mutex::new(None),
                 startup_load: Mutex::new(None),
+                walk: Mutex::default(),
                 cwd: OnceLock::new(),
                 leftovers: OnceLock::new(),
                 swept: OnceLock::new(),
@@ -360,7 +373,20 @@ impl Manager {
         )
     }
 
-    /// Whether this manager ever opened a session.
+    /// What the first session is to be, for a host that opens it in this one's place, until
+    /// [`note_opened`](Self::note_opened) says that one has. A session that is asked for
+    /// again after a refusal is to be the same.
+    pub(crate) fn first(&self) -> Option<First> {
+        let first = self.inner.first.lock();
+        (!self.has_opened()).then(|| first.unwrap_or_else(|poison| poison.into_inner()).clone())
+    }
+
+    /// The session the command line asked for was opened, by a host in this one's place.
+    pub(crate) fn note_opened(&self) {
+        let _ = self.inner.opened.set(());
+    }
+
+    /// Whether this manager ever opened a session, or noted that one was opened.
     pub(crate) fn has_opened(&self) -> bool {
         self.inner.opened.get().is_some()
     }
@@ -521,6 +547,34 @@ impl Manager {
             .take()
     }
 
+    /// What startup found in the project, once, for a process that opens the first session in
+    /// place of this one.
+    ///
+    /// Nothing when a plugin is told which of the project's directories to look in: a start
+    /// opens files there too, and is told of one that is new only by a walk of its own.
+    pub(crate) fn startup_walk(&self) -> ProjectWalk {
+        self.take_startup()
+            .map(|startup| startup.config)
+            .filter(|config| {
+                let plugins = config.sandbox_setup().plugins;
+                !plugins.values().any(|own| own.contains_key("project_dirs"))
+            })
+            .map_or_else(ProjectWalk::default, |config| config.sources().walk())
+    }
+
+    /// The same manager, opening its first session in a project that was walked for it.
+    pub(crate) fn after_walk(self, walk: ProjectWalk) -> Self {
+        *self.walk() = walk;
+        self
+    }
+
+    fn walk(&self) -> MutexGuard<'_, ProjectWalk> {
+        self.inner
+            .walk
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
     /// The same manager, settling `WorktreeChoice::Auto` before it stores a
     /// session rather than before the first send: `servo run` knows its prompt
     /// already, so there is no unused session to leave behind.
@@ -529,7 +583,12 @@ impl Manager {
         self
     }
 
-    fn policy(&self) -> ProjectConfigPolicy {
+    /// What the command line says of every config read.
+    pub(crate) fn given(&self) -> &Given {
+        &self.inner.overrides
+    }
+
+    pub(crate) fn policy(&self) -> ProjectConfigPolicy {
         *self
             .inner
             .policy
@@ -556,6 +615,7 @@ impl Manager {
             deferred,
             open,
             notes,
+            before,
             first,
         } = settled;
         // A new session was checked before it was stored; a resumed one is
@@ -564,7 +624,7 @@ impl Manager {
             accepted(&prepared, &open, &first).map_err(Unopened::Refused)?;
         }
         let plugin_warnings = prepared.plugins.warnings().to_vec();
-        let built = assemble::build(Request {
+        let mut built = assemble::build(Request {
             store,
             open: session,
             log,
@@ -592,6 +652,9 @@ impl Manager {
         })
         .await
         .map_err(Unopened::Failed)?;
+        if let Some(names) = before {
+            built.session.set_first_names(names);
+        }
         let mut assembled = self.drive(built, warnings, plugin_warnings, workspace, deferred)?;
         assembled.notes = notes;
         Ok(assembled)
@@ -661,6 +724,7 @@ impl Manager {
                 installed,
                 deferred,
                 background,
+                moved: false,
             },
         );
         // Only a session that opened has said them: an open that failed leaves them
@@ -771,7 +835,7 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<(SessionId, Stri
     Some((meta.id, meta.cwd))
 }
 
-fn workspace(path: &Path) -> Result<String> {
+pub(crate) fn workspace(path: &Path) -> Result<String> {
     let absolute = path.canonicalize().map_err(|error| {
         Error::Invalid(format!(
             "{} is not a directory this process can use: {error}",
@@ -901,7 +965,17 @@ impl Manager {
     /// resolved, whatever workspace the surface is in.
     fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
         Ok(servo_agent_core::Sources::from_process()?
-            .with_overrides(&self.inner.overrides.overrides))
+            .with_overrides(&self.inner.overrides.overrides)
+            .with_overrides(&self.inner.overrides.entries.now()))
+    }
+
+    /// The sources of what is the owner's in every folder: the user config and the themes.
+    /// Another session can have removed the folder this process stands in, and nothing of
+    /// that is read from there.
+    fn user_sources(&self) -> servo_agent_core::Sources {
+        let here = std::env::current_dir().unwrap_or_default();
+        servo_agent_core::Sources::from_process_in(here)
+            .with_overrides(&self.inner.overrides.overrides)
     }
 
     /// One config write, with `<id>.disabled` toggled for `session` when there is
@@ -916,7 +990,7 @@ impl Manager {
     ) -> Result<servo_agent_sdk::ConfigChange> {
         // An edit is one that whatever opens next has to see.
         self.take_startup();
-        let sources = self.config_sources().map_err(failed)?;
+        let sources = self.user_sources();
         write(&sources, &|id, enabled| self.toggle(session, id, enabled)).map_err(failed)
     }
 }
@@ -943,6 +1017,7 @@ impl Manager {
         let Fresh {
             worktree,
             unsaved,
+            before,
             first,
         } = new;
         // git runs on the blocking pool, off the thread driving the sessions.
@@ -1015,6 +1090,7 @@ impl Manager {
             deferred,
             open,
             notes,
+            before,
             first,
         };
         self.build(settled, prepared, taken(session), workspace, false)
@@ -1093,6 +1169,7 @@ impl Manager {
             deferred: None,
             open,
             notes: Vec::new(),
+            before: None,
             first,
         };
         self.build(settled, prepared, taken(stored), workspace, true)
@@ -1108,15 +1185,17 @@ impl Manager {
         opening: Option<Opening>,
         opts: CreateOpts,
     ) -> std::result::Result<Assembled, Unopened> {
-        self.create_as(opening, opts, self.take_first()).await
+        self.create_as(opening, opts, None, self.take_first()).await
     }
 
     /// [`create_in`](Self::create_in), for a session the command line asked for as
-    /// `first` says.
+    /// `first` says. One that takes the place of another reads the names in its first
+    /// message as `before` says.
     async fn create_as(
         &self,
         opening: Option<Opening>,
         opts: CreateOpts,
+        before: Option<FirstNames>,
         first: First,
     ) -> std::result::Result<Assembled, Unopened> {
         // A frontend's session is the top of its tree: nothing spawned above it
@@ -1182,12 +1261,14 @@ impl Manager {
             };
             let here = named(asked.as_deref()).map_err(Unopened::Manager)?;
             let startup = manager.take_startup();
+            let walk = std::mem::take(&mut *manager.walk());
             let opening = match opening {
                 Some(opening) => opening,
                 None => assemble::opening(None, here.as_deref()).map_err(Unopened::Store)?,
             };
             let prepared = assemble::prepare_opening(
                 startup,
+                walk,
                 prepare_model.as_deref(),
                 here.as_deref(),
                 policy,
@@ -1211,6 +1292,7 @@ impl Manager {
         let new = Fresh {
             worktree,
             unsaved,
+            before,
             first,
         };
         self.create_prepared(opening, prepared, new, open, move |path| {
@@ -1233,7 +1315,14 @@ impl Manager {
         let mut first = self.take_first();
         let (mut model, mut open) = (model, open);
         if first.agent.is_some() {
-            let (dir, given) = (self.surface_dir(), overrides.clone());
+            // Where the session is, as its config is read there. In a host that is not where
+            // the terminal was started.
+            let stored = opening
+                .locked
+                .as_ref()
+                .and_then(servo_agent_core::LockedDir::cwd);
+            let dir = stored.map(PathBuf::from).or_else(|| self.surface_dir());
+            let given = overrides.clone();
             (first, model, open) = tokio::task::spawn_blocking(move || {
                 first.define(dir.as_deref(), &mut model, &mut open, policy, &given)?;
                 Ok((first, model, open))
@@ -1247,6 +1336,7 @@ impl Manager {
             .map_err(Unopened::Refused)?;
         }
         let startup = self.take_startup();
+        let walk = std::mem::take(&mut *self.walk());
         let asks = open.clone();
         self.resume_opened(opening, open, first, said, move |stored| {
             // The stored provider is what the session resumes on, and a provider
@@ -1257,6 +1347,7 @@ impl Manager {
             let cwd = stored.meta().cwd;
             let prepared = assemble::prepare_opening(
                 startup,
+                walk,
                 spec.as_deref(),
                 Some(&cwd),
                 policy,
@@ -1269,12 +1360,36 @@ impl Manager {
         .await
     }
 
-    /// Settle where a session created with `WorktreeChoice::Auto` belongs, its
-    /// replacement sending its events to `forward` when one is given.
+    /// What the names in the message that `session` moves for mean: the person who typed
+    /// it saw the files of `source`, committed or not, and the skills of this session.
+    fn first_names(&self, session: &Arc<dyn SessionHandle>, source: &Path) -> FirstNames {
+        let protected = session.sandbox().map(|posture| posture.protected_paths);
+        FirstNames {
+            session: session.id(),
+            folder: source.to_path_buf(),
+            protected: protected.unwrap_or_default(),
+            commands: self.slash_commands(session).unwrap_or_default(),
+        }
+    }
+
+    /// Settle where a session created with `WorktreeChoice::Auto` belongs.
     pub(crate) async fn place(
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> std::result::Result<Move, Unopened> {
+        self.place_once(session, |_| async { Ok(()) }).await
+    }
+
+    /// The same, with a last thing to do for a session that is about to take the place of
+    /// `session`. If that fails, nothing has moved.
+    pub(crate) async fn place_once<F>(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        ready: impl FnOnce(Arc<dyn SessionHandle>) -> F,
+    ) -> std::result::Result<Move, Unopened>
+    where
+        F: Future<Output = std::result::Result<(), Fail>>,
+    {
         let Some(deferred) = self.take_deferred(session).map_err(Unopened::Manager)? else {
             return Ok(Move::Kept { note: None });
         };
@@ -1282,6 +1397,39 @@ impl Manager {
         if !deferred.worktrees.auto() {
             return Ok(Move::Kept { note: None });
         }
+        // Whatever else the session is sent waits for this, and goes on where it is if this
+        // fails. One that has done something already is not taken away from what it did.
+        let Some(held) = self.hold(session).await else {
+            return Ok(Move::Kept { note: None });
+        };
+        let moved = self.make_place(session, &deferred, held, ready).await;
+        if moved.is_err() {
+            // Nothing was decided about where the session belongs, so the next send asks
+            // again.
+            self.restore_deferred(session, deferred)
+                .map_err(Unopened::Manager)?;
+        }
+        moved
+    }
+
+    async fn hold(&self, session: &Arc<dyn SessionHandle>) -> Option<Held> {
+        let closer = self.registered(session, |registered| registered.closer.clone())?;
+        closer.hold().await
+    }
+
+    /// Give the session a worktree if it is to have one, and a session in it that takes its
+    /// place and reads what is `held` back. What fails after the worktree is there takes it
+    /// away again, so that a retry does not draw a second one beside it.
+    async fn make_place<F>(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        deferred: &Deferred,
+        held: Held,
+        ready: impl FnOnce(Arc<dyn SessionHandle>) -> F,
+    ) -> std::result::Result<Move, Unopened>
+    where
+        F: Future<Output = std::result::Result<(), Fail>>,
+    {
         let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
         payload.source = Some("auto".to_owned());
         payload.cwd = Some(deferred.source.display().to_string());
@@ -1290,8 +1438,6 @@ impl Manager {
             .resolved_root()
             .map(|root| root.display().to_string());
         if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
-            self.restore_deferred(session, deferred)
-                .map_err(Unopened::Manager)?;
             return Err(Unopened::Manager(Error::Invalid(format!(
                 "Automatic worktree placement was blocked: {reason}"
             ))));
@@ -1305,40 +1451,71 @@ impl Manager {
                         "the session's worktree could not be settled: {error}"
                     )))
                 })?;
-        let made = match placement {
-            Ok(Placement::Kept(note)) => return Ok(Move::Kept { note }),
-            Ok(Placement::Made(made)) => made,
-            Err(fail) => {
-                // git failing decided nothing about where the session belongs,
-                // so the next send asks again.
-                self.restore_deferred(session, deferred)
-                    .map_err(Unopened::Manager)?;
-                return Err(Unopened::Refused(fail));
-            }
+        let made = match placement.map_err(Unopened::Refused)? {
+            Placement::Kept(note) => return Ok(Move::Kept { note }),
+            Placement::Made(made) => made,
         };
-        let opts = replacement(
-            &deferred,
-            &made.created.path,
-            session.model(),
-            session.reasoning().effort.as_deref(),
-        );
-        // Boxed, because a replacement is opened by the path that opened this one.
-        let mut opened = match Box::pin(self.create_as(None, opts, deferred.first.clone())).await {
+        let opened = match self.replace(session, deferred, &made).await {
+            Ok(opened) => match ready(Arc::clone(&opened.session)).await {
+                Ok(()) => Ok(opened),
+                Err(fail) => {
+                    // Nobody has used it, so it leaves nothing behind.
+                    let _ = self.close(opened.session, EndReason::Error).await;
+                    Err(Unopened::Failed(fail))
+                }
+            },
+            Err(error) => Err(error),
+        };
+        let mut opened = match opened {
             Ok(opened) => opened,
             Err(error) => {
-                // The worktree exists but no session was built in it: discard it
-                // so a retry does not find it still there and draw a second one
-                // beside it, and let the next send try placement again fresh.
                 let source = deferred.source.clone();
                 let created = made.created.clone();
                 let worktrees = deferred.worktrees.clone();
                 let _ =
                     tokio::task::spawn_blocking(move || worktrees.discard(&source, &created)).await;
-                self.restore_deferred(session, deferred)
-                    .map_err(Unopened::Manager)?;
                 return Err(error);
             }
         };
+        if let Some(there) = self.hold(&opened.session).await {
+            held.hand_on(&there).await;
+        }
+        if let Ok(mut open) = self.registry()
+            && let Some(left) = open.get_mut(&session.id())
+            && left.holds(session)
+        {
+            left.moved = true;
+        }
+        let note = made.lines().join("\n");
+        opened.warnings.extend(made.untrusted);
+        Ok(Move::Moved {
+            opened: Box::new(opened),
+            note,
+        })
+    }
+
+    /// Open the session that takes the place of `session` in the worktree that was `made`
+    /// for it, with what the owner has chosen.
+    async fn replace(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        deferred: &Deferred,
+        made: &Made,
+    ) -> std::result::Result<Assembled, Unopened> {
+        let opts = replacement(
+            deferred,
+            &made.created.path,
+            session.model(),
+            session.reasoning().effort.as_deref(),
+        );
+        let names = self.first_names(session, &deferred.source);
+        let first = First {
+            // The owner may have changed it since.
+            name: session.title(),
+            ..deferred.first.clone()
+        };
+        // Boxed, because a replacement is opened by the path that opened this one.
+        let mut opened = Box::pin(self.create_as(None, opts, Some(names), first)).await?;
         if let Some(effort) = carried_effort(&session.reasoning(), &opened.session.reasoning())
             && let Err(error) = opened.session.set_reasoning(Some(&effort)).await
         {
@@ -1360,12 +1537,7 @@ impl Manager {
                 "check it with /permissions before the next message",
             ));
         }
-        let note = made.lines().join("\n");
-        opened.warnings.extend(made.untrusted);
-        Ok(Move::Moved {
-            opened: Box::new(opened),
-            note,
-        })
+        Ok(opened)
     }
 }
 
@@ -1456,9 +1628,30 @@ impl Sessions for Manager {
                 drop(done.lock().await);
                 Ok(())
             }
-            Ok((registered, _held)) => registered.closer.close(reason).await,
+            Ok((registered, _held)) => {
+                let ended = registered.closer.close(reason).await;
+                if registered.moved {
+                    forget(&session).await;
+                }
+                ended
+            }
         }
     }
+}
+
+/// Delete the log of `session`, which has ended, if it has one. All it says is that a hook
+/// was asked and what was chosen, and the session that took its place has the latter.
+async fn forget(session: &Arc<dyn SessionHandle>) {
+    let (id, dir) = (session.id(), session.dir());
+    let Some(store) = dir.as_deref().and_then(Path::parent).map(SessionStore::at) else {
+        return;
+    };
+    // One that cannot be deleted stays, as a session that says nothing.
+    let deleted = move || {
+        let locked = crate::agent::lock(&store, &id).ok()?;
+        store.remove(locked).ok()
+    };
+    let _ = tokio::task::spawn_blocking(deleted).await;
 }
 
 #[async_trait]
@@ -1754,8 +1947,7 @@ impl ConfigAdmin for Manager {
 impl ThemeAdmin for Manager {
     async fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
         self.on_blocking_pool("the theme listing", |manager| {
-            let sources = manager.config_sources().map_err(failed)?;
-            Ok(servo_agent_core::list_themes(&sources))
+            Ok(servo_agent_core::list_themes(&manager.user_sources()))
         })
         .await
     }
@@ -1763,8 +1955,8 @@ impl ThemeAdmin for Manager {
     async fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
         let name = name.to_owned();
         self.on_blocking_pool("the theme read", move |manager| {
-            let sources = manager.config_sources().map_err(failed)?;
-            servo_agent_core::load_theme(&sources, &name).map_err(|error| failed(error.into()))
+            servo_agent_core::load_theme(&manager.user_sources(), &name)
+                .map_err(|error| failed(error.into()))
         })
         .await
     }
@@ -2073,7 +2265,7 @@ fn hook_refusal(outcome: HookOutcome) -> Option<String> {
 
 /// A failure as the plugin API spells it: the readers of this boundary are
 /// frontends of their own, and none of them has a command line to print a hint on.
-fn failed(fail: Fail) -> Error {
+pub(crate) fn failed(fail: Fail) -> Error {
     Error::Other(fail.message().to_owned())
 }
 

@@ -1,5 +1,6 @@
 //! The keychain operations under way, which block for as long as the keychain is locked.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -7,9 +8,17 @@ use std::time::{Duration, Instant};
 /// keychain answers well within it.
 const LOCKED: Duration = Duration::from_secs(2);
 
-/// When each operation under way began.
+/// The operations of the stores that share it.
 #[derive(Clone, Default)]
-pub(crate) struct Waits(Arc<Mutex<Vec<Instant>>>);
+pub(crate) struct Waits(Arc<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    /// When each operation under way began.
+    starts: Mutex<Vec<Instant>>,
+    /// How many times over reads are given up now.
+    given_up: AtomicUsize,
+}
 
 impl Waits {
     /// Count an operation until the guard is dropped.
@@ -31,8 +40,35 @@ impl Waits {
         self.starts().iter().any(|start| start.elapsed() >= LOCKED)
     }
 
+    /// Run `work`, and give up every read that waits meanwhile.
+    pub(crate) fn give_up_during<T>(&self, work: impl FnOnce() -> T) -> T {
+        let _given_up = GivenUp::of(&self.0.given_up);
+        work()
+    }
+
+    /// Whether nobody needs what a read waits for any more.
+    pub(crate) fn given_up(&self) -> bool {
+        self.0.given_up.load(Ordering::SeqCst) > 0
+    }
+
     fn starts(&self) -> MutexGuard<'_, Vec<Instant>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.starts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Reads are given up until this is dropped, in a panic too.
+struct GivenUp<'a>(&'a AtomicUsize);
+
+impl<'a> GivenUp<'a> {
+    fn of(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for GivenUp<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

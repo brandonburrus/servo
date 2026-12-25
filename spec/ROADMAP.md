@@ -86,7 +86,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M6 | Budgets and diagnostics | delivered | none |
 | M7 | Subagents | delivered | none |
 | M8 | Permissions | delivered | none |
-| M9 | Detached sessions | open | `F136`, `F139`, `F154` |
+| M9 | Detached sessions | open | `F139`, `F154` |
 | M10 | Agent visibility | open | `F125` |
 | M11 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
 | M12 | Session management | open | `F8`, `F23`, `F26`, `F135` |
@@ -108,7 +108,6 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
-| [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38`, `F91` |
 | [F139](roadmap/open/e03-tui.md) | Sessions screen | P1 | M9 | `F136` |
 | [F154](roadmap/open/e03-tui.md) | Notifications | P1 | M9 | `F54` |
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54`, `F136` |
@@ -183,7 +182,7 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [25](roadmap/delivered/e01-core.md) |
+| E1 | Core Agent Harness | [8](roadmap/open/e01-core.md) | [26](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [7](roadmap/open/e02-cli.md) | [17](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [8](roadmap/open/e03-tui.md) | [19](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [7](roadmap/open/e04-execution.md) | [8](roadmap/delivered/e04-execution.md) |

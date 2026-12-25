@@ -1,0 +1,375 @@
+//! The sessions of a terminal, each in a process of its own.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use servo_agent_core::connection::RemoteSession;
+use servo_agent_core::{OnDisconnect, StoreError};
+use servo_agent_sdk::{
+    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
+    Presentation, PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget,
+    SessionControl, SessionHandle, SessionId, SessionRef as _, SessionSurfaces, Sessions,
+    SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution, Warning,
+};
+
+use super::news::Told;
+use super::open::{Hosts, Reached};
+use super::start::{Asked, Start};
+use crate::args::Resume;
+use crate::manager::{Manager, failed, workspace};
+use crate::sessions::running;
+use crate::{assemble, sessions};
+
+/// How long a host has to answer that a surface leaves.
+const LETS_GO: Duration = Duration::from_secs(5);
+
+/// How long a host has to end, as long as `servo session stop` gives it.
+const ENDS: Duration = Duration::from_secs(10);
+
+/// What the terminal's own build contributes to it, whichever session it shows.
+#[derive(Default)]
+pub(crate) struct Own {
+    commands: Vec<Arc<SlashCommandEntry>>,
+    statuses: Vec<Arc<dyn StatusContribution>>,
+}
+
+impl Own {
+    /// Of `commands` only those that act on the terminal itself are kept: those for a
+    /// session are its host's to run.
+    pub(crate) fn of(
+        commands: &[Arc<SlashCommandEntry>],
+        statuses: &[Arc<dyn StatusContribution>],
+    ) -> Self {
+        let commands = commands.iter().filter(|command| command.is_for_surface());
+        Self {
+            commands: commands.cloned().collect(),
+            statuses: statuses.to_vec(),
+        }
+    }
+}
+
+/// Opens every session in its host. Everything else is `manager`'s, which opens none.
+pub(crate) struct Hosted {
+    manager: Arc<Manager>,
+    hosts: Hosts,
+    own: Mutex<Own>,
+    /// What was opened here and is still held by somebody.
+    open: Mutex<Vec<Weak<RemoteSession>>>,
+    /// What it has told of the sessions of other hosts.
+    told: Mutex<Told>,
+}
+
+impl Hosted {
+    pub(super) fn new(manager: Arc<Manager>, hosts: Hosts, own: Own) -> Self {
+        Self {
+            manager,
+            hosts,
+            own: Mutex::new(own),
+            open: Mutex::default(),
+            told: Mutex::default(),
+        }
+    }
+
+    /// Open `session`, and remember it as one of this terminal's.
+    async fn reached(&self, session: Asked, effort: Option<ReasoningEffort>) -> Result<Opened> {
+        let asked = self.manager.first();
+        let first = asked.is_some();
+        let asked = asked.unwrap_or_default();
+        let start = Start {
+            walk: self.manager.startup_walk(),
+            permissions: asked.permissions.mode,
+            effort,
+            read_only: asked.read_only,
+            name: asked.name,
+            base: asked.base,
+            agent: asked.agent,
+            ..Start::plain(session, self.manager.given().clone(), self.manager.policy())
+        };
+        let others = async {
+            match first {
+                true => self.hosts.all().await.unwrap_or_default(),
+                false => Vec::new(),
+            }
+        };
+        let (reached, others) = tokio::join!(self.hosts.open(&start, first), others);
+        let Reached {
+            session,
+            warnings,
+            mut notes,
+        } = reached?;
+        self.manager.note_opened();
+        notes.extend(running::others(&others, &session.id()));
+        self.remember(&session);
+        Ok(Opened::new(session)
+            .with_warnings(warnings)
+            .with_notes(notes))
+    }
+
+    fn remember(&self, session: &Arc<RemoteSession>) {
+        let mut open = self.open();
+        open.retain(|session| session.strong_count() > 0);
+        open.push(Arc::downgrade(session));
+    }
+
+    /// Take over what `answer` brings of the terminal's own. The plugins were loaded again for
+    /// it, and what those contribute belongs together: the key starts the microphone that
+    /// `/voice` sets up and whose status is shown.
+    fn take_own(&self, answer: &StartupAnswer) {
+        if let (Some(commands), Some(statuses)) = (&answer.commands, &answer.statuses) {
+            *self.own() = Own::of(commands, statuses);
+        }
+    }
+
+    fn own(&self) -> MutexGuard<'_, Own> {
+        self.own.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn open(&self) -> MutexGuard<'_, Vec<Weak<RemoteSession>>> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the session `id` is open here, and was neither left nor has ended.
+    fn shows(&self, id: &SessionId) -> bool {
+        let open = self.open();
+        open.iter()
+            .filter_map(Weak::upgrade)
+            .filter(|session| session.id() == *id && !session.is_moved())
+            .any(|session| !session.was_let_go() && !session.activity().ended)
+    }
+
+    /// Go to the folder of a session that is open here if a command in a host removed the one
+    /// this process stands in, from which it could read no config and open no session.
+    fn leave_removed_folder(&self) {
+        if std::env::current_dir().is_ok() {
+            return;
+        }
+        let open = self.open();
+        let mut folders = open
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter_map(|session| session.cwd());
+        if let Some(folder) = folders.find(|folder| folder.is_dir()) {
+            let _ = std::env::set_current_dir(folder);
+        }
+    }
+
+    /// What was opened here as `session`. Another terminal has a handle with the same ID.
+    fn remote(&self, session: &Arc<dyn SessionHandle>) -> Result<Arc<RemoteSession>> {
+        let wanted = Arc::as_ptr(session).cast::<()>();
+        let open = self.open();
+        open.iter()
+            .filter_map(Weak::upgrade)
+            .find(|opened| std::ptr::eq(Arc::as_ptr(opened).cast(), wanted))
+            .ok_or_else(|| Error::Invalid(format!("session {} was not opened here", session.id())))
+    }
+}
+
+#[async_trait]
+impl Sessions for Hosted {
+    /// Of `opts.open` only the effort is sent: a terminal opens sessions as a person's, which
+    /// is what a host opens.
+    async fn create(&self, opts: CreateOpts) -> Result<Opened> {
+        let new = Asked::New {
+            cwd: opts.cwd,
+            model: opts.model,
+            worktree: opts.worktree,
+            unsaved: opts.unsaved,
+        };
+        self.reached(new, opts.open.effort).await
+    }
+
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
+        let (id, skipped) = stored(opts.target, opts.cwd).await?;
+        // The host would end both when one of them is closed.
+        if let Some(pid) = self.shows(&id).then(std::process::id) {
+            let locked = StoreError::SessionLocked { id, pid: Some(pid) };
+            return Err(Error::Locked(sessions::fail(locked).message().to_owned()));
+        }
+        let model = opts.model;
+        let stored = Asked::Stored { id, model };
+        let mut opened = self.reached(stored, opts.open.effort).await?;
+        opened.warnings.splice(0..0, skipped);
+        Ok(opened)
+    }
+
+    async fn list(&self, filter: ListFilter) -> Result<Listing> {
+        self.manager.list(filter).await
+    }
+
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
+        self.manager.fork(opts).await
+    }
+
+    fn models(&self) -> Vec<String> {
+        self.manager.models()
+    }
+
+    async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        let remote = self.remote(&session)?;
+        // Its host ends that one by itself, and would end what it goes on as.
+        if remote.is_moved() {
+            return within(LETS_GO, &remote, "answer", remote.leave()).await;
+        }
+        let closed = within(ENDS, &remote, "end", remote.stop()).await;
+        self.leave_removed_folder();
+        closed
+    }
+
+    /// A person leaves with [`EndReason::Completed`], and the session goes on. With any other
+    /// reason the terminal is lost: the host sees that by itself, and decides as the user's
+    /// config says, which is told here without waiting for it.
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        let remote = self.remote(&session)?;
+        // Of one that has ended there is only to hear whether it ended well.
+        if reason == EndReason::Completed || remote.activity().ended {
+            let left = within(LETS_GO, &remote, "answer", remote.leave()).await;
+            self.leave_removed_folder();
+            return left;
+        }
+        let manager = Arc::clone(&self.manager);
+        let wanted = tokio::task::spawn_blocking(move || manager.on_disconnect()).await;
+        let standing = remote.standing();
+        let others = remote.activity().surfaces.is_some_and(|all| all > 1);
+        let stays = wanted.unwrap_or_default() == OnDisconnect::Detach
+            && (standing.used || !standing.empty);
+        remote.hang_up(others || stays);
+        Ok(())
+    }
+}
+
+/// Wait for what the host of `session` was asked to do, which is to `what`. A host that hangs
+/// must not hold a person up.
+async fn within(
+    limit: Duration,
+    session: &RemoteSession,
+    what: &str,
+    work: impl Future<Output = Result<()>>,
+) -> Result<()> {
+    let done = tokio::time::timeout(limit, work).await;
+    done.unwrap_or_else(|_| {
+        // What else waits for its answer would hold this process up.
+        session.hang_up(true);
+        Err(Error::Timeout(format!(
+            "session {} did not {what} within {} seconds, so it was left running",
+            session.id(),
+            limit.as_secs()
+        )))
+    })
+}
+
+/// The stored session `target` names, seen from `cwd`, and what was passed over to find it.
+async fn stored(target: ResumeTarget, cwd: PathBuf) -> Result<(SessionId, Vec<Warning>)> {
+    let request = match target {
+        ResumeTarget::Latest => Resume::Latest,
+        ResumeTarget::Id(id) => Resume::Id(id),
+        _ => {
+            return Err(Error::Invalid(
+                "the resume target is not one this build recognizes".to_owned(),
+            ));
+        }
+    };
+    let here = workspace(&cwd)?;
+    tokio::task::spawn_blocking(move || {
+        let (store, _) = sessions::store().map_err(failed)?;
+        let mut skipped = Vec::new();
+        let id = assemble::resolve(&store, &request, &here, &mut skipped)?;
+        Ok((id, skipped))
+    })
+    .await
+    .map_err(|error| Error::Other(format!("the session could not be looked for: {error}")))?
+}
+
+#[async_trait]
+impl SessionControl for Hosted {
+    async fn startup(&self) -> Result<StartupStep> {
+        let step = self.manager.startup().await?;
+        if let StartupStep::Ready(answer) = &step {
+            self.take_own(answer);
+        }
+        Ok(step)
+    }
+
+    async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
+        let answer = self.manager.answer_startup(accept).await?;
+        self.take_own(&answer);
+        Ok(answer)
+    }
+
+    /// Ask the host, which moves the session if it is to have a worktree, and join the one
+    /// that took its place.
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
+        let settled = self.remote(session)?.place().await?;
+        let Some(moved) = settled.moved else {
+            return Ok(Placed::Kept { note: settled.note });
+        };
+        let next = self.hosts.join_as_is(&moved.session_id).await?;
+        next.was_typed_in(session.id());
+        self.remember(&next);
+        // The host may be gone by the time that it is asked why.
+        let note = settled
+            .note
+            .unwrap_or_else(|| format!("this session goes on as {}", moved.session_id));
+        let opened = Opened::new(next).with_warnings(moved.warnings);
+        Ok(Placed::Moved { opened, note })
+    }
+
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
+        self.manager.holder(id).await
+    }
+
+    async fn news(&self) -> Vec<String> {
+        let Some(hosts) = self.hosts.all().await else {
+            return Vec::new();
+        };
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        told.look(hosts)
+    }
+}
+
+/// What the plugins of the session's host contribute, beside what the terminal's own do for
+/// the terminal. What listens is only the terminal's, so [`SessionSurfaces::dictations`] has
+/// nothing to change.
+impl SessionSurfaces for Hosted {
+    /// The terminal reads the same files as the host.
+    fn presentation(&self, cwd: &Path) -> Presentation {
+        self.manager.presentation(cwd)
+    }
+
+    /// A name that both have is the terminal's own.
+    fn slash_commands(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<SlashCommandEntry>>> {
+        let theirs = self.remote(session).ok()?.slash_commands();
+        let own = self.own().commands.clone();
+        let has = |name: &str| {
+            let mut own = own.iter();
+            own.any(|own| own.name() == name || own.aliases().contains(&name))
+        };
+        let theirs = theirs.into_iter().filter(|command| !has(command.name()));
+        Some(own.iter().cloned().chain(theirs).collect())
+    }
+
+    fn prompt_adornments(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        Some(self.remote(session).ok()?.prompt_adornments())
+    }
+
+    /// What the session is waiting for comes before what the terminal does, such as a
+    /// download that `/voice` began.
+    fn statuses(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        let mut statuses = self.remote(session).ok()?.statuses();
+        statuses.extend(self.own().statuses.iter().cloned());
+        Some(statuses)
+    }
+}
+
+#[cfg(test)]
+mod tests;

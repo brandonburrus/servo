@@ -26,8 +26,8 @@ use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
 use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::{
-    CliRefresher, Installed, effective_approval, effective_hook_timeouts, ignored_effort_warnings,
-    store_prompt, validate_reasoning,
+    CliRefresher, Installed, effective_approval, effective_hook_timeouts, held::RunApproval,
+    ignored_effort_warnings, store_prompt, validate_reasoning,
 };
 use crate::child::HeadlessPolicy;
 
@@ -195,7 +195,7 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) approval: Option<ApprovalReport>,
     pub(crate) parent_redaction: Option<RedactionBoundary>,
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     pub(crate) socket: Socket,
     pub(crate) emitter: Emitter,
     pub(crate) host: Arc<dyn ChildHost>,
@@ -240,7 +240,7 @@ pub(crate) struct SessionPlan {
     pub(crate) role: Role,
     pub(crate) approval: ApprovalReport,
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     pub(crate) host: Arc<dyn ChildHost>,
     pub(crate) children: Children,
     pub(crate) emitter: Emitter,
@@ -322,7 +322,7 @@ impl SessionPlan {
         let faults = HookFaults::default();
 
         let approval = approval
-            .unwrap_or_else(|| effective_approval(asks, approve, &prepared.config.permissions));
+            .unwrap_or_else(|| effective_approval(asks, None, &prepared.config.permissions));
         // What the session hosts and the commands its socket starts are filtered
         // by the same role, so a child's prompt index names only what it can run.
         // Every provider built from this plan seeds the one boundary as it
@@ -515,14 +515,17 @@ impl SessionPlan {
 
     pub(crate) fn install(&self, session: &mut Session) {
         session.join(self.place.clone());
-        // Not by its role: the owner can open a session that another one started.
-        if self.permissions.own {
+        {
             let installed = self
                 .installed
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let statuses = installed.statuses.clone();
-            self.place.tree.watch_statuses(statuses);
+            session.set_slash_commands(installed.slash_commands.clone());
+            // Not by its role: the owner can open a session that another one started.
+            if self.permissions.own {
+                let statuses = installed.statuses.clone();
+                self.place.tree.watch_statuses(statuses);
+            }
         }
         session.set_redaction(self.redaction.clone());
         session.set_approvals(self.approval.clone());
@@ -553,7 +556,7 @@ impl SessionPlan {
             emitter: self.emitter.clone(),
             role: self.role.clone(),
             asks: self.asks,
-            approve: self.approve,
+            approve: self.approve.clone(),
             headless: Arc::clone(&self.headless),
             permissions: self.permissions.clone(),
             sandbox: Arc::clone(&self.sandbox),

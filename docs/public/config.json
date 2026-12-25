@@ -1502,6 +1502,22 @@
           "default": true,
           "description": "Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request.",
           "type": "boolean"
+        },
+        "on_ask_detached": {
+          "default": "wait",
+          "description": "What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal.",
+          "pattern": "^(wait|refuse|0*[1-9][0-9]*[smh])$",
+          "type": "string"
+        },
+        "on_disconnect": {
+          "default": "detach",
+          "description": "What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case.",
+          "enum": [
+            "detach",
+            "finish_turn",
+            "stop"
+          ],
+          "type": "string"
         }
       },
       "type": "object"
@@ -1631,6 +1647,22 @@
           "description": "Seconds a hook may run before it is disabled for the session.",
           "minimum": 0,
           "type": "integer"
+        },
+        "notifications": {
+          "additionalProperties": false,
+          "description": "How you are told that a session wants you while you look elsewhere.",
+          "properties": {
+            "detached": {
+              "default": "system",
+              "description": "What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none.",
+              "enum": [
+                "system",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
         },
         "submit_while_running": {
           "default": "steer",

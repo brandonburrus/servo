@@ -4,8 +4,10 @@
 mod chat_completions;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use futures::FutureExt;
+use futures::future::{BoxFuture, Shared};
 use servo_agent_sdk::{
     Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore,
     SecretValue,
@@ -273,7 +275,7 @@ impl ConfiguredProviders {
                 factory,
             },
             known_encoder_version,
-            resolved: tokio::sync::OnceCell::new(),
+            reading: Mutex::default(),
         });
         let values = redaction_values_for(&endpoint, &self.env, None);
         Ok((provider, choice, reasoning, values))
@@ -331,7 +333,7 @@ impl ConfiguredProviders {
                 factory,
             },
             known_encoder_version,
-            resolved: tokio::sync::OnceCell::new(),
+            reading: Mutex::default(),
         };
         Ok(Arc::new(provider))
     }
@@ -374,6 +376,7 @@ impl ConfiguredProviders {
     }
 }
 
+#[derive(Clone)]
 struct LazyTarget {
     model: String,
     endpoint: Endpoint,
@@ -385,8 +388,12 @@ struct LazyProvider {
     id: String,
     target: LazyTarget,
     known_encoder_version: Option<u32>,
-    resolved: tokio::sync::OnceCell<Arc<dyn Provider>>,
+    /// The last read of the key, which may still be going on.
+    reading: Mutex<Option<Reading>>,
 }
+
+/// One read of a provider's key, for everyone who waits for it.
+type Reading = Shared<BoxFuture<'static, Result<Arc<dyn Provider>>>>;
 
 fn setup_error(error: Error) -> Error {
     match error {
@@ -398,26 +405,40 @@ fn setup_error(error: Error) -> Error {
 }
 
 impl LazyProvider {
-    async fn resolved(&self) -> Result<Arc<dyn Provider>> {
+    /// The provider, once its key has been read.
+    fn resolved(&self) -> Option<Arc<dyn Provider>> {
+        self.reading().as_ref()?.peek()?.as_ref().ok().cloned()
+    }
+
+    /// The read to wait for: the one that is going on or gave the key, or else a new one.
+    fn read(&self) -> Reading {
+        let mut last = self.reading();
+        // A refusal is for those who waited for it. Whoever comes later asks again.
+        let refused = |last: &&Reading| matches!(last.peek(), Some(Err(_)));
+        if let Some(last) = last.as_ref().filter(|last| !refused(last)) {
+            return last.clone();
+        }
         let providers = self.providers.clone();
-        let target = LazyTarget {
-            model: self.target.model.clone(),
-            endpoint: self.target.endpoint.clone(),
-            factory: Arc::clone(&self.target.factory),
+        let target = self.target.clone();
+        let reading = async move {
+            tokio::task::spawn_blocking(move || providers.build_lazy_provider(&target))
+                .await
+                .map_err(|error| {
+                    Error::Other(format!(
+                        "the task preparing the provider did not finish: {error}"
+                    ))
+                })?
+                .map_err(setup_error)
         };
-        self.resolved
-            .get_or_try_init(|| async move {
-                tokio::task::spawn_blocking(move || providers.build_lazy_provider(&target))
-                    .await
-                    .map_err(|error| {
-                        Error::Other(format!(
-                            "the task preparing the provider did not finish: {error}"
-                        ))
-                    })?
-                    .map_err(setup_error)
-            })
-            .await
-            .map(Arc::clone)
+        let reading = reading.boxed().shared();
+        // To its end, whoever still waits. The prompt that an interrupted turn raised goes
+        // on standing, and a second one would ask for what the owner is about to give.
+        tokio::spawn(reading.clone());
+        last.insert(reading).clone()
+    }
+
+    fn reading(&self) -> MutexGuard<'_, Option<Reading>> {
+        self.reading.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -436,7 +457,7 @@ impl Provider for LazyProvider {
     }
 
     fn encode(&self, req: &servo_agent_sdk::ModelRequest) -> Result<servo_agent_sdk::WireRequest> {
-        let provider = self.resolved.get().ok_or_else(|| {
+        let provider = self.resolved().ok_or_else(|| {
             Error::Invalid(
                 "the provider must be prepared before it can encode a request".to_owned(),
             )
@@ -445,8 +466,7 @@ impl Provider for LazyProvider {
     }
 
     fn encoder_version(&self) -> u32 {
-        self.resolved
-            .get()
+        self.resolved()
             .map_or(self.known_encoder_version.unwrap_or(0), |provider| {
                 provider.encoder_version()
             })
@@ -457,14 +477,14 @@ impl Provider for LazyProvider {
     }
 
     fn accepts_reasoning_effort(&self, effort: &servo_agent_sdk::ReasoningEffort) -> Result<()> {
-        match self.resolved.get() {
+        match self.resolved() {
             Some(provider) => provider.accepts_reasoning_effort(effort),
             None => self.target.factory.accepts_reasoning_effort(effort),
         }
     }
 
     async fn prepare(&self) -> Result<()> {
-        self.resolved().await.map(|_| ())
+        self.read().await.map(drop)
     }
 
     async fn send(
@@ -472,7 +492,7 @@ impl Provider for LazyProvider {
         wire: servo_agent_sdk::WireRequest,
         cancel: servo_agent_sdk::CancellationToken,
     ) -> Result<servo_agent_sdk::BoxStream<'static, Result<servo_agent_sdk::ModelDelta>>> {
-        self.resolved().await?.send(wire, cancel).await
+        self.read().await?.send(wire, cancel).await
     }
 }
 
@@ -535,4 +555,4 @@ pub(crate) fn fuzz_sse(buffer: &[u8]) -> (Option<usize>, Option<String>) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

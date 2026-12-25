@@ -72,12 +72,12 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [x] Answer a child's question at the parent's surface. ([E2E](../../testing/e2e/tests/tui/permissions.rs), `what_two_agents_ask_waits_for_the_owner_and_one_answer_settles_both` and `an_agent_that_is_stopped_takes_its_question_with_it`)
   - [x] Refuse a project file that loosens a permission. ([E2E](../../testing/e2e/tests/permissions.rs), `a_project_may_add_restrictions_and_nothing_looser`)
 - [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F91`, `F136`, `F139`, `F154`.
-  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`) come first, because a detached run takes them, and they are built. Notifications (`F154`) and detached sessions use the same events ([agent visibility](../tech/visibility.md#notifications)), and either can ship first. This milestone comes before the screens for visibility and providers, so they are built once, over the session connection.
+  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`) and detached sessions (`F136`) are built. The sessions screen (`F139`) and the notifications of a terminal (`F154`) are left, in either order. This milestone comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**
-  - [ ] Close the terminal in the middle of a turn, and attach again to find it finished.
-  - [ ] Use one session from two terminals.
-  - [ ] Start a run with `servo run --detach`, answer its question later, and read its result.
-  - [ ] Send a message to a session from a script.
+  - [x] Close the terminal in the middle of a turn, and attach again to find it finished. ([E2E](../../testing/e2e/tests/hosts/surviving.rs), `a_reply_goes_on_without_a_window_that_was_closed`)
+  - [x] Use one session from two terminals. ([E2E](../../testing/e2e/tests/hosts/opening.rs), `two_terminals_show_the_same_messages_waiting`)
+  - [x] Start a run with `servo run --detach`, answer its question later, and read its result. ([E2E](../../testing/e2e/tests/hosts/asking.rs), `a_detached_run_asks_whoever_comes_as_long_as_it_was_told_to`)
+  - [x] Send a message to a session from a script. ([E2E](../../testing/e2e/tests/hosts/sending.rs), `a_session_that_asks_reads_a_message_after_its_turn_or_in_it`)
   - [ ] See which of several running sessions needs an answer, and answer it from the list.
   - [ ] Be told outside the terminal that a turn finished or needs an answer.
   - [x] Limit a headless run, get a structured answer from one, and leave nothing behind.

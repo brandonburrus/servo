@@ -247,8 +247,8 @@ of the session that started it, and so does every agent below it.
   [terminal](/docs/use/sandbox-and-permissions/#when-an-agent-asks), under the
   agent's number and name. The agent waits, and gives up its place among the
   `agents.max_running` that work at once until you answer.
-- Stopping an agent withdraws its question. Under `servo run` nobody can answer,
-  so the command is refused and the agent is told why.
+- Stopping an agent withdraws its question. Under `servo run` without
+  `--detach` nobody can answer, so the command is refused and the agent is told why.
 
 The `agent` command is checked like any other. In `manual`, `agent start`, `run`,
 and `send` need permission. `agent list`, `transcript`, `wake`, and `stop` touch
@@ -348,8 +348,8 @@ with a limit is refused, since nothing would enforce it.
 
 ## After a restart
 
-Agents stop when Servo exits. When you resume the session, those that were working or
-waiting are `interrupted`, their uncommitted work in a worktree is committed, and
+Agents go on while their session runs, with or without a terminal, and stop when it ends.
+When you resume the session, those that were working or waiting are `interrupted`, their uncommitted work in a worktree is committed, and
 the session is told at your next prompt, together with any answer it had not read.
 Nothing starts again by itself. A [fork](/reference/commands/session/) of the
 session does not have its agents.

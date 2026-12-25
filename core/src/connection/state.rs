@@ -169,7 +169,8 @@ impl Surfaces {
             ))
             .with_activity(Some(
                 ActivityState::new(phase, activity.last.as_deref().map(TurnEnd::from))
-                    .with_turn_started_at_ms(activity.turn_started_at_ms),
+                    .with_turn_started_at_ms(activity.turn_started_at_ms)
+                    .with_standing(Some(session.standing())),
             ))
             .with_guard(Some(GuardState::new(sandbox, session.approval_report())))
             // A session answers this at once. One that had to wait would hold up the rest.

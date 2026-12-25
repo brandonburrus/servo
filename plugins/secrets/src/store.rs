@@ -6,7 +6,8 @@
 //! enumeration. The index shares the keychain's user scope rather than
 //! following `SERVO_HOME`: an index that moved with the home would hide
 //! entries that still authenticate providers in another home. It is mode 0600,
-//! atomically replaced, and every read-modify-write holds a cross-process lock.
+//! atomically replaced, so it can be read at any time, and every read-modify-write
+//! holds a cross-process lock.
 //! An entry deleted outside Servo stays in the index until a `get` confirms it
 //! is absent and prunes it, or `rm` removes it; `list` reports the index
 //! without contacting the keychain.
@@ -18,7 +19,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use keyring_core::Error as KeyringError;
@@ -107,6 +110,15 @@ fn index_path_for_home(home: Option<&OsStr>) -> Result<PathBuf> {
     }
 }
 
+/// How long an operation waits for its turn at the keychain.
+///
+/// Whoever has it can be at the system's prompt, which waits for a person and has no limit
+/// of its own. A person who is there has answered by then, and a process that never lets go
+/// costs no more than this.
+const LOCK_PATIENCE: Duration = Duration::from_secs(10 * 60);
+/// How long a wait for that turn sleeps before it looks again.
+const NEXT_LOOK: Duration = Duration::from_millis(10);
+
 /// Serializes index transactions among threads in this process, while the lock
 /// file serializes them across processes.
 static INDEX_MUTEX: Mutex<()> = Mutex::new(());
@@ -114,6 +126,15 @@ static INDEX_MUTEX: Mutex<()> = Mutex::new(());
 /// Makes every temporary index filename unique within the process as well as
 /// across processes.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// What an operation is at the keychain for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    /// Somebody waits for the value. Once nobody does, there is nothing to wait for.
+    Read,
+    /// It is lost unless it is done, whoever has left.
+    Change,
+}
 
 struct IndexLock {
     _file: fs::File,
@@ -144,6 +165,8 @@ pub(crate) struct StoreInner {
     /// In-flight backend operations, shared across stores in the process. One that
     /// blocks is waiting for the user, such as for an OS keychain unlock prompt.
     waiting: Waits,
+    /// How long an operation waits for its turn: [`LOCK_PATIENCE`] but in tests.
+    patience: Duration,
 }
 
 pub(crate) struct KeychainStore {
@@ -174,8 +197,16 @@ impl KeychainStore {
                 index_path: Some(index_path),
                 resolved: Mutex::new(BTreeMap::new()),
                 waiting: Waits::default(),
+                patience: LOCK_PATIENCE,
             }),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_patience(mut self, patience: Duration) -> Self {
+        let inner = Arc::get_mut(&mut self.inner).expect("a store nobody shares yet");
+        inner.patience = patience;
+        self
     }
 
     #[cfg(test)]
@@ -198,6 +229,7 @@ impl KeychainStore {
                 index_path,
                 resolved: Mutex::new(BTreeMap::new()),
                 waiting,
+                patience: LOCK_PATIENCE,
             }),
         }
     }
@@ -260,10 +292,10 @@ impl StoreInner {
         }
     }
 
-    fn lock_index(&self) -> Result<IndexLock> {
-        let guard = INDEX_MUTEX
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    /// Take the turn at the keychain and its index, blocking the thread for no longer than
+    /// the store's patience. Whoever has it can be at the system's prompt, so a wait is one
+    /// for a person, and is announced as such.
+    fn lock_index(&self, purpose: Purpose) -> Result<IndexLock> {
         let index_path = self.index_path()?;
         if let Some(parent) = index_path.parent() {
             fs::create_dir_all(parent).map_err(|error| {
@@ -281,17 +313,84 @@ impl StoreInner {
         let file = options
             .open(&lock_path)
             .map_err(|error| self.index_error_at(&index_path, "could not be locked", &error))?;
-        file.lock()
-            .map_err(|error| self.index_error_at(&index_path, "could not be locked", &error))?;
-        Ok(IndexLock {
-            _file: file,
-            _guard: guard,
-        })
+        let began = Instant::now();
+        let mut waiting = None;
+        loop {
+            let guard = match INDEX_MUTEX.try_lock() {
+                Ok(guard) => Some(guard),
+                Err(TryLockError::Poisoned(poison)) => Some(poison.into_inner()),
+                Err(TryLockError::WouldBlock) => None,
+            };
+            if let Some(guard) = guard {
+                match file.try_lock() {
+                    Ok(()) => {
+                        return Ok(IndexLock {
+                            _file: file,
+                            _guard: guard,
+                        });
+                    }
+                    Err(fs::TryLockError::WouldBlock) => {}
+                    Err(fs::TryLockError::Error(error)) => {
+                        return Err(self.index_error_at(
+                            &index_path,
+                            "could not be locked",
+                            &error,
+                        ));
+                    }
+                }
+            }
+            if began.elapsed() >= self.patience {
+                return Err(SecretError::new(
+                    format!(
+                        "the secret names index at {} could not be locked: {} is still in use",
+                        index_path.display(),
+                        lock_path.display()
+                    ),
+                    "answer the keychain prompt that is open, or end the process that lsof \
+                     shows for the lock, and try again; the keychain values are unaffected",
+                )
+                .into());
+            }
+            if purpose == Purpose::Read && self.waiting.given_up() {
+                return Err(given_up());
+            }
+            waiting.get_or_insert_with(|| self.waiting.begin_at(began));
+            std::thread::sleep(NEXT_LOOK);
+        }
     }
 
-    fn with_index_lock<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
-        let _lock = self.lock_index()?;
+    fn with_index_lock<T>(
+        &self,
+        purpose: Purpose,
+        action: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let _lock = self.lock_index(purpose)?;
         action()
+    }
+
+    /// What the keychain has for `account`. It can be at its prompt for as long as the person
+    /// is away, and nothing calls that off, so a thread of its own asks: one whose answer
+    /// nobody needs any more is left behind.
+    fn ask(&self, account: String) -> Result<Option<String>> {
+        let _waiting = self.waiting.begin();
+        let backend = self.backend()?;
+        let (answer, answered) = mpsc::channel();
+        let asking = std::thread::spawn(move || {
+            let _ = answer.send(backend.get(&account));
+        });
+        loop {
+            match answered.recv_timeout(NEXT_LOOK) {
+                Ok(value) => return Ok(value.map_err(map_keyring_error)?),
+                Err(RecvTimeoutError::Timeout) if self.waiting.given_up() => {
+                    return Err(given_up());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    let panic = asking.join().expect_err("it answers unless it panics");
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        }
     }
 
     fn read_index(&self) -> Result<Index> {
@@ -373,24 +472,18 @@ impl StoreInner {
 impl KeychainStore {
     fn get_inner(&self, logical: &str) -> Result<Option<SecretValue>> {
         let account = account_for(logical);
-        self.with_index_lock(|| {
-            let value = {
-                let _waiting = self.waiting.begin();
-                self.backend()?.get(&account).map_err(map_keyring_error)?
-            };
-            match value {
-                Some(value) => {
-                    self.remember_value(logical, &value);
-                    Ok(Some(SecretValue::new(value)))
+        self.with_index_lock(Purpose::Read, || match self.ask(account)? {
+            Some(value) => {
+                self.remember_value(logical, &value);
+                Ok(Some(SecretValue::new(value)))
+            }
+            None => {
+                self.forget_value(logical);
+                let mut index = self.read_index()?;
+                if index.remove(logical).is_some() {
+                    self.write_index(&index)?;
                 }
-                None => {
-                    self.forget_value(logical);
-                    let mut index = self.read_index()?;
-                    if index.remove(logical).is_some() {
-                        self.write_index(&index)?;
-                    }
-                    Ok(None)
-                }
+                Ok(None)
             }
         })
     }
@@ -437,6 +530,15 @@ impl KeychainStore {
     }
 }
 
+/// Why a read that nobody needs has no value to give.
+fn given_up() -> Error {
+    SecretError::new(
+        "the read of the secret was given up",
+        "servo was ending; start it again to read the secret",
+    )
+    .into()
+}
+
 fn restore_value(
     backend: &dyn SecretBackend,
     account: &str,
@@ -479,7 +581,7 @@ impl SecretStore for KeychainStore {
     fn set(&self, name: &str, value: &SecretValue) -> Result<()> {
         let logical = normalize_name(name)?;
         validate_value(value)?;
-        self.with_index_lock(|| {
+        self.with_index_lock(Purpose::Change, || {
             let mut index = self.read_index()?;
             let account = account_for(&logical);
             let (backend, previous) = {
@@ -509,7 +611,7 @@ impl SecretStore for KeychainStore {
 
     fn remove(&self, name: &str) -> Result<bool> {
         let logical = normalize_name(name)?;
-        self.with_index_lock(|| {
+        self.with_index_lock(Purpose::Change, || {
             let mut index = self.read_index()?;
             let account = account_for(&logical);
             let indexed = index.contains_key(&logical);
@@ -574,13 +676,11 @@ impl SecretStore for KeychainStore {
     }
 
     fn list(&self) -> Result<Vec<SecretEntry>> {
-        self.with_index_lock(|| {
-            let index = self.read_index()?;
-            Ok(index
-                .into_iter()
-                .map(|(name, updated_at)| SecretEntry::new(name).with_updated_at(updated_at))
-                .collect())
-        })
+        let index = self.read_index()?;
+        Ok(index
+            .into_iter()
+            .map(|(name, updated_at)| SecretEntry::new(name).with_updated_at(updated_at))
+            .collect())
     }
 
     /// Values this process has actually resolved, for exact-match redaction.

@@ -50,6 +50,8 @@ pub(crate) async fn does_its_work(
 #[derive(Debug)]
 pub(crate) struct Fake {
     pub(crate) busy: bool,
+    /// How many surfaces show it, when it does not end with the one it is in.
+    pub(crate) surfaces: Option<usize>,
     pub(crate) current: Option<(String, String)>,
     pub(crate) refuse: bool,
     pub(crate) switches: Mutex<Vec<String>>,
@@ -72,6 +74,7 @@ impl Fake {
     pub(crate) fn ready() -> Arc<Self> {
         Arc::new(Self {
             busy: false,
+            surfaces: None,
             current: None,
             refuse: false,
             switches: Mutex::new(Vec::new()),
@@ -92,6 +95,7 @@ impl Fake {
     pub(crate) fn showing(provider: &str, model: &str) -> Arc<Self> {
         Arc::new(Self {
             busy: false,
+            surfaces: None,
             current: Some((provider.to_owned(), model.to_owned())),
             refuse: false,
             switches: Mutex::new(Vec::new()),
@@ -111,6 +115,7 @@ impl Fake {
     pub(crate) fn worked() -> Arc<Self> {
         Arc::new(Self {
             busy: false,
+            surfaces: None,
             current: None,
             refuse: false,
             switches: Mutex::new(Vec::new()),
@@ -126,9 +131,21 @@ impl Fake {
         })
     }
 
+    /// In the middle of a turn after one that finished, in a process of its own when
+    /// `hosted`.
+    pub(crate) fn in_a_later_turn(hosted: bool) -> Arc<Self> {
+        let session = Arc::into_inner(Self::mid_turn()).expect("nobody else has it");
+        Arc::new(Self {
+            finished: true,
+            surfaces: hosted.then_some(1),
+            ..session
+        })
+    }
+
     pub(crate) fn mid_turn() -> Arc<Self> {
         Arc::new(Self {
             busy: true,
+            surfaces: None,
             current: None,
             refuse: false,
             switches: Mutex::new(Vec::new()),
@@ -149,6 +166,7 @@ impl Fake {
     pub(crate) fn refusing() -> Arc<Self> {
         Arc::new(Self {
             busy: false,
+            surfaces: None,
             current: None,
             refuse: true,
             switches: Mutex::new(Vec::new()),
@@ -182,6 +200,7 @@ impl Fake {
     pub(crate) fn effort(effort: Option<&str>, supported: &[&str]) -> Arc<Self> {
         Arc::new(Self {
             busy: false,
+            surfaces: None,
             current: None,
             refuse: false,
             switches: Mutex::new(Vec::new()),
@@ -255,6 +274,12 @@ impl SessionRef for Fake {
 
     fn depth(&self) -> u8 {
         0
+    }
+
+    fn activity(&self) -> servo_agent_sdk::Activity {
+        servo_agent_sdk::Activity::default()
+            .with_busy(self.busy)
+            .with_surfaces(self.surfaces)
     }
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {

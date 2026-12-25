@@ -24,9 +24,7 @@ async fn working() -> Desk {
     desk.ready().await;
     desk.sends("go");
     desk.until("sent", |desk| desk.host.took() == ["go"]).await;
-    desk.host.session().commit(CommittedPayload::TurnStarted {
-        turn_id: TurnId::new("turn"),
-    });
+    desk.host.session().begins();
     desk.until("running", |desk| desk.shared.app().turn.is_some())
         .await;
     desk
@@ -90,7 +88,8 @@ fn took(session: &FakeTree) -> Vec<String> {
 /// The lines in the steering dock, oldest first.
 fn steering(desk: &Desk) -> Vec<String> {
     let app = desk.shared.app();
-    app.steering.iter().map(|line| line.text.clone()).collect()
+    let steering = app.queue.steering().into_iter();
+    steering.map(str::to_owned).collect()
 }
 
 /// The turn read `text`, which was steered into it.
@@ -101,6 +100,7 @@ fn read(session: &FakeTree, text: &str) {
             text: text.to_owned(),
         }],
         steered: true,
+        queue_id: None,
     });
 }
 
@@ -119,7 +119,7 @@ async fn two_steers_reach_the_session_in_the_order_they_were_sent() {
 
     session.answers("steer first", Ok(()));
     session.answers("steer second", Ok(()));
-    desk.until("booked", |desk| steering(desk).len() == 2).await;
+    desk.until("taken", |_| took(&session).len() == 3).await;
     assert_eq!(took(&session), ["go", "first", "second"]);
     assert_eq!(steering(&desk), ["first", "second"]);
 }
@@ -178,8 +178,8 @@ async fn a_steer_the_session_refuses_is_reported() {
     assert!(steering(&desk).is_empty());
 }
 
-/// A line the session would not take is nowhere but in the prompt, ahead of what the person
-/// has begun since, and the turn it was meant for goes on.
+/// A line the session would not take is in the prompt, ahead of what the person has begun
+/// since, and the turn it was meant for goes on.
 #[tokio::test(start_paused = true)]
 async fn a_steer_the_session_refuses_gives_its_line_back() {
     let desk = working().await;
@@ -203,7 +203,10 @@ async fn a_steer_the_session_refuses_gives_its_line_back() {
     desk.shows("retry the steer once the turn is running").await;
     assert_eq!(steering(&desk), ["use tabs"], "the other was taken");
     assert!(desk.busy(), "the turn goes on");
-    assert!(!desk.recall().contains(&"be quick".to_owned()));
+    assert!(
+        desk.recall()
+            .ends_with(&["be quick", "use tabs"].map(str::to_owned))
+    );
 
     desk.writes(" docs");
     session.answers("steer be quick\nthen the docs", Ok(()));

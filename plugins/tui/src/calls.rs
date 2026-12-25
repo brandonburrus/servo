@@ -18,13 +18,16 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
-    Delivery, EndReason, Error, PermissionReport, Result, SessionHandle, Sessions, Warning,
+    Delivery, EndReason, Error, HistoryPage, PermissionReport, Result, SessionHandle, Sessions,
+    TurnId, Warning,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::frontend::command::Ran;
+use crate::frontend::queue;
 use crate::held::{Ahead, Position, Work};
+use crate::queue::Ticket;
 
 /// What a call is for, which decides what waits for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,8 +40,7 @@ pub(crate) enum Kind {
     Mode,
     /// Starting a command for the person's shell, which a line sent after it comes after.
     Shell,
-    /// A `/` command, or the skills of a line, at work beside the loop. A line sent
-    /// meanwhile waits for it.
+    /// A `/` command at work beside the loop. A line sent meanwhile waits for it.
     Command,
     /// Closing the session, which is not on screen any more. Only leaving waits for it, and
     /// a command that could want what it still holds.
@@ -60,13 +62,18 @@ impl Kind {
 
 /// What a call came to.
 pub(crate) enum Came {
-    /// The prompt shown as `line` started its turn, or could not.
-    Sent { line: String, taken: Result<()> },
-    /// The session said where `line` went, or would not take it.
+    /// The prompt of `ticket` started its turn, or could not.
+    Sent {
+        ticket: Ticket,
+        taken: Result<TurnId>,
+    },
+    /// The session said where the line of `ticket` went, or would not take it.
     Steered {
-        line: String,
+        ticket: Ticket,
         taken: Result<Delivery>,
     },
+    /// The session answered about messages that wait.
+    Queue(queue::Answer),
     /// Something there is only word of when it fails, and then with `hint`.
     Done {
         done: Result<()>,
@@ -89,7 +96,12 @@ pub(crate) enum Came {
         report: Option<PermissionReport>,
         since: Position,
     },
-    /// The command, or the skills, came to an end.
+    /// The events that come before the one numbered `before`, or why they cannot be had.
+    Older {
+        before: u64,
+        page: Result<HistoryPage>,
+    },
+    /// The command came to an end.
     Ran(Ran),
 }
 
@@ -170,14 +182,37 @@ impl Calls {
         sessions: Arc<dyn Sessions>,
         ended: impl Future<Output = EndReason> + Send + 'static,
     ) {
+        let closing = Arc::clone(&session);
+        self.end(session, async move {
+            sessions.close(closing, ended.await).await
+        });
+    }
+
+    /// Take the surface away from `session`, as `reason` if it cannot go on by itself.
+    pub(crate) fn leave(
+        &mut self,
+        session: Arc<dyn SessionHandle>,
+        sessions: Arc<dyn Sessions>,
+        reason: EndReason,
+    ) {
+        let leaving = Arc::clone(&session);
+        self.end(
+            session,
+            async move { sessions.leave(leaving, reason).await },
+        );
+    }
+
+    /// See `session` off with `work`, on a task of its own.
+    fn end(
+        &mut self,
+        session: Arc<dyn SessionHandle>,
+        work: impl Future<Output = Result<()>> + Send + 'static,
+    ) {
         self.closing.send_modify(|closing| *closing += 1);
         let closed = OneLess(self.closing.clone());
-        let closing = tokio::spawn({
-            let session = Arc::clone(&session);
-            async move {
-                let _closed = closed;
-                sessions.close(session, ended.await).await
-            }
+        let closing = tokio::spawn(async move {
+            let _closed = closed;
+            work.await
         });
         let answer = async {
             let closed = closing.await;
@@ -235,6 +270,12 @@ impl Calls {
         self.of(session)
             .filter_map(|kind| kind.ahead(beside))
             .max_by_key(|ahead| matches!(ahead, Ahead::Work(_)))
+    }
+
+    /// Whether `session` has not answered yet what the person asked it to do.
+    pub(crate) fn asks(&self, session: &Arc<dyn SessionHandle>) -> bool {
+        self.of(session)
+            .any(|kind| matches!(kind, Kind::Ask | Kind::Mode | Kind::Shell))
     }
 
     /// Whether `session` is still starting a command for the person's shell.

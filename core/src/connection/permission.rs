@@ -16,6 +16,9 @@ use crate::permissions::Allowed;
 /// The longest glob a client can give, in bytes. Every later line is held against it.
 const GLOB_MOST: usize = 4 * 1024;
 
+/// The longest reason to refuse, in bytes. The model reads it and the log keeps it.
+const REASON_MOST: usize = 4 * 1024;
+
 /// Answer question `id` as the client at the other end of `link` asks. The session says
 /// whether it still can be, and whether the answer fits it: a hook, an interrupt, and the
 /// other clients settle questions too.
@@ -40,6 +43,12 @@ pub(super) async fn answer(
                 .resolve_permission_always(&id, patterns, entries.boxed())
                 .await
         }
+        PermissionAnswer::Deny {
+            reason: Some(reason),
+            ..
+        } if reason.len() > REASON_MOST => Err(Error::Invalid(format!(
+            "a reason cannot be longer than {REASON_MOST} bytes"
+        ))),
         answer => session.resolve_permission(&id, answer).await,
     }
 }

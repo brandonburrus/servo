@@ -227,7 +227,7 @@ than it uses. Slash commands reach the same capabilities through
 | Trait | `FrontendHost` builder | Accessor | Covers |
 |---|---|---|---|
 | `Sessions` | `FrontendHost::new` | `sessions()` | Create, resume, list, fork, and close sessions |
-| `SessionControl` | `with_control` | `control()` | Startup and its question, worktree placement, and lock holders |
+| `SessionControl` | `with_control` | `control()` | Startup and its question, worktree placement, lock holders, and what sessions that no surface shows have to tell |
 | `SessionSurfaces` | `with_surfaces` | `surfaces()` | Presentation, slash commands, prompt adornments, and live statuses to read back |
 | `ConfigAdmin` | `with_config` | `config()` | The user config file and themes |
 | `PluginAdmin` | `with_plugins` | `plugins()` | Listing, enabling, disabling, and editing plugin settings |
@@ -242,6 +242,7 @@ pub trait Sessions: Send + Sync + 'static {
     fn models(&self) -> Vec<String>;
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
 
 #[async_trait]
@@ -250,6 +251,7 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer>;
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
+    async fn news(&self) -> Vec<String>;
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {
@@ -302,6 +304,13 @@ prompt adornments, live statuses, and source of spoken text.
 `Sessions::close` on a handle that is already closed does nothing. A command can
 close the session it runs in, as `/worktree rm` does, before the surface showing
 it closes it too.
+
+`Sessions::leave` takes the frontend away and lets the session go on, when it runs in a
+process of its own. Pass `EndReason::Completed` for a person who leaves, as `/detach` does.
+Any other reason is a frontend that was lost, and
+[`session.on_disconnect`](/reference/configuration/config-json/#session) then says what the
+session does. A session in the frontend's own process is closed instead, which is also the
+default of the trait.
 
 `EventSink::write` takes one stamped `Event` and must not block;
 `wants_transient` says whether it needs uncommitted events, and `sync` flushes
@@ -470,6 +479,7 @@ pub trait SessionOps: SessionRef {
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
+    async fn complete(&self, typed: &str) -> Result<Completions>;
 }
 
 #[async_trait]
@@ -500,6 +510,8 @@ pub trait SessionDriver: SessionOps {
     async fn watch(&self, from: WatchFrom) -> Result<Watched>;
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
     async fn take_queued(&self, id: &QueueId) -> Result<Input>;
+    async fn drop_queued(&self, id: &QueueId) -> Result<()>;
+    async fn send_unsent(&self, id: &QueueId) -> Result<TurnId>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
@@ -516,8 +528,38 @@ pub trait SessionHandle: SessionDriver {}
 
 `send` takes an `Input`: the message `text` and any `attachments`. Each
 attachment is a file read with `Attachment::new`; `Input::new(text)` is a
-message with none, and `with_attachments` adds them. The same shape reaches the
-session whether a frontend or a plugin sends it.
+message with none, and `with_attachments` adds them. `with_front(true)` puts a
+message that has to wait ahead of the ones already queued. The same shape reaches
+the session whether a frontend or a plugin sends it.
+
+`with_expand` marks the names a person typed in the text, as byte ranges: `@` and the
+path of a file, or `/` and a skill. The session reads those when the message's turn
+starts and looks for no others, so an `@` in pasted text or in a message a program
+wrote stays the words it is. The model gets the text of each file after the message,
+and what each skill says ahead of it.
+
+```rust
+let input = Input::new("use /review on @src/main.rs").with_expand(vec![4..11, 15..27]);
+```
+
+`send` and `steer` refuse a range that is out of bounds, overlaps another, or holds
+no name, and one that names a skill the session does not have. A file that cannot be
+read does not stop the message: a `session.warning` with the code `mention_unread`
+follows its `user.message`. A skill that fails to load does stop it, with the code
+`skill_not_loaded`.
+
+`with_from` names where the text came from when it is not the sender's own, such as
+`acme/app#482`: at most 40 letters, digits, and `-_./#:`. The model then reads the message
+as an [`outside.message`](/reference/servo-events/#events), which never counts as something
+the owner asked for. Nothing in it is read as a name, so `expand` has to be empty.
+
+`complete(typed)` finishes the name of a file, where `typed` is what follows the `@`.
+It returns `Completions { rows, reading }`: up to 100 `Completion` rows, the closest
+first, each with the path from the session's folder as its `value`, and folders ending
+in `/`. The first call starts reading the folder, and no call waits for that. While
+`reading` is `true`, ask again to get what has been found since. Hidden files, files
+`.gitignore` names, and files the sandbox protects are left out. To finish a slash
+command's arguments, call its `completions`.
 
 `dir` is the session's own directory in the store, which holds its log and the
 host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`
@@ -571,7 +613,8 @@ handle that cannot say answers `true`, as one with no hooks of its own does.
 returns its `TurnId`. `steer` delivers input to the turn that is running instead
 of queueing it behind that turn, and returns `Delivery::Steered(turn)` when it
 did, or `Delivery::Queued(turn)` when it became a turn of its own because the
-session was idle or the running turn had already decided its last reply.
+session was idle, or the running turn had already decided its last reply or was
+over.
 
 A steered input is committed as a `user.message` with `steered: true` between
 rounds, so the model reads it on its next request without the turn restarting; a
@@ -600,8 +643,9 @@ returns `Error::Reentrant`.
 `Watched { moment, events }`. The `Moment` holds a `page` of the newest committed
 events, the reply and command output still arriving (`live`), approvals,
 permission questions, and other questions nobody has answered (`waiting`), messages
-the model has not read (`queue`), and the `position` of the last committed event. `events` continues from
-that moment, with nothing missed and nothing repeated.
+the model has not read (`queue`), messages left from before (`unsent`), and the
+`position` of the last committed event. `events` continues from that moment, with
+nothing missed and nothing repeated.
 
 `page`, `waiting`, and `live` hold ordinary events, so a surface folds them as it
 folds the stream. Apply `page` first, then any `waiting` event the page does not
@@ -618,8 +662,18 @@ longer. After a long absence `WatchFrom::After(seq)` can therefore start later t
 `seq + 1`. Read the events between with `history`.
 
 `take_queued(id)` takes back a message named in `queue`, with its text as it was
-typed and its files. A message the session has started on is no longer in `queue`
-and is refused, so it is either edited or run.
+typed, its files, and its `expand` ranges, and `drop_queued(id)` drops one. A message the session has
+started on is no longer in `queue` and is refused, so it is either edited or run. One sent
+with `with_from` can be dropped and not taken back, because sending it again would make it
+the owner's.
+
+`unsent` holds the messages that still waited when the session was last open, as
+`UnsentInput` values with an `id`, a `text`, the names of the `attachments`, and the
+`expand` ranges. The
+session never sends one by itself. `send_unsent(id)` sends it, `take_queued(id)` and
+`drop_queued(id)` work on it as well, and its text is the redacted text of the log.
+When a file of one can no longer be read, sending it or taking it back is an error,
+and it stays until it is dropped.
 
 `activity` answers without waiting: `busy` while a turn or a person's command runs,
 a turn is queued, or the session is ending; `ended` once its hooks have run and its
@@ -628,8 +682,11 @@ log is closed; `turn_ms`, how long the current turn has run;
 reader on another clock; and `last`, a shared
 `Arc<TurnOutcome>` of the turn that ended last. `title` is what a session listing shows.
 
-Test and custom handles inherit defaults: `watch`, `history`, and `take_queued`
-return an `Invalid` error, `activity` is idle, and `title` is `None`.
+`activity().surfaces` counts the frontends that show the session, this one included, and is
+`None` when the session ends with this one's process.
+
+Test and custom handles inherit defaults: `complete`, `watch`, `history`, `take_queued`,
+`drop_queued`, and `send_unsent` return an `Invalid` error, `activity` is idle, and `title` is `None`.
 
 `reload` is the explicit refresh behind `/reload`: it is refused while a turn is
 running, rebuilds config, plugins, prompt, dispatcher, provider, executor,
@@ -653,7 +710,7 @@ title, choices, multi-select flag, and optional outcome; it never carries the
 answer.
 
 `context` reports what the session's context holds: `entries` (each message an
-edit can name, with its id, `user` or `assistant` role, size in bytes, and
+edit can name, with its id, its role (`user`, `outside`, or `assistant`), size in bytes, and
 whether it was `steered` into a running turn), `last_input_tokens`, the model's
 `limit`, the summarizer model's `summarizer_limit`, and the `edits` so far.
 
@@ -803,8 +860,8 @@ All of them work while a turn runs. The defaults return an error, and all but
 `PermissionReport` carries:
 
 - `mode` and `mode_source` (`Default`, `Config(file)`, `Session`, or `Parent`);
-- `project_mode`, the mode a project asks for and its file, when the session is
-  in another;
+- `project_mode`, a `ProjectMode` of `mode` and `file`: what a project asks for and
+  where, when the session is in another;
 - `entries`, each a `PermissionEntry` of `pattern`, `verdict`, and `source`;
 - `answers`, the patterns allowed for the session;
 - `read_only_commands`, empty when the list is off;

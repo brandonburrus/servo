@@ -5,13 +5,15 @@ use std::sync::Mutex;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, EndReason, EventStream,
-    ModelInfo, SessionSurfaces, Sessions, Spawned, ThemeAdmin, TurnOutcome, Warning,
+    HistoryPage, ModelInfo, Moment, SessionSurfaces, Sessions, Spawned, ThemeAdmin, TurnOutcome,
+    Warning, WatchFrom, Watched,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
 
 use super::testing::shipped;
 use super::*;
+use crate::keymap::ALT;
 use crate::surface::named;
 use servo_agent_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
 
@@ -93,15 +95,15 @@ impl SessionDriver for Fake {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Ok(futures::stream::empty().boxed())
     }
+
+    async fn watch(&self, _from: WatchFrom) -> Result<Watched> {
+        let page = HistoryPage::new(Vec::new(), self.finished);
+        let moment = Moment::new(page, u64::from(self.finished));
+        Ok(Watched::new(moment, futures::stream::empty().boxed()))
+    }
+
     async fn snapshot(&self) -> Result<SessionSnapshot> {
-        let mut snapshot = SessionSnapshot::default();
-        if self.finished {
-            snapshot.turns.push(servo_agent_sdk::TurnRecord::new(
-                TurnId::new("turn_1"),
-                Some(TurnReason::Completed),
-            ));
-        }
-        Ok(snapshot)
+        Err(Error::Other("nothing here reads all of a session".into()))
     }
 
     async fn interrupt(&self) -> Result<()> {
@@ -585,6 +587,8 @@ fn help_lists_common_shortcuts_between_commands_and_skills() {
             "`Shift+Enter` to add a line",
             "`Tab` to complete commands and file mentions",
             "`Ctrl+Enter` to queue a message while a turn runs",
+            &format!("`{ALT}+Up / {ALT}+Down` to edit a waiting message"),
+            "`Ctrl+X` to drop waiting messages",
             "`Ctrl+O` to expand or collapse the newest output",
             "`Ctrl+C` to interrupt, clear, or leave",
             "`Esc` to close a list, cancel a turn, or dismiss a question",
@@ -609,7 +613,7 @@ fn help_shortcuts_flow_into_columns_and_wrap_inside_them() {
     let rows = rendered_rows(&wide, 120 - MARK);
     assert!(
         rows.iter().any(|row| {
-            row.contains("for file mentions") && row.contains("to complete commands and file")
+            row.contains("for file mentions") && row.contains("to queue a message while")
         }),
         "wide terminals put shortcuts in columns: {rows:#?}"
     );
@@ -1252,6 +1256,7 @@ fn help_lists_the_commands_in_the_order_a_session_uses_them() {
             "/changelog",
             "/reload",
             "/help",
+            "/detach",
             "/quit"
         ]
     );
@@ -1860,6 +1865,7 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
             "changelog",
             "reload",
             "help",
+            "detach",
             "quit",
             "mcp",
         ]

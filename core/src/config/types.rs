@@ -1,6 +1,8 @@
 //! What a loaded configuration holds: the settings types, the sources they are
 //! read from, and the questions a [`Config`] answers about its own values.
 
+use std::time::Duration;
+
 use super::*;
 
 /// The only encoder this build ships: the OpenAI-compatible Chat Completions
@@ -476,10 +478,39 @@ pub struct TuiConfig {
     pub submit_while_running: SubmitWhileRunning,
     /// `default` or `vim`. User-only: it is how a person types.
     pub editing_mode: EditingMode,
+    /// What tells the owner about a session that no terminal shows. User-only: a
+    /// repository has no say in what appears on their screen.
+    pub notify_detached: NotifyDetached,
     /// The theme every terminal surface draws with: `-c theme`, else
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
     /// theme file is read from the user's own directory by name.
     pub theme: Theme,
+}
+
+/// `tui.notifications.detached`: how the owner is told about a session that no terminal
+/// shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyDetached {
+    /// By a notification of the operating system.
+    #[default]
+    System,
+    /// By none.
+    Off,
+}
+
+impl NotifyDetached {
+    pub(crate) const ALL: [Self; 2] = [Self::System, Self::Off];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Off => "off",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|way| way.as_str() == text)
+    }
 }
 
 /// Timeouts and truncation for the `bash` tool.
@@ -680,11 +711,77 @@ pub struct SessionConfig {
     /// Whether a new session is titled from its first message by the summarizer
     /// role. On unless `session.auto_title` says otherwise.
     pub auto_title: bool,
+    /// What becomes of a session in a process of its own when the last terminal that
+    /// shows it is lost.
+    pub on_disconnect: OnDisconnect,
+    /// What becomes of a question for the owner while no terminal shows the session.
+    pub on_ask_detached: OnAskDetached,
 }
 
 impl Default for SessionConfig {
     fn default() -> Self {
-        Self { auto_title: true }
+        Self {
+            auto_title: true,
+            on_disconnect: OnDisconnect::default(),
+            on_ask_detached: OnAskDetached::default(),
+        }
+    }
+}
+
+/// What a session does when its terminal is lost rather than left, and no other shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnDisconnect {
+    /// Go on, as when the person leaves it.
+    #[default]
+    Detach,
+    /// End once the turn that runs is over.
+    FinishTurn,
+    /// End at once.
+    Stop,
+}
+
+impl OnDisconnect {
+    /// The value spelled in config.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Detach => "detach",
+            Self::FinishTurn => "finish_turn",
+            Self::Stop => "stop",
+        }
+    }
+}
+
+/// What becomes of a question for the owner while nobody is there to answer it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnAskDetached {
+    /// It waits until somebody is.
+    #[default]
+    Wait,
+    /// It is refused.
+    Refuse,
+    /// It waits this long, and is refused then.
+    After(Duration),
+}
+
+impl OnAskDetached {
+    /// The value spelled in config: `wait`, `refuse`, or a time such as `90s`, `10m`, or `2h`.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "wait" => return Some(Self::Wait),
+            "refuse" => return Some(Self::Refuse),
+            _ => {}
+        }
+        let (count, seconds) = [("s", 1), ("m", 60), ("h", 60 * 60)]
+            .into_iter()
+            .find_map(|(unit, seconds)| Some((value.strip_suffix(unit)?, seconds)))?;
+        // A number is also read with a sign.
+        if !count.bytes().all(|digit| digit.is_ascii_digit()) {
+            return None;
+        }
+        let seconds = count.parse::<u64>().ok()?.checked_mul(seconds)?;
+        (seconds > 0).then(|| Self::After(Duration::from_secs(seconds)))
     }
 }
 
@@ -776,7 +873,8 @@ pub struct GuardedFile {
 }
 
 /// How a load treats trust-gated project config for an untrusted root.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ProjectConfigPolicy {
     /// Refuse with a typed trust error.
@@ -1315,13 +1413,15 @@ pub struct Sources {
     pub run_trust: Option<RunTrust>,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
+    /// What the process that began this start found (see [`Sources::with_walk`]).
+    pub(super) walk: ProjectWalk,
 }
 
 /// One `-c key=value` from the command line: a value for this invocation only.
 ///
 /// It is the person's own command line, so it may set any key user config may,
 /// including the ones a project file may not.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Override {
     /// The key path, as [`parse_key`] reads it.
     pub key: Vec<String>,
@@ -1371,6 +1471,7 @@ impl Sources {
             overrides: Vec::new(),
             run_trust: None,
             held: None,
+            walk: ProjectWalk::default(),
         }
     }
 
@@ -1379,14 +1480,20 @@ impl Sources {
     /// The command line's `-c` overrides are not part of the process: whoever
     /// parsed them adds them with [`Sources::with_overrides`].
     pub fn from_process() -> Result<Self, ConfigError> {
-        let env: BTreeMap<String, String> = crate::env::vars().collect();
         let cwd = std::env::current_dir().map_err(|error| {
             ConfigError::global(
                 format!("could not read the working directory: {error}"),
                 "run servo from a directory that exists",
             )
         })?;
-        Ok(Self {
+        Ok(Self::from_process_in(cwd))
+    }
+
+    /// Read the real environment, for a process that works in `cwd`.
+    #[must_use]
+    pub fn from_process_in(cwd: PathBuf) -> Self {
+        let env: BTreeMap<String, String> = crate::env::vars().collect();
+        Self {
             user_config: files::user_config_path(&env),
             cwd,
             env,
@@ -1394,7 +1501,8 @@ impl Sources {
             overrides: Vec::new(),
             run_trust: None,
             held: None,
-        })
+            walk: ProjectWalk::default(),
+        }
     }
 
     /// Where sessions live: `SERVO_HOME`, else `~/.servo`.
@@ -1435,6 +1543,27 @@ impl Sources {
     pub fn with_overrides(mut self, items: &[Override]) -> Self {
         self.overrides.extend_from_slice(items);
         self
+    }
+
+    /// Look for the project's trust files where `walk` found them rather than walk it again.
+    ///
+    /// Of the files added since, only those are noticed that a start opens without being told
+    /// where: config down to its directory, and what is below a dot name of the root. Config
+    /// that has a plugin look elsewhere needs a walk of its own.
+    pub fn with_walk(mut self, walk: ProjectWalk) -> Self {
+        self.walk = walk;
+        self
+    }
+
+    /// What the review these sources hold was made of, for [`with_walk`](Self::with_walk) in
+    /// another process.
+    #[must_use]
+    pub fn walk(&self) -> ProjectWalk {
+        let review = self
+            .held
+            .as_ref()
+            .and_then(|held| held.outcome.as_deref().ok());
+        review.map(ProjectWalk::from).unwrap_or_default()
     }
 
     /// Trust what `trust` covers for the run these are read in.
@@ -1500,8 +1629,8 @@ impl Sources {
         {
             return Ok(Arc::clone(held));
         }
-        Ok(Arc::new(match ProjectContent::of(root.clone()) {
-            Ok(content) => Held::of(store, content, self.run_trust.as_ref()),
+        Ok(Arc::new(match self.walk.content(root.clone(), &self.cwd) {
+            Ok(content) => Held::of(store, content, &self.walk, self.run_trust.as_ref()),
             Err(error) => Held {
                 root,
                 store: path,
@@ -1524,13 +1653,14 @@ impl Held {
     fn of(
         store: Result<TrustStore, TrustError>,
         content: ProjectContent,
+        walk: &ProjectWalk,
         run: Option<&RunTrust>,
     ) -> Self {
         let root = content.root().clone();
         Self {
             store: store_path(&store),
             outcome: store
-                .and_then(|store| store.review_for(content, run))
+                .and_then(|store| store.review_for(content, walk, run))
                 .map(Arc::new)
                 .map_err(|error| error.of_project(root.clone())),
             root,

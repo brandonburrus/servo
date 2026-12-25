@@ -15,7 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use futures::StreamExt;
 use futures::stream;
 use servo_agent_sdk::{
-    CommittedPayload, Error, Event, EventPayload, SessionId, SessionSnapshot, TransientPayload,
+    CommittedPayload, Error, Event, EventPayload, QueuedInput, SessionId, SessionSnapshot,
+    TransientPayload, UnsentInput,
 };
 use servo_agent_sdk::{EventStream, HistoryPage, Moment, StreamItem, WatchFrom, Watched};
 use tokio::sync::{broadcast, watch};
@@ -807,6 +808,7 @@ fn opens_work(payload: &EventPayload) -> bool {
     matches!(
         payload,
         EventPayload::UserMessage { steered: false, .. }
+            | EventPayload::OutsideMessage { steered: false, .. }
             | EventPayload::DeveloperMessage { .. }
             | EventPayload::ShellStarted { .. }
     )
@@ -930,6 +932,38 @@ impl Fanout {
         })
     }
 
+    /// A fanout that goes on from `moment`, which another process gave of its session.
+    ///
+    /// Its log is that process's, so this one writes nowhere: whoever hears what the other
+    /// says writes it here, for the watchers there are in this process.
+    #[must_use]
+    pub(crate) fn joined(moment: Moment) -> Arc<Self> {
+        let fanout = Self::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            FANOUT_CAPACITY,
+            moment.page.events,
+        );
+        {
+            let mut record = fanout.record.lock().unwrap_or_else(PoisonError::into_inner);
+            let queue = Event::transient(TransientPayload::QueueChanged {
+                queue: moment.queue,
+                unsent: moment.unsent,
+            });
+            for event in moment.waiting.into_iter().chain(moment.live).chain([queue]) {
+                record.live.apply(&Arc::new(event));
+            }
+        }
+        fanout
+    }
+
+    /// Say that `dropped` events were lost on their way here. A watcher is told with the
+    /// next one.
+    pub(crate) fn lost(&self, dropped: u64) {
+        let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.sent += dropped;
+    }
+
     /// Put a stored session's history ahead of whatever was committed here since
     /// it was built, moving the events in rather than holding a second copy.
     pub fn restore_history(&self, history: Vec<Event>) {
@@ -987,6 +1021,21 @@ impl Fanout {
             .flatten()
     }
 
+    /// What `read` makes of the newest committed event that it makes anything of.
+    pub(crate) fn newest<T>(&self, read: impl FnMut(&EventPayload) -> Option<T>) -> Option<T> {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        let payloads = record.committed.iter().rev();
+        payloads
+            .map(|recorded| &recorded.event.payload)
+            .find_map(read)
+    }
+
+    /// The messages nobody has read: those that wait, and those that were not sent.
+    pub(crate) fn queue(&self) -> (Vec<QueuedInput>, Vec<UnsentInput>) {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.live.queue()
+    }
+
     /// Whether the session has let go of its log, which is the last thing it does.
     #[must_use]
     pub fn released(&self) -> bool {
@@ -1012,6 +1061,15 @@ impl Fanout {
     pub fn title(&self) -> Option<String> {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record.title.text.clone()
+    }
+
+    /// Call the session `title` before its log says so.
+    pub(crate) fn call(&self, title: &str) {
+        let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.title.apply(&EventPayload::SessionRenamed {
+            title: title.to_owned(),
+            generated: false,
+        });
     }
 
     /// Whether the session has recorded something its owner did.
@@ -1085,10 +1143,12 @@ impl Fanout {
                     ));
                 }
             };
+            let (queue, unsent) = record.live.queue();
             let moment = Moment::new(HistoryPage::default(), position)
                 .with_live(record.live.events())
                 .with_waiting(record.live.waiting())
-                .with_queue(record.live.queue());
+                .with_queue(queue)
+                .with_unsent(unsent);
             let watching = Watching {
                 fanout: Arc::clone(self),
                 live: self.live.subscribe(),
@@ -1108,7 +1168,7 @@ impl Fanout {
         moment.page = page_of(&page, more);
         Ok(Watched::new(
             moment,
-            stream::unfold(watching, next_watched).boxed(),
+            stream::unfold(watching, next_watched).fuse().boxed(),
         ))
     }
 
@@ -1208,6 +1268,8 @@ impl Fanout {
         };
         stream::iter(replay)
             .chain(stream::unfold(watching, next_watched))
+            // An unfold panics when it is read after its end.
+            .fuse()
             .boxed()
     }
 }
@@ -1356,8 +1418,8 @@ impl Watching {
             // the last call for the owner would never pass it on.
             let lost = |at: u64| first < at && at <= last;
             let queue = lost(record.queue_told).then(|| {
-                let queue = record.live.queue();
-                Event::transient(TransientPayload::QueueChanged { queue })
+                let (queue, unsent) = record.live.queue();
+                Event::transient(TransientPayload::QueueChanged { queue, unsent })
             });
             let attention = record.attention_told.as_ref();
             let attention = attention.filter(|(at, _)| lost(*at));
@@ -1394,6 +1456,26 @@ impl Watching {
         }
     }
 
+    /// Owe the reader the next event, unless the replay already gave it.
+    fn take(&mut self, live: Live) {
+        // The slots between it and the last one hold what never reached the fanout.
+        let skipped = live.at.saturating_sub(self.seen + 1);
+        if skipped > 0 {
+            self.lag(skipped);
+        }
+        self.seen = live.at;
+        if let Some(seq) = live.event.seq() {
+            if self.watermark.is_some_and(|seen| seq <= seen) {
+                return;
+            }
+            self.watermark = Some(seq);
+        }
+        self.pending.push_back(StreamItem::Event {
+            event: Box::new((*live.event).clone()),
+            queued_at_unix_us: Some(live.queued_at_unix_us),
+        });
+    }
+
     /// Give the reader what the session's ending still owes it, then say the
     /// stream is over.
     ///
@@ -1404,23 +1486,7 @@ impl Watching {
     fn close_out(mut self) -> Option<(StreamItem, Watching)> {
         loop {
             match self.live.try_recv() {
-                Ok(Live {
-                    at,
-                    queued_at_unix_us,
-                    event,
-                }) => {
-                    self.seen = at;
-                    if let Some(seq) = event.seq() {
-                        if self.watermark.is_some_and(|seen| seq <= seen) {
-                            continue;
-                        }
-                        self.watermark = Some(seq);
-                    }
-                    self.pending.push_back(StreamItem::Event {
-                        event: Box::new((*event).clone()),
-                        queued_at_unix_us: Some(queued_at_unix_us),
-                    });
-                }
+                Ok(live) => self.take(live),
                 // Ending the stream is not a reason to skip what the buffer
                 // dropped before it ended: the log still has the committed ones.
                 Err(broadcast::error::TryRecvError::Lagged(dropped)) => self.lag(dropped),
@@ -1457,24 +1523,7 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
             received = watching.live.recv() => received,
         };
         match received {
-            Ok(Live {
-                at,
-                queued_at_unix_us,
-                event,
-            }) => {
-                watching.seen = at;
-                if let Some(seq) = event.seq() {
-                    if watching.watermark.is_some_and(|seen| seq <= seen) {
-                        continue;
-                    }
-                    watching.watermark = Some(seq);
-                }
-                let item = StreamItem::Event {
-                    event: Box::new((*event).clone()),
-                    queued_at_unix_us: Some(queued_at_unix_us),
-                };
-                return Some((item, watching));
-            }
+            Ok(live) => watching.take(live),
             Err(broadcast::error::RecvError::Lagged(dropped)) => watching.lag(dropped),
             Err(broadcast::error::RecvError::Closed) => return watching.close_out(),
         }

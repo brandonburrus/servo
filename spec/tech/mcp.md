@@ -382,7 +382,8 @@ rmcp's own reqwest 0.13 is built without TLS features and is not called.
    refreshing it within 30 seconds of expiry and once on a `401`; a refreshed
    token is written back. Refreshes are serialized across processes by a file lock
    under `SERVO_HOME/locks/mcp`, so two Servo processes cannot rotate the same
-   refresh token against each other. A refresh the server rejects leaves the
+   refresh token against each other. One that waits for that lock longer than 10
+   seconds fails with an error that names it. A refresh the server rejects leaves the
    server in `needs login`.
 
 `servo mcp login <name>` and `/mcp login <name>` run the flow. `servo mcp rm`

@@ -30,6 +30,7 @@ fn user(msg_id: &str) -> CommittedPayload {
             text: "run it".to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -1571,6 +1572,22 @@ fn a_developer_message_id_raises_the_next_minted_id() {
     };
     assert_eq!(msg_id.as_str(), "msg_8");
     assert_eq!(recovery.last_counter, 8);
+}
+
+#[test]
+fn the_id_of_a_message_from_elsewhere_raises_the_next_minted_id() {
+    let mut events = a_command_the_process_died_in();
+    events.push(committed(
+        7,
+        CommittedPayload::OutsideMessage {
+            msg_id: MsgId::from("msg_7"),
+            content: Vec::new(),
+            from: "acme/app#7".to_owned(),
+            steered: false,
+            queue_id: None,
+        },
+    ));
+    assert_eq!(recovery(&events).last_counter, 8);
 }
 
 /// What the executor found of the command's group is what the result says, the

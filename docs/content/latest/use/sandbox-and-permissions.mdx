@@ -309,7 +309,11 @@ withdraws its question.
 
 ## Runs with nobody to answer
 
-`servo run` cannot ask, so a command that needs an answer is refused. The model
+A session that no terminal shows [keeps its question](/docs/use/detach/#do-not-wait-for-an-answer)
+until you come back, and so does a run you started with
+[`--detach`](/docs/use/scripting/#start-a-run-and-leave-it).
+
+`servo run` without `--detach` cannot ask, so a command that needs an answer is refused. The model
 is told that nobody can give permission and goes on without it. When the run
 ends, stderr lists what it went without:
 
@@ -388,8 +392,9 @@ Protected paths are denied for reading and writing. Your user home protects
 `~/.ssh`, `~/.gnupg`, and `~/Library/Keychains`. Your Servo home (defaulting to
 `~/.servo`) protects `config.json`, `keybinds.json`, `secrets.json`,
 `credentials.json`, `trust.json`, `run`, `sessions` except the command's own
-directory, `deleted`, `history`, and `logs`. The resolved config file protects its path
-wherever it points. A protected path is denied even when it does not exist yet.
+directory, `deleted`, `history`, `logs`, `locks`, and its `*.lock` files. The
+resolved config file and the `.lock` file beside it are protected wherever the
+path points. A protected path is denied even when it does not exist yet.
 
 Nothing else in your Servo home is writable either, apart from the session's
 `tmp/` and, in a [worktree](/docs/use/worktrees/) at the default location, the
@@ -459,7 +464,7 @@ posture:
     | Containment | macOS seatbelt: workspace, scratch, and linked history writes only |
     | Network | `off` |
     | Writable | `/Users/you/projects/todo-api`, `/Users/you/.servo/sessions/01J.../tmp` |
-    | Protected | `/Users/you/.ssh`, `/Users/you/.gnupg`, `/Users/you/Library/Keychains`, `/Users/you/.servo/config.json`, `/Users/you/.servo/keybinds.json`, `/Users/you/.servo/secrets.json`, `/Users/you/.servo/credentials.json`, `/Users/you/.servo/trust.json`, `/Users/you/.servo/sessions`, `/Users/you/.servo/deleted`, `/Users/you/.servo/history`, `/Users/you/.servo/logs`, `/Users/you/.servo/run` |
+    | Protected | `/Users/you/.ssh`, `/Users/you/.gnupg`, `/Users/you/Library/Keychains`, `/Users/you/.servo/config.json`, `/Users/you/.servo/keybinds.json`, `/Users/you/.servo/secrets.json`, `/Users/you/.servo/credentials.json`, `/Users/you/.servo/trust.json`, `/Users/you/.servo/sessions`, `/Users/you/.servo/deleted`, `/Users/you/.servo/history`, `/Users/you/.servo/logs`, `/Users/you/.servo/run`, `/Users/you/.servo/locks` |
     | Hosted commands outside containment | yes |
 
   </TuiOutput>
@@ -566,8 +571,8 @@ script, a variable, or an alias.
 
 ### Reruns in a headless run
 
-`servo run` never waits for an answer. `permissions.approval.headless` decides
-whether a refused command is rerun:
+`servo run` without `--detach` never waits for an answer. `permissions.approval.headless`
+decides whether a refused command is rerun:
 
 | Policy | Effect |
 |---|---|

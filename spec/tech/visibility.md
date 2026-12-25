@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`), and so are the [events](#notifications) of `F154`. The rest is not (`F125`, `F154`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are the [events](#notifications), delays, and wording of notifications, and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). The rest is not (`F125`, `F154`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
@@ -220,8 +220,9 @@ Servo can tell the owner that something happened while they are in another windo
 The keys are user-only. [Detached sessions](detached-sessions.md#while-nobody-is-attached) add one more,
 `detached`, for a session that nobody is attached to.
 
-Notifications are their own feature (`F154`). [Detached sessions](detached-sessions.md#while-nobody-is-attached)
-use the same events, delays, and wording, and either can ship first.
+Those that a terminal sends for the session it shows are planned (`F154`). The
+[system notification](detached-sessions.md#while-nobody-is-attached) for a session that nobody is attached
+to is built, and has the same events, delays, and wording.
 
 | Event | Fires when |
 |---|---|
@@ -329,7 +330,7 @@ from standard input, when the task does not come from there.
 - **`run.result` is the last event** of the log and of `--json`, whatever else is still at work: `valid`, then `value`, or
   `errors`, a list of a path and a message, and the `answer`
   ([protocols](protocols.md#event-schema)). The log has it so that
-  [`servo session wait`](detached-sessions.md#servo-run---detach) can give it later.
+  [`servo session wait`](detached-sessions.md#waiting-from-a-script) can give it later.
 - It replaces a `response_format` from config for this run. It does not apply to agents.
 - A schema that is not valid, uses a feature Servo's checker does not know, or refers to
   another file or address exits `2`. Servo loads nothing a schema names. A provider's strict

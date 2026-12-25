@@ -15,16 +15,16 @@ a model or effort switch or a compaction, and leaves out the turns after it.
 It starts with none of the source's [`/undo`](/reference/slash-commands/undo/)
 restore points, because those belong to the session they were made in. It keeps
 the source's permission mode and starts with none of the answers you gave for
-that session. The session you forked is not changed. The line `/fork` prints names both sessions,
-and `/resume` with the original id switches back:
+that session. The session you forked is not changed and keeps running. The line
+`/fork` prints names both sessions, and `/resume` with the original id switches back:
 
 ```text
 Forked 01J8Q2... at turn 2 into 01K3TA...; /resume 01J8Q2... goes back to the source
 ```
 
-`/fork` is refused while a turn is running, because switching away would
-interrupt it; press Esc first. It is also refused for a session with no finished
-turn, and for a turn the session does not have. Outside the terminal interface,
+`/fork` works while a turn is running. The copy ends on the latest turn that
+finished, and the running turn goes on in the original. It is refused for a session
+with no finished turn, and for a turn the session does not have. Outside the terminal interface,
 [`servo session fork`](/reference/commands/session/) does the same without
 switching.
 

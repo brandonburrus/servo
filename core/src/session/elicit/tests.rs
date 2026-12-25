@@ -7,13 +7,15 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use serde_json::json;
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ConfiguredHook, Event, EventPayload, HookOutcome,
-    RegisteredHook, Result as PluginResult, SessionCtx, SessionId,
+    ApprovalPolicy, ApprovalReport, ConfiguredHook, Event, EventPayload, HookOutcome, OnAsk,
+    RegisteredHook, Result as PluginResult, RunTerms, SessionCtx, SessionId,
 };
 
 use super::*;
 use crate::EventSink;
 use crate::attention::tests::Heard;
+use crate::config::OnAskDetached;
+use crate::session::nobody_at;
 use crate::session::owner::OwnerRequests;
 
 /// A sink that keeps what was committed, so a test can read the log.
@@ -223,6 +225,19 @@ fn seer(point: HookPoint) -> (Arc<Mutex<Vec<HookPayload>>>, RegisteredHook) {
 
 fn fixed(plugin: &str, point: HookPoint, outcome: HookOutcome) -> RegisteredHook {
     RegisteredHook::configured(plugin, Arc::new(Fixed { point, outcome }))
+}
+
+#[tokio::test]
+async fn during_a_run_a_form_is_declined_though_there_is_an_owner() {
+    let harness = harness(true, Vec::new());
+    let terms = RunTerms::default().with_on_ask(Some(OnAsk::Refuse));
+    harness.requests.hold_to(&terms);
+    let form = form_request(json!({
+        "type": "object",
+        "properties": { "name": { "type": "string" } }
+    }));
+    let outcome = harness.service.handle(&harness.chain, form).await;
+    assert_eq!(outcome.reason.as_deref(), Some("no_owner"));
 }
 
 #[tokio::test]
@@ -1026,4 +1041,31 @@ async fn the_owner_is_told_of_each_field_that_waits() {
 
     assert_eq!(task.await.expect("task").action, "accept");
     assert_eq!(heard.lines(), ["Needs you: question"; 2]);
+}
+
+/// One refusal is for the whole request. A form whose fields can all be skipped is not
+/// accepted empty by nobody.
+#[tokio::test]
+async fn what_a_server_asks_while_nobody_is_there_is_declined_by_policy() {
+    let skippable = json!({
+        "type": "object",
+        "properties": { "name": { "type": "string" }, "email": { "type": "string" } }
+    });
+    for request in [
+        form_request(skippable),
+        url_request(Some("https://example.com/sign-in")),
+    ] {
+        let harness = harness(true, Vec::new());
+        let _there = nobody_at(&harness.requests, OnAskDetached::Refuse);
+        let asked = tokio::time::timeout(Duration::from_secs(20), ask(&harness, request)).await;
+        let outcome = asked.expect("nobody is waited for").expect("task");
+        let said = (outcome.action.as_str(), outcome.source.as_str());
+        assert_eq!(said, ("decline", "policy"));
+        assert_eq!(outcome.content, None);
+        assert_eq!(
+            resolved(&harness.log),
+            [("decline".into(), "policy".into(), Some("no_owner".into()))]
+        );
+        assert_eq!(question_details(&harness.log).len(), 1);
+    }
 }

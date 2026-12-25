@@ -153,8 +153,8 @@ sandbox is on. `servo run --attach` is unchanged and reads any path.
 a client, and the clipboard, the path, and the denied check are all handled there. When the line is
 sent the client uploads each file with the existing `attachment` call and names the ids in `send` or
 `steer` ([protocols](protocols.md#session-connection)). The host checks each file again and holds at
-most 128 MiB for a client. After a refused send the files stay uploaded, and the next send of that
-line uses the same ids. A file removed from the line is let go with `attachment.release`, which is
+most 128 MiB for a client. The host drops the files of a message once it is answered, taken or
+refused, so the next send of a refused line uploads them again. A file removed from the line is let go with `attachment.release`, which is
 new. Text mentions stay the host's. The host reports the denied list in the `session` group of
 `state`. Today both are one process and the calls are made in memory. The model gets no command for
 any of this.

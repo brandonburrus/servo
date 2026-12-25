@@ -481,6 +481,7 @@ fn finished_once(store: &SessionStore) -> SessionId {
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,
+        queue_id: None,
     });
     emitter.commit(turn_started());
     emitter.commit(servo_agent_sdk::CommittedPayload::TurnFinished {
@@ -1159,6 +1160,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
+            queue_id: None,
         },
         turn_started(),
         CommittedPayload::ModelResponse {

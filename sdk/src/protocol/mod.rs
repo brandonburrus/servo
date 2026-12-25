@@ -33,6 +33,7 @@ mod plugin_host;
 mod prompt;
 mod question;
 mod queue;
+mod run;
 mod session;
 mod snapshot;
 mod text;
@@ -65,6 +66,7 @@ pub use message::{
     AssistantBlock, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply,
     ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho, ReasoningEffort,
     ReasoningField, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall, Usage, WireRequest,
+    outside_words,
 };
 pub use permission::{
     AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess,
@@ -81,7 +83,8 @@ pub use plugin_host::{
 };
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
-pub use queue::{QueueId, QueuedInput};
+pub use queue::{QueueId, QueuedInput, UnsentInput, Withdrawal};
+pub use run::{OnAsk, RunTerms};
 pub use session::{
     CommandFilter, DEFAULT_MAX_DEPTH, ForkedFrom, ModelRole, SessionMeta, SessionStatus,
 };

@@ -195,15 +195,20 @@ tasks:
       # `--no-report` leaves the profile data in the target directory instead of
       # writing a report, so the report can be produced even when a test fails.
       # That matters in CI: a red suite is exactly when the numbers are wanted.
-      - cargo llvm-cov nextest --locked --workspace --exclude servo-agent-e2e --no-fail-fast --no-tests=pass --no-report
+      - cargo llvm-cov nextest --locked --workspace --exclude servo-agent-e2e --no-fail-fast --no-tests=pass --no-report {{.CLI_ARGS}}
+
+  coverage:lcov:
+    desc: Write the lcov report from the profile data of a run
+    cmds:
+      - mkdir -p target/coverage
+      - cargo llvm-cov report --lcov --output-path target/coverage/lcov.info
 
   coverage:report:
     desc: Write the lcov and HTML reports from the profile data of a run
     cmds:
-      - mkdir -p target/coverage
       # Two passes over the profile data, not two runs of the tests: llvm-cov
       # cannot write both formats in one invocation.
-      - cargo llvm-cov report --lcov --output-path target/coverage/lcov.info
+      - task: coverage:lcov
       - cargo llvm-cov report --html --output-dir target/coverage/html
 
   coverage:collect:

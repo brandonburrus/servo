@@ -404,6 +404,23 @@ fn a_close_lets_go_of_the_frontend_it_drew_through() {
     drop(held);
 }
 
+/// Whoever takes what is there already does not learn that nothing more comes.
+#[tokio::test]
+async fn a_stream_that_has_ended_can_be_read_again() {
+    let fanout = Fanout::new(recorder(), recorder(), 8, Vec::new());
+    let watched = fanout.watch(WatchFrom::Newest(8)).expect("it is watched");
+    fanout.release();
+    for mut stream in [
+        fanout.subscribe(None),
+        fanout.subscribe(Some(0)),
+        watched.events,
+    ] {
+        for _ in 0..3 {
+            assert!(stream.next().await.is_none());
+        }
+    }
+}
+
 #[test]
 fn the_discarding_sink_keeps_nothing() {
     let emitter = Emitter::new(Arc::new(DiscardEvents));
@@ -885,6 +902,21 @@ async fn a_subscription_after_the_session_ended_ends_at_once() {
     assert!(ended, "an ended session owes nothing");
 }
 
+/// Whoever took what a stream had in hand cannot tell its end from a moment without news,
+/// and reads on.
+#[tokio::test]
+async fn a_stream_that_is_over_stays_over() {
+    let fanout = fanout(4);
+    emitter_over(&fanout).commit(payload());
+    let watched = fanout.watch(WatchFrom::Newest(1)).expect("it is live");
+    let subscribed = fanout.subscribe(Some(0));
+    fanout.release();
+    for (mut events, had) in [(watched.events, 0), (subscribed, 1)] {
+        assert_eq!(events.by_ref().count().await, had);
+        assert!(events.next().await.is_none(), "it says so again");
+    }
+}
+
 /// A session that has ended lets go of what it held, and its watchers end
 /// with it: a stream that waited on a broadcast nobody may send to again would
 /// never finish.
@@ -1147,6 +1179,7 @@ fn asked(text: &str) -> CommittedPayload {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -1225,6 +1258,28 @@ fn a_page_starts_where_a_turn_does() {
         .page;
     assert_eq!(seqs(&page.events), (13..=20).collect::<Vec<_>>());
     assert!(page.more);
+}
+
+fn from_elsewhere(steered: bool) -> CommittedPayload {
+    CommittedPayload::OutsideMessage {
+        msg_id: "msg_1".into(),
+        content: Vec::new(),
+        from: "acme/app#7".to_owned(),
+        steered,
+        queue_id: None,
+    }
+}
+
+#[test]
+fn a_page_starts_where_a_turn_for_text_from_elsewhere_does() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    commit_turns(&emitter, 1..=2);
+    emitter.commit(from_elsewhere(false));
+    emitter.commit(started(3));
+    emitter.commit(from_elsewhere(true));
+    emitter.commit(payload());
+    assert_eq!(seqs(&fanout.history(u64::MAX, 3).events), [9, 10, 11, 12]);
 }
 
 #[test]
@@ -1364,6 +1419,7 @@ async fn a_reader_that_lost_the_last_queue_is_given_it_again() {
             .iter()
             .map(|text| servo_agent_sdk::QueuedInput::new("queue_1".into(), "turn_2".into(), *text))
             .collect(),
+        unsent: vec![servo_agent_sdk::UnsentInput::new("queue_0".into(), "left")],
     };
     let mut events = fanout.subscribe(None);
     emitter.transient(queue(&["waits"]));
@@ -1403,6 +1459,94 @@ async fn a_reader_that_lost_the_last_queue_is_given_it_again() {
         }
     }
     assert_eq!(lists, 1);
+}
+
+/// A fanout that is itself fed from a stream passes on what that stream lost.
+#[tokio::test]
+async fn a_reader_is_told_what_the_fanout_never_got() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    let mut events = fanout.subscribe(None);
+    let mut released = fanout.subscribe(None);
+    emitter.transient(transient_payload());
+    fanout.lost(3);
+    emitter.commit(payload());
+    emitter.commit(payload());
+    let seen = |item: Option<StreamItem>| match item {
+        Some(StreamItem::Event { event, .. }) => Ok(event.seq()),
+        Some(StreamItem::Lagged { dropped }) => Err(dropped),
+        other => panic!("unexpected stream item: {other:?}"),
+    };
+    let expected = [Ok(None), Err(3), Ok(Some(1)), Ok(Some(2))];
+    for wanted in expected {
+        assert_eq!(seen(events.next().await), wanted);
+    }
+    fanout.release();
+    for wanted in expected {
+        assert_eq!(seen(released.next().await), wanted, "also once it is over");
+    }
+    assert!(released.next().await.is_none());
+}
+
+/// A surface in another process is given a moment, and holds a fanout of its own from
+/// there on.
+#[tokio::test]
+async fn a_fanout_goes_on_from_a_moment_of_another() {
+    let theirs = fanout(8);
+    let emitter = emitter_over(&theirs);
+    emitter.commit(asked("go"));
+    emitter.transient(transient_payload());
+    emitter.transient(TransientPayload::QueueChanged {
+        queue: vec![servo_agent_sdk::QueuedInput::new(
+            "queue_1".into(),
+            "turn_2".into(),
+            "waits",
+        )],
+        unsent: vec![servo_agent_sdk::UnsentInput::new(
+            "queue_2".into(),
+            "was left",
+        )],
+    });
+    emitter.commit(CommittedPayload::QuestionRequested {
+        question_id: "q_1".into(),
+        call_id: "call_1".into(),
+        question: "Which?".to_owned(),
+        title: None,
+        choices: Vec::new(),
+        multiple: false,
+        allow_blank: false,
+    });
+    let moment = theirs.watch(WatchFrom::Newest(9)).unwrap().moment;
+    assert!(!moment.live.is_empty() && !moment.waiting.is_empty());
+    assert!(!moment.unsent.is_empty());
+
+    let ours = Fanout::joined(moment.clone());
+    let mut watched = ours.watch(WatchFrom::Newest(9)).unwrap();
+    assert_eq!(watched.moment, moment);
+    assert_eq!(ours.title().as_deref(), Some("go"));
+    assert_eq!(ours.queue(), (moment.queue, moment.unsent));
+    let next = Event::transient(transient_payload());
+    ours.write(next.clone()).expect("it takes what follows");
+    let item = watched.events.next().await;
+    assert!(
+        matches!(&item, Some(StreamItem::Event { event, .. }) if **event == next),
+        "nothing of the moment is given again: {item:?}"
+    );
+}
+
+#[test]
+fn the_newest_event_that_says_something_is_found() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    let said = |payload: &EventPayload| match payload {
+        EventPayload::UserMessage { content, .. } => Some(format!("{content:?}")),
+        _ => None,
+    };
+    assert_eq!(fanout.newest(said), None);
+    emitter.commit(asked("one"));
+    emitter.commit(asked("two"));
+    emitter.commit(payload());
+    assert!(fanout.newest(said).is_some_and(|said| said.contains("two")));
 }
 
 /// Nothing else says it later, and the owner is most likely away when a reader falls behind.
@@ -1650,6 +1794,19 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
             },
             true,
         ),
+        (
+            CommittedPayload::MessageQueued {
+                queue_id: "queue_1".into(),
+                text: "later".to_owned(),
+                attachments: Vec::new(),
+                expand: Vec::new(),
+                steering: false,
+                front: false,
+                from: None,
+            },
+            true,
+        ),
+        (from_elsewhere(false), true),
         // A resume and a change of model write it as well.
         (
             CommittedPayload::ReasoningChanged {

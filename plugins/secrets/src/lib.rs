@@ -60,6 +60,13 @@ pub fn fixture_memory_plugin(index_path: impl Into<std::path::PathBuf>) -> Arc<d
     })
 }
 
+/// Run `ending`, the end of whatever read secrets in this process, and give up every read
+/// that waits for the keychain meanwhile: nobody is left who needs it, and whoever has the
+/// keychain can keep it for hours. A secret that is stored or removed is seen through.
+pub fn give_up_reads_during<T>(ending: impl FnOnce() -> T) -> T {
+    store::process_waits().give_up_during(ending)
+}
+
 #[derive(Clone, Debug)]
 enum Backend {
     Os,

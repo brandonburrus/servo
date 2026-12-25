@@ -12,15 +12,17 @@
 //! [`Hello`] and [`Stop`] never change: whatever else two versions disagree about,
 //! any client can say what a host is and end it.
 
+use std::ops::Range;
 use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
+use crate::attention::Standing;
 use crate::frontend::{
-    CommandDoc, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan, SwitchTo,
-    Switched,
+    CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
+    SwitchTo, Switched,
 };
 use crate::manager::Presentation;
 use crate::permissions::{PermissionAnswer, PermissionReport};
@@ -34,6 +36,11 @@ use crate::session::{
     ApprovalReport, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport, StreamItem,
     TurnOutcome,
 };
+use crate::warning::Warning;
+
+mod surface_env;
+
+pub use surface_env::SurfaceEnv;
 
 /// The version of this protocol. It moves only when two sides that disagree could
 /// not work together: a new method or field does not move it. A new value of an enum does,
@@ -133,9 +140,12 @@ methods! {
         Hello => "hello" -> Welcome,
         Open => "open" -> Moment,
         History => "history" -> HistoryPage,
+        Place => "place" -> Settled,
         SendInput => "send" -> Sent,
         SteerInput => "steer" -> Steered,
         TakeQueued => "queue.take" -> Taken,
+        DropQueued => "queue.drop" -> EmptyResult,
+        SendUnsent => "queue.send" -> Sent,
         Attach => "attachment" -> StagedFile,
         Interrupt => "interrupt" -> EmptyResult,
         RunShell => "shell" -> ShellStarted,
@@ -144,6 +154,7 @@ methods! {
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
+        Complete => "complete" -> Completions,
         ReadDetail => "page.detail" -> DetailText,
         CloseAside => "aside.close" -> EmptyResult,
         ReadData => "data" -> Data,
@@ -186,8 +197,8 @@ methods! {
 /// client has open, until [`AgentClosed`]. [`History`] reads it whether or not it is
 /// open. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the
 /// message before its next model request, and one that has ended goes on with it. They
-/// carry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it
-/// started, and is answered when it has.
+/// carry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its
+/// jobs and everything it started, and is answered when it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -270,6 +281,10 @@ pub struct Hello {
     /// The Servo version the client is.
     pub version: String,
     pub client: ClientKind,
+    /// What the commands of the session are to have of a surface's environment, for as long
+    /// as it is the last one that connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<SurfaceEnv>,
 }
 
 impl Hello {
@@ -280,10 +295,14 @@ impl Hello {
             protocol: PROTOCOL,
             version: version.into(),
             client,
+            env: None,
         }
     }
 
-    with_fields!(with_protocol => protocol: u32);
+    with_fields!(
+        with_protocol => protocol: u32,
+        with_env => env: Option<SurfaceEnv>,
+    );
 }
 
 /// What a host answers [`Hello`] with, whatever protocol the client speaks.
@@ -393,16 +412,103 @@ impl History {
     with_fields!(with_limit => limit: Option<usize>);
 }
 
+/// Settle where the session goes on, which a surface asks right before the first message
+/// it sends. A new session can move to a worktree of its own then, as another session of the
+/// same host.
+///
+/// Whatever else is sent to the session waits until that is settled and goes to the session
+/// that is left. Asked again, it answers the same. If it fails, nothing has moved, and the
+/// next one that asks tries again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Place {
+    /// The session that the next message of this client was typed in, when this one took its
+    /// place. What the message names is read there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<SessionId>,
+}
+
+impl Place {
+    with_fields!(with_from => from: Option<SessionId>);
+}
+
+/// Where the session goes on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Settled {
+    /// What to tell the person: which worktree it got, or why it got none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The session that took its place. Nothing when it stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<Moved>,
+}
+
+impl Settled {
+    with_fields!(
+        with_note => note: Option<String>,
+        with_moved => moved: Option<Moved>,
+    );
+}
+
+/// The session that took the place of another. Its host is running, and is found as the one
+/// of any session is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Moved {
+    pub session_id: SessionId,
+    /// The folder it works in. Nothing for one that is not UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// What there is to say of how it was opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Warning>,
+}
+
+impl Moved {
+    #[must_use]
+    pub fn new(session_id: SessionId) -> Self {
+        Self {
+            session_id,
+            cwd: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_cwd => cwd: Option<PathBuf>,
+        with_warnings => warnings: Vec<Warning>,
+    );
+}
+
 /// Send a message as a turn of its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct SendInput {
     pub text: String,
-    /// Files uploaded with [`Attach`]. They are used up when the message is taken,
-    /// and kept when it is refused.
+    /// Files uploaded with [`Attach`]. They go with the message, also when it is refused: one
+    /// that is sent again needs them uploaded again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentId>,
+    /// Where in `text` the person typed the name of a file or a skill, in bytes: see
+    /// [`Input::expand`](crate::Input::expand). A client that has no person at it sends
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
+    /// Whether it goes ahead of the messages that already wait, as in
+    /// [`Input::front`](crate::Input::front): a person who edits the one that is next
+    /// gets it back where it was. An agent reads its messages in the order they come,
+    /// and takes no notice of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub front: bool,
+    /// Where the text came from, when it is not the sender's own: see
+    /// [`Input::from`](crate::Input::from).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl SendInput {
@@ -412,10 +518,18 @@ impl SendInput {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            expand: Vec::new(),
+            front: false,
+            from: None,
         }
     }
 
-    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+    with_fields!(
+        with_attachments => attachments: Vec<AttachmentId>,
+        with_expand => expand: Vec<Range<usize>>,
+        with_front => front: bool,
+        with_from => from: Option<String>,
+    );
 }
 
 /// The turn a message will be read in.
@@ -443,6 +557,12 @@ pub struct SteerInput {
     /// As for [`SendInput::attachments`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentId>,
+    /// As for [`SendInput::expand`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
+    /// As for [`SendInput::from`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl SteerInput {
@@ -452,10 +572,16 @@ impl SteerInput {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            expand: Vec::new(),
+            from: None,
         }
     }
 
-    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+    with_fields!(
+        with_attachments => attachments: Vec<AttachmentId>,
+        with_expand => expand: Vec<Range<usize>>,
+        with_from => from: Option<String>,
+    );
 }
 
 /// Where a steered message went.
@@ -510,6 +636,9 @@ pub struct Taken {
     /// Its files, held for this client so that sending it again uploads nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<StagedFile>,
+    /// Where in `text` its names are, as they were sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
 }
 
 impl Taken {
@@ -518,7 +647,40 @@ impl Taken {
         Self {
             text: text.into(),
             attachments,
+            expand: Vec::new(),
         }
+    }
+
+    with_fields!(with_expand => expand: Vec<Range<usize>>);
+}
+
+/// Drop a message that nobody has read yet, or that was not sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct DropQueued {
+    pub queue_id: QueueId,
+}
+
+impl DropQueued {
+    #[must_use]
+    pub fn new(queue_id: QueueId) -> Self {
+        Self { queue_id }
+    }
+}
+
+/// Send a message that was not sent when the session was last open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SendUnsent {
+    pub queue_id: QueueId,
+}
+
+impl SendUnsent {
+    #[must_use]
+    pub fn new(queue_id: QueueId) -> Self {
+        Self { queue_id }
     }
 }
 
@@ -702,12 +864,62 @@ pub enum SlashOutcome {
 #[non_exhaustive]
 pub struct SlashEnded {
     pub outcome: SlashOutcome,
+    /// Whether it said that it did what was asked of it, which it says when nothing else
+    /// shows that it did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
 }
 
 impl SlashEnded {
+    /// How a command ended that did not say whether it did its work.
     #[must_use]
     pub fn new(outcome: SlashOutcome) -> Self {
-        Self { outcome }
+        Self {
+            outcome,
+            done: false,
+        }
+    }
+
+    with_fields!(with_done => done: bool);
+}
+
+/// Ask for the ways to finish what the person at this client types. It changes nothing,
+/// so a client asks again as they go on typing, and reads only the last answer.
+///
+/// What [`State`] says already is not asked for: the commands and the skills there are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Complete {
+    /// The name of a file: see [`SessionOps::complete`](crate::SessionOps::complete).
+    File {
+        /// What was typed after the `@`, without the quotes around it.
+        typed: String,
+    },
+    /// The arguments of a slash command, as the command offers them.
+    Arguments {
+        /// The name or an alias, without the slash.
+        command: String,
+        /// Everything typed after the name.
+        typed: String,
+    },
+}
+
+impl Complete {
+    #[must_use]
+    pub fn file(typed: impl Into<String>) -> Self {
+        Self::File {
+            typed: typed.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn arguments(command: impl Into<String>, typed: impl Into<String>) -> Self {
+        Self::Arguments {
+            command: command.into(),
+            typed: typed.into(),
+        }
     }
 }
 
@@ -1040,6 +1252,10 @@ pub struct ActivityState {
     pub turn_started_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_turn: Option<TurnEnd>,
+    /// Whether its work is over and anything is left in it. Absent for a host that does
+    /// not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<Standing>,
 }
 
 impl ActivityState {
@@ -1049,10 +1265,14 @@ impl ActivityState {
             phase,
             turn_started_at_ms: None,
             last_turn,
+            standing: None,
         }
     }
 
-    with_fields!(with_turn_started_at_ms => turn_started_at_ms: Option<u64>);
+    with_fields!(
+        with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
+        with_standing => standing: Option<Standing>,
+    );
 }
 
 /// How a turn ended. What it said is in its events.

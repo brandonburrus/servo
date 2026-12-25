@@ -21,12 +21,13 @@ use super::*;
 pub(super) struct Opening {
     pub(super) model: Arc<Model>,
     /// The session as its own commands have it.
-    ops: Arc<dyn SessionOps>,
-    fanout: Arc<Fanout>,
+    pub(super) ops: Arc<dyn SessionOps>,
+    pub(super) fanout: Arc<Fanout>,
 }
 
 /// Opens the sessions of the agents of one tree.
-struct Team {
+pub(super) struct Team {
+    /// The host's, which removes it: a team and its sessions hold on to each other for good.
     cwd: PathBuf,
     children: Children,
     /// Every opening there was, oldest first.
@@ -40,9 +41,9 @@ struct Team {
 }
 
 impl Team {
-    fn new() -> Arc<Self> {
+    fn new(cwd: &Path) -> Arc<Self> {
         Arc::new(Self {
-            cwd: tempdir(),
+            cwd: cwd.to_path_buf(),
             children: Children::new(),
             openings: Mutex::default(),
             logs: Mutex::default(),
@@ -73,10 +74,7 @@ impl Team {
         };
         let model = Arc::new(Model::default());
         let provider = Arc::clone(&model) as Arc<dyn Provider>;
-        let shell = Shell::new(
-            Arc::new(LocalExecutor::new()),
-            ShellSettings::new(self.cwd.clone()),
-        );
+        let shell = shell(&self.cwd);
         let prompt = prompt(&self.cwd);
         let mut session = if history.is_empty() {
             Session::start(settings, prompt, provider, shell, emitter)
@@ -94,7 +92,7 @@ impl Team {
     }
 
     /// The `n`th opening of an agent's session, once it is there.
-    async fn opening(&self, n: usize) -> Opening {
+    pub(super) async fn opening(&self, n: usize) -> Opening {
         soon("the agent's session opens", async {
             loop {
                 let opened = self.opened.notified();
@@ -164,13 +162,13 @@ pub(super) struct Tree {
     pub(super) host: Host,
     /// What the session above the agents has recorded.
     pub(super) top: Arc<Fanout>,
-    team: Arc<Team>,
+    pub(super) team: Arc<Team>,
     /// The session as its own commands have it.
     ops: Arc<dyn SessionOps>,
 }
 
 impl Tree {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::keeping(RedactionBoundary::default(), None, None)
     }
 
@@ -181,7 +179,8 @@ impl Tree {
         permissions: Option<&PermissionsConfig>,
         config: Option<Arc<dyn ConfigAdmin>>,
     ) -> Self {
-        let team = Team::new();
+        let cwd = tempdir();
+        let team = Team::new(&cwd);
         let id = SessionId::from("sess_top");
         let place = Place::default();
         let (mut session, fanout, model) = team.session(&id, 0, None, place.clone());
@@ -209,21 +208,28 @@ impl Tree {
         let hosted = CurrentSession::surface(hosting, child_host, emitter, children.clone());
         let top = Arc::clone(&fanout);
         let started = servo_agent_core::start(session, hosted, children, fanout);
+        let attached = started.closer.attached_env();
         let owner = Arc::new(Owner {
             closer: started.closer,
-            commands: Vec::new(),
+            commands: Mutex::default(),
             adornments: Vec::new(),
             statuses: Vec::new(),
         });
-        let mut frontend = FrontendHost::new(owner as Arc<dyn Sessions>);
+        let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>);
         if let Some(config) = config {
             frontend = frontend.with_config(config);
         }
         let host = Host {
-            cwd: team.cwd.clone(),
-            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
+            cwd,
+            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3").lending(attached),
             model,
+            disk_full: Arc::default(),
             sink: RecordingSink::new(),
+            blobs: Arc::default(),
+            jobs: Arc::default(),
+            names: Arc::default(),
+            listing: Arc::default(),
+            owner,
             session: started.session,
         };
         Self {
@@ -241,7 +247,7 @@ impl Tree {
     }
 }
 
-async fn start(ops: &Arc<dyn SessionOps>, task: &str) {
+pub(super) async fn start(ops: &Arc<dyn SessionOps>, task: &str) {
     ops.start_child(ChildSpec::new(task))
         .await
         .expect("it starts");
@@ -252,7 +258,7 @@ pub(super) fn about<T>(agent: &str, call: T) -> ForAgent<T> {
 }
 
 impl Opening {
-    fn logged(&self) -> Vec<u64> {
+    pub(super) fn logged(&self) -> Vec<u64> {
         seqs(&self.fanout.committed())
     }
 }
@@ -310,7 +316,7 @@ fn text_of(blocks: &[AssistantBlock]) -> String {
 }
 
 /// The text of every reply in `events`.
-fn replies(events: &[Event]) -> Vec<String> {
+pub(super) fn replies(events: &[Event]) -> Vec<String> {
     events
         .iter()
         .filter_map(|event| match &event.payload {
@@ -690,6 +696,14 @@ async fn a_message_to_an_agent_carries_no_files() {
     let staged = file.await.unwrap().attachment_id;
     let sent = SendInput::new("see this").with_attachments(vec![staged.clone()]);
     invalid(surface.client.call(about("1", sent)).await, "no files");
+    let typed = 4..10;
+    let named = SteerInput::new("see @a.txt").with_expand(vec![typed]);
+    invalid(surface.client.call(about("1", named)).await, "names none");
+    let outside = SendInput::new("hello").with_from(Some("mail".to_owned()));
+    invalid(
+        surface.client.call(about("1", outside)).await,
+        "your own words",
+    );
     // It is still there for the session.
     let sent = SendInput::new("see this").with_attachments(vec![staged]);
     surface.client.call(sent).await.expect("it is taken");
@@ -872,7 +886,10 @@ async fn an_answer_follows_what_an_agent_did_before_it() {
     raw.call(2, "open", serde_json::json!({"agent": "1"})).await;
     let emitter = Emitter::new(Arc::clone(&agent.fanout) as Arc<dyn EventSink>);
     for _ in 0..SAID {
-        emitter.transient(TransientPayload::QueueChanged { queue: Vec::new() });
+        emitter.transient(TransientPayload::QueueChanged {
+            queue: Vec::new(),
+            unsent: Vec::new(),
+        });
     }
     raw.write(r#"{"jsonrpc":"2.0","id":3,"method":"send","params":{"text":"go on"}}"#)
         .await;

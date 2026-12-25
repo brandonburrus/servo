@@ -244,7 +244,7 @@ fn enter_sends_from_normal_and_the_next_line_starts_in_insert() {
         Action::Send("first".to_owned())
     );
     assert_eq!(app.editing_label(), Some("INSERT"));
-    app.sent("first".to_owned());
+    app.sent(&"first".into());
     app.status = Status::Thinking;
     keys(&mut app, "second");
     esc(&mut app);
@@ -257,7 +257,9 @@ fn enter_sends_from_normal_and_the_next_line_starts_in_insert() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.editing_label(), Some("NORMAL"));
     // Clearing and giving back go to INSERT.
-    app.refused("second".to_owned(), "no", "try again");
+    let refused = app.handing("second");
+    let refused = app.queue.taken_back(refused).into_iter().collect();
+    app.come_back_together(refused, "it was refused");
     assert_eq!(app.editing_label(), Some("INSERT"));
     app.status = Status::Idle;
     esc(&mut app);
@@ -428,7 +430,7 @@ fn the_keys_that_scroll_the_transcript_scroll_a_page() {
     let mut app = app();
     let text = (0..99).map(|n| format!("line {n}\n")).collect::<String>();
     let pager = Pager::new(Page::text("Page", text), 24);
-    let (heard, _closed) = oneshot::channel();
+    let (heard, _read) = mpsc::unbounded_channel();
     up(&mut app, Shown::Page { pager, heard });
     let first = |app: &mut App| {
         let frame = drawn(app);

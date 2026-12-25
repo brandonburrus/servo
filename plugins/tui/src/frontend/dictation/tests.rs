@@ -253,3 +253,39 @@ async fn a_source_that_cannot_start_says_why() {
         Some(Block::Failure { problem, .. }) if problem.contains("no microphone")
     ));
 }
+
+/// What the host of a session answers for its sources: `None` when it cannot say.
+struct Sources(Option<Vec<Arc<dyn Dictation>>>);
+
+impl servo_agent_sdk::SessionSurfaces for Sources {
+    fn presentation(&self, _: &std::path::Path) -> servo_agent_sdk::Presentation {
+        servo_agent_sdk::Presentation::default()
+    }
+
+    fn dictations(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn Dictation>>> {
+        self.0.clone()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_source_changes_with_the_session_unless_its_host_cannot_say() {
+    let mut session: Arc<dyn SessionHandle> = FakeTree::of(Vec::new());
+    let shown = Arc::clone(&session);
+    let mut attended = attended(&mut session, Signals::none());
+    let put_up = |attended: &mut Attended<'_>, says| {
+        let surfaces = Sources(says);
+        attended
+            .contributed
+            .put_up(&*attended.shared, &surfaces, &shown)
+    };
+    let source: Arc<dyn Dictation> = Arc::new(Script::default());
+
+    assert!(put_up(&mut attended, Some(vec![Arc::clone(&source)])));
+    assert!(attended.shared.dictation().is_some());
+    // It is asked with every tick, and the same answer asks for no frame.
+    assert!(!put_up(&mut attended, Some(vec![source])));
+    assert!(!put_up(&mut attended, None));
+    assert!(attended.shared.dictation().is_some());
+    assert!(put_up(&mut attended, Some(Vec::new())));
+    assert!(attended.shared.dictation().is_none());
+}

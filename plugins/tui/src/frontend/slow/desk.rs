@@ -22,6 +22,7 @@ use crate::history::History;
 use crate::keymap::Keymap;
 use crate::opening::blank;
 use crate::opening::tests::a_millisecond;
+use crate::queue::fake::FakeQueue;
 use crate::surface::{Shared, Signals};
 use crate::terminal::Keyboard;
 
@@ -180,6 +181,7 @@ impl Desk {
     pub(super) async fn stuck_on(call: Call) -> Self {
         let desk = match call {
             Call::Steer
+            | Call::Queue
             | Call::Interrupt
             | Call::Approval
             | Call::Question
@@ -191,6 +193,13 @@ impl Desk {
         match call {
             Call::Send | Call::Place => desk.sends("fix it"),
             Call::Steer => desk.sends("use tabs"),
+            Call::Queue => {
+                let tree = Arc::clone(&desk.session().tree);
+                *tree.queue.lock().expect("not poisoned") = Some(FakeQueue::default());
+                tree.hears_from_elsewhere("then this".into());
+                desk.shows("then this").await;
+                desk.chord(KeyModifiers::ALT, KeyCode::Up);
+            }
             Call::Interrupt => desk.press(KeyCode::Esc),
             Call::Shell => desk.sends("!make all"),
             Call::Approval => {
@@ -243,8 +252,13 @@ impl Desk {
             }
             Call::Command => desk.sends("/work"),
             Call::Completions => desk.writes("/work it is "),
-            Call::Open | Call::Subscribe | Call::Permissions | Call::Close => desk.sends("/new"),
-            Call::Presentation => panic!("a call that blocks its thread needs `on_threads`"),
+            Call::Files => desk.writes("read @"),
+            Call::Open | Call::Watch | Call::Permissions | Call::Close => desk.sends("/new"),
+            Call::History => panic!("a session with a long log is opened by the test itself"),
+            Call::Presentation | Call::Detail => {
+                panic!("a call that blocks its thread needs `on_threads`")
+            }
+            Call::News => panic!("the clock makes this call, and nothing that is typed"),
             // Whoever leaves with nothing on screen going asks the session itself.
             Call::Outcome => desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c')),
         }
@@ -393,26 +407,6 @@ impl Desk {
             .await;
         self.settles().await;
         assert_eq!(self.host.did(), did);
-        self.keeps_what_was_typed();
-    }
-
-    /// Wait for the turn of `follow /okf here`, and see that `way` is how it went and that
-    /// it went once.
-    pub(super) async fn sends_the_skill_once(&self, way: &str) {
-        let turns = |desk: &Self| {
-            let mut did = desk.host.did();
-            did.retain(|did| did.contains("the okf skill"));
-            did
-        };
-        self.until("the skill's turn", |desk| !turns(desk).is_empty())
-            .await;
-        self.settles().await;
-        let turns = turns(self);
-        assert_eq!(turns.len(), 1, "{turns:?}");
-        assert!(
-            turns[0].starts_with(way) && turns[0].contains("follow /okf here"),
-            "{turns:?}"
-        );
         self.keeps_what_was_typed();
     }
 

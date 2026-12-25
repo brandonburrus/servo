@@ -7,8 +7,8 @@ use servo_agent_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_sdk::{
     CommittedPayload, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, FrontendHost,
     PermissionAnswer, PermissionCause, PermissionItem, PermissionMode, PermissionModeSource,
-    PermissionPattern, PermissionReport, PermissionVerdict, Result, SessionDriver, SessionHandle,
-    SessionRef, SessionSnapshot, StreamItem, ThemeAdmin, ThemeList, Transcript,
+    PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, Result, SessionDriver,
+    SessionHandle, SessionRef, SessionSnapshot, StreamItem, ThemeAdmin, ThemeList, Transcript,
 };
 
 use super::super::*;
@@ -137,6 +137,7 @@ async fn attended<'a>(
         signals: Arc::new(Signals::raised()),
         stream,
         over: false,
+        followed: false,
         fell: None,
         chosen: None,
         monitor: Monitor::default(),
@@ -144,7 +145,15 @@ async fn attended<'a>(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        files: Asking::default(),
+        elsewhere: Elsewhere::default(),
+        contributed: Contributed::default(),
         leaving: None,
+        parting: None,
+        pressed: None,
+        refused: None,
+        stopped: false,
+        enter_again: false,
         listening: Listening::default(),
         dirty: false,
         arrived: false,
@@ -357,6 +366,32 @@ async fn a_write_that_fails_part_way_names_what_was_added() {
     assert!(said[0].1.contains("\"git push\" was added"), "{said:?}");
 }
 
+/// Whoever was quicker may have refused it.
+#[tokio::test]
+async fn always_writes_nothing_for_a_question_that_has_another_answer() {
+    let fake = asking(&["git push"]);
+    let mut session: Arc<dyn SessionHandle> = fake.clone();
+    let config = Config::new(Write::Works);
+    let mut attended = attended(&mut session, Some(Arc::clone(&config))).await;
+    fake.resolve_permission(&"perm_1".into(), PermissionAnswer::deny(None))
+        .await
+        .expect("another surface was quicker");
+    attended
+        .act(always(&["git push"]))
+        .await
+        .expect("carried on");
+    saved(&mut attended).await;
+    assert!(config.written().is_empty(), "{:?}", config.written());
+    assert_eq!(fake.resolved_permissions().len(), 1);
+    let said = said(&attended.shared);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].0.contains("no permission perm_1 is pending"),
+        "{said:?}"
+    );
+    assert!(said[0].1.contains("no longer pending"), "{said:?}");
+}
+
 /// The loop goes on reading keys and events while a slow disk writes.
 #[tokio::test]
 async fn writing_the_config_does_not_hold_the_loop() {
@@ -410,7 +445,7 @@ async fn a_mode_that_cannot_be_changed_is_reported_and_stays() {
 
 fn project_asks_for_manual() -> PermissionReport {
     let mut report = PermissionReport::default();
-    report.project_mode = Some((PermissionMode::Manual, ".servo.json".to_owned()));
+    report.project_mode = Some(ProjectMode::new(PermissionMode::Manual, ".servo.json"));
     report
 }
 
@@ -595,8 +630,7 @@ async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
             app.waiting.push(crate::held::Line {
                 draft: crate::input::Draft {
                     text: text.to_owned(),
-                    pasted: Vec::new(),
-                    files: Vec::new(),
+                    ..crate::input::Draft::default()
                 },
                 alternate: false,
             });

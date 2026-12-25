@@ -25,7 +25,7 @@ use super::{
     Pending, STILL_READING, StoreError, caller_permissions, check_declared_parts, checked,
     command_level, defined_worktree, delivered, encode_pending, end_reason, exit_code,
     failure_lines, merge_verdict, misfit_lines, on_ctrl_c, pending_outcomes, read_attachment,
-    read_attachments, read_piped, read_task, reconcile, refused_lines, report_teardown_failure,
+    read_attachments, read_piped, read_text, reconcile, refused_lines, report_teardown_failure,
     same_pid, split_pending, stop_lines, torn_log_warning, unless_cancelled, with_piped,
     worktree_choice, write_answer,
 };
@@ -354,6 +354,7 @@ fn indexed_session(store: &SessionStore) -> (servo_agent_sdk::SessionId, std::pa
                     text: "hello".to_owned(),
                 }],
                 steered: false,
+                queue_id: None,
             },
         ))
         .expect("publish the index");
@@ -777,7 +778,7 @@ fn a_failure_on_top_of_a_budget_stop_keeps_the_four() {
 /// sending the model an empty prompt and failing somewhere less clear.
 #[test]
 fn a_task_that_was_not_given_is_refused_with_both_ways_to_give_one() {
-    let failure = read_task(Task::Missing, false).expect_err("nothing to run");
+    let failure = read_text(Task::Missing, "task", false).expect_err("nothing to run");
     assert!(failure.message().contains("run needs a task"), "{failure}");
     assert!(
         failure.message().contains("-"),
@@ -789,7 +790,7 @@ fn a_task_that_was_not_given_is_refused_with_both_ways_to_give_one() {
 /// nothing to do with.
 #[test]
 fn a_task_that_is_only_space_is_refused() {
-    let failure = read_task(Task::Text("  \n\t".to_owned()), false).expect_err("no task");
+    let failure = read_text(Task::Text("  \n\t".to_owned()), "task", false).expect_err("no task");
     assert!(failure.message().contains("the task is empty"), "{failure}");
 }
 
@@ -798,7 +799,7 @@ fn a_task_that_is_only_space_is_refused() {
 #[test]
 fn a_task_that_was_given_is_passed_through_untouched() {
     assert_eq!(
-        read_task(Task::Text("  say hello".to_owned()), false).expect("a task"),
+        read_text(Task::Text("  say hello".to_owned()), "task", false).expect("a task"),
         "  say hello"
     );
 }
@@ -1750,7 +1751,7 @@ async fn a_reply_that_was_cut_off_is_no_answer_even_when_it_fits() {
     let schema = schema_for(&serde_json::json!({"type": "integer"}));
     let (url, _) = model(Vec::new());
     let held = Held::on(&url).await;
-    assert!(checked(&schema, &reply("12"), &held.sink).valid);
+    assert!(checked(&schema, &reply("12"), held.sink.cut_short()).valid);
 
     let truncated = servo_agent_sdk::CommittedPayload::Warning {
         code: "truncated".to_owned(),
@@ -1760,7 +1761,7 @@ async fn a_reply_that_was_cut_off_is_no_answer_even_when_it_fits() {
     held.sink
         .write(servo_agent_sdk::Event::committed(1, "now", truncated))
         .expect("written");
-    let result = checked(&schema, &reply("12"), &held.sink);
+    let result = checked(&schema, &reply("12"), held.sink.cut_short());
     assert!(!result.valid);
     assert_eq!(result.answer.as_deref(), Some("12"));
 }
@@ -1772,8 +1773,8 @@ async fn an_answer_that_had_a_secret_is_none() {
     let (url, _) = model(Vec::new());
     let held = Held::on(&url).await;
     let left = r#"{"key":"[redacted]"}"#;
-    assert!(checked(&schema, &reply(left), &held.sink).valid);
-    let result = checked(&schema, &LastReply::new(left, true), &held.sink);
+    assert!(checked(&schema, &reply(left), held.sink.cut_short()).valid);
+    let result = checked(&schema, &LastReply::new(left, true), held.sink.cut_short());
     assert!(!result.valid);
     assert_eq!(result.answer.as_deref(), Some(left));
     assert!(result.errors[0].message.contains("a secret"));

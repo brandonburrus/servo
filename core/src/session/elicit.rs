@@ -12,11 +12,12 @@ use std::sync::Arc;
 use serde_json::{Map, Number, Value};
 use servo_agent_sdk::{
     CallId, CommittedPayload, ElicitationOutcome, ElicitationRequest, HookPayload, HookPoint,
-    OwnerNeed, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
+    QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
 };
 
 use servo_agent_sdk::host::SessionState;
 
+use super::owner::{Nobody, Waiting};
 use super::{Approvals, Ids};
 use crate::events::Emitter;
 use crate::hooks::{ElicitationHandler, HookChain, Verdict};
@@ -26,8 +27,13 @@ use crate::shell::CallClocks;
 enum Asked {
     Answered(QuestionReply),
     Declined,
+    /// Nobody was there to answer.
+    Unattended,
     Cancelled(String),
 }
+
+/// Why a request is declined that no owner could be asked about.
+const NO_OWNER: &str = "no_owner";
 
 /// The decision before it is logged and observed.
 struct Resolution {
@@ -61,6 +67,10 @@ impl Resolution {
             reason,
             accepted_fields: None,
         }
+    }
+
+    fn no_owner() -> Self {
+        Self::decline("policy", Some(NO_OWNER.to_owned()))
     }
 
     fn cancel(reason: impl Into<String>) -> Self {
@@ -205,7 +215,7 @@ impl ElicitationService {
         };
         let question_id = QuestionId::new(self.ids.next("q"));
         let _pauses = self.call_clocks.pause_all();
-        let (receiver, mut attempt) = match self.approvals.begin_question_with_choices(
+        let (mut receiver, mut attempt) = match self.approvals.begin_question_with_choices(
             question_id.clone(),
             call_id.clone(),
             request.choices.clone(),
@@ -235,16 +245,21 @@ impl ElicitationService {
             return Asked::Cancelled("the session log cannot record a question".to_owned());
         }
         attempt.mark_requested();
-        self.approvals.waits(&question_id, OwnerNeed::Question);
-        match receiver.await {
-            Ok(reply @ QuestionReply::Answered(_))
-            | Ok(reply @ QuestionReply::AnsweredChoices { .. }) => {
+        let request = Waiting::Question(&question_id);
+        match self.approvals.wait(request, &mut receiver).await {
+            Ok(Ok(
+                reply @ (QuestionReply::Answered(_) | QuestionReply::AnsweredChoices { .. }),
+            )) => {
                 attempt.finish(QuestionOutcome::Answered);
                 Asked::Answered(reply)
             }
+            Ok(Err(Nobody)) => {
+                attempt.finish(QuestionOutcome::Declined);
+                Asked::Unattended
+            }
             // A reply kind this build does not know answers nothing the server
             // asked for, so it is a decline rather than an accept.
-            Ok(_) => {
+            Ok(Ok(_)) => {
                 attempt.finish(QuestionOutcome::Declined);
                 Asked::Declined
             }
@@ -291,6 +306,7 @@ impl ElicitationService {
             }
             Asked::Answered(_) => Resolution::decline("user", None),
             Asked::Declined => Resolution::decline("user", None),
+            Asked::Unattended => Resolution::no_owner(),
             Asked::Cancelled(reason) => Resolution::cancel(reason),
         }
     }
@@ -359,6 +375,7 @@ impl ElicitationService {
                     }
                 }
                 Asked::Answered(_) | Asked::Declined => Resolution::decline("user", None),
+                Asked::Unattended => Resolution::no_owner(),
                 Asked::Cancelled(reason) => Resolution::cancel(reason),
             };
         }
@@ -403,6 +420,8 @@ impl ElicitationService {
                 .await;
             match reply {
                 Asked::Declined => return Err(FieldAnswer::Decline(None)),
+                // Of the whole form, optional or not: the next field would find nobody either.
+                Asked::Unattended => return Err(FieldAnswer::Policy(NO_OWNER.to_owned())),
                 Asked::Cancelled(reason) => return Err(FieldAnswer::Cancel(reason)),
                 Asked::Answered(reply) => match field.parse(reply) {
                     Some(value) => return Ok(value),
@@ -435,8 +454,8 @@ impl ElicitationService {
             }
             _ => {}
         }
-        if !self.approvals.report().asks {
-            return Resolution::decline("policy", Some("no_owner".to_owned()));
+        if !self.approvals.asks_now() {
+            return Resolution::no_owner();
         }
         match request.mode.as_str() {
             "url" => {

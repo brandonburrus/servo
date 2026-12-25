@@ -114,7 +114,7 @@ impl ConfigAdmin for Config {
 }
 
 /// A session that asks before every command.
-fn asking(config: Option<Arc<Config>>) -> Host {
+pub(super) fn asking(config: Option<Arc<Config>>) -> Host {
     asking_with(config, Vec::new())
 }
 
@@ -137,7 +137,7 @@ pub(super) fn commands(globs: &[&str]) -> Vec<PermissionPattern> {
 }
 
 impl Host {
-    fn made(&self, name: &str) -> bool {
+    pub(super) fn made(&self, name: &str) -> bool {
         self.cwd.join(name).exists()
     }
 
@@ -169,7 +169,7 @@ impl Surface {
 
     /// Read up to the end of the turn, and say how each question in it was settled and
     /// what the host warned of.
-    async fn settled(&mut self) -> (Vec<PermissionDecision>, Vec<(String, String)>) {
+    pub(super) async fn settled(&mut self) -> (Vec<PermissionDecision>, Vec<(String, String)>) {
         let (mut decisions, mut warnings) = (Vec::new(), Vec::new());
         loop {
             match self.next().await.expect("the host goes on") {
@@ -395,6 +395,28 @@ async fn globs_the_terminal_would_not_offer_are_refused_and_the_question_stays()
         .expect("properly");
     host.model.say(1, "made it").await;
     assert_eq!(one.settled().await.0, [PermissionDecision::Once]);
+}
+
+/// The model reads the reason, and the log keeps it.
+#[tokio::test]
+async fn a_reason_to_refuse_has_a_length_and_a_longer_one_answers_nothing() {
+    let host = asking(None);
+    let (mut one, _two, id) = both_asked(&host, "touch made").await;
+    let because = |reason: &str| PermissionAnswer::deny(Some(reason.to_owned()));
+    let longest = "\u{e9}".repeat(2048);
+
+    let refused = one.answer(&id, because(&format!("{longest}."))).await;
+
+    invalid(refused, "a reason cannot be longer than 4096 bytes");
+    assert_eq!(
+        one.open().await.waiting.len(),
+        1,
+        "it can still be answered"
+    );
+    one.answer(&id, because(&longest)).await.expect("it fits");
+    host.model.say(1, "very well").await;
+    assert_eq!(one.settled().await.0, [PermissionDecision::Deny]);
+    assert!(!host.made("made"));
 }
 
 /// The longest glob, in letters of any script.

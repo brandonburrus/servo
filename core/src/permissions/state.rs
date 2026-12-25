@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
     CommittedPayload, Event, EventPayload, FileRule, PathGlob, PermissionMode,
-    PermissionModeSource, PermissionPattern, PermissionReport, PermissionVerdict, Result,
+    PermissionModeSource, PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode,
+    Result,
 };
 use tokio::sync::watch;
 
@@ -172,6 +173,15 @@ impl Permissions {
     /// the command and going on.
     pub fn end_run_on_ask(&self) {
         self.ends_run.store(true, Ordering::Relaxed);
+    }
+
+    /// Refuse such a question from here on, because the run is over.
+    pub(crate) fn release_run(&self) {
+        self.ends_run.store(false, Ordering::Relaxed);
+        *self
+            .unanswered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     pub(crate) fn ends_run(&self) -> bool {
@@ -481,8 +491,9 @@ impl Permissions {
         report.mode_source = policy.mode_source.clone();
         report.project_mode = policy
             .project_mode
-            .clone()
-            .filter(|(mode, _)| *mode != policy.mode);
+            .as_ref()
+            .filter(|(mode, _)| *mode != policy.mode)
+            .map(|(mode, file)| ProjectMode::new(*mode, file));
         report.entries = policy.entries();
         report.answers = policy.answers.iter().map(Allowed::pattern).collect();
         if policy.read_only_commands {

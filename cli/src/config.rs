@@ -135,13 +135,10 @@ fn list_resolved(sources: &Sources, json: bool) -> Result<u8, Fail> {
         out.text(resolved_table(&settings))?;
     }
     for gate in &skipped {
-        eprintln!(
-            "{}",
-            crate::style::hint(format_args!(
-                "run servo trust grant in {} to put its settings in force",
-                gate.root()
-            ))
-        );
+        crate::style::say(crate::style::hint(format_args!(
+            "run servo trust grant in {} to put its settings in force",
+            gate.root()
+        )));
     }
     Ok(0)
 }
@@ -163,7 +160,7 @@ fn get_resolved(sources: &Sources, key: &str) -> Result<u8, Fail> {
         Out::stdout().line(plain(value))?;
     }
     for source in sources_of(&about) {
-        eprintln!("{}", crate::style::stderr(source));
+        crate::style::say(crate::style::stderr(source));
     }
     Ok(u8::from(value.is_none()))
 }

@@ -476,7 +476,7 @@ impl Conversation {
     /// Take what decides this session's commands from the session itself.
     pub(crate) fn permitted(&mut self, report: &PermissionReport) {
         self.mode = report.mode;
-        self.project_mode = report.project_mode.as_ref().map(|(mode, _)| *mode);
+        self.project_mode = report.project_mode.as_ref().map(|project| project.mode);
     }
 
     /// Take a mode the log records. The project's is known only while it is another
