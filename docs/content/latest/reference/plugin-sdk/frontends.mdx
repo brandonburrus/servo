@@ -235,6 +235,7 @@ pub trait Sessions: Send + Sync + 'static {
     fn models(&self) -> Vec<String>;
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
 
 #[async_trait]
@@ -292,6 +293,13 @@ adornments and live statuses.
 `Sessions::close` on a handle that is already closed does nothing. A command can
 close the session it runs in, as `/worktree rm` does, before the surface showing
 it closes it too.
+
+`Sessions::leave` takes the frontend away and lets the session go on, when it runs in a
+process of its own. Pass `EndReason::Completed` for a person who leaves, as `/detach` does.
+Any other reason is a frontend that was lost, and
+[`session.on_disconnect`](/reference/configuration/config-json/#session) then says what the
+session does. A session in the frontend's own process is closed instead, which is also the
+default of the trait.
 
 `EventSink::write` takes one stamped `Event` and must not block;
 `wants_transient` says whether it needs uncommitted events, and `sync` flushes
@@ -529,6 +537,11 @@ read does not stop the message: a `session.warning` with the code `mention_unrea
 follows its `user.message`. A skill that fails to load does stop it, with the code
 `skill_not_loaded`.
 
+`with_from` names where the text came from when it is not the sender's own, such as
+`acme/app#482`: at most 40 letters, digits, and `-_./#:`. The model then reads the message
+as an [`outside.message`](/reference/servo-events/#events), which never counts as something
+the owner asked for. Nothing in it is read as a name, so `expand` has to be empty.
+
 `complete(typed)` finishes the name of a file, where `typed` is what follows the `@`.
 It returns `Completions { rows, reading }`: up to 100 `Completion` rows, the closest
 first, each with the path from the session's folder as its `value`, and folders ending
@@ -639,7 +652,9 @@ longer. After a long absence `WatchFrom::After(seq)` can therefore start later t
 
 `take_queued(id)` takes back a message named in `queue`, with its text as it was
 typed, its files, and its `expand` ranges, and `drop_queued(id)` drops one. A message the session has
-started on is no longer in `queue` and is refused, so it is either edited or run.
+started on is no longer in `queue` and is refused, so it is either edited or run. One sent
+with `with_from` can be dropped and not taken back, because sending it again would make it
+the owner's.
 
 `unsent` holds the messages that still waited when the session was last open, as
 `UnsentInput` values with an `id`, a `text`, the names of the `attachments`, and the
@@ -655,6 +670,9 @@ log is closed; `turn_ms`, how long the current turn has run;
 `turn_started_at_ms`, when it started, in milliseconds since the Unix epoch, for a
 reader on another clock; and `last`, a shared
 `Arc<TurnOutcome>` of the turn that ended last. `title` is what a session listing shows.
+
+`activity().surfaces` counts the frontends that show the session, this one included, and is
+`None` when the session ends with this one's process.
 
 Test and custom handles inherit defaults: `complete`, `watch`, `history`, `take_queued`,
 `drop_queued`, and `send_unsent` return an `Invalid` error, `activity` is idle, and `title` is `None`.
@@ -681,7 +699,7 @@ title, choices, multi-select flag, and optional outcome; it never carries the
 answer.
 
 `context` reports what the session's context holds: `entries` (each message an
-edit can name, with its id, `user` or `assistant` role, size in bytes, and
+edit can name, with its id, its role (`user`, `outside`, or `assistant`), size in bytes, and
 whether it was `steered` into a running turn), `last_input_tokens`, the model's
 `limit`, the summarizer model's `summarizer_limit`, and the `edits` so far.
 
