@@ -111,6 +111,8 @@ pub(crate) struct Surface {
     /// What each pick answers in turn, `None` for Esc, which is also the answer
     /// once they run out.
     picks: Mutex<VecDeque<Option<usize>>>,
+    /// Whether the command said that it did its work.
+    pub(crate) done: AtomicBool,
 }
 
 impl Surface {
@@ -125,6 +127,7 @@ impl Surface {
             offered: Mutex::new(Vec::new()),
             asked: Mutex::new(None),
             picks: Mutex::new(picks.into_iter().collect()),
+            done: AtomicBool::new(false),
         }
     }
 
@@ -138,6 +141,10 @@ impl Surface {
 impl FrontendServices for Surface {
     fn print(&self, markdown: &str) {
         self.said.lock().unwrap().push(markdown.to_owned());
+    }
+
+    fn done(&self) {
+        self.done.store(true, Ordering::SeqCst);
     }
 
     async fn ask(&self, _: &str) -> Result<String> {

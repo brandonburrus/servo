@@ -248,6 +248,8 @@ impl SlashCommand for Undo {
                 return Ok(());
             }
         };
+        // It asked which change to take back, so what it prints is no sign by itself.
+        services.done();
         services.print(&summary::report(&row.label, &undone));
         if summary::changed_anything(&undone) {
             Notes::shared().leave(&dir, summary::note(&row.label, &undone));

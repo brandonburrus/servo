@@ -473,8 +473,8 @@ the turn of the one before it:
   what it kept as what it did. A notice does not count, one about a compaction aside, because it is
   also how a command says why it did nothing. A command whose only sign of success is a notice gives
   back the lines behind it unless it also calls
-  [`FrontendServices::done`](plugin-system.md#other-contribution-traits). The commands of the
-  `commands` plugin do. Those of the other plugins do not.
+  [`FrontendServices::done`](plugin-system.md#other-contribution-traits), as every built-in command
+  that works that way does.
 - **Nothing goes** while a permission question or the question before leaving is up, or once the
   person is leaving.
 - **A line that does not go** gives back the lines behind it: a name this build does not have, a

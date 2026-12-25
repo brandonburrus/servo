@@ -24,7 +24,8 @@
   Commands, placing, and opening a session run [beside the loop](tech/surfaces.md#work-beside-the-loop),
   so keys and frames go on, and every box of a command takes an answer only once it has stood.
 - `FrontendServices` gains `done()`, with which a command from any plugin says that it did its work, so the
-  [lines held behind it](tech/surfaces.md#held-lines) go out.
+  [lines held behind it](tech/surfaces.md#held-lines) go out. Every built-in command whose only sign of success is a
+  notice calls it, such as `/branch`, `/worktree rm`, `/jobs kill`, and `/mcp add`, and so does `/undo`.
 
 ## 2026-12-24
 
