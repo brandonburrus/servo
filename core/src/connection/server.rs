@@ -276,11 +276,8 @@ impl Listener {
         // The process ends after this, and would leave what a command does half done. Its
         // client may be gone already.
         let mut commands = server.attendance();
-        let _ = tokio::time::timeout(
-            COMMAND_PATIENCE,
-            commands.wait_for(|now| now.commands == 0),
-        )
-        .await;
+        let _ = tokio::time::timeout(COMMAND_PATIENCE, commands.wait_for(|now| now.commands == 0))
+            .await;
         let _ = tokio::time::timeout(PATIENCE * 2, async {
             while clients.join_next().await.is_some() {}
         })
