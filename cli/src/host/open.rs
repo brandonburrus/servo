@@ -13,7 +13,7 @@ use servo_agent_core::{
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello, SurfaceEnv};
 use servo_agent_sdk::{
     Error, PermissionMode, ReasoningEffort, Result, SessionDriver as _, SessionId, SessionRef as _,
-    Warning,
+    Warning, WorktreeChoice,
 };
 use tokio::process::Command;
 use tokio::sync::OnceCell;
@@ -29,6 +29,10 @@ use crate::{servo_paths, sessions};
 /// How long a host may take to be ready, and how long a session that another process has is
 /// waited for.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long a host may take that makes a worktree first, which git needs its time for: the
+/// worktree plugin gives up on one of its commands after a minute.
+const PATIENCE_WITH_GIT: Duration = Duration::from_secs(3 * 60);
 
 /// How long a session that runs may take over what it is told, before it is asked whether it
 /// is at work.
@@ -209,7 +213,11 @@ impl Hosts {
     /// The inner error is nothing when another process has the session, and otherwise of a
     /// host that ended as soon as it had started.
     async fn launch(&self, start: &Start) -> Result<std::result::Result<Reached, Option<Error>>> {
-        match self.start(start, PATIENCE).await.map_err(failed)? {
+        match self
+            .start(start, patience(&start.session))
+            .await
+            .map_err(failed)?
+        {
             Launched::Locked => Ok(Err(None)),
             Launched::Ready(starting, ready) => {
                 let pid = starting.pid();
@@ -288,10 +296,11 @@ impl Hosts {
                     if self.runs(host).await? {
                         tokio::time::sleep(NEXT_LOOK).await;
                     }
-                    return match self.runs(host).await? {
-                        true => Err(error),
-                        false => Ok(Err(error)),
-                    };
+                    if !self.runs(host).await? {
+                        return Ok(Err(error));
+                    }
+                    unshown(&session).await;
+                    return Err(error);
                 }
                 Err(_) if !late.is_empty() && session.activity().busy => {
                     warnings.push(Warning::new(
@@ -303,7 +312,10 @@ impl Hosts {
                     ));
                     break;
                 }
-                Err(_) if Instant::now() >= give_up => return Err(silent(id, host.pid)),
+                Err(_) if Instant::now() >= give_up => {
+                    unshown(&session).await;
+                    return Err(silent(id, host.pid));
+                }
                 Err(_) => {}
             }
         }
@@ -440,6 +452,23 @@ fn silent(id: &SessionId, pid: u32) -> Error {
         format!("session {id} runs, but its process {pid} does not answer"),
         format!("end it with servo session stop {id}, then resume it"),
     ))
+}
+
+/// How long the host of the session that is `asked` for may take to be ready.
+fn patience(asked: &Asked) -> Duration {
+    match asked {
+        Asked::New {
+            worktree: WorktreeChoice::New(_),
+            ..
+        } => PATIENCE_WITH_GIT,
+        _ => PATIENCE,
+    }
+}
+
+/// Take leave of a session that is not going to be shown. A connection that only ends is a
+/// terminal that was lost, for which a session may have to end.
+async fn unshown(session: &RemoteSession) {
+    let _ = timeout(MOMENT, session.leave()).await;
 }
 
 #[cfg(test)]

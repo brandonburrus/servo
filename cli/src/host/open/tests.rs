@@ -6,7 +6,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use servo_agent_core::host::HostFile;
 use servo_agent_core::{ConfigOverride, LockedDir};
-use servo_agent_sdk::{Input, PermissionMode, SessionHandle, SessionRef as _};
+use servo_agent_sdk::{Input, PermissionMode, SessionDriver as _, SessionHandle, SessionRef as _};
 
 use super::super::tests::{
     SOON, STORED, asked, at_home, at_home_with, effort, eventually, files, new_in, program, runs,
@@ -108,6 +108,42 @@ fn a_session_that_has_a_host_is_joined_there() {
             let refused = hosts.open(&again, true).await.unwrap_err().to_string();
             assert!(refused.contains("nobody"), "{refused}");
             end(&root, &third).await;
+        },
+    );
+}
+
+/// Whoever mistypes a model has not lost their terminal, for which the session would end.
+#[test]
+fn a_session_goes_on_after_a_terminal_that_could_not_open_it() {
+    at_home(
+        "host::open::tests::a_session_goes_on_after_a_terminal_that_could_not_open_it",
+        |root| async move {
+            let config = root.join("home/.servo/config.json");
+            let said = std::fs::read_to_string(&config).expect("a config");
+            let mut said: serde_json::Value = serde_json::from_str(&said).expect("JSON");
+            said["session"] = serde_json::json!({ "on_disconnect": "stop" });
+            std::fs::write(&config, said.to_string()).expect("written");
+
+            let hosts = hosts(&root);
+            let session = hosts.open(&saved(&root), true).await;
+            let session = session.expect("it opens").session;
+            let host = pid(&root, &*session);
+            session.leave().await.expect("it is left");
+
+            let of = |model: Option<&str>| {
+                asked(Asked::Stored {
+                    id: session.id(),
+                    model: model.map(str::to_owned),
+                })
+            };
+            hosts
+                .open(&of(Some("nobody/knows")), true)
+                .await
+                .unwrap_err();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let again = hosts.open(&of(None), true).await.expect("it is joined");
+            assert_eq!(pid(&root, &*again.session), host, "it never ended");
+            end(&root, &again.session).await;
         },
     );
 }
@@ -527,4 +563,23 @@ fn a_script_reaches_the_session_that_runs_and_is_no_surface_of_it() {
             end(&root, &opened).await;
         },
     );
+}
+
+/// Git may need longer for a large checkout than a host that is stuck is waited for.
+#[test]
+fn a_host_that_makes_a_worktree_has_longer_to_answer() {
+    let asked = |worktree| Asked::New {
+        cwd: None,
+        model: None,
+        worktree,
+        unsaved: false,
+    };
+    let made = asked(WorktreeChoice::New(None));
+    assert_eq!(patience(&made), PATIENCE_WITH_GIT);
+    assert_eq!(patience(&asked(WorktreeChoice::Auto)), PATIENCE);
+    let stored = Asked::Stored {
+        id: SessionId::new("01JR0000000000000000000HST"),
+        model: None,
+    };
+    assert_eq!(patience(&stored), PATIENCE);
 }
