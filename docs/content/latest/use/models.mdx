@@ -155,6 +155,10 @@ Two kinds of limit are not retried:
 
 To keep working before a limit resets, switch to another provider with `/model`.
 
+A link in the endpoint's error message is shortened to the site, such as
+`https://example.com`, because the rest of it can name your account. Sign in to
+that site to find the page. Secrets you configured are removed as well.
+
 A request refused for exceeding the model's context window is recorded as a
 context-length failure. Until the next reply, `context usage` says the endpoint
 refused the last request as too long and the context meter shows that message

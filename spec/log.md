@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 
+- A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
+  connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
 - A request whose endpoint asks for a longer wait than every retry left fails at once and names the wait, where it used to
   be tried six times ([ADR-0092](adr/0092-a-wait-past-every-retry-is-not-retried.md)). `model.retry` carries the reason and the
   attempt limit, so the [activity line](tech/surfaces.md) counts down and says why, and the terminal no longer draws one
