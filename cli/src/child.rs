@@ -179,6 +179,7 @@ impl ChildSessions {
         let loaded = app::read_at(Some(dir), policy, &self.overrides)?;
         let mut prepared = app::prepare_from(
             &loaded,
+            &self.overrides,
             spec.model.as_deref(),
             Some(request.parent_model),
             None,
@@ -199,7 +200,8 @@ impl ChildSessions {
                 } else {
                     loaded.without_default_overrides()
                 };
-                prepared = app::prepare_from(&loaded, Some(&role), None, Some(prepared.plugins))?;
+                let plugins = Some(prepared.plugins);
+                prepared = app::prepare_from(&loaded, &self.overrides, Some(&role), None, plugins)?;
             }
         }
         // Here, where every child is prepared, so one that is continued after the

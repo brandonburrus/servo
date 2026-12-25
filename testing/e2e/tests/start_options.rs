@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, kinds, messages, printed, runs, says, stderr, text, to,
+    Terminal, Workspace, kinds, messages, printed, runs, says, stderr, text, to, wait_until,
 };
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
@@ -506,14 +506,6 @@ fn command_rules_of_a_run_hold_for_it_and_no_deny_of_the_projects_gives_way() {
     }
     let mock = Mock::start(script);
     work.succeeds(&mock, &["trust", "grant"]);
-    let ran = |task: &str| -> Vec<bool> {
-        let last = mock.requests_to(task).pop().expect("a request");
-        messages(&last)
-            .iter()
-            .filter(|message| message["role"] == "tool")
-            .map(|message| text(message).contains(" 1\n"))
-            .collect()
-    };
     work.succeeds(
         &mock,
         &[
@@ -525,9 +517,9 @@ fn command_rules_of_a_run_hold_for_it_and_no_deny_of_the_projects_gives_way() {
             "allowed",
         ],
     );
-    assert_eq!(ran("allowed"), [true, false, false, true]);
+    assert_eq!(ran(&mock, "allowed"), [true, false, false, true]);
     work.succeeds(&mock, &["run", "--deny", "echo extra*", "denied"]);
-    assert_eq!(ran("denied"), [false, false, false, false]);
+    assert_eq!(ran(&mock, "denied"), [false, false, false, false]);
 
     let both = ["run", "--allow", "echo a*", "--deny", "echo a*", "x"];
     refused(&work.servo(&mock, &both), &["both --allow and --deny"]);
@@ -696,6 +688,65 @@ fn a_detached_run_can_be_read_only() {
     detached(&work, &mock, &["--read-only", "look around"], "");
     let log = work.log_of("look around");
     assert_eq!(kinds(&log)[..2], ["session.created", "session.read_only"]);
+}
+
+/// What came of each command that `asked` for: whether it wrote what it echoes.
+fn ran(mock: &Mock, asked: &str) -> Vec<bool> {
+    let last = mock.requests_to(asked).pop().expect("a request");
+    let results = messages(&last).iter();
+    results
+        .filter(|message| message["role"] == "tool")
+        .map(|message| text(message).contains(" 1\n"))
+        .collect()
+}
+
+/// Its session goes on without what was only said of the run, whether or not the config can be
+/// read when the run ends.
+#[test]
+fn command_rules_of_a_detached_run_end_with_it() {
+    let config = json!({
+        "sandbox": { "mode": "none" }, "session": { "on_ask_detached": "refuse" },
+        "permissions": { "commands": { "echo mine*": "deny", "echo other*": "deny" } }
+    });
+    let echoes = || ["echo mine 1", "echo other 1", "echo extra 1"].map(runs);
+    for (broken, afterwards) in [(false, [false, false, true]), (true, [false; 3])] {
+        let work = Workspace::repo();
+        work.configure(&config);
+        let gate = work.home.join("gate");
+        let gated = format!("until [ -e '{}' ]; do sleep 0.05; done", gate.display());
+        let mut script = Vec::from(echoes());
+        script.extend([runs(&gated), says("ok")]);
+        script.extend(echoes());
+        script.push(says("ok"));
+        let mock = Mock::start(script);
+        let _hosts = hosts(&work, &mock);
+        let rules = ["--allow", "echo mine*", "--deny", "echo extra*"];
+        let args = [
+            &["run", "-d", "--approve", "always"],
+            &rules[..],
+            &["begin"],
+        ];
+        let started = ends(holding(&work, &mock, &args.concat()));
+        let id = String::from_utf8(started.stdout).expect("text");
+
+        wait_until("it is at the gate", || mock.received() == 4);
+        assert_eq!(ran(&mock, "begin"), [true, false, false]);
+        if broken {
+            std::fs::write(work.home.join("config.json"), "{").expect("no config");
+        }
+        std::fs::write(gate, "").expect("the gate opens");
+        let ended = |log: &[Value]| kinds(log).contains(&"run.ended");
+        wait_until("the run ended", || ended(&work.log_of("begin")));
+        work.configure(&config);
+        let more = ["session", "send", id.trim_end(), "--wait", "go on"];
+        ends(holding(&work, &mock, &more));
+        assert_eq!(ran(&mock, "go on")[4..], afterwards, "broken: {broken}");
+
+        // Nobody could tell from the log what kept it from doing everything it was approved for.
+        let log = work.log_of("begin");
+        let begun = log.iter().find(|record| record["type"] == "run.started");
+        assert_eq!(begun.expect("a run")["approve"], Value::Null);
+    }
 }
 
 #[test]

@@ -965,7 +965,8 @@ impl Manager {
     /// resolved, whatever workspace the surface is in.
     fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
         Ok(servo_agent_core::Sources::from_process()?
-            .with_overrides(&self.inner.overrides.overrides))
+            .with_overrides(&self.inner.overrides.overrides)
+            .with_overrides(&self.inner.overrides.entries.now()))
     }
 
     /// The sources of what is the owner's in every folder: the user config and the themes.

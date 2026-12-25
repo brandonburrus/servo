@@ -379,13 +379,15 @@ fn run_settings(args: &RunArgs, mut overrides: Vec<ConfigOverride>) -> Given {
             args.agent.is_some(),
         )));
     }
+    let mut entries = Vec::new();
     for (globs, rule) in [(&args.allow, "allow"), (&args.deny, "deny")] {
-        overrides.extend(globs.iter().map(|glob| ConfigOverride {
+        entries.extend(globs.iter().map(|glob| ConfigOverride {
             key: vec!["permissions".into(), "commands".into(), glob.clone()],
             value: rule.into(),
         }));
     }
     Given {
+        entries: entries.into(),
         simple: args.simple,
         ..Given::from(overrides)
     }

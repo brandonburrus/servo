@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- `--allow` and `--deny` of a [detached run](tech/detached-sessions.md#servo-run---detach) end with the run, and a run with one
+  of them or `--agent` does not log `--approve always`. A locale with another character set than the
+  [permission check](tech/permissions.md) reads is unreadable there, and no [named shell](tech/named-shells.md) keeps it.
 - [Detached sessions](tech/detached-sessions.md) are delivered: every session of a terminal runs in a process of its own.
   [ADR-0062](adr/0062-a-session-has-its-own-host.md) is accepted, the spec names the tests of each area, and the
   [sessions screen](tech/sessions-screen.md) keeps unsent text coming back. Outliving a Linux logout is a new slice of `F160`.

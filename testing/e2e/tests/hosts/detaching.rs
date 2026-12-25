@@ -43,6 +43,7 @@ fn a_detached_run_goes_on_and_its_log_says_how_it_went() {
     let args = [
         &["run", "-d", "--name", "Update dependencies"][..],
         &["--max-requests", "9", "--output-schema", "schema.json"],
+        &["--approve", "always"],
         &["update them all"],
     ];
     let id = printed(&home.servo_at(home.path(), &mock, &args.concat()));
@@ -73,6 +74,7 @@ fn a_detached_run_goes_on_and_its_log_says_how_it_went() {
     let started = &records(&home, id, "run.started")[0];
     assert_eq!(started["limits"], json!({"requests": 9}));
     assert_eq!(started["output_schema"], schema);
+    assert_eq!(started["approve"], "always");
     assert_eq!(
         records(&home, id, "run.ended")[0]["result"],
         expected["result"]

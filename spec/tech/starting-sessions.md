@@ -288,7 +288,7 @@ CI job or a one-time look at a repository does not want.
 
 - **On `servo run` only**, for that run and the agents it starts. Nothing is written to the trust store, also not for a
   worktree that the run makes. A line on stderr says that the project is trusted for this run. Plain `servo` asks.
-- On a resume it covers the folder of the session.
+- On a resume it covers the folder of the session. In a detached run it lasts as long as the host.
 - It covers the project's content as it is when the run starts, and such a worktree while its trusted files are the same.
 - **It does not approve the project's MCP servers.** Each still needs `servo mcp approve`.
 - **Refused from a `bash` call**, as `servo trust` is.
@@ -300,7 +300,9 @@ CI job or a one-time look at a repository does not want.
 - **Any other `deny` still wins.** `--allow` replaces only the owner's own entry for exactly the same glob, a `deny`
   included, since the owner typed both. A project's entries stay.
 - The same glob in both exits `2`, and so does an invalid one.
-- They are not stored, so a resume does not have them.
+- They are not stored, so a resume does not have them. In a
+  [detached run](detached-sessions.md#servo-run---detach) they end with the run, and the owner's own
+  entries are read again.
 - **From a `bash` call** `--deny` is taken and `--allow` is refused, because a nested run gets no more than its
   parent.
 

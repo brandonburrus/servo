@@ -45,7 +45,8 @@ each surface does is in `spec/tech/surfaces.md`.
   (`assemble::ready`), so a run that cannot begin leaves none open in the log.
 - **What a run holds its session to is taken back when the run ends**
   (`src/assemble/held.rs`). A new kind of term needs its place in `RunTerms`, in what a
-  resume takes from the log, and in what is released.
+  resume takes from the log, and in what is released. One that narrows the run and is in no
+  log, as `--deny` is, also keeps `--approve always` out of it (`approving_while_open`).
 - **A host says `running` before it does anything else** (`src/host/start.rs`). The time
   before that is the system's, which can take seconds over a program that it has not run
   yet, so work moved ahead of that line would escape the limit on a host's answer.

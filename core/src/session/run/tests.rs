@@ -336,6 +336,30 @@ async fn a_crash_keeps_the_terms_and_what_was_spent() {
     assert_eq!(turns(&top).pop().expect("a turn").1, TurnReason::Completed);
 }
 
+/// What such a run is held to besides its terms is gone after a crash, so somebody is asked
+/// again.
+#[tokio::test]
+async fn a_run_that_approves_only_while_it_is_open_does_not_after_a_crash() {
+    for (approve, recorded) in [
+        (ApprovalPolicy::Always, None),
+        (ApprovalPolicy::Never, Some(ApprovalPolicy::Never)),
+    ] {
+        let terms = requests(3).with_approve(Some(approve));
+        let top = held(HeldRun::new(terms).approving_while_open()).await;
+        let owner = Arc::clone(&top.world.owners.lock().expect("owners")[0]);
+        assert!(!owner.asks_about_sandbox(), "this process answers for it");
+        let run = HeldRun::left_open(&top.events()).expect("it is open");
+        assert_eq!(run.terms(), &requests(3).with_approve(recorded));
+
+        send(&top, "hold:never").await;
+        until_asked(&top, "hold:never").await;
+        let top = after_a_crash(top).await;
+        let owner = top.world.owners.lock().expect("owners").last().cloned();
+        let asks = owner.expect("an owner").asks_about_sandbox();
+        assert_eq!(asks, recorded.is_none(), "{approve:?}");
+    }
+}
+
 /// As long as nobody goes on with the run it stays open.
 #[tokio::test]
 async fn a_run_nobody_went_on_with_stays_open() {

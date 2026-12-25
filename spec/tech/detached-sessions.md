@@ -257,7 +257,7 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
   for its owner, so does the command, and an interrupt then ends the host too. A key that the
   provider rejects is only known later, and shows in `wait`. `--json` prints an object with the ID.
 - **It takes the other flags of `servo run`, and piped input.** `--trust` covers the project's config as it
-  was when the command was typed. `--no-session` is refused, since there would be nothing to come back to.
+  was when the command was typed, until the host ends. `--no-session` is refused, since there would be nothing to come back to.
 - **`--name TITLE`** names the session as `servo session rename` does, so a list of detached runs can be
   read. It works without `--detach` too. No title is then made by a model. With `--resume` it renames the
   session, and with `--no-session` it is refused.
@@ -266,8 +266,10 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
   failure go on, since the owner may come back to them. When the time of `--max-time` is up, they
   and the background jobs are stopped too, since nothing else would hold them to it. A job that is
   stopped that way does not wake the session.
-- **Limits, the schema, `--approve`, and `--on-ask` hold until the run ends**, and are in the log, so a
-  session that is opened again after a crash still has them. After that it is an ordinary session, with
+- **Limits, the schema, `--approve`, `--on-ask`, `--allow`, and `--deny` hold until the run ends.** The
+  first four are in the log, so a session that is opened again after a crash still has them. The entries
+  and the `--agent` are not, and a run with one of them does not log `--approve always`: a session opened
+  again would approve what they kept from happening. After the run it is an ordinary session, with
   the limits of its config. What it started before a failure is still held to the spend limits, until
   nothing of that is at work or the owner sends something. The limits of an `--agent` definition count as
   the run's.

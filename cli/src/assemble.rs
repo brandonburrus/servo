@@ -581,7 +581,7 @@ pub(crate) fn prepare_opening(
     overrides: &Given,
 ) -> Result<app::Prepared, Fail> {
     let wanted = app::sources_at(cwd.map(Path::new), policy, overrides)?.with_walk(walk);
-    app::prepare_opening(startup, spec, &wanted)
+    app::prepare_opening(startup, spec, &wanted, overrides)
 }
 
 pub(crate) fn prepare_with_policy(
@@ -942,6 +942,11 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         on_ask: start.on_ask,
     };
     let run = match run {
+        // What else narrows what it may do is not in the log, so neither is that nobody
+        // is asked.
+        Some(terms) if run_as.is_some() || !prepared.overrides.entries.now().is_empty() => {
+            Some(HeldRun::new(terms).approving_while_open())
+        }
         Some(terms) => Some(HeldRun::new(terms)),
         None if resuming => said.over(&log.events, start.nested),
         None => None,
@@ -1166,7 +1171,13 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             .map_err(|refusal| Fail::new(refusal.to_string(), "give --name a title of one line"))?;
     }
     if let Some(run) = run {
-        let run = held::wired(run, asks, &approve, &installed, &headless);
+        let entries = held::Entries {
+            given: prepared.overrides.clone(),
+            policy,
+            workspace: PathBuf::from(&workspace),
+            permissions: Arc::clone(&permissions),
+        };
+        let run = held::wired(run, asks, &approve, entries, &installed, &headless);
         session.hold_to(run).map_err(|error| {
             Fail::new(
                 error.to_string(),

@@ -3,7 +3,7 @@
 //! What such a run was started with is in the log, so a session whose process died is held
 //! to it again, and so is its end, so that whoever waits for it needs nothing else.
 
-use servo_agent_sdk::{Event, OnAsk, RunTerms, SpendCap};
+use servo_agent_sdk::{ApprovalPolicy, Event, OnAsk, RunTerms, SpendCap};
 use tokio::time::Instant;
 
 use super::*;
@@ -25,6 +25,8 @@ pub struct HeldRun {
     began_ms: Option<u64>,
     check: Option<AnswerCheck>,
     released: Option<Released>,
+    /// Whether the log leaves out that it approves what is asked.
+    approving_while_open: bool,
 }
 
 impl fmt::Debug for HeldRun {
@@ -45,6 +47,7 @@ impl HeldRun {
             began_ms: None,
             check: None,
             released: None,
+            approving_while_open: false,
         }
     }
 
@@ -102,6 +105,26 @@ impl HeldRun {
         self
     }
 
+    /// The same run, which approves what is asked only in this process, because it is held to
+    /// something that its terms do not say. A session opened again after a crash would
+    /// otherwise approve what that kept from happening.
+    #[must_use]
+    pub fn approving_while_open(mut self) -> Self {
+        self.approving_while_open = true;
+        self
+    }
+
+    /// The terms as the log has them.
+    fn recorded(&self) -> RunTerms {
+        let mut terms = self.terms.clone();
+        if self.approving_while_open {
+            terms.approve = terms
+                .approve
+                .filter(|approve| *approve == ApprovalPolicy::Never);
+        }
+        terms
+    }
+
     /// The same run, with `released` called as it ends to say who answers approvals then.
     #[must_use]
     pub fn released_by(
@@ -155,7 +178,7 @@ impl Session {
         if begins {
             self.ensure_created();
             self.emitter.commit(CommittedPayload::RunStarted {
-                terms: run.terms.clone(),
+                terms: run.recorded(),
             });
             if let Some(failure) = self.emitter.failure() {
                 return Err(crate::actor::unlogged(failure));

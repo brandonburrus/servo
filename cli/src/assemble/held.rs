@@ -1,15 +1,19 @@
 //! The run a session is held to, whether this process starts it or its log says that one
 //! never ended.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Map, Value};
-use servo_agent_core::{AnswerCheck, HeldRun, LastReply};
+use servo_agent_core::{
+    AnswerCheck, HeldRun, LastReply, Permissions, ProjectConfigPolicy, load_permissions_config,
+};
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult, OnAsk};
-use servo_agent_sdk::{ApprovalPolicy, Event, SpendLimits};
+use servo_agent_sdk::{ApprovalPolicy, Event, PermissionVerdict, SpendLimits};
 
 use super::{Installed, effective_approval};
 use crate::answer::AnswerSchema;
+use crate::app::{self, Given};
 use crate::child::HeadlessPolicy;
 use crate::run::checked;
 
@@ -57,12 +61,50 @@ impl Said {
     }
 }
 
-/// `run`, which checks its answer, and takes back its `approve` once it is over. Who answers
-/// then is what the config that is `installed` by that time says.
+/// The permission entries of a run, and what they are for.
+pub(super) struct Entries {
+    pub(super) given: Given,
+    pub(super) policy: ProjectConfigPolicy,
+    pub(super) workspace: PathBuf,
+    /// Those of its session.
+    pub(super) permissions: Arc<Permissions>,
+}
+
+impl Entries {
+    /// Take them back, from what is `installed` and from the session.
+    ///
+    /// An entry can stand in for one of the owner's, so theirs are read again.
+    fn end(&self, installed: &Mutex<Installed>) {
+        if !self.given.entries.end() {
+            return;
+        }
+        let read = app::sources_at(Some(&self.workspace), self.policy, &self.given)
+            .and_then(|sources| load_permissions_config(&sources).map_err(app::fail_from));
+        let mut installed = installed.lock().unwrap_or_else(PoisonError::into_inner);
+        let config = &mut installed.config.permissions;
+        match read {
+            Ok(read) => config.commands = read.commands,
+            // What the owner says of a command that the run allowed is not known then.
+            Err(_) => {
+                for entry in &mut config.commands {
+                    let allows = entry.verdict == PermissionVerdict::Allow;
+                    if allows && entry.source.as_deref() == Some("-c") {
+                        entry.verdict = PermissionVerdict::Ask;
+                    }
+                }
+            }
+        }
+        self.permissions.configure(config);
+    }
+}
+
+/// `run`, which checks its answer, and takes back its `approve` and its `entries` once it is
+/// over. Who answers then is what the config that is `installed` by that time says.
 pub(super) fn wired(
     run: HeldRun,
     asks: bool,
     approve: &RunApproval,
+    entries: Entries,
     installed: &Arc<Mutex<Installed>>,
     headless: &HeadlessPolicy,
 ) -> HeldRun {
@@ -70,12 +112,13 @@ pub(super) fn wired(
         Some(check) => run.checked_by(check),
         None => run,
     };
-    if run.terms().approve.is_none() {
+    if run.terms().approve.is_none() && entries.given.entries.now().is_empty() {
         return run;
     }
     let (approve, installed, headless) = (approve.clone(), installed.clone(), headless.clone());
     run.released_by(move || {
         *approve.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        entries.end(&installed);
         let report = {
             let installed = installed.lock().unwrap_or_else(PoisonError::into_inner);
             effective_approval(asks, None, &installed.config.permissions)
