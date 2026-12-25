@@ -23,9 +23,9 @@ build without it never compacts.
 - The [`/compact`](/reference/slash-commands/compact/) slash command.
 - The `compaction` context policy. It applies the session's `context.edit`
   records the way the policy of the
-  [`context` plugin](/reference/built-in-plugins/context/) does. The host
-  selects the registered policy with the highest plugin priority, so this one is
-  used when both are installed.
+  [`context` plugin](/reference/built-in-plugins/context/) does. It wraps that
+  plugin's `core.edits` policy, and the host selects the outermost policy (the
+  one no other policy wraps), so this one is used when both are enabled.
 - A hook at `turn_start` that compacts when `compaction.auto` is on. It is always
   registered, because `/compact auto` can turn the setting on in the middle of a
   session. While the setting is off, the hook does nothing.

@@ -14,17 +14,17 @@ The default build includes these plugins:
 
 | Plugin | Default | What it adds |
 |---|---|---|
-| [`core`](/reference/built-in-plugins/core/) | Required | The `bash` command, the owner-only `ask-user` command, base instructions, and core settings |
+| [`core`](/reference/built-in-plugins/core/) | Required | The model's `bash` tool, its questions to you, base instructions, and core settings |
 | [`tui`](/reference/built-in-plugins/tui/) | On | The terminal interface and its slash commands |
-| [`skills`](/reference/built-in-plugins/skills/) | On | [Skills](/docs/customize/skills/): the `skill` command, a slash command per skill, and the skill list in the prompt |
+| [`skills`](/reference/built-in-plugins/skills/) | On | [Skills](/docs/customize/skills/): loading them on demand, a slash command per skill, and the skill list in the prompt |
 | [`mcp`](/reference/built-in-plugins/mcp/) | On | One `mcp-<server>` command per configured server, and `/mcp` |
 | [`context_files`](/reference/built-in-plugins/context-files/) | On | [Context Files](/docs/customize/instructions/) and rule files |
-| [`context`](/reference/built-in-plugins/context/) | On | The `context` command, context edits, and the tool-result meter |
+| [`context`](/reference/built-in-plugins/context/) | On | Context edits the model can make, and the meter it reads |
 | [`hooks`](/reference/built-in-plugins/hooks/) | On | User-configured [hooks](/docs/customize/hooks/) at session events |
 | [`worktree`](/reference/built-in-plugins/worktree/) | On | `/worktree`, `/branch`, and git worktrees for sessions |
 | [`checkpoints`](/reference/built-in-plugins/checkpoints/) | On | A restore point for each change to your checkout, and `/undo` |
-| [`jobs`](/reference/built-in-plugins/jobs/) | On | Background jobs: the `job` command, `/jobs`, and job records |
-| [`agents`](/reference/built-in-plugins/agents/) | On | [Agents](/docs/use/agents/): the `agent` command, `/agents`, and [custom agents](/docs/customize/agents/) |
+| [`jobs`](/reference/built-in-plugins/jobs/) | On | [Background jobs](/docs/use/background-jobs/), `/jobs`, and job records |
+| [`agents`](/reference/built-in-plugins/agents/) | On | [Agents](/docs/use/agents/), `/agents`, and [custom agents](/docs/customize/agents/) |
 | [`btw`](/reference/built-in-plugins/btw/) | On | `/btw`, a side question answered in a box that leaves no trace |
 | [`compaction`](/reference/built-in-plugins/compaction/) | On | `/compact`, the compaction policy, and optional automatic compaction |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | On | Turn, request, token, and cost limits, and `servo usage` |
@@ -83,10 +83,12 @@ Some plugins change more than one command when disabled:
   plugin provides. Disabling it while keeping that mode makes startup fail
   because no sandbox is available for `macos`.
 - `context_files`: removes repository context files from the prompt.
-- `jobs`: removes the `job` command, `/jobs`, and the plugin's hooks and
-  metadata. Background jobs still run and are still picked up on resume.
-- `agents`: removes the `agent` command and definitions, and `servo run --agent` is
-  refused. `/agents` in the terminal still shows the agents a session has.
+- `jobs`: the model can no longer start background jobs, and `/jobs` and the
+  plugin's hooks and records go away. Background jobs still run and are still
+  picked up on resume.
+- `agents`: the model can no longer start agents, custom agent files are not
+  read, and `servo run --agent` is refused. `/agents` in the terminal still shows
+  the agents a session has.
 - `hooks`: removes your configured handlers while built-in plugin hooks stay
   active.
 

@@ -10,7 +10,8 @@ approval question, the permission question, the trust question, the owner
 question, the answer box, the force-stop question, or the list of agents. This
 page lists every built-in binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
-[Customize keybinds](#customize-keybinds).
+[Customize keybinds](#customize-keybinds). The keys of a [page](#page) are
+fixed.
 
 ## Prompt
 
@@ -118,6 +119,9 @@ Commands that show something to read or look through, such as `/system-prompt` a
 | `Ctrl+C` | Close the page. |
 
 Other keys do nothing while a page is up. The conversation goes on behind it, and a running turn that needs an approval waits for you there.
+
+These keys are fixed. `keybinds.json` has no context for them, and `/keybinds`
+does not list them.
 
 ## Approval question
 
@@ -673,7 +677,7 @@ startup warnings, and the rest of the file still applies.
 | Warning | What happened |
 |---|---|
 | `keybinds.json: ...; using the default keys` | The file has a syntax error (the message names the line and column), is not an object, or could not be read. No entry is applied. |
-| `` `name` is not a context; ignored `` | The context is not one of the eight. |
+| `` `name` is not a context; ignored `` | The context is not one of the nine. |
 | `` `context` must be an object of actions `` | A context holds something other than an object. |
 | `` `context.action` is not an action; ignored `` | The context has no action of that name. |
 | `` `context.action` is fixed and cannot be changed `` | The action is marked Fixed. |

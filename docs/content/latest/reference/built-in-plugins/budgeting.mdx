@@ -27,11 +27,11 @@ nothing and never reads the session log. `servo plugin ls` shows what is
 registered, by wire
 name.
 
-| Point | Wire name | Priority | Does |
+| Point | Wire name | Phase | Does |
 |---|---|---|---|
-| `TurnStart` (limits only) | `turn_start` | 0 | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
-| `ModelRequest` (limits only) | `model_request` | 900 | Runs after the plugins that rewrite the request, so it measures what will be sent. Stops if `requests`, `tokens`, or `cost` is reached, if a `cost` limit cannot be checked because the model has no known price, or, with `predictive_stopping`, if the request's estimated input would cross `tokens` or `cost`. Otherwise counts the request, and the turn if it is the turn's first. |
-| `ModelResponse` (always) | `model_response` | 0 | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
+| `TurnStart` (limits only) | `turn_start` | `Normal` | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
+| `ModelRequest` (limits only) | `model_request` | `Late` | Runs after the plugins that rewrite the request, so it measures what will be sent. Stops if `requests`, `tokens`, or `cost` is reached, if a `cost` limit cannot be checked because the model has no known price, or, with `predictive_stopping`, if the request's estimated input would cross `tokens` or `cost`. Otherwise counts the request, and the turn if it is the turn's first. |
+| `ModelResponse` (always) | `model_response` | `Normal` | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
 
 A hook stops a turn with `Stop`, which core records as `turn.finished` with the
 reason `stopped` and the plugin, the reason, and what the stop was for in
@@ -132,8 +132,8 @@ is unset. `-c` is not narrowed.
 The reason is the `stopped_by.reason` of the `turn.finished` event, and the text
 `servo run` prints after `Error:`. Limits are judged in the order turns,
 requests, tokens, cost. A count is written with commas between groups of three
-digits, and a dollar amount to the cent, or to a hundredth of a cent under one
-cent.
+digits, and a dollar amount with two decimals from one dollar up and four below
+it.
 
 | Reason | When |
 |---|---|
@@ -147,6 +147,7 @@ cent.
 | `budget cannot be checked: could not read <path>: <error>` | The session log could not be read. |
 | `budget cannot be checked: <provider>/<model> has no known price for budgeting.limits.cost` | A `cost` limit is set and the session model has no known price. |
 | `budget cannot be checked: <provider>/<model> has no known price for --max-cost` | An agent of a run with `--max-cost` uses a model with no known price. |
+| `budget cannot be checked: <provider>/<model> has no known price for the cost limit the agent was started with` | An agent started with a cost limit of its own uses a model with no known price. |
 | `budget cannot be checked: no session model is known for budgeting.limits.cost` | A `cost` limit is set and no model is known. |
 
 A limit counts as reached when the total is equal to it. Cost is added up in
@@ -217,8 +218,8 @@ first `TurnStart` or `ModelRequest` of a session, and again on the first after
 each `/reload`, it seeds them from `<servo home>/sessions/<id>/events.jsonl`,
 the session's own log, so a limit holds across a resume and across a reload that
 took the limits out for a while. It reads only `session.created`,
-`model.request`, and `model.response` records and ignores the rest, including
-record types a newer Servo adds.
+`model.request`, `model.response`, and `model.side_request` records and ignores
+the rest, including record types a newer Servo adds.
 
 - A missing file is a session that has not written anything: zero.
 - A file that cannot be read, or a line that ends in a newline and is not a
@@ -274,12 +275,11 @@ The terminal interface shows the stop and exits `0` when you quit. See
 - `TurnStartHook`, `ModelRequestHook`, and `ModelResponseHook`, stopping with
   `TurnStartAnswer::stop_for` and `ModelRequestAnswer::stop_for` under
   `StopKind::LIMIT`.
-- `SessionCtx::with_state` for the totals, `SessionCtx::model()` for the
-  provider and model the next request goes to, and `SessionCtx::warn` for the
-  no-usage warning.
-- `HostContext::pricing()` for the `PriceTable`, which holds the config's prices
-  and the cached catalog's, and `HostContext::servo_home()` for where the logs
-  are.
+- `SessionCtx::with_state` for the totals, the `model` field of
+  `SessionCtx::info()` for the provider and model the next request goes to, and
+  `SessionCtx::warn` for the no-usage warning.
+- `HostContext::extension::<PriceTable>()` for the config's prices and the cached
+  catalog's, and `HostContext::servo_home()` for where the logs are.
 
 ## Turning it off
 

@@ -437,6 +437,10 @@ pub trait SessionOps: SessionRef {
     async fn fire_hook(&self, payload: HookPayload) -> HookOutcome;
     async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome;
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
+    async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>>;
+    async fn agents(&self) -> Result<Vec<AgentInfo>>;
+    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>>;
+    fn agent_load(&self) -> AgentLoad;
     fn read_only(&self) -> bool;
     fn allowed_by_name(&self, argv: &[String]) -> bool;
     async fn rename(&self, title: &str) -> Result<()>;
@@ -614,9 +618,13 @@ title, choices, multi-select flag, and optional outcome; it never carries the
 answer.
 
 `context` reports what the session's context holds: `entries` (each message an
-edit can name, with its id, `user` or `assistant` role, and size in bytes),
-`last_input_tokens`, the model's `limit`, the summarizer model's
-`summarizer_limit`, and the `edits` so far.
+edit can name, with its id, `user` or `assistant` role, size in bytes, and
+whether it was `steered` into a running turn), `last_input_tokens`, the model's
+`limit`, the summarizer model's `summarizer_limit`, and the `edits` so far.
+
+`prompt_cache` is false when the endpoint's `caching.mode` is `none`.
+`rejected_for_length` says that the endpoint's last answer refused the request as
+longer than the model's window.
 
 An entry's `tool_calls` is true for an assistant message that called tools, so
 the last one of a turn that did not is the turn's answer. `measured_edits` is how
@@ -730,8 +738,11 @@ built from the committed events, so it answers while a turn runs. `PromptReport`
 build them so a field added later does not break a frontend or a plugin.
 
 `ApprovalReport` carries `asks`, whether a person is asked about a refused
-command, and `headless`, the `ApprovalPolicy` for runs with nobody to ask. A
-frontend that draws the request answers it from the `approval.requested` event
+command, and `headless`, the `ApprovalPolicy` for runs with nobody to ask. Its
+`roots` and `hosts` are the folders and hosts a headless `always` may grant
+writes under or network access to. An empty list grants none of that kind.
+
+A frontend that draws the request answers it from the `approval.requested` event
 with `resolve_approval` while the turn waits.
 
 An answer to a request that is not pending is refused, as is `AllowOnce` when no narrow grant was offered. So is
@@ -782,11 +793,12 @@ frontend that draws a question box answers the `question.requested` event with a
 `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) while the hosted
 command waits.
 
-A free-form question accepts only `Answered(String)` with a non-blank answer; a
-choice question accepts only `AnsweredChoices { choices, context }`, with
-exactly one offered choice for single-select or one or more distinct offered
-choices for multi-select, plus optional non-blank context. Unknown,
-already-resolved, wrong-surface question IDs, and invalid answers are refused.
+A free-form question accepts only `Answered(String)`, and the answer must be
+non-blank unless the question's `allow_blank` is set. A choice question accepts
+only `AnsweredChoices { choices, context }`, with exactly one offered choice for
+single-select or one or more distinct offered choices for multi-select, plus
+optional non-blank context. Unknown, already-resolved, wrong-surface question
+IDs, and invalid answers are refused.
 
 Only the handle a frontend drives on an owner-capable surface implements it; the
 handle a hosted command or child receives keeps the default refusal, and a
@@ -819,11 +831,34 @@ effort; it never inherits the parent's explicit override. Switching models with
 `set_model` clears a stored override the new model does not declare, and the new
 model's configured default applies.
 
-`ChildSpec::new(task)` carries optional `system_prompt`, `model`, `commands`
-(`CommandFilter::Only` or `All`), `no_tools`, `cwd`, and `max_depth`, and a
-`model_role` (`ModelRole::Default` or `Summarizer`, set with `with_model_role`):
-with no `model` named the child runs on that role's model from its own config,
-and `model.summarizer` falls back to the default. `DEFAULT_MAX_DEPTH` is `2`.
+`ChildSpec::new(task)` sets the child's first turn. Set the other fields with
+`with_<field>`, or `without_tools()` for `no_tools`. The same spec starts a child
+with `spawn` and an [agent](#agents) with `start_child`.
+
+| Field | Meaning |
+|---|---|
+| `task` | The first thing the child is told. |
+| `system_prompt` | Replaces the base prompt block. The command index is still appended. |
+| `model` | The model to ask, as `provider/model`, when not this session's. |
+| `model_role` | `ModelRole::Default` or `Summarizer`. With no `model` named, the child runs on that role's model, and `model.summarizer` falls back to the default. |
+| `commands` | `CommandFilter::All`, `Only(names)`, `Except(names)`, or `Globs(patterns)`, where `*` matches any run of characters and a leading `!` takes names away. |
+| `no_tools` | Offer no tool at all, and refuse a call made anyway. |
+| `cwd` | The directory to work in, when not this session's. |
+| `max_depth` | The deepest child allowed, counted as `depth()` is. `DEFAULT_MAX_DEPTH` is `2`. |
+| `limits` | `SpendLimits` for the child and everything below it. |
+| `instructions` | Agent only. Text added after the base prompt. |
+| `skills` | Agent only. Skills it has read when it starts, by name. |
+| `effort` | Agent only. The reasoning effort its requests ask for. |
+| `fork` | Agent only. Start with a copy of this conversation, on this session's system prompt and model. |
+| `worktree` | Agent only. Give it a git worktree of its own. |
+| `read_only` | Agent only. No write access to the project. A read-only session's agents are read-only either way. |
+| `allow_unenforced_read_only` | Start a read-only agent even where nothing can hold it to that. |
+| `label` | What listings call an agent. |
+| `definition` | The `AgentDefinition` (`name`, `sha256`) an agent is started from. |
+| `max_running` | How many agents may work at once below the top session. Only the top session's value counts. |
+| `awaited` | The caller takes the answer from `wait`, so nothing is delivered to the session. |
+
+`spawn` refuses a spec that sets a field marked agent only.
 
 `Spawned` returns the child's handle and its reply, and `end`:
 `ReplyEnd::Complete`, `Truncated` (the reply stopped at the output token limit),
@@ -851,6 +886,49 @@ set only when `reason` is `Stopped`. Build one with
 `TurnOutcome::new(turn_id, reason, text)` and `with_stopped_by(StoppedBy)`: the
 struct is `#[non_exhaustive]`, so a literal does not compile outside the SDK.
 `EndReason` is `Completed`, `Interrupted`, or `Error`.
+
+### Agents
+
+`start_child` starts a child that works beside the session. It returns a
+`ChildHandle` once the agent has an id and is in the session's log, which can be
+before its session exists if it waits for a slot. A spec that cannot be honored
+is refused there.
+
+```rust
+#[async_trait]
+pub trait ChildHandle: Send + Sync {
+    async fn info(&self) -> AgentInfo;
+    fn start_notes(&self) -> Vec<String> {
+        Vec::new()
+    }
+    async fn send(&self, message: &str) -> Result<AgentSent>;
+    async fn stop(&self) -> Result<AgentInfo>;
+    async fn wait(&self) -> Result<AgentOutcome>;
+    async fn events(&self) -> Result<Vec<Event>>;
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+}
+```
+
+- `send` tells a working agent something or continues one that has ended. It is
+  refused while the agent's limit still holds, while another process has it open,
+  and after its own parent has ended.
+- `stop` stops the agent and everything it started, and waits until they have.
+- `wait` waits until it ends. The waiting session holds no slot meanwhile.
+- `events` returns what its session has committed. `subscribe` watches them, and
+  is refused while it has no open session.
+- `start_notes` has the host's remarks about the start, only on the handle
+  `start_child` returned.
+
+`agents()` lists every agent below the session, `agent(id)` finds one by the id
+the session names it with (`3`, or `3.1` for an agent of agent 3), and
+`agent_load()` counts those `running` and `queued`.
+
+| Type | Carries |
+|---|---|
+| `AgentInfo` | `id`, `label`, `state`, `reason`, `task`, `definition`, `session_id`, `depth`, `model`, `effort`, `requests`, `tokens`, `cost_micros`, `limits`, `started_at_ms`, `ended_at_ms`, `activity`, `read_only`, `enforced`, `branch` |
+| `AgentState` | `queued`, `running`, `finished`, `failed`, `limited`, `stopped`, or `interrupted` |
+| `AgentSent` | `Queued` (the message joined a waiting task), `Delivered` (read before the next request), or `Continued` (the agent had ended and works again) |
+| `AgentOutcome` | `info`, `answer`, `notes` the host adds, and `files` it changed in its worktree |
 
 ### Plugin setting edits
 

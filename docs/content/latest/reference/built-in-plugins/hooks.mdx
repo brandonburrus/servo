@@ -78,11 +78,11 @@ observation-only event ignores a handler's decision.
 |---|---|---|
 | `headless` | Approval policy | Observe. Fires when the session has no owner to ask (`servo run` or a child). |
 | `instructions_loaded` | Source path | Observe. Fires once per loaded instruction source. |
-| `session_start` | Source (`start`, `resume`, `reload`) | Observe. |
+| `session_start` | Source (`startup`, `resume`, `reload`) | Observe. |
 | `session_end` | Reason (`completed`, `interrupted`, `error`) | Observe. |
 | `user_message` | Redacted prompt | Block the prompt. |
 | `turn_end` | Reason | Observe. |
-| `interrupt` | Source | Observe. Fires only when a running turn is interrupted. |
+| `interrupt` | Source (`turn`, or `session_end` when ending the session stopped the turn) | Observe. Fires only when a running turn is interrupted. |
 | `tool_before` | Tool name | Block the call. |
 | `tool_after` | Tool name | Observe. |
 | `pre_compaction` | Trigger (`manual` or `auto`) | Block compaction. |
@@ -106,10 +106,19 @@ session's redaction boundary first, so session secrets are not handed to a
 handler.
 
 A command handler exits `0` with optional JSON on stdout. A blank line or
-non-JSON stdout is a no-op. On a block-capable event, exit `2` blocks and uses a
-bounded stderr line as the reason. Any other non-zero exit, spawn failure, or
-timeout is a non-blocking error. stdout and stderr over 1 MiB are a non-blocking
-error. A handler does not have to read stdin: its answer counts either way.
+non-JSON stdout is a no-op. On a block-capable event, exit `2` blocks, and all of
+stderr, trimmed and cut at 1 KiB, is the reason. Any other non-zero exit, spawn
+failure, or timeout is a non-blocking error. stdout and stderr over 1 MiB are a
+non-blocking error. A handler does not have to read stdin: its answer counts
+either way.
+
+A command handler inherits only these variables, when they are set: `PATH`,
+`HOME`, `TMPDIR`, `TMP`, `TEMP`, `USER`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`,
+`SYSTEMROOT`, and `PATHEXT`. Everything else, including provider keys and proxy
+variables, stays out.
+
+Each command handler runs in its own process group, which is killed when the
+invocation ends. A background process that a handler starts does not outlive it.
 
 An HTTP handler gets one POST with only the configured headers, no proxy, and no
 redirects. A 2xx response parses JSON; non-2xx, transport failure, a timeout, or
@@ -201,7 +210,7 @@ and integers (`minimum`/`maximum`), booleans, and string enums, with `title`,
 `description`, `propertyOrder`, and `enumNames` /`oneOf` const labels. Invalid
 or unsupported schemas and URL requests that give no URL are declined with a
 reason. URL mode asks the owner to accept or decline; it never opens a browser.
-An invalid owner answer is retried up to three times, then declined.
+An invalid answer is asked again, up to three times in all, then declined.
 
 Every resolution logs `mcp.elicitation.resolved` with `server`, `request_id`,
 `mode`, `action`, `source`, and an optional `reason`, then fires

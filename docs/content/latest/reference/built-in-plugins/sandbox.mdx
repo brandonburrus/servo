@@ -21,7 +21,10 @@ and is the default executor on macOS.
   lines in `<servo_home>/logs/network-denials.jsonl`, written to a private
   `0700` directory and `0600` file without following symlinks. A failed append
   emits a `warning` event with code `sandbox.audit` carrying a redacted message.
-- The `/sandbox` slash command.
+
+The [`/sandbox`](/reference/slash-commands/sandbox/) slash command, which reports
+this posture, belongs to the `tui` plugin, so it stays when `sandbox` is
+disabled.
 
 ## Availability
 
@@ -86,9 +89,10 @@ leads to needs its own entry.
 Paths are canonicalized through their longest existing prefix, so an absent
 protected path is still denied, then deduplicated. The current command's own
 session directory is readable after the protected denies, except its host-owned
-state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
+state (`blobs`, `outputs`, `bin`, `run`, `jobs`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
-`dropped.tmp`, `reaped`, and `reaped.tmp`), which stays write-denied.
+`dropped.tmp`, `reaped`, `reaped.tmp`, and `unsaved`), which stays
+write-denied.
 
 The whole Servo home is write-denied except that private session scratch and the
 session's own worktree, so `cache` (the models.dev prices a cost limit is
@@ -268,9 +272,13 @@ timeout to handler I/O. Upstream connections share a 30-second dial deadline,
 dialled in short slices that observe shutdown, and transient accept errors are
 retried with bounded backoff while stopping on shutdown.
 
-`CONNECT` is refused with `403` and audited whenever the policy has any
-non-IP-literal deny rule, because a tunnel cannot inspect the hostname inside
-TLS; IP-literal deny rules are checked against every resolved address before
+HTTPS goes through a `CONNECT` tunnel, which needs an allow rule with an
+explicit port, such as `api.github.com:443`. A rule without a port does not open
+a tunnel, so `CONNECT` to that host is refused with `403` and audited.
+
+A deny rule that names a host (not an IP address) makes Servo refuse every HTTPS
+connection with `403`, because it cannot check the hostname inside the encrypted
+tunnel. IP-literal deny rules are checked against every resolved address before
 connecting.
 
 Plain HTTP accepts only `http://` absolute-form, origin-form, or `*` targets

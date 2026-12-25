@@ -13,8 +13,8 @@ written for another agent loads here as it is.
 ## Contributions
 
 - The `skill` command, which the model runs through `bash`: `skill <name>`
-  prints a skill. It is installed only when at least one skill exists, so a
-  session with none spends nothing on it.
+  prints a skill. It is installed only when at least one skill is open to the
+  model, so a session with none spends nothing on it.
 - A prompt block, `skills.index`, that follows the command index and lists each
   skill as one `- name: description` line. The skill's instructions are not in
   the prompt; the model loads them when a task matches.
@@ -47,12 +47,13 @@ Read the diff, then ...
 | `argument-hint` | Optional. What to type after the name, such as `[issue-number]`. `/help` shows it after `/<name>`, cut to 30 characters; `/help <name>` shows it in full. It is read as text however it is written, and kept to 80 characters. |
 | `disable-model-invocation` | Optional, `true` or `false`, default `false`. When `true`, only you can run the skill. See [Who can invoke a skill](#who-can-invoke-a-skill). |
 | `user-invocable` | Optional, `true` or `false`, default `true`. When `false`, the skill has no slash command and only the model loads it. |
+| `compatibility` | Optional. Text of 1 to 500 characters. Servo checks it and otherwise ignores it. |
+| `metadata` | Optional. A mapping of names to text, numbers, or true or false values. A list, or a nested list or mapping, breaks the rule. Servo never reads it. |
 
-Other fields (`license`, `compatibility`, `metadata`, `allowed-tools`) are
-allowed and ignored. A value for either true or false field that is neither is
-not read as the default: the skill is skipped and the field is named, so a typo
-cannot leave a skill open to the model it was meant to be kept from. The file
-may be at most 1 MiB.
+Other fields, such as `license` and `allowed-tools`, are allowed and ignored. A
+value for either true or false field that is neither is not read as the default:
+the skill is skipped and the field is named, so a typo cannot leave a skill open
+to the model it was meant to be kept from. The file may be at most 1 MiB.
 
 A skill that breaks a rule is skipped, not loaded with a warning:
 `servo skill ls` says which rule. A plain `description` that contains a colon
