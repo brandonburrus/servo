@@ -26,6 +26,7 @@ use crate::app;
 use crate::args::{Fail, McpArgs};
 use crate::out::{self, Out};
 use crate::verbs::{Needs, Verb};
+use crate::waits::Waits;
 use crate::{plugins, style, table};
 
 /// Run one `servo mcp` form.
@@ -59,6 +60,7 @@ struct Loaded {
     secrets: SecretsHandle,
     /// Project config that was left out because the project is not trusted.
     skipped: Vec<ProjectTrustGate>,
+    _waits: Waits,
 }
 
 /// Read the servers the way the plugin will, and find the secret store they use.
@@ -89,6 +91,7 @@ fn load(verb: &Verb, sources: &Sources) -> Result<Loaded, Fail> {
         resolved,
         secrets,
         skipped: read.skipped().to_vec(),
+        _waits: Waits::say(plugins::statuses(&set)),
     })
 }
 

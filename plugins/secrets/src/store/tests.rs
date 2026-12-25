@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use servo_agent_sdk::SecretValue;
 use tempfile::tempdir;
@@ -601,6 +602,128 @@ fn a_blocked_backend_read_is_visible_until_it_returns() {
         "the wait clears when the read returns"
     );
     assert_eq!(names(&store), Vec::<String>::new());
+}
+
+/// Far more than any wait in these tests is given.
+const FOREVER: Duration = Duration::from_secs(10);
+
+/// The lock on the index in `dir`, held as another process holds it: locks on two openings
+/// of one file exclude each other, whoever opened it.
+fn hold_the_lock(dir: &Path) -> fs::File {
+    let file = fs::File::create(dir.join("secrets-index.lock")).unwrap();
+    file.try_lock().unwrap();
+    file
+}
+
+/// What `work` does with `store` on a thread of its own, while this one goes on.
+fn beside<T: Send + 'static>(
+    store: &KeychainStore,
+    work: impl FnOnce(&KeychainStore) -> T + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (done, answer) = std::sync::mpsc::channel();
+    let store = KeychainStore {
+        inner: Arc::clone(&store.inner),
+    };
+    std::thread::spawn(move || done.send(work(&store)));
+    answer
+}
+
+/// Wait until `store` says that it waits.
+fn announced(store: &KeychainStore) -> bool {
+    let asked = std::time::Instant::now();
+    while !store.waiting_for_user() {
+        if asked.elapsed() > FOREVER {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
+/// The process that has the lock can be at the keychain's prompt, so whoever waits for it
+/// waits for a person too, and has to say so.
+#[test]
+fn a_read_behind_another_process_says_it_waits_and_goes_on_once_that_is_done() {
+    let (dir, store) = store();
+    store
+        .set("provider/openai", &SecretValue::new("sk-behind"))
+        .unwrap();
+    let held = hold_the_lock(dir.path());
+
+    let reading = beside(&store, |store| store.get("provider/openai"));
+    assert!(announced(&store), "it waits without a word");
+    assert_eq!(
+        store.known_values(),
+        ["sk-behind"],
+        "what is known is known while it waits"
+    );
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(reading.try_recv().is_err(), "it did not wait for its turn");
+    drop(held);
+
+    let value = reading.recv_timeout(FOREVER).unwrap().unwrap().unwrap();
+    assert_eq!(value.expose_secret(), "sk-behind");
+    assert!(!store.waiting_for_user(), "the wait is over");
+}
+
+#[test]
+fn a_lock_that_is_never_let_go_of_is_named_after_a_while() {
+    let (dir, store) = store();
+    let store = store.with_patience(Duration::from_millis(50));
+    let held = hold_the_lock(dir.path());
+    let lock = dir.path().join("secrets-index.lock");
+
+    let asked = std::time::Instant::now();
+    let refused = beside(&store, |store| store.get("provider/openai").map(drop))
+        .recv_timeout(FOREVER)
+        .expect("it waits without a limit")
+        .unwrap_err();
+
+    assert!(asked.elapsed() >= Duration::from_millis(50));
+    let refused = SecretError::try_from(refused).unwrap();
+    assert_eq!(
+        refused.problem,
+        format!(
+            "the secret names index at {} could not be locked: {} is still in use",
+            dir.path().join("secrets-index.json").display(),
+            lock.display()
+        )
+    );
+    assert_eq!(
+        refused.hint,
+        "answer the keychain prompt that is open, or end the process that lsof shows for the \
+         lock, and try again; the keychain values are unaffected"
+    );
+    assert!(!store.waiting_for_user(), "it no longer waits");
+    assert!(
+        lock.exists(),
+        "a lock is never removed from under its holder"
+    );
+    drop(held);
+    assert_eq!(store.get("provider/openai").unwrap(), None);
+}
+
+/// Those that queue in this process have one limit each, and not one after another.
+#[test]
+fn reads_that_queue_in_one_process_are_all_given_up_on_together() {
+    let (dir, store) = store();
+    let patience = Duration::from_millis(200);
+    let store = store.with_patience(patience);
+    let _held = hold_the_lock(dir.path());
+
+    let asked = std::time::Instant::now();
+    let reads: Vec<_> = (0..8)
+        .map(|_| beside(&store, |store| store.get("provider/openai").map(drop)))
+        .collect();
+    for read in reads {
+        let refused = read
+            .recv_timeout(FOREVER)
+            .expect("it waits without a limit");
+        assert!(refused.is_err());
+    }
+
+    let waited = asked.elapsed();
+    assert!(waited < patience * 4, "one after another: {waited:?}");
 }
 
 #[test]

@@ -44,6 +44,7 @@ mod unsaved;
 mod usage;
 mod verbs;
 mod version;
+mod waits;
 mod worktree;
 mod worktree_cmd;
 

@@ -2,6 +2,10 @@
 
 ## 2026-12-25
 
+- No command can read or write a [lock file](tech/executors.md#macos-containment) of Servo's, the lock of its own session
+  included. `flock` needs a file that is only open for reading, so a command could hold one and have Servo wait forever. Every
+  wait for a lock now has a [limit](tech/quality.md#failure-modes) and an error that names the lock, and `servo run`,
+  `servo secret`, and `servo mcp` say on stderr that they [wait for the keychain](tech/plugin-system.md).
 - A lock on a [copy of the program](tech/detached-sessions.md#versions-and-updates) is on a file in `~/.servo/run/programs/`. A
   sandboxed command can read the copies, so on them it could take the lock itself and block every later start. A copy has mode
   `0500`, and every wait for a lock has a limit.

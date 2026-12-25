@@ -278,7 +278,10 @@ pub fn edit_plugin_setting(
                 }
                 None => root_file,
             };
-            let lock_dir = store.path().parent().map(|home| home.join("locks"));
+            let lock_dir = store
+                .path()
+                .parent()
+                .map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
             files::edit_setting(&file, lock_dir.as_deref(), &keys, &change)?
         }
         _ => {

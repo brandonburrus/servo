@@ -556,6 +556,50 @@ fn set_plugin_disabled_waits_for_the_other_writer_and_keeps_its_edit() {
     );
 }
 
+/// A process that never lets go costs one write, which says what to do about it.
+#[test]
+fn a_config_lock_that_is_never_let_go_of_is_named_after_a_while() {
+    use crate::durable::tests::{hold, in_time};
+    let dir = tree(&[("config.json", "{}"), ("locks/kept", "")]);
+    let path = dir.path().join("config.json");
+    let locks = dir.path().join("locks");
+    for (lock_dir, lock) in [
+        (None, dir.path().join("config.json.lock")),
+        (
+            Some(locks.clone()),
+            locks.join(format!("{}.lock", digest_of(&path))),
+        ),
+    ] {
+        let _held = hold(&lock);
+        let target = path.clone();
+        let limit = std::time::Duration::from_millis(50);
+
+        let refused = in_time(move || {
+            super::lock_config_within(&target, lock_dir.as_deref(), limit).map(drop)
+        });
+
+        let error = refused.expect_err("still held");
+        assert_eq!(error.source(), path.to_str());
+        assert_eq!(
+            error.problem(),
+            format!(
+                "could not be written: its lock {} could not be taken: another process does \
+                 not let go of it",
+                lock.display()
+            )
+        );
+        assert_eq!(
+            error.hint(),
+            "end the process that lsof shows for the lock, and try again"
+        );
+        assert!(
+            lock.exists(),
+            "a lock is never removed from under its holder"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn set_plugin_disabled_refuses_to_write_when_it_cannot_lock() {

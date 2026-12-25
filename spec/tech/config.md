@@ -891,7 +891,8 @@ Future domains, owned by existing roadmap slices, are:
   absent), refuses `disabled`, `hook_timeout_s`, `command`, and `args` as the first
   key below the plugin block, and takes its lock under
   `<SERVO_HOME>/locks/<sha256 of the path>.lock` so no lock file lands in the
-  repository. Provider credentials are stored through the secrets plugin, never in config.
+  repository. A write to a config file waits for its lock for 10 seconds and then fails with
+  an error that names the lock. Provider credentials are stored through the secrets plugin, never in config.
   `servo config set|unset` and `/config set|unset` (`F89`) edit one key through jsonc-parser's CST, so comments, trailing commas,
   key order, a byte-order mark, and the file mode survive; when an object repeats a key, the last occurrence is the effective value, edits target that occurrence, and removing the key removes every duplicate so no earlier occurrence resurfaces; a key added to a
   one-line object lays that object and the objects around it out one property per
