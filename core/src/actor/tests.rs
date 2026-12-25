@@ -46,6 +46,26 @@ async fn a_command_may_still_wait_for_another_session() {
     assert!(allowed.is_ok(), "{allowed:?}");
 }
 
+/// A surface that drives the session is told what its commands would be.
+#[tokio::test]
+async fn a_driven_session_says_what_the_owner_allowed_by_name() {
+    let (calls, _mailbox) = mpsc::unbounded_channel();
+    let driven = Driven {
+        queue: Queue::default(),
+        aside: AsideSeed::default(),
+        published: Default::default(),
+        approvals: Arc::default(),
+        permissions: Arc::default(),
+        hosted: Arc::new(Hosted(SessionId::from("01J0000000000000000000000A"))),
+        calls,
+        fanout: None,
+        idle: Arc::default(),
+    };
+
+    assert!(driven.allowed_by_name(&["mcp-hub", "search"].map(str::to_owned)));
+    assert!(!driven.allowed_by_name(&["mcp-hub", "delete"].map(str::to_owned)));
+}
+
 /// A command cannot queue another turn in the session it is running inside,
 /// and the refusal happens before the turn is counted: a busy count left over
 /// from a turn that never started would keep `wait_idle` waiting for it.
@@ -490,6 +510,10 @@ impl SessionRef for Hosted {
 impl SessionOps for Hosted {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("nothing to spawn".to_owned()))
+    }
+
+    fn allowed_by_name(&self, argv: &[String]) -> bool {
+        argv == ["mcp-hub", "search"]
     }
 }
 
