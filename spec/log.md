@@ -2,6 +2,19 @@
 
 ## 2026-12-25
 
+- A lock on a [copy of the program](tech/detached-sessions.md#versions-and-updates) is on a file in `~/.servo/run/programs/`. A
+  sandboxed command can read the copies, so on them it could take the lock itself and block every later start. A copy has mode
+  `0500`, and every wait for a lock has a limit.
+- A [question from an agent](tech/permissions.md#questions-from-agents) shows its name cut to 40 characters without
+  spaces, since a model chose it, and the folder a link leads to. A reader that falls behind is told the last
+  [`session.attention`](tech/protocols.md) again.
+- What a [host file](tech/detached-sessions.md#finding-and-starting-a-host) says is checked as it is read, since any program of
+  the owner can write one. The spec lists all of its fields, and how long a start waits for an update.
+- An agent's permission question goes to the owner of its top session (`S516`), which completes command
+  permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
+  `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every
+  question it covers, and a waiting agent holds no slot
+  ([questions from agents](tech/permissions.md#questions-from-agents)).
 - The terminal draws before it looks at the project (`F168`,
   [ADR-0097](adr/0097-draw-before-trust.md)). One walk of the tree decides on trust for a whole
   start, `SessionControl::startup()` replaces `startup_question()`, a line entered early is held,
@@ -28,6 +41,10 @@
   becomes of them (`F136`). What a stop or a crash left waiting is listed as unsent when the session is opened again, and never
   starts by itself. The [event schema](tech/protocols.md#event-schema) is version 7, so an older Servo refuses such a session instead
   of leaving the messages out.
+- The [session connection](tech/protocols.md#session-connection) carries agents, permission answers, the permission mode, and
+  the progress line of a slash command. `state` gained `permissions`, `agents`, and `surfaces`, and `hello` counts agents and
+  slash commands. The host writes what "always" allows, once the session has taken that answer: a hook or an interrupt that
+  was first leaves no entry behind. Session limits are not a group of their own: the status line has them.
 - A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
   connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
   The hint under it no longer prints a password or query key written into `base_url`.

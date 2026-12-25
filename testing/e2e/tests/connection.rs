@@ -563,3 +563,88 @@ async fn an_approved_rerun_is_granted_over_the_connection_only_by_its_own_name()
     let again = surface.client.call(granted).await;
     assert!(matches!(again, Err(Error::Invalid(_))), "{again:?}");
 }
+
+/// What is allowed from another process runs as one allowed at the terminal does: in the
+/// sandbox, with the entry in the owner's config.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_sandboxed_command_runs_once_another_process_has_allowed_it() {
+    use servo_agent_sdk::{
+        ApprovalDecision, ApprovalId, PermissionAnswer, PermissionDecision, PermissionId,
+        PermissionPattern,
+    };
+
+    // Outside the workspace and the temporary directories, so the sandbox refuses it.
+    let outside = PathBuf::from(format!(
+        "/Users/Shared/servo-e2e-permission-{}",
+        std::process::id()
+    ));
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let asks = serde_json::json!({
+        "sandbox": {"mode": "macos"}, "permissions": {"mode": "manual"},
+    });
+    std::fs::write(&config, asks.to_string()).unwrap();
+    let mock = Mock::start(vec![
+        runs("touch made"),
+        runs(&format!("touch {}", outside.display())),
+        says("done"),
+    ]);
+    let host = Host::start(scratch.path(), &mock, &[]);
+    let mut surface = host.join().await;
+    surface.open(Open::default()).await;
+    surface.send("make it").await;
+    let asked = |events: &[Event]| -> Vec<(PermissionId, String)> {
+        let line = |event: &Event| match &event.payload {
+            EventPayload::PermissionRequested {
+                permission_id,
+                line,
+                ..
+            } => Some((permission_id.clone(), line.clone())),
+            _ => None,
+        };
+        events.iter().filter_map(line).collect()
+    };
+    assert!(surface.until(|told| !asked(&told.seen).is_empty()).await);
+    let (permission_id, line) = asked(&surface.seen).remove(0);
+    assert_eq!(line, "touch made");
+    assert!(!scratch.path().join("made").exists(), "it waits");
+    let always = |glob: &str| Answer::Permission {
+        permission_id: permission_id.clone(),
+        answer: PermissionAnswer::Always(vec![PermissionPattern::command(glob)]),
+    };
+    let refused = surface.client.call(always("  ")).await;
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    let taken = surface.client.call(always("touch")).await;
+    taken.expect("it is pending");
+
+    // The next one is covered, so nobody is asked, and the sandbox still holds it.
+    let escapes = |events: &[Event]| {
+        let approval = |event: &Event| match &event.payload {
+            EventPayload::ApprovalRequested { approval_id, .. } => Some(approval_id.clone()),
+            _ => None,
+        };
+        events.iter().find_map(approval)
+    };
+    assert!(surface.until(|told| escapes(&told.seen).is_some()).await);
+    let approval_id: ApprovalId = escapes(&surface.seen).unwrap();
+    let decision = ApprovalDecision::Deny;
+    let denied = Answer::Approval {
+        approval_id,
+        decision,
+    };
+    surface.client.call(denied).await.expect("it is pending");
+    surface.turns(1).await;
+    assert!(scratch.path().join("made").exists(), "the first one ran");
+    assert!(!outside.exists(), "the second one did not get out");
+    assert_eq!(asked(&surface.seen).len(), 1);
+    let decided = surface.seen.iter().find_map(|event| match event.payload {
+        EventPayload::PermissionResolved { answer, .. } => Some(answer),
+        _ => None,
+    });
+    assert_eq!(decided, Some(PermissionDecision::Always));
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+    assert_eq!(kept["permissions"]["commands"]["touch"], "allow", "{kept}");
+}

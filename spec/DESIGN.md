@@ -1041,6 +1041,10 @@ the line already ran once and was stopped at a guarded file.
   the part that raised the question underlined. Under it is one row for each command or file, with
   the entry and its file, or the mode, that asked. The model's own description is never shown. A
   call that names a folder to run in shows it on a `Folder:` row under the line.
+- **A question from an agent** has an `Agent:` row above the line, with the agent's number in `ACCENT`
+  and its name, and always shows the folder, as the one any link leads to. While one waits, the status row says
+  `1 agent needs permission` in `WARN` and teaches `Ctrl+Y Answer`. The box never opens over a draft
+  ([when it opens](tech/permissions.md#questions-from-agents)).
 - **What cannot be seen is written out.** Control characters, unusual spaces, and zero-width
   characters show as escapes, such as `\u{1b}`, so a line cannot hide or imitate anything.
 - **`No` comes first and is selected.** `Once`, `This session`, and `Always` follow, each only when

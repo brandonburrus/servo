@@ -1,7 +1,7 @@
 {
   "$defs": {
     "ActivityState": {
-      "description": "Whether the session is at work, and how its last turn ended.",
+      "description": "Whether the session is at work, since when, and how its last turn ended.",
       "properties": {
         "last_turn": {
           "anyOf": [
@@ -15,6 +15,15 @@
         },
         "phase": {
           "$ref": "#/$defs/Phase"
+        },
+        "turn_started_at_ms": {
+          "description": "When the turn that is running started, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -50,6 +59,18 @@
       ],
       "type": "object"
     },
+    "AgentClosed": {
+      "description": "The session of an agent this client has open closed, and no more of its events\nfollow. An agent that is put back to work is opened again.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
     "AgentDefinition": {
       "description": "The definition an agent was started from, as it read then.",
       "properties": {
@@ -66,6 +87,193 @@
         "sha256"
       ],
       "type": "object"
+    },
+    "AgentInfo": {
+      "description": "What an agent is and how far it has come.",
+      "properties": {
+        "activity": {
+          "description": "What it is doing now, in a few words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "description": "The branch its worktree is on, when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cost_micros": {
+          "description": "Millionths of a US dollar, by it and everything below it. Absent when a\nmodel it asked has no known price.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "definition": {
+          "description": "The definition it was started from.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depth": {
+          "description": "How far below the top session it is.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The effort it was started with, when one was named."
+        },
+        "ended_at_ms": {
+          "description": "When it last ended, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enforced": {
+          "description": "Whether the sandbox holds it to that. Always `true` unless `read_only`.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "How the asking session names it: `3`, or `3.1` for an agent agent 3 started.",
+          "type": "string"
+        },
+        "label": {
+          "description": "The short name listings show.",
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/$defs/SpendLimits",
+          "description": "Its own limits."
+        },
+        "model": {
+          "description": "Its model, as `provider/model`, once it has a session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_only": {
+          "description": "Whether it was started without write access to the project.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Why it failed, was limited, or was stopped, when there is a reason to give.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requests": {
+          "description": "Model requests, by it and everything below it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its session, once it has one."
+        },
+        "started_at_ms": {
+          "description": "When it was started, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/AgentState"
+        },
+        "task": {
+          "description": "What it was last told to do.",
+          "type": "string"
+        },
+        "tokens": {
+          "description": "Input and output tokens, by it and everything below it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "state",
+        "task",
+        "depth",
+        "requests",
+        "tokens",
+        "started_at_ms",
+        "read_only",
+        "enforced"
+      ],
+      "type": "object"
+    },
+    "AgentLoad": {
+      "description": "How many agents of a tree are working and how many wait for a slot.",
+      "properties": {
+        "queued": {
+          "description": "Agents waiting for a slot.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "running": {
+          "description": "Agents that have started and not ended, across the whole tree.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "running",
+        "queued"
+      ],
+      "type": "object"
+    },
+    "AgentSent": {
+      "description": "What a message to an agent did.",
+      "oneOf": [
+        {
+          "const": "queued",
+          "description": "It was waiting for a slot, and the message joined its task.",
+          "type": "string"
+        },
+        {
+          "const": "delivered",
+          "description": "It is working, and reads the message before its next model request.",
+          "type": "string"
+        },
+        {
+          "const": "continued",
+          "description": "It had ended, and works again.",
+          "type": "string"
+        }
+      ]
     },
     "AgentState": {
       "description": "Where an agent is in its life.",
@@ -107,6 +315,18 @@
         }
       ]
     },
+    "AgentTold": {
+      "description": "What a message to an agent did.",
+      "properties": {
+        "delivery": {
+          "$ref": "#/$defs/AgentSent"
+        }
+      },
+      "required": [
+        "delivery"
+      ],
+      "type": "object"
+    },
     "AgentWorktree": {
       "description": "The git worktree an agent works in.",
       "properties": {
@@ -134,6 +354,27 @@
         "source",
         "branch",
         "start"
+      ],
+      "type": "object"
+    },
+    "AgentsState": {
+      "description": "The agents of the session.",
+      "properties": {
+        "list": {
+          "description": "Every agent below the session, ended ones too, each one's own right after it.",
+          "items": {
+            "$ref": "#/$defs/AgentInfo"
+          },
+          "type": "array"
+        },
+        "load": {
+          "$ref": "#/$defs/AgentLoad",
+          "description": "How busy the tree the session belongs to is."
+        }
+      },
+      "required": [
+        "load",
+        "list"
       ],
       "type": "object"
     },
@@ -166,6 +407,22 @@
           "required": [
             "question_id",
             "reply"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "[`PermissionAnswer::Always`] is a request here: the host writes the entries to\nthe owner's config before it answers. One it cannot write is allowed for the\nsession only, and a [`WarnParams`] says why.",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/PermissionAnswer"
+            },
+            "permission_id": {
+              "$ref": "#/$defs/PermissionId"
+            }
+          },
+          "required": [
+            "permission_id",
+            "answer"
           ],
           "type": "object"
         }
@@ -325,6 +582,31 @@
       },
       "required": [
         "answer"
+      ],
+      "type": "object"
+    },
+    "AskingAgent": {
+      "description": "The agent a permission question comes from.",
+      "properties": {
+        "dir": {
+          "description": "The folder the line runs in, as the one any link leads to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Its number as the session that records the question calls it, such as `2`, or\n`2.1` for an agent of that one.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What it is called: a name and never a sentence, since a model chose it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
       ],
       "type": "object"
     },
@@ -2587,6 +2869,17 @@
         },
         {
           "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskingAgent"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The agent that asks, when the question comes from one below the session\nthat records it."
+            },
             "call_id": {
               "anyOf": [
                 {
@@ -3154,6 +3447,193 @@
     "FinishReason": {
       "description": "Why the model stopped. Providers report reasons servo does not enumerate, so\nthis is an open string rather than an enum that would reject them.",
       "type": "string"
+    },
+    "ForAgent": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "properties": {
+        "after": {
+          "description": "The [`Moment::position`] or last `seq` of a client that was here before: it\ngets the committed events since, instead of a page. Where those are more than\none message holds it gets the newest, and asks for the others with [`History`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "limit": {
+          "description": "About how many events the newest page holds. The host has its own default\nand most.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "ForAgent2": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "before": {
+          "description": "The `seq` the page ends just before.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "before"
+      ],
+      "type": "object"
+    },
+    "ForAgent3": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "attachments": {
+          "description": "Files uploaded with [`Attach`]. They are used up when the message is taken,\nand kept when it is refused.",
+          "items": {
+            "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ForAgent4": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "attachments": {
+          "description": "As for [`SendInput::attachments`].",
+          "items": {
+            "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ForAgent5": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "jobs": {
+          "default": false,
+          "description": "Whether every background job is stopped too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "ForAgent6": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "oneOf": [
+        {
+          "description": "A committed or transient event, in the order the session wrote it.",
+          "properties": {
+            "event": {
+              "$ref": "#/$defs/Event",
+              "description": "The event itself. Boxed because an event is mostly payload: a stream\ncarries hundreds of them and they are read one at a time."
+            },
+            "queued_at_unix_us": {
+              "description": "When the session handed this to the stream, in microseconds since the\nUnix epoch, or `None` for one read back out of the log.\n\nA surface measures arrival to render from this, so an event that\nwaited in a queue is timed with the wait in it. An event replayed from\nthe log never waited anywhere, and a surface that timed one as if it\nhad would report a number about the replay rather than the session.\nThe wall clock can step backwards, so a reader treats a wait that\ncomes out negative as zero.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "event",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The reader fell behind and this many transient events were dropped.\n\nOnly events that are not in the log can be dropped: a committed event a\nsubscriber missed is replayed from the log rather than skipped, so a\nfrontend that reconnects with [`subscribe`](SessionHandle::subscribe) and\na `since` loses nothing it could have recorded.",
+          "properties": {
+            "dropped": {
+              "description": "How many events never reached the reader.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "lagged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "dropped"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
     },
     "ForkedFrom": {
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
@@ -3736,6 +4216,69 @@
       ],
       "type": "string"
     },
+    "PermissionAnswer": {
+      "description": "How the owner answered a permission question.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Do not run it, and tell the model why when there is a reason.",
+          "properties": {
+            "deny": {
+              "properties": {
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "deny"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "once",
+          "description": "Run this line.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Run it, and remember these for the session.",
+          "properties": {
+            "session": {
+              "items": {
+                "$ref": "#/$defs/PermissionPattern"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "session"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Run it. The caller has written an `allow` entry for each of these to the\nuser config, and the session applies them from now on.",
+          "properties": {
+            "always": {
+              "items": {
+                "$ref": "#/$defs/PermissionPattern"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "always"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PermissionCause": {
       "description": "Why an item was decided the way it was.",
       "oneOf": [
@@ -3830,6 +4373,29 @@
           "type": "string"
         }
       ]
+    },
+    "PermissionEntry": {
+      "description": "One entry in force, and where it was written.",
+      "properties": {
+        "pattern": {
+          "$ref": "#/$defs/PermissionPattern"
+        },
+        "source": {
+          "description": "The file that holds it, or `-c`. Absent when it is known only to this\nsession.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict"
+        }
+      },
+      "required": [
+        "pattern",
+        "verdict"
+      ],
+      "type": "object"
     },
     "PermissionId": {
       "description": "Identifies one permission question, so an answer applies to that question\nand no other.",
@@ -3929,6 +4495,124 @@
           "type": "string"
         }
       ]
+    },
+    "PermissionModeSource": {
+      "description": "Where a session's mode came from.",
+      "oneOf": [
+        {
+          "const": "default",
+          "description": "Nothing set one.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The config file named, or `-c`.",
+          "properties": {
+            "config": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "config"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "session",
+          "description": "The owner chose it for this session.",
+          "type": "string"
+        },
+        {
+          "const": "parent",
+          "description": "The session that started this one.",
+          "type": "string"
+        }
+      ]
+    },
+    "PermissionPattern": {
+      "description": "A glob the owner allowed, for a command or for one kind of access to a file.",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set for a file, absent for a command."
+        },
+        "kind": {
+          "$ref": "#/$defs/PermissionKind"
+        },
+        "pattern": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "pattern"
+      ],
+      "type": "object"
+    },
+    "PermissionReport": {
+      "description": "What decides a session's commands right now.",
+      "properties": {
+        "answers": {
+          "description": "What the owner allowed for this session.",
+          "items": {
+            "$ref": "#/$defs/PermissionPattern"
+          },
+          "type": "array"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/PermissionEntry"
+          },
+          "type": "array"
+        },
+        "files_enforced": {
+          "description": "Whether the sandbox also holds the file rules while a command runs.\nWithout it they are checked only where a command names a path.",
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/PermissionMode"
+        },
+        "mode_source": {
+          "$ref": "#/$defs/PermissionModeSource"
+        },
+        "project_mode": {
+          "description": "The mode a project file asks for and the file, when the owner chose\nanother.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "read_only_commands": {
+          "description": "The built-in commands that run without a question in `manual`, with the\noptions that only read. Empty when the list is off.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "mode_source",
+        "files_enforced"
+      ],
+      "type": "object"
     },
     "PermissionVerdict": {
       "description": "What an entry says about what it matches.\n\nOrdered from loosest to strictest: the strictest match wins, whatever order\nthe entries were written in.",
@@ -4099,6 +4783,22 @@
         }
       },
       "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "Progress": {
+      "description": "Show what the slash command that is running is busy with.\n\nThe line stands until a [`Print`] with the same `notice` or a warning takes its\nplace, and no longer than the command: the answer to [`RunSlash`] ends it.",
+      "properties": {
+        "notice": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "notice",
         "text"
       ],
       "type": "object"
@@ -4794,6 +5494,13 @@
     "Running": {
       "description": "The work a host has under way.",
       "properties": {
+        "agents": {
+          "default": 0,
+          "description": "How many agents work or wait for a slot.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "jobs": {
           "description": "How many background jobs are running.",
           "format": "uint",
@@ -4802,6 +5509,13 @@
         },
         "queued": {
           "description": "How many messages wait to be read.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slash": {
+          "default": 0,
+          "description": "How many slash commands are running, for whichever client.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -5025,6 +5739,19 @@
           },
           "required": [
             "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What happens to the commands no entry decides, from the next one on.",
+          "properties": {
+            "mode": {
+              "$ref": "#/$defs/PermissionMode"
+            }
+          },
+          "required": [
+            "mode"
           ],
           "type": "object"
         }
@@ -5291,12 +6018,22 @@
       "type": "object"
     },
     "State": {
-      "description": "What a surface shows around the conversation.\n\nThe first one holds every group. After that a group is sent whole when anything\nin it changed, and a group that is absent has not changed.",
+      "description": "What a surface shows around the conversation.\n\nThe first one holds every group but `agents`, which follows as soon as they were\nread. After that a group is sent whole when anything in it changed, and a group that\nis absent has not changed.",
       "properties": {
         "activity": {
           "anyOf": [
             {
               "$ref": "#/$defs/ActivityState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agents": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentsState"
             },
             {
               "type": "null"
@@ -5353,6 +6090,17 @@
             }
           ]
         },
+        "permissions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What decides the session's commands. Absent for a host that cannot say."
+        },
         "prompt": {
           "anyOf": [
             {
@@ -5371,6 +6119,15 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "surfaces": {
+          "description": "How many clients are a person's screen, this one included if it is.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
           ]
         }
       },
@@ -6065,6 +6822,11 @@
     }
   },
   "methods": {
+    "agent.closed": {
+      "params": {
+        "$ref": "#/$defs/AgentClosed"
+      }
+    },
     "answer": {
       "params": {
         "$ref": "#/$defs/Answer"
@@ -6098,6 +6860,11 @@
       }
     },
     "event": {
+      "for_agent": {
+        "params": {
+          "$ref": "#/$defs/ForAgent6"
+        }
+      },
       "params": {
         "$ref": "#/$defs/StreamItem"
       }
@@ -6111,6 +6878,14 @@
       }
     },
     "history": {
+      "for_agent": {
+        "params": {
+          "$ref": "#/$defs/ForAgent2"
+        },
+        "reply": {
+          "$ref": "#/$defs/HistoryPage"
+        }
+      },
       "params": {
         "$ref": "#/$defs/History"
       },
@@ -6119,6 +6894,14 @@
       }
     },
     "interrupt": {
+      "for_agent": {
+        "params": {
+          "$ref": "#/$defs/ForAgent5"
+        },
+        "reply": {
+          "$ref": "#/$defs/AgentInfo"
+        }
+      },
       "params": {
         "$ref": "#/$defs/Interrupt"
       },
@@ -6135,6 +6918,14 @@
       }
     },
     "open": {
+      "for_agent": {
+        "params": {
+          "$ref": "#/$defs/ForAgent"
+        },
+        "reply": {
+          "$ref": "#/$defs/Moment"
+        }
+      },
       "params": {
         "$ref": "#/$defs/Open"
       },
@@ -6172,6 +6963,14 @@
       }
     },
     "send": {
+      "for_agent": {
+        "params": {
+          "$ref": "#/$defs/ForAgent3"
+        },
+        "reply": {
+          "$ref": "#/$defs/AgentTold"
+        }
+      },
       "params": {
         "$ref": "#/$defs/SendInput"
       },
@@ -6217,6 +7016,14 @@
       }
     },
     "steer": {
+      "for_agent": {
+        "params": {
+          "$ref": "#/$defs/ForAgent4"
+        },
+        "reply": {
+          "$ref": "#/$defs/AgentTold"
+        }
+      },
       "params": {
         "$ref": "#/$defs/SteerInput"
       },
@@ -6264,6 +7071,11 @@
     "ui.print": {
       "params": {
         "$ref": "#/$defs/Print"
+      }
+    },
+    "ui.progress": {
+      "params": {
+        "$ref": "#/$defs/Progress"
       }
     },
     "ui.submit": {

@@ -95,3 +95,42 @@ fn letters_marks_and_the_joiner_of_an_emoji_are_visible() {
         assert!(!super::is_invisible(drawn), "{drawn:?}");
     }
 }
+
+#[test]
+fn whatever_is_invisible_or_only_looks_like_a_space_is_hidden() {
+    for hidden in [
+        '\n',
+        '\t',
+        '\u{1b}',
+        '\u{a0}',
+        '\u{3000}',
+        '\u{2800}',
+        '\u{3164}',
+        '\u{200d}',
+        '\u{fe0f}',
+        '\u{200b}',
+        '\u{202e}',
+        '\u{2028}',
+        '\u{feff}',
+        '\u{e0049}',
+    ] {
+        assert!(super::is_hidden(hidden), "{hidden:?}");
+    }
+}
+
+/// The one is for text a person reads, the other for text they agree to, so what the
+/// first will not show the second must not pass over.
+#[test]
+fn everything_invisible_is_hidden() {
+    let missed: Vec<char> = ('\0'..=char::MAX)
+        .filter(|&character| super::is_invisible(character) && !super::is_hidden(character))
+        .collect();
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn letters_marks_and_the_ordinary_space_are_not_hidden() {
+    for shown in ['a', ' ', '*', 'é', '\u{301}', '日', '🙂'] {
+        assert!(!super::is_hidden(shown), "{shown:?}");
+    }
+}

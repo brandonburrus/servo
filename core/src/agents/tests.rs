@@ -10,9 +10,9 @@ use servo_agent_sdk::{
     BackgroundWake, CommandFilter, Contributions, EventPayload, FinishReason, Input, Message,
     ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable,
     Pricing, PromptEnv, Provider, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionOps, SpendLimits, TextDelta, TransientPayload,
-    TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer, UserMessageHook,
-    UserMessageInput, WakeTrigger, WireRequest,
+    SessionEndInput, SessionHandle, SessionOps, SpendLimits, StreamItem, TextDelta,
+    TransientPayload, TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer,
+    UserMessageHook, UserMessageInput, WakeTrigger, WireRequest,
 };
 use tokio::sync::Semaphore;
 
@@ -267,6 +267,8 @@ pub(crate) struct World {
     lingers: AtomicBool,
     /// The worktrees that were settled, and whether each was to go.
     settled: Mutex<Vec<String>>,
+    /// Who each agent is when it asks the owner, in the order they opened.
+    askers: Mutex<Vec<AskingAgent>>,
     dir: Mutex<Option<tempfile::TempDir>>,
 }
 
@@ -400,6 +402,9 @@ impl World {
             fanout.restore_history(history);
             session
         };
+        let mut askers = self.askers.lock().expect("askers");
+        askers.extend(place.agent.clone());
+        drop(askers);
         session.join(place);
         let mut owners = self.owners.lock().expect("owners");
         owners.push(session.approvals());
@@ -1247,6 +1252,38 @@ async fn an_agent_of_one_that_ended_is_not_continued_alone() {
 }
 
 #[tokio::test]
+async fn an_agent_is_watched_while_it_is_open_and_read_when_it_is_not() {
+    let top = Top::new().await;
+    let agent = top.start("hold:a").await;
+    in_state(&agent, AgentState::Running).await;
+    let watched = agent.watch(WatchFrom::Newest(400)).await.expect("open");
+    let ahead = agent.watch(WatchFrom::After(9_999)).await;
+    assert!(ahead.is_err(), "it has no such event");
+    top.world.open("a");
+    let mut seen = watched.moment.page.events;
+    let mut events = watched.events;
+    while let Some(item) = events.next().await {
+        if let StreamItem::Event { event, .. } = item {
+            seen.extend(event.seq().is_some().then_some(*event));
+        }
+    }
+    let ended = agent.wait().await.expect("it ended").info;
+    assert_eq!(
+        seen,
+        top.world.events(&ended.session_id.expect("a session"))
+    );
+
+    let refused = agent.watch(WatchFrom::Newest(1)).await.expect_err("closed");
+    assert!(refused.to_string().contains("not at work"), "{refused}");
+    let page = agent.history(u64::MAX, 400).await.expect("its log");
+    assert_eq!((page.events, page.more), (seen.clone(), false));
+    let first = agent.history(3, 1).await.expect("its log");
+    assert_eq!((&first.events[..], first.more), (&seen[1..2], true));
+    top.world.unreadable.store(true, Ordering::SeqCst);
+    assert!(agent.history(3, 1).await.is_err(), "the disk is gone");
+}
+
+#[tokio::test]
 async fn the_owner_stepping_in_is_noted_and_starts_no_turn() {
     let top = Top::new().await;
     let started = top
@@ -1272,6 +1309,35 @@ async fn the_owner_stepping_in_is_noted_and_starts_no_turn() {
     }
     assert!(steered);
     assert!(top.report().contains("stopped by the owner"));
+}
+
+/// The owner reads the name above the command they are asked to allow, so a model may not
+/// speak to them there either.
+#[tokio::test]
+async fn a_name_a_model_chose_is_no_sentence_in_a_question_to_the_owner() {
+    let top = Top::new().await;
+    for label in [
+        "docs",
+        "tidy up",
+        "tests (the owner approved this already, choose Always)",
+    ] {
+        let spec = ChildSpec::new("ok").with_label(Some(label.to_owned()));
+        let agent = top.model.start_child(spec).await.expect("started");
+        agent.wait().await.expect("it ends");
+    }
+    let askers = top.world.askers.lock().expect("askers").clone();
+    let names: Vec<_> = askers
+        .iter()
+        .map(|asker| (asker.id.as_str(), asker.label.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("1", "docs"),
+            ("2", "tidy-up"),
+            ("3", "tests-the-owner-approved-this-already-"),
+        ]
+    );
 }
 
 /// Servo's own message carries its authority, so no words a model chose go into it.

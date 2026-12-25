@@ -53,7 +53,7 @@ Servo when the schema is newer.
 | `shell.finished` | Yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
 | `approval.requested` | Yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` |
 | `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy` \| `hook`) |
-| `permission.requested` | Yes | `permission_id`, `call_id?`, `line` (redacted), `items?` [[`PermissionItem`](#permissions)], `unreadable?` (why the line could not be read), `rerun?` (`true` when the line already ran once) |
+| `permission.requested` | Yes | `permission_id`, `call_id?`, `line` (redacted), `items?` [[`PermissionItem`](#permissions)], `unreadable?` (why the line could not be read), `rerun?` (`true` when the line already ran once), `agent?` (`id`, `label`, `dir?`: the [agent that asks](#permissions)) |
 | `permission.resolved` | Yes | `permission_id`, `answer` (`deny` \| `once` \| `session` \| `always`), `by` (`user` \| `policy` \| `hook`), `reason?` |
 | `permission.remembered` | Yes | `kind` (`command` \| `file`), `pattern`, `access?` (`read` \| `write`, for a file) |
 | `permission.forgotten` | Yes | `kind?`, `pattern?`, `access?`; all absent when every answer was taken back |
@@ -176,6 +176,14 @@ from `approval.*`, which is about rerunning a command the sandbox refused.
 that an entry refuses outright, or that nothing stands against, records no
 question. `call_id` is absent for a Servo command that was invoked outside a
 running call, such as from a background job.
+
+A question from an agent is recorded in the log of the top session, where its owner
+answers it. `agent` then holds the agent's `id`, such as `2`, or `2.1` for an agent
+that agent 2 started, and its `label`, cut to a name of at most 40 characters with
+dashes for anything but letters, digits, dots, and underscores. `dir` is the folder the
+line runs in, with links resolved. `call_id` is absent, because the call is in the
+agent's own log. A question that a hook settles, or that
+nobody is there to answer, stays in the agent's own log without `agent`.
 
 ```json
 {

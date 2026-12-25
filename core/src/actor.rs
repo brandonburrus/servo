@@ -30,7 +30,9 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
-use servo_agent_sdk::{PermissionAnswer, PermissionId, PermissionMode, PermissionReport};
+use servo_agent_sdk::{
+    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
+};
 
 use crate::agents::{Doorbell, Stop};
 use crate::aside::AsideSeed;
@@ -550,6 +552,11 @@ impl SessionRef for Driven {
             .with_busy(!ended && (state.busy > 0 || state.ended))
             .with_ended(ended)
             .with_turn_ms(self.fanout.as_ref().and_then(|fanout| fanout.turn_ms()))
+            .with_turn_started_at_ms(
+                self.fanout
+                    .as_ref()
+                    .and_then(|fanout| fanout.turn_started_at_ms()),
+            )
             .with_last(state.last.clone())
     }
 
@@ -838,6 +845,27 @@ impl SessionDriver for Driven {
     ) -> Result<()> {
         reached_itself(&self.hosted.id())?;
         self.approvals.resolve_permission(permission_id, answer)
+    }
+
+    async fn resolve_permission_always(
+        &self,
+        permission_id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        reached_itself(&self.hosted.id())?;
+        let (written, entries) = oneshot::channel();
+        self.approvals
+            .resolve_permission_always(permission_id, patterns, entries)?;
+        // In a task of its own: the answer counts from here on, whether or not anyone
+        // waits for it. The turn is told by `written` going away of a write that failed.
+        let writing = tokio::spawn(async move {
+            if write.await.is_ok() {
+                let _ = written.send(());
+            }
+        });
+        let _ = writing.await;
+        Ok(())
     }
 
     async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {

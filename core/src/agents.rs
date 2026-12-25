@@ -21,9 +21,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AgentInfo, AgentOutcome, AgentSent, AgentState, BackgroundEntry, ChildHandle, ChildSpawnSpec,
-    ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, ReportedAgent, Result,
-    SessionId, SpendCap, StopKind, TurnId, TurnReason, format_usd, read_only_mark,
+    AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, BackgroundEntry, ChildHandle,
+    ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, HistoryPage,
+    ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, WatchFrom, Watched,
+    format_usd, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -39,7 +40,7 @@ use crate::child::{
     link_child, spec_from, spec_json,
 };
 use crate::clock::now_ms;
-use crate::events::Fanout;
+use crate::events::{DiscardEvents, Fanout};
 use crate::spending::{count, count_limited, count_unread, stored_events};
 use crate::tree::{Seat, Tree, Turnstile, Used};
 
@@ -435,6 +436,17 @@ impl Agent {
             }),
             changed,
         }
+    }
+
+    /// What the top session above `lineage`'s calls this agent, unless something other
+    /// than an agent is in between.
+    fn named_below(&self, lineage: &Lineage) -> Option<AskingAgent> {
+        let id = match &lineage.hosting.place().agent {
+            Some(above) => format!("{}.{}", above.id, self.number),
+            None if lineage.hosting.depth() == 0 => self.number.to_string(),
+            None => return None,
+        };
+        Some(AskingAgent::new(id, name(&self.label)))
     }
 
     fn cell(&self) -> MutexGuard<'_, Cell> {
@@ -973,6 +985,7 @@ async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
         agents: below.unwrap_or_default(),
         read_only: recorded.read_only,
         max_depth: Some(recorded.max_depth),
+        agent: agent.named_below(lineage),
     };
     let spec = spec_from(&recorded, task);
     let lent = lineage.lend();
@@ -1136,8 +1149,8 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     }
 }
 
-/// `label` as a name in Servo's own message. A model chose it, so it may not be a
-/// sentence there.
+/// `label` as a name in Servo's own message, or above a command the owner is asked to
+/// allow. A model chose it, so it may not be a sentence there.
 fn name(label: &str) -> String {
     const LONGEST: usize = 40;
     let mut name = String::new();
@@ -1308,6 +1321,15 @@ pub(crate) struct AgentHandle {
 }
 
 impl AgentHandle {
+    fn open(&self) -> Result<Arc<Open>> {
+        self.agent.cell().open.clone().ok_or_else(|| {
+            Error::Invalid(format!(
+                "agent {} is not at work: it can be watched once it is listed as running",
+                self.id
+            ))
+        })
+    }
+
     fn stop_by(&self) -> Stop {
         match (self.by, self.above) {
             (By::Owner, _) => Stop::Owner,
@@ -1495,11 +1517,20 @@ impl ChildHandle for AgentHandle {
     }
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        let open = self.agent.cell().open.clone();
-        open.map(|open| open.fanout.subscribe(since))
-            .ok_or_else(|| {
-                Error::Invalid(format!("agent {} has no open session to watch", self.id))
-            })
+        Ok(self.open()?.fanout.subscribe(since))
+    }
+
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        self.open()?.fanout.watch(from)
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        if let Ok(open) = self.open() {
+            return Ok(open.fanout.history(before, limit));
+        }
+        let stored = self.events().await?;
+        let nobody = || Arc::new(DiscardEvents);
+        Ok(Fanout::new(nobody(), nobody(), 1, stored).history(before, limit))
     }
 }
 

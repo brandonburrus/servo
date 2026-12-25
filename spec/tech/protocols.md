@@ -146,7 +146,7 @@ Every log's `session.created` names its `schema_version` and the `servo_version`
 | `context.edit` | yes | `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids` [msg_id], `text?` (the summary, for `summarize` only). A change to the model's view of the transcript, committed by the `context` command or any plugin holding the session's handle ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). Every id names a logged message; a tool result has none and is edited with the message that made its call. |
 | `approval.requested` | yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` {`exit_code?`, `denials` [{`operation`, `target`}], `grant?` {`write?`, `network?`}, `guarded?` (true when a file the owner's entries refuse is among the denials, so a run without the sandbox is not on offer)} |
 | `approval.resolved` | yes | `approval_id`, `decision` (`allow_once`\|`allow_unsandboxed`\|`deny`), `by` (`user`\|`policy`\|`hook`) |
-| `permission.requested` | yes | `permission_id`, `call_id?`, `line`, `items?` [`PermissionItem`], `unreadable?`, `rerun?` (true when the line already ran once). `call_id` is absent for a Servo command invoked outside a running call, such as from a background job. |
+| `permission.requested` | yes | `permission_id`, `call_id?`, `line`, `items?` [`PermissionItem`], `unreadable?`, `rerun?` (true when the line already ran once), `agent?` `{id, label, dir?}` (the agent that asks, by its number under the top session, such as `2.1`, with its label cut to a name and the links in `dir` resolved). `call_id` is absent for a Servo command invoked outside a running call, such as from a background job, and for an agent's question. |
 | `permission.resolved` | yes | `permission_id`, `answer` (`deny`\|`once`\|`session`\|`always`), `by` (`user`\|`policy`\|`hook`), `reason?` |
 | `permission.remembered` | yes | `kind` (`command`\|`file`), `pattern`, `access?` (`read`\|`write`, for a file) |
 | `permission.forgotten` | yes | `kind?`, `pattern?`, `access?`; all absent when everything was forgotten |
@@ -288,7 +288,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 
 | Client to host | Params | Answer |
 |---|---|---|
-| `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`) | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`} |
+| `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`) | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`, `agents`, `slash`}: the agents that work or wait for a slot, and the slash commands of any client |
 | `open` | `limit?` (400, at most 4,000) or `after?` (a `seq`) | `page` {`events`, `more`}, `live` [event], `waiting` [event], `queue`, `unsent?`, `position`. Events follow from there. A `seq` past the log's end is refused |
 | `history` | `before` (a `seq`), `limit?` | `events`, `more` |
 | `send` | `text`, `attachments?` [id] | `turn_id`. The message is in the log before the answer, which can [wait for the provider's key](sessions.md#messages-that-wait); an `interrupt` then refuses it. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded |
@@ -297,9 +297,10 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `attachment` | `name`, `data_b64` | `attachment_id`, `name`. The file is checked here, and kept for this client until a message takes it, 128 MiB in all |
 | `interrupt` | `jobs?` | `{}` |
 | `shell` | `command` | `shell_id` |
-| `set` | `{"model": …}`, `{"effort": …}` (null clears it), or `{"name": …}` | `{}` |
+| `set` | `{"model": …}`, `{"effort": …}` (null clears it), `{"name": …}`, or `{"mode": …}` (a [permission mode](permissions.md#modes)) | `{}` |
 | `reload` | none | the `ReloadReport` |
 | `answer` | `approval_id` and `decision`, or `question_id` and `reply` | `{}`. Refused when that request is not pending |
+| `answer` | `permission_id`, and `answer`: `"once"`, `{"session": [glob]}`, `{"always": [glob]}`, or `{"deny": {"reason"?}}`. A glob is `kind` (`command`\|`file`), `pattern`, and for a file its `access` | `{}`. The first answer counts: see "Permission answers" below |
 | `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended. One at a time for each client |
 | `slash.cancel` | none | `{}`. Refused for a command that does not allow it |
 | `page.detail` | `page_id`, `row` | `text` |
@@ -311,13 +312,48 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | Host to client | Kind | Holds |
 |---|---|---|
 | `event` | told | `{"type":"event","event",…}`, or `{"type":"lagged","dropped"}` |
-| `state` | told | The groups `session`, `model`, `activity`, `guard`, `jobs`, `display`, `commands`, and `prompt`. All of them after the greeting, then each one whole when anything in it changed |
+| `event` with `agent` | told | The same, of an agent the client has open |
+| `agent.closed` | told | `agent`: its session closed, and none of its events follow |
+| `state` | told | The groups `session`, `model`, `activity`, `guard`, `permissions`, `jobs`, `agents`, `display`, `commands`, `prompt`, and `surfaces`. All of them after the greeting, `agents` a moment later, then each one whole when anything in it changed |
 | `ui.print` | told | `text`, `notice?` |
+| `ui.progress` | told | `notice`, `text`: what the client's slash command is busy with. It stands until a `ui.print` with the same `notice` or a `ui.warn`, and at the latest until the answer to `slash.run` |
 | `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol) |
 | `ui.aside` | told | `aside_id`, `title`, and later the same with `text` or `error` |
 | `ui.ask`, `ui.pick` | asked | as in the external plugin protocol |
 | `ui.page` | asked | `page_id`, `title`, `content`: text, text in `parts` (a `text` part with an optional `marker`, a `note`, or a `rule`), or a table whose rows say with `has_detail` whether there is something behind them. Answered when it is closed |
 | `ui.switch` | asked | a stored session's ID, or a new session's folder and worktree. Answered with the `id` and `cwd` it opened |
+
+**Agents.** `open`, `history`, `send`, `steer`, and `interrupt` take an optional `agent`, the name the session has for it:
+`3`, or `3.1` for one that agent 3 started. A client can have the session and any number of its agents open at once. Every
+other method, `hello` and `stop` among them, is refused when it names an agent, rather than done to the session. So is an
+agent the session does not have, and one spelled in another way than `state` spells it, such as `03`.
+
+| With `agent` | Does | Answer |
+|---|---|---|
+| `open` | Follows the agent's session, with the same moment and order as the session's own, until `agent.closed`. Refused while the agent is not at work: it waits for a slot, is closing, or has ended. A `send` answered with `continued` can leave it waiting too. A client opens it once `state.agents` lists it as `running` | As for the session |
+| `history` | Reads it, also after it ended. `before` above every `seq` reads the newest page | As for the session |
+| `send`, `steer` | Both do the same: a working agent reads the message before its next model request, and one that has ended goes on with it. One that is closing is waited for. They carry no files | `delivery` (`queued`\|`delivered`\|`continued`) |
+| `interrupt` | Ends the agent, with its jobs and everything it started. Refused for one that has ended | The agent as `state` lists it, once it has ended |
+
+**Permission answers.** The first one to reach the session counts. A `permission_request` hook, an interrupt, another
+client, and an answer to another question that covers this one close it too, and an answer that comes after is refused. For
+`session` and `always` the globs are checked as the terminal's own are: each has to parse, be of a kind and a use the
+question asks about, and hold no character that [cannot be seen](permissions.md#security). A glob is at most 4 KiB. There
+are no more of them than things the question asks about. None is taken for a line that could not be read whole, and `always`
+is refused where [an `allow` entry would not settle it](permissions.md#asking-the-owner). A refused answer leaves the
+question open and writes nothing. A glob that does not cover the command is taken, as in the terminal, so the client has to
+show that it does not.
+
+Only for an `always` that counts does the host write the entries to the owner's config. The client is answered, and the turn
+goes on, once they are there. They are written also when the client has left in between. If a write fails, the answer holds
+for the session only, and the client that gave it is told why with `ui.warn`. An interrupt that comes after the answer stops
+the command but not the answer. The turn then waits for the entries for at most 500 ms, and records an answer for the
+session if they are not there by then, though they are still written.
+
+[An agent's question](permissions.md#questions-from-agents) is the session's. It comes with the session's own events and in
+its `waiting`, with `agent` in it, and is answered without naming the agent. All of the above holds for it, with the agent's
+end in place of the interrupt. A client that has only the agent open sees the command wait, and then what came of it, but not
+the question. So one that is to answer opens the session as well.
 
 **One moment.** `open` is answered from one hold of the lock every event is recorded under. `live` is the reply and
 command output that no committed event holds yet, as `model.delta`, `tool.output`, and `shell.output` events with their
@@ -338,22 +374,27 @@ arrives in its own order and before the command's answer, but may pass an event 
 up to 256 KiB goes ahead of what is waiting, between two pieces if need be. A client does the same with `interrupt`,
 `answer`, `slash.cancel`, `aside.close`, and `stop`, so an interrupt can overtake a message that is itself long enough to
 go in pieces. Calls are taken in the order they arrive. One that has to wait holds up no other, except that a `send` or
-`steer` waits until the session has the one before it.
+`steer` waits until the same session or agent has the one before it.
 
 **`state`** is read every 100 ms while a client is connected, since plugins say their statuses and adornments only when
 asked. `activity.phase` is `idle`, `working`, or `ended`. A session that is ending is `working` until its hooks have run
 and its log is closed. `ended` is the last thing a client is told, after every event, and then the connection closes. One
-that closes without `ended` has lost its host.
+that closes without `ended` has lost its host. `activity` also has `turn_started_at_ms` while a turn runs, and `last_turn`,
+how the last one ended. `permissions` is the mode, the entries, the answers, and where each comes from. `agents` is the
+`load` (how many of the tree run and wait) and the `list` that [`/agents`](subagents.md) shows, read at most twice a second and
+after each call that changed an agent, and once more when the session has ended. `surfaces` counts the clients that greeted as a
+`surface`. The texts in it that a person, a model, or a plugin wrote, such as an agent's task or a glob, are redacted as the
+events are. Names, IDs, and paths are not, there or here.
 
 **A client that does not read.** Past 8 MiB waiting for it, the host reads no more events for that client, holds the
 answers that keep their place behind those events, and takes no message back for it. The session's own buffer of 1,024 then runs over: pieces of a reply and
-of a command's output are dropped and counted in `lagged`. Committed events are recovered from the record, and the last
-`queue.changed` is sent again when it was among the dropped. `Client` does its part for a surface that is busy: past 8 MiB
+of a command's output are dropped and counted in `lagged`, for the session and each agent apart. Committed events are recovered from the record, and the last
+`queue.changed` and `session.attention` are sent again when they were among the dropped. `Client` does its part for a surface that is busy: past 8 MiB
 that the surface has not taken, it stops reading, which the host then sees. While a call waits for its answer it reads on,
 drops and counts pieces itself, and keeps the rest.
 
 **A client that leaves** in the middle of a slash command does not stop it. What the command asks is then answered with
-nothing: an empty line, no choice, a closed page. Its asides stop. A `reload` it asked for also goes on, for the others.
+nothing: an empty line, no choice, a closed page. The command counts in `running.slash` until it ends. Its asides stop. A `reload` it asked for also goes on, for the others.
 
 | Error code | Meaning |
 |---|---|

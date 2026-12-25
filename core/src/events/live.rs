@@ -34,8 +34,9 @@ pub(super) struct Live {
     queue: Vec<QueuedInput>,
     /// Those that wait for a person to send them.
     unsent: Vec<UnsentInput>,
-    /// When the turn that is running started.
-    turn_since: Option<Instant>,
+    /// When the turn that is running started, here and in milliseconds since the Unix
+    /// epoch.
+    turn_since: Option<(Instant, u64)>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -65,7 +66,9 @@ impl Live {
             EventPayload::ToolFinished { call_id, .. }
             | EventPayload::ToolVetoed { call_id, .. } => self.ended(call_id),
             EventPayload::ShellFinished { shell_id, .. } => self.ended(shell_id),
-            EventPayload::TurnStarted { .. } => self.turn_since = Some(Instant::now()),
+            EventPayload::TurnStarted { .. } => {
+                self.turn_since = Some((Instant::now(), super::unix_us() / 1_000));
+            }
             EventPayload::TurnFinished { .. } => {
                 self.turn_since = None;
                 self.reply.clear();
@@ -178,8 +181,13 @@ impl Live {
 
     /// How long the current turn has been running, when one is.
     pub(super) fn turn_ms(&self) -> Option<u64> {
-        let ran = self.turn_since?.elapsed();
+        let ran = self.turn_since?.0.elapsed();
         Some(u64::try_from(ran.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// When the current turn started, in milliseconds since the Unix epoch.
+    pub(super) fn turn_started_at_ms(&self) -> Option<u64> {
+        self.turn_since.map(|(_, at)| at)
     }
 
     /// The messages nobody has read, and those that wait for a person to send them.

@@ -471,8 +471,10 @@ the turn of the one before it:
 - **A command that sends a turn**, as a skill does, holds the rest until that turn has completed.
 - **Saying nothing is not success.** What a command prints or shows after a question is as often
   what it kept as what it did. A notice does not count, one about a compaction aside, because it is
-  also how a command says why it did nothing. A command whose only sign of success is a notice says
-  that it did its work with [`FrontendServices::done`](plugin-system.md#other-contribution-traits).
+  also how a command says why it did nothing. A command whose only sign of success is a notice gives
+  back the lines behind it unless it also calls
+  [`FrontendServices::done`](plugin-system.md#other-contribution-traits). The commands of the
+  `commands` plugin do. Those of the other plugins do not.
 - **Nothing goes** while a permission question or the question before leaving is up, or once the
   person is leaving.
 - **A line that does not go** gives back the lines behind it: a name this build does not have, a

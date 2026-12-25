@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -791,6 +791,39 @@ async fn a_message_that_waits_behind_a_command_counts_from_when_it_was_sent() {
     assert!(time >= Duration::from_secs(65), "{time:?}");
 }
 
+/// Nothing read it, so the owner waited for the command alone, and that is not announced.
+#[tokio::test]
+async fn a_refused_message_that_waited_behind_a_command_does_not_count_the_wait() {
+    let top = attended().await;
+    let command = until_told(&top);
+    top.session.run_shell(&command).await.expect("started");
+    top.send("refuse").await;
+    tokio::time::pause();
+    pass(3_600).await;
+    tokio::time::resume();
+    tell(&top);
+    let (time, agents) = took(&top.told_the_owner().await);
+    assert!(time < Duration::from_secs(60), "{time:?}");
+    assert_eq!(agents, 0);
+}
+
+#[tokio::test]
+async fn a_refused_message_that_waited_does_not_count_an_agent_the_owner_stopped_meanwhile() {
+    let top = attended().await;
+    let command = until_told(&top);
+    top.session.run_shell(&command).await.expect("started");
+    top.have_an_agent("hold:a").await;
+    top.send("refuse").await;
+    top.stop("1").await;
+    tokio::time::pause();
+    pass(3_600).await;
+    tokio::time::resume();
+    tell(&top);
+    let (time, agents) = took(&top.told_the_owner().await);
+    assert!(time < Duration::from_secs(60), "{time:?}");
+    assert_eq!(agents, 0);
+}
+
 /// Have what runs [`until_told`] end, and wait until the model is asked for the `nth` time.
 async fn tell_and_wait(top: &Top, nth: usize) {
     // It runs on the clock on the wall.
@@ -1120,6 +1153,38 @@ async fn each_wait_of_a_plugin_is_announced_once() {
     locked.0.store(true, Ordering::SeqCst);
     tokio::time::sleep(A_LOOK).await;
     assert_eq!(top.told_the_owner().await, [keychain(), keychain()]);
+}
+
+/// Counts how often it is asked, and panics each time.
+#[derive(Default)]
+struct Broken(AtomicUsize);
+
+impl StatusContribution for Broken {
+    fn id(&self) -> &str {
+        "broken"
+    }
+
+    fn status(&self) -> Option<String> {
+        None
+    }
+
+    fn needs_owner(&self) -> Option<OwnerNeed> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        panic!("a bug in a plugin");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plugin_that_panics_keeps_no_other_from_the_owner() {
+    let top = attended().await;
+    let (broken, locked) = (Arc::new(Broken::default()), Arc::new(Locked::default()));
+    top.tree()
+        .watch_statuses(vec![Arc::clone(&broken) as _, Arc::clone(&locked) as _]);
+    tokio::time::sleep(A_LOOK).await;
+    locked.0.store(true, Ordering::SeqCst);
+    tokio::time::sleep(A_LOOK).await;
+    assert_eq!(top.told_the_owner().await, [needs("Needs you: keychain")]);
+    assert_eq!(broken.0.load(Ordering::SeqCst), 1, "it is let go of");
 }
 
 #[tokio::test(start_paused = true)]

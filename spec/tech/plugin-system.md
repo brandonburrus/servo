@@ -944,6 +944,17 @@ pub trait SessionDriver: SessionOps {
     /// each as the log's own line. Read from the committed events; defaults to an error.
     async fn inspect(&self) -> Result<Inspection>;
 
+    // Command permissions: what decides them, and the answer to one pending question.
+    async fn permissions(&self) -> Result<PermissionReport>;         // default: Invalid
+    async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()>;
+    async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize>;
+    async fn resolve_permission(&self, permission_id: &PermissionId,
+                                answer: PermissionAnswer) -> Result<()>;
+    /// Answer with `Always`, and `write` the entries only once this answer counts.
+    async fn resolve_permission_always(&self, permission_id: &PermissionId,
+                                       patterns: Vec<PermissionPattern>,
+                                       write: BoxFuture<'static, Result<()>>) -> Result<()>;
+
     // Approvals and questions: the answer to one pending request or question.
     async fn resolve_approval(&self, approval_id: &ApprovalId,
                               decision: ApprovalDecision) -> Result<()>; // default: Invalid

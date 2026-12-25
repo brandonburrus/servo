@@ -4955,6 +4955,7 @@ fn a_fork_settles_a_question_its_source_is_still_waiting_on() {
         items: Vec::new(),
         unreadable: None,
         rerun: false,
+        agent: None,
     };
     // Before the last turn's end, so a cut there copies it.
     let end = events

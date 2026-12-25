@@ -1,6 +1,6 @@
 //! A surface's end: how it calls a session's host, and what the host tells it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::marker::PhantomData;
 use std::path::Path;
@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Aside, Call, CancelSlash, CloseAside, Hello, INVALID_PARAMS, INVALID_REQUEST,
-    Interrupt, PROTOCOL, Print, ShowPage, State, Stop, Tell, UNKNOWN_METHOD, Welcome,
+    AgentClosed, Answer, Aside, Call, CancelSlash, CloseAside, ForAgent, Hello, INVALID_PARAMS,
+    INVALID_REQUEST, Interrupt, PROTOCOL, Print, Progress, ShowPage, State, Stop, Tell,
+    UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     AskParams, Error, EventPayload, PickParams, Result, RpcError, StreamItem, SubmitParams,
@@ -21,6 +22,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixStream;
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use super::agents::About;
 use super::wire::{self, Lane, Outbound, Reader, encode_call, encode_refusal, encode_reply};
 use crate::socket;
 
@@ -133,8 +135,13 @@ impl FromHost {
 #[non_exhaustive]
 pub enum HostSaid {
     Event(StreamItem),
+    /// An event of an agent the surface has open.
+    AgentEvent(ForAgent<StreamItem>),
+    AgentClosed(AgentClosed),
     State(Box<State>),
     Print(Print),
+    /// What the slash command this surface runs is busy with.
+    Progress(Progress),
     Warn(WarnParams),
     /// A turn a slash command asks the surface to send.
     Submit(SubmitParams),
@@ -227,7 +234,7 @@ impl Client {
             out: out.clone(),
             tell,
             unread: Arc::clone(&unread),
-            dropped: 0,
+            dropped: BTreeMap::new(),
         };
         tokio::spawn(async move {
             let reading = reading.read(Reader::new(Box::pin(read), MESSAGE_MOST));
@@ -314,8 +321,9 @@ struct Reading {
     out: Outbound,
     tell: mpsc::UnboundedSender<(HostSaid, usize)>,
     unread: Arc<Unread>,
-    /// The pieces dropped since the surface was last told of any.
-    dropped: u64,
+    /// The pieces dropped since the surface was last told of any, by the agent they were
+    /// of or nothing for the session's.
+    dropped: BTreeMap<Option<String>, u64>,
 }
 
 impl Drop for Reading {
@@ -383,15 +391,16 @@ impl Reading {
     /// Keep what the host said for the surface. One that is far behind is not given more
     /// pieces to keep, but told how many there were, as the host does.
     fn keep(&mut self, said: HostSaid, size: usize) {
-        if self.unread.full() && is_piece(&said) {
-            self.dropped += 1;
+        if self.unread.full()
+            && let Some(whose) = piece_of(&said)
+        {
+            *self.dropped.entry(whose).or_default() += 1;
             return;
         }
-        if self.dropped > 0 {
-            let dropped = std::mem::take(&mut self.dropped);
+        for (whose, dropped) in std::mem::take(&mut self.dropped) {
             let _ = self
                 .tell
-                .send((HostSaid::Event(StreamItem::Lagged { dropped }), 0));
+                .send((event_of(whose, StreamItem::Lagged { dropped }), 0));
         }
         self.unread.bytes.fetch_add(size, Ordering::Relaxed);
         // Nobody listens any more: it is dropped, and an answer it waits for with it,
@@ -406,9 +415,13 @@ impl Reading {
     /// later host may tell more.
     fn told(&mut self, method: &str, params: &RawValue) {
         let said = match method {
-            StreamItem::METHOD => read(params).map(HostSaid::Event),
+            StreamItem::METHOD => {
+                read::<About>(params).and_then(|about| Some(event_of(about.agent, read(params)?)))
+            }
+            AgentClosed::METHOD => read(params).map(HostSaid::AgentClosed),
             State::METHOD => read(params).map(|state| HostSaid::State(Box::new(state))),
             Print::METHOD => read(params).map(HostSaid::Print),
+            Progress::METHOD => read(params).map(HostSaid::Progress),
             WarnParams::METHOD => read(params).map(HostSaid::Warn),
             SubmitParams::METHOD => read(params).map(HostSaid::Submit),
             Aside::METHOD => read(params).map(HostSaid::Aside),
@@ -459,10 +472,23 @@ impl Reading {
     }
 }
 
-/// Whether `said` is part of something the log will hold whole.
-fn is_piece(said: &HostSaid) -> bool {
-    let HostSaid::Event(StreamItem::Event { event, .. }) = said else {
-        return false;
+fn event_of(agent: Option<String>, item: StreamItem) -> HostSaid {
+    match agent {
+        Some(agent) => HostSaid::AgentEvent(ForAgent::new(agent, item)),
+        None => HostSaid::Event(item),
+    }
+}
+
+/// Whose event `said` is, if it is part of something the log will hold whole: an agent's,
+/// or nothing for the session's.
+fn piece_of(said: &HostSaid) -> Option<Option<String>> {
+    let (whose, item) = match said {
+        HostSaid::Event(item) => (None, item),
+        HostSaid::AgentEvent(told) => (Some(&told.agent), &told.call),
+        _ => return None,
+    };
+    let StreamItem::Event { event, .. } = item else {
+        return None;
     };
     matches!(
         event.payload,
@@ -472,6 +498,7 @@ fn is_piece(said: &HostSaid) -> bool {
                 | TransientPayload::ShellOutput { .. }
         )
     )
+    .then(|| whose.cloned())
 }
 
 fn read<T: serde::de::DeserializeOwned>(params: &RawValue) -> Option<T> {
