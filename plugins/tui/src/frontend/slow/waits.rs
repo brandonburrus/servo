@@ -4,7 +4,7 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{CommittedPayload, PermissionMode, TurnReason};
 
-use super::command::{DONE, OFFERED};
+use super::command::{DETAIL, DONE, OFFERED, ROW};
 use super::desk::{Desk, TYPED};
 use super::host::Call;
 
@@ -82,6 +82,33 @@ async fn a_command_that_blocks_its_thread_does_not_hold_the_surface() {
 
     desk.gates.let_go(Call::Command);
     desk.lands_once(DONE).await;
+}
+
+/// The text behind a row can be on its way from another process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_a_row_of_a_page_does_not_hold_the_surface() {
+    let desk = Desk::on_threads().await;
+    desk.gates.hold(Call::Detail);
+    desk.sends("/rows");
+    desk.shows(ROW).await;
+    desk.press(KeyCode::Enter);
+    desk.until_stuck(Call::Detail).await;
+    desk.shows("Esc back").await;
+    desk.press(KeyCode::Esc);
+    desk.shows("Esc close").await;
+
+    desk.press(KeyCode::Enter);
+    desk.shows("Esc back").await;
+    desk.gates.let_go(Call::Detail);
+    desk.shows(DETAIL).await;
+    // It closes with a read still out.
+    desk.press(KeyCode::Esc);
+    desk.shows("Esc close").await;
+    desk.gates.hold(Call::Detail);
+    desk.press(KeyCode::Enter);
+    desk.until_stuck(Call::Detail).await;
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
+    desk.stays_up("a page that was closed").await;
 }
 
 #[tokio::test(start_paused = true)]

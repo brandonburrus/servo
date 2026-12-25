@@ -3070,6 +3070,18 @@ fn inspected() -> Pager {
     )
 }
 
+/// Open the row the cursor of `open` is on.
+fn open_row(open: &mut Pager) {
+    let enter = crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+    );
+    let crate::pager::Control::Open(row, detail) = open.key(enter) else {
+        panic!("the row has nothing to open");
+    };
+    open.read(row, &detail.text());
+}
+
 /// A page is the whole band between the title and the status row: the table is
 /// in the picker's frame with its headings above the rows, the chosen row marked
 /// the way the picker marks one, and the conversation's own rows are under it.
@@ -3093,10 +3105,7 @@ fn an_opened_row_shows_its_detail_under_the_row_it_belongs_to() {
         crossterm::event::KeyCode::Down,
         crossterm::event::KeyModifiers::NONE,
     ));
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    ));
+    open_row(&mut open);
     insta::assert_snapshot!(drawn_at(&reading(&blocks, &status, &open), 80, 24));
 }
 
@@ -3168,10 +3177,7 @@ fn a_page_teaches_the_keys_it_answers_to() {
         "the field's keys step back: {row}"
     );
 
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    ));
+    open_row(&mut open);
     let row = status_row(&open);
     for key in ["j+k Scroll", "PgUp/PgDn Page", "Esc Back"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
@@ -3193,7 +3199,7 @@ fn the_view_of_an_app_holds_the_page_the_app_has_open() {
         crate::history::History::at(None),
     );
     assert!(View::from(&app).page.is_none());
-    let (heard, closed) = tokio::sync::oneshot::channel();
+    let (heard, closed) = tokio::sync::mpsc::unbounded_channel();
     app.show_modal(crate::app::modal::Shown::Page {
         pager: inspected(),
         heard,

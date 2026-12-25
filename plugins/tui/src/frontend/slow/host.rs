@@ -55,6 +55,8 @@ pub(super) enum Call {
     Outcome,
     /// What finishes the arguments of a command.
     Completions,
+    /// The text of a row of a page, which is read when the row is opened.
+    Detail,
 }
 
 #[derive(Clone, Debug, Default)]
