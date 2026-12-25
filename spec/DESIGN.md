@@ -25,11 +25,11 @@ colors:
   warn-amber-paper: "#7d5c0a"
   heading-green: "#70b950"
   heading-green-paper: "#446c1d"
-  turn-band: "#26222d"
+  turn-band: "#231f29"
   turn-band-paper: "#f7f1e1"
-  selected-fill: "#332d3f"
+  selected-fill: "#2f293a"
   selected-fill-paper: "#efe5cd"
-  page: "#201d26"
+  page: "#17151c"
   page-paper: "#fdf6e3"
 typography:
   prose:
@@ -205,20 +205,20 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
 | `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt |
 | `Shell` | `#ff9d2e` | `#9e4700` | the typed leading `!` of a shell line, its border and send control, and a `!` in inline code |
-| `Band` | `#26222d` | `#f7f1e1` | the fill behind a turn |
-| `Selected` | `#332d3f` | `#efe5cd` | the fill under the completion cursor |
-| `Page` | `#201d26` | `#fdf6e3` | the page the whole surface is drawn on, where the theme paints one |
+| `Band` | `#231f29` | `#f7f1e1` | the fill behind a turn |
+| `Selected` | `#2f293a` | `#efe5cd` | the fill under the completion cursor |
+| `Page` | `#17151c` | `#fdf6e3` | the page the whole surface is drawn on, where the theme paints one |
 
-**Contrast.** Against the page, `dark` (`#201d26`) / `light` (`#fdf6e3`): prose
-13.55 / 15.39, dim 5.75 / 6.20, faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 /
-5.78, queued 7.12 / 5.46, steer 6.72 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71,
-heading 6.91 / 5.71, key 9.45 / 5.60, paste 6.40 / 5.99,
-shell 7.99 / 5.80. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
-text floor (3.38 / 4.75 on the band). Prose on the band is 12.70 / 14.72 and on the
-selected row 10.79 / 13.25, and dim is 5.40 / 5.93 on the band and 4.58 / 5.34 on
+**Contrast.** Against the page, `dark` (`#17151c`) / `light` (`#fdf6e3`): prose
+14.77 / 15.39, dim 6.27 / 6.20, faint 3.93 / 4.97, accent 8.19 / 5.13, user 9.13 /
+5.78, queued 7.76 / 5.46, steer 7.32 / 6.38, alert 5.61 / 6.06, warn 9.04 / 5.71,
+heading 7.54 / 5.71, key 10.30 / 5.60, paste 6.98 / 5.99,
+shell 8.72 / 5.80. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
+text floor (3.51 / 4.75 on the band). Prose on the band is 13.19 / 14.72 and on the
+selected row 11.43 / 13.25, and dim is 5.60 / 5.93 on the band and 4.86 / 5.34 on
 the selected row. The tests hold each hue to 4.4:1 over the fill it is drawn on, and
 faint to 3:1. The band holds a lower light than the page it sits beside by design:
-it is a grouping hint, so it is the page plus a step (1.07 / 1.05 against it), not a
+it is a grouping hint, so it is the page plus a step (1.12 / 1.05 against it), not a
 second surface competing with the words on it.
 
 ### Themes
@@ -229,7 +229,7 @@ names are reserved.
 
 | Theme | Page | Prose | What it is |
 |---|---|---|---|
-| `dark` (default) | `#201d26` | `#e8e8e8` | the neonchalk scheme on its own background: the tables in this file |
+| `dark` (default) | `#17151c` | `#e8e8e8` | the neonchalk scheme on its own background: the tables in this file |
 | `light` | `#fdf6e3` | `#201d26` | the same roles re-derived for paper, with the code tones scaled down until each clears 4.6:1 |
 | `dark-high-contrast` | `#000000` | `#ffffff` | `dark`'s hues lightened until text holds 7:1 |
 | `light-high-contrast` | `#ffffff` | `#000000` | `light`'s hues darkened until text holds 7:1 |
@@ -901,7 +901,7 @@ inferred from the words, and the kinds never trade places.
   the rows stopping short of it. The box is re-measured on every frame, so a
   resize while it is open repaints at the new width.
 - **The selection is the completion list's**, from the same code: the active
-  theme's `Selected` fill (`#332d3f` on `dark`) and a bright left edge, plain right
+  theme's `Selected` fill (`#2f293a` on `dark`) and a bright left edge, plain right
   edge, one row and not two.
 - **A choice that can be seen is previewed.** A command may ask for a picker that
   opens on a given row and shows the effect of the row under the cursor each time
@@ -1179,7 +1179,7 @@ the line already ran once and was stopped at a guarded file.
   the context goes first, then `Fixed`, and only then are the keys cut with `…`, so
   a row never leaves the box.
 - **The selection is the completion list's and the picker's**, from the same code
-  (`list::row`): `#332d3f` fill and a bright left edge, plain right edge, so a choice
+  (`list::row`): `#2f293a` fill and a bright left edge, plain right edge, so a choice
   looks like the same kind of object wherever the surface offers one.
 - **One message line under the list** says what the screen is waiting for or what
   just happened. What it awaits (`Press the new key for New line, replacing
