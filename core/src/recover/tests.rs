@@ -369,6 +369,7 @@ fn permission_requested(id: &str, call_id: Option<&str>, rerun: bool) -> Committ
         items: Vec::new(),
         unreadable: None,
         rerun,
+        agent: None,
     }
 }
 

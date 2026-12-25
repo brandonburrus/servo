@@ -51,8 +51,8 @@ pub(crate) use owner::OwnerRequests;
 pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;
-use permission::{Asked, Permitted, Settled};
-pub(crate) use permission::{Checkpoint, Refusal, checkout_of, settle_hosted, spelled};
+use permission::{Asked, Permitted, Settled, Subject};
+pub(crate) use permission::{Checkpoint, Desk, Refusal, checkout_of, settle_hosted, spelled};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 use thinking::{Recipient, ThinkingMemory};
@@ -1817,6 +1817,7 @@ impl Session {
             self.identity.clone(),
             self.redaction.clone(),
         );
+        permissions.ask_at(self.desk());
         permissions.restore(self.remembered.clone());
         let workspace = &self.shell.settings().workspace_root;
         permissions.work_in(permission::checkout_of(workspace, workspace));
@@ -1859,12 +1860,21 @@ impl Session {
     fn gate(&self) -> Gate {
         Gate {
             permissions: Arc::clone(&self.permissions),
+            desk: self.desk(),
+            agent: self.place.agent.clone(),
+            seat: self.place.seat.clone(),
+            hooks: self.hooks.clone(),
+            read_only: self.place.read_only,
+        }
+    }
+
+    /// Where this session's own questions go.
+    fn desk(&self) -> Desk {
+        Desk {
             owner: Arc::clone(&self.approvals),
             emitter: self.emitter.clone(),
             redaction: self.redaction.clone(),
-            hooks: self.hooks.clone(),
             ids: self.ids.clone(),
-            read_only: self.place.read_only,
         }
     }
 
@@ -3830,7 +3840,9 @@ impl Session {
     ) -> Settled {
         let gate = self.gate();
         let around = self.surroundings(args.dir.as_deref());
-        let Some(examined) = gate.examine(&args.command, around, cancel).await else {
+        let answers = self.permissions.follow_answers();
+        let examined = gate.examine(&args.command, around.clone(), cancel).await;
+        let Some(examined) = examined else {
             return Settled::Runs(Permitted::default());
         };
         gate.settle(
@@ -3839,6 +3851,9 @@ impl Session {
                 call_id: Some(call_id),
                 examined,
                 rerun: false,
+                around,
+                subject: Subject::Line,
+                answers,
             },
             cancel,
         )

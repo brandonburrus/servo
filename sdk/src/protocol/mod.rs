@@ -68,9 +68,9 @@ pub use message::{
     WireRequest,
 };
 pub use permission::{
-    COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess, PermissionCause, PermissionDecision,
-    PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionPattern,
-    PermissionVerdict,
+    AskingAgent, COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess, PermissionCause,
+    PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
+    PermissionPattern, PermissionVerdict,
 };
 pub use pick::PickItem;
 pub use plugin_host::{

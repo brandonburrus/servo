@@ -328,6 +328,31 @@
       ],
       "type": "object"
     },
+    "AskingAgent": {
+      "description": "The agent a permission question comes from.",
+      "properties": {
+        "dir": {
+          "description": "The folder the line runs in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Its number as the session that records the question calls it, such as `2`, or\n`2.1` for an agent of that one.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What it is called.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
     "AssistantBlock": {
       "description": "One ordered piece of an assistant message.\n\nThe order is the provider's: a reasoning block may follow or precede text,\nand a tool call sits where the provider emitted it. Each block carries the\nprovider metadata its dialect needs to return it on a later request.",
       "oneOf": [
@@ -2590,6 +2615,17 @@
         },
         {
           "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskingAgent"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The agent that asks, when the question comes from one below the session\nthat records it."
+            },
             "call_id": {
               "anyOf": [
                 {

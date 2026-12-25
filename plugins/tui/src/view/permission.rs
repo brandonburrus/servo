@@ -31,6 +31,9 @@ const LABEL: &str = "Command: ";
 /// What the folder of a call that names one is announced as, as wide as [`LABEL`].
 const FOLDER: &str = "Folder:  ";
 
+/// What the agent that asks is announced as, as wide as [`LABEL`].
+const AGENT: &str = "Agent:   ";
+
 /// The narrowest inside the box can be before the line is led by [`MARK`] alone.
 const LABELLED: usize = 24;
 
@@ -278,6 +281,15 @@ fn body(ask: &Ask, inner: usize, palette: &Palette) -> Arc<Vec<Row>> {
 
 fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
     let mut rows = Vec::new();
+    if let Some(agent) = &ask.agent {
+        let lead = if inner < LABELLED { "" } else { AGENT };
+        let mut said = toned(&agent.id, palette.style(Role::Accent));
+        said.extend(toned(
+            &format!(" {}", agent.label),
+            palette.style(Role::Prose),
+        ));
+        hang(&mut rows, lead, said, inner, palette);
+    }
     line(&mut rows, ask, inner, palette);
     if let Some(dir) = &ask.dir {
         let lead = if inner < LABELLED { "@ " } else { FOLDER };

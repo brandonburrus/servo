@@ -7,11 +7,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, CacheTtl, ContentPart,
-    Dialect, Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation, PermissionAccess,
-    PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
-    ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput, ReasoningEffort, ReasoningField,
-    ServedBy, ToolCall, Usage, id_type,
+    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, CacheTtl,
+    ContentPart, Dialect, Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation,
+    PermissionAccess, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
+    PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput, ReasoningEffort,
+    ReasoningField, ServedBy, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -1653,6 +1653,10 @@ event_payload! {
         /// allowing it runs the whole of it again.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         rerun: bool,
+        /// The agent that asks, when the question comes from one below the session
+        /// that records it.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        agent: Option<AskingAgent>,
     },
     /// The answer to one permission question.
     PermissionResolved("permission.resolved") {

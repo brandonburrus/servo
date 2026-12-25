@@ -9,6 +9,11 @@
 - A provider's error states its kind (`S796`), so the log tells `rate_limit`, `overloaded`, `server`,
   `invalid_key`, and `invalid_request` apart ([provider APIs](tech/provider-apis.md#errors)). The table there
   no longer has a spend limit or a too-long input for `generate_content`, which Google does not tell apart.
+- An agent's permission question goes to the owner of its top session (`S516`), which completes command
+  permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
+  `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every
+  question it covers, and a waiting agent holds no slot
+  ([questions from agents](tech/permissions.md#questions-from-agents)).
 - The terminal draws before it looks at the project (`F168`,
   [ADR-0097](adr/0097-draw-before-trust.md)). One walk of the tree decides on trust for a whole
   start, `SessionControl::startup()` replaces `startup_question()`, a line entered early is held,

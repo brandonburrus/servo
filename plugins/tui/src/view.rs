@@ -94,6 +94,10 @@ pub(crate) struct View<'a> {
     pub(crate) effort: Option<&'a str>,
     /// The permission mode, when the status row has something to say about it.
     pub(crate) mode: Option<String>,
+    /// How many agents wait for permission.
+    pub(crate) agents_asking: usize,
+    /// Whether one of them has no box yet.
+    pub(crate) agents_held: bool,
     /// Where the session runs, as the title row shows it.
     pub(crate) cwd: &'a str,
     /// The branch the working tree is on, when it is a checkout at all.
@@ -289,6 +293,8 @@ impl<'a> From<&'a App> for View<'a> {
             model: &app.model,
             effort: app.effort.as_deref(),
             mode: app.mode_label(),
+            agents_asking: app.agents_asking(),
+            agents_held: !app.agent_asks.is_empty(),
             cwd: &app.cwd,
             branch: app.branch.as_deref(),
             usage: app.usage,
@@ -358,7 +364,7 @@ impl<'a> From<&'a App> for View<'a> {
             leaving: leaving.is_some(),
             question,
             permission,
-            permissions: app.permissions.len(),
+            permissions: app.permissions.len() + app.agent_asks.len(),
             hide_timers: app.plugin_status.is_some() || question.is_some(),
             shown: match (approval, leaving) {
                 (Some(approval), _) => Some(&approval.shown),
@@ -841,6 +847,14 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     if let Some(mode) = &view.mode {
         left.push(vec![Span::styled(mode.clone(), palette.style(Role::Dim))]);
     }
+    // Said at once, because the box waits for the prompt field to be empty.
+    if view.agents_asking > 0 {
+        let said = match view.agents_asking {
+            1 => "1 agent needs permission".to_owned(),
+            agents => format!("{agents} agents need permission"),
+        };
+        left.push(vec![Span::styled(said, palette.style(Role::Warn))]);
+    }
     // The newest line the reply has streamed, dimmed to a preview: it is the
     // model's words, but the row is not where they are read, and one long line
     // stops the row saying everything else it has to say.
@@ -1185,6 +1199,9 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 _ => "Submit",
             },
         });
+    }
+    if view.agents_held {
+        hints.extend(hint(KeyAction::AnswerAgent, "Answer"));
     }
     hints
 }

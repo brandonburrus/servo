@@ -281,10 +281,20 @@ loosen them.
 An agent in a worktree of its own is held to a relative file entry there and in the
 checkout you work in.
 
-An agent cannot ask you, so a command that would ask is refused, and the agent is
-told. With `"git push": "ask"`, no agent can push. To let them, allow `git push` for
-this session the next time your own session asks, or change the entry to `allow`.
-Then send the agent a message to try again.
+### When an agent asks
+
+A command that would ask makes the agent wait for you, while your other agents go on.
+With `"git push": "ask"`, an agent that wants to push asks in the session you have open,
+with its number, its name, and the folder it works in.
+
+The question never opens over something you are typing. The status row says how many
+agents need permission, and the question opens once the prompt is empty. To answer
+sooner, press `Ctrl+Y`. What you typed is still there afterwards.
+
+Several questions wait in order, oldest first. `This session` and `Always` cover every
+agent, so one answer also settles the other waiting questions it covers. `Ctrl+C` here
+refuses the agent's command and leaves your own turn running. Stopping an agent
+withdraws its question.
 
 ## Runs with nobody to answer
 
@@ -672,6 +682,7 @@ attempt is a configuration error naming the file and key.
   `/permissions` switches modes.
 - `/permissions` shows what decides a command and takes back what you allowed for
   the session.
+- Agents ask in the session you have open, and `Ctrl+Y` opens what they ask.
 - `servo run` refuses what it cannot ask about and lists it on stderr;
   `--on-ask fail` exits `5` instead.
 - On macOS the sandbox limits writes, protected paths, signalling, and network
