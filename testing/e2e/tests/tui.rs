@@ -1384,6 +1384,10 @@ fn leaving_before_there_is_a_session_leaves_nothing_behind() {
             .map(|made| made.map(|entry| entry.expect("an entry").path()).collect())
             .unwrap_or_default();
         assert!(made.is_empty(), "{leave:?} left {made:?}");
+        assert!(
+            !scratch.path().join(".servo/history").exists(),
+            "{leave:?}: whoever leaves has let go of what they had sent"
+        );
         assert_eq!(mock.received(), 0, "{leave:?}");
     }
 }
@@ -3865,6 +3869,78 @@ fn lines_sent_before_a_project_is_declined_come_back_and_nothing_runs() {
 
     surface.type_at("\u{3}\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A session that will not open leaves no prompt to give lines back to. They go to the
+/// input history in the order they were typed, unsent, the terminal says so next to why
+/// there is no session, and Up finds them the next time.
+#[test]
+fn lines_sent_before_a_start_that_fails_or_is_declined_are_recalled_the_next_time() {
+    for (name, exit, because) in [("failed", 2, "sessions"), ("declined", 0, "is not trusted")] {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        let home = scratch.path().join("home");
+        let project = scratch.path().join("project");
+        for directory in [&home, &project.join(".git")] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        let lookup = Unsettled::at(&home);
+        // No session can be made where a file is in the way of them all.
+        let sessions = home.join(".servo/sessions");
+        std::fs::write(&sessions, "").expect("a file in the way");
+        let mock = Mock::start(Vec::new());
+
+        let mut surface = Surface::start_in(&project, &home, &[], &mock);
+        let pipe = lookup.asked();
+        surface.wait_for(SETTLED);
+        for line in ["explain this", "!touch ran-unasked"] {
+            surface.type_at(line);
+            surface.type_at("\r");
+            surface.wait_for(line);
+        }
+        surface.type_at("half a thought");
+        surface.wait_for("half a thought");
+        lookup.settle(pipe);
+        surface.wait_for("Trust this project");
+        match name {
+            "declined" => surface.type_at("\u{1b}"),
+            _ => surface.trust_the_project(),
+        }
+        assert_eq!(surface.wait_for_exit(), exit, "{name}");
+
+        let said = left_behind(&mut surface);
+        let (kept, why) = said.split_once('\n').expect("two lines");
+        assert_eq!(
+            kept.trim_end(),
+            "servo kept 2 unsent lines in input history; \
+             Up brings them back the next time it opens",
+            "{name}"
+        );
+        assert!(why.contains(because), "{name}: {why}");
+        assert_eq!(
+            std::fs::read_to_string(home.join(".servo/history")).expect("a history"),
+            "explain this\n!touch ran-unasked\n",
+            "{name}: in the order they were typed, without the draft"
+        );
+        let held: Vec<_> = std::fs::read_dir(&project)
+            .expect("the project")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(held, [".git"], "{name}: nothing is written in the project");
+
+        std::fs::remove_file(&sessions).expect("out of the way");
+        let mut surface = Surface::start_in(&project, &home, &[], &mock);
+        if name == "declined" {
+            surface.trust_the_project();
+        }
+        surface.wait_until_ready();
+        surface.type_at("\u{1b}[A");
+        surface.wait_for("!touch ran-unasked");
+        surface.type_at("\u{1b}[A");
+        surface.wait_for("explain this");
+        leave_from(&mut surface, 0);
+        assert_eq!(mock.received(), 0, "{name}");
+        assert!(!project.join("ran-unasked").exists(), "{name}");
+    }
 }
 
 /// A surface on a trusted project that took as long to look up as it took to send

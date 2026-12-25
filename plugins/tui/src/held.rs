@@ -248,6 +248,12 @@ impl Held {
         self.lines.iter().map(|line| line.draft.text.as_str())
     }
 
+    /// Take everything that waits, in the order it was typed.
+    pub(crate) fn drain(&mut self) -> impl Iterator<Item = Line> {
+        self.out = None;
+        self.lines.drain(..)
+    }
+
     /// Take back everything that waits, behind `failed` when a line did not go.
     ///
     /// The field is read by its first character, so lines put in it together would all be
@@ -255,8 +261,7 @@ impl Held {
     /// line with nothing to put it with goes back as it was typed. Otherwise only words
     /// go to the field, and each command to the history, to be recalled by itself.
     pub(crate) fn take_back(&mut self, failed: Option<Line>, field_is_empty: bool) -> Back {
-        self.out = None;
-        let lines: Vec<Line> = failed.into_iter().chain(self.lines.drain(..)).collect();
+        let lines: Vec<Line> = failed.into_iter().chain(self.drain()).collect();
         let whole = field_is_empty && lines.len() == 1;
         let (commands, words): (Vec<Line>, Vec<Line>) = lines
             .into_iter()

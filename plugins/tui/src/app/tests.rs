@@ -9150,3 +9150,71 @@ fn a_moved_key_is_the_one_said_to_bring_a_command_back() {
         assert!(said.ends_with(&format!("; {place}")), "{said}");
     }
 }
+
+/// The surface is gone by the time this is said, so it says which program it is about, and
+/// it counts what the file has.
+#[test]
+fn lines_kept_for_the_next_time_are_said_to_be_in_the_history() {
+    let home = tempfile::tempdir().expect("a home");
+    let kept = |lines: &[&str], history: History, keys: &str| {
+        let mut app = drafting(lines, "half");
+        app.history = history;
+        app.keymap = Arc::new(crate::keymap_file::from_text(keys).0);
+        let said = app.keep_queued();
+        assert!(app.waiting.is_empty());
+        said.unwrap_or_default()
+    };
+    let file = |name: &str| History::at(Some(home.path().join(name)));
+
+    assert_eq!(
+        kept(&["fix it"], file("one"), "{}"),
+        "servo kept 1 unsent line in input history; Up brings it back the next time it opens"
+    );
+    assert_eq!(
+        kept(&["fix it", "!make", "/new"], file("three"), "{}"),
+        "servo kept 3 unsent lines in input history; Up brings them back the next time it opens"
+    );
+    assert_eq!(
+        kept(&["fix it", "!", "fix it  "], file("same"), "{}"),
+        "servo kept 1 unsent line in input history; Up brings it back the next time it opens",
+        "the same line is kept once, and a ! with nothing after it is not"
+    );
+    let moved = r#"{ "prompt": { "cursor_up": "ctrl+p" } }"#;
+    assert_eq!(
+        kept(&["fix it"], file("moved"), moved),
+        "servo kept 1 unsent line in input history; \
+         Ctrl+P brings it back the next time it opens"
+    );
+    let unbound = r#"{ "prompt": { "cursor_up": [] } }"#;
+    assert_eq!(
+        kept(&["fix it"], file("unbound"), unbound),
+        "servo kept 1 unsent line in input history"
+    );
+    for nothing in [&[][..], &["!"], &["! "]] {
+        assert_eq!(kept(nothing, file("nothing"), "{}"), "", "{nothing:?}");
+    }
+}
+
+/// A line that could not be stored is gone, and is not said to be kept.
+#[test]
+fn lines_that_cannot_be_kept_are_said_to_be_lost() {
+    let home = tempfile::tempdir().expect("a home");
+    let in_the_way = home.path().join("file");
+    std::fs::write(&in_the_way, "").expect("a file");
+    for (path, lines, said) in [
+        (
+            None,
+            &["fix it"][..],
+            "servo could not save 1 unsent line to input history",
+        ),
+        (
+            Some(in_the_way.join("history")),
+            &["fix it", "!make"],
+            "servo could not save 2 unsent lines to input history",
+        ),
+    ] {
+        let mut app = drafting(lines, "");
+        app.history = History::at(path);
+        assert_eq!(app.keep_queued().as_deref(), Some(said));
+    }
+}

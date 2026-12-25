@@ -588,6 +588,86 @@ async fn declining_the_project_sends_nothing_and_leaves() {
     assert!(host.took().is_empty() && !host.open.asked());
 }
 
+impl Desk {
+    /// Send three lines and one that says nothing, and leave a fourth half typed, with a
+    /// history that is a file. Answers the file, and the directory it is in.
+    async fn waits_with_a_history(&self) -> (tempfile::TempDir, std::path::PathBuf) {
+        let home = tempfile::tempdir().expect("a home");
+        let file = home.path().join("history");
+        std::fs::write(&file, "from before\n").expect("a history");
+        self.shared.app().history = History::at(Some(file.clone()));
+        for line in ["fix it", "!make", "!", "/new"] {
+            self.sends(line);
+        }
+        self.writes("half");
+        self.draft_is("half").await;
+        (home, file)
+    }
+}
+
+fn kept(file: &std::path::Path) -> Vec<String> {
+    let kept = std::fs::read_to_string(file).expect("a history");
+    kept.lines().map(str::to_owned).collect()
+}
+
+/// A start that comes to nothing takes the lines sent ahead of it off the screen, and
+/// they are what the person wrote: Up finds them the next time, in the order they were
+/// typed.
+#[tokio::test(start_paused = true)]
+async fn lines_sent_before_a_start_that_fails_or_is_declined_are_kept_to_recall() {
+    let broken = || Error::Other("the config is not JSON".to_owned());
+    for name in ["project", "answer", "session", "declined"] {
+        let desk = Desk::new();
+        let (_home, file) = desk.waits_with_a_history().await;
+        match name {
+            "project" => desk.host.startup.comes_to(Err(broken())),
+            "session" => {
+                desk.host.settles(StartupAnswer::proceed());
+                desk.host.open.comes_to(Err(broken()));
+            }
+            _ => {
+                desk.host.startup.comes_to(Ok(question()));
+                desk.shows("Trust this project?").await;
+                desk.press(KeyCode::Esc, KeyModifiers::NONE);
+                desk.host.answered.comes_to(match name {
+                    "answer" => Err(broken()),
+                    _ => Ok(StartupAnswer::stop()),
+                });
+            }
+        }
+        let host = Arc::clone(&desk.host);
+        assert_eq!(desk.ends().await.is_ok(), name == "declined", "{name}");
+        assert!(host.took().is_empty(), "{name}");
+        assert_eq!(
+            kept(&file),
+            ["from before", "fix it", "!make", "/new"],
+            "{name}"
+        );
+    }
+}
+
+/// Somebody who leaves on purpose has let go of what they had sent.
+#[tokio::test(start_paused = true)]
+async fn lines_sent_before_the_person_leaves_are_not_kept() {
+    for name in ["ctrl-c", "/quit", "signal"] {
+        let desk = Desk::new();
+        let (_home, file) = desk.waits_with_a_history().await;
+        match name {
+            "signal" => desk.signals.raise(),
+            "/quit" => {
+                desk.shared.app().input.clear();
+                desk.sends("/quit");
+            }
+            _ => {
+                desk.shared.app().input.clear();
+                desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+            }
+        }
+        assert!(desk.ends().await.is_ok(), "{name}");
+        assert_eq!(kept(&file), ["from before"], "{name}");
+    }
+}
+
 /// The question can come up in the middle of a sentence: the sentence goes on into the
 /// draft, its `Enter` neither sends it nor answers, and all of it is there afterwards.
 #[tokio::test(start_paused = true)]

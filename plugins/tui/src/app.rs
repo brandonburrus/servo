@@ -921,6 +921,11 @@ impl Standing {
     }
 }
 
+/// What a typed `!` line gives the shell to run.
+fn shell_command(line: &str) -> &str {
+    line.strip_prefix('!').unwrap_or(line).trim()
+}
+
 /// The command a typed `/` or `!` line runs, short enough for a remark about it.
 fn named(line: &str) -> String {
     match line.starts_with('/') {
@@ -2012,7 +2017,7 @@ impl App {
     /// it, and one command at a time is what it can run, so a line that cannot go
     /// yet stays where it was typed.
     fn shell(&mut self, line: String) -> Action {
-        let command = line.strip_prefix('!').unwrap_or(&line).trim();
+        let command = shell_command(&line);
         if command.is_empty() {
             self.report(
                 "there is no command after the !",
@@ -2426,6 +2431,11 @@ impl App {
         if covered || listed || !self.input.on_first_line() || self.history.walking() {
             return None;
         }
+        self.up_key()
+    }
+
+    /// The key that recalls a line from the first row of the prompt, as the person has it.
+    fn up_key(&self) -> Option<String> {
         let key = self.keymap.first(KeyAction::CursorUp)?;
         Some(key.caps().join("+"))
     }
@@ -2446,6 +2456,39 @@ impl App {
     pub(crate) fn drop_answer(&mut self) {
         self.input.clear();
         self.history.reset();
+    }
+
+    /// Store what waits in the input history, for there will be no session to send it to and
+    /// no prompt to give it back to. Answers what to say of it, when there was anything.
+    pub(crate) fn keep_queued(&mut self) -> Option<String> {
+        let lines: Vec<String> = self
+            .waiting
+            .drain()
+            // Refused when its turn comes, and not kept then either.
+            .filter(|line| !line.runs_a_command() || !shell_command(&line.draft.text).is_empty())
+            .map(|line| line.draft.text)
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        let counted = |count: usize| match count {
+            1 => "1 unsent line".to_owned(),
+            count => format!("{count} unsent lines"),
+        };
+        let kept = self.history.keep(&lines);
+        if kept == 0 {
+            let lost = counted(lines.len());
+            return Some(format!("servo could not save {lost} to input history"));
+        }
+        let them = if kept == 1 { "it" } else { "them" };
+        let recalled = self
+            .up_key()
+            .map(|key| format!("; {key} brings {them} back the next time it opens"));
+        Some(format!(
+            "servo kept {} in input history{}",
+            counted(kept),
+            recalled.unwrap_or_default()
+        ))
     }
 
     /// Keep a line to be recalled, showing nothing of it: what a command that
