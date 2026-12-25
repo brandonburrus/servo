@@ -359,6 +359,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::Session,
         HelpTopic::SessionLs,
         HelpTopic::SessionResume,
+        HelpTopic::SessionStop,
         HelpTopic::SessionFork,
         HelpTopic::SessionRename,
         HelpTopic::SessionMove,
@@ -417,6 +418,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::Session => "session",
             HelpTopic::SessionLs => "session ls",
             HelpTopic::SessionResume => "session resume",
+            HelpTopic::SessionStop => "session stop",
             HelpTopic::SessionFork => "session fork",
             HelpTopic::SessionRename => "session rename",
             HelpTopic::SessionMove => "session move",
@@ -616,7 +618,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["session", "bogus"][..],
             "session bogus is not a sub-command (the sub-commands are ls, resume, \
-             fork, move, rename, and inspect)",
+             stop, fork, move, rename, and inspect)",
         ),
         (
             &["secret", "bogus"][..],
@@ -784,6 +786,7 @@ const LINES: &[&str] = &[
     "run task",
     "session ls",
     "session resume",
+    "session stop a",
     "session fork a",
     "session rename a b",
     "session inspect --system-prompt",

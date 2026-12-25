@@ -505,5 +505,6 @@ fn status_text(status: SessionStatus) -> &'static str {
 
 pub(crate) mod moving;
 pub(crate) mod running;
+pub(crate) mod stopping;
 #[cfg(test)]
 mod tests;

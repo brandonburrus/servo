@@ -14,7 +14,7 @@ use super::*;
 use crate::checkouts::{Checkouts, names_project_skill};
 use crate::tests::{ThrowawayHome, in_throwaway_home, store_session};
 
-pub(super) const SOON: Duration = Duration::from_secs(20);
+pub(crate) const SOON: Duration = Duration::from_secs(20);
 
 /// The provider is the one [`store_session`] says its session ran on.
 const CONFIG: &str = r#"{
@@ -28,7 +28,7 @@ const CONFIG: &str = r#"{
     }
 }"#;
 
-pub(super) const STORED: &str = "01JR0000000000000000000HST";
+pub(crate) const STORED: &str = "01JR0000000000000000000HST";
 
 /// The process [`program`] starts: a host whose answer goes where the script put its
 /// standard output, since the test harness writes to its own.
@@ -45,7 +45,7 @@ fn hosting_child() {
 }
 
 /// A program in `root` that is a host whatever it is started as.
-pub(super) fn program(root: &Path) -> PathBuf {
+pub(crate) fn program(root: &Path) -> PathBuf {
     let this = std::env::current_exe().expect("this binary");
     let script = format!(
         "exec 3>&1 >/dev/null\nSERVO_CLI_TEST_HOST=1 exec '{}' \
@@ -56,7 +56,7 @@ pub(super) fn program(root: &Path) -> PathBuf {
 }
 
 /// A program in `root` that does what `script` says.
-pub(super) fn scripted(root: &Path, script: &str) -> PathBuf {
+pub(crate) fn scripted(root: &Path, script: &str) -> PathBuf {
     let path = root.join("servo");
     std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("write");
     let mut mode = std::fs::metadata(&path).expect("it is there").permissions();
@@ -66,13 +66,20 @@ pub(super) fn scripted(root: &Path, script: &str) -> PathBuf {
 }
 
 /// Run `body` with a home of its own, a config that names a model, and a runtime.
-pub(super) fn at_home<F: Future<Output = ()>>(test: &str, body: impl FnOnce(PathBuf) -> F) {
+pub(crate) fn at_home<F: Future<Output = ()>>(test: &str, body: impl FnOnce(PathBuf) -> F) {
     in_throwaway_home(test, &[("SERVO_MODELS_DEV_URL", "")], |root| {
         std::fs::write(root.join("home/.servo/config.json"), CONFIG).expect("write");
         crate::driving_runtime()
             .expect("a runtime")
             .block_on(body(root.to_path_buf()));
     });
+}
+
+/// Start a host for a new session in `cwd`, and let it go on by itself.
+pub(crate) async fn running(root: &Path, cwd: PathBuf) -> SessionId {
+    let (starting, ready) = ready(root, new_in(cwd)).await;
+    starting.let_go();
+    ready.session
 }
 
 pub(super) fn asked(session: Asked) -> Start {
@@ -114,11 +121,11 @@ async fn ready(root: &Path, session: Asked) -> (Starting, Ready) {
     }
 }
 
-pub(super) fn files(root: &Path) -> HostFiles {
+pub(crate) fn files(root: &Path) -> HostFiles {
     HostFiles::new(&root.join("home/.servo"))
 }
 
-pub(super) async fn eventually(what: &str, so: impl Fn() -> bool) {
+pub(crate) async fn eventually(what: &str, so: impl Fn() -> bool) {
     let give_up = Instant::now() + SOON;
     while !so() {
         assert!(Instant::now() < give_up, "{what}");
@@ -127,7 +134,7 @@ pub(super) async fn eventually(what: &str, so: impl Fn() -> bool) {
 }
 
 /// Whether the process `pid` is running, and not only waiting to be cleared away.
-pub(super) fn runs(pid: u32) -> bool {
+pub(crate) fn runs(pid: u32) -> bool {
     let listed = std::process::Command::new("/bin/ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
         .output()

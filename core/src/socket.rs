@@ -70,9 +70,7 @@ pub(crate) fn socket_path() -> PathBuf {
     }
     // `sun_path` is 104 bytes and every socket path here ends in a 26-character
     // id, so a deep servo home has to be shortened rather than guessed at.
-    Path::new("/tmp")
-        .join(format!("servo-{}", uid()))
-        .join(name)
+    shared_socket_dir().join(name)
 }
 
 /// The directory the per-user socket lives in.
@@ -102,11 +100,32 @@ pub(crate) fn socket_dir_from(
         })
         .filter(|path| path.as_os_str().to_str().is_some());
     match root {
-        Some(root) => root
-            .join(servo_agent_sdk::RUN_DIR)
-            .join(format!("servo-{}", uid())),
-        None => PathBuf::from("/tmp").join(format!("servo-{}", uid())),
+        Some(root) => socket_dir_of(&root),
+        None => shared_socket_dir(),
     }
+}
+
+fn socket_dir_of(home: &Path) -> PathBuf {
+    home.join(servo_agent_sdk::RUN_DIR)
+        .join(format!("servo-{}", uid()))
+}
+
+/// Where a socket goes when the Servo home cannot name it.
+fn shared_socket_dir() -> PathBuf {
+    Path::new("/tmp").join(format!("servo-{}", uid()))
+}
+
+/// Whether `dir`, a canonical path, is one that Servo binds the sockets of `home` in and
+/// nobody else can use.
+pub(crate) fn check_socket_dir(home: &Path, dir: &Path) -> io::Result<()> {
+    let ours = [socket_dir_of(home), shared_socket_dir()];
+    if !ours
+        .iter()
+        .any(|ours| ours.canonicalize().is_ok_and(|ours| ours == dir))
+    {
+        return Err(io::Error::other("Servo keeps its sockets in another one"));
+    }
+    check_private_dir(dir)
 }
 
 pub(crate) fn uid() -> u32 {
