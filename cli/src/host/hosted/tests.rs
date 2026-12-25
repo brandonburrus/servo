@@ -11,7 +11,9 @@ use servo_agent_sdk::{
     FrontendServices, OpenOptions, Placed, SlashCommand, SlashCommandOptions, WorktreeChoice,
 };
 
-use super::super::tests::{STORED, at_home, effort, eventually, files, program, runs, scripted};
+use super::super::tests::{
+    STORED, at_home, effort, eventually, files, hang, program, runs, scripted,
+};
 use super::*;
 use crate::app::Given;
 use crate::assemble::First;
@@ -538,12 +540,10 @@ fn a_host_that_hangs_holds_nobody_up() {
                 opened.expect("it opens").session
             };
             let (left, closed) = (open().await, open().await);
-            let hosts = [&left, &closed].map(|session| {
-                let host = pid(&root, &session.id()).expect("it has a host");
-                nix::unistd::Pid::from_raw(host.cast_signed())
-            });
+            let hosts =
+                [&left, &closed].map(|session| pid(&root, &session.id()).expect("it has a host"));
             for host in hosts {
-                nix::sys::signal::kill(host, nix::sys::signal::SIGSTOP).expect("it is ours");
+                hang(host).await;
             }
             // More than the host has room for, so not even this gets through.
             let waits = Arc::clone(&left);
@@ -554,6 +554,7 @@ fn a_host_that_hangs_holds_nobody_up() {
             );
             let waited = tokio::time::timeout(Duration::from_secs(5), waits).await;
             for host in hosts {
+                let host = nix::unistd::Pid::from_raw(host.cast_signed());
                 nix::sys::signal::kill(host, nix::sys::signal::SIGKILL).expect("it is ours");
             }
             let waited = waited

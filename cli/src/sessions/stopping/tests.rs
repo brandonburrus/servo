@@ -7,7 +7,7 @@ use std::process::{Child, Command};
 use servo_agent_core::host::HostState;
 
 use super::*;
-use crate::host::tests::{STORED, at_home, eventually, files, running, runs, scripted};
+use crate::host::tests::{STORED, at_home, eventually, files, hang, running, runs, scripted};
 use crate::tests::store_session;
 
 fn stopping(root: &Path) -> Stopping {
@@ -147,7 +147,7 @@ fn one_that_hangs_is_killed() {
             let hung = running(&root, root.join("project")).await;
             let other = running(&root, root.join("project")).await;
             let pid = pid(&root, &hung);
-            kill(Pid::from_raw(pid.cast_signed()), Signal::SIGSTOP).expect("it is ours");
+            hang(pid).await;
 
             let mut stopping = stopping(&root);
             stopping.patience = Duration::from_secs(3);
