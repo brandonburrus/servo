@@ -1809,6 +1809,25 @@ async fn a_session_that_opens_after_the_person_left_is_closed() {
     }
 }
 
+/// One that is served to its surfaces may be at work, or be shown by another of them, which
+/// nobody was asked about.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_can_do_without_this_surface_goes_on_when_the_person_left() {
+    let desk = Desk::new();
+    desk.host.settles(StartupAnswer::proceed());
+    desk.until("asked for the session", |desk| desk.host.open.asked())
+        .await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.until("gone", |desk| desk.shared.gone()).await;
+    let host = Arc::clone(&desk.host);
+    *host.session().hosted.lock().expect("one at a time") =
+        Some((1, servo_agent_sdk::Standing::default()));
+    host.open.comes_to(Ok(()));
+    assert_eq!(desk.ends().await, Ok(0));
+    assert_eq!(host.left(), [EndReason::Completed]);
+    assert!(host.closed().is_empty());
+}
+
 /// Settling a project can take as long as a slow disk does, and nobody waits for it who
 /// asked to leave.
 #[tokio::test(start_paused = true)]
