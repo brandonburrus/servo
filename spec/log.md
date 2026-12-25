@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+- Added `F177`: trust is to cover the scripts, references, and assets of a project's skills, and not only their
+  `SKILL.md` ([roadmap](roadmap/open/e05-plugins.md)).
 - Goals (`F175`) and loops (`F176`) are no longer deferred. The owner wants each as a feature of its own, at a low
   priority. Neither has a design yet ([roadmap](roadmap/open/e05-plugins.md)).
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
