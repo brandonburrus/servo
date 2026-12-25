@@ -277,6 +277,14 @@ fn a_session_of_another_version_is_named_with_it_and_can_be_ended() {
         assert!(why.contains(&format!("servo session stop {id}")), "{why}");
         let listed = home.servo_at(home.path(), &mock, &["session", "ls", "--running"]);
         assert!(printed(&listed).contains(&id), "{listed:?}");
+        for args in [
+            &["session", "send", &id, "hello"][..],
+            &["session", "wait", &id],
+        ] {
+            let why = refusal(&home.servo_at(home.path(), &mock, args));
+            assert!(why.contains("Servo 9.9.9"), "{why}");
+            assert!(why.contains(&format!("servo session stop {id}")), "{why}");
+        }
 
         let stopped = home.servo_at(home.path(), &mock, &["session", "stop", &id]);
         assert_eq!(printed(&stopped), format!("Stopped {id}.\n"));

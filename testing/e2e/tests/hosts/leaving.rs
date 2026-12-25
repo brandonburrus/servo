@@ -121,7 +121,7 @@ fn resumed(home: &Home, mock: &Mock, host: &HostRecord) -> Terminal {
 
 /// Press `key` until the program exits, and give its code: the question about leaving takes
 /// no answer before it has stood long enough to be read.
-fn exits_at(terminal: &mut Terminal, key: &str) -> u32 {
+pub(crate) fn exits_at(terminal: &mut Terminal, key: &str) -> u32 {
     let give_up = Instant::now() + PATIENCE;
     loop {
         terminal.type_at(key);
