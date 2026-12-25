@@ -3,7 +3,10 @@ resolver = "3"
 members = [
   "cli",
   "core",
+  "plugins/acp",
   "plugins/agents",
+  "plugins/auto-merge",
+  "plugins/automations",
   "plugins/budgeting",
   "plugins/btw",
   "plugins/checkpoints",
@@ -17,6 +20,7 @@ members = [
   "plugins/secrets",
   "plugins/skills",
   "plugins/tui",
+  "plugins/workflows",
   "plugins/worktree",
   "sdk",
   "testing/e2e",

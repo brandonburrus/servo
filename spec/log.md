@@ -10,6 +10,9 @@
   `SKILL.md` ([roadmap](roadmap/open/e05-plugins.md)).
 - Goals (`F175`) and loops (`F176`) are no longer deferred. The owner wants each as a feature of its own, at a low
   priority. Neither has a design yet ([roadmap](roadmap/open/e05-plugins.md)).
+- Placeholder plugin crates hold the crates.io names for ACP, auto-merge, automations, and workflows
+  ([crate map](ARCHITECTURE.md#workspace-and-crates)). They have no functionality, and the owner chose to
+  publish them with the next release.
 - The prompt field has [vim editing](tech/vim-editing.md) with `tui.editing_mode` (`S300`), which completes the
   keybindings (`F93`). The owner asked for the scroll keys on every screen with it: the transcript's keys for a line, half a
   page, a page, and the ends now [work in pickers, pages, and lists](tech/surfaces.md#scroll-keys) too.
