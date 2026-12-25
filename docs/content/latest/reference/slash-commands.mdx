@@ -17,6 +17,7 @@ command available in your build, including commands added by plugins.
 | `/resume [title \| session-id]` | Pick a previous session of this repository, or open one by words from its title or an ID prefix |
 | `/fork [turn]` | Copy this session up to a finished turn into a new session and switch to it |
 | `/rename <name>` | Give this session a name, which listings show in place of its first message |
+| `/sessions keep [off]` | Keep this session's files from being removed to free disk space, or stop |
 | `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
 | `/model [provider/model]` | Show the current model, or switch it between turns |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
@@ -34,6 +35,7 @@ command available in your build, including commands added by plugins.
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
 | `/system-prompt` | Show the system prompt the model reads, with the size of each part of it |
 | `/inspect` | Look through the session's messages and the records behind them |
+| `/storage [trim]` | Show the disk space stored sessions take, trim old files, or keep one of the largest sessions |
 | `/theme [name]` | Switch the colour theme and save it, or pick one from a list that previews each theme |
 | `/keybinds [filter]` | Show, search, and change the keys of the terminal interface, starting the search at `filter` when given |
 | `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
@@ -96,6 +98,7 @@ new surface.
 - [`/resume`](/reference/slash-commands/resume/)
 - [`/fork`](/reference/slash-commands/fork/)
 - [`/rename`](/reference/slash-commands/rename/)
+- [`/sessions`](/reference/slash-commands/sessions/)
 - [`/copy`](/reference/slash-commands/copy/)
 - [`/model`](/reference/slash-commands/model/)
 - [`/effort`](/reference/slash-commands/effort/)
@@ -113,6 +116,7 @@ new surface.
 - [`/sandbox`](/reference/slash-commands/sandbox/)
 - [`/system-prompt`](/reference/slash-commands/system-prompt/)
 - [`/inspect`](/reference/slash-commands/inspect/)
+- [`/storage`](/reference/slash-commands/storage/)
 - [`/theme`](/reference/slash-commands/theme/)
 - [`/keybinds`](/reference/slash-commands/keybinds/)
 - [`/config`](/reference/slash-commands/config/)

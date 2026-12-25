@@ -1,0 +1,33 @@
+---
+title: /sessions
+description: "Keep the current session's files from being removed to free disk space."
+order: 13
+---
+
+`/sessions keep` protects the session you are in. Neither the
+[daily cleanup](/reference/commands/storage/#the-daily-cleanup) nor a trim you ask
+for removes its restore points, saved output, or job logs, and the same holds for
+its agents.
+
+```text
+/sessions keep
+/sessions keep off
+```
+
+`/sessions keep off` stops that, and the cleanup may trim the session once you
+have not used it for a while. Both work while a turn is running.
+
+From the shell,
+[`servo session keep`](/reference/commands/session/#servo-session-keep-id---off)
+does the same for any session, and [`/storage`](/reference/slash-commands/storage/)
+does it for the largest ones.
+
+`/sessions` with nothing after it, or with another word, says how it is used and
+changes nothing. To open another session, use
+[`/resume`](/reference/slash-commands/resume/).
+
+## Related
+
+- [`/storage`](/reference/slash-commands/storage/)
+- [`servo storage`](/reference/commands/storage/)
+- [Sessions](/docs/use/sessions/#limit-what-sessions-take-on-disk)
