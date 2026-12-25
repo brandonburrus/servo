@@ -11,6 +11,10 @@
 //! answer: an input is either in the inbox before the close, and the turn will
 //! read it, or it finds the inbox shut and queues as a turn of its own. There is no
 //! window in which a steered input is accepted and then never read.
+//!
+//! A turn that ends without a last reply shuts it before its end is in the log. What it
+//! did not read stays there until the actor queues it, and nothing logged after the end
+//! was steered into that turn.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -102,16 +106,13 @@ impl fmt::Debug for Steering {
 }
 
 #[derive(Debug, Default)]
-enum Inbox {
-    /// No turn is taking input: the session is idle, or the running turn has
-    /// decided its last reply.
-    #[default]
-    Closed,
-    /// A turn is running and will read what is waiting here.
-    Open {
-        turn: TurnId,
-        pending: VecDeque<Accepted>,
-    },
+struct Inbox {
+    /// The turn that is running and will read what is waiting here. `None` when no turn
+    /// is taking input: the session is idle, or the running turn has decided its last
+    /// reply or is over.
+    turn: Option<TurnId>,
+    /// What waits, also once the turn it was for is over.
+    pending: VecDeque<Accepted>,
 }
 
 /// Why an input was not left for the running turn.
@@ -154,10 +155,8 @@ impl Steering {
         strike: impl FnOnce(&Board),
     ) -> Option<Accepted> {
         let mut inbox = self.inbox();
-        let Inbox::Open { pending, .. } = &mut *inbox else {
-            return None;
-        };
-        let taken = find(pending).and_then(|at| pending.remove(at))?;
+        let at = find(&inbox.pending)?;
+        let taken = inbox.pending.remove(at)?;
         if let Some(board) = self.board.get() {
             strike(board);
         }
@@ -179,13 +178,18 @@ impl Steering {
     /// whichever comes second must not discard what the first one accepted.
     pub(crate) fn open(&self, turn: TurnId) {
         let mut inbox = self.inbox();
-        if matches!(&*inbox, Inbox::Open { turn: open, .. } if *open == turn) {
+        if inbox.turn.as_ref() == Some(&turn) {
             return;
         }
-        *inbox = Inbox::Open {
-            turn,
+        *inbox = Inbox {
+            turn: Some(turn),
             pending: VecDeque::new(),
         };
+    }
+
+    /// Whether a turn is taking input.
+    pub(crate) fn is_open(&self) -> bool {
+        self.inbox().turn.is_some()
     }
 
     /// Leave `input` for the running turn, and name the turn that will read it.
@@ -197,25 +201,21 @@ impl Steering {
         mut input: Accepted,
         record: impl FnOnce(&TurnId, &mut Accepted) -> Result<()>,
     ) -> Result<TurnId, NotTaken> {
-        match &mut *self.inbox() {
-            Inbox::Open { turn, pending } => {
-                record(turn, &mut input).map_err(NotTaken::Unlogged)?;
-                pending.push_back(input);
-                Ok(turn.clone())
-            }
-            Inbox::Closed => Err(NotTaken::Shut(Box::new(input))),
-        }
+        let mut inbox = self.inbox();
+        let Some(turn) = inbox.turn.clone() else {
+            return Err(NotTaken::Shut(Box::new(input)));
+        };
+        record(&turn, &mut input).map_err(NotTaken::Unlogged)?;
+        inbox.pending.push_back(input);
+        Ok(turn)
     }
 
     /// The words of the oldest input still waiting, and what it is listed as. It goes
     /// on waiting until it is [`read`](Self::read).
     pub(crate) fn next(&self) -> Option<(String, Option<QueueId>)> {
-        match &*self.inbox() {
-            Inbox::Open { pending, .. } => pending
-                .front()
-                .map(|input| (input.input.text.clone(), input.queue_id.clone())),
-            Inbox::Closed => None,
-        }
+        let inbox = self.inbox();
+        let input = inbox.pending.front()?;
+        Some((input.input.text.clone(), input.queue_id.clone()))
     }
 
     /// Take the oldest input for the turn, if it is still the one listed as `id`: a
@@ -240,11 +240,20 @@ impl Steering {
     /// offered a moment later meets a closed inbox and queues.
     pub(crate) fn close_if_empty(&self) -> bool {
         let mut inbox = self.inbox();
-        let empty = matches!(&*inbox, Inbox::Open { pending, .. } if pending.is_empty());
-        if empty {
-            *inbox = Inbox::Closed;
+        let shut = inbox.turn.is_some() && inbox.pending.is_empty();
+        if shut {
+            inbox.turn = None;
         }
-        empty
+        shut
+    }
+
+    /// Take nothing more for the running turn, which is over, and keep what it never read
+    /// until [`close`](Self::close) hands it back.
+    ///
+    /// The turn calls this before its end is in the log, so what is logged as steered after
+    /// that end was not for it.
+    pub(crate) fn shut(&self) {
+        self.inbox().turn = None;
     }
 
     /// Shut the inbox and hand back what was never read, oldest first.
@@ -252,10 +261,7 @@ impl Steering {
     /// Safe to call more than once: a turn that closed its inbox on a final reply
     /// leaves nothing for the actor's close to find.
     pub(crate) fn close(&self) -> Vec<Accepted> {
-        match std::mem::take(&mut *self.inbox()) {
-            Inbox::Open { pending, .. } => pending.into(),
-            Inbox::Closed => Vec::new(),
-        }
+        std::mem::take(&mut *self.inbox()).pending.into()
     }
 
     fn inbox(&self) -> MutexGuard<'_, Inbox> {

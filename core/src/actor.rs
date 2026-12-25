@@ -37,7 +37,7 @@ use crate::aside::AsideSeed;
 use crate::attention::{Attention, Busy, Ended, Watch};
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
-use crate::events::{Emitter, Fanout, SinkError};
+use crate::events::{Fanout, SinkError};
 use crate::permissions::Permissions;
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
@@ -1286,17 +1286,13 @@ impl Queue {
         }
     }
 
-    /// Make each input `turn` ended without reading a turn of its own, ahead of what
+    /// Make each input the turn that is over left unread a turn of its own, ahead of what
     /// was queued behind it and in the order they were typed.
-    fn requeue_unread(&self, turn: &TurnId, ids: &Ids, emitter: &Emitter, idle: &Idle) {
+    fn requeue_unread(&self, ids: &Ids, idle: &Idle) {
         let mut turns = self.turns();
         let mut requeued = Vec::new();
         for message in self.steering.close().into_iter().rev() {
             let turn_id = TurnId::from(ids.next("turn"));
-            emitter.transient(servo_agent_sdk::TransientPayload::SteeringRequeued {
-                from_turn: turn.clone(),
-                turn_id: turn_id.clone(),
-            });
             idle.begin();
             requeued.extend(message.queue_id.clone().map(|id| (id, turn_id.clone())));
             turns.push_front(Pending {
@@ -1406,6 +1402,11 @@ fn queued(
     let described = queue
         .record(&mut message, waits)
         .inspect_err(|_| idle.finish(None))?;
+    // It goes ahead of what a turn that is over left unread, which has to be in the queue
+    // for that, and is not while the turn's last hooks run.
+    if message.input.front && !queue.steering.is_open() {
+        queue.requeue_unread(ids, idle);
+    }
     let turn = TurnId::from(ids.next("turn"));
     let pending = Pending {
         turn: turn.clone(),
@@ -2123,7 +2124,7 @@ async fn run(
     // typed, and it is counted before this turn's own count is released so that a
     // waiter is never told the session is idle between the two.
     if !interrupted {
-        queue.requeue_unread(&turn, ids, session.emitter(), idle);
+        queue.requeue_unread(ids, idle);
     }
     let (reason, stopped_by) = match &outcome {
         Ok(ran) => (ran.reason, ran.stopped_by.clone()),

@@ -2881,6 +2881,8 @@ impl Session {
         stopped_by: Option<StoppedBy>,
     ) {
         self.turn.open = None;
+        // First, so what the log has as steered after this record was not for this turn.
+        self.turn.steering.shut();
         self.emitter.commit(CommittedPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,

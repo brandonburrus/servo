@@ -245,6 +245,11 @@ list and writes the records.
   that no `user.message` and no `message.withdrawn` names. `resume` lists them apart from the queue, in
   the order they would have been read, and starts none. They are in `Moment.unsent` and in
   `queue.changed`, and `SessionRef::standing()` does not count them as queued.
+- **What the owner sees waiting has the same order in the log, at any moment.** What is steered into a turn
+  comes before that turn's `turn.finished`, because its inbox shuts first, and waits ahead of the queue. A
+  message sent to the front after that record goes ahead of what the turn left unread. A message whose own
+  turn is starting is no longer among them. After a crash at that moment it waits behind what was steered into
+  that turn or sent to the front since.
 - **A person decides about each one.** `take_queued` gives it back with its files, `drop_queued` drops it, and
   `send_unsent` sends it, behind the running turn if there is one. All three name it by its ID, and
   `take_queued` and `drop_queued` work on a queued message as well. A message whose file can no longer be

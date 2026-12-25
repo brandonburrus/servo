@@ -87,6 +87,28 @@ fn closing_hands_back_what_was_never_read_oldest_first() {
     );
 }
 
+/// A turn that is over reads nothing more, and what it did not read can still be taken
+/// back until the actor has it.
+#[test]
+fn an_inbox_that_was_shut_takes_nothing_and_keeps_what_was_never_read() {
+    let steering = Steering::default();
+    steering.open(turn("turn_1"));
+    for (text, id) in [("one", "queue_1"), ("two", "queue_2")] {
+        offer(&steering, listed(text, id)).expect("the inbox is open");
+    }
+    steering.shut();
+    assert!(!steering.is_open());
+    assert_eq!(
+        offer(&steering, said("after")),
+        Err(NotTaken::Shut(Box::new(said("after"))))
+    );
+    let taken = steering.withdraw(&QueueId::new("queue_1"), Withdrawal::Taken);
+    assert_eq!(taken, Some(listed("one", "queue_1")));
+    steering.shut();
+    assert_eq!(steering.close(), vec![listed("two", "queue_2")]);
+    assert_eq!(steering.close(), Vec::new());
+}
+
 #[test]
 fn closing_twice_finds_nothing_the_second_time() {
     let steering = Steering::default();

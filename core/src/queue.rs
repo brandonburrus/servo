@@ -180,14 +180,18 @@ impl Board {
     }
 
     /// The running turn ended without reading these, so each is a turn of its own
-    /// now, ahead of what was queued and in the order given.
+    /// now, ahead of what was queued and in the order given. The stream is told of each.
     pub(crate) fn requeued(&self, messages: Vec<(QueueId, TurnId)>) {
         self.change(|lists| {
             let mut ahead: Vec<QueuedInput> = Vec::new();
-            for (id, turn) in messages {
+            for (id, turn_id) in messages {
                 if let Some(at) = lists.steered.iter().position(|waits| waits.id == id) {
                     let mut waits = lists.steered.remove(at);
-                    waits.turn_id = turn;
+                    let from_turn = std::mem::replace(&mut waits.turn_id, turn_id.clone());
+                    if let Some(told) = &self.told {
+                        told.emitter
+                            .transient(TransientPayload::SteeringRequeued { from_turn, turn_id });
+                    }
                     waits.steering = false;
                     ahead.push(waits);
                 }

@@ -528,9 +528,9 @@ pub trait SessionDriver: SessionOps {
     /// A steered input joins the running turn: it is committed as a
     /// `user.message` with `steered` set at the turn's next round boundary, so the
     /// model reads it on its next request without the turn restarting. Once the
-    /// turn's last reply is decided, or when the session is idle, there is no turn
-    /// to steer and the input is queued as a turn of its own. The answer says which
-    /// happened, because a surface shows the two differently.
+    /// turn's last reply is decided or the turn is over, or when the session is idle,
+    /// there is no turn to steer and the input is queued as a turn of its own. The
+    /// answer says which happened, because a surface shows the two differently.
     ///
     /// Attached files are checked before this answers, whichever way the input
     /// is delivered: a refused file is an error and nothing of the input is
@@ -1189,7 +1189,7 @@ pub enum Delivery {
     /// session then runs it as the next turn instead of losing it.
     Steered(TurnId),
     /// As a turn of its own, named here: the session was idle, or the running turn
-    /// had already decided its last reply.
+    /// had already decided its last reply or was over.
     Queued(TurnId),
 }
 
