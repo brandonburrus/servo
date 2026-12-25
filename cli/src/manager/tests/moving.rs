@@ -10,7 +10,7 @@ use super::*;
 use crate::tests::in_throwaway_home;
 use crate::worktree::testing::{git_in, repository};
 
-const SOON: Duration = Duration::from_secs(20);
+pub(crate) const SOON: Duration = Duration::from_secs(20);
 
 /// Refuses while `refuse` is there, and answers once `hold` is gone.
 const HOOK: &str = "if [ -e \"$1/refuse\" ]; then echo 'not now' >&2; exit 2; fi
@@ -19,16 +19,16 @@ while [ -e \"$1/hold\" ]; do sleep 0.02; done";
 
 /// A home whose sessions get a worktree on their first message, with a project in it that
 /// has something in it to branch from.
-struct Moving {
-    root: PathBuf,
-    project: PathBuf,
+pub(crate) struct Moving {
+    pub(crate) root: PathBuf,
+    pub(crate) project: PathBuf,
     sessions: Manager,
     /// What the model was asked.
-    asked: std::sync::mpsc::Receiver<serde_json::Value>,
+    pub(crate) asked: std::sync::mpsc::Receiver<serde_json::Value>,
 }
 
 impl Moving {
-    fn at(root: &Path) -> Self {
+    pub(crate) fn at(root: &Path) -> Self {
         let project = root.join("project").canonicalize().expect("a folder");
         repository(&project, false);
         let (url, asked) = refusing_endpoint();
@@ -64,16 +64,16 @@ impl Moving {
         self.sessions.create(opts).await.expect("it opens").session
     }
 
-    fn mark(&self, name: &str) {
+    pub(crate) fn mark(&self, name: &str) {
         std::fs::write(self.root.join(name), "").expect("write");
     }
 
-    fn clear(&self, name: &str) {
+    pub(crate) fn clear(&self, name: &str) {
         std::fs::remove_file(self.root.join(name)).expect("it was there");
     }
 
     /// The worktrees there are, as git knows them.
-    fn worktrees(&self) -> usize {
+    pub(crate) fn worktrees(&self) -> usize {
         let listed = git_in(&self.project, &["worktree", "list", "--porcelain"]);
         listed.matches("worktree ").count() - 1
     }
@@ -89,7 +89,7 @@ impl Moving {
     }
 
     /// How many sessions are stored.
-    fn stored(&self) -> usize {
+    pub(crate) fn stored(&self) -> usize {
         let sessions = std::fs::read_dir(self.root.join("home/.servo/sessions"));
         sessions.expect("a store").count()
     }
@@ -110,7 +110,7 @@ fn moving<F: Future<Output = ()>>(test: &str, body: impl FnOnce(Moving) -> F) {
     });
 }
 
-async fn eventually(what: &str, so: impl Fn() -> bool) {
+pub(crate) async fn eventually(what: &str, so: impl Fn() -> bool) {
     let give_up = Instant::now() + SOON;
     while !so() {
         assert!(Instant::now() < give_up, "{what}");

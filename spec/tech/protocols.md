@@ -377,7 +377,7 @@ A new session can [get a worktree of its own](surfaces.md#cli-surface) with its 
 once it has a message and before it sends it. The answer says that the session stays, with a `note` when there is something
 to say of that, or in `moved` which session took its place: its ID, its folder unless the path is not UTF-8, and what
 there is to warn of. By then the new session has
-[a socket and a host file of its own](detached-sessions.md#before-a-session-exists), in the same process. The client
+[a socket and a host file of its own](detached-sessions.md#finding-and-starting-a-host), in the same process. The client
 connects to it and sends the message there. When the question cannot be settled, the call fails, the session is as it was,
 and the next `place` asks again. Once it is settled, everybody who asks is told the same. A session that has begun stays.
 

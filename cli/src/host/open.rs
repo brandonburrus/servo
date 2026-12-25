@@ -99,6 +99,14 @@ impl Hosts {
         }
     }
 
+    /// Join the session `id` in the host it has.
+    pub(super) async fn join(&self, id: &SessionId) -> Result<Arc<RemoteSession>> {
+        match self.host_of(id).await? {
+            Some(host) => reach(&host.socket).await?,
+            None => Err(Error::Other(format!("session {id} is over already"))),
+        }
+    }
+
     /// Start a host and connect to it, or `None` when another process has the session.
     async fn launch(&self, start: &Start) -> Result<Option<Reached>> {
         let copy = self.copy.get_or_try_init(|| async {

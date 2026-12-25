@@ -259,15 +259,20 @@ impl RemoteSession {
     }
 
     /// Settle where the session goes on, right before the first message to it. If it moved,
-    /// the answer is the same whenever it is asked for.
+    /// the answer is the same whenever it is asked for. One that has ended stays where it
+    /// is, and one whose host is lost is an error.
     pub async fn place(&self) -> Result<Settled> {
         let settled = match self.call(Place::default()).await {
             Ok(settled) => settled,
             // Its host is gone, or about to be.
-            Err(error) => match self.seen.borrow().moved.clone() {
-                Some(moved) => Settled::default().with_moved(Some(Moved::new(moved))),
-                None => return Err(error),
-            },
+            Err(error) => {
+                let seen = self.seen.borrow();
+                match &seen.moved {
+                    Some(moved) => Settled::default().with_moved(Some(Moved::new(moved.clone()))),
+                    None if seen.phase() == Some(Phase::Ended) => Settled::default(),
+                    None => return Err(error),
+                }
+            }
         };
         if let Some(moved) = &settled.moved {
             let moved = moved.session_id.clone();

@@ -6,7 +6,7 @@ use servo_agent_sdk::EventPayload;
 use super::*;
 use crate::checkouts::{Checkouts, has_project_skill};
 
-mod moving;
+pub(crate) mod moving;
 mod off_loop;
 mod startup;
 

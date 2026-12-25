@@ -86,6 +86,20 @@ async fn a_session_that_is_lost_is_not_placed() {
     assert!(!asks.is_moved() && asks.activity().ended);
 }
 
+/// One that somebody ended is over where it is. That is no error, though nobody is left to
+/// ask.
+#[tokio::test]
+async fn a_session_that_ended_stays_where_it_is() {
+    let two = Two::new();
+    let (one, _left) = joined(&two.old).await;
+    let (other, _left) = joined(&two.old).await;
+    let events = other.subscribe(None).await.unwrap();
+    one.stop().await.expect("it ends");
+    over(events).await;
+    let settled = other.place().await.expect("it stays");
+    assert_eq!(settled, Settled::default());
+}
+
 /// Only the message that was on its way when the session moved was typed in the other one.
 #[tokio::test]
 async fn a_message_that_was_typed_in_the_session_before_is_read_there() {
