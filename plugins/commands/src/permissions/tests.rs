@@ -1,7 +1,7 @@
 use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
     ApprovalPolicy, Capabilities, Escalation, Event, PermissionEntry, PermissionVerdict,
-    SessionDriver, SessionSnapshot, Transcript,
+    ProjectMode, SessionDriver, SessionSnapshot, Transcript,
 };
 
 use super::*;
@@ -121,7 +121,10 @@ async fn it_names_where_the_mode_came_from_and_what_the_project_asks_for() {
     ] {
         let mut report = PermissionReport::default();
         report.mode_source = source;
-        report.project_mode = Some((PermissionMode::Manual, "/work/.servo.json".to_owned()));
+        report.project_mode = Some(ProjectMode::new(
+            PermissionMode::Manual,
+            "/work/.servo.json",
+        ));
         let session = Arc::new(FakeSession::new(fold).with_permissions(report));
         let (text, _) = ran(&session, "ls").await;
         assert!(
@@ -138,7 +141,10 @@ async fn it_names_where_the_mode_came_from_and_what_the_project_asks_for() {
 #[tokio::test]
 async fn a_mode_is_set_by_its_name() {
     let mut report = PermissionReport::default();
-    report.project_mode = Some((PermissionMode::Manual, "/work/.servo.json".to_owned()));
+    report.project_mode = Some(ProjectMode::new(
+        PermissionMode::Manual,
+        "/work/.servo.json",
+    ));
     let session = Arc::new(FakeSession::new(fold).with_permissions(report));
     let (said, warned) = ran(&session, "manual").await;
     assert!(warned.is_empty(), "{warned:?}");

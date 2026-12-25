@@ -54,6 +54,9 @@ each surface does is in `spec/tech/surfaces.md`.
   a later open or reload in a host walks the project itself.
 - **The build works with no frontend.** `cargo check -p servo-agent
   --no-default-features` must pass, so gate `tui` code by its feature.
-- **Nobody hears a signal once a frontend has returned.** Its handlers stay for the
-  life of the process and are read by no one, so whatever `attend` then waits for goes
-  through `see_out`, which says what it is and lets a signal end it.
+- **Nobody hears a signal once a frontend has returned**, or a run is over. The handlers stay
+  for the life of the process and are read by no one, so whatever `attend` and `run_task`
+  then wait for goes through `see_out`, which says what it is and lets a signal end it.
+- **A runtime that drives sessions is a `Driver`.** Dropping a runtime waits for its blocking
+  pool, where a config write must be seen through. A read of the keychain is there too, and
+  can wait for a person or another Servo for minutes, so a `Driver` gives those up.

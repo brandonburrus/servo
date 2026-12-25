@@ -831,8 +831,8 @@ All of them work while a turn runs. The defaults return an error, and all but
 `PermissionReport` carries:
 
 - `mode` and `mode_source` (`Default`, `Config(file)`, `Session`, or `Parent`);
-- `project_mode`, the mode a project asks for and its file, when the session is
-  in another;
+- `project_mode`, a `ProjectMode` of `mode` and `file`: what a project asks for and
+  where, when the session is in another;
 - `entries`, each a `PermissionEntry` of `pattern`, `verdict`, and `source`;
 - `answers`, the patterns allowed for the session;
 - `read_only_commands`, empty when the list is off;

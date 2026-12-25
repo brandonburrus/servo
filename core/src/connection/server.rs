@@ -63,6 +63,11 @@ const STATE_EVERY: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How many clients one host serves at once.
 const CLIENTS_MOST: usize = 64;
+/// How many calls of one client may wait for their answers.
+const CALLS_MOST: usize = 256;
+/// How many more may that end something, so that a client which has too many can still stop
+/// what they wait for.
+const ENDING_CALLS_MOST: usize = 8;
 
 /// One session, served to any number of clients.
 #[derive(Clone)]
@@ -451,11 +456,15 @@ impl Served {
     }
 
     /// The session has ended: answer what is still being asked, and say so.
+    ///
+    /// Whatever is slow about that shares one deadline. All clients together are waited for
+    /// only so long, and one that has not been told by then takes its host for lost.
     async fn ended(&mut self) -> Left {
+        let by = tokio::time::Instant::now() + PATIENCE;
         self.closing = true;
         // A command that waits for the person would hold up its own ending.
         self.link.close();
-        let _ = tokio::time::timeout(PATIENCE, async {
+        let _ = tokio::time::timeout_at(by, async {
             while let Some(done) = self.calls.next().await {
                 let _ = self.finish(done);
             }
@@ -467,7 +476,7 @@ impl Served {
             self.closed(&agent);
         }
         // Its agents ended with it, which the last listing may be too old to say.
-        let _ = tokio::time::timeout(PATIENCE, self.shared.list_agents_now()).await;
+        let _ = tokio::time::timeout_at(by, self.shared.list_agents_now()).await;
         self.owe(None, true);
         self.give_due();
         Left::Ended
@@ -514,7 +523,12 @@ impl Served {
     /// A client stops at the ending, so that is said only when it is `over`. Until then
     /// the session is ending, which is work.
     fn owe(&mut self, answer: Option<Done>, over: bool) {
-        let state = (self.greeting == Greeting::Given).then(|| {
+        // The events that follow a moment are given only after it, and the state can be of
+        // a time when some of them were made. It is told once they have been.
+        let follow = answer
+            .as_ref()
+            .is_some_and(|done| matches!(done.then, Then::Follow(..)));
+        let state = (self.greeting == Greeting::Given && !follow).then(|| {
             let mut state = self
                 .shared
                 .surfaces
@@ -596,6 +610,7 @@ impl Served {
                         self.agents.push(Followed { agent, events });
                     }
                 }
+                self.tell_state();
                 None
             }
             Then::Greeted(greeting) => {
@@ -640,6 +655,20 @@ impl Served {
                 ),
             };
             return Some(refused(id, NOT_GREETED, problem));
+        }
+        // Before anything of it is done: a call that has begun cannot be given back.
+        let most = match method {
+            Interrupt::METHOD | Stop::METHOD => CALLS_MOST + ENDING_CALLS_MOST,
+            _ => CALLS_MOST,
+        };
+        if self.calls.len() >= most {
+            let problem = format!("{most} calls of this client still wait for their answers");
+            return Some(Done {
+                id,
+                ordered: false,
+                answer: Err(RpcError::failed(&Error::Invalid(problem))),
+                then: Then::Nothing,
+            });
         }
         // Before the method is looked at, and for every one: a field that is not known is
         // ignored, and what was meant for an agent would be done to the session.
@@ -722,6 +751,11 @@ impl Served {
                 |file: Attach| async move { files.upload(&file) },
             ),
             Interrupt::METHOD => self.run(id, params, |asked: Interrupt| async move {
+                // A message sent before it that still keeps its files has not reached the
+                // session. Behind a turn it would wait, and the turn is what this is for.
+                if session.activity().turn_ms.is_none() {
+                    drop(turnstile.lock_owned().await);
+                }
                 session.interrupt().await?;
                 if asked.jobs
                     && let Some(background) = session.background()

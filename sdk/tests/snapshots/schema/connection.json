@@ -4717,21 +4717,15 @@
           "$ref": "#/$defs/PermissionModeSource"
         },
         "project_mode": {
-          "description": "The mode a project file asks for and the file, when the owner chose\nanother.",
-          "maxItems": 2,
-          "minItems": 2,
-          "prefixItems": [
+          "anyOf": [
             {
-              "$ref": "#/$defs/PermissionMode"
+              "$ref": "#/$defs/ProjectMode"
             },
             {
-              "type": "string"
+              "type": "null"
             }
           ],
-          "type": [
-            "array",
-            "null"
-          ]
+          "description": "The mode a project file asks for, when the owner chose another."
         },
         "read_only_commands": {
           "description": "The built-in commands that run without a question in `manual`, with the\noptions that only read. Empty when the list is off.",
@@ -4934,6 +4928,23 @@
       "required": [
         "notice",
         "text"
+      ],
+      "type": "object"
+    },
+    "ProjectMode": {
+      "description": "The mode a project asks for, and where.",
+      "properties": {
+        "file": {
+          "description": "The project's file that asks for it.",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/PermissionMode"
+        }
+      },
+      "required": [
+        "mode",
+        "file"
       ],
       "type": "object"
     },

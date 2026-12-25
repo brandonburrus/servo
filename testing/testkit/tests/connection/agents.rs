@@ -223,10 +223,12 @@ impl Tree {
             cwd: team.cwd.clone(),
             server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
             model,
+            disk_full: Arc::default(),
             sink: RecordingSink::new(),
             blobs: Arc::default(),
             jobs: Arc::default(),
             names: Arc::default(),
+            listing: Arc::default(),
             owner,
             session: started.session,
         };

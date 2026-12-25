@@ -20,7 +20,7 @@ mod permissions;
 mod surroundings;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,7 +35,7 @@ use servo_agent_core::connection::{
 use servo_agent_core::{
     Children, Closer, DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor,
     Permissions, PermissionsConfig, Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT,
-    Session, SessionSettings, Shell, ShellSettings, StoredLog, render,
+    Session, SessionSettings, Shell, ShellSettings, StoredLog, Strangers, render,
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
@@ -44,30 +44,38 @@ use servo_agent_sdk::protocol::connection::{
     TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult, BackgroundProcesses,
-    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, BoxStream,
-    ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, Event, EventPayload, ForkOpts, Forked,
-    FrontendHost, FrontendServices, ListFilter, Listing, ModelDelta, ModelRequest, Moment,
-    NewSession, NoticeKind, Opened, Page, PageRow, PickItem, PickResult, Presentation,
-    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv,
-    Provider, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningInfo, RegisteredHook,
-    Result, ResumeOpts, Role, SandboxPosture, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionId, SessionOps, SessionRef, SessionSurfaces, Sessions,
-    SlashCommand, SlashCommandEntry, Spawned, StatusContribution, StreamItem, SwitchTo, Switched,
-    TextDelta, TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
+    AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult,
+    BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeListener, BoxStream, ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, Event,
+    EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing,
+    ModelDelta, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PageRow, PickItem,
+    PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply, QueueId, QueuedInput,
+    ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionOps,
+    SessionRef, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned,
+    StatusContribution, StreamItem, SwitchTo, Switched, TextDelta, TransientPayload, TurnReason,
+    Warning, WatchFrom, WireRequest,
 };
 use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply, tool_call_reply};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
 };
+use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
 
+#[path = "connection/limits.rs"]
+mod limits;
 #[path = "connection/remote.rs"]
 mod remote;
 #[path = "connection/remote_agents.rs"]
 mod remote_agents;
 #[path = "connection/remote_commands.rs"]
 mod remote_commands;
+#[path = "connection/remote_interrupts.rs"]
+mod remote_interrupts;
+#[path = "connection/remote_order.rs"]
+mod remote_order;
 #[path = "connection/remote_permissions.rs"]
 mod remote_permissions;
 #[path = "connection/scripted.rs"]
@@ -180,6 +188,7 @@ struct Hosted {
     efforts: Vec<String>,
     /// What says which model and effort it is on now.
     log: Arc<RecordingSink>,
+    listing: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Hosted {
@@ -242,6 +251,11 @@ impl SessionOps for Hosted {
         }
         self.names.lock().unwrap().push(title.to_owned());
         Ok(())
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        let _held = self.listing.lock().await;
+        Ok(Vec::new())
     }
 }
 
@@ -360,17 +374,36 @@ impl SessionSurfaces for Owner {
     }
 }
 
+/// The log of a session on a disk that a test can fill.
+struct Disk {
+    log: Arc<RecordingSink>,
+    full: Arc<AtomicBool>,
+}
+
+impl EventSink for Disk {
+    fn write(&self, event: Event) -> std::io::Result<()> {
+        if self.full.load(Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        self.log.write(event)
+    }
+}
+
 /// A session, and the host's end of any number of connections to it.
 struct Host {
     cwd: PathBuf,
     server: Server,
     model: Arc<Model>,
     sink: Arc<RecordingSink>,
+    /// Set by a test when nothing more fits in the log.
+    disk_full: Arc<AtomicBool>,
     session: Arc<dyn SessionHandle>,
     blobs: Arc<MemoryBlobs>,
     jobs: Arc<Jobs>,
     /// What it was called, one after the other.
     names: Arc<Mutex<Vec<String>>>,
+    /// Held by a test for as long as the agents cannot be listed.
+    listing: Arc<tokio::sync::Mutex<()>>,
     owner: Arc<Owner>,
 }
 
@@ -415,8 +448,13 @@ impl Host {
         settings.hooks = contributed.hooks;
         let patient = ("slow".to_owned(), Duration::from_secs(60));
         settings.hook_timeouts = [patient].into();
+        let disk_full = Arc::<AtomicBool>::default();
+        let disk = Disk {
+            log: Arc::clone(&sink),
+            full: Arc::clone(&disk_full),
+        };
         let fanout = Fanout::new(
-            Arc::clone(&sink) as Arc<dyn EventSink>,
+            Arc::new(disk),
             Arc::new(DiscardEvents),
             FANOUT_CAPACITY,
             log.clone(),
@@ -439,12 +477,14 @@ impl Host {
         };
         let jobs = Arc::new(Jobs::default());
         let names = Arc::<Mutex<Vec<String>>>::default();
+        let listing = Arc::<tokio::sync::Mutex<()>>::default();
         let hosted = Arc::new(Hosted {
             cwd: cwd.clone(),
             jobs: Arc::clone(&jobs),
             names: Arc::clone(&names),
             efforts: efforts.iter().map(ToString::to_string).collect(),
             log: Arc::clone(&sink),
+            listing: Arc::clone(&listing),
         });
         session.share_context(&servo_agent_core::SharedContext::default());
         session.set_slash_commands(contributed.commands.clone());
@@ -469,10 +509,12 @@ impl Host {
             server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
             model,
             sink,
+            disk_full,
             session: started.session,
             blobs,
             jobs,
             names,
+            listing,
             owner,
         }
     }
@@ -1544,6 +1586,24 @@ async fn what_a_call_changed_is_told_before_its_answer() {
     }
 }
 
+/// The events that follow the moment go out after the answer, and what is read later than
+/// the moment can be ahead of them.
+#[tokio::test(start_paused = true)]
+async fn what_changed_since_is_told_after_the_answer_that_opens_a_session() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    let state = raw.message().await.expect("it says what surrounds it");
+    assert_eq!(state["method"], "state", "{state}");
+    host.jobs.run("4");
+    raw.write(r#"{"jsonrpc":"2.0","id":2,"method":"open","params":{}}"#)
+        .await;
+    let answer = raw.message().await.expect("the host answers");
+    assert_eq!(answer["id"], 2, "{answer}");
+    let state = raw.message().await.expect("the host goes on");
+    assert_eq!(state["params"]["jobs"], serde_json::json!(["4"]), "{state}");
+}
+
 /// The answer waits with the events that go before it, for as long as the client does
 /// not read them.
 #[tokio::test]
@@ -2464,13 +2524,19 @@ async fn what_plugins_draw_is_told_when_it_changes() {
 
 // The socket.
 
+/// A folder of a test's own that nobody else can look into.
+fn private_folder() -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = tempdir();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    folder
+}
+
 #[tokio::test]
 async fn clients_connect_over_a_private_socket_until_the_session_ends() {
     use std::os::unix::fs::PermissionsExt as _;
     let host = Host::start();
-    let folder = tempdir();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let path = folder.join("s.sock");
+    let path = private_folder().join("s.sock");
     let listener = host.server.listen(&path).expect("it listens");
     assert_eq!(listener.path(), path);
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
@@ -2489,6 +2555,51 @@ async fn clients_connect_over_a_private_socket_until_the_session_ends() {
     drop(second);
     let gone = Client::connect(&path, hello()).await;
     assert!(matches!(&gone, Err(Error::Other(why)) if why.contains("could not be reached")));
+}
+
+/// The folder keeps other users out, but its mode can be changed under a host that runs.
+#[tokio::test]
+async fn a_client_of_another_user_is_not_served() {
+    let host = Host::start();
+    let path = private_folder().join("s.sock");
+    let listener = host.server.listen(&path).expect("it listens");
+    tokio::spawn(listener.serve());
+    let greeting = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "hello",
+        "params": Hello::new(ClientKind::Surface, "1.2.3"),
+    });
+    let greet = async || {
+        let mut stream = BufReader::new(UnixStream::connect(&path).await.expect("it connects"));
+        // It can have been let go before it has said a word.
+        let _ = stream.write_all(format!("{greeting}\n").as_bytes()).await;
+        let mut said = String::new();
+        let _ = soon("it is answered or let go", stream.read_line(&mut said)).await;
+        said
+    };
+
+    let strangers = Strangers::expected();
+    assert_eq!(greet().await, "");
+    drop(strangers);
+    assert!(greet().await.contains("session_id"));
+}
+
+/// It would be told whatever the person types, and could show them what it likes.
+#[tokio::test]
+async fn a_host_of_another_user_is_told_nothing() {
+    let path = private_folder().join("s.sock");
+    let listener = UnixListener::bind(&path).expect("it listens");
+    let hello = Hello::new(ClientKind::Surface, "1.2.3");
+
+    let _strangers = Strangers::expected();
+    let refused = soon("it is refused", Client::connect(&path, hello)).await;
+    assert!(
+        matches!(&refused, Err(Error::Other(why)) if why.contains("belongs to another user")),
+        "{refused:?}"
+    );
+    let (mut stream, _) = listener.accept().await.expect("it connected");
+    let mut said = String::new();
+    let _ = soon("it has left", stream.read_to_string(&mut said)).await;
+    assert_eq!(said, "");
 }
 
 #[tokio::test]

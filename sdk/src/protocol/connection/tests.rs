@@ -9,7 +9,7 @@ use crate::protocol::{
 };
 use crate::{
     AgentInfo, AgentLoad, AgentSent, AgentState, Completion, PagePart, PageRow, PermissionEntry,
-    PermissionModeSource, Role, StoredSession,
+    PermissionModeSource, ProjectMode, Role, StoredSession,
 };
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
@@ -301,7 +301,10 @@ fn a_state_says_what_decides_the_commands() {
     let report = PermissionReport {
         mode: PermissionMode::Manual,
         mode_source: PermissionModeSource::Config("~/.servo/config.json".to_owned()),
-        project_mode: Some((PermissionMode::Manual, ".servo/config.json".to_owned())),
+        project_mode: Some(ProjectMode::new(
+            PermissionMode::Manual,
+            ".servo/config.json",
+        )),
         entries: vec![PermissionEntry::new(
             PermissionPattern::command("git push"),
             PermissionVerdict::Ask,
@@ -316,7 +319,7 @@ fn a_state_says_what_decides_the_commands() {
         json!({"permissions": {
             "mode": "manual",
             "mode_source": {"config": "~/.servo/config.json"},
-            "project_mode": ["manual", ".servo/config.json"],
+            "project_mode": {"mode": "manual", "file": ".servo/config.json"},
             "entries": [{
                 "pattern": {"kind": "command", "pattern": "git push"},
                 "verdict": "ask", "source": "-c",

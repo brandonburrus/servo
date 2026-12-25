@@ -245,6 +245,18 @@ pub(crate) enum Lane {
     /// its own is ordered whatever it was pushed as: its pieces would hold up the quick
     /// ones behind it.
     Quick,
+    /// Written behind every ordered message before it but those that go in pieces: it
+    /// goes ahead of the first such one.
+    PastLong,
+}
+
+/// Where a message was queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pushed {
+    /// Larger than that of every message pushed before it.
+    pub(crate) number: u64,
+    /// The first message in pieces that it went ahead of, if there was one.
+    pub(crate) passed: Option<u64>,
 }
 
 /// The messages waiting to be written to one connection.
@@ -282,6 +294,13 @@ struct Message {
     sent: usize,
 }
 
+impl Message {
+    /// Whether it goes in pieces.
+    fn is_long(&self) -> bool {
+        self.json.len() > PIECE_SIZE
+    }
+}
+
 /// What one line holds.
 enum Line {
     Message(String),
@@ -300,7 +319,7 @@ impl Queue {
             &mut self.quick
         };
         let mut message = lane.pop_front()?;
-        if message.json.len() <= PIECE_SIZE {
+        if !message.is_long() {
             self.waiting -= message.json.len();
             return Some(Line::Message(message.json));
         }
@@ -323,32 +342,38 @@ impl Outbound {
         }
     }
 
-    /// Queue one message, given as its JSON with no line break in it. Once closed,
-    /// it is dropped.
-    pub(crate) fn push(&self, lane: Lane, message: String) {
+    /// Queue one message, given as its JSON with no line break in it. Once closed, it is
+    /// dropped.
+    pub(crate) fn push(&self, lane: Lane, json: String) -> Pushed {
         let mut queue = self.queue();
-        if queue.closed {
-            return;
-        }
-        let lane = if message.len() > PIECE_SIZE {
-            Lane::Ordered
-        } else {
-            lane
-        };
         let number = queue.next_number;
+        if queue.closed {
+            return Pushed {
+                number,
+                passed: None,
+            };
+        }
         queue.next_number += 1;
-        queue.waiting += message.len();
+        queue.waiting += json.len();
         let message = Message {
             number,
-            json: message,
+            json,
             sent: 0,
         };
+        let mut passed = None;
         match lane {
-            Lane::Ordered => queue.ordered.push_back(message),
-            Lane::Quick => queue.quick.push_back(message),
+            Lane::Quick if !message.is_long() => queue.quick.push_back(message),
+            Lane::PastLong if !message.is_long() => {
+                let long = queue.ordered.iter().position(Message::is_long);
+                passed = long.map(|at| queue.ordered[at].number);
+                let at = long.unwrap_or(queue.ordered.len());
+                queue.ordered.insert(at, message);
+            }
+            _ => queue.ordered.push_back(message),
         }
         drop(queue);
         self.shared.filled.notify_one();
+        Pushed { number, passed }
     }
 
     /// The bytes queued and not yet handed to the writer.

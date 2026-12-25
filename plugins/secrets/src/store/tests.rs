@@ -726,6 +726,114 @@ fn reads_that_queue_in_one_process_are_all_given_up_on_together() {
     assert!(waited < patience * 4, "one after another: {waited:?}");
 }
 
+/// It is for somebody who has left, and whoever has the keychain can keep it for hours.
+#[test]
+fn a_read_that_waits_for_its_turn_is_given_up_when_nobody_needs_it() {
+    let (dir, store) = store();
+    let held = hold_the_lock(dir.path());
+    let reading = beside(&store, |store| store.get("provider/openai").map(drop));
+    assert!(announced(&store), "it waits without a word");
+
+    let given_up = store
+        .waiting
+        .give_up_during(|| reading.recv_timeout(FOREVER));
+
+    let refused = given_up.expect("it still waits").unwrap_err();
+    assert!(refused.to_string().contains("given up"), "{refused}");
+    assert!(!store.waiting_for_user(), "it no longer waits");
+    drop(held);
+    assert_eq!(store.get("provider/openai").unwrap(), None, "reads go on");
+}
+
+/// Nothing can call off a prompt, so it is left behind and the read of it is not waited for.
+#[test]
+fn a_read_at_the_prompt_is_given_up_when_nobody_needs_it() {
+    let dir = tempdir().unwrap();
+    let (prompt, answered) = std::sync::mpsc::channel::<()>();
+    let backend = Arc::new(Prompting(Mutex::new(answered)));
+    let store = KeychainStore::new(backend, dir.path().join("secrets-index.json"));
+    let reading = beside(&store, |store| store.get("provider/openai").map(drop));
+    assert!(announced(&store), "it waits without a word");
+
+    let given_up = store
+        .waiting
+        .give_up_during(|| reading.recv_timeout(FOREVER));
+
+    let refused = given_up.expect("it still waits").unwrap_err();
+    assert!(refused.to_string().contains("given up"), "{refused}");
+    assert!(!store.waiting_for_user(), "it no longer waits");
+    drop(prompt);
+}
+
+/// A keychain that asks the person before it answers, until the other end is dropped.
+#[derive(Debug)]
+struct Prompting(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl SecretBackend for Prompting {
+    fn get(&self, _: &str) -> keyring_core::Result<Option<String>> {
+        let _ = self.0.lock().unwrap().recv();
+        Ok(None)
+    }
+
+    fn set(&self, _: &str, _: &str) -> keyring_core::Result<()> {
+        panic!("the test only reads")
+    }
+
+    fn remove(&self, _: &str) -> keyring_core::Result<bool> {
+        panic!("the test only reads")
+    }
+}
+
+/// A login that was made, or a key that was typed in, is lost if it is not kept.
+#[test]
+fn a_change_that_waits_for_its_turn_is_never_given_up() {
+    let (dir, store) = store();
+    store.set("mcp/old", &SecretValue::new("sk-old")).unwrap();
+    let held = hold_the_lock(dir.path());
+    let new = |store: &KeychainStore| store.set("mcp/new", &SecretValue::new("sk-new"));
+    let changes = [
+        beside(&store, new),
+        beside(&store, |store| store.remove("mcp/old").map(drop)),
+    ];
+    assert!(announced(&store), "they wait without a word");
+
+    store.waiting.give_up_during(|| {
+        for change in &changes {
+            let waits = change.recv_timeout(Duration::from_millis(100)).is_err();
+            assert!(waits, "it was given up");
+        }
+        drop(held);
+        for change in &changes {
+            change.recv_timeout(FOREVER).unwrap().unwrap();
+        }
+    });
+    assert_eq!(names(&store), ["mcp/new"]);
+}
+
+#[test]
+fn a_read_that_does_not_have_to_wait_is_never_given_up() {
+    let (_dir, store) = store();
+    store
+        .set("provider/openai", &SecretValue::new("sk-free"))
+        .unwrap();
+    let read = store
+        .waiting
+        .give_up_during(|| store.get("provider/openai"));
+    assert_eq!(read.unwrap().unwrap().expose_secret(), "sk-free");
+}
+
+/// The index is replaced as a whole, so it can be read while somebody changes it.
+#[test]
+fn listing_waits_for_nobody() {
+    let (dir, store) = store();
+    store
+        .set("provider/openai", &SecretValue::new("sk-listed"))
+        .unwrap();
+    let _held = hold_the_lock(dir.path());
+    let listed = beside(&store, names).recv_timeout(Duration::from_secs(2));
+    assert_eq!(listed.expect("it waits"), ["provider/openai"]);
+}
+
 #[test]
 fn a_failed_or_panicking_backend_operation_clears_the_wait() {
     struct Failing;
@@ -1075,12 +1183,18 @@ fn an_unusable_index_location_is_reported_with_its_path() {
     let occupied = dir.path().join("occupied.json");
     fs::create_dir(&occupied).unwrap();
 
-    for (path, problem) in [
-        (file.join("secrets-index.json"), "could not be created"),
-        (occupied, "could not be read"),
-    ] {
-        let store = KeychainStore::new(Arc::new(MemoryBackend::new()), path.clone());
-        let error = store.list().unwrap_err().to_string();
+    let listed = |store: &KeychainStore| store.list().map(drop);
+    let read = |store: &KeychainStore| store.get("provider/openai").map(drop);
+    type Operation<'a> = &'a dyn Fn(&KeychainStore) -> Result<()>;
+    let nowhere = file.join("secrets-index.json");
+    let cases: [(&Path, Operation<'_>, &str); 3] = [
+        (&nowhere, &listed, "could not be read"),
+        (&nowhere, &read, "could not be created"),
+        (&occupied, &listed, "could not be read"),
+    ];
+    for (path, operation, problem) in cases {
+        let store = KeychainStore::new(Arc::new(MemoryBackend::new()), path.to_owned());
+        let error = operation(&store).unwrap_err().to_string();
         assert!(error.contains(problem), "{error}");
         assert!(error.contains(&path.display().to_string()), "{error}");
     }

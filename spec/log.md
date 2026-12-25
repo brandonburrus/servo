@@ -60,6 +60,25 @@
   [read beside the loop](DESIGN.md#page).
 - The reason a plugin's hook gives for a stop is [redacted](tech/plugin-system.md) before it is logged or shown, like the
   rest of the log. So are its hint, the error of a fault, and what a plugin says with `warn`, `notice`, and `progress`.
+- An [interrupt over a connection](tech/protocols.md#session-connection) reaches every message sent before it, as it does in one
+  process: those that still upload their files, and those that go in pieces, too. It still waits for none of them.
+- What changed in `state` while a client opens a session is [told after the events](tech/protocols.md#session-connection) that
+  led to it, no longer with the answer to `open`. A client that saw a turn end in between showed it without its reply.
+- A session whose log cannot be written says [no more events](tech/protocols.md#session-connection), so a client takes the end of
+  a turn from `state` alone then. It waited forever for a turn that a job had started.
+- Listing the [stored secrets](tech/surfaces.md) waits for nobody. The names are read from a file that is only ever
+  replaced as a whole, so no lock is needed to read it.
+- Servo does not stay for the [keychain](tech/quality.md#failure-modes) when it ends. A read of a secret that still
+  waits, for another Servo or at the system's own prompt, is given up. A change of one, like everything else that is
+  being written, is still seen through, and `servo run` then says so and ends at a second signal.
+- A host that was killed leaves its [sockets](tech/detached-sessions.md#finding-and-starting-a-host), and the next
+  host that starts clears them. All sockets of a process now share the first part of their name.
+- A [client that misbehaves](tech/protocols.md#session-connection) has limits: 256 calls that wait for their answers,
+  and 4 KiB for the reason to refuse a command. When a session ends, whatever a client still waits for shares one
+  deadline of 5 seconds, so it hears of the ending rather than taking its host for lost.
+- The mode a project asks for is an [object with names](tech/protocols.md#session-connection) in what a host tells of
+  its permissions, `{mode, file}` in place of an array of two, which could never gain a field. In the SDK it is
+  `ProjectMode`.
 
 ## 2026-12-24
 

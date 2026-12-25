@@ -8,11 +8,8 @@
 //! surface finds what it asked for as soon as it is told that it has it.
 
 use std::fmt;
-use std::future::poll_fn;
 use std::path::PathBuf;
-use std::pin::pin;
 use std::sync::{Arc, Weak};
-use std::task::Poll;
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -34,19 +31,21 @@ use servo_agent_sdk::{
     SlashCommandEntry, Spawned, Standing, StatusContribution, StreamItem, TurnId, TurnOutcome,
     TurnReason, WarnParams, WatchFrom, Watched,
 };
-use tokio::sync::{Mutex, MutexGuard, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinHandle;
 
-use super::client::{Client, Connected, FromHost, HostSaid, lost};
+use super::client::{Called, Client, Connected, FromHost, HostSaid, lane_of, lost};
 use crate::events::Fanout;
 
 mod agents;
+mod interrupt;
 mod jobs;
 mod log;
 mod prompt;
 mod slash;
 
 use agents::{Agent, Agents, Told};
+use interrupt::Given;
 use log::Log;
 use prompt::Drawn;
 use slash::Slash;
@@ -68,7 +67,7 @@ pub struct RemoteSession {
     seen: Arc<watch::Sender<Seen>>,
     /// Held by each message until it is on its way to the host. Its files go first, and the
     /// next message must not overtake it meanwhile.
-    turnstile: Mutex<()>,
+    turnstile: Arc<Mutex<()>>,
     following: JoinHandle<()>,
 }
 
@@ -87,6 +86,11 @@ struct Seen {
     taken: u64,
     /// How many messages are on their way.
     sending: u32,
+    /// The messages the host was given and has not answered.
+    given: Vec<Arc<Given>>,
+    /// Whether the host took a message and has told of no turn since. That message is in
+    /// the turn it starts next.
+    starting: bool,
     /// Whether the connection has ended, and everything that came over it was taken.
     over: bool,
 }
@@ -116,6 +120,12 @@ impl Seen {
                 .is_none_or(|last| last.turn_id != turn.turn_id)
         {
             let text = reply_of(fanout, &turn.turn_id).unwrap_or_default();
+            // The host tells the events before the state they led to, so there are none of
+            // this turn, and there will be none of any other: its log has failed. The last
+            // turn they told of is over too.
+            if !told_end_of(fanout, &turn.turn_id) {
+                self.turn = None;
+            }
             let outcome = TurnOutcome::new(turn.turn_id.clone(), turn.reason, text);
             self.last = Some(Arc::new(match &turn.stopped_by {
                 Some(plugin) => outcome.with_stopped_by(plugin.clone()),
@@ -124,6 +134,7 @@ impl Seen {
         }
         self.commands += u64::from(change.commands.is_some());
         self.state.merge(change);
+        self.starting &= self.phase() == Some(Phase::Working);
     }
 }
 
@@ -204,7 +215,7 @@ impl RemoteSession {
             slash,
             drawn: Drawn::default(),
             seen,
-            turnstile: Mutex::new(()),
+            turnstile: Arc::default(),
             following,
         }))
     }
@@ -268,25 +279,34 @@ impl RemoteSession {
 
     /// Call the host, and return once what it said before its answer has been taken.
     async fn call<C: Call>(&self, call: C) -> Result<C::Reply> {
-        let (place, reply) = self.client.call_in_place(call).await?;
+        self.answered(self.client.begin(call, lane_of::<C>())?)
+            .await
+    }
+
+    async fn answered<C: Call>(&self, called: Called<C>) -> Result<C::Reply> {
+        let (place, reply) = called.answered().await?;
         let mut seen = self.seen.subscribe();
         let _ = seen.wait_for(|seen| seen.over || seen.taken >= place).await;
         Ok(reply)
     }
 
     /// Call the host with a message, and let the next one go once this one is on its way.
+    /// `turn` says which turn an answer names.
     ///
     /// The host keeps them in order from there, and can take minutes to answer while it
     /// waits for the provider's key. An interrupt has to find all of them there.
-    async fn hand_over<C: Call>(&self, first: MutexGuard<'_, ()>, message: C) -> Result<C::Reply> {
-        let mut call = pin!(self.call(message));
-        // A call is written when it is first looked at.
-        let answered = poll_fn(|context| Poll::Ready(call.as_mut().poll(context))).await;
+    async fn hand_over<C: Call>(
+        &self,
+        first: OwnedMutexGuard<()>,
+        message: C,
+        turn: impl Fn(&C::Reply) -> &TurnId,
+    ) -> Result<C::Reply> {
+        let called = self.client.begin(message, lane_of::<C>())?;
+        let mut given = interrupt::Giving::of(&self.seen, called.pushed.number);
         drop(first);
-        match answered {
-            Poll::Ready(reply) => reply,
-            Poll::Pending => call.await,
-        }
+        let reply = self.answered(called).await?;
+        given.taken_in(turn(&reply));
+        Ok(reply)
     }
 
     /// Read something of what the host said last.
@@ -360,6 +380,7 @@ async fn follow(
             if let Some(change) = change {
                 seen.merge(change, &fanout);
             }
+            seen.starting &= turn.is_none();
             seen.turn = turn.or_else(|| seen.turn.take());
             seen.taken += 1;
         });
@@ -382,6 +403,15 @@ fn warning(warned: WarnParams) -> Event {
     let mut event = Event::committed(0, String::new(), payload);
     event.stamp = None;
     event
+}
+
+/// Whether the events tell that `turn` has ended.
+fn told_end_of(fanout: &Fanout, turn: &TurnId) -> bool {
+    let ended = |payload: &EventPayload| match payload {
+        EventPayload::TurnFinished { turn_id, .. } => (turn_id == turn).then_some(()),
+        _ => None,
+    };
+    fanout.newest(ended).is_some()
 }
 
 /// What the model said last in `turn`, which has ended.
@@ -559,23 +589,26 @@ impl SessionDriver for RemoteSession {
 
     async fn send(&self, input: Input) -> Result<TurnId> {
         let _sending = self.sending();
-        let first = self.turnstile.lock().await;
+        let first = Arc::clone(&self.turnstile).lock_owned().await;
         let files = self.upload(input.attachments).await?;
         let sent = SendInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
             .with_front(input.front);
-        Ok(self.hand_over(first, sent).await?.turn_id)
+        let sent = self.hand_over(first, sent, |sent| &sent.turn_id).await?;
+        Ok(sent.turn_id)
     }
 
     async fn steer(&self, input: Input) -> Result<Delivery> {
         let _sending = self.sending();
-        let first = self.turnstile.lock().await;
+        let first = Arc::clone(&self.turnstile).lock_owned().await;
         let files = self.upload(input.attachments).await?;
         let steered = SteerInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand);
-        let steered = self.hand_over(first, steered).await?;
+        let steered = self
+            .hand_over(first, steered, |steered| &steered.turn_id)
+            .await?;
         match steered.delivery {
             DeliveryKind::Steered => Ok(Delivery::Steered(steered.turn_id)),
             DeliveryKind::Queued => Ok(Delivery::Queued(steered.turn_id)),
@@ -672,9 +705,10 @@ impl SessionDriver for RemoteSession {
 
     async fn send_unsent(&self, id: &QueueId) -> Result<TurnId> {
         let _sending = self.sending();
-        let first = self.turnstile.lock().await;
+        let first = Arc::clone(&self.turnstile).lock_owned().await;
         let sent = SendUnsent::new(id.clone());
-        Ok(self.hand_over(first, sent).await?.turn_id)
+        let sent = self.hand_over(first, sent, |sent| &sent.turn_id).await?;
+        Ok(sent.turn_id)
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
@@ -683,7 +717,7 @@ impl SessionDriver for RemoteSession {
     }
 
     async fn interrupt(&self) -> Result<()> {
-        self.call(Interrupt::default()).await.map(drop)
+        self.interrupt_as(Interrupt::default()).await
     }
 
     async fn wait_idle(&self) -> Result<TurnOutcome> {

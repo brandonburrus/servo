@@ -5,6 +5,7 @@
 //! locked under another name first, so that under its own name it is always whole and
 //! held, and is replaced rather than changed.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
@@ -17,7 +18,7 @@ use servo_agent_sdk::{RUN_DIR, SessionId};
 use super::record::{HOST_SCHEMA, HostRecord, LINE_CHARS, Undecoded, one_line};
 use super::{lock_at, temp_beside, temp_target};
 use crate::durable;
-use crate::socket::check_private_dir;
+use crate::socket::{self, check_private_dir};
 use crate::store::{ensure_private_dir, is_at};
 
 /// The host files, below the runtime folder of Servo's home.
@@ -89,6 +90,7 @@ impl std::error::Error for HostError {
 /// The files of every host under one Servo home.
 #[derive(Clone, Debug)]
 pub struct HostFiles {
+    servo_home: PathBuf,
     dir: PathBuf,
 }
 
@@ -105,6 +107,7 @@ impl HostFiles {
     #[must_use]
     pub fn new(servo_home: &Path) -> Self {
         Self {
+            servo_home: servo_home.to_path_buf(),
             dir: servo_home.join(RUN_DIR).join(HOSTS_DIR),
         }
     }
@@ -116,6 +119,8 @@ impl HostFiles {
     /// file that is already there was left by one that is gone, and is replaced.
     pub fn publish(&self, record: &HostRecord) -> Result<HostFile, HostError> {
         let path = self.path(&record.session)?;
+        // Before the file of the last host, which says where its sockets are, is replaced.
+        self.clear_sockets();
         let lock = write(&path, record)?;
         // Only after the write has made sure that the folder is this home's own.
         self.clear_leftovers();
@@ -143,20 +148,7 @@ impl HostFiles {
     /// does not keep the others from being found.
     pub fn list(&self) -> Result<HostList, HostError> {
         let mut list = HostList::default();
-        if !self.has_folder()? {
-            return Ok(list);
-        }
-        let failed = |error| HostError::io(&self.dir, error);
-        for entry in fs::read_dir(&self.dir).map_err(failed)? {
-            let name = entry.map_err(failed)?.file_name();
-            let Some(session) = name
-                .to_str()
-                .and_then(|name| name.strip_suffix(SUFFIX))
-                .filter(|session| is_plain(session))
-                .map(SessionId::from)
-            else {
-                continue;
-            };
+        for session in self.sessions()? {
             match self.find(&session) {
                 Ok(host) => list.hosts.extend(host),
                 Err(error) => list.unreadable.push((session, error)),
@@ -167,6 +159,21 @@ impl HostFiles {
         Ok(list)
     }
 
+    /// The sessions that have a file, whether or not their host still runs.
+    fn sessions(&self) -> Result<Vec<SessionId>, HostError> {
+        if !self.has_folder()? {
+            return Ok(Vec::new());
+        }
+        let failed = |error| HostError::io(&self.dir, error);
+        let mut sessions = Vec::new();
+        for entry in fs::read_dir(&self.dir).map_err(failed)? {
+            let name = entry.map_err(failed)?.file_name();
+            let named = name.to_str().and_then(|name| name.strip_suffix(SUFFIX));
+            sessions.extend(named.filter(|id| is_plain(id)).map(SessionId::from));
+        }
+        Ok(sessions)
+    }
+
     /// Whether there is a folder to look into, which there is once a host has run. One that
     /// others can reach is an error: what is in it could be theirs.
     fn has_folder(&self) -> Result<bool, HostError> {
@@ -175,6 +182,36 @@ impl HostFiles {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(HostError::io(&self.dir, error)),
         }
+    }
+
+    /// Remove the sockets of every host that was killed. One that ends by itself has removed
+    /// its own.
+    ///
+    /// A host listens before it has a file, so a socket is taken away only when the file of
+    /// a host that is gone names its process.
+    fn clear_sockets(&self) {
+        let Ok(sessions) = self.sessions() else {
+            return;
+        };
+        let left = sessions.iter().filter_map(|session| {
+            let path = self.path(session).ok()?;
+            socket::owner(&left_behind(&path, session)?.socket).map(str::to_owned)
+        });
+        let mut gone: BTreeSet<String> = left.collect();
+        if gone.is_empty() {
+            return;
+        }
+        // Looked for after that: a host whose session got another id says so in the file of
+        // that one before it lets go of the first.
+        let Ok(running) = self.list() else {
+            return;
+        };
+        for host in &running.hosts {
+            if let Some(process) = socket::owner(&host.socket) {
+                gone.remove(process);
+            }
+        }
+        socket::remove_sockets_of(&gone, &self.servo_home);
     }
 
     /// Remove what a host that crashed while it wrote its file left behind.
@@ -322,7 +359,7 @@ fn look(path: &Path, session: &SessionId) -> Result<Option<HostRecord>, HostErro
             // A host that ends removes its file a moment before it lets the lock go.
             Err((file, Errno::EWOULDBLOCK)) => {
                 if is_at(&file, path).map_err(failed)?.is_some() {
-                    return read(file, path, session).map(Some);
+                    return read(&file, path, session).map(Some);
                 }
             }
             Err((_, error)) => return Err(failed(error.into())),
@@ -330,8 +367,18 @@ fn look(path: &Path, session: &SessionId) -> Result<Option<HostRecord>, HostErro
     }
 }
 
+/// What a host of `session` that is gone said in the file it left at `path`, if one did.
+fn left_behind(path: &Path, session: &SessionId) -> Option<HostRecord> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    let file = durable::open_private(path, &mut options).ok()?;
+    // Shared, as in every look.
+    let free = lock_at(file, path, FlockArg::LockSharedNonblock).ok()??;
+    read(&free, path, session).ok()
+}
+
 /// What `file`, opened at `path`, says about the host of `session`.
-fn read(file: File, path: &Path, session: &SessionId) -> Result<HostRecord, HostError> {
+fn read(file: &File, path: &Path, session: &SessionId) -> Result<HostRecord, HostError> {
     let mut content = Vec::new();
     file.take(MAX_BYTES)
         .read_to_end(&mut content)

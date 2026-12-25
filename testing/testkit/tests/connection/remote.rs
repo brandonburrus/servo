@@ -9,8 +9,8 @@ use super::*;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::{ModelChoice, Providers, ReasoningProfile};
 use servo_agent_sdk::{
-    Attachment, CommittedPayload, Delivery, EventStream, HistoryPage, Input, ModelInfo,
-    PermissionAnswer, PermissionMode, SessionDriver as _, mention_block,
+    Attachment, BackgroundWakeEvent, CommittedPayload, Delivery, EventStream, HistoryPage, Input,
+    ModelInfo, PermissionAnswer, PermissionMode, SessionDriver as _, mention_block,
 };
 
 /// A remote session on `host`, and the host's end of its connection.
@@ -563,6 +563,49 @@ async fn a_message_that_two_clients_take_goes_to_one_of_them() {
     soon("the turn ends", one.wait_idle()).await.unwrap();
     let log = one.history(u64::MAX, 100).await.unwrap();
     assert_eq!(names::said(&log.events), ["go"]);
+}
+
+/// Once a write fails the session records nothing more, and so tells no event of the turns
+/// that follow. They end all the same.
+#[tokio::test]
+async fn a_session_whose_log_failed_is_idle_when_its_turns_are_over() {
+    for in_a_turn in [false, true] {
+        let host = Host::start();
+        let (session, _left) = joined(&host).await;
+        session.send("go".into()).await.expect("it is taken");
+        host.model.reply(0).await;
+        if !in_a_turn {
+            host.model.say(0, "yes").await;
+            soon("the turn ends", session.wait_idle()).await.unwrap();
+        }
+        host.disk_full.store(true, Ordering::SeqCst);
+        if in_a_turn {
+            host.model.say(0, "yes").await;
+            soon("the turn ends", session.wait_idle()).await.unwrap();
+        }
+        let first = host
+            .session
+            .activity()
+            .last
+            .expect("it ended")
+            .turn_id
+            .clone();
+        host.owner
+            .closer
+            .wake(&BackgroundWakeEvent::new(Vec::new()));
+        let theirs = || {
+            host.session
+                .activity()
+                .last
+                .map(|last| last.turn_id.clone())
+        };
+        eventually("another turn is over", || theirs() != Some(first.clone())).await;
+        let ours = || session.activity().last.map(|last| last.turn_id.clone());
+        eventually("that is told", || ours() == theirs()).await;
+        let last = soon("it is idle", session.wait_idle()).await.unwrap();
+        assert_eq!(Some(last.turn_id), theirs());
+        assert!(!session.activity().busy);
+    }
 }
 
 /// Only the surface knows which names the person typed, and only the host has the files.

@@ -22,6 +22,23 @@ pub(crate) fn hold(path: &Path) -> Flock<File> {
     Flock::lock(file, FlockArg::LockExclusiveNonblock).expect("a free lock")
 }
 
+/// What `write` fails with when its lock is held for good: after ten seconds, since somebody
+/// waits for it, and no sooner, since others may be ahead of it.
+pub(crate) fn given_up<T, E>(write: impl FnOnce() -> Result<T, E> + Send + 'static) -> E
+where
+    T: Send + 'static,
+    E: Send + 'static,
+{
+    let began = Instant::now();
+    let (done, answer) = mpsc::channel();
+    std::thread::spawn(move || done.send(write().map(drop)));
+    let written = answer.recv_timeout(Duration::from_secs(20));
+    let refused = written.expect("it still waits").expect_err("still held");
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_secs(10), "it waited {waited:?}");
+    refused
+}
+
 #[test]
 fn atomic_write_replaces_contents_and_leaves_no_temp() {
     let dir = tempfile::tempdir().expect("temp dir");

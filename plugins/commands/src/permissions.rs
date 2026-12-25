@@ -110,15 +110,15 @@ async fn choose(
         mode.as_str()
     );
     if let Ok(PermissionReport {
-        project_mode: Some((asked, file)),
+        project_mode: Some(project),
         ..
     }) = session.permissions().await
     {
         let _ = write!(
             said,
             "\n\nThe project asks for `{}` in {}",
-            asked.as_str(),
-            plain(&file)
+            project.mode.as_str(),
+            plain(&project.file)
         );
     }
     Ok(said)
@@ -202,8 +202,8 @@ fn report_markdown(report: &PermissionReport) -> String {
     let mut row = |name: &str, value: &str| {
         let _ = writeln!(text, "| {name} | {value} |");
     };
-    if let Some((mode, file)) = &report.project_mode {
-        let asked = format!("`{}`, in {}", mode.as_str(), cell(file));
+    if let Some(project) = &report.project_mode {
+        let asked = format!("`{}`, in {}", project.mode.as_str(), cell(&project.file));
         row("The project asks for", &asked);
     }
     if report.entries.is_empty() {

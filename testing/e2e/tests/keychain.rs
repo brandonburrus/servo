@@ -5,7 +5,7 @@
 
 use std::fs::File;
 use std::path::PathBuf;
-use std::process::{Child, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 
 use serde_json::json;
 use servo_agent_e2e::common::agents::{says, wait_until};
@@ -59,9 +59,20 @@ impl Behind {
         std::fs::read_to_string(self.file(name)).expect("what it printed")
     }
 
-    /// Run `args` until they say that they wait, let go of the keychain, and give back what
-    /// they print once they have it.
-    fn waits_and_goes_on(self, args: &[&str]) -> String {
+    /// The keychain itself is at its prompt, and this servo is the one that asked: a read of
+    /// a pipe blocks until something answers it, as a prompt does.
+    fn at_its_own_prompt() -> Self {
+        let behind = Self::another_servo();
+        behind.lock.unlock().expect("nobody else has the keychain");
+        let keychain = behind.file("secrets-backend.json");
+        std::fs::remove_file(&keychain).expect("no keychain that answers");
+        let made = std::process::Command::new("mkfifo").arg(&keychain).status();
+        assert!(made.expect("mkfifo runs").success());
+        behind
+    }
+
+    /// Run `args` until they say that they wait.
+    fn waits(&self, args: &[&str]) -> Waiting {
         let print = |name| Stdio::from(File::create(self.file(name)).expect("a file"));
         let servo = harness::command_for("servo-fixture", self.home.path(), &self.mock.base_url())
             .env(
@@ -77,17 +88,36 @@ impl Behind {
             .expect("servo runs");
         let mut servo = Waiting(servo);
         wait_until("it says that it waits", || {
-            let ended = servo.0.try_wait().expect("a child");
-            assert_eq!(ended, None, "{}", self.read("err"));
+            assert_eq!(servo.ended(), None, "{}", self.read("err"));
             self.read("err")
                 .lines()
                 .any(|line| line == "servo: Waiting for OS Keychain...")
         });
         assert_eq!(self.mock.received(), 0, "there is no key to ask with yet");
+        servo
+    }
+
+    /// Run `args` until they say that they wait, let go of the keychain, and give back what
+    /// they print once they have it.
+    fn waits_and_goes_on(self, args: &[&str]) -> String {
+        let mut servo = self.waits(args);
         self.lock.unlock().expect("the prompt is answered");
         let ended = servo.0.wait().expect("it ends");
         assert!(ended.success(), "{}", self.read("err"));
         self.read("out")
+    }
+}
+
+impl Waiting {
+    fn ended(&mut self) -> Option<ExitStatus> {
+        self.0.try_wait().expect("a child")
+    }
+
+    fn is_sent(&self, signal: &str) {
+        let sent = std::process::Command::new("kill")
+            .args([signal, &self.0.id().to_string()])
+            .status();
+        assert!(sent.expect("kill runs").success());
     }
 }
 
@@ -107,4 +137,17 @@ fn a_secret_read_behind_another_servo_says_it_waits_and_goes_on() {
 fn an_mcp_command_behind_another_servo_says_it_waits_and_goes_on() {
     let said = Behind::another_servo().waits_and_goes_on(&["mcp", "rm", "docs"]);
     assert!(said.contains("Removed MCP server docs"), "{said}");
+}
+
+/// Nobody needs the key any more, and whoever has the keychain can keep it for hours.
+#[test]
+fn a_run_that_is_interrupted_at_the_keychain_ends_at_once() {
+    for behind in [Behind::another_servo(), Behind::at_its_own_prompt()] {
+        let mut servo = behind.waits(&["run", "hello"]);
+        servo.is_sent("-INT");
+        wait_until("it ends", || servo.ended().is_some());
+        let code = servo.ended().and_then(|ended| ended.code());
+        assert_eq!(code, Some(3), "{}", behind.read("err"));
+        assert_eq!(behind.mock.received(), 0);
+    }
 }
