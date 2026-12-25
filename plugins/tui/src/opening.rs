@@ -107,7 +107,9 @@ impl Ready {
         shared.replace(app);
         // What was sent ahead of the answer was written for the project with its config.
         if self.declined {
-            shared.app().give_back(None);
+            shared
+                .app()
+                .give_back_because(None, "the project is not trusted");
         }
         shared.app().waiting.unbar();
         // The first frame of the session says how long its replay waited for one.

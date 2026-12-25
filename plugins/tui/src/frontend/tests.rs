@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::NoteKind;
+use crate::opening::tests::unsent;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use servo_agent_sdk::StoredSession;
@@ -3599,6 +3600,11 @@ async fn what_waits_behind_a_line_that_was_refused_comes_back() {
         .expect("refused on the surface");
     let (field, waiting, _) = given_back(&attended.shared);
     assert_eq!((field.as_str(), waiting.len()), ("and this", 0));
+    let said = match attended.shared.app().blocks.last() {
+        Some(Block::Note { text, .. }) => text.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(said, unsent("of the error above"));
 
     // The keys screen is the surface's own, and here it has no keys to read.
     attended.shared.app().input.take();

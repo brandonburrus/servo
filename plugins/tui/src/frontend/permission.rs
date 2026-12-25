@@ -190,7 +190,7 @@ impl Attended<'_> {
                 hint,
             );
             if ahead {
-                app.give_back(None);
+                app.give_back_because(None, crate::app::ERROR_ABOVE);
             }
         }
     }

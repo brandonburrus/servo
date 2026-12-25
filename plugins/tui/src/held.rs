@@ -33,16 +33,29 @@ pub(crate) enum Ending {
     Done,
     /// A command of the person's ran to a failing end of its own.
     Exited,
-    /// It was cancelled, stopped, refused, or could not be done.
+    /// It is over, and nothing says that it went well.
+    Unsaid,
+    /// It was refused, or could not be done.
     Failed,
+    /// The person stopped it.
+    Cancelled,
 }
 
 impl Ending {
     pub(crate) fn of_turn(reason: TurnReason) -> Self {
         match reason {
             TurnReason::Completed => Self::Done,
-            _ => Self::Failed,
+            TurnReason::Interrupted => Self::Cancelled,
+            TurnReason::Error => Self::Failed,
+            // A plugin ended it, or a reason newer than this surface did, and neither says
+            // that the turn failed.
+            TurnReason::Stopped | _ => Self::Unsaid,
         }
+    }
+
+    /// Whether nothing that waits is to be sent after it.
+    fn holds(self) -> bool {
+        self > Self::Exited
     }
 
     /// How a command of the person's ended. `interrupted` is that the person stopped it.
@@ -53,7 +66,8 @@ impl Ending {
         interrupted: bool,
     ) -> Self {
         match (exit, signal) {
-            _ if interrupted || timed_out => Self::Failed,
+            _ if interrupted => Self::Cancelled,
+            _ if timed_out => Self::Failed,
             (Some(0), _) => Self::Done,
             // A signal nobody here sent is its own end too.
             (Some(_), _) | (None, Some(_)) => Self::Exited,
@@ -82,7 +96,7 @@ impl Line {
         self.draft.typed_at(0) && self.draft.text.starts_with(['/', '!'])
     }
 
-    fn work(&self) -> Work {
+    pub(crate) fn work(&self) -> Work {
         match () {
             () if self.runs_a_command() => Work::Shell,
             () if self.is_command() => Work::Command,
@@ -96,6 +110,8 @@ impl Line {
 pub(crate) struct Back {
     /// What goes to the field, as one draft.
     pub(crate) field: Option<Draft>,
+    /// How many lines that draft is made of.
+    pub(crate) lines: usize,
     /// The commands that go to the input history, oldest first.
     pub(crate) history: Vec<String>,
 }
@@ -104,13 +120,13 @@ pub(crate) struct Back {
 #[derive(Debug)]
 struct Out {
     work: Work,
-    /// The worst that has been said of how it ended, or nothing yet.
-    ending: Option<Ending>,
+    /// The worst that has been said of how it ended and which work said it, or nothing yet.
+    ending: Option<(Ending, Work)>,
 }
 
 impl Out {
     fn went_well(&self) -> bool {
-        matches!(self.ending, Some(Ending::Done | Ending::Exited))
+        self.ending.is_some_and(|(ending, _)| !ending.holds())
     }
 }
 
@@ -176,6 +192,14 @@ impl Held {
         idle && !self.lines.is_empty() && self.out.as_ref().is_some_and(|out| !out.went_well())
     }
 
+    /// What the line that was let go came to, as far as anything was said of it: which work
+    /// ended, and how.
+    pub(crate) fn came_to(&self) -> Option<(Work, Ending)> {
+        let out = self.out.as_ref()?;
+        let (ending, work) = out.ending.unwrap_or((Ending::Unsaid, out.work));
+        Some((work, ending))
+    }
+
     /// Whether lines wait and nothing has been said of how the one ahead of them ended.
     pub(crate) fn unsaid(&self) -> bool {
         !self.lines.is_empty() && self.out.as_ref().is_some_and(|out| out.ending.is_none())
@@ -187,7 +211,7 @@ impl Held {
             && out.work == Work::Command
         {
             out.work = Work::Turn;
-            out.ending = out.ending.filter(|ending| *ending == Ending::Failed);
+            out.ending = out.ending.filter(|(ending, _)| ending.holds());
         }
     }
 
@@ -198,11 +222,17 @@ impl Held {
         let Some(out) = &mut self.out else {
             return Vec::new();
         };
-        // Only the line's own work can say it went well. Anything that failed holds.
-        if out.work != work && ending != Ending::Failed {
+        // Only the line's own work can say it went well. Anything that did not holds.
+        let own = out.work == work;
+        if !own && !ending.holds() {
             return Vec::new();
         }
-        out.ending = out.ending.max(Some(ending));
+        if out
+            .ending
+            .is_none_or(|(worst, _)| ending > worst || (own && ending == worst))
+        {
+            out.ending = Some((ending, work));
+        }
         if ending != Ending::Exited {
             return Vec::new();
         }
@@ -232,6 +262,7 @@ impl Held {
             .into_iter()
             .partition(|line| !whole && line.is_command());
         Back {
+            lines: words.len(),
             field: words.into_iter().map(|line| line.draft).reduce(Draft::then),
             history: commands.into_iter().map(|line| line.draft.text).collect(),
         }

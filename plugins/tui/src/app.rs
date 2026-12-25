@@ -921,6 +921,46 @@ impl Standing {
     }
 }
 
+/// The command a typed `/` or `!` line runs, short enough for a remark about it.
+fn named(line: &str) -> String {
+    match line.starts_with('/') {
+        true => plain(line.split_whitespace().next().unwrap_or_default()),
+        false => crate::view::clip(&plain(line), 24),
+    }
+}
+
+/// Why lines were not sent when what went wrong is printed right above the notice.
+pub(crate) const ERROR_ABOVE: &str = "of the error above";
+
+/// Where lines that were not sent went back to.
+enum Place {
+    Prompt,
+    /// The input history, and the key whose next press brings the newest of them back.
+    History(Option<String>),
+}
+
+/// What is said of `count` lines, commands or messages, that will not be sent: that they
+/// were not, `why`, and the `place` they went back to.
+fn unsent_notice(count: usize, command: bool, why: Option<&str>, place: Place) -> String {
+    let what = match (command, count) {
+        (true, 1) => "command was not run",
+        (true, _) => "commands were not run",
+        (false, 1) => "message was not sent",
+        (false, _) => "messages were not sent",
+    };
+    let because = why.map(|why| format!(" because {why}")).unwrap_or_default();
+    let (they_are, them) = match count {
+        1 => ("it is", "it"),
+        _ => ("they are", "them"),
+    };
+    let place = match place {
+        Place::Prompt => format!("{they_are} back in the prompt"),
+        Place::History(None) => format!("{they_are} in input history"),
+        Place::History(Some(key)) => format!("{key} brings {them} back from input history"),
+    };
+    format!("{count} {what}{because}; {place}")
+}
+
 /// `text` on one line, with nothing in it a terminal would act on and no run of
 /// spaces to push what follows onto a row of its own.
 pub(crate) fn plain(text: &str) -> String {
@@ -1978,7 +2018,7 @@ impl App {
                 "there is no command after the !",
                 "type the command after it, as in !ls",
             );
-            self.give_back(None);
+            self.give_back_because(None, ERROR_ABOVE);
             return Action::None;
         }
         if self.status.busy() {
@@ -2096,7 +2136,7 @@ impl App {
             return None;
         }
         if self.waiting.stalled(idle) {
-            self.give_back(None);
+            self.give_back();
             return Some(Action::None);
         }
         let line = self.waiting.next(idle)?;
@@ -2260,26 +2300,78 @@ impl App {
             },
             alternate: false,
         });
-        self.give_back(Some(failed));
+        self.give_back_because(Some(failed), ERROR_ABOVE);
+    }
+
+    /// Give back every line that waits, which would otherwise be sent ahead of the one they
+    /// were sent behind or without it, and say why from what that one came to.
+    pub(crate) fn give_back(&mut self) {
+        let why = self.why_unsent();
+        self.take_back(None, why.as_deref());
+    }
+
+    /// [`App::give_back`], for `work` that came to `ending` before the queue was told so.
+    pub(crate) fn give_back_after(&mut self, work: Work, ending: Ending) {
+        let why = self.came_to(work, ending);
+        self.take_back(None, Some(&why));
+    }
+
+    /// [`App::give_back`], for a reason that is not how the work ahead ended.
+    pub(crate) fn give_back_because(&mut self, failed: Option<Line>, why: &str) {
+        self.take_back(failed, Some(why));
     }
 
     /// Give back what will not be sent: `failed`, when a line did not go, and every line
-    /// waiting behind it, which would otherwise be sent ahead of it or without it. What
-    /// goes to the field goes ahead of what has been typed since ([`Held::take_back`]).
-    pub(crate) fn give_back(&mut self, failed: Option<Line>) {
+    /// waiting behind it. What goes to the field goes ahead of what has been typed since
+    /// ([`Held::take_back`]).
+    ///
+    /// A line that left the dock looks sent, so each notice says that these were not, `why`,
+    /// and where they are.
+    fn take_back(&mut self, failed: Option<Line>, why: Option<&str>) {
         let back = self.waiting.take_back(failed, self.input.is_empty());
         if let Some(draft) = back.field {
             // A walk through the history left armed would put its next entry over this.
             self.come_back_to_draft(true);
+            // Only a line alone comes back as a command: see [`Held::take_back`].
+            let command = draft.typed_at(0) && draft.text.starts_with(['/', '!']);
             self.input.restore_ahead(draft);
+            self.feedback(unsent_notice(back.lines, command, why, Place::Prompt));
         }
-        self.keep_to_recall(&back.history);
+        self.keep_to_recall(&back.history, why);
+    }
+
+    /// Why what waits will not be sent, as far as the line ahead of it says.
+    fn why_unsent(&self) -> Option<String> {
+        let (work, ending) = self.waiting.came_to()?;
+        Some(self.came_to(work, ending))
+    }
+
+    /// What `work` came to, in the person's words. It is said to have failed only when it
+    /// did: a command that says nothing of how it went may have done all it was for.
+    fn came_to(&self, work: Work, ending: Ending) -> String {
+        // The last line read is the one that was let go: the rest wait behind it.
+        let command = self.sending.as_ref().filter(|line| line.work() == work);
+        let what = match (work, command) {
+            (Work::Turn, _) => "the turn above".to_owned(),
+            (_, Some(line)) => named(&line.draft.text),
+            (_, None) => "the command above".to_owned(),
+        };
+        match ending {
+            Ending::Cancelled => format!("{what} was cancelled"),
+            // The session can refuse a prompt, and then there was no turn to fail.
+            Ending::Failed if work == Work::Turn && self.last != Some(TurnReason::Error) => {
+                ERROR_ABOVE.to_owned()
+            }
+            Ending::Failed | Ending::Exited => format!("{what} failed"),
+            Ending::Unsaid | Ending::Done => format!("{what} did not report success"),
+        }
     }
 
     /// Say how `work` ended, for the lines that wait behind the one that started it.
     pub(crate) fn ended(&mut self, work: Work, ending: Ending) {
         let commands = self.waiting.ended(work, ending);
-        self.keep_to_recall(&commands);
+        let why = self.why_unsent();
+        self.keep_to_recall(&commands, why.as_deref());
     }
 
     /// End a walk through the history where the draft is, for what is about to come back:
@@ -2306,20 +2398,36 @@ impl App {
     }
 
     /// Put commands that will not be run in the input history, and say so.
-    fn keep_to_recall(&mut self, commands: &[String]) {
-        if !commands.is_empty() {
-            self.come_back_to_draft(false);
+    fn keep_to_recall(&mut self, commands: &[String], why: Option<&str>) {
+        if commands.is_empty() {
+            return;
         }
+        self.come_back_to_draft(false);
         for command in commands {
             self.history.push(command).ok();
         }
-        match commands.len() {
-            0 => {}
-            1 => self.feedback("1 command was not run and is in input history; Up brings it back"),
-            count => self.feedback(format!(
-                "{count} commands were not run and are in input history; Up brings them back"
-            )),
+        let place = Place::History(self.recall_key());
+        self.feedback(unsent_notice(commands.len(), true, why, place));
+    }
+
+    /// The key whose next press recalls the newest line kept, when there is one: it does
+    /// something else under a box or a list, below the first line of the prompt, and part of
+    /// the way through a walk.
+    fn recall_key(&self) -> Option<String> {
+        let covered = self.startup.is_some()
+            || self.approval.is_some()
+            || self.leaving.is_some()
+            || !self.permissions.is_empty()
+            || self.question.is_some()
+            || self.agents.is_some()
+            || self.aside.is_some()
+            || self.force_stop;
+        let listed = self.list().is_some_and(|menu| !menu.rows.is_empty());
+        if covered || listed || !self.input.on_first_line() || self.history.walking() {
+            return None;
         }
+        let key = self.keymap.first(KeyAction::CursorUp)?;
+        Some(key.caps().join("+"))
     }
 
     /// The answer an ask was given, and the walk that recalled it.
@@ -2432,7 +2540,7 @@ impl App {
     /// still running has one answer when it cannot be asked: the turn is not known
     /// to have gone well, and the exit code and the close reason say so.
     pub(crate) fn unreported(&mut self) {
-        self.ended(Work::Turn, Ending::Failed);
+        self.ended(Work::Turn, Ending::Unsaid);
         self.last = Some(TurnReason::Error);
         self.turn = None;
         self.turn_start = self.blocks.len();

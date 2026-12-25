@@ -32,7 +32,7 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
 
-use crate::app::{Action, App, Block, Compactor, NoteKind};
+use crate::app::{Action, App, Block, Compactor, ERROR_ABOVE, NoteKind};
 use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
 use crate::editor::Edited;
@@ -682,7 +682,7 @@ impl Attended<'_> {
                 );
                 let mut app = self.shared.app();
                 app.report(error.to_string(), hint);
-                app.give_back(None);
+                app.give_back_after(Work::Shell, Ending::Failed);
             }
             Came::Stopped(stopped) => {
                 if let Err(error) = stopped {
@@ -836,7 +836,7 @@ impl Attended<'_> {
             true => {
                 app.leaving = Some(Leaving::new(going));
                 if ahead {
-                    app.give_back(None);
+                    app.give_back_because(None, "you asked to quit");
                 }
             }
             false => app.quit = true,
@@ -907,7 +907,7 @@ impl Attended<'_> {
             _ => {
                 let mut app = self.shared.app();
                 app.discard_mention_notes(&line);
-                app.give_back(None);
+                app.give_back_because(None, ERROR_ABOVE);
                 None
             }
         };
@@ -1313,9 +1313,9 @@ impl Settling {
         }
         let ending = self
             .outcome
-            .map_or(Ending::Failed, |outcome| Ending::of_turn(outcome.reason));
+            .map_or(Ending::Unsaid, |outcome| Ending::of_turn(outcome.reason));
         if self.ahead && ending != Ending::Done {
-            app.give_back(None);
+            app.give_back_after(Work::Turn, ending);
         }
     }
 }
@@ -1726,7 +1726,7 @@ async fn slash(
                 format!("there is no /{name}"),
                 "/help lists what this build has",
             );
-            app.give_back(None);
+            app.give_back_after(Work::Command, Ending::Failed);
         }
         let _ = shared.draw();
         return None;
@@ -1749,7 +1749,7 @@ async fn slash(
                     &error,
                     "check the keybindings file it names, fix the reported entry, then run /reload",
                 );
-                shared.app().give_back(None);
+                shared.app().give_back_after(Work::Command, Ending::Failed);
             }
         }
         let _ = shared.draw();
@@ -1773,11 +1773,11 @@ async fn slash(
         shared.take_submitted();
     }
     if failed {
-        shared.app().give_back(None);
+        shared.app().give_back_after(Work::Command, Ending::Failed);
     } else if !saw.waits_for_an_answer() {
         let ending = match saw.did_its_work() {
             true => Ending::Done,
-            false => Ending::Failed,
+            false => Ending::Unsaid,
         };
         shared.app().ended(Work::Command, ending);
     }
@@ -1978,7 +1978,7 @@ async fn cancelled(
             };
             app.feedback(format!("/{name} was cancelled; {outcome}"));
         }
-        app.give_back(None);
+        app.give_back_after(Work::Command, Ending::Cancelled);
     }
     let moved = match opened {
         Some(unshown) if leaving => {

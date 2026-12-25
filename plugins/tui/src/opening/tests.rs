@@ -795,7 +795,15 @@ async fn what_was_installed_stays_when_nothing_replaces_it() {
     desk.shows("installed-edge").await;
 }
 
-const KEPT: &str = "1 command was not run and is in input history; Up brings it back";
+/// The notice of one message that came back to the prompt, `why` it was not sent.
+pub(crate) fn unsent(why: &str) -> String {
+    format!("1 message was not sent because {why}; it is back in the prompt")
+}
+
+/// The notice of one command that Up recalls, `why` it was not run.
+pub(crate) fn unrun(why: &str) -> String {
+    format!("1 command was not run because {why}; Up brings it back from input history")
+}
 
 /// The lines are sent before there is a session, and the session's place cannot be made
 /// when the first one is released.
@@ -818,7 +826,8 @@ async fn released_with_no_place(lines: &[&str]) -> Desk {
 async fn commands_that_come_back_go_to_the_history_and_words_to_the_prompt() {
     let desk = released_with_no_place(&["!echo one", "touch X"]).await;
     desk.draft_is("touch X").await;
-    desk.shows(KEPT).await;
+    let why = "of the error above";
+    assert_eq!(desk.notices(), [unsent(why), unrun(why)]);
     assert!(desk.host.took().is_empty(), "nothing ran and nothing went");
 
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
@@ -837,7 +846,10 @@ async fn commands_that_come_back_go_to_the_history_and_words_to_the_prompt() {
 async fn a_single_line_comes_back_as_it_was_typed() {
     let desk = released_with_no_place(&["!  echo one"]).await;
     desk.draft_is("!  echo one").await;
-    assert!(!desk.screen().contains(KEPT), "{}", desk.screen());
+    assert_eq!(
+        desk.notices(),
+        ["1 command was not run because of the error above; it is back in the prompt"]
+    );
 }
 
 /// Text that was pasted is the model's to read, and still is once it has come back.
@@ -881,7 +893,8 @@ async fn lines_sent_before_a_declined_answer_come_back_unsent() {
     desk.ready().await;
 
     desk.draft_is("fix it").await;
-    desk.shows(KEPT).await;
+    let why = "the project is not trusted";
+    assert_eq!(desk.notices(), [unsent(why), unrun(why)]);
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
     assert_eq!(desk.shared.app().history.entries(), ["!make"]);
@@ -936,6 +949,7 @@ async fn what_waits_behind_a_command_that_fails_is_not_sent() {
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(desk.host.took().is_empty(), "{said}");
         assert!(desk.shared.app().waiting.texts().next().is_none(), "{said}");
+        assert_eq!(desk.notices(), [unsent("/nightly failed")], "{said}");
     }
 }
 
@@ -947,6 +961,7 @@ async fn what_waits_behind_a_command_that_is_cancelled_is_not_sent() {
     desk.draft_is("then this").await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(desk.host.took().is_empty());
+    assert_eq!(desk.notices(), [unsent("/nightly was cancelled")]);
 }
 
 /// A command that goes as a compaction does, under the name the lines were sent to, and
@@ -988,9 +1003,8 @@ async fn what_waits_behind_an_empty_shell_line_is_not_sent() {
     desk.draft_is("then this").await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(desk.host.took().is_empty());
+    assert_eq!(desk.notices(), [unsent("of the error above")]);
 }
-
-const KEPT_TWO: &str = "2 commands were not run and are in input history; Up brings them back";
 
 /// The lines are sent before there is a session, and the first of them is released into it.
 async fn released(lines: &[&str], set_up: impl FnOnce(&FakeTree)) -> Desk {
@@ -1016,6 +1030,18 @@ pub(crate) async fn settled() {
 impl Desk {
     pub(crate) fn recall(&self) -> Vec<String> {
         self.shared.app().history.entries().to_vec()
+    }
+
+    /// What was said of the lines that were not sent, in the order it was said.
+    pub(crate) fn notices(&self) -> Vec<String> {
+        let app = self.shared.app();
+        let notes = app.blocks.iter().filter_map(|block| match block {
+            crate::app::Block::Note { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        notes
+            .filter(|note| note.contains(" not sent") || note.contains(" not run"))
+            .collect()
     }
 
     pub(crate) fn waiting(&self) -> usize {
@@ -1045,10 +1071,10 @@ async fn each_held_line_goes_once_the_turn_ahead_of_it_completes() {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_turn_that_does_not_complete_comes_back() {
-    for reason in [
-        TurnReason::Interrupted,
-        TurnReason::Error,
-        TurnReason::Stopped,
+    for (reason, why) in [
+        (TurnReason::Interrupted, "the turn above was cancelled"),
+        (TurnReason::Error, "the turn above failed"),
+        (TurnReason::Stopped, "the turn above did not report success"),
     ] {
         let desk = released(&["fix it", "!make", "and this"], |_| {}).await;
         desk.host.session().finish_turn(reason);
@@ -1057,7 +1083,7 @@ async fn what_waits_behind_a_turn_that_does_not_complete_comes_back() {
         assert_eq!(desk.host.took(), ["fix it"], "{reason:?}");
         assert!(desk.recall().contains(&"!make".to_owned()), "{reason:?}");
         assert_eq!(desk.waiting(), 0, "{reason:?}");
-        desk.shows(KEPT).await;
+        assert_eq!(desk.notices(), [unsent(why), unrun(why)], "{reason:?}");
     }
 }
 
@@ -1073,6 +1099,11 @@ async fn what_waits_behind_a_prompt_the_session_would_not_take_comes_back() {
     desk.until("given back", |desk| desk.waiting() == 0).await;
     settled().await;
     assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+    assert_eq!(
+        desk.notices(),
+        ["1 command was not run because of the error above; it is back in the prompt"],
+        "no turn failed, for there was none"
+    );
 }
 
 /// A command of the person's that was cancelled, timed out, or could not run, and one
@@ -1080,11 +1111,19 @@ async fn what_waits_behind_a_prompt_the_session_would_not_take_comes_back() {
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_shell_command_that_did_not_run_to_its_end_comes_back() {
     let outcome = |exit: Option<i32>| ExecOutcome::new(1, "").with_exit_code(exit);
-    for (name, exits) in [
-        ("stopped", Some(outcome(Some(0)).with_interrupted(true))),
-        ("timed out", Some(outcome(None).with_timed_out(true))),
-        ("could not run", Some(outcome(None))),
-        ("nothing said of it", None),
+    for (name, exits, why) in [
+        (
+            "stopped",
+            Some(outcome(Some(0)).with_interrupted(true)),
+            "!make was cancelled",
+        ),
+        (
+            "timed out",
+            Some(outcome(None).with_timed_out(true)),
+            "!make failed",
+        ),
+        ("could not run", Some(outcome(None)), "!make failed"),
+        ("nothing said of it", None, "!make did not report success"),
     ] {
         let desk = released(&["!make", "!touch mark", "fix it"], |session| {
             *session.exits.lock().expect("not poisoned") = exits;
@@ -1096,6 +1135,7 @@ async fn what_waits_behind_a_shell_command_that_did_not_run_to_its_end_comes_bac
         assert_eq!(desk.host.took(), ["!make"], "{name}");
         assert!(desk.recall().contains(&"!touch mark".to_owned()), "{name}");
         assert_eq!(desk.waiting(), 0, "{name}");
+        assert_eq!(desk.notices(), [unsent(why), unrun(why)], "{name}");
     }
 }
 
@@ -1122,7 +1162,11 @@ async fn a_shell_command_that_exits_non_zero_holds_commands_and_sends_words() {
         .await;
         desk.until("the words", |desk| desk.host.took().len() >= 2)
             .await;
-        desk.shows(KEPT_TWO).await;
+        assert_eq!(
+            desk.notices(),
+            ["2 commands were not run because !cargo test failed; \
+                 Up brings them back from input history"]
+        );
         desk.host.session().finish_turn(TurnReason::Completed);
         settled().await;
         assert_eq!(
@@ -1258,6 +1302,11 @@ async fn what_waits_behind_a_command_not_seen_to_do_its_work_comes_back() {
         desk.draft_is("then this").await;
         settled().await;
         assert!(desk.host.took().is_empty(), "{did:?}");
+        let why = match did {
+            Did::Floats(_) => "/does failed",
+            _ => "/does did not report success",
+        };
+        assert_eq!(desk.notices(), [unsent(why)], "{did:?}");
     }
 }
 

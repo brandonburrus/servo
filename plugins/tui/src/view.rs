@@ -3143,7 +3143,7 @@ fn elapsed(ms: u64) -> String {
 ///
 /// Counted the way the terminal counts, one character at a time, so the result is
 /// never wider than the room it was given and never splits a character in half.
-fn clip(text: &str, room: usize) -> String {
+pub(crate) fn clip(text: &str, room: usize) -> String {
     if Span::raw(text).width() <= room {
         return text.to_owned();
     }

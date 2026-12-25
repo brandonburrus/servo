@@ -5345,6 +5345,37 @@ fn a_line_typed_under_the_startup_question_is_said_to_be_kept() {
     }
 }
 
+/// The notices of lines that came back wrap rather than lose a word.
+#[test]
+fn what_came_back_is_said_whole_at_every_width() {
+    for (width, height) in [(80, 24), (60, 24), (40, 24)] {
+        let mut app = trusting(None);
+        app.startup = None;
+        for line in ["!cargo test --workspace --locked", "fix it", "!ls"] {
+            app.waiting.push(crate::held::Line {
+                draft: crate::input::Draft {
+                    text: line.to_owned(),
+                    pasted: Vec::new(),
+                },
+                alternate: false,
+            });
+        }
+        let _ = app.release(true);
+        app.give_back_after(crate::held::Work::Shell, crate::held::Ending::Unsaid);
+
+        let drawn = drawn_at(&View::from(&app), width, height);
+        let words = drawn.split_whitespace().collect::<Vec<_>>().join(" ");
+        for said in [
+            "1 message was not sent because !cargo test --workspace… did not report success; it \
+             is back in the prompt",
+            "1 command was not run because !cargo test --workspace… did not report success; Up \
+             brings it back from input history",
+        ] {
+            assert!(words.contains(said), "{width}:\n{drawn}");
+        }
+    }
+}
+
 /// The prompt is on screen again after the answer, and the other boxes take no typing.
 #[test]
 fn only_the_startup_question_says_that_a_line_is_kept() {
