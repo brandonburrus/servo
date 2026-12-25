@@ -267,7 +267,8 @@ notifications.
 | `state` | What a terminal draws around the transcript, in the groups `session`, `model`, `activity`, `guard`, `permissions`, `jobs`, `agents`, `display`, `commands`, `prompt`, and `surfaces`. A group is sent whole when anything in it changes. |
 | `ui.print` | `text`, `notice?` |
 | `ui.progress` | `notice`, `text`: what a slash command is busy with. The line stands until a `ui.print` with the same `notice` or a warning, or until the command ends. |
-| `ui.warn`, `ui.submit` | `text` |
+| `ui.warn` | `message`, `hint`. One right before the `state` that says `ended` is what was wrong with how the session ended. |
+| `ui.submit` | `text` |
 | `ui.aside` | `aside_id`, `title`, and later `text` or `error` |
 | `ui.ask`, `ui.pick` | A slash command's question, for a line of text or a choice. |
 | `ui.page` | `page_id`, `title`, `content`. Answered when it is closed. |

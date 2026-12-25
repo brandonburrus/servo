@@ -668,7 +668,7 @@ impl Attended<'_> {
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();
-        let contributed = self.refresh_contributed();
+        let contributed = self.refresh_contributed() | self.follow_settings();
         let spinned = self.shared.app().spin();
         if self.arrived
             || contributed
@@ -1094,7 +1094,7 @@ impl Attended<'_> {
         let parting = self.shared.app().parting;
         // The session went with a command that failed, and nobody asked to leave.
         let fell = self.fell.take().filter(|_| self.over);
-        let kept = (fell.is_some() || failure.is_some() || parting != Parting::Ends)
+        let kept = (self.over || failure.is_some() || parting != Parting::Ends)
             .then(|| self.shared.app().keep_all())
             .flatten();
         // A turn that ended just now can be in the stream and not in the app, because

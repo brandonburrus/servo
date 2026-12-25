@@ -3,6 +3,7 @@
 #![cfg(unix)]
 
 mod asking;
+mod broken;
 mod commands;
 mod detaching;
 mod ending;
@@ -17,6 +18,7 @@ mod paging;
 mod relay;
 mod resuming;
 mod sending;
+mod several;
 mod stopping;
 mod surviving;
 mod switching;

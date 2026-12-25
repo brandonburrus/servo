@@ -23,8 +23,8 @@ use servo_agent_sdk::protocol::connection::{
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
-    Result, RpcError, SessionHandle, SessionId, StoredSession, StreamItem, SwitchTo, WatchFrom,
-    Watched,
+    Result, RpcError, SessionHandle, SessionId, StoredSession, StreamItem, SwitchTo, WarnParams,
+    WatchFrom, Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -41,6 +41,7 @@ use super::placing::{self, Placing, Ready, Turn};
 use super::services::Services;
 use super::state::{Surfaces, Told, redacted};
 use super::wire::{Incoming, Lane, Outbound, Reader, WireError, encode_refusal, encode_reply};
+use crate::actor::{Closer, unlogged};
 use crate::attached_env::{AttachedEnv, Presence};
 use crate::events::unix_us;
 use crate::replay::{ReplayError, replay};
@@ -91,6 +92,8 @@ pub(super) struct Shared {
     pub(super) listed: Listed,
     pub(super) place: placing::Place,
     attached: OnceLock<AttachedEnv>,
+    /// What knows whether the session's log is whole.
+    closer: OnceLock<Closer>,
     pub(super) register: Register,
 }
 
@@ -124,6 +127,7 @@ impl Server {
                 listed: Listed::default(),
                 place: placing::Place::default(),
                 attached: OnceLock::new(),
+                closer: OnceLock::new(),
                 register: Register::default(),
             }),
         }
@@ -149,6 +153,14 @@ impl Server {
     #[must_use]
     pub fn lending(self, attached: AttachedEnv) -> Self {
         let _ = self.shared.attached.set(attached);
+        self
+    }
+
+    /// Have the clients be told when the session ends with a log that `closer` knows is
+    /// short. Without it they are told only that it ended.
+    #[must_use]
+    pub fn closed_by(self, closer: Closer) -> Self {
+        let _ = self.shared.closer.set(closer);
         self
     }
 
@@ -622,6 +634,16 @@ impl Served {
         }
         // Its agents ended with it, which the last listing may be too old to say.
         let _ = tokio::time::timeout_at(by, self.shared.list_agents_now()).await;
+        let short = self.shared.closer.get().and_then(Closer::log_failure);
+        if let Some(failure) = short.filter(|_| self.greeting == Greeting::Given) {
+            // The last thing before the ending, which is what tells the client that this is
+            // why.
+            self.link.tell(&WarnParams::new(
+                self.link.session(),
+                unlogged(failure).to_string(),
+                "check that the session directory is writable, then resume the session",
+            ));
+        }
         self.owe(None, true);
         self.give_due();
         Left::Ended

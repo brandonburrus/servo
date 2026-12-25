@@ -43,11 +43,14 @@ own (`cli/src/host.rs`), and that is the one place that ships which opens a sock
 - **Connect to a host with `Client::dial`, not `Client::connect`.** It checks the folder and
   the process at the other end before anything is sent. `connect` takes a path on trust, for
   a socket that the caller made itself.
-- **A host ends itself through `Door::shut` only.** It decides inside the accept loop, with
-  nobody taken in meanwhile, and a client is in `Attendance` from the moment it is accepted
-  (`arriving`), not from its `hello`. To look at the count and then close loses whoever
-  connects in between. The listener goes before anything else does, so that a late client is
+- **A host that nobody needs ends itself through `Door::shut` only.** It decides inside the
+  accept loop, with nobody taken in meanwhile, and a client is in `Attendance` from the
+  moment it is accepted (`arriving`), not from its `hello`. To look at the count and then
+  close loses whoever connects in between. The listener goes before anything else does, so that a late client is
   turned away at once instead of waiting in the backlog for an answer.
+- **A `ui.warn` right before the ending is why the session ended** (`Served::ended`,
+  `Seen::ended_badly`). A surface that lets go of the session gets it as an error then, so
+  nothing else may be said between the two.
 - **`hello` and `stop` never change.** Two versions that agree on nothing else still
   use them.
 - **Calls are polled once in arrival order, then concurrently.** That first poll is what

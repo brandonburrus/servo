@@ -245,6 +245,31 @@ async fn asking_for_a_mode_that_changed_does_not_hold_the_surface() {
     desk.lands_once("Manual permissions").await;
 }
 
+/// No event says so before the next turn.
+#[tokio::test(start_paused = true)]
+async fn a_mode_that_another_terminal_set_is_shown() {
+    let desk = Desk::open().await;
+    desk.session().tree.in_its_own_process(2, false);
+    *desk.session().mode.lock().expect("not poisoned") = PermissionMode::Manual;
+    desk.shows("Manual permissions").await;
+
+    *desk.session().mode.lock().expect("not poisoned") = PermissionMode::All;
+    desk.until("the mode is gone", |desk| {
+        desk.shared.app().mode_label().is_none()
+    })
+    .await;
+}
+
+/// What is shown is one behind until then, and not one ahead.
+#[tokio::test(start_paused = true)]
+async fn a_mode_that_is_being_set_is_shown_once_it_is() {
+    let desk = Desk::stuck_on(Call::PermissionMode).await;
+    desk.session().tree.in_its_own_process(2, false);
+    *desk.session().mode.lock().expect("not poisoned") = PermissionMode::Manual;
+    desk.stays_up_during(Call::PermissionMode).await;
+    assert_eq!(desk.shared.app().mode_label(), None);
+}
+
 /// The prompt was held behind a command, and waits to hear how that one ended.
 #[tokio::test(start_paused = true)]
 async fn a_line_held_behind_a_silent_command_does_not_hold_the_surface() {

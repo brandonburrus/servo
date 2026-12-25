@@ -97,6 +97,10 @@ impl Staying {
             if self.session.activity().ended {
                 return (EndReason::Completed, None);
             }
+            // Nothing more of it would be kept, and nobody is to think that it is.
+            if self.closer.log_failure().is_some() {
+                return (EndReason::Error, None);
+            }
             let now = *self.attendance.borrow_and_update();
             if now.surfaces > 0 {
                 (empty, settled) = (None, false);

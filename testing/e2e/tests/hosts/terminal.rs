@@ -20,8 +20,8 @@ use super::PATIENCE;
 /// What is on screen as soon as the surface takes keys, and stays there.
 const SETTLED: &str = "Shift+Enter Newline";
 
-/// Wide enough that no error is cut off.
-const COLUMNS: u16 = 240;
+/// Its columns and rows, wide enough that no error is cut off.
+const LARGE: (u16, u16) = (240, 24);
 
 /// What is on screen for as long as a turn runs.
 const BUSY: &str = "Alt+Enter";
@@ -29,6 +29,8 @@ const BUSY: &str = "Alt+Enter";
 pub(crate) struct Terminal {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     window: Option<Window>,
+    /// How many columns and rows the window has.
+    size: (u16, u16),
     seen: mpsc::Receiver<Vec<u8>>,
     written: Vec<u8>,
 }
@@ -55,13 +57,26 @@ impl Terminal {
         args: &[&str],
         adjust: impl FnOnce(&mut CommandBuilder),
     ) -> Self {
-        let size = PtySize {
-            rows: 24,
-            cols: COLUMNS,
+        Self::sized(LARGE, program, home, mock, args, adjust)
+    }
+
+    /// [`Self::of`], with as many columns and rows as `size` has.
+    pub(crate) fn sized(
+        size: (u16, u16),
+        program: &Path,
+        home: &Path,
+        mock: &Mock,
+        args: &[&str],
+        adjust: impl FnOnce(&mut CommandBuilder),
+    ) -> Self {
+        let (cols, rows) = size;
+        let of_pty = PtySize {
+            rows,
+            cols,
             pixel_width: 0,
             pixel_height: 0,
         };
-        let pair = native_pty_system().openpty(size).expect("a pty");
+        let pair = native_pty_system().openpty(of_pty).expect("a pty");
         let mut command = CommandBuilder::new(program);
         // The same environment as any other process of the suite.
         for (name, value) in
@@ -97,6 +112,7 @@ impl Terminal {
                 closing,
                 reading,
             }),
+            size,
             seen,
             written: Vec::new(),
         }
@@ -113,7 +129,8 @@ impl Terminal {
 
     /// What a person sees.
     pub(crate) fn text(&self) -> String {
-        let mut screen = Screen::new(COLUMNS.into(), 24);
+        let (columns, rows) = self.size;
+        let mut screen = Screen::new(columns.into(), rows.into());
         screen.feed(&String::from_utf8_lossy(&self.written));
         screen.text()
     }
