@@ -50,7 +50,7 @@ servo run --no-session "suggest a name for this branch"
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
-| `--permissions all\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
+| `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` has a [model review it](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
 | `--on-ask refuse\|fail` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. |
 | `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
@@ -139,7 +139,9 @@ A command a `deny` entry refuses is not on the list, because permission would no
 have let it run. The exit code stays the turn's.
 
 With `--on-ask fail` the run ends at the first command that needs an answer, with
-exit code `5` and no further model request. A `deny` entry does not end it. A
+exit code `5` and no further model request. A `deny` entry does not end it. In
+`auto` mode a first flag does not end it either. It ends where a person would have
+been asked, such as when the model repeats a flagged command or a review fails. A
 [`permission_request` hook](/reference/built-in-plugins/hooks/) in your user
 config can answer in place of a person, and what it answers does not end the run.
 
@@ -154,7 +156,10 @@ entries, and answers. Its own `ask` and `deny` entries, a project's stricter
 mode, and a stricter `--permissions` are added to them. Nothing it sets loosens
 them:
 
-- `--permissions all` under a `manual` session is a usage error, exit `2`.
+- A `--permissions` looser than the session's mode is a usage error, exit `2`. `all`
+  is the loosest and `manual` the strictest.
+- In `auto` mode the run is reviewed by the calling session's reviewer, with its
+  policy, whatever `-m` the run names.
 - Resuming a session this way runs it under the caller's permissions. Answers
   given in the resumed session are left out, and the stricter of the two modes
   holds.

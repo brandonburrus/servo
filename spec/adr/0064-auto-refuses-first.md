@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # ADR-0064: In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0034](0034-checkpoints-plugin.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0063](0063-provider-apis-and-thinking.md)

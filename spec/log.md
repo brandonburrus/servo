@@ -2,6 +2,11 @@
 
 ## 2026-12-25
 
+- The permission mode `auto` is built (`F124`, [auto permissions](tech/auto-permissions.md)), and
+  [ADR-0064](adr/0064-auto-refuses-first.md) is accepted. The owner approved its config, events, and SDK
+  names. The `Decider` is passed to each review, `permission.reviewed` holds a list of `req_ids`, and
+  `servo permissions check` answers `review`. The `typesafe` preset waits for `F103`, a backup reviewer for
+  `F127`, and detached sessions for `F136`. The event schema is version 8.
 - The first restore point since the owner's latest message is kept beside the `checkpoints.max_history` newest,
   and only the owner's config may set that number (part of `S561`,
   [ADR-0064](adr/0064-auto-refuses-first.md)). A project file that sets it is now refused

@@ -26,7 +26,7 @@ fixed.
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
-| `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all` or `manual`. Works while a turn runs and applies from its next command. The status row names the mode unless it is `all`. |
+| `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all`, `auto`, or `manual`. `auto` is skipped, with the reason, when its reviewer could not work. Works while a turn runs and applies from its next command. The status row names the mode unless it is `all`. |
 | `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/sandbox-and-permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
 | Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |

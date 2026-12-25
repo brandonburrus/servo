@@ -128,13 +128,14 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `default`: required after environment and flag precedence. It is the model for the session's primary work.
   - `summarizer`: optional, used when content is summarized; falls back to the resolved default.
   - `decision`: optional, used for lightweight decision-type calls such as Jev; falls back to the resolved default.
+  - `permissions`: optional and user-only, the model that reviews commands in the mode `auto`; falls back to the owner's own `decision`, then their default ([the reviewing model](auto-permissions.md#the-reviewing-model)).
   - Every value is `<provider>/<model-id>` or a bare `<model-id>`. With a prefix, the text before the first `/` must name a defined provider. Everything after it is the model id sent on the wire, so `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`. An unknown prefix is an error listing the defined provider names.
   - A bare id is matched against a family table in core: `gpt-*`, `o<digit>*`, `codex-*` → `openai`; `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` → `anthropic`; `gemini-*` → `google`. The inferred name must be a defined provider. No match, or no such provider, is an error whose hint suggests the `<provider>/<model-id>` form.
   - Each explicitly configured role resolves and validates its provider and credentials; an error names `model.<role>` and the file that supplied it. Project files may set all roles.
   - The resolved provider name and model id are recorded in `meta.json` and in each `model.request` event.
 - **Session titles.** `session.auto_title` (boolean, default `true`; user and project layers may set it) sends the first message of a session that starts from nothing to the summarizer role for a title of a few words. The request goes to `model.summarizer`, which falls back to the default model, through `Config::resolve_role`: a summarizer on the provider the default model uses is served from the same endpoint, overrides included, and one on another provider keeps its own endpoint and key, because `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe the default role. With `false` no request is made. A resumed or forked session and a child session are never titled. See [sessions](sessions.md).
 - **Environment overrides.**
-  - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer` and `decision` roles remain in effect.
+  - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer`, `decision`, and `permissions` roles remain in effect.
   - `SERVO_BASE_URL` overrides the resolved provider's `base_url`; `SERVO_API_KEY_ENV` overrides its key source (`api_key_env` or `api_key_secret`).
   - `SERVO_THEME` is the environment layer of the top-level `theme` key: it takes any theme name, an empty value counts as unset, and it beats the config files and yields to `-c theme=...` ([Themes](#themes)).
   - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file. An environment-only provider may stand in for the selected default role; a different explicitly configured role still needs a provider defined in config (or supplied by the environment only when it matches the selected default).
@@ -237,12 +238,13 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   (default `true`) decide whether a command may run ([permissions](permissions.md)). The user file
   and `-c` merge as every other key does. A project's entries are kept beside them with their own
   source instead of replacing them, so a project's `"rm": "ask"` never replaces the owner's
-  `"rm": "deny"`: the strictest match wins. A project may add `ask` and `deny` entries, choose a mode
-  at least as strict as the one in force, and turn `read_only_commands` off. Anything looser is a
+  `"rm": "deny"`: the strictest match wins. A project may add `ask` and `deny` entries, choose the
+  mode `manual`, add `permissions.auto.flag` entries, and turn `read_only_commands` off. Anything looser is a
   config error naming the file and key, trusted or not, as `sandbox` narrowing is, and the
   restrictions of an untrusted project apply because they can only tighten. An invalid glob or value
   is a config error naming the full key. `permissions.rules` is refused with a hint to use
-  `permissions.commands`, and `auto` is refused like any other value that is not a mode.
+  `permissions.commands`. The rest of `permissions.auto`, `model.permissions`, and a model's `flag_above`
+  are user-only ([auto permissions](auto-permissions.md#configuration)).
 - **OTLP tracing.** `telemetry.otlp` holds:
   - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
     URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path

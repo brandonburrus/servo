@@ -78,9 +78,10 @@ A project `.servo.json` can set:
   your deny or `read_deny` entries, or add an environment variable your
   `env_allow` does not cover. Its deny rules are added to yours.
 - `permissions`, only to restrict. A project can add `ask` and `deny` entries for
-  commands and files, choose the `manual` mode, and turn the read-only list off.
-  Its entries are added to yours and never replace one. An `allow` entry or a
-  looser mode is refused, and `permissions.approval` stays yours. See
+  commands and files, choose the `manual` mode, add `auto.flag` entries, and turn the
+  read-only list off.
+  Its entries are added to yours and never replace one. An `allow` entry, a
+  looser mode, or `auto` is refused, and `permissions.approval` stays yours. See
   [Sandbox and Permissions](/docs/use/sandbox-and-permissions/#let-a-project-add-restrictions).
 - `budgeting`, only to tighten limits. A project can add a limit you left
   unset, lower one of yours, or turn on `predictive_stopping`. It cannot raise

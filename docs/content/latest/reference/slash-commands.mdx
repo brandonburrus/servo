@@ -29,7 +29,7 @@ command available in your build, including commands added by plugins.
 | `/jobs [list [--only agents\|commands]\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs and agents, read a job's log, or stop one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
 | `/agents [list\|start [options] <task>\|send <id> <message>\|stop <id>]` | Watch the agents working for this session, start one, message one, or stop one (from the [agents plugin](/reference/built-in-plugins/agents/)) |
 | `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
-| `/permissions [command]` | Show what decides a command before it runs (`ls` or `list`, the default), set the mode with `all` or `manual`, or take back an answer with `forget` |
+| `/permissions [command]` | Show what decides a command before it runs (`ls` or `list`, the default), set the mode with `all`, `auto`, or `manual`, or take back an answer with `forget` |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
 | `/system-prompt` | Show the system prompt the model reads, with the size of each part of it |
 | `/inspect` | Look through the session's messages and the records behind them |

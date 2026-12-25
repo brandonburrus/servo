@@ -111,9 +111,10 @@ runs. Pick an answer with the arrow keys and press `Enter`:
 `Esc` answers no, and `Ctrl+C` stops the turn. Take your time: the command's time
 limit does not run while the question is up.
 
-Nothing asks until you set it up. Press `Ctrl+P` to switch the session to
-`manual`, which asks about every command that does more than read, or list the
-commands you care about in your config. See
+Nothing asks until you set it up. Press `Ctrl+P` until the status row says
+`Manual permissions` to be asked about every command that does more than read. In
+`auto`, a model reviews those commands and you are asked about the risky ones it
+cannot settle. You can also list the commands you care about in your config. See
 [Ask before a command runs](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
 
 ## Approve a refused command
@@ -164,7 +165,8 @@ while keeping your draft, chosen options, and context.
 - Type `/btw` to ask something that should stay out of the conversation.
 - Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also answers no when a command
   needs your permission or a rerun.
-- Press `Ctrl+P` to have Servo ask before commands run, and again to stop.
+- Press `Ctrl+P` to change whether commands run at once, are reviewed by a model, or
+  wait for your answer.
 - Use `Tab` to add optional context to a choice question.
 - Slash commands such as `/model` and `/sandbox` change the session itself.
 

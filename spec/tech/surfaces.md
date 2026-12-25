@@ -18,7 +18,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 
 | Command | Behavior |
 |---|---|
-| `servo [--permissions all\|manual]` | Start a new interactive session in the TUI, in the permission mode the flag names ([permissions](permissions.md#modes)). The flag before a command is refused, because it would name no session |
+| `servo [--permissions all\|auto\|manual]` | Start a new interactive session in the TUI, in the permission mode the flag names ([permissions](permissions.md#modes)). The flag before a command is refused, because it would name no session |
 | `servo [-r\|--resume [SESSION]] [-m\|--model M] [--effort LEVEL] [--worktree[=NAME]\|--no-worktree]` | Open the terminal on a stored session, or on a new one with these choices ([starting and resuming](starting-sessions.md)). Refused under `SERVO_BASH` |
 | `servo [--read-only] [--fork] [--base REF] [--agent NAME] [--attach PATH]... [--name TITLE] [--simple]` | Planned: further start options, the first three and `--simple` also on `servo run`, which has `--agent` and `--attach` today ([starting and resuming](starting-sessions.md#further-options)) |
 | `servo run [--trust] [--allow GLOB]... [--deny GLOB]... <task>` | Planned: trust the project, and add permission entries, for this run only ([`--trust`](starting-sessions.md#--trust), [`--allow` and `--deny`](starting-sessions.md#--allow-and---deny)). Under `SERVO_BASH` only `--deny` is taken |

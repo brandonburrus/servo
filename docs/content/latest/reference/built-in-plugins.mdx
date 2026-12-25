@@ -4,9 +4,9 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 30
 ---
 
-Servo ships its core behavior as plugins. The default build links sixteen:
+Servo ships its core behavior as plugins. The default build links seventeen:
 `core`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
-`agents`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, and
+`agents`, `btw`, `reviewer`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, and
 `hooks`. A build can leave out the terminal interface, and another surface can
 link its own frontend in its place.
 
@@ -24,14 +24,15 @@ explicit priority arrive predictably:
 7. `jobs`
 8. `agents`
 9. `btw`
-10. `tui` (when the `tui` feature is enabled; default builds enable it)
-11. `sandbox` (linked in every build; its `macos` executor is available only on
+10. `reviewer`
+11. `tui` (when the `tui` feature is enabled; default builds enable it)
+12. `sandbox` (linked in every build; its `macos` executor is available only on
     macOS)
-12. `context_files` (linked in every build)
-13. `skills`
-14. `mcp` (linked in every build)
-15. `budgeting`
-16. `hooks`
+13. `context_files` (linked in every build)
+14. `skills`
+15. `mcp` (linked in every build)
+16. `budgeting`
+17. `hooks`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released
 binary.
@@ -73,6 +74,10 @@ screen still lists the agents a session has.
 
 `btw` is optional: setting `btw.disabled` to `true` removes `/btw`, and nothing
 else changes.
+
+`reviewer` is optional: setting `reviewer.disabled` to `true` leaves the `auto`
+permission mode without a reviewer, so starting in it or switching to it is an error.
+The other modes are unaffected.
 
 `tui` is optional. A build compiled without the `tui` feature still starts and
 still runs `servo run`; it has no interactive terminal surface. When `tui` is
@@ -136,7 +141,7 @@ names, and definition directories.
 
 | Plugin | Role |
 |---|---|
-| [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, owner-only `ask-user` command, `chat_completions`, `messages`, `responses`, `generate_content`, and `interactions` provider factories, `none` executor factory, `identity` context policy, prompt blocks |
+| [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, owner-only `ask-user` command, `chat_completions`, `messages`, `responses`, `generate_content`, `interactions`, and `systemone` provider factories, `none` executor factory, `identity` context policy, prompt blocks |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
 | [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |
@@ -146,6 +151,7 @@ names, and definition directories.
 | [Worktree](/reference/built-in-plugins/worktree/) | A git worktree of its own for a session, `/worktree`, `/branch`, and the `worktree.root` and `worktree.auto` settings |
 | [Checkpoints](/reference/built-in-plugins/checkpoints/) | A restore point for each change a session makes to your git checkout, `/undo`, and the `checkpoints.max_history` setting |
 | [Btw](/reference/built-in-plugins/btw/) | `/btw`, a side question answered from the conversation in a box that leaves no trace |
+| [Reviewer](/reference/built-in-plugins/reviewer/) | What a model is asked about a command in the `auto` permission mode, and which answers hold it back |
 | [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older work |
 | [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 | [Jobs](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, job lifecycle hooks, and per-job metadata |

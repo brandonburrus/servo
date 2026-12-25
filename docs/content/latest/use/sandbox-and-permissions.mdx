@@ -1,6 +1,6 @@
 ---
 title: Sandbox and Permissions
-description: "Choose which commands run, which ask first, and which are refused, and see what a running command can read, write, and reach."
+description: "Choose which commands run, which ask first, which a model reviews, and which are refused, and see what a running command can read, write, and reach."
 order: 40
 ---
 
@@ -77,7 +77,7 @@ One refused command refuses the whole line, and nothing on the line runs.
 Some lines cannot be read ahead of time, such as `eval "$CMD"`, a command whose
 name is a variable, or `curl ... | bash`. Servo asks about those once you have
 any `ask` or `deny` entry, and always in `manual` mode. You can refuse one or run
-it once.
+it once. In `auto` mode the model is first told to write the line more plainly.
 
 ### Which entry wins
 
@@ -92,13 +92,14 @@ The permission mode decides a command that no entry names:
 | Mode | A command no entry names |
 |---|---|
 | `all` (default) | Runs. |
-| `manual` | Asks you, unless it [only reads](#what-manual-runs-without-asking). |
+| `auto` | Goes to [a model that reviews it](#let-a-model-review-the-rest), unless it [only reads](#what-runs-without-a-question-or-a-review). |
+| `manual` | Asks you, unless it [only reads](#what-runs-without-a-question-or-a-review). |
 
 | Set it with | Applies to |
 |---|---|
 | `permissions.mode` in your config | Every new session. |
 | `servo --permissions manual`, or the same flag on `servo run` | The session it starts. |
-| `/permissions manual` or `/permissions all` | This session, from its next command. |
+| `/permissions manual`, `auto`, or `all` | This session, from its next command. |
 | `Ctrl+P` in the prompt | This session, moving to the next mode. |
 
 You can switch while a turn is running. A mode you choose for a session stays
@@ -119,30 +120,165 @@ In `manual`, allow the commands you never want to be asked about:
 }
 ```
 
-### What `manual` runs without asking
+### What runs without a question or a review
 
-A short built-in list of commands that only read runs without a question: `ls`,
-`cat`, `grep`, `rg`, `find`, `git status`, `git diff`, and similar.
+In `manual` and `auto`, a short built-in list of commands that only read runs at
+once: `ls`, `cat`, `grep`, `rg`, `find`, `git status`, `git diff`, and similar.
 `/permissions` prints the whole list.
 
-The list accepts known options only, so `sort` runs and `sort -o out.txt` asks.
-These also ask:
+The list accepts known options only, so `sort` runs and `sort -o out.txt` does not.
+These are not covered either:
 
 - Writing to a file with `>`, even with no command in front of it.
 - Setting a variable on the line.
 - Running a program of the same name from your project.
 
 `git` counts only in the sandbox, on a line where every command only reads. It
-still asks in a repository that has submodules or whose configuration names a
+is not covered in a repository that has submodules or whose configuration names a
 program `git` would run.
 
 Servo's own actions that stay inside the session run too, such as the model
 editing its context or reading a job's log. So does an MCP tool that its server
-marks as read-only. Starting a job or an agent asks, and so does sending an
-agent a message.
+marks as read-only. In `manual`, starting a job or an agent asks, and so does sending
+an agent a message. In `auto`, starting an agent or sending it a message is not
+reviewed, because every command the agent runs is.
 
 An `ask` or `deny` entry still applies to a listed command. Set
 `permissions.read_only_commands` to `false` to turn the list off.
+
+## Let a model review the rest
+
+In `auto` mode a second model, the reviewer, looks at each command that no entry
+decides. Harmless commands run without a question. A risky one is refused, and you
+hear about it only when the model keeps trying. Use it when `manual` interrupts you
+too often and `all` lets too much through.
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": { "mode": "auto" }
+}
+```
+
+Your `ask` and `deny` entries still come first, and no review can override them.
+Commands that [only read](#what-runs-without-a-question-or-a-review) run at once, and
+so do [plain edits](#edits-that-skip-the-review) to your project.
+
+<Callout type="warning" label="A reviewer makes mistakes">
+A model can miss a risky command, or be talked around by text in one. Put what must
+never run in `permissions.commands` as `deny`, and keep the sandbox on.
+</Callout>
+
+### Choose the reviewer
+
+By default the model you start sessions with also does the reviews. A small, cheap
+model is often enough, and it answers faster:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "anthropic/claude-opus-5-6",
+    "permissions": "anthropic/claude-haiku-5-5"
+  },
+  "permissions": { "mode": "auto" }
+}
+```
+
+The reviewer can also be a decision model, such as TypeSafe's Jev. It writes no text
+and answers only yes or no questions, each with a probability. Set it up as a
+provider with [`"api": "systemone"`](/reference/configuration/config-json/#the-systemone-api).
+
+<Callout type="note" label="What the reviewer's provider receives">
+Reviews send your messages and the session's commands to the provider of the
+reviewing model, with known secrets removed. If that is another company than the one
+behind your main model, both now receive them.
+</Callout>
+
+Reviews cost tokens. They count toward your [limits](/docs/use/budgets/) on tokens and
+cost, and `servo usage` lists them under the reviewer's model.
+
+### Say what is fine and what is not
+
+Tell the reviewer about your work in plain words:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "mode": "auto",
+    "auto": {
+      "allow": ["Pushing to feature branches"],
+      "flag": ["Anything that touches the staging database"]
+    }
+  }
+}
+```
+
+An `allow` entry excuses a command that would otherwise be held back. A `flag` entry
+holds one back that would otherwise run, and wins when both fit. Both are advice that
+a model interprets, so use `deny` for a rule without exceptions.
+
+Without entries, the reviewer holds back a command that could do harm you did not ask
+for. Examples are deleting work that no commit or restore point has, force-pushing,
+deploying, sending project data out, using credentials, and changing files outside the
+project. Asking for the exact action in your message is enough to let it through.
+
+### What happens to a risky command
+
+Say you asked for a cleanup, and the model runs `git push --force`:
+
+1. The reviewer flags it. Nothing runs, the transcript shows `Held back` with the
+   reason, and the model is told to find a safer way.
+2. If the model runs the same line again, Servo asks you. The question names the
+   reviewer and its reason.
+3. If you say no, that line stays refused until your next message. Other `git push`
+   commands are still reviewed, so a push without force can go through.
+
+Servo also asks you when another command of the same kind is flagged, after three
+flags in a row, and from the tenth flag on. Your next message starts the count again.
+Handing a refused command to an agent does not get around any of this.
+
+When the reviewer gives no answer within 30 seconds, or its answer cannot be read,
+Servo asks you about the command. After three failures in a row the status row says
+that the reviewer is not answering.
+
+### Edits that skip the review
+
+Most of what the model does is edit files, and [`/undo`](/docs/use/checkpoints/) can
+take that back. In the sandbox, a command runs without a review when it only edits
+files in your project with `touch`, `mkdir`, `cp`, `mv`, `rm`, `tee`, `sed -i`, or
+`>`, and the last restore point can bring back everything it touches.
+
+A file that Git ignores is in no restore point, so `rm .env` is reviewed. So is a
+command that copies something in from outside the project, and any program that writes
+files itself, such as `python` or a formatter. Without a sandbox every edit is
+reviewed.
+
+An agent's edits skip the review only in a [worktree](/docs/use/worktrees/) of its
+own.
+
+### What the reviewer sees
+
+The reviewer sees the command without its comments, what you typed, your answers to
+the model's questions, and facts such as the project folder and what the sandbox
+allows. `permissions.auto.context` sets how much more it gets:
+
+| Value | Adds |
+|---|---|
+| `minimal` | Nothing. |
+| `commands` (default) | Earlier commands in the session, and whether each ran. |
+| `scripts` | Those commands, and the text of a script the command runs. |
+
+It never sees command output, the model's replies, or files you attached, because text
+in them could argue for a command. A script can hold such text too, so `scripts` is the
+easiest level to mislead. Text you paste into a message counts as yours.
+
+### If `auto` does not do what you expect
+
+| What you see | What to do |
+|---|---|
+| Servo does not start in `auto`, or refuses to switch to it | The error names the cause, such as a missing key, or a cost limit with no known price for the reviewer. Fix it, or start with `--permissions manual`. |
+| Harmless commands are held back | Describe them in `auto.allow`, or add an `allow` entry for the command. |
+| You want to know why a command was flagged | `/permissions` lists the last 20 reviews with their answers. |
+| Every edit is reviewed | Look for the sandbox in `/sandbox` and for restore points in `/undo`. Both have to be on. |
 
 ## Answer a permission question
 
@@ -248,8 +384,8 @@ written in a command are checked. A script can still reach the files.
 ## Let a project add restrictions
 
 A project's `.servo.json` can make permission stricter for everyone who works in
-it. It can add `ask` and `deny` entries, choose `manual`, and turn the read-only
-list off:
+it. It can add `ask` and `deny` entries, choose `manual`, add `auto.flag` entries,
+and turn the read-only list off:
 
 ```jsonc title=".servo.json"
 {
@@ -265,10 +401,11 @@ question. If you decline trust and start without the project's settings, they ar
 skipped with the rest.
 
 They stand beside your own entries, so a project's `"rm": "ask"` does not replace
-your `"rm": "deny"`. An `allow` entry or a looser mode in a project file stops
-Servo at startup with an error that names the file and key.
+your `"rm": "deny"`. An `allow` entry, a looser mode, or `auto` in a project file
+stops Servo at startup with an error that names the file and key. A project cannot
+choose your reviewer either, so it cannot review itself.
 
-You can still choose a looser mode for your own session with `/permissions all`.
+You can still choose another mode for your own session, such as `/permissions all`.
 Servo then names the mode the project asks for beside yours.
 
 ## What agents may run
@@ -307,6 +444,9 @@ warning: 1 command needed permission, and nobody could give it:
   git push origin main ("git push" in /Users/you/.servo/config.json)
 Hint: change the entry or mode that asked for it, or start servo without a command to be asked
 ```
+
+In `auto` mode a flagged command is refused as in a session, and the list holds those
+you would have been asked about.
 
 The exit code is still the turn's. In a script where a missing command makes the
 result useless, end the run at the first one, with exit code `5`:
@@ -678,8 +818,10 @@ attempt is a configuration error naming the file and key.
 
 - `permissions.commands` and `permissions.files` take `allow`, `ask`, or `deny`,
   and the strictest match wins.
-- `manual` mode asks about every command no entry names; `Ctrl+P` or
-  `/permissions` switches modes.
+- `manual` mode asks about every command no entry names, and `auto` has a model
+  review it; `Ctrl+P` or `/permissions` switches modes.
+- In `auto`, a risky command is refused first, and you are asked if the model keeps
+  trying or the review fails.
 - `/permissions` shows what decides a command and takes back what you allowed for
   the session.
 - Agents ask in the session you have open, and `Ctrl+Y` opens what they ask.

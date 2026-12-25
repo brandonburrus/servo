@@ -141,6 +141,9 @@ impl Registry {
     pub fn slash_command_with(&mut self, s: Arc<dyn SlashCommand>, options: SlashCommandOptions);
     pub fn prompt(&mut self, p: Arc<dyn PromptContribution>);
     pub fn provider(&mut self, p: Arc<dyn ProviderFactory>);
+    pub fn decision_provider(&mut self, f: Arc<dyn DecisionFactory>); // an `api` for models that only answer questions
+    pub fn reviewer(&mut self, r: Arc<dyn Reviewer>);                 // one at a time (auto-permissions.md)
+    pub fn undo_check(&mut self, c: Arc<dyn UndoCheck>);              // whether an edit could be taken back
     pub fn executor(&mut self, e: Arc<dyn ExecutorFactory>);
     pub fn context_policy(&mut self, c: Arc<dyn ContextPolicy>);
     pub fn frontend(&mut self, f: Arc<dyn Frontend>);
@@ -1055,7 +1058,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `btw` | servo-agent-plugin-btw | `/btw` slash command: a question asked of an ephemeral fork and shown in an aside |
 | `budgeting` | servo-agent-plugin-budgeting | `ModelResponse` reply recorder always, plus `TurnStart`/`ModelRequest` gates when a `budgeting.limits` key is set or the run has limits of its own, and in every session another one started (`Registry::in_children`), because a limit above it can come with a reload; the gates judge requests, tokens, and cost from the account the host keeps for the tree (`SessionCtx::spending`), and `Registry::limit_spending` tells the host what the config sets; none touches a tool result or the transcript, so the model is never told its budget. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, `Tally`, and the `Report`/`Row`/`Figures` types with typed accessors they return, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable` (the catalog included); `Query::cache_visible` is false for a bash tool call, which strips the cache counts from every request before it is tallied, so the report shows none and prices all input at the input rate; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
 | `hooks` | servo-agent-plugin-hooks | Configured command and HTTP user handlers at the lifecycle events (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)); records `hook.completed` for each invocation |
-| `reviewer` (planned, `F124`) | servo-agent-plugin-reviewer | The reviewer for the `auto` permission mode ([auto permissions](auto-permissions.md)) |
+| `reviewer` | servo-agent-plugin-reviewer | The questions and the verdict of the `auto` permission mode ([auto permissions](auto-permissions.md)) |
 | `commands` (planned, `F136`) | servo-agent-plugin-commands | The slash commands that act on a session, moved out of the terminal's crate so a [session host](detached-sessions.md#slash-commands-move) can run them for any surface |
 | `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)) |
 | `browser` (planned, `F164`) | servo-agent-plugin-browser | `browser` command, which drives the Chromium of the Mac app ([browser canvas](browser.md)) |

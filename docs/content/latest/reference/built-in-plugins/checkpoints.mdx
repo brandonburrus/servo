@@ -21,6 +21,9 @@ configuration are never written. The default build links the plugin. Setting
 - `turn_start`, `user_message`, and `session_end` hooks that keep each point's
   label, tell the model about an undo, and reclaim space.
 - The `checkpoints.max_history` setting.
+- The answer to whether an edit can be taken back, which lets the `auto` permission
+  mode run a [plain edit](/docs/use/sandbox-and-permissions/#edits-that-skip-the-review)
+  without a review.
 
 ## When a restore point is made
 

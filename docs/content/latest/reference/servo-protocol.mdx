@@ -166,11 +166,12 @@ reached, or if its `--permissions` is looser than the session's mode.
 
 | Result field | Meaning |
 |---|---|
-| `mode` | `all` or `manual`. |
+| `mode` | `all`, `auto`, or `manual`. |
 | `entries` | The entries in force, each `{pattern, verdict, source?}`. `pattern` is `{kind, pattern, access?}` and `verdict` is `allow`, `ask`, or `deny`. |
 | `answers` | The patterns allowed for the session. |
 | `read_only_commands` | Whether the built-in read-only command list is on. |
 | `checkout` | The directory that relative file entries are read against. |
+| `review` | Who reviews commands in `auto` mode, with the policy and context level. Absent in any other mode. |
 
 ## Related
 

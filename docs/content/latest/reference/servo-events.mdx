@@ -13,9 +13,9 @@ transcript for the next model request.
 An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
 `ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
 Transient events are broadcast only and carry neither `seq` nor `ts`; they are
-folded into a later committed event. Schema version for this build is `7`;
+folded into a later committed event. Schema version for this build is `8`;
 `session.created` records it with the `servo_version` that wrote the log, and `session.resumed` repeats `schema_version` so a resumed run's `--json` stream starts with the version too. Servo
-reads schema versions 1 through 7 and upgrades older records on read, refuses a
+reads schema versions 1 through 8 and upgrades older records on read, refuses a
 newer schema with an error naming the schema and writer, and treats an
 unsupported older schema as corrupt. The CLI's error hint tells you to upgrade
 Servo when the schema is newer.
@@ -23,13 +23,13 @@ Servo when the schema is newer.
 | Type | Persisted | Fields |
 |---|---|---|
 | `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`} |
-| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 7; the remaining fields are present only when this run differs) |
+| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 8; the remaining fields are present only when this run differs) |
 | `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
 | `model.changed` | Yes | `provider`, `model`, `api` |
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
 | `session.renamed` | Yes | `title`, `generated?`; `generated: true` marks a title the summarizer wrote. The latest name a person gave is the session's title, else the latest generated one |
 | `session.moved` | Yes | `from`, `to`: absolute folders. [`servo session move`](/reference/commands/session/#servo-session-move-id-dir) gave the session another folder. Its folder is the `to` of the last one, else the `cwd` of `session.created`, which is not rewritten. It does not date the session |
-| `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, `{"type":"document","media_type","blob","name"}`, or `{"type":"audio","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
+| `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn), `typed?` (what the person typed, when hooks, skills, or attachments made the content differ from it). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, `{"type":"document","media_type","blob","name"}`, or `{"type":"audio","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
 | `steer.refused` | Yes | `turn_id`. A steered input was refused by a `user_message` hook before it committed. The surface removes that input from its steering dock; what was typed behind it stays for the session to run |
 | `steering.requeued` | No | `from_turn`, `turn_id`. The turn `from_turn` ended without reading a steered input, which now opens `turn_id` |
 | `queue.changed` | No | `queue`, a list of `{id, turn_id, steering, text, attachments?}`: every message a person sent that waits to be read, each time the list changes. A message leaves the list when its turn comes up, before the hooks that run ahead of its `user.message`. `text` is redacted and `attachments` holds file names. `steering` is `true` for a message the running turn will read, and `false` for one with a turn of its own |
@@ -42,7 +42,7 @@ Servo when the schema is newer.
 | `model.response` | Yes | `req_id`, `msg_id`, `blocks` [`AssistantBlock`], `reasoning_details?`, `reasoning_field?`, `served?`, `thought_ms?`, `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `reasoning_tokens?`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `reply_sha256?`, `reply_blob?`, `interrupted` |
 | `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
 | `thinking.dropped` | Yes | `req_id`, `through` (the `msg_id` of the last reply whose thinking is no longer sent) |
-| `model.side_request` | Yes | `req_id`, `purpose`, `provider`, `model`, `finish_reason`, `usage`, `latency_ms`. A request Servo sent to the summarizer model beside the conversation and got an answer to; `purpose` is `compaction` for a compaction summary. It belongs to no turn and nothing of it is in the transcript |
+| `model.side_request` | Yes | `req_id`, `purpose`, `provider`, `model`, `finish_reason`, `usage`, `latency_ms`. A request Servo sent to a model beside the conversation and got an answer to; `purpose` is `compaction` for a compaction summary and `review` for a [permission review](#permissions). It belongs to no turn and nothing of it is in the transcript |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | No | `call_id`, `data` |
 | `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?` |
@@ -52,11 +52,12 @@ Servo when the schema is newer.
 | `shell.finished` | Yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
 | `approval.requested` | Yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` |
 | `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy` \| `hook`) |
+| `permission.reviewed` | Yes | `call_id?`, `line` (redacted), `context` (`minimal` \| `commands` \| `scripts`), `answers?` [{`id`, `yes`, `probability?`}], `flag_above?`, `result` (`allow` \| `flag` \| `failed`), `reason?`, `wording`, `latency_ms`, `req_ids?`, `error?`. The `auto` mode [reviewed a line](#permissions) |
 | `permission.requested` | Yes | `permission_id`, `call_id?`, `line` (redacted), `items?` [[`PermissionItem`](#permissions)], `unreadable?` (why the line could not be read), `rerun?` (`true` when the line already ran once), `agent?` (`id`, `label`, `dir?`: the [agent that asks](#permissions)) |
 | `permission.resolved` | Yes | `permission_id`, `answer` (`deny` \| `once` \| `session` \| `always`), `by` (`user` \| `policy` \| `hook`), `reason?` |
 | `permission.remembered` | Yes | `kind` (`command` \| `file`), `pattern`, `access?` (`read` \| `write`, for a file) |
 | `permission.forgotten` | Yes | `kind?`, `pattern?`, `access?`; all absent when every answer was taken back |
-| `permission.mode_changed` | Yes | `mode` (`all` \| `manual`) |
+| `permission.mode_changed` | Yes | `mode` (`all` \| `auto` \| `manual`) |
 | `question.requested` | Yes | `question_id`, `call_id`, `question` (redacted), `title?`, `choices?`, `multiple`, `allow_blank?` (`true` when a free-form answer may be blank) |
 | `question.resolved` | Yes | `question_id`, `outcome` (`answered` \| `declined` \| `cancelled`) |
 | `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
@@ -207,11 +208,23 @@ nobody is there to answer, stays in the agent's own log without `agent`.
 | `path`, `access` | The absolute path, and `read` or `write`. Absent for a command. |
 | `start`, `end` | Byte offsets of the part in `line`. Absent when it is not in the line as written, such as a command inside `bash -c`. |
 | `verdict` | `ask` or `deny`. |
-| `cause` | `{"type":"entry","entry","source?"}`, `{"type":"mode","mode","source?"}`, or `{"type":"guard","reason"}` for something Servo refuses whatever the entries say. `source` is a config file or `-c`. |
+| `cause` | `{"type":"entry","entry","source?"}`, `{"type":"mode","mode","source?"}`, `{"type":"reviewer","reason","flagged","failed"}`, or `{"type":"guard","reason"}` for something Servo refuses whatever the entries say. `source` is a config file or `-c`. `flagged` counts the commands flagged since the owner's last message, and `failed` is `true` when the review gave no answer. |
 | `suggested` | The glob offered for `session` and `always`. Absent when none can describe the item. |
 
 When `unreadable` is present, `items` holds only the parts Servo could still make
 out, which may be none, and the only answers are `deny` and `once`.
+
+In `auto` mode, `permission.reviewed` comes before `permission.requested` or
+`tool.started`:
+
+- `answers` holds how each question was answered. It is empty when the review failed,
+  and for a line that was flagged unreviewed because it could not be read.
+- `flag_above` is the cutoff of a decision model, and is absent for an ordinary one.
+- `wording` is the version of the questions, and `0` when none was asked.
+- `req_ids` name the `model.side_request` records that hold the model and usage.
+- `error` says what went wrong when `result` is `failed`.
+
+A resume restores the counts of flagged commands from these events.
 
 `by` is `user` when a person answered, including by interrupting, `hook` when a
 `permission_request` handler did, and `policy` when nobody could be asked or a
