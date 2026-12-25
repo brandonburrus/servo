@@ -101,3 +101,41 @@ fn a_subfolder_continues_the_latest_session_of_its_checkout_and_no_other() {
     assert_eq!(worktree.len(), 1, "{worktree:?}");
     assert_eq!(worktree[0].0, work.session_of("tidy the docs"));
 }
+
+/// `--cwd` is the folder a person would have gone to first: the session is that
+/// project's, and so is the latest one a bare `-r` continues. The file it sends is
+/// still the one the person's own shell completed.
+#[test]
+fn a_run_works_in_the_folder_it_is_given_with_the_callers_files() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("{\"done\": true}"), says("two"), says("three")]);
+    let caller = work.home.join("notes");
+    std::fs::create_dir_all(&caller).expect("a folder");
+    std::fs::write(caller.join("spec.pdf"), "%PDF-1.4\n%%EOF\n").expect("a file");
+    let project = work.project.to_str().expect("utf8");
+    let from_caller = |args: &[&str]| {
+        let mut command = work.command(&mock);
+        let output = command.current_dir(&caller).args(args).output();
+        let output = output.expect("servo runs");
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+    };
+
+    from_caller(&[
+        "run",
+        "--cwd",
+        project,
+        "--attach",
+        "spec.pdf",
+        "repair the parser",
+    ]);
+    let created = work.log_of("repair the parser")[0].clone();
+    assert_eq!(created["cwd"], project);
+
+    from_caller(&["run", "note the plan"]);
+    from_caller(&["--cwd", project, "run", "-r", "run the tests"]);
+    let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
+    assert!(log.contains("run the tests"), "{log}");
+
+    let named = work.servo(&mock, &["--cwd", project, "-r", "parser"]);
+    assert_eq!(named.status.code(), Some(2), "{named:?}");
+}

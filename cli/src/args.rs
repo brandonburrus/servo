@@ -35,6 +35,8 @@ pub(crate) struct Line<'a> {
     /// A listing flag given where the sub-command goes, as in
     /// `servo plugin --json`.
     pub(crate) lead: Option<&'static str>,
+    /// `--cwd`, given before the command or, for `run`, after it.
+    pub(crate) cwd: Option<PathBuf>,
 }
 
 impl Line<'_> {
@@ -68,12 +70,13 @@ pub(crate) enum Command {
     Version,
 }
 
-/// One whole command line: the `-c` overrides before the command, and the
-/// command.
+/// One whole command line: the options before the command, and the command.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Invocation {
     /// `-c key=value`, in the order given: values for this run only.
     pub(crate) overrides: Vec<ConfigOverride>,
+    /// `--cwd`: the folder to run in, as if servo had been started there.
+    pub(crate) cwd: Option<PathBuf>,
     pub(crate) command: Command,
     /// The verb that read the command; [`verbs::BARE`] when no word named one.
     pub(crate) verb: &'static verbs::Verb,
@@ -87,6 +90,54 @@ impl Invocation {
             Command::Help(_) | Command::Version => verbs::NOTHING,
             _ => self.verb.needs,
         }
+    }
+
+    /// Whether the command opens a session named by its id or title, which has a
+    /// folder of its own.
+    fn names_a_session(&self) -> bool {
+        match &self.command {
+            Command::Tui(args) | Command::Session(SessionArgs::Resume(args)) => {
+                matches!(args.resume, Some(Reopen::Named(_)))
+            }
+            Command::Run(args) => matches!(args.resume, Some(Resume::Id(_))),
+            _ => false,
+        }
+    }
+
+    /// Move this process into `--cwd`, so that everything after reads the folder as
+    /// the one servo was started in. A page and the version read none.
+    ///
+    /// The files a run is given keep the caller's folder: the person, or their
+    /// shell's completion, wrote those paths from there.
+    pub(crate) fn enter(&mut self) -> Result<(), Fail> {
+        let Some(cwd) = self.cwd.take() else {
+            return Ok(());
+        };
+        match &mut self.command {
+            Command::Help(_) | Command::Version => return Ok(()),
+            Command::Run(args) => {
+                for path in args.files() {
+                    *path = std::path::absolute(&path).map_err(|error| {
+                        Fail::new(
+                            format!("{} could not be resolved: {error}", path.display()),
+                            "run servo from a directory that exists",
+                        )
+                    })?;
+                }
+            }
+            _ => {}
+        }
+        std::env::set_current_dir(&cwd).map_err(|error| {
+            let why = match error.kind() {
+                std::io::ErrorKind::NotFound => "does not exist".to_owned(),
+                std::io::ErrorKind::NotADirectory => "is not a folder".to_owned(),
+                _ => format!("cannot be entered: {error}"),
+            };
+            Fail::new(
+                format!("--cwd {} {why}", cwd.display()),
+                "pass the path of a folder you can open",
+            )
+        })
     }
 }
 
@@ -466,6 +517,17 @@ pub(crate) struct RunArgs {
     pub no_session: bool,
 }
 
+impl RunArgs {
+    /// The paths the command line gave this run to read.
+    fn files(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        let schema = match &mut self.output_schema {
+            Some(SchemaSource::File(path)) => Some(path),
+            _ => None,
+        };
+        self.attach.iter_mut().chain(schema)
+    }
+}
+
 /// Which session `--resume` continues.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Resume {
@@ -587,6 +649,7 @@ pub(crate) fn parse_invocation(
     // The first option that is about the session bare `servo` opens, as `run`
     // takes it: no command may follow one.
     let mut about_session = None;
+    let mut cwd = None;
     let (command, verb) = loop {
         let Some(arg) = parser.next()? else {
             break (Command::Tui(terminal), &verbs::BARE);
@@ -602,6 +665,7 @@ pub(crate) fn parse_invocation(
                 terminal.permissions = Some(permission_mode(&mut parser)?);
                 about_session.get_or_insert(("--permissions", "--permissions manual"));
             }
+            Long("cwd") => set_cwd(&mut cwd, &mut parser)?,
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
@@ -628,16 +692,43 @@ pub(crate) fn parse_invocation(
                         ),
                     ));
                 }
-                break command(&mut parser, name)?;
+                break command(&mut parser, name, &mut cwd)?;
             }
             other => return Err(other.unexpected().into()),
         }
     };
-    Ok(Invocation {
+    let invocation = Invocation {
         overrides,
+        cwd,
         command,
         verb,
-    })
+    };
+    if invocation.cwd.is_some() && invocation.names_a_session() {
+        return Err(Fail::new(
+            "--cwd cannot be used with a session you name",
+            "a session runs in its own folder; drop --cwd, or drop the session to resume the \
+             latest one in that folder",
+        ));
+    }
+    Ok(invocation)
+}
+
+/// Read the folder after `--cwd`, which is given once.
+fn set_cwd(cwd: &mut Option<PathBuf>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    let folder = parser.value().ok().filter(|folder| !folder.is_empty());
+    let folder = folder.ok_or_else(|| {
+        Fail::new(
+            "--cwd takes a folder",
+            "pass the path of the folder to run in, such as --cwd ../api",
+        )
+    })?;
+    if cwd.replace(PathBuf::from(folder)).is_some() {
+        return Err(Fail::new(
+            "servo runs in one folder",
+            "pass --cwd only once",
+        ));
+    }
+    Ok(())
 }
 
 /// The session after bare `servo`'s `-r`: attached to it, or the word that follows.
@@ -682,6 +773,7 @@ fn one_session() -> Fail {
 fn command(
     parser: &mut lexopt::Parser,
     name: OsString,
+    cwd: &mut Option<PathBuf>,
 ) -> Result<(Command, &'static verbs::Verb), Fail> {
     let name = name
         .into_string()
@@ -696,8 +788,10 @@ fn command(
         parser,
         verb,
         lead: None,
+        cwd: cwd.take(),
     };
     let command = (verb.parse)(&mut line)?;
+    *cwd = line.cwd;
     Ok((command, line.verb))
 }
 
@@ -839,6 +933,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
             Long("no-session") => args.no_session = true,
+            Long("cwd") => set_cwd(&mut line.cwd, parser)?,
             Long("attach") => {
                 let value = parser.value().map_err(|_| {
                     Fail::new(
@@ -1897,18 +1992,23 @@ fn hide_denied_commands(text: &str, topic: HelpTopic) -> String {
     kept
 }
 
+/// Where a help page puts an option that has no short form.
+const LONG_ONLY_INDENT: usize = 6;
+
 /// A help page with the options that begin with one of `flags` removed, along
 /// with the lines that continue their descriptions.
 ///
 /// A description that wraps continues on lines indented deeper than its flag, so
-/// a filter by line prefix alone would leave the wrapped half behind.
+/// a filter by line prefix alone would leave the wrapped half behind. A flag with no
+/// short form is indented past one that has it, and starts an option of its own.
 fn without_options(text: &str, flags: &[&str]) -> String {
     let mut kept = String::with_capacity(text.len());
     let mut dropping: Option<usize> = None;
     for line in text.lines() {
         let indent = line.len() - line.trim_start().len();
         if let Some(depth) = dropping {
-            if indent > depth && !line.trim().is_empty() {
+            let option = indent <= LONG_ONLY_INDENT && line.trim_start().starts_with('-');
+            if indent > depth && !line.trim().is_empty() && !option {
                 continue;
             }
             dropping = None;
@@ -1944,6 +2044,8 @@ Commands:
 
 Options:
   -c <key>=<value>       Set a config key for this run only; repeatable
+      --cwd <dir>        Run as if servo had been started in this folder; also
+                         accepted after `run`
   -r, --resume [<session>]
                          With no command: open a stored session in the terminal,
                          by its id or words from its title, or the latest one a
@@ -2013,6 +2115,9 @@ Arguments:
   <task>    What to do. `-` reads the task from stdin.
 
 Options:
+      --cwd <dir>       Run as if servo had been started in this folder. The paths
+                        given to --attach and --output-schema stay relative to
+                        the folder you are in
   --json                Write every event to stdout as JSON lines
   --attach <path>       Send a file with the task: a PNG, JPEG, GIF, or WebP
                         image, a PDF, or a WAV or MP3 audio recording. Repeat

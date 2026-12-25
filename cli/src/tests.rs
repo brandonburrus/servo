@@ -509,6 +509,47 @@ fn words_that_name_no_one_session_are_refused_before_the_terminal_opens() {
     }
 }
 
+#[test]
+fn a_command_runs_in_the_folder_it_is_given() {
+    let home = ThrowawayHome::new();
+    std::fs::create_dir_all(home.path("other/.git")).expect("another repository");
+    let other = std::fs::canonicalize(home.path("other")).expect("other");
+    store_session(&home, "01AAA1", &project(&home));
+    store_session(&home, "01BBB3", other.to_str().expect("utf8"));
+
+    let there = home.servo(&["--cwd", "../other", "session", "ls"]).exits(0);
+    assert!(there.stdout.contains("01BBB3"), "{}", there.stdout);
+    assert!(!there.stdout.contains("01AAA1"), "{}", there.stdout);
+    home.servo(&["--cwd=../other", "trust", "grant"]).exits(0);
+    let trusted = |args: &[&str]| {
+        let status = home.servo(&[args, &["trust", "status", "--json"]].concat());
+        status.exits(0).json()["trusted"].clone()
+    };
+    assert_eq!(trusted(&["--cwd", "../other"]), json!(true));
+    assert_eq!(trusted(&[]), json!(false));
+    // A page is the same from anywhere.
+    home.servo(&["--cwd", "gone", "--help"]).exits(0);
+}
+
+#[test]
+fn a_folder_that_cannot_be_entered_is_named() {
+    let home = ThrowawayHome::new();
+    home.write("project/notes", "");
+    for (folder, why) in [
+        ("gone", "--cwd gone does not exist"),
+        ("notes", "--cwd notes is not a folder"),
+    ] {
+        for line in [
+            &["--cwd", folder, "doctor"][..],
+            &["run", "--cwd", folder, "x"][..],
+        ] {
+            let ran = home.servo(line).exits(2);
+            assert!(ran.stderr.contains(why), "{line:?}: {}", ran.stderr);
+            assert!(ran.stderr.contains("Hint: "), "{}", ran.stderr);
+        }
+    }
+}
+
 /// The session a person cannot find may be the one that could not be read.
 #[test]
 fn a_session_that_could_not_be_searched_is_named_with_the_refusal() {

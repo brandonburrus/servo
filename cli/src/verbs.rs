@@ -869,7 +869,8 @@ pub(crate) fn overrides_refused() -> Fail {
 /// Refuse a denied verb path from the raw command line, before argument
 /// parsing can answer with help or usage that names hidden sub-commands.
 ///
-/// Only root options (`-c key=value`, `-cvalue`) may precede the verb. Once a
+/// Only the root options that apply to any verb (`-c key=value`, `-cvalue`,
+/// `--cwd dir`, `--cwd=dir`) may precede the verb. Once a
 /// word resolves through [`VERBS`], a denied verb stops the scan immediately;
 /// an unknown spelling or a flag leaves parsing to report the usage error.
 pub(crate) fn denied_before_parse(access: Access, args: &[OsString]) -> Option<Fail> {
@@ -887,12 +888,12 @@ pub(crate) fn denied_before_parse(access: Access, args: &[OsString]) -> Option<F
                 options_ended = true;
                 continue;
             }
-            if word == "-c" {
+            if matches!(word, "-c" | "--cwd") {
                 args.get(index)?;
                 index += 1;
                 continue;
             }
-            if word.starts_with("-c") && word.len() > 2 {
+            if word.starts_with("-c") || word.starts_with("--cwd=") {
                 continue;
             }
             if word.starts_with('-') {

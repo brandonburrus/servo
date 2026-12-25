@@ -15,10 +15,37 @@ through the interactive terminal session surface.
 | Option | Meaning |
 |---|---|
 | `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
+| `--cwd <dir>` | Run as if Servo had been started in `<dir>`. See [Run in another folder](#run-in-another-folder). |
 | `-r`, `--resume [<session>]` | With no command, open a stored session in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, the latest session you started in this checkout. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
 | `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. It is about that session only: `/new` goes back to `permissions.mode`. Before a command it is a usage error; for a headless run, write it after `run`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
 | `-h`, `--help` | Print the root help, or the help for the command it follows. |
 | `-V`, `--version` | Print the package version and the target triple (`SERVO_TARGET`, set by the build script and compiled in). |
+
+## Run in another folder
+
+```sh
+servo --cwd ../api                      # an interactive session there
+servo --cwd ../api -r                   # the latest session there
+servo --cwd ../api session ls
+servo run --cwd ../api "run the tests"
+```
+
+`--cwd <dir>` goes before any command, and `servo run` also takes it after. The
+configuration layers, trust, skills, sandbox, worktrees, and session lookup are
+those of `<dir>`, as after `cd <dir>`. Paths given to `--attach` and
+`--output-schema` stay relative to the folder you are in.
+
+It exits `2` when:
+
+- `<dir>` does not exist, is not a folder, or cannot be entered;
+- it is given twice, before and after `run` included;
+- the command names a session to resume, by id or title, because a session runs
+  in its own folder.
+
+A `bash` call in a session may use `--cwd` with the commands it may already run.
+[Permission entries](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+about `servo run` also cover `servo --cwd <dir> run`, and file entries see
+`<dir>`.
 
 ## Commands
 

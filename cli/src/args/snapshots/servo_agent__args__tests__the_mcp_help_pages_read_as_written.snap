@@ -18,6 +18,8 @@ Commands:
   help [command]         Show this text, or one command's
 
 Options:
+      --cwd <dir>        Run as if servo had been started in this folder; also
+                         accepted after `run`
   -h, --help             Show this text, or the one for a command
   -V, --version          Print the version and the build target
 

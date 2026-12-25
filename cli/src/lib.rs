@@ -87,7 +87,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
         return usage(fail);
     }
-    let invocation = match args::parse_invocation(raw_args) {
+    let mut invocation = match args::parse_invocation(raw_args) {
         Ok(invocation) => invocation,
         Err(fail) => return usage(fail),
     };
@@ -107,10 +107,15 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if needs.writes_config && !invocation.overrides.is_empty() {
         return usage(verbs::overrides_refused());
     }
+    // Before anything reads the folder: config, trust, and the session lookup.
+    if let Err(fail) = invocation.enter() {
+        return usage(fail);
+    }
     let args::Invocation {
         overrides,
         command,
         verb,
+        ..
     } = invocation;
     match command {
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),

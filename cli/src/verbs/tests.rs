@@ -478,6 +478,7 @@ fn every_help_topic_has_one_verb_access_decision() {
 fn asked_for(topic: HelpTopic) -> args::Invocation {
     args::Invocation {
         overrides: Vec::new(),
+        cwd: None,
         command: Command::Help(topic),
         verb: &BARE,
     }
@@ -532,6 +533,8 @@ fn an_agent_bash_call_is_refused_before_parsing_a_denied_verb_path() {
         &["mcp", "approve", "x", "--help"][..],
         &["-c", "x=y", "secret", "bogus"][..],
         &["-cx=y", "secret", "bogus"][..],
+        &["--cwd", "sub", "secret", "bogus"][..],
+        &["--cwd=sub", "-c", "x=y", "trust", "grant"][..],
         &["--", "secret", "bogus"][..],
         &["--", "help", "session", "resume"][..],
         &["help", "--", "session", "resume"][..],

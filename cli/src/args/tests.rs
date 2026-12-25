@@ -1525,6 +1525,85 @@ fn a_terminal_resume_takes_one_session_and_no_task() {
     assert_eq!(error.problem, "session resume takes one session");
 }
 
+fn cwd_of(argv: &[&str]) -> Option<PathBuf> {
+    invoke(argv)
+        .unwrap_or_else(|fail| panic!("{argv:?}: {fail}"))
+        .cwd
+}
+
+#[test]
+fn cwd_comes_before_any_command_or_after_run() {
+    let sub = Some(PathBuf::from("sub"));
+    for argv in [
+        &["--cwd", "sub"][..],
+        &["--cwd=sub", "-c", "a=1", "session", "ls"][..],
+        &["-c", "a=1", "--cwd", "sub", "run", "x"][..],
+        &["run", "--cwd", "sub", "x"][..],
+        &["run", "x", "--cwd=sub"][..],
+        &["--cwd", "sub", "trust", "grant"][..],
+        // Without a session named, it picks whose latest one comes back.
+        &["--cwd", "sub", "-r"][..],
+        &["--cwd", "sub", "session", "resume"][..],
+        &["run", "--cwd", "sub", "-r", "x"][..],
+    ] {
+        assert_eq!(cwd_of(argv), sub, "{argv:?}");
+    }
+    assert_eq!(cwd_of(&["run", "x"]), None);
+}
+
+#[test]
+fn cwd_is_one_folder_that_is_named() {
+    for argv in [
+        &["--cwd"][..],
+        &["--cwd="][..],
+        &["--cwd", "", "run", "x"][..],
+        &["run", "x", "--cwd"][..],
+    ] {
+        let error = invoke(argv).unwrap_err();
+        assert_eq!(error.problem, "--cwd takes a folder", "{argv:?}");
+    }
+    for argv in [
+        &["--cwd", "a", "--cwd", "b"][..],
+        &["--cwd", "a", "run", "--cwd", "b", "x"][..],
+        &["run", "--cwd", "a", "x", "--cwd=a"][..],
+    ] {
+        let error = invoke(argv).unwrap_err();
+        assert_eq!(error.problem, "servo runs in one folder", "{argv:?}");
+    }
+    // Only `run` reads it after the command.
+    assert!(invoke(&["session", "ls", "--cwd", "a"]).is_err());
+    assert!(invoke(&["-C", "a"]).is_err());
+}
+
+/// A session has a folder of its own, so another one for it is a contradiction.
+#[test]
+fn cwd_is_refused_with_a_session_that_is_named() {
+    for argv in [
+        &["--cwd", "sub", "-r", "01ABC"][..],
+        &["-r", "the login", "--cwd", "sub"][..],
+        &["--cwd", "sub", "session", "resume", "01ABC"][..],
+        &["--cwd", "sub", "run", "-r=01ABC", "x"][..],
+        &["run", "-r", "01ABC", "--cwd", "sub", "x"][..],
+    ] {
+        let error = invoke(argv).unwrap_err();
+        assert!(
+            error.problem.contains("--cwd cannot be used"),
+            "{argv:?}: {}",
+            error.problem
+        );
+    }
+}
+
+#[test]
+fn an_agent_bash_call_may_name_a_folder_for_what_it_may_run() {
+    let run = invoke(&["--cwd", "sub", "run", "x"]).unwrap();
+    assert!(Access::AgentBash.denied(&run).is_none());
+    let terminal = invoke(&["--cwd", "sub"]).unwrap();
+    assert!(Access::AgentBash.denied(&terminal).is_some());
+    assert!(help(HelpTopic::Root, Access::AgentBash).contains("--cwd <dir>"));
+    assert!(help(HelpTopic::Run, Access::AgentBash).contains("--cwd <dir>"));
+}
+
 /// `servo -r "$ID"` with the variable unset asked for a session, not for the
 /// latest one.
 #[test]

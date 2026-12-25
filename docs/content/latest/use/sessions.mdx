@@ -48,6 +48,17 @@ Without an ID, `-r` picks the latest session you started in this project.
 Sessions Servo creates on its own are not picked without an ID, and
 `servo session ls` still lists them.
 
+To work in another project without leaving the folder you are in, name its folder
+with `--cwd`:
+
+```sh
+servo run --cwd ../api "Run the tests."
+servo --cwd ../api -r
+```
+
+The first starts a session in `../api`, and the second reopens the latest one
+there.
+
 A script that runs often can fill that list with conversations nobody will
 reopen. Add `--no-session`, and Servo deletes the session when the run ends:
 
