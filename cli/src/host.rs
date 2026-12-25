@@ -258,7 +258,9 @@ async fn announce(
         })
         .map_err(|error| failure("the session's process could not answer", &error))?;
     manager.log_panics(session.id());
-    tokio::spawn(keep::keep(file, record, session, move || server.surfaces()));
+    let attendance = server.attendance();
+    let surfaces = move || attendance.borrow().surfaces;
+    tokio::spawn(keep::keep(file, record, session, surfaces));
     Ok(listener)
 }
 

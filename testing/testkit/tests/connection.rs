@@ -8,6 +8,8 @@
 mod agent_questions;
 #[path = "connection/agents.rs"]
 mod agents;
+#[path = "connection/attendance.rs"]
+mod attendance;
 #[path = "connection/commands.rs"]
 mod commands;
 #[path = "connection/completing.rs"]

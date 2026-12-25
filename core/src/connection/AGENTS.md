@@ -11,7 +11,8 @@ session in one (`cli/src/host.rs`).
 
 - `wire.rs` frames messages over any stream: `Reader` joins pieces, `Outbound` holds
   two lanes and is written by one `write_to`. `server.rs` has `Server` (one session, any
-  number of clients), `Served` (one client's loop), and `Listener`. `link.rs` is one
+  number of clients), `Served` (one client's loop), and `Listener`, and `attendance.rs` who is
+  there and what turns more away. `link.rs` is one
   client as a running slash command reaches it, `services.rs` the `FrontendServices` over
   it, and `state.rs` what surrounds the conversation. `agents.rs` reaches the session's
   agents, `permission.rs` checks and gives an answer to a permission question, and
@@ -41,6 +42,11 @@ session in one (`cli/src/host.rs`).
 - **Connect to a host with `Client::dial`, not `Client::connect`.** It checks the folder and
   the process at the other end before anything is sent. `connect` takes a path on trust, for
   a socket that the caller made itself.
+- **A host ends itself through `Door::shut` only.** It decides inside the accept loop, with
+  nobody taken in meanwhile, and a client is in `Attendance` from the moment it is accepted
+  (`arriving`), not from its `hello`. To look at the count and then close loses whoever
+  connects in between. The listener goes before anything else does, so that a late client is
+  turned away at once instead of waiting in the backlog for an answer.
 - **`hello` and `stop` never change.** Two versions that agree on nothing else still
   use them.
 - **Calls are polled once in arrival order, then concurrently.** That first poll is what
