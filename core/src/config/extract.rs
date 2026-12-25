@@ -25,10 +25,11 @@ use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
+    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol, OverLimit,
     PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
-    SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    SandboxConfig, SessionConfig, StorageConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
+    TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -1514,7 +1515,89 @@ fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, C
     Ok(SessionConfig {
         auto_title: bool_field(session, "auto_title", origins, &key("session.auto_title"))?
             .unwrap_or(SessionConfig::default().auto_title),
+        storage: extract_storage(session, origins)?,
     })
+}
+
+fn extract_storage(session: &Value, origins: &Origins) -> Result<StorageConfig, ConfigError> {
+    let mut storage = StorageConfig::default();
+    let Some(block) = session.get("storage") else {
+        return Ok(storage);
+    };
+    let path = key("session.storage.limit");
+    match string_field(block, "limit", origins, &path)?.as_deref() {
+        None => {}
+        Some("none") => storage.limit = None,
+        Some(size) => {
+            storage.limit = Some(parse_size(size).ok_or_else(|| {
+                located(
+                    origins,
+                    &path,
+                    format!("session.storage.limit is {size:?}, which is not a size"),
+                    "write a number and a unit, such as \"16GiB\" or \"500MB\", or \"none\"",
+                )
+            })?);
+        }
+    }
+    let path = key("session.storage.over_limit");
+    storage.over_limit = match string_field(block, "over_limit", origins, &path)?.as_deref() {
+        None | Some("trim") => OverLimit::Trim,
+        Some("warn") => OverLimit::Warn,
+        Some(other) => {
+            return Err(located(
+                origins,
+                &path,
+                format!("session.storage.over_limit is {other:?}, which it cannot be"),
+                "set session.storage.over_limit to trim or warn",
+            ));
+        }
+    };
+    let path = key("session.storage.trim");
+    if let Some(kinds) = block.get("trim") {
+        storage.trim = extract_strings(kinds, origins, &path)?;
+        let twice =
+            (1..storage.trim.len()).find(|&at| storage.trim[..at].contains(&storage.trim[at]));
+        if let Some(at) = twice {
+            return Err(located(
+                origins,
+                &path,
+                format!("session.storage.trim has {:?} twice", storage.trim[at]),
+                "list each kind once, in the order they should go",
+            ));
+        }
+    }
+    let path = key("session.storage.trim_after_days");
+    if let Some(days) = integer_field(block, "trim_after_days", origins, &path)? {
+        storage.trim_after_days = (days > 0).then_some(days);
+    }
+    Ok(storage)
+}
+
+/// The bytes a size such as `16GiB`, `1.5 gb`, or `100KiB` states. A number with no
+/// unit is not a size.
+fn parse_size(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let split = text.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+    let (number, unit) = text.split_at(split);
+    let unit = unit.trim_start().to_ascii_lowercase();
+    let (base, rest) = match unit.strip_suffix("ib") {
+        Some(rest) => (1024_u64, rest),
+        None => (1000, unit.strip_suffix('b')?),
+    };
+    let power = match rest {
+        "k" => 1,
+        "m" => 2,
+        "g" => 3,
+        "t" => 4,
+        _ => return None,
+    };
+    let scale = base.pow(power);
+    if let Ok(whole) = number.parse::<u64>() {
+        return whole.checked_mul(scale);
+    }
+    let number: f64 = number.parse().ok()?;
+    // Saturates, and a fraction of a byte is no byte.
+    Some((number * scale as f64) as u64)
 }
 
 fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfig, ConfigError> {

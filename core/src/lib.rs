@@ -52,6 +52,7 @@ mod side_request;
 mod socket;
 mod spending;
 mod steer;
+pub mod storage;
 mod store;
 mod supervisor;
 mod telemetry;
@@ -79,16 +80,16 @@ pub use config::{
     ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
     GuardedFile, KeySource, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
     MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
-    ModelFacts, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part,
-    PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities,
-    ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
-    ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis,
-    RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
-    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
-    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
-    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_theme,
-    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
-    set_plugin_disabled,
+    ModelFacts, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, OverLimit,
+    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate,
+    PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
+    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
+    RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
+    SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice,
+    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
+    edit_plugin_setting, in_repository, list_themes, load, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_theme, load_tui_config, load_with,
+    load_with_report, project_config_files, refresh_models_dev, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, Override as ConfigOverride,

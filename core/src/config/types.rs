@@ -675,17 +675,60 @@ impl Default for LoggingConfig {
 }
 
 /// Session behavior settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionConfig {
     /// Whether a new session is titled from its first message by the summarizer
     /// role. On unless `session.auto_title` says otherwise.
     pub auto_title: bool,
+    /// What stored sessions may take on disk.
+    pub storage: StorageConfig,
 }
 
 impl Default for SessionConfig {
     fn default() -> Self {
-        Self { auto_title: true }
+        Self {
+            auto_title: true,
+            storage: StorageConfig::default(),
+        }
     }
+}
+
+/// What stored sessions may take on disk, and what goes to keep them there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageConfig {
+    /// The most that all of them may take together, in bytes. `None` is no limit.
+    pub limit: Option<u64>,
+    /// What a pass does over the limit.
+    pub over_limit: OverLimit,
+    /// The kinds that may be removed, in the order they go, each once. Which kinds there
+    /// are depends on the plugins of the build: see [`Kinds`](crate::storage::Kinds).
+    pub trim: Vec<String>,
+    /// How many days a session goes unused before those kinds go from it. `None`
+    /// keeps them whatever their age.
+    pub trim_after_days: Option<u64>,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            limit: Some(16 * 1024 * 1024 * 1024),
+            over_limit: OverLimit::Trim,
+            trim: ["checkpoints", "outputs", "jobs"]
+                .map(str::to_owned)
+                .to_vec(),
+            trim_after_days: Some(30),
+        }
+    }
+}
+
+/// What happens to stored sessions that no person asked to trim.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverLimit {
+    /// Remove what may go, by age and then by size.
+    #[default]
+    Trim,
+    /// Remove nothing, and say when the limit is passed.
+    Warn,
 }
 
 /// What the TUI does after the user declines to trust a project.

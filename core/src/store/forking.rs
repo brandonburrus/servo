@@ -1,4 +1,7 @@
+use servo_agent_sdk::STORAGE_FILE;
+
 use super::*;
+use crate::storage::{OUTPUTS, Record, hold_output_number, output_number};
 
 /// Where a copy goes when it is a child of the session it is copied from.
 struct Below {
@@ -124,6 +127,7 @@ impl SessionStore {
         // What the kept records cite, found before anything is made: a source
         // that lost one cannot be copied whole, and a half-made fork is not one.
         let mut files = std::collections::BTreeSet::new();
+        let mut outputs = std::collections::BTreeMap::new();
         for event in kept {
             // A result that names its saved output by the path into this session's
             // directory is a log from before results said `$SESSION`: the fork
@@ -164,7 +168,21 @@ impl SessionStore {
                 files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(&blob)?));
             }
             if let Some(name) = spill_name(&event.payload, source) {
-                files.insert(PathBuf::from(OUTPUTS_DIR).join(name));
+                outputs.insert(PathBuf::from(OUTPUTS_DIR).join(name), output_number(name));
+            }
+        }
+        let mut record = Record::read(from_dir)
+            .map_err(|error| StoreError::io(&from_dir.join(STORAGE_FILE), error))?;
+        // The fork is the person's to keep or not.
+        record.kept = false;
+        let mut trimmed_through = 0;
+        for (file, number) in outputs {
+            let number = number.filter(|number| record.covers(OUTPUTS, *number));
+            match number.filter(|_| !from_dir.join(&file).exists()) {
+                Some(number) => trimmed_through = trimmed_through.max(number),
+                None => {
+                    files.insert(file);
+                }
             }
         }
         for file in &files {
@@ -184,6 +202,16 @@ impl SessionStore {
         }
         for file in &files {
             copy_private(&from_dir.join(file), &dir.join(file))?;
+        }
+        if record != Record::default() {
+            record
+                .write(&dir)
+                .map_err(|error| StoreError::io(&dir.join(STORAGE_FILE), error))?;
+        }
+        let named = PathBuf::from(OUTPUTS_DIR).join(format!("bash-{trimmed_through}.txt"));
+        if trimmed_through > 0 && !files.contains(&named) {
+            hold_output_number(&dir, trimmed_through)
+                .map_err(|error| StoreError::io(&dir.join(named), error))?;
         }
         // The copies are on disk, and so are the names they are under, before the
         // log that cites them is: a crash after the log is published must not

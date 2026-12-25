@@ -12,9 +12,9 @@ use servo_agent_sdk::EndpointSecrets;
 use super::extract::{self, Settings};
 use super::{
     Config, ConfigError, Layers, ModelCatalog, ModelRoles, PermissionsConfig, ProjectTrustGate,
-    PromptSetup, ResolvedModel, RuntimeSelection, SandboxSetup, Sources, TuiConfig, catalog_cache,
-    env_model, model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role,
-    role_error,
+    PromptSetup, ResolvedModel, RuntimeSelection, SandboxSetup, Sources, StorageConfig, TuiConfig,
+    catalog_cache, env_model, model, overridden_keys, price_table, read_catalog, read_layers,
+    resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -291,7 +291,7 @@ impl LoadedConfig {
             plugins: settings.plugins.clone(),
             telemetry: settings.telemetry.clone(),
             logging: settings.logging.clone(),
-            session: settings.session,
+            session: settings.session.clone(),
             trust: settings.trust,
             catalog: self.catalog().clone(),
             permissions: settings.permissions.clone(),
@@ -414,6 +414,13 @@ impl LoadedConfig {
             sandbox: self.settings.sandbox.clone(),
             plugins: self.settings.plugins.clone(),
         }
+    }
+
+    /// What stored sessions may take on disk, which is the person's to say and so the
+    /// same in every project.
+    #[must_use]
+    pub fn storage(&self) -> StorageConfig {
+        self.settings.session.storage.clone()
     }
 
     /// The terminal surface settings.
