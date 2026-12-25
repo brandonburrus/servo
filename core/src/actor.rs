@@ -26,7 +26,7 @@ use servo_agent_sdk::{
     WakeTrigger, WatchFrom, Watched, Withdrawal,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
@@ -39,6 +39,7 @@ use crate::aside::AsideSeed;
 use crate::attention::{Attention, Busy, Ended, Watch};
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
+use crate::connection::Attendance;
 use crate::events::{Fanout, SinkError};
 use crate::names;
 use crate::permissions::Permissions;
@@ -208,6 +209,12 @@ impl Closer {
     /// For what others may take the session by as soon as its lock is free.
     pub fn before_release(&self, act: impl FnOnce() + Send + 'static) {
         self.idle.before_release(Box::new(act));
+    }
+
+    /// Have the session say how many surfaces show it, as `attendance` counts them, because
+    /// it goes on when they are gone. Without this it is taken to end with its surface.
+    pub fn shown_by(&self, attendance: watch::Receiver<Attendance>) {
+        self.idle.state().shown_by = Some(attendance);
     }
 
     /// Run a settled job's wake as a developer turn, as the session does on its
@@ -650,6 +657,7 @@ impl SessionRef for Driven {
                     .and_then(|fanout| fanout.turn_started_at_ms()),
             )
             .with_last(state.last.clone())
+            .with_surfaces(state.shown_by.as_ref().map(|now| now.borrow().surfaces))
     }
 
     fn standing(&self) -> Standing {
@@ -1612,6 +1620,8 @@ struct IdleState {
     before_release: Option<LastAct>,
     /// The session has let go of its lock, or does so next.
     released: bool,
+    /// Who is at the process that it goes on in without a surface.
+    shown_by: Option<watch::Receiver<Attendance>>,
 }
 
 type LastAct = Box<dyn FnOnce() + Send>;

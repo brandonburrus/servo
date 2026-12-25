@@ -186,8 +186,10 @@ fn staying(
     patience: Patience,
 ) -> Option<Staying> {
     let config = Arc::clone(manager);
+    let closer = manager.closer(&session)?;
+    closer.shown_by(attendance.clone());
     Some(Staying {
-        closer: manager.closer(&session)?,
+        closer,
         session,
         sessions: Arc::clone(manager) as _,
         attendance,
