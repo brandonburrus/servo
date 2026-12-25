@@ -67,7 +67,8 @@ session in a host (`cli/src/host.rs`).
   what was pushed. `state` and each answer that keeps its place go through `Served::due`,
   which gives one only after the events made before it, and no more than there is room for.
   The answer to `open` gives no `state` with it, since the events after its moment follow it
-  (`Then::Follow`).
+  (`Then::Follow`). So `Seen::merge` finds the events of every turn that `state` names as the
+  last, but for one: once a write to the log fails, a session tells no event ever again.
 - **`Client` stops reading a host only while no call waits**, because the answer comes the
   same way as what the surface has not taken. With one waiting it drops pieces instead.
 - **`RemoteSession` answers from what its one follower took.** A call returns only once

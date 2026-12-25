@@ -51,6 +51,8 @@
   process: those that still upload their files, and those that go in pieces, too. It still waits for none of them.
 - What changed in `state` while a client opens a session is [told after the events](tech/protocols.md#session-connection) that
   led to it, no longer with the answer to `open`. A client that saw a turn end in between showed it without its reply.
+- A session whose log cannot be written says [no more events](tech/protocols.md#session-connection), so a client takes the end of
+  a turn from `state` alone then. It waited forever for a turn that a job had started.
 
 ## 2026-12-24
 

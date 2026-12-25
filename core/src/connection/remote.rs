@@ -120,6 +120,12 @@ impl Seen {
                 .is_none_or(|last| last.turn_id != turn.turn_id)
         {
             let text = reply_of(fanout, &turn.turn_id).unwrap_or_default();
+            // The host tells the events before the state they led to, so there are none of
+            // this turn, and there will be none of any other: its log has failed. The last
+            // turn they told of is over too.
+            if !told_end_of(fanout, &turn.turn_id) {
+                self.turn = None;
+            }
             let outcome = TurnOutcome::new(turn.turn_id.clone(), turn.reason, text);
             self.last = Some(Arc::new(match &turn.stopped_by {
                 Some(plugin) => outcome.with_stopped_by(plugin.clone()),
@@ -397,6 +403,15 @@ fn warning(warned: WarnParams) -> Event {
     let mut event = Event::committed(0, String::new(), payload);
     event.stamp = None;
     event
+}
+
+/// Whether the events tell that `turn` has ended.
+fn told_end_of(fanout: &Fanout, turn: &TurnId) -> bool {
+    let ended = |payload: &EventPayload| match payload {
+        EventPayload::TurnFinished { turn_id, .. } => (turn_id == turn).then_some(()),
+        _ => None,
+    };
+    fanout.newest(ended).is_some()
 }
 
 /// What the model said last in `turn`, which has ended.

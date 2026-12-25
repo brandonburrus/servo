@@ -20,7 +20,7 @@ mod permissions;
 mod surroundings;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -362,12 +362,29 @@ impl SessionSurfaces for Owner {
     }
 }
 
+/// The log of a session on a disk that a test can fill.
+struct Disk {
+    log: Arc<RecordingSink>,
+    full: Arc<AtomicBool>,
+}
+
+impl EventSink for Disk {
+    fn write(&self, event: Event) -> std::io::Result<()> {
+        if self.full.load(Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        self.log.write(event)
+    }
+}
+
 /// A session, and the host's end of any number of connections to it.
 struct Host {
     cwd: PathBuf,
     server: Server,
     model: Arc<Model>,
     sink: Arc<RecordingSink>,
+    /// Set by a test when nothing more fits in the log.
+    disk_full: Arc<AtomicBool>,
     session: Arc<dyn SessionHandle>,
     blobs: Arc<MemoryBlobs>,
     jobs: Arc<Jobs>,
@@ -417,8 +434,13 @@ impl Host {
         settings.hooks = contributed.hooks;
         let patient = ("slow".to_owned(), Duration::from_secs(60));
         settings.hook_timeouts = [patient].into();
+        let disk_full = Arc::<AtomicBool>::default();
+        let disk = Disk {
+            log: Arc::clone(&sink),
+            full: Arc::clone(&disk_full),
+        };
         let fanout = Fanout::new(
-            Arc::clone(&sink) as Arc<dyn EventSink>,
+            Arc::new(disk),
             Arc::new(DiscardEvents),
             FANOUT_CAPACITY,
             log.clone(),
@@ -471,6 +493,7 @@ impl Host {
             server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
             model,
             sink,
+            disk_full,
             session: started.session,
             blobs,
             jobs,

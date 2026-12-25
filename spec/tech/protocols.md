@@ -374,7 +374,8 @@ first event past `after` + 1, and asks `history` for those between.
 `queue.drop`, `queue.send`, `shell`, `set`, `reload`, `slash.run`, `leave`) arrive in the order they were made. The
 host gives such an answer only after every event the session had made when it was ready, and after what had changed in
 `state` by then. After the answer to `open` come the events since its moment, and only then what changed in `state`. A
-`state` is never ahead of the events before it, and can be a moment behind them. What a slash
+`state` is never ahead of the events before it, and can be a moment behind them. A last turn in it that no event told of
+means that the session's log has failed, and that no more events will come. What a slash
 command says (`ui.*`) arrives in its own order and before the command's answer, but may pass an event made just before
 it. Every other answer of up to 256 KiB goes ahead of what is waiting, between two pieces if need be, and so does
 `aside.close`. A client sends `interrupt`, `answer`, `slash.cancel`, and `stop` behind every call before them that
