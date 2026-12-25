@@ -112,6 +112,7 @@ pub use id::new_session_id;
 pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
+pub use names::FirstNames;
 pub use permissions::{
     ExplainedPart, Explanation, Inherited, PermissionPlace, Permissions, explain_permissions,
 };

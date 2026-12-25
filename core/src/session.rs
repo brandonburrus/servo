@@ -8,7 +8,7 @@
 use servo_agent_sdk::{ReasoningDelta, TextBlock, TextDelta};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
-use std::ops::{ControlFlow, Range};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
@@ -68,7 +68,7 @@ use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
-use crate::names;
+use crate::names::{self, Elsewhere, FirstNames, Names};
 use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
@@ -720,8 +720,8 @@ pub(crate) enum TurnOrigin {
         queue_id: Option<QueueId>,
         /// Why nobody could read the provider's key, if it waited for that.
         refused: Option<Error>,
-        /// Where in what they sent the names are that they typed.
-        expand: Vec<Range<usize>>,
+        /// What they named in it.
+        names: Names,
     },
     Developer {
         trigger: Option<WakeTrigger>,
@@ -786,8 +786,8 @@ pub struct Session {
     /// The host boundary that scrubs secrets before anything is stored, shown,
     /// or sent to the model. Inert until a caller installs one.
     redaction: RedactionBoundary,
-    /// The skills a message may name. Empty until a caller installs some.
-    skills: names::Skills,
+    /// Where the names in a message are looked up.
+    names: names::Lookup,
     /// The record that names this session, and the latch that says it is written.
     ///
     /// Shared with the handle a command spawns children through, because a child
@@ -950,7 +950,7 @@ impl Session {
             call_clocks: Arc::default(),
             owner_questions: false,
             redaction: RedactionBoundary::default(),
-            skills: names::Skills::default(),
+            names: names::Lookup::default(),
             settings,
             prompt,
             prompt_sha256,
@@ -1984,12 +1984,20 @@ impl Session {
     /// Install the slash commands of the host, so that a message can name the skills among
     /// them. A reload replaces them.
     pub fn set_slash_commands(&mut self, commands: Vec<Arc<SlashCommandEntry>>) {
-        self.skills.replace(commands);
+        self.names.skills.replace(commands);
     }
 
-    /// The skills a message may name, shared with the handles that take messages.
-    pub(crate) fn skills(&self) -> names::Skills {
-        self.skills.clone()
+    /// Read the names in the first message this session is sent as `first` says, for a
+    /// session that takes the place of the one the message was typed in. Every later
+    /// message is read where this session works, and so is one that comes after a command
+    /// the person ran, for which the session was moved then.
+    pub fn set_first_names(&mut self, first: FirstNames) {
+        self.names.set_first(first);
+    }
+
+    /// Where names are looked up, shared with the handles that take messages.
+    pub(crate) fn lookup(&self) -> names::Lookup {
+        self.names.clone()
     }
 
     /// Background job logs are redacted as they are written, so the service
@@ -2168,7 +2176,7 @@ impl Session {
         }
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
-        self.skills.replace(refresh.slash_commands);
+        self.names.skills.replace(refresh.slash_commands);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
         self.identity.seal(self.identity_records());
@@ -2425,7 +2433,7 @@ impl Session {
             sent: None,
             queue_id: None,
             refused: None,
-            expand: Vec::new(),
+            names: Names::default(),
         };
         self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
@@ -2446,10 +2454,10 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         let origin = TurnOrigin::User {
+            names: message.names(),
             sent: message.sent,
             queue_id: message.queue_id,
             refused,
-            expand: message.input.expand,
         };
         self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
@@ -2703,7 +2711,7 @@ impl Session {
         });
     }
 
-    /// Read what the names at `expand` hold into `text`, or say why the message cannot be
+    /// Read what `names` hold into `text`, or say why the message cannot be
     /// sent: a skill it names cannot be loaded. `None` when the turn was cancelled
     /// meanwhile.
     ///
@@ -2713,20 +2721,24 @@ impl Session {
     async fn read_names(
         &self,
         text: String,
-        expand: Vec<Range<usize>>,
+        names: Names,
         cancel: &CancellationToken,
     ) -> Option<Result<names::Read, Warning>> {
+        let Names { expand, elsewhere } = names;
         if expand.is_empty() {
             return Some(Ok(names::Read::unnamed(text)));
         }
+        let Elsewhere { folder, skills } = elsewhere.unwrap_or_else(|| Elsewhere {
+            folder: names::Folder {
+                root: PathBuf::from(&self.settings.cwd),
+                protected: self.shell.posture().protected_paths,
+            },
+            skills: self.names.skills.clone(),
+        });
         let named = names::skills(&text, &expand);
-        let loaded = match self.skills.load(&named, cancel).await? {
+        let loaded = match skills.load(&named, cancel).await? {
             Ok(loaded) => loaded,
             Err(unsent) => return Some(Err(unsent)),
-        };
-        let folder = names::Folder {
-            root: PathBuf::from(&self.settings.cwd),
-            protected: self.shell.posture().protected_paths,
         };
         tokio::select! {
             biased;
@@ -3291,11 +3303,11 @@ impl Session {
     ) -> ControlFlow<Verdict, bool> {
         let mut delivered = false;
         while !cancel.is_cancelled()
-            && let Some((text, expand, queue_id)) = self.turn.steering.next()
+            && let Some((text, names, queue_id)) = self.turn.steering.next()
         {
             // An interrupt while it is read leaves it as it was typed, for the turn that
             // the task driving the session makes of it.
-            let Some(read) = self.read_names(text, expand, cancel).await else {
+            let Some(read) = self.read_names(text, names, cancel).await else {
                 break;
             };
             let names::Read { mut text, warning } = match read {
@@ -3417,10 +3429,10 @@ impl Session {
         // Not for a turn that was cancelled before it started: nobody waits for it, so
         // its message is recorded as it was typed.
         if preparation.is_some()
-            && let TurnOrigin::User { expand, .. } = &mut origin
+            && let TurnOrigin::User { names, .. } = &mut origin
         {
-            let expand = std::mem::take(expand);
-            let Some(read) = self.read_names(text, expand, cancel).await else {
+            let names = std::mem::take(names);
+            let Some(read) = self.read_names(text, names, cancel).await else {
                 return Ok(self.finish_unread(&turn_id, &origin).await);
             };
             let read = match read {

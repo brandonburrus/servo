@@ -16,14 +16,15 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use servo_agent_sdk::{Error, Result, Warning, mention_block};
+use servo_agent_sdk::{Error, Result, SlashCommandEntry, Warning, mention_block};
 
 mod files;
 mod skills;
 
 use files::Refused;
-pub(crate) use skills::Skills;
+use skills::Skills;
 
 /// The most all the files of one message may be, in bytes, so that one naming many
 /// files cannot add up to what no single file is allowed to.
@@ -42,6 +43,74 @@ pub(crate) struct Folder {
     /// What the session's sandbox keeps from commands. A person's `@` does not get
     /// around it either.
     pub(crate) protected: Vec<PathBuf>,
+}
+
+/// Where the names in the first message of a session are read, when it was typed in the
+/// session this one takes the place of: a session can move to a worktree of its own for
+/// its first message, and the person who typed that saw the files of the checkout.
+#[derive(Clone, Debug)]
+pub struct FirstNames {
+    /// The directory that session works in.
+    pub folder: PathBuf,
+    /// What its sandbox keeps from commands.
+    pub protected: Vec<PathBuf>,
+    /// Its slash commands, of which some are skills.
+    pub commands: Vec<Arc<SlashCommandEntry>>,
+}
+
+/// Where the names of a message are read, when that is not where its session works.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Elsewhere {
+    pub(crate) folder: Folder,
+    pub(crate) skills: Skills,
+}
+
+/// What a message names, and where that is read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Names {
+    pub(crate) expand: Vec<Range<usize>>,
+    /// `None` for where the session works.
+    pub(crate) elsewhere: Option<Elsewhere>,
+}
+
+/// Where a session looks up the names in its messages, shared by the task that runs its
+/// turns and the handles that take messages for it.
+#[derive(Clone, Default)]
+pub(crate) struct Lookup {
+    /// Empty until the host installs some.
+    pub(crate) skills: Skills,
+    /// Where the first thing the session is sent was typed, until that has come.
+    first: Arc<Mutex<Option<Elsewhere>>>,
+}
+
+impl Lookup {
+    pub(crate) fn set_first(&self, first: FirstNames) {
+        let elsewhere = Elsewhere {
+            folder: Folder {
+                root: first.folder,
+                protected: first.protected,
+            },
+            skills: self.skills.among(first.commands),
+        };
+        *self.first() = Some(elsewhere);
+    }
+
+    /// Refuse a message that says `text` unless each range of `expand` holds a name in it.
+    pub(crate) fn check(&self, text: &str, expand: &[Range<usize>]) -> Result<()> {
+        let first = self.first().clone();
+        let skills = first.as_ref().map_or(&self.skills, |first| &first.skills);
+        check(text, expand, skills)
+    }
+
+    /// The session is sent something now, and what comes after it was typed where the
+    /// session works. Answers with where this was typed, if that is elsewhere.
+    pub(crate) fn sent(&self) -> Option<Elsewhere> {
+        self.first().take()
+    }
+
+    fn first(&self) -> std::sync::MutexGuard<'_, Option<Elsewhere>> {
+        self.first.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// A message with what its names hold.
@@ -115,7 +184,7 @@ fn holds_name(text: &str, range: &Range<usize>) -> bool {
 /// Refuse `expand` unless each of its ranges holds a name in `text`, in the order they
 /// come in it, and each skill it names is one of `known`. What sent it may be another
 /// process, so nothing about it is taken for granted.
-pub(crate) fn check(text: &str, expand: &[Range<usize>], known: &Skills) -> Result<()> {
+fn check(text: &str, expand: &[Range<usize>], known: &Skills) -> Result<()> {
     let mut end = 0;
     for range in expand {
         if !holds_name(text, range) {

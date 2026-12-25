@@ -16,7 +16,7 @@ use super::{Disk, Opened, held, messages, says};
 
 /// What a skill does when it is loaded.
 #[derive(Clone)]
-enum Does {
+pub(super) enum Does {
     Loads,
     LoadsTwice,
     Fails,
@@ -81,7 +81,7 @@ impl SlashCommand for Skill {
 }
 
 /// `disk` with the skills `named`, and a command that is none.
-fn with(disk: Disk, named: &[(&'static str, Does)]) -> (Disk, Arc<AtomicU32>) {
+pub(super) fn with(disk: Disk, named: &[(&'static str, Does)]) -> (Disk, Arc<AtomicU32>) {
     let loaded = Arc::new(AtomicU32::new(0));
     let skills = named.iter().map(|(name, does)| {
         let skill = Skill {
@@ -103,7 +103,7 @@ fn with(disk: Disk, named: &[(&'static str, Does)]) -> (Disk, Arc<AtomicU32>) {
 }
 
 /// A message in which every word that begins with `/` or `@` was typed.
-fn naming(text: &str) -> Input {
+pub(super) fn naming(text: &str) -> Input {
     let begins = |(at, _): &(usize, char)| *at == 0 || text[..*at].ends_with(' ');
     let found = text
         .char_indices()

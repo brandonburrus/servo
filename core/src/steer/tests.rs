@@ -134,7 +134,11 @@ fn an_input_waits_until_it_is_read() {
     let first = || Accepted::plain(Input::new("see @a").with_expand(expand.clone()));
     offer(&steering, first()).expect("the inbox is open");
     offer(&steering, said("second")).expect("the inbox is open");
-    let next = ("see @a".to_owned(), expand.clone(), None);
+    let names = Names {
+        expand: expand.clone(),
+        elsewhere: None,
+    };
+    let next = ("see @a".to_owned(), names, None);
     assert_eq!(steering.next(), Some(next.clone()));
     assert_eq!(steering.next(), Some(next));
     assert_eq!(steering.close(), vec![first(), said("second")]);

@@ -1,6 +1,8 @@
 //! Messages that wait for the model: what the log says of them, and what becomes of
 //! them when the session ends before they were read.
 
+#[path = "queue/moved.rs"]
+mod moved;
 #[path = "queue/names.rs"]
 mod names;
 #[path = "queue/skills.rs"]
@@ -14,9 +16,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Children, Closer, DiscardEvents, EventSink, FANOUT_CAPACITY, Fanout, Prompt, RedactionBoundary,
-    ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell,
-    ShellSettings, StoredLog, render,
+    Children, Closer, DiscardEvents, EventSink, FANOUT_CAPACITY, Fanout, FirstNames, Prompt,
+    RedactionBoundary, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
+    SessionSettings, Shell, ShellSettings, StoredLog, render,
 };
 use servo_agent_sdk::{
     Attachment, BoxStream, ContentPart, EndReason, Error, Event, EventPayload, Input, ModelDelta,
@@ -136,6 +138,8 @@ struct Disk {
     protected: Vec<PathBuf>,
     redaction: RedactionBoundary,
     commands: Vec<Arc<SlashCommandEntry>>,
+    /// Where the first message was typed, if the session was moved for it.
+    first: Option<FirstNames>,
 }
 
 impl Disk {
@@ -194,6 +198,9 @@ impl Disk {
         };
         session.set_redaction(self.redaction.clone());
         session.set_slash_commands(self.commands.clone());
+        if let Some(first) = self.first.clone() {
+            session.set_first_names(first);
+        }
         let hosted = Arc::new(FakeSession::new(servo_agent_core::fold));
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
         Opened {

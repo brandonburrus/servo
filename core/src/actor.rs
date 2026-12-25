@@ -380,7 +380,7 @@ pub(crate) fn launch(
     let approvals = session.approvals();
     let permissions = session.permissions();
     let aside = session.aside_seed();
-    let skills = session.skills();
+    let names = session.lookup();
     let published = session.shared_context().unwrap_or_default();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
@@ -427,7 +427,7 @@ pub(crate) fn launch(
         approvals,
         permissions,
         aside,
-        skills: skills.clone(),
+        names: names.clone(),
         published,
         hosted,
         calls,
@@ -437,7 +437,7 @@ pub(crate) fn launch(
         watch,
     });
     let driven: Weak<Driven> = Arc::downgrade(&driver_handle);
-    skills.load_for(driven);
+    names.skills.load_for(driven);
     let started = Started {
         session: driver_handle.clone(),
         closer,
@@ -474,8 +474,8 @@ struct Driven {
     /// children but cannot drive.
     hosted: Arc<dyn SessionOps>,
     /// What the session publishes for a reader that cannot ask it.
-    /// The skills a message may name.
-    skills: names::Skills,
+    /// Where the names in a message are looked up.
+    names: names::Lookup,
     published: SharedContext,
     calls: mpsc::UnboundedSender<Call>,
     /// What waits to be read, for a message to be taken back from.
@@ -590,18 +590,18 @@ impl Driven {
     /// transcript.
     async fn accept(&self, mut input: Input) -> Result<Accepted> {
         input.expand.sort_unstable_by_key(|range| range.start);
-        names::check(&input.text, &input.expand, &self.skills)?;
+        self.names.check(&input.text, &input.expand)?;
         let mut message = Accepted::from_owner(input);
         let attachments = &message.input.attachments;
-        if attachments.is_empty() {
-            return Ok(message);
+        if !attachments.is_empty() {
+            let (settings, blobs) = self.keeps()?;
+            message.files = keep_attachments(&settings, blobs, attachments.clone())
+                .await?
+                .into_iter()
+                .map(|(part, ..)| part)
+                .collect();
         }
-        let (settings, blobs) = self.keeps()?;
-        message.files = keep_attachments(&settings, blobs, attachments.clone())
-            .await?
-            .into_iter()
-            .map(|(part, ..)| part)
-            .collect();
+        message.elsewhere = self.names.sent();
         Ok(message)
     }
 
@@ -1019,6 +1019,7 @@ impl SessionDriver for Driven {
         if command.trim().is_empty() {
             return Err(Error::Invalid("there is no command to run".to_owned()));
         }
+        self.names.sent();
         let (reply, answer) = oneshot::channel();
         if self
             .calls

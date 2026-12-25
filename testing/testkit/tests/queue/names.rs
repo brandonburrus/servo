@@ -56,7 +56,7 @@ impl Executor for Guarded {
 }
 
 /// A workspace of its own, gone with the test.
-pub(super) struct Workspace(PathBuf);
+pub(super) struct Workspace(pub(super) PathBuf);
 
 impl Workspace {
     pub(super) fn new() -> Self {
@@ -71,7 +71,7 @@ impl Workspace {
         workspace
     }
 
-    fn write(&self, name: &str, body: &str) {
+    pub(super) fn write(&self, name: &str, body: &str) {
         std::fs::write(self.0.join(name), body).expect("a file");
     }
 

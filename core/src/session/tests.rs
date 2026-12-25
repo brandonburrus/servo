@@ -10502,7 +10502,7 @@ async fn a_reload_replaces_the_skills_a_message_may_name() {
         fresh.slash_commands = left.lock().unwrap().pop().expect("two reloads");
         Ok(fresh)
     })));
-    let handles = session.skills();
+    let handles = session.lookup().skills;
     assert!(handles.find("reloaded").is_none());
 
     session.reload().await.expect("reloads");

@@ -20,40 +20,49 @@ const KIND: &str = "Skill";
 
 /// The skills of a session, for the task that runs its turns and for the handles that
 /// take messages for it.
-#[derive(Clone, Default)]
-pub(crate) struct Skills(Arc<Shared>);
-
-#[derive(Default)]
-struct Shared {
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Skills {
     /// The session's slash commands, of which some are skills.
-    commands: RwLock<Vec<Arc<SlashCommandEntry>>>,
+    commands: Arc<RwLock<Vec<Arc<SlashCommandEntry>>>>,
     /// The session, as the command of a skill is given it. Weak, because the session's
     /// own task holds this.
-    session: OnceLock<Weak<dyn SessionHandle>>,
+    session: Arc<OnceLock<Weak<dyn SessionHandle>>>,
 }
+
+/// The skills of one session are themselves, whatever they are at the moment.
+impl PartialEq for Skills {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.commands, &other.commands)
+    }
+}
+
+impl Eq for Skills {}
 
 impl Skills {
     /// Find skills among `commands` from here on.
     pub(crate) fn replace(&self, commands: Vec<Arc<SlashCommandEntry>>) {
         *self
-            .0
             .commands
             .write()
             .unwrap_or_else(PoisonError::into_inner) = commands;
     }
 
+    /// Those among `commands` instead, loaded for the same session.
+    pub(super) fn among(&self, commands: Vec<Arc<SlashCommandEntry>>) -> Self {
+        Self {
+            commands: Arc::new(RwLock::new(commands)),
+            session: Arc::clone(&self.session),
+        }
+    }
+
     /// Load skills for `session` from here on.
     pub(crate) fn load_for(&self, session: Weak<dyn SessionHandle>) {
-        let _ = self.0.session.set(session);
+        let _ = self.session.set(session);
     }
 
     /// The skill a person calls `name`.
     pub(crate) fn find(&self, name: &str) -> Option<Arc<SlashCommandEntry>> {
-        let commands = self
-            .0
-            .commands
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
+        let commands = self.commands.read().unwrap_or_else(PoisonError::into_inner);
         let named = |entry: &&Arc<SlashCommandEntry>| {
             entry.kind() == Some(KIND)
                 && (entry.name().eq_ignore_ascii_case(name)
@@ -103,7 +112,7 @@ impl Skills {
         skill: Arc<SlashCommandEntry>,
         cancel: &CancellationToken,
     ) -> Option<Result<Vec<String>, Warning>> {
-        let Some(session) = self.0.session.get().and_then(Weak::upgrade) else {
+        let Some(session) = self.session.get().and_then(Weak::upgrade) else {
             let gone = Warning::new(
                 unsent(skill.name(), "the session is closing"),
                 "resume the session, then send the message again",

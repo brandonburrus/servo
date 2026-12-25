@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Background, Closer, ConfigOverride, DiscardEvents, LoadedConfig, NewSession, OpenSession,
-    ProjectConfigPolicy, SessionStore, Sources, Started, StoreError, StoredLog, TuiConfig,
+    Background, Closer, ConfigOverride, DiscardEvents, FirstNames, LoadedConfig, NewSession,
+    OpenSession, ProjectConfigPolicy, SessionStore, Sources, Started, StoreError, StoredLog,
+    TuiConfig,
 };
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
@@ -229,6 +230,9 @@ pub(crate) struct Fresh {
     pub(crate) worktree: WorktreeChoice,
     /// Whether it is deleted once it has ended.
     pub(crate) unsaved: bool,
+    /// Where its first message was typed, for one that takes the place of a session that
+    /// moves.
+    pub(crate) first: Option<FirstNames>,
 }
 
 /// What an opener settled before the session itself is built.
@@ -247,6 +251,8 @@ struct Settled {
     open: OpenOptions,
     /// What to say about where the session was made.
     notes: Vec<String>,
+    /// Where its first message was typed, when that is not where it works.
+    first: Option<FirstNames>,
 }
 
 /// A session and the log it was opened on, apart: the history moves on to the
@@ -552,6 +558,7 @@ impl Manager {
             deferred,
             open,
             notes,
+            first,
         } = settled;
         // A new session was checked before it was stored; a resumed one is
         // checked here, before anything is written to its log.
@@ -559,7 +566,7 @@ impl Manager {
             accepted(&prepared, &open, self.run_as.as_deref()).map_err(Unopened::Refused)?;
         }
         let plugin_warnings = prepared.plugins.warnings().to_vec();
-        let built = assemble::build(Request {
+        let mut built = assemble::build(Request {
             store,
             open: session,
             log,
@@ -588,6 +595,9 @@ impl Manager {
         })
         .await
         .map_err(Unopened::Failed)?;
+        if let Some(first) = first {
+            built.session.set_first_names(first);
+        }
         let mut assembled = self.drive(built, warnings, plugin_warnings, workspace, deferred)?;
         assembled.notes = notes;
         Ok(assembled)
@@ -934,7 +944,11 @@ impl Manager {
             unsettled,
             ..
         } = opening;
-        let Fresh { worktree, unsaved } = new;
+        let Fresh {
+            worktree,
+            unsaved,
+            first,
+        } = new;
         // git runs on the blocking pool, off the thread driving the sessions.
         let asked = open.clone();
         let at_once = self.at_once;
@@ -999,6 +1013,7 @@ impl Manager {
             deferred,
             open,
             notes,
+            first,
         };
         self.build(settled, prepared, taken(session), workspace, false)
             .await
@@ -1075,6 +1090,7 @@ impl Manager {
             deferred: None,
             open,
             notes: Vec::new(),
+            first: None,
         };
         self.build(settled, prepared, taken(stored), workspace, true)
             .await
@@ -1088,6 +1104,17 @@ impl Manager {
         &self,
         opening: Option<Opening>,
         opts: CreateOpts,
+    ) -> std::result::Result<Assembled, Unopened> {
+        self.create_moved(opening, opts, None).await
+    }
+
+    /// The same for a session that takes the place of another, whose first message was
+    /// typed where `first` says.
+    async fn create_moved(
+        &self,
+        opening: Option<Opening>,
+        opts: CreateOpts,
+        first: Option<FirstNames>,
     ) -> std::result::Result<Assembled, Unopened> {
         // A frontend's session is the top of its tree: nothing spawned above it
         // to inherit a model from, and no stored log to resume.
@@ -1144,7 +1171,11 @@ impl Manager {
                 "the session could not be opened: {error}"
             )))
         })??;
-        let new = Fresh { worktree, unsaved };
+        let new = Fresh {
+            worktree,
+            unsaved,
+            first,
+        };
         self.create_prepared(opening, prepared, new, open, move |path| {
             assemble::prepare_with_policy(model.as_deref(), Some(path), policy, &again)
         })
@@ -1183,6 +1214,17 @@ impl Manager {
             })
         })
         .await
+    }
+
+    /// What the names in the message that `session` moves for mean: the person who typed
+    /// it saw the files of `source`, committed or not, and the skills of this session.
+    fn first_names(&self, session: &Arc<dyn SessionHandle>, source: &Path) -> FirstNames {
+        let protected = session.sandbox().map(|posture| posture.protected_paths);
+        FirstNames {
+            folder: source.to_path_buf(),
+            protected: protected.unwrap_or_default(),
+            commands: self.slash_commands(session).unwrap_or_default(),
+        }
     }
 
     /// Settle where a session created with `WorktreeChoice::Auto` belongs, its
@@ -1238,8 +1280,9 @@ impl Manager {
             session.model(),
             session.reasoning().effort.as_deref(),
         );
+        let first = self.first_names(session, &deferred.source);
         // Boxed, because a replacement is opened by the path that opened this one.
-        let mut opened = match Box::pin(self.create_in(None, opts)).await {
+        let mut opened = match Box::pin(self.create_moved(None, opts, Some(first))).await {
             Ok(opened) => opened,
             Err(error) => {
                 // The worktree exists but no session was built in it: discard it

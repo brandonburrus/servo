@@ -14,13 +14,13 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{ContentPart, Error, Input, QueueId, Result, TurnId, Withdrawal};
 use tokio::sync::OwnedMutexGuard;
 
 use crate::attention::Moment;
+use crate::names::{Elsewhere, Names};
 use crate::queue::Board;
 
 /// Input the session has accepted, for the running turn or for one of its own.
@@ -39,6 +39,8 @@ pub(crate) struct Accepted {
     /// It waited for the key of the session's provider, so its turn does not ask for one
     /// again that was refused.
     pub(crate) waited_for_key: bool,
+    /// Where it was typed, when that is not where the session works.
+    pub(crate) elsewhere: Option<Elsewhere>,
 }
 
 tokio::task_local! {
@@ -69,6 +71,15 @@ impl Accepted {
             sent: None,
             remote: false,
             waited_for_key: false,
+            elsewhere: None,
+        }
+    }
+
+    /// What it names.
+    pub(crate) fn names(&self) -> Names {
+        Names {
+            expand: self.input.expand.clone(),
+            elsewhere: self.elsewhere.clone(),
         }
     }
 
@@ -208,13 +219,13 @@ impl Steering {
         }
     }
 
-    /// The words of the oldest input still waiting with where its names are, and what it
-    /// is listed as. It goes on waiting until it is [`read`](Self::read).
-    pub(crate) fn next(&self) -> Option<(String, Vec<Range<usize>>, Option<QueueId>)> {
+    /// The words of the oldest input still waiting with what they name, and what it is
+    /// listed as. It goes on waiting until it is [`read`](Self::read).
+    pub(crate) fn next(&self) -> Option<(String, Names, Option<QueueId>)> {
         match &*self.inbox() {
             Inbox::Open { pending, .. } => pending.front().map(|waits| {
-                let Input { text, expand, .. } = &waits.input;
-                (text.clone(), expand.clone(), waits.queue_id.clone())
+                let text = waits.input.text.clone();
+                (text, waits.names(), waits.queue_id.clone())
             }),
             Inbox::Closed => None,
         }
