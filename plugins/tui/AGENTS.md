@@ -35,11 +35,16 @@ gotcha there unless it spans files.
   slash command waits for it first (`until_closed`), or `/resume` finds the log taken.
 - **One crossterm `EventStream` for the process.** Never drop it or open a second:
   a key typed at that moment is lost (`Keyboard` in `terminal.rs`).
-- **Mention containment is the only guard** on host files that `@` sends to the
-  model. Keep `mention.rs`'s order: canonicalize, check the workspace and
-  `App::protected`, open once through `pinned`, check again. Loosening it shows
-  the model what the sandbox hides. Mentions are expanded here and not in a
-  hook, which would also read model-written text.
+- **The session reads what a line names; the surface says where the names are**
+  (`mention::names`, sent as `Input::expand`). Only here is it known what was
+  pasted. The session refuses ranges that overlap or name no skill of its own, and
+  with them the whole line.
+- **A file is completed by the session too** (`files.rs`). `Attended::follow_files`
+  has one question out at most and polls it once before the frame, so a session in
+  this process answers in the frame of the key. Never wait for it anywhere else.
+- **A line that names a skill is on screen before it is read** (`App::echoed`). Its
+  files are put under it when the `user.message` comes, and a `skill_not_loaded`
+  warning means it failed: `conversation.rs` finds the line for both.
 - **Pasted is not typed.** A pasted `/`, `!` or `@` is text (`Draft::typed_at`).
   Change `Input` only through `splice`, and send `draft()`, never `text()`, which
   holds a placeholder for a large paste.
@@ -53,7 +58,7 @@ gotcha there unless it spans files.
   it was asked when it is a refusal (`give_back_since`).
   Whatever gives lines back says why (`App::give_back_after`, `give_back_because`), and
   says that work failed only when it did: `Ending::Unsaid` is no failure.
-- **A new send path calls `App::wire` once**, or the mentioned files are lost.
+- **A new send path calls `App::wire` once**, or what the line names is lost.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
   no turn behind it: do not start the turn monitor for it.
@@ -135,8 +140,8 @@ one:
   plugin's included. `commands/testing.rs`: stand-ins for those, since the crate
   cannot link that plugin. `keybinds.rs`: the `/keybinds` screen, which `frontend.rs`
   opens by name.
-- Composer: `input.rs`, `menu.rs` (completion), `files.rs` (workspace index),
-  `mention.rs`, `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
+- Composer: `input.rs`, `menu.rs` (completion), `files.rs` (the files the session
+  offers), `mention.rs` (where a line names something), `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
 - Permissions, a module in each layer: `app/permission.rs` (the question, its queue
   and keys), `app/permission/glob.rs`, `app/permission/spell.rs`,

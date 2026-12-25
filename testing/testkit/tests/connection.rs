@@ -10,6 +10,10 @@ mod agent_questions;
 mod agents;
 #[path = "connection/commands.rs"]
 mod commands;
+#[path = "connection/completing.rs"]
+mod completing;
+#[path = "connection/names.rs"]
+mod names;
 #[path = "connection/permissions.rs"]
 mod permissions;
 #[path = "connection/surroundings.rs"]
@@ -433,6 +437,7 @@ impl Host {
             log: Arc::clone(&sink),
         });
         session.share_context(&servo_agent_core::SharedContext::default());
+        session.set_slash_commands(contributed.commands.clone());
         if let Some(permissions) = &contributed.permissions {
             session.set_permissions(Arc::new(Permissions::new(permissions)));
             session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));

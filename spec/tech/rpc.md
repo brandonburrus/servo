@@ -197,7 +197,6 @@ shows the same conversation.
 
 | Call | Why |
 |---|---|
-| `complete` | Finishes an `@` file, a skill, a slash command, and a command's arguments. Files and skills were planned for `F136` |
 | `output.read` | A command's full output, in ranges. The terminal reads the file itself today |
 | `blob.read` | An attached file or an image, to show it |
 | `present` | Whether the client is a surface or a preview, whether the owner has it in view, and what its loss means. The terminal reports its focus with it |

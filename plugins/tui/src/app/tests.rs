@@ -1486,14 +1486,9 @@ fn an_embedded_closing_tag_does_not_end_a_skill_turn_early() {
 /// keeps the whole turn as written.
 #[test]
 fn an_inline_prompt_loads_every_skill_then_its_arguments() {
-    let turns = vec![
-        "<skill name=\"fix\">\nDo the fix.\n</skill>".to_owned(),
-        "<skill name=\"review\">\nReview it.\n</skill>".to_owned(),
-    ];
-    let combined = inline_skill_turn(&turns, "  fix and review this  ");
-    assert_eq!(
-        combined,
-        "<skill name=\"fix\">\nDo the fix.\n</skill>\n\n<skill name=\"review\">\nReview it.\n</skill>\n\nARGUMENTS: fix and review this"
+    let first = "<skill name=\"fix\">\nDo the fix.\n</skill>";
+    let combined = format!(
+        "{first}\n\n<skill name=\"review\">\nReview it.\n</skill>\n\nARGUMENTS: fix and review this"
     );
     assert_eq!(skill_turns(&combined), ["fix", "review"]);
     assert_eq!(
@@ -1504,11 +1499,7 @@ fn an_inline_prompt_loads_every_skill_then_its_arguments() {
         "the mention suffix follows the arguments, not the skill tag"
     );
     assert!(
-        skill_turns(&format!(
-            "{turns0}\n\n<skill name=\"review\">\nunclosed",
-            turns0 = turns[0]
-        ))
-        .is_empty(),
+        skill_turns(&format!("{first}\n\n<skill name=\"review\">\nunclosed")).is_empty(),
         "a malformed second block keeps the first from being read as a skill"
     );
 
@@ -1519,7 +1510,7 @@ fn an_inline_prompt_loads_every_skill_then_its_arguments() {
         "what the session redacts still names the line that became the turn"
     );
     assert!(!skill_accepted(&redacted, "fix and review that"));
-    assert!(!skill_accepted(&turns[0], "fix and review this"));
+    assert!(!skill_accepted(first, "fix and review this"));
 }
 /// The model loads a skill by running `skill <name>`; only that whole command is
 /// read as one, and only once it has finished being written.
@@ -3740,9 +3731,16 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
     );
 }
 
-/// A skill named after the lead of a prompt is loaded and sent as the
-/// arguments of that prompt, by canonical name and once, whichever alias was
-/// typed.
+/// The names in the line just sent, as the session is told of them.
+fn named_in(app: &mut App, line: &str) -> Vec<String> {
+    let input = app.wire(line);
+    assert_eq!(input.text, line);
+    let names = input.expand.into_iter();
+    names.map(|range| line[range].to_owned()).collect()
+}
+
+/// A skill named after the lead of a prompt is loaded by the session, which is told
+/// where the line names it, whichever alias was typed.
 #[test]
 fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
     let mut app = skills();
@@ -3751,22 +3749,19 @@ fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
         pressed(&mut app, KeyCode::Enter),
         Action::InlineSkills {
             line: "What is /okf ?".to_owned(),
-            skills: vec!["okf".to_owned()],
             steer: false,
         }
     );
+    assert_eq!(named_in(&mut app, "What is /okf ?"), ["/okf"]);
 
-    app.input
-        .replace("please /REFERENCE and /review and /okf and /review now");
-    assert_eq!(
-        pressed(&mut app, KeyCode::Enter),
-        Action::InlineSkills {
-            line: "please /REFERENCE and /review and /okf and /review now".to_owned(),
-            skills: vec!["okf".to_owned(), "review".to_owned()],
-            steer: false,
-        },
-        "aliases resolve to the canonical name and a repeated name loads once"
-    );
+    let line = "please /REFERENCE and /review now";
+    app.input.replace(line);
+    let loads = Action::InlineSkills {
+        line: line.to_owned(),
+        steer: false,
+    };
+    assert_eq!(pressed(&mut app, KeyCode::Enter), loads, "an alias");
+    assert_eq!(named_in(&mut app, line), ["/REFERENCE", "/review"]);
 
     for text in [
         "What is /missing ?",
@@ -3780,6 +3775,7 @@ fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
             matches!(action, Action::Send(ref line) if line == text),
             "{text}: {action:?}"
         );
+        assert!(named_in(&mut app, text).is_empty(), "{text}");
     }
 
     app.input.replace("What is ");
@@ -3803,57 +3799,156 @@ fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
     );
 }
 
-/// Files named in a line that loads skills mid-prompt follow it as files,
-/// and what could not be read stays beside the line when the skill turn
-/// comes back, just as it does for a prompt with no skill.
+/// A line that names a skill is shown as it is sent. What it carries comes back with the
+/// turn that the session makes of it: a row for each file under the line, the skill, and
+/// what could not be read.
 #[test]
-fn an_inline_skill_turn_keeps_its_file_and_its_mention_note() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
-    app.candidates = skills().candidates;
-    chars(&mut app, "What is /okf about @notes.txt and @missing.txt");
-    let Action::InlineSkills { line, skills, .. } = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a prompt naming a skill loads it");
+fn the_files_of_a_line_that_names_a_skill_are_shown_once_they_were_read() {
+    let mut app = skills();
+    let line = "What is /okf about @notes.txt and @missing.txt";
+    app.slashed("/help");
+    chars(&mut app, line);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert!(matches!(sent, Action::InlineSkills { .. }), "{sent:?}");
+    let input = app.wire(line);
+    assert_eq!(input.expand, [8..12, 19..29, 34..46]);
+    app.echoed(&input);
+    let shown = |app: &App| match app.blocks.get(1) {
+        Some(Block::User { text, files, .. }) => (text.clone(), files.clone()),
+        _ => panic!("the line is shown as it is sent"),
     };
-    let wire = app.wire(&line);
-    let suffix = wire
-        .strip_prefix(&line)
-        .expect("the line leads the wire text")
-        .to_owned();
-    let files = crate::mention::split(&wire)
-        .map(|(_, files)| files)
-        .unwrap_or_default();
-    app.slashed_with(&line, files);
+    assert_eq!(shown(&app), (line.to_owned(), Vec::new()));
 
-    let turns = vec!["<skill name=\"okf\">\nUse OKF.\n</skill>".to_owned()];
-    let sent = format!("{}{suffix}", inline_skill_turn(&turns, &line));
-    app.apply(user_said(&sent));
-
-    let loaded: Vec<&str> = app
-        .blocks
-        .iter()
-        .filter_map(|block| match block {
-            Block::Skill { name } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        loaded,
-        skills.iter().map(String::as_str).collect::<Vec<_>>()
-    );
-    let Some(Block::User { files, .. }) = app.blocks.first() else {
-        panic!("the typed line is shown first");
-    };
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "notes.txt");
+    app.apply(user_said(&format!(
+        "<skill name=\"okf\">\nUse OKF.\n</skill>\n\nARGUMENTS: {line}\
+         \n\n<file path=\"notes.txt\">\none\ntwo\n</file>"
+    )));
+    app.apply(unread(
+        "@missing.txt was sent as typed: there is no such file",
+    ));
+    let files = vec![servo_agent_sdk::MentionedFile::new("notes.txt", 2)];
+    assert_eq!(shown(&app), (line.to_owned(), files));
+    assert!(matches!(&app.blocks[2], Block::Skill { name } if name == "okf"));
     assert!(
         matches!(
-            app.blocks.last(),
-            Some(Block::Warning { message, .. })
-                if message.contains("@missing.txt was sent as typed")
+            &app.blocks[3],
+            Block::Warning { message, hint }
+                if message.contains("@missing.txt was sent as typed") && hint == "check the path"
         ),
-        "the note waited for the skill turn its line became"
+        "what could not be read is said under it"
     );
-    assert!(app.mention_notes.is_empty());
+    assert_eq!(app.blocks.len(), 4, "the line is shown once");
+}
+
+fn unread(message: &str) -> StreamItem {
+    warned("mention_unread", message, "check the path")
+}
+
+fn warned(code: &str, message: &str, hint: &str) -> StreamItem {
+    event(CommittedPayload::Warning {
+        code: code.to_owned(),
+        message: message.to_owned(),
+        hint: Some(hint.to_owned()),
+    })
+}
+
+/// Whether the row that shows `line` still has the mark of having gone well.
+fn went_well(app: &App, line: &str) -> bool {
+    let mut blocks = app.blocks.iter();
+    let ran = blocks.find_map(|block| match block {
+        Block::User { text, ran, .. } if text == line => Some(*ran),
+        _ => None,
+    });
+    ran.expect("the line is shown")
+}
+
+fn problems(app: &App) -> Vec<&str> {
+    let blocks = app.blocks.iter();
+    let problems = blocks.filter_map(|block| match block {
+        Block::Failure { problem, .. } => Some(problem.as_str()),
+        _ => None,
+    });
+    problems.collect()
+}
+
+/// The turn is over before it asked the model anything, so the line that asked for it is
+/// the one that failed, and what waits behind it comes back.
+#[test]
+fn a_line_whose_skill_cannot_be_loaded_failed() {
+    let mut app = skills();
+    let line = "use /okf now";
+    chars(&mut app, line);
+    pressed(&mut app, KeyCode::Enter);
+    let input = app.wire(line);
+    app.echoed(&input);
+    app.sent_by_command(line.to_owned());
+    app.waiting.bar(Ahead::Work(Work::Turn));
+    chars(&mut app, "and this");
+    pressed(&mut app, KeyCode::Enter);
+    app.waiting.unbar();
+
+    app.apply(warned(
+        "skill_not_loaded",
+        "/okf could not be loaded",
+        "fix it",
+    ));
+    app.apply(turn_started("t1"));
+    app.apply(event(CommittedPayload::TurnFinished {
+        turn_id: turn_id("t1"),
+        reason: TurnReason::Stopped,
+        stopped_by: None,
+    }));
+    assert!(!went_well(&app, line));
+    assert_eq!(problems(&app), ["/okf could not be loaded"]);
+    assert!(app.queued.is_empty());
+    assert!(!app.status.busy());
+
+    app.finished(&TurnOutcome::new(turn_id("t1"), TurnReason::Stopped, ""));
+    assert_eq!(app.release(true), Some(Action::None));
+    assert_eq!(app.input.text(), "and this");
+    let said = app.blocks.last();
+    let said = matches!(said, Some(Block::Note { text, .. }) if text.contains(ERROR_ABOVE));
+    assert!(said, "for what the line came to");
+}
+
+/// The turn it was handed to goes on without it.
+#[test]
+fn a_steered_line_whose_skill_cannot_be_loaded_leaves_the_turn_running() {
+    let mut app = skills();
+    let line = "use /okf now";
+    app.apply(user_said("fix it"));
+    started_turn(&mut app, "t1");
+    app.echoed(&servo_agent_sdk::Input::new(line));
+    app.steered(line.to_owned(), turn_id("t1"));
+    app.steered("and tabs".to_owned(), turn_id("t1"));
+
+    app.apply(warned(
+        "skill_not_loaded",
+        "/okf could not be loaded",
+        "fix it",
+    ));
+    app.apply(event(CommittedPayload::SteerRefused {
+        turn_id: turn_id("t1"),
+    }));
+    assert!(!went_well(&app, line));
+    assert!(went_well(&app, "fix it"));
+    assert_eq!(problems(&app), ["/okf could not be loaded"]);
+    assert_eq!(waiting(&app), ["and tabs"]);
+    assert!(app.status.busy());
+}
+
+/// A log says it again, and the line it is about is not in there.
+#[test]
+fn a_skill_that_was_not_loaded_blames_no_other_line_when_it_is_read_again() {
+    let mut app = skills();
+    app.apply(user_said("fix it"));
+    app.apply(warned(
+        "skill_not_loaded",
+        "/okf could not be loaded",
+        "fix it",
+    ));
+    assert!(went_well(&app, "fix it"));
+    assert_eq!(problems(&app), ["/okf could not be loaded"]);
 }
 
 /// A line naming a skill steers while a turn runs, under the same setting
@@ -3874,7 +3969,6 @@ fn an_inline_skill_line_steers_while_a_turn_runs_when_its_submit_mode_steers() {
             app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
             Action::InlineSkills {
                 line: "use /okf now".to_owned(),
-                skills: vec!["okf".to_owned()],
                 steer: steers,
             },
             "{mode} with {modifiers:?}"
@@ -4193,15 +4287,10 @@ fn a_paste_while_the_approval_box_is_up_is_dropped() {
 
 fn mentions() -> App {
     let mut app = app();
-    app.files = crate::files::Index::new(
-        [
-            ("README.md", false),
-            ("src", true),
-            ("src/main.rs", false),
-            ("src/menu.rs", false),
-        ]
-        .map(|(path, dir)| (path.to_owned(), dir)),
-    );
+    let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
+        .map(|path| servo_agent_sdk::Completion::new(path, ""));
+    app.files
+        .offer(servo_agent_sdk::Completions::new(rows.to_vec()));
     app
 }
 
@@ -4317,72 +4406,25 @@ fn a_pasted_at_and_a_command_line_offer_no_files() {
     );
 }
 
-/// The workspace is read when a mention opens and not before, on its own thread,
-/// and the list says it is reading until the answer lands.
+/// Files are asked for while a mention is being typed and for nothing else: not for a
+/// command, a shell line, or a paste.
 #[test]
-fn a_mention_reads_the_workspace_and_the_list_waits_for_it() {
-    let root = tempfile::tempdir().expect("a workspace");
-    std::fs::write(root.path().join("notes.txt"), "").expect("a file");
+fn only_a_typed_mention_asks_for_files() {
     let mut app = app();
-    app.opened(&root.path().display().to_string());
-
     chars(&mut app, "no mention yet ");
-    assert!(app.scan.is_none(), "words that name nothing read nothing");
+    assert_eq!(app.naming(), None);
     chars(&mut app, "@no");
-    assert!(app.scan.is_some(), "a mention starts the read");
-    let menu = app.list().expect("the mention's list is open");
-    assert!(
-        menu.rows.is_empty() && menu.scanning,
-        "and says it is waiting"
-    );
-
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !app.collect_files() {
-        assert!(Instant::now() < deadline, "the scan never finished");
-        std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(app.naming().as_deref(), Some("no"));
+    chars(&mut app, " and");
+    assert_eq!(app.naming(), None, "past the mention");
+    for line in ["/model @no", "!ls @no"] {
+        app.input.clear();
+        chars(&mut app, line);
+        assert_eq!(app.naming(), None, "{line}");
     }
-    assert_eq!(named(&app).as_deref(), Some(&["notes.txt".to_owned()][..]));
-    assert!(app.scan.is_none());
-
-    // What was read a moment ago is offered again without reading it again, and
-    // the next mention after it has gone stale reads again.
-    chars(&mut app, " @n");
-    assert!(app.scan.is_none(), "fresh enough");
-    app.scanned = Some(Instant::now() - FILES_FRESH);
-    chars(&mut app, "o");
-    assert!(app.scan.is_some(), "stale, so it reads again");
-}
-
-/// A line that names no file reads none: a command, a shell line, a paste, and
-/// a session that has not said where it runs.
-#[test]
-fn only_a_typed_mention_in_a_workspace_reads_it() {
-    let root = tempfile::tempdir().expect("a workspace");
-    let mut app = app();
-    chars(&mut app, "@no");
-    assert!(app.scan.is_none(), "no workspace, nothing to read");
-
-    app.opened(&root.path().display().to_string());
-    app.input.clear();
-    chars(&mut app, "/model @no");
-    assert!(app.scan.is_none(), "a command's arguments");
-    app.input.clear();
-    chars(&mut app, "!ls @no");
-    assert!(app.scan.is_none(), "a shell line");
     app.input.clear();
     app.paste("@no");
-    key(&mut app, KeyCode::Right);
-    assert!(app.scan.is_none(), "a pasted mention");
-}
-
-fn workspace_with(files: &[(&str, &str)]) -> (tempfile::TempDir, App) {
-    let root = tempfile::tempdir().expect("a workspace");
-    for (name, text) in files {
-        std::fs::write(root.path().join(name), text).expect("a file");
-    }
-    let mut app = app();
-    app.opened(&root.path().display().to_string());
-    (root, app)
+    assert_eq!(app.naming(), None, "a pasted mention");
 }
 
 fn over() -> TurnOutcome {
@@ -4446,30 +4488,21 @@ fn a_line_sent_before_there_is_a_session_waits_in_the_dock() {
     assert!(docked(&app).is_empty());
 }
 
-/// What a line names is read when it goes and not when it was typed: the workspace and
-/// what the sandbox protects are not known before the session is open. Each line takes
-/// its own files.
+/// What a line names goes with that line, however long it waited and whatever went
+/// before it.
 #[test]
-fn each_held_line_takes_its_own_files_from_the_session_it_goes_to() {
-    let (root, ready) =
-        workspace_with(&[("a.txt", "alpha"), ("b.txt", "beta"), ("c.txt", "gamma")]);
-    let mut app = holding(&["read @a.txt", "read @b.txt", "read @c.txt"]);
-    assert!(app.mention_notes.is_empty(), "nothing was looked up");
-
-    app.opened(&ready.workspace.display().to_string());
-    app.protected = vec![root.path().join("c.txt")];
+fn each_held_line_keeps_the_names_typed_in_it() {
+    let mut app = holding(&["read @a.txt", "and that", "now read @b.txt"]);
     app.waiting.unbar();
-    for (line, words) in [("read @a.txt", "alpha"), ("read @b.txt", "beta")] {
+    for (line, names) in [
+        ("read @a.txt", vec!["@a.txt"]),
+        ("and that", Vec::new()),
+        ("now read @b.txt", vec!["@b.txt"]),
+    ] {
         assert_eq!(app.release(true), Some(Action::Send(line.to_owned())));
-        let wire = app.wire(line);
-        assert!(wire.contains(words), "{wire}");
+        assert_eq!(named_in(&mut app, line), names, "{line}");
         app.ended(Work::Turn, Ending::Done);
     }
-    assert_eq!(
-        app.release(true),
-        Some(Action::Send("read @c.txt".to_owned()))
-    );
-    assert_eq!(app.wire("read @c.txt"), "read @c.txt", "it is protected");
 }
 
 /// A held line is still what it was typed as: a skill is known by the commands of the
@@ -4486,7 +4519,6 @@ fn a_held_line_is_read_as_the_session_it_goes_to_reads_it() {
         app.release(true),
         Some(Action::InlineSkills {
             line: "use /okf on it".to_owned(),
-            skills: vec!["okf".to_owned()],
             steer: false,
         })
     );
@@ -4611,28 +4643,20 @@ fn a_line_that_comes_back_goes_ahead_of_the_draft_with_what_waited_behind_it() {
     );
 }
 
-/// A line that names a file is handed over as typed, and the file follows it to
-/// the session exactly once: the history, the docks and the transcript are the
-/// typed words, and only the session is sent the file.
+/// A line that names a file is handed over as typed, and the session is told once where
+/// it names it: the history, the docks and the transcript are the typed words.
 #[test]
-fn a_named_file_follows_the_line_to_the_session_and_not_to_the_history() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
-    chars(&mut app, "explain @notes.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    assert_eq!(
-        line, "explain @notes.txt",
-        "what is handed over is what was typed"
-    );
-    assert_eq!(
-        app.wire(&line),
-        "explain @notes.txt\n\n<file path=\"notes.txt\">\none\ntwo\n</file>"
-    );
-    assert_eq!(app.wire(&line), line, "the files went once");
-    app.sent(line);
-    assert_eq!(app.history.entries(), ["explain @notes.txt"]);
-    assert_eq!(app.queued, ["explain @notes.txt"]);
+fn the_session_is_told_where_a_line_names_a_file() {
+    let mut app = app();
+    let line = "explain @notes.txt, please";
+    chars(&mut app, line);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(sent, Action::Send(line.to_owned()));
+    assert_eq!(named_in(&mut app, line), ["@notes.txt,"]);
+    assert!(named_in(&mut app, line).is_empty(), "the names went once");
+    app.sent(line.to_owned());
+    assert_eq!(app.history.entries(), [line]);
+    assert_eq!(app.queued, [line]);
 }
 
 /// What the session committed is what the transcript is built from: the typed
@@ -4640,23 +4664,20 @@ fn a_named_file_follows_the_line_to_the_session_and_not_to_the_history() {
 /// is said under the line it was in.
 #[test]
 fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
-    chars(&mut app, "see @notes.txt and @missing.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    let wire = app.wire(&line);
-    app.apply(user_said(&wire));
+    let mut app = app();
+    app.apply(user_said(
+        "see @notes.txt and @missing.txt\n\n<file path=\"notes.txt\">\none\ntwo\n</file>",
+    ));
+    app.apply(unread(
+        "@missing.txt was sent as typed: there is no such file",
+    ));
     let Some(Block::User { text, files, .. }) = app.blocks.first() else {
         panic!("the line is a turn: {}", app.blocks.len());
     };
     assert_eq!(text, "see @notes.txt and @missing.txt");
     assert_eq!(
         files,
-        &[crate::mention::Mentioned {
-            path: "notes.txt".to_owned(),
-            lines: 2
-        }]
+        &[servo_agent_sdk::MentionedFile::new("notes.txt", 2)]
     );
     assert!(
         matches!(
@@ -4667,37 +4688,6 @@ fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
         "the warning is under the line it is about"
     );
     assert_eq!(app.blocks.len(), 2);
-}
-
-/// The session redacts a line before it commits it, so the message that comes
-/// back is not the words that were typed. What was said about the typed line is
-/// still said under the message it became.
-#[test]
-fn a_warning_follows_a_line_the_session_redacted() {
-    let (_root, mut app) = workspace_with(&[]);
-    chars(&mut app, "use hunter2 and then @missing.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    let wire = app.wire(&line);
-    app.sent(wire);
-    app.apply(user_said(
-        "use [redacted] and then @missing.txt\n[redacted 1 secret(s)]",
-    ));
-    assert_eq!(
-        user_blocks(&app),
-        ["use [redacted] and then @missing.txt\n[redacted 1 secret(s)]"]
-    );
-    assert!(
-        matches!(
-            app.blocks.last(),
-            Some(Block::Warning { message, .. })
-                if message.contains("@missing.txt was sent as typed")
-        ),
-        "the warning is under the line it is about: {:?}",
-        app.blocks.len()
-    );
-    assert!(app.mention_notes.is_empty(), "and said once");
 }
 
 /// What decides that a message is a line is that the rest of it is the same
@@ -4723,62 +4713,6 @@ fn a_line_is_known_by_its_words_around_what_was_redacted() {
     assert!(!accepted("a", "a b"));
 }
 
-/// A line the session never took is back in the field, and what was said about
-/// it goes with it rather than being said again with the next Enter.
-#[test]
-fn the_warnings_of_a_line_put_back_are_not_kept() {
-    let (_root, mut app) = workspace_with(&[]);
-    chars(&mut app, "see @missing.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    assert_eq!(app.mention_notes.len(), 1);
-    app.unsent(
-        line,
-        "the worktree could not be made",
-        "resolve the worktree error and retry the message",
-    );
-    assert!(app.mention_notes.is_empty());
-    assert_eq!(app.input.text(), "see @missing.txt");
-}
-
-/// What was said about a line's mentions goes under that line, whenever its turn
-/// starts: a line that queued behind a turn shows after the one sent next to it.
-#[test]
-fn the_warnings_of_a_queued_line_wait_for_its_own_turn() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
-    app.submit_while_running = SubmitWhileRunning::Queue;
-    for line in ["see @first.txt", "see @second.txt"] {
-        chars(&mut app, line);
-        let Action::Send(sent) = pressed(&mut app, KeyCode::Enter) else {
-            panic!("a line is sent");
-        };
-        let wire = app.wire(&sent);
-        app.sent(sent);
-        assert_eq!(wire, line, "nothing was read");
-    }
-    app.apply(user_said("see @second.txt"));
-    let notes = |app: &App| -> Vec<String> {
-        app.blocks
-            .iter()
-            .filter_map(|block| match block {
-                Block::Warning { message, .. } => Some(message.clone()),
-                _ => None,
-            })
-            .collect()
-    };
-    assert_eq!(notes(&app).len(), 1);
-    assert!(notes(&app)[0].contains("@second.txt"), "{:?}", notes(&app));
-    app.apply(user_said("see @first.txt"));
-    assert_eq!(
-        notes(&app).len(),
-        2,
-        "each line has the note that is its own"
-    );
-    assert!(notes(&app)[1].contains("@first.txt"), "{:?}", notes(&app));
-    assert!(app.mention_notes.is_empty());
-}
-
 /// The status row says `Enter` runs a line only when the `!` was typed.
 #[test]
 fn the_view_says_a_line_runs_only_when_its_bang_was_typed() {
@@ -4797,39 +4731,30 @@ fn the_view_says_a_line_runs_only_when_its_bang_was_typed() {
 /// when the session commits it with its files after it.
 #[test]
 fn a_steered_line_with_a_file_leaves_the_dock_when_it_is_committed() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+    let mut app = app();
     started_turn(&mut app, "t1");
-    chars(&mut app, "use @notes.txt");
-    let Action::Steer(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is steered while a turn runs");
-    };
-    let wire = app.wire(&line);
-    app.steered(line, turn_id("t1"));
-    assert_eq!(waiting(&app), ["use @notes.txt"]);
-    app.apply(user_message(&wire, true));
+    let line = "use @notes.txt";
+    chars(&mut app, line);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(sent, Action::Steer(line.to_owned()));
+    assert_eq!(named_in(&mut app, line), ["@notes.txt"]);
+    app.steered(line.to_owned(), turn_id("t1"));
+    assert_eq!(waiting(&app), [line]);
+    let read = format!("{line}\n\n<file path=\"notes.txt\">\nx\n</file>");
+    app.apply(user_message(&read, true));
     assert!(waiting(&app).is_empty());
-    assert_eq!(user_blocks(&app), ["use @notes.txt"]);
+    assert_eq!(user_blocks(&app), [line]);
 }
 
-/// A pasted `@` is read by nothing, and a line without a workspace is sent as
-/// typed and says nothing.
+/// What was pasted is what someone else wrote, and names nothing whatever it holds.
 #[test]
-fn a_pasted_mention_and_an_unknown_workspace_attach_nothing() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
-    app.paste("@notes.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    assert_eq!(app.wire(&line), "@notes.txt");
-    assert!(app.mention_notes.is_empty());
-
-    let mut app = super::tests::app();
-    chars(&mut app, "@notes.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    assert_eq!(app.wire(&line), "@notes.txt");
-    assert!(app.mention_notes.is_empty());
+fn a_pasted_line_names_nothing() {
+    let mut app = skills();
+    let line = "@notes.txt and /okf";
+    app.paste(line);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(sent, Action::Send(line.to_owned()));
+    assert!(named_in(&mut app, line).is_empty());
 }
 
 fn shell_started(id: &str, command: &str) -> StreamItem {
@@ -8843,17 +8768,13 @@ fn a_sent_line_marks_the_skills_it_typed_and_none_it_pasted() {
     let Action::InlineSkills { line, .. } = pressed(&mut app, KeyCode::Enter) else {
         panic!("a typed skill loads");
     };
-    app.slashed_with(&line, Vec::new());
+    let input = app.wire(&line);
+    app.echoed(&input);
     assert_eq!(
         newest_marks(&app),
         [std::ops::Range { start: 4, end: 8 }],
         "{line}"
     );
-
-    app.input.replace("no skill here");
-    pressed(&mut app, KeyCode::Enter);
-    app.slashed("other words");
-    assert!(newest_marks(&app).is_empty(), "nothing is left over");
 }
 
 /// A hosted command of `name`, as [`command_started`] is one of `job`.

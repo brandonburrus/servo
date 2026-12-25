@@ -51,18 +51,19 @@ fn every_row_is_the_boxes_own_width() {
     }
 }
 
-fn workspace() -> Index {
-    Index::new(
-        [
-            ("README.md", false),
-            ("my notes", true),
-            ("my notes/a b.txt", false),
-            ("src", true),
-            ("src/main.rs", false),
-            ("src/menu.rs", false),
-        ]
-        .map(|(path, dir)| (path.to_owned(), dir)),
-    )
+fn workspace() -> Files {
+    let paths = [
+        "README.md",
+        "my notes/",
+        "src/",
+        "my notes/a b.txt",
+        "src/main.rs",
+        "src/menu.rs",
+    ];
+    let rows = paths.map(|path| servo_agent_sdk::Completion::new(path, ""));
+    let mut files = Files::default();
+    files.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+    files
 }
 
 fn command(name: &str) -> Candidate {

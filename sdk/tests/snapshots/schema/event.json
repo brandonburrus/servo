@@ -381,6 +381,13 @@
             "$ref": "#/$defs/ContentPart"
           }
         },
+        "expand": {
+          "description": "Where in `text` the person typed the name of a file or a skill, in bytes. What\nthey name is read when the turn that carries the message starts, so only\n`user.message` holds it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
         "front": {
           "description": "It went ahead of the turns that waited, rather than behind them.",
           "type": "boolean"
@@ -3279,6 +3286,13 @@
             "type": "string"
           }
         },
+        "expand": {
+          "description": "Where in `text` are the names that are read when it is sent, in bytes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
         "id": {
           "$ref": "#/$defs/QueueId"
         },
@@ -3300,6 +3314,25 @@
         "id",
         "turn_id",
         "text"
+      ]
+    },
+    "Range_of_uint": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start",
+        "end"
       ]
     },
     "ReapOutcome": {
@@ -3660,6 +3693,13 @@
             "type": "string"
           }
         },
+        "expand": {
+          "description": "Where in `text` are the names that are read when it is sent, in bytes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
         "id": {
           "$ref": "#/$defs/QueueId"
         },
@@ -3740,7 +3780,7 @@
           "const": "dropped"
         },
         {
-          "description": "A hook refused it.",
+          "description": "A hook refused it, or a skill it names could not be loaded.",
           "type": "string",
           "const": "refused"
         },

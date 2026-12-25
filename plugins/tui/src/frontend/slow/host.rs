@@ -10,17 +10,20 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses, BackgroundStatus,
     BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId, ChildHandle, ChildSpec,
-    CommittedPayload, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Delivery,
-    EndReason, Error, EventStream, ForkOpts, Forked, Input, ListFilter, Listing, ModelInfo, Opened,
-    PermissionAnswer, PermissionId, PermissionMode, PermissionReport, Placed, Presentation,
-    QuestionId, QuestionReply, Result, ResumeOpts, SessionControl, SessionDriver, SessionHandle,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
-    SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
-    TurnReason,
+    CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry,
+    CreateOpts, Delivery, EndReason, Error, EventStream, ForkOpts, Forked, Input, ListFilter,
+    Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode, PermissionReport,
+    Placed, Presentation, QuestionId, QuestionReply, Result, ResumeOpts, SessionControl,
+    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot,
+    SessionSurfaces, Sessions, SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin,
+    ThemeList, TurnId, TurnOutcome, TurnReason,
 };
 use tokio::sync::watch;
 
 use crate::agents::fake::FakeTree;
+
+/// The only file there is to name.
+pub(super) const NAMED: &str = "src/named.rs";
 
 /// A call the surface makes of the harness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,7 +39,7 @@ pub(super) enum Call {
     Permissions,
     PermissionMode,
     StopJobs,
-    /// The work of a command, a skill's included.
+    /// The work of a command.
     Command,
     /// Where a session belongs, asked before its first prompt.
     Place,
@@ -54,6 +57,8 @@ pub(super) enum Call {
     Outcome,
     /// What finishes the arguments of a command.
     Completions,
+    /// What finishes the name of a file.
+    Files,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -378,6 +383,11 @@ impl SessionOps for SlowSession {
 
     fn agent_load(&self) -> AgentLoad {
         self.tree.agent_load()
+    }
+
+    async fn complete(&self, _typed: &str) -> Result<Completions> {
+        self.gates.pass(Call::Files).await?;
+        Ok(Completions::new(vec![Completion::new(NAMED, "")]))
     }
 }
 

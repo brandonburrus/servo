@@ -158,6 +158,8 @@ pub(crate) struct FakeTree {
     /// What it was asked to do, in order: a prompt as it was sent, and a command the
     /// person ran behind the `!` they typed it with.
     pub(crate) took: Mutex<Vec<String>>,
+    /// The words of those that it was told are names.
+    pub(crate) named: Mutex<Vec<String>>,
     /// What a subscription replays before it goes quiet.
     pub(crate) log: Mutex<Vec<Event>>,
     /// The streams of whoever watches it, for what is committed from here on.
@@ -206,6 +208,7 @@ impl FakeTree {
             turn: watch::Sender::new(false),
             unlisted: Mutex::default(),
             took: Mutex::default(),
+            named: Mutex::default(),
             log: Mutex::default(),
             watched: Mutex::default(),
             seq: AtomicU64::new(1000),
@@ -366,6 +369,8 @@ impl SessionDriver for FakeTree {
         if let Some(why) = &*lock(&self.refuses) {
             return Err(Error::Invalid(why.clone()));
         }
+        let names = input.expand.iter();
+        lock(&self.named).extend(names.map(|name| input.text[name.clone()].to_owned()));
         lock(&self.took).push(input.text);
         self.turn.send_replace(true);
         Ok(TurnId::new("turn"))
@@ -376,6 +381,8 @@ impl SessionDriver for FakeTree {
         if !*self.turn.borrow() {
             return self.send(input).await.map(Delivery::Queued);
         }
+        let names = input.expand.iter();
+        lock(&self.named).extend(names.map(|name| input.text[name.clone()].to_owned()));
         lock(&self.took).push(input.text);
         Ok(Delivery::Steered(TurnId::new("turn")))
     }

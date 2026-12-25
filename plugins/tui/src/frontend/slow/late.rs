@@ -31,8 +31,6 @@ async fn a_steer_that_is_refused_late_says_why_once() {
     is_refused(Call::Steer).await;
 }
 
-/// What was said of the files a line names goes with the line: the next one read says it
-/// again.
 #[tokio::test(start_paused = true)]
 async fn a_skill_the_turn_would_not_take_says_why_once_and_leaves_nothing_behind() {
     let desk = Desk::in_a_turn().await;
@@ -46,9 +44,7 @@ async fn a_skill_the_turn_would_not_take_says_why_once_and_leaves_nothing_behind
     desk.gates.refuse(Call::Steer, WHY);
     desk.says_once(WHY).await;
 
-    let mut app = desk.shared.app();
-    assert!(app.handed.is_empty());
-    assert!(app.take_mention_notes(line).is_empty());
+    assert!(desk.shared.app().handed.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -213,19 +209,6 @@ async fn words_sent_while_a_session_is_placed_join_its_first_turn() {
         desk.host.did() == ["send fix it", "steer use tabs"]
     })
     .await;
-}
-
-/// The files of a prompt and what was said of them go where the prompt goes.
-#[tokio::test(start_paused = true)]
-async fn a_prompt_that_is_moved_keeps_what_was_said_of_its_files() {
-    let desk = Desk::open().await;
-    *desk.host.moves.lock().expect("not poisoned") = true;
-    let line = "fix @missing.txt";
-    desk.sends(line);
-    desk.until("the prompt", |desk| !desk.host.did().is_empty())
-        .await;
-    assert_eq!(desk.host.did()[0], format!("send {line}"));
-    assert_eq!(desk.shared.app().take_mention_notes(line).len(), 1);
 }
 
 /// It is as good as sent, so the person is asked, and the session that it was moved to is

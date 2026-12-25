@@ -276,13 +276,13 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | Older messages | Host | `history`, in pages |
 | Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. *Later* (`F136`): `from` and `front` in a `send`, and `limits` for an [automation](automations.md#where-a-run-goes) |
 | Settling the worktree of a new session before its first message | Host | *later* (`F136`): `place` |
-| `@` text files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate. An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
+| `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload | Host | `interrupt`, `shell`, `set`, `reload` |
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
 | Answering a question or a permission | Host | `answer`, with the scope, globs, or reason of a [permission answer](permissions.md#asking-the-owner) |
 | Opening, watching, messaging, and stopping an agent | Host | `open`, `history`, `send`, and `interrupt` with an `agent` |
-| Slash commands, and stopping one at work | Host | `slash.run`, `slash.cancel`. *Later* (`F136`): that a command did its work, for the [lines held behind it](surfaces.md#held-lines) |
+| Slash commands, finishing their arguments, and stopping one at work | Host | `slash.run`, `complete`, `slash.cancel`. *Later* (`F136`): that a command did its work, for the [lines held behind it](surfaces.md#held-lines) |
 | What a slash command shows | Client draws | `ui.print`, `ui.progress`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.switch`, and `ui.submit`, with which a skill sends its turn. *Later*, when a command needs it: `ui.edit` |
 | A page row whose detail is made when it is opened | Host | `page.detail` |
 | Closing an aside, which ends its work | Host | `aside.close` |
@@ -410,6 +410,7 @@ same terminal opens later, the host makes the walk.
 A session that gets a worktree with its first prompt is moved inside its host, before anything is
 recorded. Its model, effort, permission mode, limits, name, and queue move with it, its lock and file
 are taken for the new ID before the old ones are let go, and clients are told the new folder and ID.
+What that prompt names is read [in the folder it was typed in](sessions.md#names-in-a-message).
 A message from another surface waits until that is done.
 
 ### Versions and updates

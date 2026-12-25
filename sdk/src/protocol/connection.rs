@@ -12,6 +12,7 @@
 //! [`Hello`] and [`Stop`] never change: whatever else two versions disagree about,
 //! any client can say what a host is and end it.
 
+use std::ops::Range;
 use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
@@ -19,8 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::frontend::{
-    CommandDoc, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan, SwitchTo,
-    Switched,
+    CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
+    SwitchTo, Switched,
 };
 use crate::manager::Presentation;
 use crate::permissions::{PermissionAnswer, PermissionReport};
@@ -146,6 +147,7 @@ methods! {
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
+        Complete => "complete" -> Completions,
         ReadDetail => "page.detail" -> DetailText,
         CloseAside => "aside.close" -> EmptyResult,
         ReadData => "data" -> Data,
@@ -188,8 +190,8 @@ methods! {
 /// client has open, until [`AgentClosed`]. [`History`] reads it whether or not it is
 /// open. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the
 /// message before its next model request, and one that has ended goes on with it. They
-/// carry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it
-/// started, and is answered when it has.
+/// carry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its
+/// jobs and everything it started, and is answered when it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -405,6 +407,11 @@ pub struct SendInput {
     /// and kept when it is refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentId>,
+    /// Where in `text` the person typed the name of a file or a skill, in bytes: see
+    /// [`Input::expand`](crate::Input::expand). A client that has no person at it sends
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
 }
 
 impl SendInput {
@@ -414,10 +421,14 @@ impl SendInput {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            expand: Vec::new(),
         }
     }
 
-    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+    with_fields!(
+        with_attachments => attachments: Vec<AttachmentId>,
+        with_expand => expand: Vec<Range<usize>>,
+    );
 }
 
 /// The turn a message will be read in.
@@ -445,6 +456,9 @@ pub struct SteerInput {
     /// As for [`SendInput::attachments`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentId>,
+    /// As for [`SendInput::expand`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
 }
 
 impl SteerInput {
@@ -454,10 +468,14 @@ impl SteerInput {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            expand: Vec::new(),
         }
     }
 
-    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+    with_fields!(
+        with_attachments => attachments: Vec<AttachmentId>,
+        with_expand => expand: Vec<Range<usize>>,
+    );
 }
 
 /// Where a steered message went.
@@ -512,6 +530,9 @@ pub struct Taken {
     /// Its files, held for this client so that sending it again uploads nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<StagedFile>,
+    /// Where in `text` its names are, as they were sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
 }
 
 impl Taken {
@@ -520,8 +541,11 @@ impl Taken {
         Self {
             text: text.into(),
             attachments,
+            expand: Vec::new(),
         }
     }
+
+    with_fields!(with_expand => expand: Vec<Range<usize>>);
 }
 
 /// Drop a message that nobody has read yet, or that was not sent.
@@ -740,6 +764,46 @@ impl SlashEnded {
     #[must_use]
     pub fn new(outcome: SlashOutcome) -> Self {
         Self { outcome }
+    }
+}
+
+/// Ask for the ways to finish what the person at this client types. It changes nothing,
+/// so a client asks again as they go on typing, and reads only the last answer.
+///
+/// What [`State`] says already is not asked for: the commands and the skills there are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Complete {
+    /// The name of a file: see [`SessionOps::complete`](crate::SessionOps::complete).
+    File {
+        /// What was typed after the `@`, without the quotes around it.
+        typed: String,
+    },
+    /// The arguments of a slash command, as the command offers them.
+    Arguments {
+        /// The name or an alias, without the slash.
+        command: String,
+        /// Everything typed after the name.
+        typed: String,
+    },
+}
+
+impl Complete {
+    #[must_use]
+    pub fn file(typed: impl Into<String>) -> Self {
+        Self::File {
+            typed: typed.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn arguments(command: impl Into<String>, typed: impl Into<String>) -> Self {
+        Self::Arguments {
+            command: command.into(),
+            typed: typed.into(),
+        }
     }
 }
 

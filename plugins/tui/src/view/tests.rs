@@ -1289,15 +1289,10 @@ fn the_steering_dock_is_blue_and_the_queue_is_orange() {
 /// the rows are paths with the typed part bold, and a directory ends in a slash.
 #[test]
 fn a_mention_lists_the_files_under_its_own_name() {
-    let files = crate::files::Index::new(
-        [
-            ("README.md", false),
-            ("src", true),
-            ("src/main.rs", false),
-            ("src/menu.rs", false),
-        ]
-        .map(|(path, dir)| (path.to_owned(), dir)),
-    );
+    let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
+        .map(|path| servo_agent_sdk::Completion::new(path, ""));
+    let mut files = crate::files::Files::default();
+    files.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
     let mut open = view(&[], &Status::Idle);
     open.prompt = "look at @src/m";
     open.cursor = open.prompt.len();
@@ -1330,7 +1325,7 @@ fn the_completion_list_shares_the_fields_top_edge() {
     let mut open = view(&[], &Status::Idle);
     open.prompt = "/";
     open.cursor = 1;
-    let menu = Menu::of(&candidates, &crate::files::Index::default(), open.prompt, 1)
+    let menu = Menu::of(&candidates, &crate::files::Files::default(), open.prompt, 1)
         .expect("a command is being named");
     let height = menu.height();
     open.menu = Some(menu);
@@ -5523,18 +5518,12 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         text: "explain the entrypoint".to_owned(),
         ran: true,
         files: vec![
-            crate::mention::Mentioned {
-                path: "src/main.rs".to_owned(),
-                lines: 120,
-            },
-            crate::mention::Mentioned {
-                path: "notes.txt".to_owned(),
-                lines: 1,
-            },
-            crate::mention::Mentioned {
-                path: "a/very/deep/directory/tree/that/goes/on/and/on/file.rs".to_owned(),
-                lines: 7,
-            },
+            servo_agent_sdk::MentionedFile::new("src/main.rs", 120),
+            servo_agent_sdk::MentionedFile::new("notes.txt", 1),
+            servo_agent_sdk::MentionedFile::new(
+                "a/very/deep/directory/tree/that/goes/on/and/on/file.rs",
+                7,
+            ),
         ],
         attachments: Vec::new(),
         marks: Vec::new(),

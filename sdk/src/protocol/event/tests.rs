@@ -257,6 +257,7 @@ fn a_queued_message_is_a_flat_dotted_line() {
         "attachments": [{
             "type": "image", "media_type": "image/png", "blob": "sha256:ab", "name": "shot.png",
         }],
+        "expand": [{"start": 0, "end": 4}],
         "steering": true, "front": true,
     });
     assert_eq!(rewritten(&full), full);
@@ -1337,12 +1338,17 @@ fn the_list_of_what_waits_names_unsent_messages_only_when_there_are_some() {
         plain,
         serde_json::json!({"type": "queue.changed", "queue": []})
     );
-    let unsent = UnsentInput::new(QueueId::new("queue_1"), "later")
-        .with_attachments(vec!["a.png".to_owned()]);
+    let typed = 0..2;
+    let unsent = UnsentInput::new(QueueId::new("queue_1"), "@a later")
+        .with_attachments(vec!["a.png".to_owned()])
+        .with_expand(vec![typed]);
     let line = serde_json::to_value(changed(vec![unsent.clone()])).expect("it is written");
     assert_eq!(
         line["unsent"],
-        serde_json::json!([{"id": "queue_1", "text": "later", "attachments": ["a.png"]}])
+        serde_json::json!([{
+            "id": "queue_1", "text": "@a later", "attachments": ["a.png"],
+            "expand": [{"start": 0, "end": 2}],
+        }])
     );
     let read: EventPayload = serde_json::from_value(line).expect("it is read");
     assert_eq!(read, changed(vec![unsent]));

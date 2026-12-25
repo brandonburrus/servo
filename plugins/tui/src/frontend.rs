@@ -38,6 +38,7 @@ use crate::app::{Action, App};
 use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
 use crate::editor::Edited;
+use crate::files::Asking;
 use crate::held::{Ahead, Ending, Position, Work};
 use crate::history::{self, History};
 use crate::keymap_file;
@@ -233,7 +234,7 @@ async fn attend(
             app.placed = true;
             app.sent(task.clone());
         }
-        if let Err(error) = monitor.send(session, task.clone(), &task) {
+        if let Err(error) = monitor.send(session, servo_agent_sdk::Input::new(task)) {
             shared.give_back().await;
             return Err(error);
         }
@@ -252,6 +253,7 @@ async fn attend(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        files: Asking::default(),
         leaving: None,
         dirty: true,
         arrived: false,
@@ -294,6 +296,8 @@ struct Attended<'a> {
     agents: crate::agents::Watch,
     /// What the command on the line is being asked about its arguments.
     offers: Offers,
+    /// What the session is being asked about the file that is being named.
+    files: Asking,
     /// The person asked to leave, and the session may be about to come to rest.
     leaving: Option<Asked>,
     dirty: bool,
@@ -331,6 +335,7 @@ impl Attended<'_> {
                 break;
             }
             self.answer_leaving();
+            self.follow_files();
             if self.dirty {
                 self.shared.draw()?;
                 self.dirty = false;
@@ -396,6 +401,9 @@ impl Attended<'_> {
                 offered = self.offers.landed(), if self.offers.is_waiting() => {
                     self.shared.app().offered = offered;
                     self.dirty = true;
+                }
+                offered = self.files.landed(), if self.files.is_waiting() => {
+                    self.dirty |= self.shared.app().files.offer(offered);
                 }
                 // Heard here because waiting for it where it was made would hold the
                 // frame and the keys: a turn can take as long to start as an OS
@@ -522,6 +530,23 @@ impl Attended<'_> {
         });
     }
 
+    /// Ask the session what finishes the name of the file that is being typed. Before a
+    /// frame, so that a session which answers at once is drawn with its answer.
+    fn follow_files(&mut self) {
+        let typed = self.shared.app().naming();
+        let session = &*self.session;
+        let offered = self.files.follow(typed.as_deref(), |typed| {
+            let session = Arc::clone(session);
+            // One that cannot say has none to offer.
+            async move { session.complete(&typed).await.unwrap_or_default() }.boxed()
+        });
+        let files = &mut self.shared.app().files;
+        self.dirty |= match offered {
+            Some(offered) => files.offer(offered),
+            None => self.files.is_waiting() && files.asked(),
+        };
+    }
+
     /// Take in what the session said next.
     fn take_in(&mut self, item: StreamItem) {
         // What it answered comes before what it did after that: a steered line is booked
@@ -568,6 +593,7 @@ impl Attended<'_> {
 
     /// Move the clocks, and draw when something on screen changed.
     fn tick(&mut self) {
+        self.files.again();
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();
@@ -673,9 +699,7 @@ impl Attended<'_> {
             return;
         }
         match landed.came {
-            Came::Sent { taken: Ok(()), .. }
-            | Came::Done { done: Ok(()), .. }
-            | Came::Closed(Ok(())) => return,
+            Came::Sent(Ok(())) | Came::Done { done: Ok(()), .. } | Came::Closed(Ok(())) => return,
             Came::Closed(Err(error)) => {
                 let hint = crate::error_hint::hint(
                     &error,
@@ -683,17 +707,11 @@ impl Attended<'_> {
                 );
                 self.shared.app().warning(unclosed(&error), hint);
             }
-            Came::Sent {
-                line,
-                taken: Err(error),
-            } => {
-                self.shared.app().discard_mention_notes(&line);
-                failed(
-                    &self.shared,
-                    &error,
-                    "check the session is still running, then send it again",
-                );
-            }
+            Came::Sent(Err(error)) => failed(
+                &self.shared,
+                &error,
+                "check the session is still running, then send it again",
+            ),
             Came::Steered { line, taken } => {
                 steered(&self.shared, self.session, &mut self.monitor, line, taken);
             }
@@ -754,14 +772,14 @@ impl Attended<'_> {
         match action {
             Action::None => self.dirty = true,
             Action::Send(line) => {
-                let wire = self.shared.app().wire(&line);
-                self.send_placed(Outgoing::Prompt { line, wire });
+                let input = self.shared.app().wire(&line);
+                self.send_placed(Outgoing::Prompt(input));
             }
             Action::Steer(line) => {
-                let wire = self.shared.app().wire(&line);
+                let input = self.shared.app().wire(&line);
                 self.shared.app().handing();
                 self.call(Kind::Ask, |session| async move {
-                    let taken = session.steer(servo_agent_sdk::Input::new(wire)).await;
+                    let taken = session.steer(input).await;
                     Came::Steered { line, taken }
                 });
                 self.dirty = true;
@@ -772,11 +790,11 @@ impl Attended<'_> {
             }
             Action::Shell(command) => self.send_placed(Outgoing::Shell(command)),
             Action::Slash(line) => self.run_slash(line),
-            Action::InlineSkills {
-                line,
-                skills,
-                steer,
-            } => self.send_skills(line, skills, steer),
+            Action::InlineSkills { line, steer } => {
+                let input = self.shared.app().wire(&line);
+                self.shared.app().echoed(&input);
+                self.send_placed(Outgoing::Skills { input, steer });
+            }
             Action::Interrupt => {
                 self.call(Kind::Ask, |session| async move {
                     Came::Done {
@@ -1188,7 +1206,7 @@ impl Monitor {
         self.watching = Some(Box::pin(async move { session.wait_idle().await }));
     }
 
-    /// Hand `turn`, shown as `line`, to `session` without waiting for it to start.
+    /// Hand `input` to `session` without waiting for its turn to start.
     ///
     /// The session answers a send once the turn's start is in its log, and what a
     /// turn needs first can take minutes: a keychain-backed key waits for the person
@@ -1198,33 +1216,33 @@ impl Monitor {
     /// The send is polled once here, which puts it in the session's mailbox and
     /// counts the session as busy before anything after it asks either. A refusal
     /// already in hand is returned.
-    fn send(&mut self, session: &Arc<dyn SessionHandle>, turn: String, line: &str) -> Result<()> {
-        let line = line.to_owned();
+    fn send(
+        &mut self,
+        session: &Arc<dyn SessionHandle>,
+        input: servo_agent_sdk::Input,
+    ) -> Result<()> {
         let sent = self.calls.make(session, Kind::Ask, |session| async move {
-            let sent = session.send(servo_agent_sdk::Input::new(turn)).await;
-            let taken = sent.map(drop);
-            Came::Sent { line, taken }
+            Came::Sent(session.send(input).await.map(drop))
         });
         match sent {
             Some(Landed {
-                came: Came::Sent { taken, .. },
+                came: Came::Sent(taken),
                 ..
             }) => taken,
             _ => Ok(()),
         }
     }
 
-    /// Hand `turn`, shown as `line`, to the turn that is running in `session`, and go on.
+    /// Hand `input` to the turn that is running in `session`, and go on.
     fn steer(
         &mut self,
         shared: &Shared,
         session: &Arc<dyn SessionHandle>,
-        turn: String,
-        line: &str,
+        input: servo_agent_sdk::Input,
     ) {
-        let line = line.to_owned();
+        let line = input.text.clone();
         let steered_at_once = self.calls.make(session, Kind::Ask, |session| async move {
-            let taken = session.steer(servo_agent_sdk::Input::new(turn)).await;
+            let taken = session.steer(input).await;
             Came::Steered { line, taken }
         });
         if let Some(Landed {
@@ -1444,15 +1462,6 @@ pub(crate) fn beside(session: &dyn SessionHandle) -> (usize, usize) {
 /// What is said of a session put away that did not close properly.
 fn unclosed(error: &Error) -> String {
     format!("the previous session could not be closed: {error}")
-}
-
-/// What the session's sandbox keeps from commands, which the surface keeps from
-/// a mention as well.
-pub(crate) fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
-    session
-        .sandbox()
-        .map(|posture| posture.protected_paths)
-        .unwrap_or_default()
 }
 
 /// Put what `session`'s plugins contribute on the surface, leaving in place

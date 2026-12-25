@@ -6474,6 +6474,57 @@ fn a_mention_sends_the_file_after_the_line_and_a_missing_one_is_said() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A line can name a file and a skill together. Both reach the model, the skill ahead of the
+/// line and the file after it, and the person is shown a row for each and the line as typed.
+#[test]
+fn a_line_sends_the_model_the_skill_and_the_file_it_names() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join("src")).expect("a directory");
+    std::fs::write(scratch.path().join("src/main.rs"), "fn main() {}\n").expect("a file");
+    let skill = scratch.path().join(".servo/skills/demo");
+    std::fs::create_dir_all(&skill).expect("a skill directory");
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: demo\ndescription: Demonstrates a skill.\n---\n\nDo the demo steps.\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(vec![saying("the demo ran on the entrypoint")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+
+    surface.type_at("use /demo on @src/ma");
+    surface.wait_for("@src/main.rs");
+    surface.type_at("\t");
+    surface.wait_for("use /demo on @src/main.rs ");
+    surface.type_at("now\r");
+    surface.wait_for("the demo ran on the entrypoint");
+    finished(&mut surface);
+    surface.wait_for("File \u{b7} src/main.rs, 1 line");
+    surface.wait_for("Loaded 1 skill");
+    let shown = surface.screen.text();
+    assert_eq!(
+        shown.matches("use /demo on @src/main.rs now").count(),
+        1,
+        "{shown}"
+    );
+    assert!(!shown.contains("Do the demo steps."), "{shown}");
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1);
+    let (role, sent) = last_message(&requests[0]);
+    assert_eq!(role, "user");
+    let (loaded, line) = sent.split_once("\n\nARGUMENTS: ").expect("a skill's turn");
+    assert!(loaded.contains("Do the demo steps."), "{sent}");
+    assert_eq!(
+        line,
+        "use /demo on @src/main.rs now\n\n<file path=\"src/main.rs\">\nfn main() {}\n\n</file>"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// Clearing starts over without losing the conversation: the new screen is empty,
 /// and it says which session it left and how to come back to it.
 #[test]
@@ -7180,6 +7231,56 @@ fn a_long_removal_report_opens_on_a_page_before_the_list() {
     surface.press_until_gone("\r", "Remove worktree");
     surface.wait_for("Nothing was removed");
     assert!(worktree.join("note-0").exists());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The first prompt moves the session to a fresh checkout, which has neither a file that git
+/// does not track nor a change that was not committed. What the prompt names is read where it
+/// was typed, and what a later one names is read where the session works.
+#[test]
+fn the_files_of_the_prompt_that_moves_a_session_are_the_ones_the_person_sees() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{ "worktree": { "auto": true } }"#,
+    )
+    .expect("a user config");
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("README"), "as committed\n").expect("a file");
+    git_in(&repo, &["add", "README"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    std::fs::write(repo.join("README"), "as changed\n").expect("a change");
+    std::fs::write(repo.join("notes.txt"), "never added\n").expect("an untracked file");
+    let mock = Mock::start(vec![saying("read both"), saying("read again")]);
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.trust_the_project();
+    surface.wait_until_ready();
+    turn(&mut surface, "read @notes.txt and @README now", "read both");
+    assert_eq!(worktrees_of(&home).len(), 1, "the prompt moved the session");
+    turn(&mut surface, "once more @README please", "read again");
+
+    let sent: Vec<String> = mock
+        .requests()
+        .iter()
+        .map(|request| last_message(request).1)
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "read @notes.txt and @README now\n\n\
+             <file path=\"notes.txt\">\nnever added\n\n</file>\n\n\
+             <file path=\"README\">\nas changed\n\n</file>",
+            "once more @README please\n\n<file path=\"README\">\nas committed\n\n</file>",
+        ]
+    );
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

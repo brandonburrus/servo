@@ -15,7 +15,7 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::files::Index;
+use crate::files::Files;
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
@@ -165,14 +165,14 @@ pub(crate) fn slash_at(text: &str, cursor: usize) -> Option<Slash> {
     })
 }
 
-/// The typed mid-prompt `/word` words that name a skill of `candidates`, exact
-/// or by alias, with the canonical skill name and the byte range of the spelling.
+/// The byte ranges of the typed mid-prompt `/word` words that name a skill of
+/// `candidates`, exact or by alias.
 /// A word only matches when the `/` begins a word, as the completion list reads
 /// it, and a slash that arrived in a paste is text.
 pub(crate) fn inline_skills(
     draft: &crate::input::Draft,
     candidates: &[Candidate],
-) -> Vec<(Range<usize>, String)> {
+) -> Vec<Range<usize>> {
     let text = draft.text.as_str();
     let mut skills = Vec::new();
     let mut at = 0;
@@ -198,10 +198,10 @@ pub(crate) fn inline_skills(
                 .any(|range| range.start < end && at < range.end);
         if typed
             && !word.is_empty()
-            && let Some(name) = candidates
+            && candidates
                 .iter()
                 .filter(|candidate| candidate.kind == Kind::Skill)
-                .find(|candidate| {
+                .any(|candidate| {
                     candidate.name.eq_ignore_ascii_case(word)
                         || candidate
                             .aliases
@@ -209,7 +209,7 @@ pub(crate) fn inline_skills(
                             .any(|alias| alias.eq_ignore_ascii_case(word))
                 })
         {
-            skills.push((at..end, name.name.clone()));
+            skills.push(at..end);
         }
         at = end.max(at + 1);
     }
@@ -289,7 +289,7 @@ impl Menu {
     /// names a skill, the same way an `@` in the line names a file.
     pub(crate) fn of(
         candidates: &[Candidate],
-        files: &Index,
+        files: &Files,
         text: &str,
         cursor: usize,
     ) -> Option<Self> {
@@ -406,31 +406,21 @@ impl Menu {
         })
     }
 
-    fn files(files: &Index, text: &str, cursor: usize) -> Option<Self> {
+    fn files(files: &Files, text: &str, cursor: usize) -> Option<Self> {
         let mention = mention_at(text, cursor)?;
+        let rows = files.matching(&mention.query);
         // A file spelled in full is the same thing a command spelled in full is:
         // nothing is left to choose, and `Enter` sends the line.
-        if files.names_file(&mention.query) {
+        if rows.iter().any(|row| row.name == mention.query) {
             return None;
         }
-        let rows = files
-            .matching(&mention.query)
-            .into_iter()
-            .map(|entry| Candidate {
-                name: entry.path.clone(),
-                summary: String::new(),
-                aliases: Vec::new(),
-                kind: if entry.dir { Kind::Dir } else { Kind::File },
-                label: None,
-            })
-            .collect();
         Some(Self {
             rows,
             typed: mention.query.to_ascii_lowercase(),
             picked: 0,
             first: 0,
             source: Source::Files,
-            scanning: files.pending(),
+            scanning: files.reading(),
             range: mention.range,
         })
     }

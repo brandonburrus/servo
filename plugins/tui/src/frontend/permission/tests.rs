@@ -144,6 +144,7 @@ async fn attended<'a>(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        files: Asking::default(),
         leaving: None,
         dirty: false,
         arrived: false,

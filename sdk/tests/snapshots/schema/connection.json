@@ -1012,6 +1012,92 @@
         }
       ]
     },
+    "Complete": {
+      "description": "Ask for the ways to finish what the person at this client types. It changes nothing,\nso a client asks again as they go on typing, and reads only the last answer.\n\nWhat [`State`] says already is not asked for: the commands and the skills there are.",
+      "oneOf": [
+        {
+          "description": "The name of a file: see [`SessionOps::complete`](crate::SessionOps::complete).",
+          "properties": {
+            "kind": {
+              "const": "file",
+              "type": "string"
+            },
+            "typed": {
+              "description": "What was typed after the `@`, without the quotes around it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "typed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The arguments of a slash command, as the command offers them.",
+          "properties": {
+            "command": {
+              "description": "The name or an alias, without the slash.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "arguments",
+              "type": "string"
+            },
+            "typed": {
+              "description": "Everything typed after the name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "command",
+            "typed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Completion": {
+      "description": "One way to finish what a person types: the arguments of a [`SlashCommand`], or the\nname of a file.",
+      "properties": {
+        "detail": {
+          "description": "What the row says about it.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What the row shows, when the value is not what a person reads.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "Completions": {
+      "description": "The ways to finish what a person types, best first.",
+      "properties": {
+        "reading": {
+          "description": "Whether the files are still being read, so that asking again can find more.",
+          "type": "boolean"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Completion"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ContentPart": {
       "description": "A piece of user content.\n\nAn attachment never carries its bytes: `blob` names a payload in the\nsession's blob store, so the log stays small and a fork or a replay finds the\nsame bytes by hash. A request carries the bytes beside its messages, in\n[`ModelRequest::media`].\n\nNon-exhaustive so a provider plugin's wildcard arm is where it reports a\npart its dialect cannot send, and a later kind of part does not break it.",
       "oneOf": [
@@ -1654,6 +1740,13 @@
               "description": "The files that came with it.",
               "items": {
                 "$ref": "#/$defs/ContentPart"
+              },
+              "type": "array"
+            },
+            "expand": {
+              "description": "Where in `text` the person typed the name of a file or a skill, in bytes. What\nthey name is read when the turn that carries the message starts, so only\n`user.message` holds it.",
+              "items": {
+                "$ref": "#/$defs/Range_of_uint"
               },
               "type": "array"
             },
@@ -3461,7 +3554,7 @@
       "type": "string"
     },
     "ForAgent": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "after": {
           "description": "The [`Moment::position`] or last `seq` of a client that was here before: it\ngets the committed events since, instead of a page. Where those are more than\none message holds it gets the newest, and asks for the others with [`History`].",
@@ -3492,7 +3585,7 @@
       "type": "object"
     },
     "ForAgent2": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -3520,7 +3613,7 @@
       "type": "object"
     },
     "ForAgent3": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -3530,6 +3623,13 @@
           "description": "Files uploaded with [`Attach`]. They are used up when the message is taken,\nand kept when it is refused.",
           "items": {
             "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "expand": {
+          "description": "Where in `text` the person typed the name of a file or a skill, in bytes: see\n[`Input::expand`](crate::Input::expand). A client that has no person at it sends\nnone.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
           },
           "type": "array"
         },
@@ -3544,7 +3644,7 @@
       "type": "object"
     },
     "ForAgent4": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -3554,6 +3654,13 @@
           "description": "As for [`SendInput::attachments`].",
           "items": {
             "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "expand": {
+          "description": "As for [`SendInput::expand`].",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
           },
           "type": "array"
         },
@@ -3568,7 +3675,7 @@
       "type": "object"
     },
     "ForAgent5": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -3586,7 +3693,7 @@
       "type": "object"
     },
     "ForAgent6": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it\nstarted, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "oneOf": [
         {
           "description": "A committed or transient event, in the order the session wrote it.",
@@ -5111,6 +5218,13 @@
           },
           "type": "array"
         },
+        "expand": {
+          "description": "Where in `text` are the names that are read when it is sent, in bytes.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
         "id": {
           "$ref": "#/$defs/QueueId"
         },
@@ -5132,6 +5246,25 @@
         "id",
         "turn_id",
         "text"
+      ],
+      "type": "object"
+    },
+    "Range_of_uint": {
+      "properties": {
+        "end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
       ],
       "type": "object"
     },
@@ -5626,6 +5759,13 @@
           "description": "Files uploaded with [`Attach`]. They are used up when the message is taken,\nand kept when it is refused.",
           "items": {
             "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "expand": {
+          "description": "Where in `text` the person typed the name of a file or a skill, in bytes: see\n[`Input::expand`](crate::Input::expand). A client that has no person at it sends\nnone.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
           },
           "type": "array"
         },
@@ -6167,6 +6307,13 @@
           },
           "type": "array"
         },
+        "expand": {
+          "description": "As for [`SendInput::expand`].",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
         "text": {
           "type": "string"
         }
@@ -6459,6 +6606,13 @@
           },
           "type": "array"
         },
+        "expand": {
+          "description": "Where in `text` its names are, as they were sent.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
         "text": {
           "type": "string"
         }
@@ -6653,6 +6807,13 @@
           },
           "type": "array"
         },
+        "expand": {
+          "description": "Where in `text` are the names that are read when it is sent, in bytes.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
         "id": {
           "$ref": "#/$defs/QueueId"
         },
@@ -6803,7 +6964,7 @@
         },
         {
           "const": "refused",
-          "description": "A hook refused it.",
+          "description": "A hook refused it, or a skill it names could not be loaded.",
           "type": "string"
         },
         {
@@ -6873,6 +7034,14 @@
       },
       "reply": {
         "$ref": "#/$defs/StagedFile"
+      }
+    },
+    "complete": {
+      "params": {
+        "$ref": "#/$defs/Complete"
+      },
+      "reply": {
+        "$ref": "#/$defs/Completions"
       }
     },
     "data": {

@@ -56,6 +56,7 @@ async fn a_driven_session_says_what_the_owner_allowed_by_name() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
@@ -81,6 +82,7 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
@@ -290,6 +292,7 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
         )),
         idle: Arc::new(Idle::default()),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         watch: Watch::default(),
     };
@@ -320,6 +323,7 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
         )),
         idle: Arc::new(Idle::default()),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         watch: Watch::default(),
     };
@@ -703,6 +707,7 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
         approvals: Arc::default(),
         permissions: Arc::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         watch: Watch::default(),
     };
@@ -738,6 +743,7 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
         approvals: Arc::default(),
         permissions: Arc::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         watch: Watch::default(),
     };
@@ -775,6 +781,7 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         hosted,
         calls,
@@ -832,6 +839,7 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: shared.clone(),
         hosted,
         calls,
@@ -884,6 +892,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         hosted: crate::child::CurrentSession::handle(
             crate::child::Hosting::new(SessionId::from("01J0000000000000000000000A"), 0, "/work"),
@@ -942,6 +951,7 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         hosted,
         calls,
@@ -979,6 +989,7 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
@@ -1009,6 +1020,7 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
@@ -1039,6 +1051,7 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
@@ -1069,6 +1082,7 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
@@ -2909,6 +2923,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
     let driven = Driven {
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),

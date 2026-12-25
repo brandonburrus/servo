@@ -497,14 +497,17 @@ impl SessionPlan {
 
     pub(crate) fn install(&self, session: &mut Session) {
         session.join(self.place.clone());
-        // Not by its role: the owner can open a session that another one started.
-        if self.permissions.own {
+        {
             let installed = self
                 .installed
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let statuses = installed.statuses.clone();
-            self.place.tree.watch_statuses(statuses);
+            session.set_slash_commands(installed.slash_commands.clone());
+            // Not by its role: the owner can open a session that another one started.
+            if self.permissions.own {
+                let statuses = installed.statuses.clone();
+                self.place.tree.watch_statuses(statuses);
+            }
         }
         session.set_redaction(self.redaction.clone());
         session.set_approvals(self.approval.clone());

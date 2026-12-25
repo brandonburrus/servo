@@ -460,6 +460,7 @@ pub trait SessionOps: SessionRef {
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
+    async fn complete(&self, typed: &str) -> Result<Completions>;
 }
 
 #[async_trait]
@@ -511,6 +512,30 @@ attachment is a file read with `Attachment::new`; `Input::new(text)` is a
 message with none, and `with_attachments` adds them. `with_front(true)` puts a
 message that has to wait ahead of the ones already queued. The same shape reaches
 the session whether a frontend or a plugin sends it.
+
+`with_expand` marks the names a person typed in the text, as byte ranges: `@` and the
+path of a file, or `/` and a skill. The session reads those when the message's turn
+starts and looks for no others, so an `@` in pasted text or in a message a program
+wrote stays the words it is. The model gets the text of each file after the message,
+and what each skill says ahead of it.
+
+```rust
+let input = Input::new("use /review on @src/main.rs").with_expand(vec![4..11, 15..27]);
+```
+
+`send` and `steer` refuse a range that is out of bounds, overlaps another, or holds
+no name, and one that names a skill the session does not have. A file that cannot be
+read does not stop the message: a `session.warning` with the code `mention_unread`
+follows its `user.message`. A skill that fails to load does stop it, with the code
+`skill_not_loaded`.
+
+`complete(typed)` finishes the name of a file, where `typed` is what follows the `@`.
+It returns `Completions { rows, reading }`: up to 100 `Completion` rows, the closest
+first, each with the path from the session's folder as its `value`, and folders ending
+in `/`. The first call starts reading the folder, and no call waits for that. While
+`reading` is `true`, ask again to get what has been found since. Hidden files, files
+`.gitignore` names, and files the sandbox protects are left out. To finish a slash
+command's arguments, call its `completions`.
 
 `dir` is the session's own directory in the store, which holds its log and the
 host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`
@@ -613,11 +638,12 @@ longer. After a long absence `WatchFrom::After(seq)` can therefore start later t
 `seq + 1`. Read the events between with `history`.
 
 `take_queued(id)` takes back a message named in `queue`, with its text as it was
-typed and its files, and `drop_queued(id)` drops one. A message the session has
+typed, its files, and its `expand` ranges, and `drop_queued(id)` drops one. A message the session has
 started on is no longer in `queue` and is refused, so it is either edited or run.
 
 `unsent` holds the messages that still waited when the session was last open, as
-`UnsentInput` values with an `id`, a `text`, and the names of the `attachments`. The
+`UnsentInput` values with an `id`, a `text`, the names of the `attachments`, and the
+`expand` ranges. The
 session never sends one by itself. `send_unsent(id)` sends it, `take_queued(id)` and
 `drop_queued(id)` work on it as well, and its text is the redacted text of the log.
 When a file of one can no longer be read, sending it or taking it back is an error,
@@ -630,7 +656,7 @@ log is closed; `turn_ms`, how long the current turn has run;
 reader on another clock; and `last`, a shared
 `Arc<TurnOutcome>` of the turn that ended last. `title` is what a session listing shows.
 
-Test and custom handles inherit defaults: `watch`, `history`, `take_queued`,
+Test and custom handles inherit defaults: `complete`, `watch`, `history`, `take_queued`,
 `drop_queued`, and `send_unsent` return an `Invalid` error, `activity` is idle, and `title` is `None`.
 
 `reload` is the explicit refresh behind `/reload`: it is refused while a turn is

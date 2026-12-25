@@ -818,15 +818,20 @@ impl PageRow {
     }
 }
 
-/// One way to finish the arguments of a [`SlashCommand`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One way to finish what a person types: the arguments of a [`SlashCommand`], or the
+/// name of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Completion {
-    /// What replaces everything typed after the command's name.
+    /// What replaces what was typed: everything after the command's name, or everything
+    /// after the `@` of a file.
     pub value: String,
     /// What the row shows, when the value is not what a person reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// What the row says about it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
 }
 
@@ -847,6 +852,30 @@ impl Completion {
         self.label = Some(label.into());
         self
     }
+}
+
+/// The ways to finish what a person types, best first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Completions {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<Completion>,
+    /// Whether the files are still being read, so that asking again can find more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
+}
+
+impl Completions {
+    #[must_use]
+    pub fn new(rows: Vec<Completion>) -> Self {
+        Self {
+            rows,
+            reading: false,
+        }
+    }
+
+    with_fields!(with_reading => reading: bool);
 }
 
 /// A command a frontend runs when the owner types `/<name>`.

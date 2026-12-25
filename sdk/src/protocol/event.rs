@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use serde::de::Error as _;
 use serde::ser::SerializeMap;
@@ -1273,6 +1274,11 @@ event_payload! {
         /// The files that came with it.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         attachments: Vec<ContentPart>,
+        /// Where in `text` the person typed the name of a file or a skill, in bytes. What
+        /// they name is read when the turn that carries the message starts, so only
+        /// `user.message` holds it.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        expand: Vec<Range<usize>>,
         /// It was left for the turn that was running, which reads it at its next round,
         /// rather than for a turn of its own.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
@@ -1286,9 +1292,10 @@ event_payload! {
         queue_id: QueueId,
         why: Withdrawal,
     },
-    /// A steered input was refused by a `user_message` hook before it was
-    /// committed. The surface drops that input from its steering dock; what was
-    /// queued behind it remains for the task that drives the session to queue.
+    /// A steered input was refused by a `user_message` hook, or for a skill it names that
+    /// could not be loaded, before it was committed. The surface drops that input from its
+    /// steering dock; what was queued behind it remains for the task that drives the
+    /// session to queue.
     SteerRefused("steer.refused") {
         turn_id: TurnId,
     },

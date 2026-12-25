@@ -98,6 +98,15 @@ async fn a_handle_has_no_pending_question_to_resolve() {
     assert!(error.to_string().contains("cannot resolve question q_1"));
 }
 
+#[tokio::test]
+async fn a_handle_that_knows_no_files_says_so() {
+    let refused = Rooted(None, None).complete("src/").await.unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "this session handle cannot complete the name of a file"
+    );
+}
+
 #[test]
 fn reasoning_info_defaults_to_no_effort_and_no_levels() {
     let info = ReasoningInfo::default();

@@ -321,6 +321,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         deferred: None,
         open: OpenOptions::default(),
         notes: Vec::new(),
+        first: None,
     };
 
     let opened = sessions
@@ -405,6 +406,7 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
             deferred: None,
             open: OpenOptions::default(),
             notes: Vec::new(),
+            first: None,
         };
         opened.push(
             sessions
@@ -804,6 +806,7 @@ pub(crate) fn fresh(worktree: WorktreeChoice) -> Fresh {
     Fresh {
         worktree,
         unsaved: false,
+        first: None,
     }
 }
 
@@ -841,6 +844,7 @@ async fn open_with(
         deferred,
         open: OpenOptions::default(),
         notes: Vec::new(),
+        first: None,
     };
     sessions
         .build(
@@ -894,6 +898,30 @@ fn kept(placed: Result<servo_agent_sdk::Placed>) -> Option<String> {
         servo_agent_sdk::Placed::Moved { note, .. } => panic!("moved: {note}"),
         _ => panic!("unrecognized placement"),
     }
+}
+
+/// The first message of a session that moves is read as the person who typed it saw the
+/// checkout, so what its replacement is told is of the session it takes the place of.
+#[tokio::test]
+async fn a_replacement_is_told_where_its_first_message_was_typed() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let sessions = manager();
+    let session = opened_session(&sessions, &dir).await;
+    let source = dir.join("proj");
+
+    let first = sessions.first_names(&session, &source);
+
+    assert_eq!(first.folder, source);
+    let posture = session.sandbox().expect("a live session");
+    // A machine that cannot sandbox protects nothing.
+    assert_eq!(first.protected.is_empty(), !posture.sandboxed);
+    assert_eq!(first.protected, posture.protected_paths);
+    let commands = sessions.slash_commands(&session).expect("its own");
+    assert!(!commands.is_empty());
+    assert_eq!(first.commands.len(), commands.len());
+    let same = |(a, b): (&Arc<_>, &Arc<_>)| Arc::ptr_eq(a, b);
+    assert!(first.commands.iter().zip(&commands).all(same));
 }
 
 /// Only the first send can move a session: the answer and its note come

@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Context, Poll, Waker, ready};
 
 use async_trait::async_trait;
@@ -40,6 +40,7 @@ use crate::attention::{Attention, Busy, Ended, Watch};
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
+use crate::names;
 use crate::permissions::Permissions;
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
@@ -388,6 +389,7 @@ pub(crate) fn launch(
     let approvals = session.approvals();
     let permissions = session.permissions();
     let aside = session.aside_seed();
+    let names = session.lookup();
     let published = session.shared_context().unwrap_or_default();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
@@ -434,6 +436,7 @@ pub(crate) fn launch(
         approvals,
         permissions,
         aside,
+        names: names.clone(),
         published,
         hosted,
         calls,
@@ -442,6 +445,8 @@ pub(crate) fn launch(
         idle,
         watch,
     });
+    let driven: Weak<Driven> = Arc::downgrade(&driver_handle);
+    names.skills.load_for(driven);
     let started = Started {
         session: driver_handle.clone(),
         closer,
@@ -478,6 +483,8 @@ struct Driven {
     /// children but cannot drive.
     hosted: Arc<dyn SessionOps>,
     /// What the session publishes for a reader that cannot ask it.
+    /// Where the names in a message are looked up.
+    names: names::Lookup,
     published: SharedContext,
     calls: mpsc::UnboundedSender<Call>,
     /// What waits to be read, for a message to be taken back from.
@@ -582,26 +589,28 @@ pub(crate) struct Answered {
 }
 
 impl Driven {
-    /// Check and store an input's files, here rather than in the task that owns the
-    /// session: the turn that is running holds it, and the caller is owed a refusal
-    /// before it hears the input was delivered or queued.
+    /// Check the names an input marks, and check and store its files, here rather than in
+    /// the task that owns the session: the turn that is running holds it, and the caller
+    /// is owed a refusal before it hears the input was delivered or queued.
     ///
     /// The session publishes what the check reads whenever it changes. A model it
     /// moves to before the input is read can refuse what this one took: the request
     /// then has a note in place of the file, as for any file already in the
     /// transcript.
-    async fn accept(&self, input: Input) -> Result<Accepted> {
+    async fn accept(&self, mut input: Input) -> Result<Accepted> {
+        input.expand.sort_unstable_by_key(|range| range.start);
+        self.names.check(&input.text, &input.expand)?;
         let mut message = Accepted::from_owner(input);
         let attachments = &message.input.attachments;
-        if attachments.is_empty() {
-            return Ok(message);
+        if !attachments.is_empty() {
+            let (settings, blobs) = self.keeps()?;
+            message.files = keep_attachments(&settings, blobs, attachments.clone())
+                .await?
+                .into_iter()
+                .map(|(part, ..)| part)
+                .collect();
         }
-        let (settings, blobs) = self.keeps()?;
-        message.files = keep_attachments(&settings, blobs, attachments.clone())
-            .await?
-            .into_iter()
-            .map(|(part, ..)| part)
-            .collect();
+        message.elsewhere = self.names.sent();
         Ok(message)
     }
 
@@ -750,6 +759,10 @@ impl SessionOps for Driven {
         request: servo_agent_sdk::SummarizerRequest,
     ) -> Result<servo_agent_sdk::SummarizerReply> {
         self.hosted.ask_summarizer(request).await
+    }
+
+    async fn complete(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
+        Ok(self.names.complete(typed))
     }
 }
 
@@ -1019,6 +1032,7 @@ impl SessionDriver for Driven {
         if command.trim().is_empty() {
             return Err(Error::Invalid("there is no command to run".to_owned()));
         }
+        self.names.sent();
         let (reply, answer) = oneshot::channel();
         if self
             .calls

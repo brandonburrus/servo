@@ -20,7 +20,7 @@ The `SessionHandle` trait is the only way to drive a session. The TUI, the headl
 
 `SessionHandle` itself declares nothing: it is the name for three traits, each built on the one before. `SessionRef` is what a session is
 (`id`, `depth`, `model`, `cwd`, `dir`, `plugin_dir`, `title`, `activity`, `reasoning`, `approval_report`). `SessionOps` is what a command in a
-session asks for (`spawn`, `rename`, `context`, `edit_context`, `ask_summarizer`, `elicit`, `fire_hook`). `SessionDriver` is what a
+session asks for (`spawn`, `rename`, `context`, `edit_context`, `ask_summarizer`, `elicit`, `fire_hook`, `complete`). `SessionDriver` is what a
 frontend drives with (`ask`, `send`, `steer`, `take_queued`, `drop_queued`, `send_unsent`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `set_reasoning`, `set_model`, `reload`, `run_shell`,
 `resolve_approval`, `resolve_question`), plus two read-only reports of a session as it is: `system_prompt` and `inspect`. `resolve_question` drives the separate question
 plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pending
@@ -253,11 +253,61 @@ list and writes the records.
 - **A person decides about each one.** `take_queued` gives it back with its files, `drop_queued` drops it, and
   `send_unsent` sends it, behind the running turn if there is one. All three name it by its ID, and
   `take_queued` and `drop_queued` work on a queued message as well. A message whose file can no longer be
-  read stays unsent and can still be dropped. Its text is the redacted text of the log.
+  read stays unsent and can still be dropped. Its text is the redacted text of the log, and what it
+  [names](#names-in-a-message) comes back as ranges of that text.
 - **Interrupting is a decision, and ending is not.** A turn that the owner interrupts before its message is
   recorded, while the session starts, the provider's key is fetched, or its hooks run, withdraws the message.
   A session that ends at that moment leaves it unsent.
 - **An [ephemeral fork](#ephemeral-forks) has none.** They belong to the session it was made from.
+
+## Names in a message
+
+A person can name a file (`@src/main.rs`) or a skill (`/okf`) in the words of a message. The session
+reads both, so a surface in another process sends the same as one in the session's own.
+`core/src/names.rs` has the code.
+
+- **Whoever sends the message says where the names are**, as byte ranges of its text (`Input::expand`). The
+  session looks for no others. An `@` in pasted text names nothing, and only the surface knows what was
+  pasted. A message from a program names nothing either, so `servo run` reads no file for the words of its
+  task.
+- **A range is checked before the message is taken.** One that is out of bounds, splits a character, overlaps
+  another, holds no name, or names a skill the session does not have refuses the message. Ranges read back
+  from a log are checked again, and one that no longer fits is left out.
+- **What is named is read when the turn that carries the message starts**, not when it is sent. A message that waits
+  is in the log as it was typed, with its ranges, so one that was not sent can be edited. A file that changed in
+  between is read as it is then, and one that is gone is reported as missing. Nothing is read before the
+  provider's key is known, because what is read goes to the log and redaction has to know the key first.
+- **`user.message` holds the text with what was read**: the message as typed, then
+  `\n\n<file path="rel/path">\nBODY\n</file>` for each file in the order it was first named, once each. Any `<file` or
+  `</file` in a body, in any letter case and whatever follows it, is written `<\file` and `<\/file`, so a file cannot
+  close or forge its own block. A message that names skills is what each skill's command sends, in the order they
+  were first named, then `ARGUMENTS:` and the message with its files. All of it is one string, so it is redacted
+  as any message is, and hooks see it whole. `servo_agent_sdk` has both ways, `mention_block` and
+  `split_mentions`, because stored logs depend on the spelling.
+- **A file has to be inside the session's folder** once links are followed, outside the
+  [sandbox's protected paths](executors.md#macos-containment), and a regular file of UTF-8 text with no NUL in its
+  first 8 KiB. It can have 256 KiB, and all files of one message together 1 MiB. A name that holds a `"`, a `<`,
+  a `>`, or a line break is refused, because the block could not carry it. Of `.,;:!?)]}'"` after a path, what the
+  path does not have is taken for the sentence's.
+- **What is checked is what is read.** The file is opened once, from the root one folder at a time and through no
+  link (`O_NOFOLLOW`), without waiting on a pipe (`O_NONBLOCK`). Its type and size are asked of what was opened,
+  and afterwards the path must still lead to the same file inside the folder. Otherwise a process that can write in
+  the folder could swap the file for a link to a credential in between.
+- **A file that cannot be read does not stop the message.** It is sent as typed, and one `session.warning`
+  (`mention_unread`) after it says which names were left as they are and why. It is in the log, so it reaches whoever
+  sent the message over a connection, also after the message waited, and shows again when the session is
+  opened. The model is not told.
+- **A skill that cannot be loaded does stop it**, since the message would ask for something else without it. The
+  message is withdrawn as `refused`, a `session.warning` (`skill_not_loaded`) says why, and the turn ends as
+  `stopped` before the model is asked. In a turn that is running, only the steered message is left out. The skill's command runs
+  with nothing to draw on: one that asks something or opens a session is told no.
+- **The first message of a session that [moves to a worktree](surfaces.md) for it is read where it was typed**, with
+  the commands and the protected paths of that session. The new checkout has neither untracked files nor changes that were not
+  committed. This holds while the session is open. When it is opened again before that message was
+  read, the worktree is the only folder there is.
+- **`SessionOps::complete` finishes the name of a file** from an index of the folder. There is one for each
+  session, however many surfaces ask. The first question starts reading, one that comes 5 seconds or more after the last
+  reading starts it again, and no answer waits for it. A file the sandbox protects is not offered.
 
 ## Forks
 

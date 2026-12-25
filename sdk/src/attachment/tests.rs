@@ -327,3 +327,12 @@ fn an_input_goes_behind_what_waits_unless_it_says_otherwise() {
     assert!(Input::new("hi").with_front(true).front);
     assert!(!Input::new("hi").with_front(true).with_front(false).front);
 }
+
+/// Text that nobody marked names nothing, whatever it looks like.
+#[test]
+fn an_input_names_only_what_its_ranges_say() {
+    assert!(Input::new("read @notes.txt").expand.is_empty());
+    let typed = 5..15;
+    let input = Input::new("read @notes.txt").with_expand(vec![typed]);
+    assert_eq!(&input.text[input.expand[0].clone()], "@notes.txt");
+}

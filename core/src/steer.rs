@@ -24,6 +24,7 @@ use servo_agent_sdk::{ContentPart, Error, Input, QueueId, Result, TurnId, Withdr
 use tokio::sync::OwnedMutexGuard;
 
 use crate::attention::Moment;
+use crate::names::{Elsewhere, Names};
 use crate::queue::Board;
 
 /// Input the session has accepted, for the running turn or for one of its own.
@@ -42,6 +43,8 @@ pub(crate) struct Accepted {
     /// It waited for the key of the session's provider, so its turn does not ask for one
     /// again that was refused.
     pub(crate) waited_for_key: bool,
+    /// Where it was typed, when that is not where the session works.
+    pub(crate) elsewhere: Option<Elsewhere>,
 }
 
 tokio::task_local! {
@@ -72,6 +75,15 @@ impl Accepted {
             sent: None,
             remote: false,
             waited_for_key: false,
+            elsewhere: None,
+        }
+    }
+
+    /// What it names.
+    pub(crate) fn names(&self) -> Names {
+        Names {
+            expand: self.input.expand.clone(),
+            elsewhere: self.elsewhere.clone(),
         }
     }
 
@@ -210,12 +222,13 @@ impl Steering {
         Ok(turn)
     }
 
-    /// The words of the oldest input still waiting, and what it is listed as. It goes
-    /// on waiting until it is [`read`](Self::read).
-    pub(crate) fn next(&self) -> Option<(String, Option<QueueId>)> {
+    /// The words of the oldest input still waiting with what they name, and what it is
+    /// listed as. It goes on waiting until it is [`read`](Self::read).
+    pub(crate) fn next(&self) -> Option<(String, Names, Option<QueueId>)> {
         let inbox = self.inbox();
-        let input = inbox.pending.front()?;
-        Some((input.input.text.clone(), input.queue_id.clone()))
+        let waits = inbox.pending.front()?;
+        let text = waits.input.text.clone();
+        Some((text, waits.names(), waits.queue_id.clone()))
     }
 
     /// Take the oldest input for the turn, if it is still the one listed as `id`: a

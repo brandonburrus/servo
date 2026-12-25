@@ -15,12 +15,12 @@ use futures::stream::{Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind, CloseAside, Data,
-    DeliveryKind, DropQueued, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt,
-    Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, ReadData, ReadDetail, Reload, RunShell,
-    RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome,
-    StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD,
-    Welcome,
+    AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind, CloseAside, Complete,
+    Data, DeliveryKind, DropQueued, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
+    Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, ReadData, ReadDetail,
+    Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted,
+    SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop, StoredRequest,
+    TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
@@ -32,6 +32,7 @@ use tokio::sync::Semaphore;
 use tokio::task::{AbortHandle, JoinSet, unconstrained};
 
 use super::agents::{self, About, Followed, Listed};
+use super::completing::complete;
 use super::link::Link;
 use super::permission;
 use super::services::Services;
@@ -661,7 +662,9 @@ impl Served {
             }),
             SendInput::METHOD => self.run(id, params, |sent: SendInput| async move {
                 let first = turnstile.lock_owned().await;
-                let input = files.input(sent.text, &sent.attachments)?;
+                let input = files
+                    .input(sent.text, &sent.attachments)?
+                    .with_expand(sent.expand);
                 let turn = REMOTE
                     .scope(Some(first).into(), session.send(input))
                     .await?;
@@ -670,7 +673,9 @@ impl Served {
             }),
             SteerInput::METHOD => self.run(id, params, |sent: SteerInput| async move {
                 let first = turnstile.lock_owned().await;
-                let input = files.input(sent.text, &sent.attachments)?;
+                let input = files
+                    .input(sent.text, &sent.attachments)?
+                    .with_expand(sent.expand);
                 let delivery = REMOTE
                     .scope(Some(first).into(), session.steer(input))
                     .await?;
@@ -690,14 +695,8 @@ impl Served {
                 // would be nowhere: it stays in the queue until the answer can go out.
                 out.below(UNREAD_MOST).await;
                 let input = session.take_queued(&asked.queue_id).await?;
-                Ok(Taken::new(
-                    input.text,
-                    input
-                        .attachments
-                        .into_iter()
-                        .map(|file| files.keep(file))
-                        .collect(),
-                ))
+                let kept = input.attachments.into_iter().map(|file| files.keep(file));
+                Ok(Taken::new(input.text, kept.collect()).with_expand(input.expand))
             }),
             DropQueued::METHOD => self.run(id, params, |asked: DropQueued| async move {
                 session.drop_queued(&asked.queue_id).await?;
@@ -797,6 +796,7 @@ impl Served {
             ReadData::METHOD => self.run(id, params, |asked: ReadData| async move {
                 read_data(session, asked).await
             }),
+            Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
             Leave::METHOD => {
                 let mut done = answered::<Leave>(id, Ok(EmptyResult::new()));
                 done.then = Then::Finish;
@@ -838,15 +838,23 @@ impl Served {
             }),
             SendInput::METHOD => self.run(id, params, |asked: ForAgent<SendInput>| {
                 let SendInput {
-                    text, attachments, ..
+                    text,
+                    attachments,
+                    expand,
+                    ..
                 } = asked.call;
-                agents::tell(shared, turnstile, agent, text, attachments)
+                let alone = attachments.is_empty() && expand.is_empty();
+                agents::tell(shared, turnstile, agent, text, alone)
             }),
             SteerInput::METHOD => self.run(id, params, |asked: ForAgent<SteerInput>| {
                 let SteerInput {
-                    text, attachments, ..
+                    text,
+                    attachments,
+                    expand,
+                    ..
                 } = asked.call;
-                agents::tell(shared, turnstile, agent, text, attachments)
+                let alone = attachments.is_empty() && expand.is_empty();
+                agents::tell(shared, turnstile, agent, text, alone)
             }),
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {
                 agents::stop(shared, agent)

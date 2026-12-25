@@ -6,7 +6,7 @@ use servo_agent_sdk::{CommittedPayload, PermissionMode, TurnReason};
 
 use super::command::{DONE, OFFERED};
 use super::desk::{Desk, TYPED};
-use super::host::Call;
+use super::host::{Call, NAMED};
 
 #[tokio::test(start_paused = true)]
 async fn a_slow_start_does_not_hold_the_surface() {
@@ -31,6 +31,18 @@ async fn finishing_an_argument_does_not_hold_the_surface() {
         format!("/work it is {TYPED}"),
         "an offer is not taken by itself"
     );
+}
+
+/// The answer is shown as it comes, with no key pressed.
+#[tokio::test(start_paused = true)]
+async fn finishing_the_name_of_a_file_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Files).await;
+    desk.gates.let_go(Call::Files);
+    desk.shows(NAMED).await;
+
+    desk.gates.hold(Call::Files);
+    desk.writes("still and @");
+    desk.stays_up_during(Call::Files).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -92,7 +104,8 @@ async fn a_skill_steered_into_a_turn_does_not_hold_the_surface() {
     desk.stays_up_during(Call::Steer).await;
 
     desk.gates.let_go(Call::Steer);
-    desk.sends_the_skill_once("steer").await;
+    desk.does_once(&["send fix it", "steer follow /okf here"])
+        .await;
 }
 
 /// The prompt goes to the session it was moved to, and the one it was typed in is put
@@ -281,7 +294,7 @@ async fn placing_a_session_for_a_skill_does_not_hold_the_surface() {
     desk.stays_up_during(Call::Place).await;
 
     desk.gates.let_go(Call::Place);
-    desk.sends_the_skill_once("send").await;
+    desk.does_once(&["send follow /okf here"]).await;
 }
 
 #[tokio::test(start_paused = true)]

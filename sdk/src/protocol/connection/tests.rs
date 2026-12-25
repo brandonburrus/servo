@@ -8,7 +8,7 @@ use crate::protocol::{
     QueuedInput, SpendLimits, ToolDefinition, TransientPayload,
 };
 use crate::{
-    AgentInfo, AgentLoad, AgentSent, AgentState, PagePart, PageRow, PermissionEntry,
+    AgentInfo, AgentLoad, AgentSent, AgentState, Completion, PagePart, PageRow, PermissionEntry,
     PermissionModeSource, Role, StoredSession,
 };
 
@@ -16,6 +16,11 @@ use crate::{
 fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
     assert_eq!(serde_json::to_value(value).unwrap(), wire);
     assert_eq!(&serde_json::from_value::<T>(wire).unwrap(), value);
+}
+
+/// The one name a text has, at `name`.
+fn one(name: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+    vec![name]
 }
 
 /// Asserts that a call with nothing optional set is written as `wire`.
@@ -76,6 +81,18 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
         "steer",
         json!({"text": "hi", "attachments": ["file_1"]}),
     );
+    let named = json!({"text": "see @a.rs", "expand": [{"start": 4, "end": 9}]});
+    let expand = one(4..9);
+    called(
+        &SendInput::new("see @a.rs").with_expand(expand.clone()),
+        "send",
+        named.clone(),
+    );
+    called(
+        &SteerInput::new("see @a.rs").with_expand(expand),
+        "steer",
+        named,
+    );
     called(
         &TakeQueued::new(QueueId::new("queue_1")),
         "queue.take",
@@ -100,6 +117,47 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
     called(&RunShell::new("ls"), "shell", json!({"command": "ls"}));
     called(&Reload {}, "reload", json!({}));
     called(&Leave {}, "leave", json!({}));
+}
+
+#[test]
+fn what_a_person_types_is_completed_by_its_kind() {
+    called(
+        &Complete::file("src/m"),
+        "complete",
+        json!({"kind": "file", "typed": "src/m"}),
+    );
+    called(
+        &Complete::arguments("model", "openai/"),
+        "complete",
+        json!({"kind": "arguments", "command": "model", "typed": "openai/"}),
+    );
+    shaped(&Completions::default(), json!({}));
+    let rows = vec![
+        Completion::new("src/main.rs", ""),
+        Completion::new("high", "Thinks longer").with_label("High"),
+    ];
+    shaped(
+        &Completions::new(rows).with_reading(true),
+        json!({
+            "rows": [
+                {"value": "src/main.rs"},
+                {"value": "high", "label": "High", "detail": "Thinks longer"},
+            ],
+            "reading": true,
+        }),
+    );
+    let unknown = json!({"kind": "weather", "typed": "su"});
+    serde_json::from_value::<Complete>(unknown).expect_err("there is no such kind");
+}
+
+/// It is typed into again, so its names have to be where they were.
+#[test]
+fn a_message_that_was_taken_back_names_what_it_named() {
+    shaped(&Taken::new("hi", Vec::new()), json!({"text": "hi"}));
+    shaped(
+        &Taken::new("see @a.rs", Vec::new()).with_expand(one(4..9)),
+        json!({"text": "see @a.rs", "expand": [{"start": 4, "end": 9}]}),
+    );
 }
 
 #[test]
@@ -475,8 +533,9 @@ fn a_moment_is_made_of_events_a_client_already_reads() {
         call_id: CallId::new("call_1"),
         data: "so far".to_owned(),
     });
-    let queued = QueuedInput::new(QueueId::new("queue_1"), TurnId::new("turn_2"), "next")
-        .with_attachments(vec!["a.png".to_owned()]);
+    let queued = QueuedInput::new(QueueId::new("queue_1"), TurnId::new("turn_2"), "next @a")
+        .with_attachments(vec!["a.png".to_owned()])
+        .with_expand(one(5..7));
     shaped(
         &Moment::new(HistoryPage::new(vec![started], true), 3)
             .with_live(vec![output])
@@ -492,8 +551,8 @@ fn a_moment_is_made_of_events_a_client_already_reads() {
             "live": [{"type": "tool.output", "call_id": "call_1", "data": "so far"}],
             "waiting": [],
             "queue": [{
-                "id": "queue_1", "turn_id": "turn_2", "steering": false, "text": "next",
-                "attachments": ["a.png"],
+                "id": "queue_1", "turn_id": "turn_2", "steering": false, "text": "next @a",
+                "attachments": ["a.png"], "expand": [{"start": 5, "end": 7}],
             }],
             "position": 3,
         }),

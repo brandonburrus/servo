@@ -1,5 +1,7 @@
 //! A message a person sent that the model has not read yet.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{TurnId, id_type};
@@ -27,6 +29,9 @@ pub struct QueuedInput {
     /// The names of the files attached to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
+    /// Where in `text` are the names that are read when it is sent, in bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
 }
 
 impl QueuedInput {
@@ -39,12 +44,14 @@ impl QueuedInput {
             steering: false,
             text: text.into(),
             attachments: Vec::new(),
+            expand: Vec::new(),
         }
     }
 
     with_fields!(
         with_steering => steering: bool,
         with_attachments => attachments: Vec<String>,
+        with_expand => expand: Vec<Range<usize>>,
     );
 }
 
@@ -63,6 +70,9 @@ pub struct UnsentInput {
     /// The names of the files attached to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
+    /// Where in `text` are the names that are read when it is sent, in bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
 }
 
 impl UnsentInput {
@@ -73,11 +83,13 @@ impl UnsentInput {
             id,
             text: text.into(),
             attachments: Vec::new(),
+            expand: Vec::new(),
         }
     }
 
     with_fields!(
         with_attachments => attachments: Vec<String>,
+        with_expand => expand: Vec<Range<usize>>,
     );
 }
 
@@ -91,7 +103,7 @@ pub enum Withdrawal {
     Taken,
     /// Somebody dropped it.
     Dropped,
-    /// A hook refused it.
+    /// A hook refused it, or a skill it names could not be loaded.
     Refused,
     /// Its turn was interrupted before the message was sent.
     Interrupted,

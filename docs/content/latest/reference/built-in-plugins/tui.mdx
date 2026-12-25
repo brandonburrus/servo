@@ -28,9 +28,9 @@ can be turned off with `tui.disabled`.
   edge. After a command's name and a space it lists what the command offers for
   its arguments, as `/resume` and `/help` do: `Tab` takes a row, and `Enter`
   sends the line as typed until you have moved to a row.
-- `@path` mentions: the text of each file you name is read when you send the
-  line and follows it to the model, inside the project folder and outside the
-  sandbox's protected paths.
+- `@path` mentions: the text of each file you name is read when the turn for the
+  line starts and follows it to the model, inside the project folder and outside
+  the sandbox's protected paths.
 - `!command`: a line you type that starts with `!` runs as a shell command
   through the session's executor between turns, without a model turn, and the
   model reads it with your next message. Its line is shown like a message of
