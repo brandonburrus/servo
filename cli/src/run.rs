@@ -20,7 +20,7 @@ use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
-use servo_agent_sdk::{Reaped, Warning};
+use servo_agent_sdk::{Reaped, SessionSurfaces as _, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
@@ -35,6 +35,7 @@ use crate::sink::{Mode, StreamSink};
 use crate::style;
 use crate::table::printable_json;
 use crate::verbs::{Load, Owner, Verb};
+use crate::waits::Waits;
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -177,6 +178,7 @@ pub(crate) async fn run(
         .style(&session)
         .expect("the manager just opened this session");
     style::adopt(&tui.theme);
+    let _waits = Waits::say(manager.statuses(&session).unwrap_or_default());
 
     if !quiet {
         for line in &opened.notes {
