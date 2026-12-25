@@ -1,0 +1,186 @@
+---
+title: Compaction
+description: "The compaction built-in plugin: /compact, its two strategies, the compaction context policy, and optional automatic summarizing."
+order: 28
+---
+
+`compaction` keeps a long session inside the model's context window. It asks the
+`summarizer` model to summarize older parts of the conversation, then shows the
+model those summaries in their place. The last turn and every pinned message
+stay as they were.
+
+```text
+/compact
+```
+
+Nothing is deleted: the session log keeps every message, and an edit changes
+only what the model is sent from the next request on. The default build links
+the plugin. Setting `compaction.disabled: true` in user config removes it, and a
+build without it never compacts.
+
+## Contributions
+
+- The [`/compact`](/reference/slash-commands/compact/) slash command.
+- The `compaction` context policy. It applies the session's `context.edit`
+  records the way the policy of the
+  [`context` plugin](/reference/built-in-plugins/context/) does. The host
+  selects the registered policy with the highest plugin priority, so this one is
+  used when both are installed.
+- A hook at `turn_start` that compacts when `compaction.auto` is on. It is always
+  registered, because `/compact auto` can turn the setting on in the middle of a
+  session. While the setting is off, the hook does nothing.
+- A `compacting` [live status](/reference/plugin-sdk/statuses/) that reads
+  `Compacting` while summaries are being written.
+
+## Settings
+
+```jsonc
+{
+  "compaction": {
+    "strategy": "per_message",
+    "auto": true,
+    "auto_threshold_percent": 90
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `strategy` | `"per_message"` | What a compaction replaces: `"per_message"` or `"full_window"`. See [Strategies](#strategies). |
+| `auto` | `false` | Compact before a turn when the context is near the window. |
+| `auto_threshold_percent` | `90` | A whole number from 1 to 100: how full the window may get, as a percentage, before an automatic compaction. A plain `/compact` also reads it to decide whether `per_message` would [free enough](#when-per_message-gives-way). |
+| `hook_timeout_s` | `120` | Host-owned. How long the automatic compaction hook may run before it is switched off for the session. |
+
+Unknown keys, an unknown strategy, and a percentage out of range stop startup
+and name the key. The host-owned `compaction.disabled` also applies.
+
+## Strategies
+
+| Strategy | What the model still sees word for word | What is summarized |
+|---|---|---|
+| `per_message` | Your messages, the reply that ended each turn, and the last turn | Each stretch of work between messages, with one summary for each stretch |
+| `full_window` | The last turn | Everything before the last turn, as one summary |
+
+Neither strategy replaces a pinned message, brings back a dropped one, or touches
+the system prompt. The last turn starts at the last message that opened a turn,
+so a message you steered into it does not move the boundary.
+
+### `per_message`
+
+A stretch is everything the model did between two messages: its tool calls,
+their results, and what it said along the way. A message steered into a turn
+ends one stretch and starts another, and so does a pinned message or an earlier
+summary in the middle of the work. The last reply of a stretch stays when it
+made no tool call, because that is the answer you read.
+
+- A stretch smaller than 2 KiB is left alone.
+- Work an earlier compaction summarized keeps its summary and is not read again.
+- A summary that is no shorter than the work it would replace is discarded.
+- Up to four summaries are requested at once. Each request carries the message
+  the work followed and the reply that ended it, for context. The summarizer is
+  told to record what the reply leaves out.
+- If some stretches cannot be summarized, the others still are, and the report
+  says how many stayed.
+
+### `full_window`
+
+The summarizer reads the older messages and any earlier summaries in order, and
+writes one summary that replaces them all. Running it after `per_message` folds
+the summaries, your older messages, and the replies into one.
+
+If the older messages do not fit what the summarizer can be given, the oldest
+that fit are summarized. The report says how many stay, and running `/compact`
+again takes the next ones.
+
+### When `per_message` gives way
+
+A long conversation can be large even without the work in it. A plain `/compact`
+and an automatic compaction use `full_window` instead of `per_message` when both
+of these hold:
+
+- Removing all the work that could be summarized would still leave the context
+  above seven eighths of `auto_threshold_percent`. With the default of 90, that
+  is about 79% of the window.
+- Folding the older messages and replies in would free at least a tenth of
+  everything the model is sent, the system prompt included.
+
+The choice is made before anything is summarized, and the report says your
+earlier messages were folded in. It needs a known context window and a token
+count from the last reply, with no context edit since. Without them, the
+configured strategy is used. `/compact messages` never gives way.
+
+## The summarizer
+
+Summaries come from the
+[`summarizer` model role](/reference/configuration/config-json/#model), or the
+default model when that role is not set. Servo sends each request directly. No
+child session is started, and no tool is offered, so a command that appears in
+the conversation text cannot be run through it.
+
+- Each request is recorded as a `model.side_request`
+  [event](/reference/servo-events/), so
+  [`servo usage`](/reference/commands/usage/) counts its tokens and cost.
+- It counts toward the session's [budget](/docs/use/budgets/) once it is
+  answered. A limit does not stop a compaction, only the requests after it.
+- The model is shown each summary as a user message that starts
+  `[summary of earlier context]`.
+- A message, tool call, or result longer than 4,000 characters is cut to its
+  first and last 2,000, so the summarizer sees how a long command ended.
+- The input is held to two bytes for each token of the summarizer's window, and
+  never less than 8 KiB. Text too large on its own has its middle left out. With
+  an unknown window, the summarizer is given everything.
+
+## What a compaction costs
+
+The provider's prompt cache is invalidated from the first replaced message on.
+The next request is billed as a cache miss from that point, and later requests
+are cached again.
+
+## Failures
+
+If no summary could be had, nothing is changed and a warning gives the reason.
+That covers a summarizer that fails, answers with nothing, refuses, is ended by
+the endpoint's content filter, or is cut off at its output limit. A
+[`pre_compaction` hook](/reference/built-in-plugins/hooks/) can block a
+compaction before anything is read.
+
+The last turn is never compacted, however long it is. A single very long turn
+can still fill the window.
+
+## Automatic compaction
+
+Turn it on with [`/compact auto`](/reference/slash-commands/compact/#compact-auto)
+or with `compaction.auto`. At the start of a turn the plugin compares the input
+tokens the last reply reported with `auto_threshold_percent` of the model's
+context window, and compacts when the reply reached it. The
+[context meter](/reference/built-in-plugins/context/#the-meter) warns the model
+from 85%, so it can trim its own context first.
+
+It needs both numbers:
+
+- With no reply yet, it has no reading and skips the turn without a word. This
+  covers the first turn of a session. A resumed session reads its last reply's
+  count from the log, so it can compact on its first turn.
+- After a context edit or a model change, the last count no longer describes the
+  context, so it waits for the next reply.
+- With an unknown window, it warns once that it cannot tell when to compact and
+  skips. Set `providers.<name>.models.<id>.context_window`, or use a model the
+  [models.dev catalog](/reference/configuration/config-json/#context-window)
+  lists.
+
+A successful automatic compaction is recorded as a `session.notice`. Summaries
+are waited for up to 90 seconds; the ones that arrived by then are used. If none
+did, or the compaction failed for another reason, the turn runs on the context
+it had.
+
+A failed attempt is remembered: automatic compaction skips 1, 2, 4, 8, then at
+most 15 turn starts before retrying. It retries at once when the model, window,
+or context edits change. It does not run inside a child session.
+
+## Related
+
+- [Context and Compaction](/docs/use/context-management/)
+- [`/compact`](/reference/slash-commands/compact/)
+- [Context plugin](/reference/built-in-plugins/context/)
+- [Built-in plugins](/reference/built-in-plugins/)
+- [Configuration](/reference/configuration/config-json/)
