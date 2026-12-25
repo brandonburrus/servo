@@ -78,7 +78,8 @@ first, and then does the same.
 
 `"tui": { "start": "new" }` can be `"sessions"`, and plain `servo` then opens this screen. It is
 user-only. `/resume` stays as a second name for `/sessions`, and `/sessions <id>` opens that session at
-once, as `/resume <id>` does today.
+once, as `/resume <id>` does today. The words that act on a session, such as [`keep`](storage.md#everything-else),
+come first.
 
 ## Opening and switching
 

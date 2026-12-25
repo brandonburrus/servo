@@ -427,9 +427,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
-  it: the `session` keys this build does not read
-  (`session.storage`) get hints naming their owning slices,
-  capabilities beyond the ones above, and planned plugin blocks are rejected with
+  it. Unknown `session` keys get a hint with the ones that are read,
+  and capabilities beyond the ones above, and planned plugin blocks are rejected with
   hints until the code that reads them ships. `sandbox`, `sandbox.network`,
   provider/model `capabilities`, provider/model `pricing`, provider/model
   `caching` (`mode`, `read_per_mtok`, and `write_per_mtok`), and per-model
@@ -699,7 +698,7 @@ place.
     "network": { "mode": "off", "allow": [], "deny": [] }
   },
 
-  // PLANNED F135: storage.md has every key and default.
+  // User-only. storage.md has every key and default.
   "session": {
     "storage": { "limit": "16GiB" }
   },
@@ -730,8 +729,8 @@ place.
 
   // `auto_title` ships (default true): the first message of a new session is
   // sent to the `model.summarizer` role (the default model when unset) for a
-  // few-word title. PLANNED F135: `storage` ([storage](storage.md)) is
-  // rejected with a hint until the code that reads it ships.
+  // few-word title. `storage` ([storage](storage.md)) is
+  // user-only, and says how much stored sessions may take on disk.
   "session": { "auto_title": true },
   "telemetry": {
     "otlp": {

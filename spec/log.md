@@ -2,6 +2,11 @@
 
 ## 2026-12-25
 
+- Stored sessions stay under a limit by losing old checkpoints, saved output, and job logs
+  ([storage](tech/storage.md#order-of-work), `F135`). The daily pass, the settings, `servo storage`, and `servo session keep`
+  are built. The owner decided that core does it and a plugin only lists its files (`Manifest::with_extras`), that the
+  action words go under `/sessions`, and two changes for [workflows](tech/workflows.md#past-runs): files of finished runs can be
+  trimmed, and an open session's limit counts what its agents save.
 - A plugin can write spoken text into the prompt field through `Registry::dictation`
   ([plugin system](tech/plugin-system.md#other-contribution-traits)), the prompt side of voice input
   (`F128`). `prompt.dictate` is `Ctrl+T`. `parakeet-rs` is out of the runtime trial, because its files are

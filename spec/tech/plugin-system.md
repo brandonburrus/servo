@@ -73,6 +73,7 @@ pub struct Manifest {
     pub priority: PluginPriority,      // default 0; lower runs first for prompts and commands
     pub hook_timeout_s: Option<u64>,   // this plugin's hook timeout when the host default is too short
     pub narrow: Cow<'static, [NarrowRule]>, // keys a project layer may only keep or tighten
+    pub extras: Vec<Extra>,            // files of a session that the host may remove (storage.md)
 }
 
 pub struct NarrowRule {
@@ -1228,7 +1229,7 @@ context unpin <id>...                   withdraw a pin
 
   `ToolAfter` does not run for a call that was interrupted, vetoed, or that the shell could not run, so what an interrupted call changed is recorded as an `outside` row by the next `ToolBefore`, or by `/undo` itself when there is no row yet to pick. A call whose command failed with a nonzero exit did run, so it is snapshotted like any other.
 
-- **`/undo`.** Refused while a turn runs (a zero-timeout `wait_idle`, as `/fork` does), when any session checkpoint hook has been switched off (`SessionHandle::hooks_active`, which answers `false` when any hook is off: the note that tells the model what an undo moved rides on a hook, and a disabled hook may mean no new restore points are being recorded, so it says the plugin is off, that nothing was changed, and that a `/resume` or a new session turns it back on), when the handle has no session directory, outside a checkout (`Checkpoints are off: <root> is not a git checkout`, decided from the `.git` entry before anything is opened), and when there is nothing to undo yet (`Nothing to undo yet`, said without creating a repository). With a baseline but no row yet, as after a first call that was interrupted, it records what differs from the baseline as an `outside` row first, so that can be picked. Otherwise it offers a `pick` of the kept rows, newest first:
+- **`/undo`.** Refused while a turn runs (a zero-timeout `wait_idle`, as `/fork` does), when any session checkpoint hook has been switched off (`SessionHandle::hooks_active`, which answers `false` when any hook is off: the note that tells the model what an undo moved rides on a hook, and a disabled hook may mean no new restore points are being recorded, so it says the plugin is off, that nothing was changed, and that a `/resume` or a new session turns it back on), when the handle has no session directory, outside a checkout (`Checkpoints are off: <root> is not a git checkout`, decided from the `.git` entry before anything is opened), and when there is nothing to undo yet (`Nothing to undo yet`, said without creating a repository). When [storage](storage.md) removed the repository, that answer and the title of the list say that older restore points are gone; the plugin sees it by the `checkout` file beside no repository, and marks a history begun after it with `history-removed`. With a baseline but no row yet, as after a first call that was interrupted, it records what differs from the baseline as an `outside` row first, so that can be picked. Otherwise it offers a `pick` of the kept rows, newest first:
 
   | Part | Shows |
   |---|---|

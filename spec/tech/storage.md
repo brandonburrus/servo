@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Storage and memory limits
-description: "The planned limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and bounds on a running process."
+description: "The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the planned bounds on a running process."
 tags: [spec, tech, sessions, config, performance]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Storage and memory limits
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, partly built ([what is](#order-of-work)) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F135`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0034](../adr/0034-checkpoints-plugin.md)
 
 Servo should never fill a disk or slow a machine down. A session is a small conversation log with
@@ -19,6 +19,9 @@ the owner says otherwise.
 The owner approved the config keys and commands below. A change to one goes back to the owner before
 it is built.
 
+**Core does it**, in `servo_agent_core::storage`, and no setting turns the code off. It knows only the
+files it writes itself. A plugin [lists its own in its manifest](#what-a-plugin-lists).
+
 ## Configuration
 
 The defaults, all optional:
@@ -27,30 +30,35 @@ The defaults, all optional:
 "session": {
   "storage": {
     "limit": "16GiB",            // all stored sessions, or "none"
-    "session_limit": "1GiB",     // the extras of one session, or "none"
-    "over_limit": "trim",        // "trim", "delete", or "warn"
-    "trim": ["checkpoints", "snapshots", "outputs", "jobs"],
+    "session_limit": "1GiB",     // PLANNED: the extras of one session, or "none"
+    "over_limit": "trim",        // "trim" or "warn". PLANNED: "delete"
+    "trim": ["checkpoints", "outputs", "jobs"],  // PLANNED: "snapshots" after checkpoints, "runs" last
     "trim_after_days": 30        // 0 turns this off
   }
 },
-"worktree": { "snapshots": 100 },                               // 0 turns them off
-"checkpoints": { "max_history": 50, "max_file_size": "50MiB" }  // max_history exists today
+"worktree": { "snapshots": 100 },   // PLANNED. 0 turns them off
+"checkpoints": {
+  "max_history": 50,
+  "max_file_size": "50MiB"          // PLANNED
+}
 ```
+
+A planned key or value is refused as an unknown one until the code that reads it ships.
 
 | Key | Meaning |
 |---|---|
 | `limit` | The most that stored sessions may take together |
-| `session_limit` | The most that one session's checkpoints and snapshots may take, also while it is open |
-| `over_limit` | What happens over `limit`. `trim` removes extras. `delete` also removes whole sessions when that is not enough. `warn` removes nothing |
+| `session_limit` | The most that one session may take, also while it is open: its checkpoints and snapshots, and the saved output and job logs of the session and its agents. A [workflow](workflows.md) can start 1,000 agents, whose output would otherwise have no bound together |
+| `over_limit` | What happens over `limit`. `trim` removes extras. `delete` also removes whole sessions when that is not enough. `warn` removes nothing by itself, whatever its age, and says when the total is over |
 | `trim` | Which extras may be removed, in this order. One that is not listed is never removed by itself, except past the counts set by `worktree.snapshots` and `checkpoints.max_history` |
 | `trim_after_days` | Extras of a session unused for this long are removed even under the limit |
 | `worktree.snapshots` | How many [turn snapshots](fork-worktrees.md#turn-snapshots) a session keeps |
 | `checkpoints.max_file_size` | A larger file is left out of checkpoints, so `/undo` does not cover it |
 
 A size is a number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, `GiB`, or `TiB`
-(powers of 1024). It is measured as the space taken on disk.
+(powers of 1024), in any case. It is measured as the space taken on disk.
 
-`session.storage` replaces the `session.storage_limit` that was reserved and never read. All of these
+All of these
 keys are user-only: a repository must not decide what is deleted from the owner's disk or how far
 back `/undo` reaches.
 
@@ -59,10 +67,11 @@ back `/undo` reaches.
 | Name | What is removed | What is lost |
 |---|---|---|
 | `checkpoints` | The `checkpoints` plugin's repository | `/undo`, and the turn and session views of `/diff`, for that session's past |
-| `snapshots` | The `worktree` plugin's snapshot store, and nothing else it keeps | Forking an old turn with its files |
+| `snapshots` (planned) | The `worktree` plugin's snapshot store, and nothing else it keeps | Forking an old turn with its files |
 | `outputs` | `outputs/bash-<n>.txt`: full command output that was too long to show the model | The part that was cut. The head and tail stay in the conversation |
 | `jobs` | `jobs/<id>.log` | The log. The result stays |
-| `attachments` | Blobs that only a message's attachment cites | The model is sent a note in their place |
+| `runs` (planned) | The files that finished [workflow](workflows.md) runs handed from step to step | Those files. The steps and results stay. Files of a run that has not finished are never removed |
+| `attachments` (planned) | Blobs that only a message's attachment cites | The model is sent a note in their place |
 
 `attachments` is not trimmed by default, because the owner gave them and a resumed session sends
 them again.
@@ -70,17 +79,34 @@ them again.
 **Never trimmed by itself**: the conversation log, system prompts, records of running processes, and
 anything else a resume needs.
 
-**A trimmed session still works.** It resumes, and it can be forked. Today a fork is refused when any
-file its log cites is missing, so the fork has to accept what was trimmed and carry that fact with it.
-`/undo` and `/fork` say why older points are gone. A resumed session's model is told that saved
-outputs were removed.
+**A trimmed session still works.** It resumes, and it can be forked: a fork accepts that an output its
+log cites was trimmed, and carries that fact with it. `/undo` says why older points are gone. Planned:
+`/fork` says it for snapshots, and a resumed session's model is told that saved outputs were removed.
+
+**The last file stays as a note.** Outputs and jobs are numbered after the highest file there is, and
+the conversation names the numbers it used. So the file with the highest number is replaced by the line
+`Servo removed this to free disk space.` and the rest go.
+
+### What a plugin lists
+
+```rust
+Manifest::new(ID, VERSION, SUMMARY)
+    .with_extras(&[Extra::new("checkpoints", &["repo", "index"])])
+```
+
+An `Extra` is a name for the `trim` setting and paths relative to the plugin's own folder of a session.
+Core removes those files from closed sessions without asking the plugin, so what a plugin that is turned
+off left behind goes too. A path that leaves the folder, or a name that is taken, is an error. The
+plugin has to work when they are gone, and say so where the owner looks for them.
 
 ## When it happens
 
 ### While a session is open
 
-When its checkpoints and snapshots pass `session_limit`, the session drops its own oldest snapshots,
-then its oldest checkpoints, and frees their space at once. It drops only the kinds that `trim`
+This part is planned.
+
+When it passes `session_limit`, the session drops its own oldest snapshots, then its oldest checkpoints,
+then saved output and job logs of its agents that have ended, and frees their space at once. It drops only the kinds that `trim`
 lists. It never drops the restore point from the owner's latest message, which
 [auto permissions](auto-permissions.md#plain-project-edits) rely on, or the snapshots that `/diff`
 compares with: the session's start, and the start and end of the latest turn
@@ -96,27 +122,32 @@ This runs whatever `over_limit` says, because an open session is what grows fast
 
 One pass runs in the background after a start, at most once a day, `servo run` included. It works for
 at most 10 seconds and continues at the next start. Nothing runs when a session closes, since the
-process is usually about to exit.
+process is usually about to exit. No command waits for the pass: one that ends first leaves the rest to
+the next start. A run that a session's own command starts has none.
 
 1. **By age.** Extras in `trim` go from every session unused for `trim_after_days`.
 2. **By size.** While the total is over `limit`, they go from the least recently used session first.
    For each session, the first kind in `trim` goes, then the next.
-3. **Only with `delete`**, and only if that was not enough, whole sessions go, least recently used
+3. **Only with `delete`** (planned), and only if that was not enough, whole sessions go, least recently used
    first.
 
-It stops at 90% of the limit, so it does not run again for the next few kilobytes. It also packs the
-repositories of sessions that closed since the last pass.
+It stops at 90% of the limit, so it does not run again for the next few kilobytes. Planned: it also packs
+the repositories of sessions that closed since the last pass.
 
 - **Last used** is the time of the last activity in the log, as in the session list. Trimming does
   not change it.
 - **An open session is not touched**, and neither is one that crashed and may have left processes
   running. Its next resume settles those first.
-- **A session and its agents are one unit**, and all of their locks are held.
-- **A session can be kept.** `/session keep` protects the current one until `/session keep off`.
+- **A session and its agents are one unit**, used, kept, and trimmed together. The lock of the session
+  is held throughout. Each agent's is taken to see that nobody has it, and again while something is
+  removed from it: a session can have 1,000 agents, and a process cannot hold that many files open.
+- **A session can be kept**, with `servo session keep <id>`. Planned: `/sessions keep` protects the current
+  one until `/sessions keep off`. The words that act on a session come before `/sessions <id>`, which opens
+  one, and no ID reads like one of them.
 - **`delete` skips a session that holds work**, and names it: a worktree with unmerged or uncommitted
   changes, its own or an agent's, or the starting point of a fork or an agent that is the only copy of
   uncommitted changes.
-- **The owner is told** how much was freed, and from how many sessions.
+- **The owner is told** how much was freed, and from how many sessions, once the terminal is theirs again.
 
 **When the total stays over the limit**, because the rest is open, kept, or not allowed to go, Servo
 says so once a day, naming the largest sessions, and goes on working.
@@ -130,14 +161,15 @@ says so once a day, naming the largest sessions, and goes on working.
   removed. A session with agents is several folders, so all that will go is
   [written down first](session-library.md#deleting). After taking a lock, a process checks that the
   session is still where it was.
-- **What was trimmed is kept beside the log**, in the session's `storage.json`, with its size and
-  whether it is kept. Writing it to the log would make the session look used, and the `meta.json`
+- **What was trimmed is kept beside the log**, in the session's `storage.json`, with
+  whether it is kept. Sizes are only a cache, in `cache/storage.json` of Servo's home, and a session is
+  measured again when its log has changed. Writing it to the log would make the session look used, and the `meta.json`
   is rebuilt from the log. Commands cannot write it.
 - A crash leaves either the files or a note that they are gone, and the next pass finishes.
 
 ### When the disk is nearly full
 
-Whatever the limit, Servo stops writing extras while the disk has less than 1 GiB free. The status
+This part is planned. Whatever the limit, Servo stops writing extras while the disk has less than 1 GiB free. The status
 row says so. The conversation is still recorded, and a command's full output is not saved, which its
 result says. `/undo` does not cover changes made then, so in `auto`, project edits are reviewed.
 
@@ -154,22 +186,26 @@ Storage                                     1.8 GiB of 16 GiB
 
   checkpoints    1.1 GiB     61%    312 sessions
   outputs        402 MiB     22%
-  snapshots      190 MiB     10%
+  jobs           190 MiB     10%     57 sessions
   conversations   96 MiB      5%    847 sessions, 3 kept
   other           40 MiB      2%
 
 Outside the limit
-  worktrees      6.2 GiB     4 checkouts    /worktree ls
+  worktrees      6.2 GiB            4 checkouts
   voice model    640 MiB
   logs            12 MiB
 
 Next trim: 41 sessions unused for 30 days, about 380 MiB
 ```
 
-- `/storage` shows the same in the terminal, with the largest sessions, and can trim or keep one.
+- `--json` writes one object with `schema_version` 1, sizes in bytes, and the ten largest sessions.
+- Planned: folders that a [workflow](workflows.md) prepared are listed outside the limit. They are in
+  `cache/workflows/`, and go after 30 unused days.
+- Planned: `/storage` shows the same in the terminal, with the largest sessions, and can trim or keep one.
 - `trim` with no arguments does what the daily pass would, without its time limit. A `KIND` that is
-  not in the `trim` setting is allowed here, since the owner named it. It asks first, unless given
-  `--yes`.
+  not in the `trim` setting is allowed here, since the owner named it, and the age and size rules still
+  choose the sessions. `--older-than` chooses them by age alone. It lists what goes and asks first,
+  unless given `--yes`, and is refused when nobody is there to ask.
 - From a `bash` call only `servo storage` runs.
 - `servo doctor` reports the total, the free space, and a limit that cannot be met.
 
@@ -178,7 +214,8 @@ owner's work. They are often the largest thing, so they are always shown.
 
 ## Writing less
 
-Limits matter less when less is written. These hold whatever the settings:
+Limits matter less when less is written. These are planned but for the first, and hold whatever the
+settings:
 
 - **Checkpoints and snapshots borrow from the repository**, in its own hash format.
   Checkpoints do since [ADR-0058](../adr/0058-shadow-takes-the-checkouts-object-format.md). A store
@@ -206,7 +243,8 @@ Limits matter less when less is written. These hold whatever the settings:
 
 ## Memory
 
-A long session is held several times over today: the history kept for late listeners, the folded
+This part is planned (`S569`), and waits for sessions that go on
+without a terminal (`F136`), which move much of what is held. A long session is held several times over today: the history kept for late listeners, the folded
 conversation, and the terminal's own. These bounds are fixed, with no setting:
 
 - **The conversation is held once**, and shared.
@@ -266,8 +304,12 @@ End-to-end tests must cover every row. They are the acceptance test for `F135`.
 
 ## Order of work
 
-Limits for an open session, the temporary folder, and the logs come first, since they grow without a
-bound today. The daily pass and the commands follow, then `delete`, then memory.
+**Built**: the daily pass by age and size, the `limit`, `over_limit`, `trim`, and `trim_after_days`
+settings, `servo storage`, `servo session keep`, and the line in `servo doctor`.
+
+Next are `/storage` and `/sessions keep`, then the limits for an open session, the temporary folder, and
+the logs, then `delete`, then memory. `snapshots` and `runs` can be trimmed once there are
+[turn snapshots](fork-worktrees.md#turn-snapshots) and [workflows](workflows.md).
 
 ## Decisions
 
