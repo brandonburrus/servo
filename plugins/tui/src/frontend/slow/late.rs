@@ -30,6 +30,26 @@ async fn a_steer_that_is_refused_late_says_why_once() {
     is_refused(Call::Steer).await;
 }
 
+/// What was said of the files a line names goes with the line: the next one read says it
+/// again.
+#[tokio::test(start_paused = true)]
+async fn a_skill_the_turn_would_not_take_says_why_once_and_leaves_nothing_behind() {
+    let desk = Desk::in_a_turn().await;
+    desk.gates.hold(Call::Steer);
+    let line = "follow /okf here with @missing.txt";
+    desk.sends(line);
+    desk.settles().await;
+    let handed = desk.shared.app().handed.clone();
+    let handed: Vec<&str> = handed.iter().map(|held| &*held.draft.text).collect();
+    assert_eq!(handed, [line], "it waits in the dock");
+    desk.gates.refuse(Call::Steer, WHY);
+    desk.says_once(WHY).await;
+
+    let mut app = desk.shared.app();
+    assert!(app.handed.is_empty());
+    assert!(app.take_mention_notes(line).is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_interrupt_that_is_refused_late_says_why_once() {
     is_refused(Call::Interrupt).await;
