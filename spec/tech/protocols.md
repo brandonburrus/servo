@@ -291,8 +291,8 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`) | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`, `agents`, `slash`}: the agents that work or wait for a slot, and the slash commands of any client |
 | `open` | `limit?` (400, at most 4,000) or `after?` (a `seq`) | `page` {`events`, `more`}, `live` [event], `waiting` [event], `queue`, `unsent?`, `position`. Events follow from there. A `seq` past the log's end is refused |
 | `history` | `before` (a `seq`), `limit?` | `events`, `more` |
-| `send` | `text`, `attachments?` [id], `expand?` [{`start`, `end`}] | `turn_id`. The message is in the log before the answer, which can [wait for the provider's key](sessions.md#messages-that-wait); an `interrupt` then refuses it. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded. `expand` says where in `text` the person typed a name, in bytes. A range that holds none, overlaps another, or names a skill the session does not have is refused as well |
-| `steer` | as `send` | `delivery` (`steered`\|`queued`), `turn_id` |
+| `send` | `text`, `attachments?` [id], `expand?` [{`start`, `end`}], `front?` | `turn_id`. The message is in the log before the answer, which can [wait for the provider's key](sessions.md#messages-that-wait); an `interrupt` then refuses it. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded. `expand` says where in `text` the person typed a name, in bytes. A range that holds none, overlaps another, or names a skill the session does not have is refused as well. `front: true` puts the message ahead of the ones that wait, which is how one that was next goes back after an edit |
+| `steer` | as `send`, without `front` | `delivery` (`steered`\|`queued`), `turn_id` |
 | `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}], `expand?`. Takes one that was not sent as well. Refused once the message has left both lists. The message is then the client's: one that is lost before it reads the answer takes it along |
 | `queue.drop` | `queue_id` | `{}`. Refused as `queue.take` is |
 | `queue.send` | `queue_id` | `turn_id`, as for `send`. For one that was not sent only |
@@ -336,7 +336,7 @@ agent the session does not have, and one spelled in another way than `state` spe
 |---|---|---|
 | `open` | Follows the agent's session, with the same moment and order as the session's own, until `agent.closed`. Refused while the agent is not at work: it waits for a slot, is closing, or has ended. A `send` answered with `continued` can leave it waiting too. A client opens it once `state.agents` lists it as `running` | As for the session |
 | `history` | Reads it, also after it ended. `before` above every `seq` reads the newest page | As for the session |
-| `send`, `steer` | Both do the same: a working agent reads the message before its next model request, and one that has ended goes on with it. One that is closing is waited for. They carry no files and name none | `delivery` (`queued`\|`delivered`\|`continued`) |
+| `send`, `steer` | Both do the same: a working agent reads the message before its next model request, and one that has ended goes on with it. One that is closing is waited for. They carry no files and name none, and `front` changes nothing | `delivery` (`queued`\|`delivered`\|`continued`) |
 | `interrupt` | Ends the agent, with its jobs and everything it started. Refused for one that has ended | The agent as `state` lists it, once it has ended |
 
 **Permission answers.** The first one to reach the session counts. A `permission_request` hook, an interrupt, another

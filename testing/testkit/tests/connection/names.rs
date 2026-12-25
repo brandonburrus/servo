@@ -6,7 +6,7 @@ use servo_agent_sdk::{SlashCommandOptions, mention_block};
 use super::*;
 
 /// The one name a text has, at `name`.
-pub(super) fn one(name: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+fn one(name: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
     vec![name]
 }
 

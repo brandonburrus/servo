@@ -431,13 +431,56 @@ async fn files_go_with_a_message_and_do_not_come_back() {
     assert_eq!(watched.moment.queue.len(), 1, "it still waits");
 }
 
+/// The texts that wait to be read by a turn of their own, the next one first.
+async fn in_order(session: &RemoteSession) -> Vec<String> {
+    let moment = session.watch(WatchFrom::Newest(1)).await.unwrap().moment;
+    moment.queue.into_iter().map(|queued| queued.text).collect()
+}
+
+/// A person who edits the message that is next gets it back where it was.
+#[tokio::test]
+async fn a_message_can_be_sent_to_the_front_of_the_queue() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let front = |text: &str| Input::new(text).with_front(true);
+    // There is nothing to be in front of: it runs at once, like any other.
+    session.send(front("go")).await.expect("it starts");
+    host.model.reply(0).await;
+    session.send("one".into()).await.expect("it is queued");
+    session.send("two".into()).await.expect("it is queued");
+    let next = session.watch(WatchFrom::Newest(1)).await.unwrap();
+    let taken = session.take_queued(&next.moment.queue[0].id).await;
+    assert_eq!(taken.expect("nobody read it").text, "one");
+    session.send(front("one, please")).await.expect("queued");
+    assert_eq!(in_order(&session).await, ["one, please", "two"]);
+
+    // What is refused takes no place.
+    let outside = 4..99;
+    let refused = front("see @a.txt").with_expand(vec![outside]);
+    session
+        .send(refused)
+        .await
+        .expect_err("there is no such name");
+    assert_eq!(in_order(&session).await, ["one, please", "two"]);
+
+    for n in 0..3 {
+        host.model.say(n, "done").await;
+    }
+    soon("the turns end", session.wait_idle()).await.unwrap();
+    let log = session.history(u64::MAX, 100).await.unwrap();
+    assert_eq!(names::said(&log.events), ["go", "one, please", "two"]);
+}
+
 /// Only the surface knows which names the person typed, and only the host has the files.
 #[tokio::test]
 async fn the_names_in_a_message_go_with_it_and_come_back_with_it() {
     let host = Host::start();
     std::fs::write(host.cwd.join("a.txt"), "alpha").expect("a file");
     let (session, _left) = joined(&host).await;
-    let named = |text: &str| Input::new(text).with_expand(names::one(4..10));
+    let named = |text: &str| {
+        let name = 4..10;
+        Input::new(text).with_expand(vec![name])
+    };
     session.send(named("see @a.txt")).await.expect("it starts");
     host.model.reply(0).await;
     let steered = session.steer(named("and @a.txt")).await;

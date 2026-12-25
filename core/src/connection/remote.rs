@@ -464,7 +464,8 @@ impl SessionDriver for RemoteSession {
         let files = self.upload(input.attachments).await?;
         let sent = SendInput::new(input.text)
             .with_attachments(files)
-            .with_expand(input.expand);
+            .with_expand(input.expand)
+            .with_front(input.front);
         Ok(self.hand_over(first, sent).await?.turn_id)
     }
 

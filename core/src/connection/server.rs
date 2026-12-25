@@ -664,7 +664,8 @@ impl Served {
                 let first = turnstile.lock_owned().await;
                 let input = files
                     .input(sent.text, &sent.attachments)?
-                    .with_expand(sent.expand);
+                    .with_expand(sent.expand)
+                    .with_front(sent.front);
                 let turn = REMOTE
                     .scope(Some(first).into(), session.send(input))
                     .await?;

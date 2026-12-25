@@ -412,6 +412,12 @@ pub struct SendInput {
     /// none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// Whether it goes ahead of the messages that already wait, as in
+    /// [`Input::front`](crate::Input::front): a person who edits the one that is next
+    /// gets it back where it was. An agent reads its messages in the order they come,
+    /// and takes no notice of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub front: bool,
 }
 
 impl SendInput {
@@ -422,12 +428,14 @@ impl SendInput {
             text: text.into(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            front: false,
         }
     }
 
     with_fields!(
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
+        with_front => front: bool,
     );
 }
 
