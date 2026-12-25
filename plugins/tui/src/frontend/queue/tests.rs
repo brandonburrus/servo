@@ -1256,6 +1256,27 @@ async fn an_unsent_message_that_is_interrupted_is_not_sent_again() {
     desk.draft_is("").await;
 }
 
+/// Its first message has no turn before the key is there when the session is in another
+/// process, and then there is no end of one to wait for.
+#[tokio::test(start_paused = true)]
+async fn a_line_that_came_back_can_be_sent_again_at_once() {
+    let (desk, session) = waiting_for_the_key(&["one"]).await;
+    *session.unsaid.lock().expect("not poisoned") = Some("no turn to report".to_owned());
+    desk.sends("one");
+    hears(&desk, &session, &["one"]).await;
+    stops(&desk, &session).await;
+    session.answers("one", Err(interrupted()));
+    desk.draft_is("one").await;
+    desk.sends(" again");
+    desk.until("the message", |desk| desk.host.took() == ["one again"])
+        .await;
+    settles(&desk).await;
+    assert_eq!(
+        said(&desk),
+        ["1 message was not sent because you asked to stop; it is back in the prompt"]
+    );
+}
+
 /// A message `says` with one file that is in the way of nothing.
 fn with_a_file(says: &str) -> Input {
     Input::new(says).with_attachments(vec![Attachment::new("plan.pdf", vec![1])])

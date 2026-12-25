@@ -29,6 +29,11 @@ impl Conversation {
         self.queue.is_undecided(self.turn.as_ref())
     }
 
+    /// Whether a turn runs or is still to come, as far as anything was heard of it.
+    pub(crate) fn is_owed_a_turn(&self) -> bool {
+        self.turn.is_some() || self.queue.owes()
+    }
+
     /// The message `id` will not be sent. A turn that was owed only for it is not any more.
     pub(super) fn withdrawn(&mut self, id: &QueueId, why: Withdrawal) {
         let said = self.queue.withdrawn(id, why);

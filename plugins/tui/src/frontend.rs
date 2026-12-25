@@ -680,8 +680,12 @@ impl Attended<'_> {
             }
         }
         // Looked at on every pass, and the clock makes one of those at every tick.
+        // A message that was refused before it had a turn has no end to wait for.
+        let turnless = !self.shared.app().is_owed_a_turn();
         let settling = self.monitor.settling.as_ref();
-        if settling.is_some_and(|settling| settling.patience.over()) {
+        if settling.is_some_and(|settling| {
+            settling.patience.over() || (turnless && settling.outcome.is_none())
+        }) {
             self.settle();
         }
         // A prompt a locked send left owed is stored on any pass that finds
