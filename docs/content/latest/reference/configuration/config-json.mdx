@@ -1328,7 +1328,7 @@ many restore points `/undo` keeps and which files it skips.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `max_history` | integer | `50` | The restore points kept for a session, from 1 to 1000. Past the cap the oldest are dropped, and the space only they used is reclaimed when the session ends. A value out of range, or one that is not a whole number, is an error naming `checkpoints.max_history`. |
+| `max_history` | integer | `50` | The restore points kept for a session, from 1 to 1000. Past the cap the oldest are dropped, except the first since your latest message, and the space only they used is reclaimed when the session ends. A project file that sets it is refused. A value out of range, or one that is not a whole number, is an error naming `checkpoints.max_history`. |
 | `exclude` | array of strings | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores, including tracked files. Each is one non-empty line not starting with `!` or `#`; anything else is an error naming `checkpoints.exclude`. A `!` rule in a `.gitignore` still wins. |
 
 Any other key is an error. The host-owned `checkpoints.hook_timeout_s` applies;

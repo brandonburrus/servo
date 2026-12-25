@@ -212,6 +212,11 @@ const ROWS_REF: &str = "refs/servo/checkpoints";
 /// held can go.
 pub(crate) const PRUNE_DUE: &str = "prune-due";
 
+/// The file in the shadow that holds the number of the last row recorded before
+/// the owner's latest message. It is in the repository so that a history that
+/// starts over takes it along.
+const MESSAGE_FILE: &str = "servo-message";
+
 /// What a label becomes when nothing is left of it.
 const UNLABELLED: &str = "(unlabelled)";
 
@@ -697,6 +702,28 @@ impl Shadow {
         Ok(self.snapshot_locked(&spec)?.recorded.map(|(row, _)| row))
     }
 
+    /// Note that the owner has just spoken: the next row recorded is the way back
+    /// to here, and it is kept until they speak again.
+    pub(crate) fn mark_message(&self) -> Result<(), Refusal> {
+        let _guard = self.guard();
+        let last = self.row_refs()?.last().map_or(0, |(seq, _)| *seq);
+        write_if_changed(&self.message_file(), last.to_string().as_bytes()).map(drop)
+    }
+
+    fn message_file(&self) -> PathBuf {
+        self.plugin_dir.join("repo").join(MESSAGE_FILE)
+    }
+
+    /// The first of `refs` recorded since the owner's latest message.
+    fn first_since_message(&self, refs: &[(u64, String)]) -> Option<u64> {
+        let last: u64 = fs::read_to_string(self.message_file())
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        refs.iter().map(|(seq, _)| *seq).find(|seq| *seq > last)
+    }
+
     /// The kept restore points, newest first.
     ///
     /// One `for-each-ref` reads every row, whatever their number: a session can
@@ -995,7 +1022,9 @@ impl Shadow {
 
     /// Make a row whose before state is `before_tree` and after state is
     /// `after_tree`, move the newest state to it, and drop the oldest rows
-    /// beyond the history this shadow keeps.
+    /// beyond the history this shadow keeps. The first row since the owner's
+    /// latest message stays beside them, so a long run can always be taken back
+    /// to where they left it.
     ///
     /// A row is two commits, the before state with no parent and the after state
     /// on top of it, and the ref names the second. Dropping a row deletes its ref
@@ -1044,12 +1073,17 @@ impl Shadow {
             row_ref(seq),
             head.commit
         );
-        let dropped = (refs.len() + 1).saturating_sub(self.max_history.max(1));
-        for (old_seq, commit) in refs.iter().take(dropped) {
-            commands.push_str(&format!("delete {} {commit}\n", row_ref(*old_seq)));
+        let beyond = (refs.len() + 1).saturating_sub(self.max_history.max(1));
+        let kept = self.first_since_message(&refs);
+        let mut dropped = false;
+        for (old_seq, commit) in refs.iter().take(beyond) {
+            if Some(*old_seq) != kept {
+                commands.push_str(&format!("delete {} {commit}\n", row_ref(*old_seq)));
+                dropped = true;
+            }
         }
         self.update_refs(&commands)?;
-        if dropped > 0 {
+        if dropped {
             // The refs have moved, so the row stands whatever happens here. A
             // marker that cannot be written only leaves the dropped rows' content
             // on disk until a later drop writes it.

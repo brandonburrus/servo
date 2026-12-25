@@ -395,8 +395,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   entry only with a trust grant, like any plugin entry.
 - **Checkpoint settings** (`F52`, [ADR-0034](../adr/0034-checkpoints-plugin.md)) are
   the `checkpoints` plugin's entry, with two keys. `checkpoints.max_history`, the
-  number of restore points `/undo` keeps, is an integer from 1 to 1000 and defaults
-  to `50`. `checkpoints.exclude`, default `[]`, is a list of gitignore-style patterns
+  number of restore points `/undo` keeps, is an integer from 1 to 1000, defaults
+  to `50`, and is user-only. `checkpoints.exclude`, default `[]`, is a list of gitignore-style patterns
   a checkpoint skips on top of what the checkout ignores, neither capturing nor
   restoring what they match (tracked files included). Each entry is a non-empty
   string on one line that does not start with `!` or `#`, and a `!` rule in one of

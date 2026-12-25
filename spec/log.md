@@ -2,6 +2,10 @@
 
 ## 2026-12-25
 
+- The first restore point since the owner's latest message is kept beside the `checkpoints.max_history` newest,
+  and only the owner's config may set that number (part of `S561`,
+  [ADR-0064](adr/0064-auto-refuses-first.md)). A project file that sets it is now refused
+  ([checkpoints](tech/plugin-system.md#checkpoints-plugin)).
 - Planned: built-in providers bring a preferred API, `messages` for Anthropic, and a default prompt
   caching strategy (`S798`, [provider setup](tech/provider-setup.md#defaults-by-provider)). The strategy is open.
 - A forced `tool_choice` is refused for a Claude model that rejects one (`S797`,

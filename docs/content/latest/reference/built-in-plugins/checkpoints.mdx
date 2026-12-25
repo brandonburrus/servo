@@ -110,6 +110,12 @@ the session ends. A session that was killed reclaims it at the end of its next
 run. The oldest point that is kept still restores in full. An undo is a point
 like any other and counts toward the cap.
 
+The first point after your latest message is kept as well, even past the cap. You
+can always take back everything a long run did since you last wrote. It is let go
+once you send another message.
+
+Only your own config can set the cap. A project file that sets it is refused.
+
 The cap bounds how many points are kept, not how much space they take. A very
 large file that is not ignored stays on disk, once, until the point that holds
 it is dropped and the session ends.
@@ -151,7 +157,7 @@ stay there until the session is removed.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `max_history` | `50` | How many restore points to keep, a whole number from 1 to 1000. A value out of range, or one that is not a whole number, stops startup with an error naming `checkpoints.max_history`. |
+| `max_history` | `50` | How many restore points to keep, a whole number from 1 to 1000. User config only. A value out of range, or one that is not a whole number, stops startup with an error naming `checkpoints.max_history`. |
 | `exclude` | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores: matching files are neither recorded nor restored, even when your repository tracks them. A `!` rule in a `.gitignore` still wins. Each entry is one non-empty line that does not start with `!` or `#`; anything else stops startup naming `checkpoints.exclude`. |
 
 Any other key stops startup and names it. The host-owned `checkpoints.disabled`

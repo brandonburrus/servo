@@ -104,8 +104,13 @@ async fn a_reload_that_changes_the_settings_reopens_the_shadow_by_them() {
         .await;
 
     let rows = project.rows();
-    assert_eq!(rows.len(), 1, "the new cap held");
-    assert_eq!(rows[0].label, "three");
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["three", "one"],
+        "the new cap held, beside the first point since the message"
+    );
     assert_eq!(rows[0].files, 1, "the new pattern kept app.db out");
 }
 
@@ -412,10 +417,17 @@ async fn the_settings_a_session_was_registered_with_shape_its_checkpoints() {
         })
         .await;
     project.call("two", "y", |p| p.write("b", "2")).await;
+    project.call("three", "z", |p| p.write("c", "3")).await;
 
     let rows = project.rows();
-    assert_eq!(rows.len(), 1, "the history is capped");
-    assert_eq!(rows[0].files, 1, "the excluded file is not in the row");
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["three", "one"],
+        "the history is capped, beside the first point since the message"
+    );
+    assert_eq!(rows[1].files, 1, "the excluded file is not in the row");
 }
 
 #[test]
@@ -432,4 +444,49 @@ fn the_state_directory_is_private_to_its_owner() {
         }
     }
     make_private_dir(&dir).expect("again is fine");
+}
+
+#[tokio::test]
+async fn a_long_run_can_be_taken_back_to_the_owners_latest_message() {
+    let project = Project::shaped(Shape {
+        max_history: 2,
+        ..Shape::default()
+    });
+    project.turn("first").await;
+    project.call("Edit a", "x", |p| p.write("a", "1")).await;
+    project.write("mine.txt", "by hand");
+    project.turn("second").await;
+    for n in 2..=6 {
+        project
+            .call("Edit a", "x", |p| p.write("a", &n.to_string()))
+            .await;
+    }
+
+    let rows = project.rows();
+    assert_eq!(rows.len(), 3);
+    project.shadow().undo(&rows[2]).expect("undoes");
+
+    assert_eq!(project.read("a").as_deref(), Some("1"));
+    assert_eq!(project.read("mine.txt").as_deref(), Some("by hand"));
+}
+
+#[tokio::test]
+async fn a_message_steered_into_a_turn_moves_the_point_that_is_kept() {
+    let project = Project::shaped(Shape {
+        max_history: 1,
+        ..Shape::default()
+    });
+    project.turn("go").await;
+    project.call("Edit a", "x", |p| p.write("a", "1")).await;
+    project.say("and then b").await;
+    for n in 2..=4 {
+        project
+            .call("Edit a", "x", |p| p.write("a", &n.to_string()))
+            .await;
+    }
+
+    let rows = project.rows();
+    assert_eq!(rows.len(), 2);
+    project.shadow().undo(&rows[1]).expect("undoes");
+    assert_eq!(project.read("a").as_deref(), Some("1"));
 }

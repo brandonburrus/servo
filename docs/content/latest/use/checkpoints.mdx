@@ -88,6 +88,8 @@ See [/undo](/reference/slash-commands/undo/) for the list, report, and refusals.
 - Servo keeps the last 50 restore points by default. `checkpoints.max_history`
   takes a number from 1 to 1000. Older points are dropped when the cap is
   reached.
+- The first point after your latest message is always kept, so you can take back a
+  long run in one step.
 - The cap counts changes, not bytes.
 - The first look reads every file your checkout does not ignore, so a very large
   checkout can take a while.
