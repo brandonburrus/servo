@@ -412,6 +412,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::ConfigList,
         HelpTopic::ConfigUnset,
         HelpTopic::ConfigEdit,
+        HelpTopic::Voice,
+        HelpTopic::VoiceRm,
     ];
     let mut names = BTreeSet::new();
     for topic in &topics {
@@ -473,6 +475,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::ConfigList => "config list",
             HelpTopic::ConfigUnset => "config unset",
             HelpTopic::ConfigEdit => "config edit",
+            HelpTopic::Voice => "voice",
+            HelpTopic::VoiceRm => "voice rm",
         };
         assert!(names.insert(name), "duplicate help topic: {name}");
     }
@@ -834,6 +838,7 @@ const LINES: &[&str] = &[
     "config ls",
     "config unset a",
     "config edit",
+    "voice rm",
     "doctor",
     "docs",
     "docs use/sessions",

@@ -45,6 +45,7 @@ pub(crate) enum Denial {
     Config,
     PluginToggle,
     McpAdmin,
+    Voice,
     Completions,
     Undocumented,
 }
@@ -117,6 +118,10 @@ impl Denial {
                     "ask a person to change MCP servers; servo mcp ls and servo mcp tools show what is configured",
                 )
             }
+            Self::Voice => Fail::new(
+                "voice input is not available from a bash tool call",
+                "ask a person to use it, or to remove its model",
+            ),
             Self::Completions => Fail::new(
                 "servo completions is not available from a bash tool call",
                 "ask a person to set up completions in their shell",
@@ -616,6 +621,30 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: USER_CONFIG,
         plugin: None,
         takes: takes(&[], &[JSON, switch(&["--resolved"])]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "voice",
+        aliases: &[],
+        topic: HelpTopic::Voice,
+        access: denied(Denial::Voice),
+        parse: args::voice,
+        help: args::VOICE_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Voice,
+        name: "rm",
+        aliases: REMOVE,
+        topic: HelpTopic::VoiceRm,
+        access: denied(Denial::Voice),
+        parse: |line| args::no_arguments(line, Command::VoiceRm),
+        help: args::VOICE_RM_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[], &[]),
     },
     Verb {
         parent: HelpTopic::Root,

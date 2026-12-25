@@ -142,3 +142,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S412** — `/keybinds [filter]` lists and lets the owner edit user keybinds, persisting changes to `~/.servo/keybinds.json` while keeping fixed keys safe. ([spec](../../tech/surfaces.md#tui-keymap))
   - [x] **S299** — Load user keybinding overrides once at startup, validating conflicts and refreshing key hints live without stopping on bad files. ([spec](../../tech/surfaces.md#tui-keymap))
   - [x] **S300** — Offer vim-style modal editing in the prompt field, and make the keys that scroll the transcript scroll every screen that scrolls. ([spec](../../tech/vim-editing.md), [scroll keys](../../tech/surfaces.md#scroll-keys), [test](../../../testing/e2e/tests/tui.rs))
+- [x] **F128 — Voice input** (M12) (P2) ([ADR-0055](../../adr/0055-local-voice-input.md), [spec](../../tech/voice.md))
+  - [x] **S533** — Choose the runtime by a trial that measures delay, memory, download size, accuracy on coding prompts, and the static Linux build.
+  - [x] **S189** — Transcribe voice into editable input without silently sending it, with a key that toggles or, by config, is held.
+  - [x] **S531** — Choose the model from `voice.language`: `en` by default, or a locale or `auto` for the multilingual model.
+  - [x] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.

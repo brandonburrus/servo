@@ -68,6 +68,7 @@ pub(crate) enum Command {
     Usage(UsageArgs),
     Docs(DocsArgs),
     Config(ConfigArgs),
+    VoiceRm,
     Completions(CompletionsArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
@@ -660,6 +661,8 @@ pub(crate) enum HelpTopic {
     ConfigList,
     ConfigUnset,
     ConfigEdit,
+    Voice,
+    VoiceRm,
 }
 
 /// `servo run`: one task, headless.
@@ -1163,6 +1166,18 @@ pub(crate) fn json_only(
         }
     }
     Ok(command(json))
+}
+
+/// `servo voice`. Its one command deletes something, so it runs only when named.
+pub(crate) fn voice(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let bare = line
+        .parser
+        .try_raw_args()
+        .is_some_and(|rest| rest.as_slice().is_empty());
+    match bare {
+        true => Ok(Command::Help(line.verb.topic)),
+        false => group(line, "rm", &[]),
+    }
 }
 
 /// A verb that takes nothing but `--help`.
@@ -2876,6 +2891,7 @@ Commands:
   worktree <cmd>         List or remove git worktrees
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
+  voice <cmd>            Remove the model that voice input downloaded
   doctor [options]       Diagnose the installation and environment
   docs [page]            Read or search the manual built into servo
   completions <shell>    Print a completion script for zsh, bash, or fish
@@ -3672,6 +3688,23 @@ Approve one MCP server defined in the trusted project's config. Approval covers
 that exact anchored definition; any change to the server's definition invalidates
 it. A project server does not start, connect, or log in until it is approved.
 User-scoped servers are always approved and need no approval.
+";
+
+pub(crate) const VOICE_HELP: &str = "\
+Usage: servo voice <cmd>
+
+Voice input's downloads. Speak into the prompt field with /voice in a session.
+
+Sub-commands:
+  rm    Remove the model and the program that runs it (aliases: remove, delete)
+";
+
+pub(crate) const VOICE_RM_HELP: &str = "\
+Usage: servo voice rm
+
+Remove the model that voice input downloaded, and the program that runs it, which
+gives back about 700 MB for each model. Using /voice asks to download them again.
+Aliases: `remove`, `delete`.
 ";
 
 pub(crate) const CONFIG_HELP: &str = "\

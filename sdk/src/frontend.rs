@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::attachment::Attachment;
+use crate::dictation::Dictation;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
@@ -650,6 +651,14 @@ pub trait Frontend: Send + Sync + 'static {
     /// row can ignore this.
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
         let _ = statuses;
+    }
+
+    /// Take the sources of spoken text the build registered, at most one.
+    ///
+    /// Called once, before [`run`](Frontend::run), alongside [`install`](Self::install).
+    /// A surface with no prompt field to write in can ignore this.
+    fn install_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        let _ = dictations;
     }
 
     /// Run until the surface closes, and report the exit status.
@@ -1315,6 +1324,22 @@ pub trait FrontendServices: Send + Sync {
     /// Replace the surface's live statuses after a reload or a session switch.
     fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
         let _ = statuses;
+    }
+
+    /// Replace the surface's source of spoken text after a reload or a session switch.
+    fn replace_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        let _ = dictations;
+    }
+
+    /// Start a recording into the prompt field once the command has returned, or stop
+    /// the one that is on, whatever the source's [`RecordMode`](crate::RecordMode): a
+    /// typed command has no key to hold.
+    ///
+    /// The default refuses, for a surface that cannot take spoken text.
+    fn dictate(&self) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this surface cannot take spoken text".to_owned(),
+        ))
     }
 
     /// Leave the frontend, as `/quit` does.

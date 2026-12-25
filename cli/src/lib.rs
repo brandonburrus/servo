@@ -45,6 +45,7 @@ mod unsaved;
 mod usage;
 mod verbs;
 mod version;
+mod voice_cmd;
 mod worktree;
 mod worktree_cmd;
 
@@ -81,10 +82,13 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
 
 /// [`run`] over a command line the caller supplies, argv0 first.
 fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    let argv0 = args.next();
+    if argv0.as_deref().is_some_and(voice_cmd::is_helper) {
+        return voice_cmd::listen(Access::from_env());
+    }
     // Started under a command's name, this binary is that command's shim and the
     // arguments are the command's, not servo's.
-    if let Some(name) = args
-        .next()
+    if let Some(name) = argv0
         .as_deref()
         .and_then(|argv0| shim::invoked_as(argv0, program))
     {
@@ -220,6 +224,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
+        Command::VoiceRm => match voice_cmd::rm() {
+            Ok(said) => printed(|out| out.line(said)),
+            Err(fail) => usage(fail),
+        },
         Command::Doctor(mode) => match doctor::run(mode, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -570,6 +578,7 @@ fn surface(
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
     chosen.frontend.install_statuses(chosen.statuses);
+    chosen.frontend.install_dictations(chosen.dictations);
     let manager = Arc::new(
         manager::Manager::for_surface(
             manager::Launch {

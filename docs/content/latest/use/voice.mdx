@@ -1,0 +1,88 @@
+---
+title: Voice Input
+description: "Speak a prompt instead of typing it, with speech recognized on your own machine."
+order: 7
+---
+
+Speak a prompt and it appears as text you can edit before you send it. Speech is
+recognized on your machine, so your voice is never stored or sent anywhere. You
+need a microphone on the machine your terminal runs on.
+
+## Set it up once
+
+1. In a session, press `Ctrl+T` or type `/voice`.
+2. Read what will be downloaded, then choose **Download**. The model and the
+   program that runs it are about 710 MB together.
+3. Keep working while it downloads. The line above the prompt shows how far it is.
+
+The prompt says when voice input is ready. If the download stops partway, run
+`/voice` and choose **Download** again. It goes on from where it stopped.
+
+On Linux you also need `parecord` or `arecord`, which come with the
+`pulseaudio-utils` and `alsa-utils` packages.
+
+## Speak a prompt
+
+1. Press `Ctrl+T`. A sign near the prompt shows that the microphone is on.
+2. Say what you want. Words appear at the cursor, and Servo may still correct the
+   last few.
+3. Press `Ctrl+T` again to stop.
+4. Fix anything it misheard, then press `Enter` to send.
+
+The first recording takes about 10 seconds to show words, while the model loads,
+and Servo says so above the prompt. Keep talking: what you say is not lost. After
+that, words appear almost as you say them.
+
+`Enter` while you are recording only stops the recording, so you can read the last
+words first. Press `Esc` to stop and remove what you just said. Text that was in
+the prompt before stays.
+
+You can record while a turn runs. When you send the text, it steers the turn like
+any [message you type](/docs/use/steering-and-questions/).
+
+## Hold the key instead
+
+If you would rather record only while the key is down, set `record` to `hold` in
+`~/.servo/config.json`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "voice": { "record": "hold" }
+}
+```
+
+Your terminal has to report when a key is let go. kitty, Ghostty, WezTerm, iTerm2,
+Alacritty, foot, Rio, and Warp do. In Apple's Terminal, or inside tmux, the key
+starts and stops recording as before, and Servo tells you so.
+
+## Speak another language
+
+Set `language` to a locale such as `de-DE`, or to `auto` to have the language
+detected:
+
+```jsonc title="~/.servo/config.json"
+{
+  "voice": { "language": "de-DE" }
+}
+```
+
+Every language but the default, English, uses a second model, which Servo offers
+to download the next time you record. The
+[plugin's reference page](/reference/built-in-plugins/voice/#languages) lists the
+locales.
+
+## If it does not work
+
+- **Nothing appears and Servo says it hears only silence.** On macOS, allow your
+  terminal app to use the microphone in System Settings, under Privacy & Security,
+  then open the terminal again. On Linux, check that the microphone is not muted.
+- **There is no microphone.** Over SSH, Servo looks for one on the remote machine
+  and cannot use yours.
+- **Voice input is in use in another terminal.** One terminal can record at a time.
+  Close the other one, or wait 5 minutes after its last recording.
+
+## Next
+
+- [Steering and Answering Questions](/docs/use/steering-and-questions/)
+- [`/voice`](/reference/slash-commands/voice/)
+- [Voice plugin](/reference/built-in-plugins/voice/)

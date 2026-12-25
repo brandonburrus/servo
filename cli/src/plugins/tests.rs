@@ -76,6 +76,13 @@ fn the_build_links_the_agents_plugin() {
     );
 }
 
+/// Voice input is linked like the other shipped plugins, so `/voice` exists in every
+/// build and `servo plugin` can switch it off.
+#[test]
+fn the_build_links_the_voice_plugin() {
+    assert!(ids().contains(&servo_agent_plugin_voice::ID), "{:?}", ids());
+}
+
 /// The side-question plugin is linked like the other shipped plugins, so
 /// `/btw` exists in every build and `servo plugin` can switch it off.
 #[test]
@@ -193,6 +200,7 @@ fn the_table_says_which_column_is_empty() {
             "SLASH",
             "ADORNMENTS",
             "STATUSES",
+            "DICTATION",
             "FRONTENDS",
             "STORES",
             "REDACTORS",

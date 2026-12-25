@@ -15,9 +15,9 @@ use std::time::Duration;
 use crossterm::event::Event as Input;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened, PromptAdornment,
-    Result, SessionControl, SessionHandle, SlashCommandEntry, StartupAnswer, StartupQuestion,
-    StartupStep, StatusContribution, TurnReason, Warning,
+    Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened,
+    PromptAdornment, Result, SessionControl, SessionHandle, SlashCommandEntry, StartupAnswer,
+    StartupQuestion, StartupStep, StatusContribution, TurnReason, Warning,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -69,6 +69,7 @@ pub(crate) struct Ready {
     commands: Option<Vec<Arc<SlashCommandEntry>>>,
     adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
     statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+    dictations: Option<Vec<Arc<dyn Dictation>>>,
     /// Whether the person declined what the start asked, and it goes on all the same.
     declined: bool,
 }
@@ -103,6 +104,9 @@ impl Ready {
         }
         if let Some(statuses) = self.statuses {
             shared.replace_statuses(statuses);
+        }
+        if let Some(dictations) = self.dictations {
+            shared.replace_dictations(dictations);
         }
         app.blocks.extend(shared.take_since(0));
         shared.replace(app);
@@ -289,6 +293,7 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         | Action::InlineSkills { .. }
                         | Action::Shell(_)
                         | Action::Interrupt
+                        | Action::Dictate
                         | Action::Cancel
                         | Action::Resolve(..)
                         | Action::ResolveQuestion(..)
@@ -523,6 +528,9 @@ async fn prepare(
     ready.statuses = surfaces
         .and_then(|surfaces| surfaces.statuses(session))
         .or(answer.statuses);
+    ready.dictations = surfaces
+        .and_then(|surfaces| surfaces.dictations(session))
+        .or(answer.dictations);
     Ok(Some(Box::new(ready)))
 }
 
@@ -605,6 +613,7 @@ async fn read(
         commands: None,
         adornments: None,
         statuses: None,
+        dictations: None,
         declined: false,
     })
 }

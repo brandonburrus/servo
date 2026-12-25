@@ -156,6 +156,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         shell: false,
         notice: None,
         model: "claude-sonnet-5",
+        dictation: None,
+        dictating: false,
         effort: None,
         editing: None,
         mode: None,
