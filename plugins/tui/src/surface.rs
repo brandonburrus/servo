@@ -751,6 +751,7 @@ impl Shared {
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Keybinds {
             editor: Box::new(editor),
+            typing: self.app().released,
             heard,
         };
         if self.wait_at(shown, closed).await.is_ok() {
