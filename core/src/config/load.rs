@@ -245,6 +245,37 @@ pub(super) struct Layers {
     /// one file said apart from the others.
     pub(super) sources: Vec<files::LayerSource>,
     pub(super) skipped: Vec<ProjectTrustGate>,
+    /// Each value that was skipped, in the order its file would have been merged.
+    pub(super) waiting: Vec<Waiting>,
+}
+
+/// One value of a project file that is left out until the project is trusted.
+#[derive(Clone)]
+pub(super) struct Waiting {
+    pub(super) path: PathBuf,
+    pub(super) key: files::KeyPath,
+    pub(super) value: Value,
+}
+
+/// Leave the gated keys of `layer` out, and return what they held.
+fn hold_gated(layer: &mut files::ProjectLayer) -> Vec<Waiting> {
+    let leaves = |value: &Value| {
+        let mut leaves = Vec::new();
+        edit::collect_leaves(value, &mut Vec::new(), &mut leaves);
+        leaves
+    };
+    let whole = leaves(&layer.value);
+    files::strip_gated(layer);
+    let kept = leaves(&layer.value);
+    whole
+        .into_iter()
+        .filter(|leaf| !kept.contains(leaf))
+        .map(|(key, value)| Waiting {
+            path: layer.path.clone(),
+            key,
+            value,
+        })
+        .collect()
 }
 
 pub(super) fn trust_error(error: TrustError) -> ConfigError {
@@ -313,6 +344,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
     }
 
     let mut skipped = Vec::new();
+    let mut waiting = Vec::new();
     let ignore_all = sources.project_config == ProjectConfigPolicy::IgnoreUntrusted;
     if !project_layers.is_empty() && (ignore_all || !gated_keys.is_empty()) {
         sources.hold_review();
@@ -328,7 +360,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
             skipped.push(ProjectTrustGate::from_paths(root, keys).because(trust.why()));
         } else if sources.project_config == ProjectConfigPolicy::SkipUntrusted {
             for layer in &mut project_layers {
-                files::strip_gated(layer);
+                waiting.extend(hold_gated(layer));
             }
             skipped.push(ProjectTrustGate::from_paths(root, gated_keys).because(trust.why()));
         } else {
@@ -368,5 +400,6 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
         origins,
         sources: merged_from,
         skipped,
+        waiting,
     })
 }
