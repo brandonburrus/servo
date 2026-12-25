@@ -14,13 +14,18 @@ gotcha there unless it spans files.
   (`calls.rs`): the call reaches the session at once and in order, and what it comes
   to lands in `Attended::land`, which drops it when another session is on screen by
   then. A wait with a limit is a state with a deadline that every pass looks at
-  (`Settling`, `Asked`), never a timeout the loop sits in. Placement, a switch and
-  `Ctrl+E` are not there yet: they are awaited.
+  (`Settling`, `Asked`), never a timeout the loop sits in. Only `Ctrl+E` is
+  awaited, because the terminal is the editor's meanwhile.
 - **A slash command runs beside the loop, on a thread of its own**
   (`frontend/command.rs`), because a plugin's code may block. One runs at a time, what
   is sent meanwhile is held behind it, and it lands in `Attended::command_ended`. It
   never reads a key: what it shows (`Shown` in `app/modal.rs`) is part of the `App`, the
   loop routes keys to it, and the answer goes back over a channel.
+- **What is sent goes through `Attended::send_placed`** (`frontend/placing.rs`), or the
+  next line asks where the session belongs and can move it away from the turn already
+  sent. Placing a session and reading the next one take the place of a command
+  (`Running`), so nothing else is sent until they are over, and the line goes with them
+  (`Outgoing`) to whichever session is on screen then.
 - **The session can end before the surface does.** A command closes it before it shows
   the next, so a stream that is over (`Attended::over`) ends the loop only when no
   command runs, and is never polled again.
@@ -50,8 +55,7 @@ gotcha there unless it spans files.
 - **A new send path calls `App::wire` once**, or the mentioned files are lost.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
-  no turn behind it: do not start the turn monitor for it, and call
-  `settle_placement` before it runs.
+  no turn behind it: do not start the turn monitor for it.
 - **Boxes are modal.** While the answer box, a permission or owner question, the
   force-stop question or the one about leaving is up, `App::handle` gives it every key
   and `App::paste` keeps pastes out of the prompt, so nothing but the box decides what
@@ -120,6 +124,7 @@ one:
   `frontend.rs`: the loop after that, turning each `Action` into a session call.
   `calls.rs`: the calls that are out, and what each came to.
   `frontend/command.rs`: a slash command at work beside the loop.
+  `frontend/placing.rs`: where a session belongs, and putting another one up.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
   `app/modal.rs`: the list, question or page a command shows, and its keys.

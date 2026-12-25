@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::NoteKind;
+use crate::app::{Block, NoteKind};
 use crate::opening::tests::unsent;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
@@ -1117,29 +1117,18 @@ async fn settling_placement_for_a_submitted_turn_moves_the_session_like_a_typed_
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    let settled = settle_placement(
-        &shared,
-        &mut session,
-        &caps(&manager),
-        &mut Monitor::default(),
-    )
-    .await
-    .expect("placement settles");
-    assert!(matches!(settled, Settled::Moved(_)), "a move is reported");
+    let mut monitor = Monitor::default();
+    let turn = || vec!["the skill".to_owned()];
+    let caps = caps(&manager);
+    let moved = send_command_turns(&shared, &mut session, &caps, &mut monitor, turn(), "/okf");
+    assert!(moved.await.expect("it is sent").is_some(), "it moved");
     assert_eq!(session.id(), replacement.id(), "the replacement is shown");
-    assert!(shared.app().placed, "placed is set either way");
+    assert!(shared.app().placed);
 
-    // Settled once, a second call (as a second submitted turn would make)
-    // does nothing further.
-    let again = settle_placement(
-        &shared,
-        &mut session,
-        &caps(&manager),
-        &mut Monitor::default(),
-    )
-    .await
-    .expect("still settled");
-    assert!(matches!(again, Settled::AlreadyPlaced));
+    // The manager has one answer to give, and would fail a second question.
+    let again = send_command_turns(&shared, &mut session, &caps, &mut monitor, turn(), "/okf");
+    assert!(again.await.expect("it is sent").is_none(), "it stays");
+    assert_eq!(replacement.sent(), ["the skill", "the skill"]);
 }
 
 /// The session a line sent early is moved to is the one the person first sees, so what the
@@ -1416,7 +1405,6 @@ async fn a_switched_to_sessions_first_prompt_asks_again() {
         &shared,
         &mut session,
         next.clone(),
-        Vec::new,
         &caps(&manager),
         &mut Monitor::default(),
     )
@@ -1452,7 +1440,6 @@ async fn a_switch_keeps_the_theme_in_force() {
         &shared,
         &mut session,
         Taking::named("next"),
-        Vec::new,
         &caps(&manager),
         &mut Monitor::default(),
     )
@@ -1549,6 +1536,7 @@ async fn a_turn_that_fails_to_start_later_is_reported() {
         .act(Action::Send("fix it".to_owned()))
         .await
         .expect("nothing is refused yet");
+    ends(&mut attended).await;
     assert!(!says_failed(&shared, "the log is full"));
     fail.send(()).expect("the send is still held");
     let sent = within(attended.monitor.calls.next()).await;
@@ -1912,7 +1900,7 @@ pub(super) fn checkout(name: &str, branch: &str) -> PathBuf {
 }
 
 /// A surface on `manager` with nothing drawn yet, titled on `dir` when given.
-pub(super) fn surface(manager: &Arc<Where>, dir: Option<&Path>) -> Shared {
+pub(super) fn surface(manager: &Arc<Where>, dir: Option<&Path>) -> Arc<Shared> {
     let mut app = App::new("a/model".to_owned(), History::at(None));
     if let Some(dir) = dir {
         app.opened(&dir.display().to_string());
@@ -1921,7 +1909,111 @@ pub(super) fn surface(manager: &Arc<Where>, dir: Option<&Path>) -> Shared {
     let host = servo_agent_sdk::FrontendHost::new(sessions)
         .with_control(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>)
         .with_surfaces(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionSurfaces>);
-    Shared::detached_with(app, host)
+    Arc::new(Shared::detached_with(app, host))
+}
+
+/// Have the surface do `act`, and go on until nothing is at work beside the loop. Answers
+/// with the stream of the session on screen when that is another one now.
+async fn driven(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    act: impl FnOnce(&mut Attended<'_>),
+) -> Result<Option<EventStream>> {
+    let before = Arc::clone(session);
+    let manager = Arc::new(Where::default());
+    let mut attended = attended_on(Arc::clone(shared), &manager, session, Signals::none());
+    attended.caps = caps.clone();
+    attended.monitor = std::mem::take(monitor);
+    act(&mut attended);
+    let ended = loop {
+        if let Err(error) = attended.finish() {
+            break Err(error);
+        }
+        if attended.running.is_none() {
+            break Ok(());
+        }
+        let landed = within(attended.monitor.calls.next()).await;
+        attended.land(landed.expect("the work is out"));
+    };
+    *monitor = std::mem::take(&mut attended.monitor);
+    let stream = attended.stream;
+    ended.map(|()| (!Arc::ptr_eq(&before, attended.session)).then_some(stream))
+}
+
+/// Send a typed prompt, as the loop does.
+async fn deliver(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    line: String,
+) -> Result<Option<EventStream>> {
+    let wire = shared.app().wire(&line);
+    driven(shared, session, caps, monitor, |attended| {
+        attended.send_placed(Outgoing::Prompt { line, wire });
+    })
+    .await
+}
+
+/// Send the turns that a command asked to, as the loop does.
+async fn send_command_turns(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    turns: Vec<String>,
+    line: &str,
+) -> Result<Option<EventStream>> {
+    let line = line.to_owned();
+    shared.app().waiting.sends_a_turn();
+    driven(shared, session, caps, monitor, |attended| {
+        attended.send_placed(Outgoing::Turns { turns, line });
+    })
+    .await
+}
+
+/// The turn that an inline skill gave, and what is shown for it.
+struct InlineSkillTurn<'a> {
+    turn: String,
+    line: &'a str,
+    files: Vec<crate::mention::Mentioned>,
+    steer: bool,
+}
+
+/// Send the turn of an inline skill, as the loop does.
+async fn send_inline_skill_turn(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+    inline: InlineSkillTurn<'_>,
+) -> Result<Option<EventStream>> {
+    let outgoing = Outgoing::Skills {
+        turn: inline.turn,
+        line: inline.line.to_owned(),
+        files: inline.files,
+        steer: inline.steer,
+    };
+    driven(shared, session, caps, monitor, |attended| {
+        attended.send_placed(outgoing);
+    })
+    .await
+}
+
+/// Put `next` up, as the loop does for a command that opened it.
+pub(super) async fn switch(
+    shared: &Arc<Shared>,
+    session: &mut Arc<dyn SessionHandle>,
+    next: Arc<dyn SessionHandle>,
+    caps: &Capabilities,
+    monitor: &mut Monitor,
+) -> Result<EventStream> {
+    let moved = driven(shared, session, caps, monitor, |attended| {
+        attended.open(next, None, None);
+    });
+    Ok(moved.await?.expect("another session is on screen"))
 }
 
 /// The branch is read from where the session says it works, which is the
@@ -1971,7 +2063,6 @@ async fn a_switch_reads_the_workspace_from_the_log_it_replays() {
         &shared,
         &mut session,
         next,
-        Vec::new,
         &caps(&manager),
         &mut Monitor::default(),
     )
@@ -2008,7 +2099,6 @@ async fn a_switch_to_a_fresh_session_titles_the_directory_it_works_in() {
         &shared,
         &mut session,
         fresh,
-        Vec::new,
         &caps(&manager),
         &mut Monitor::default(),
     )
@@ -2088,7 +2178,6 @@ async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
         &shared,
         &mut session,
         next,
-        Vec::new,
         &caps(&manager),
         &mut Monitor::default(),
     )
@@ -2112,7 +2201,6 @@ async fn a_switch_keeps_prompt_adornments_the_manager_cannot_replace() {
         &shared,
         &mut session,
         last,
-        Vec::new,
         &caps(&manager),
         &mut Monitor::default(),
     )
@@ -2324,7 +2412,7 @@ fn arriving() -> (
 fn floating(
     reply: futures::future::BoxFuture<'static, Result<String>>,
 ) -> (Arc<Shared>, Arc<dyn SessionHandle>) {
-    let shared = Arc::new(surface(&Arc::new(Where::default()), None));
+    let shared = surface(&Arc::new(Where::default()), None);
     shared.replace_slash_commands(vec![Arc::new(SlashCommandEntry::ordinary(Floats::with(
         reply,
     )))]);
@@ -2664,7 +2752,7 @@ use std::sync::atomic::Ordering;
 /// The loop's state over `session`, with nothing to read keys from.
 pub(super) fn attended(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<'_> {
     let manager = Arc::new(Where::default());
-    let shared = Arc::new(surface(&manager, None));
+    let shared = surface(&manager, None);
     attended_on(shared, &manager, session, signals)
 }
 
@@ -2682,6 +2770,7 @@ pub(super) fn attended_on<'a>(
         signals: Arc::new(signals),
         stream: Box::pin(futures::stream::pending()),
         over: false,
+        fell: None,
         monitor: Monitor::default(),
         running: None,
         reply: Reply::default(),
@@ -2697,7 +2786,7 @@ pub(super) fn attended_on<'a>(
 /// Do what a command came to, as the loop does once it has ended.
 pub(super) async fn ends(attended: &mut Attended<'_>) {
     loop {
-        attended.finish().await.expect("the loop carries on");
+        attended.finish().expect("the loop carries on");
         if attended.running.is_none() {
             return;
         }
@@ -2963,33 +3052,6 @@ impl SlashCommand for Compacts {
         }
         Ok(())
     }
-}
-
-/// What takes a moment says so, and the row clears when it is over, so an idle
-/// surface is not left claiming to be busy.
-#[tokio::test]
-async fn a_wait_long_enough_to_notice_is_named_and_then_cleared() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    let seen = attending(&shared, "Running /new", async {
-        tokio::time::sleep(NOTICE + Duration::from_millis(150)).await;
-        shared.app().activity.clone()
-    })
-    .await;
-    assert_eq!(seen.as_deref(), Some("Running /new"));
-    assert_eq!(shared.app().activity, None);
-    assert_eq!(shared.app().status, crate::app::Status::Idle);
-}
-
-/// A command that answers at once never flashes a row.
-#[tokio::test]
-async fn a_wait_too_short_to_notice_is_not_named() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    let seen = attending(&shared, "Running /help", async {
-        tokio::task::yield_now().await;
-        shared.app().activity.clone()
-    })
-    .await;
-    assert_eq!(seen, None);
 }
 
 /// A line waiting in `shared`, as it was typed.

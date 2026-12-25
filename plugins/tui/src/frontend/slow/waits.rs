@@ -238,3 +238,90 @@ async fn leaving_a_session_that_says_nothing_asks_once_and_does_not_hold_the_sur
     desk.lands_once("Still running: 1 turn").await;
     assert!(!desk.has_ended());
 }
+
+#[tokio::test(start_paused = true)]
+async fn placing_a_session_for_a_prompt_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Place).await;
+    desk.stays_up_during(Call::Place).await;
+
+    desk.gates.let_go(Call::Place);
+    desk.lands_once("fix it").await;
+    assert_eq!(desk.host.did(), ["send fix it"]);
+    assert_eq!(desk.gates.made(Call::Place), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn placing_a_session_for_a_shell_command_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::Place);
+    desk.sends("!make all");
+    desk.stays_up_during(Call::Place).await;
+
+    desk.gates.let_go(Call::Place);
+    desk.lands_once("make all").await;
+    assert_eq!(desk.host.did(), ["run make all"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn placing_a_session_for_a_commands_turn_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::Place);
+    desk.sends("/okf");
+    desk.stays_up_during(Call::Place).await;
+
+    desk.gates.let_go(Call::Place);
+    desk.does_once(&["send the okf skill"]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn placing_a_session_for_a_skill_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::Place);
+    desk.sends("follow /okf here");
+    desk.stays_up_during(Call::Place).await;
+
+    desk.gates.let_go(Call::Place);
+    desk.sends_the_skill_once("send").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn reading_another_session_does_not_hold_the_surface() {
+    switches_past(Call::Subscribe, Desk::stuck_on(Call::Subscribe).await).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn asking_another_session_for_its_mode_does_not_hold_the_surface() {
+    switches_past(Call::Permissions, Desk::stuck_on(Call::Permissions).await).await;
+}
+
+/// The settings are read from files, which takes the thread it is done on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_the_settings_of_another_session_does_not_hold_the_surface() {
+    let desk = Desk::on_threads().await;
+    desk.gates.hold(Call::Presentation);
+    desk.sends("/new");
+    switches_past(Call::Presentation, desk).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_behind_a_command_told_to_stop_comes_back_though_it_finished() {
+    let desk = Desk::on_threads().await;
+    desk.gates.hold(Call::Command);
+    desk.sends("/grind");
+    desk.until_stuck(Call::Command).await;
+    desk.sends("!make all");
+    desk.until("the line behind it", |desk| {
+        desk.shared.app().waiting.texts().count() == 1
+    })
+    .await;
+    desk.press(KeyCode::Esc);
+    desk.until("told to stop", |desk| !desk.shared.app().cancellable)
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    desk.gates.let_go(Call::Command);
+    desk.until("the end", |desk| !desk.shared.app().running)
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+    assert_eq!(desk.host.did(), Vec::<String>::new(), "{}", desk.screen());
+}

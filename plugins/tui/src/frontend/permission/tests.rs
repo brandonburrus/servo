@@ -12,6 +12,8 @@ use servo_agent_sdk::{
 };
 
 use super::super::*;
+use crate::app::Block;
+use crate::frontend::tests::switch;
 use crate::history::History;
 
 /// How a write to the config file goes.
@@ -135,6 +137,7 @@ async fn attended<'a>(
         signals: Arc::new(Signals::raised()),
         stream,
         over: false,
+        fell: None,
         monitor: Monitor::default(),
         running: None,
         reply: Reply::default(),
@@ -436,14 +439,13 @@ async fn a_mode_change_that_arrives_brings_the_projects_mode_with_it() {
 async fn a_switch_shows_the_mode_of_the_session_it_opened() {
     let old = Arc::new(FakeSession::new(fold));
     let next = Arc::new(FakeSession::new(fold).with_permissions(project_asks_for_manual()));
-    let shared = shared(None);
+    let shared = Arc::new(shared(None));
     let mut session: Arc<dyn SessionHandle> = old.clone();
     let caps = Capabilities::of(&host(None));
     let _stream = switch(
         &shared,
         &mut session,
         next.clone(),
-        Vec::new,
         &caps,
         &mut Monitor::default(),
     )

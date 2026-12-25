@@ -154,7 +154,7 @@ impl SlashCommand for Switches {
 #[tokio::test]
 async fn a_command_that_moved_the_branch_shows_the_new_one() {
     let dir = checkout("slash", "main");
-    let shared = Arc::new(surface(&Arc::new(Where::default()), Some(&dir)));
+    let shared = surface(&Arc::new(Where::default()), Some(&dir));
     shared.replace_slash_commands(vec![entry(Switches { dir: dir.clone() })]);
     let mut session: Arc<dyn SessionHandle> = Taking::working_in("s", Some(dir.clone()));
 
@@ -370,7 +370,7 @@ async fn stalled(attended: &mut Attended<'_>) {
 #[tokio::test]
 async fn leaving_while_a_command_can_be_cancelled_closes_the_session_it_opened() {
     let manager = Arc::new(Where::default());
-    let shared = Arc::new(surface(&manager, None));
+    let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("s");
     let mut attended = attended_on(shared, &manager, &mut session, Signals::raised());
     stalled(&mut attended).await;
@@ -387,7 +387,7 @@ async fn leaving_while_a_command_can_be_cancelled_closes_the_session_it_opened()
 #[tokio::test]
 async fn a_command_cancelled_after_it_opened_a_session_shows_that_session() {
     let manager = Arc::new(Where::default());
-    let shared = Arc::new(surface(&manager, None));
+    let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("s");
     let mut attended = attended_on(shared, &manager, &mut session, Signals::none());
     stalled(&mut attended).await;
@@ -396,7 +396,11 @@ async fn a_command_cancelled_after_it_opened_a_session_shows_that_session() {
     let over = within(attended.monitor.calls.next()).await.expect("over");
     attended.land(over);
     // The manager of this test opens sessions that have no log to show.
-    assert!(attended.finish().await.is_err());
+    while attended.finish().is_ok() {
+        let read = within(attended.monitor.calls.next()).await;
+        attended.land(read.expect("the session is read"));
+    }
+    assert!(attended.shared.has_switch(), "whoever leaves closes it");
 
     assert_eq!(
         texts(&attended.shared),
@@ -500,7 +504,7 @@ impl SlashCommand for Runs {
 /// itself does not run, even one that keeps its line off the screen otherwise.
 #[tokio::test]
 async fn a_help_flag_prints_the_page_instead_of_running_the_command() {
-    let shared = Arc::new(surface(&Arc::new(Where::default()), None));
+    let shared = surface(&Arc::new(Where::default()), None);
     let ran = Arc::new(AtomicBool::new(false));
     shared.replace_slash_commands(vec![entry(Runs(Arc::clone(&ran)))]);
     let mut session = Taking::named("s") as Arc<dyn SessionHandle>;
@@ -631,7 +635,13 @@ async fn escape_while_a_command_runs_gives_back_what_waits_behind_it() {
         let (desk, go) = sent_meanwhile(Outcome::Works, cancellable, false).await;
         desk.press(KeyCode::Esc, KeyModifiers::NONE);
         desk.until("given back", |desk| desk.waiting() == 0).await;
-        assert_eq!(desk.shared.app().running, !cancellable);
+        match cancellable {
+            true => {
+                desk.until("stopped", |desk| !desk.shared.app().running)
+                    .await
+            }
+            false => assert!(desk.shared.app().running),
+        }
 
         go.notify_one();
         desk.until("over", |desk| !desk.shared.app().running).await;
@@ -683,4 +693,298 @@ async fn a_session_that_a_command_closes_does_not_end_the_surface_before_the_com
 
     go.notify_one();
     assert_eq!(within(desk.ends()).await, Ok(0));
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Pick(&'static str),
+    Ask(&'static str),
+    Switch,
+    Print,
+    Fail,
+}
+
+/// A command that is let go, and then takes these steps.
+struct Does(Arc<Notify>, Vec<Step>);
+
+#[async_trait]
+impl SlashCommand for Does {
+    fn name(&self) -> &str {
+        "does"
+    }
+
+    fn summary(&self) -> &str {
+        "does it"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        self.0.notified().await;
+        for step in &self.1 {
+            match step {
+                Step::Pick(title) => {
+                    let items = ["one", "two"].map(servo_agent_sdk::PickItem::new).to_vec();
+                    let took = services.pick(title, items).await?;
+                    services.print(&format!("{title} {took:?}"));
+                }
+                Step::Ask(question) => {
+                    let said = services.ask(question).await?;
+                    services.print(&format!("answered {said:?}"));
+                }
+                Step::Switch => {
+                    let to = SwitchTo::New(NewSession::default());
+                    services.switch_to(to).await?;
+                }
+                Step::Print => services.print("did it"),
+                Step::Fail => return Err(Error::Other("it fell".to_owned())),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A surface on which `/does` was sent and is at work, and what lets it go.
+async fn doing(steps: &[Step], turn: bool) -> (Desk, Arc<Notify>) {
+    let desk = ready().await;
+    *desk.host.other.lock().expect("ok") = Some(crate::agents::fake::FakeTree::of([]));
+    desk.host.open.comes_to(Ok(()));
+    let go = Arc::new(Notify::new());
+    desk.shared
+        .replace_slash_commands(vec![entry(Does(Arc::clone(&go), steps.to_vec()))]);
+    if turn {
+        desk.sends("go");
+        desk.until("a turn", |desk| desk.shared.app().status.busy())
+            .await;
+    }
+    desk.sends("/does");
+    desk.until("at work", |desk| desk.shared.app().running)
+        .await;
+    (desk, go)
+}
+
+async fn ready() -> Desk {
+    let desk = Desk::new();
+    desk.host.goes_on();
+    desk.ready().await;
+    desk
+}
+
+async fn milliseconds(count: usize) {
+    for _ in 0..count {
+        crate::opening::tests::a_millisecond().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_takes_no_row_for_the_rest_of_a_line_being_written() {
+    let (desk, go) = doing(&[Step::Pick("Which?")], false).await;
+    desk.writes("fix");
+    desk.draft_is("fix").await;
+    go.notify_one();
+    desk.shows("Which?").await;
+    milliseconds(100).await;
+    desk.writes(" it");
+    settled().await;
+    assert_eq!(texts(&desk.shared), ["/does"], "nothing was chosen");
+    // The command waits for an answer, and the runtime for the command.
+    desk.signals.raise();
+    let _ = within(desk.ends()).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_double_enter_on_a_list_does_not_answer_the_next() {
+    let (desk, go) = doing(&[Step::Pick("First?"), Step::Pick("Second?")], false).await;
+    go.notify_one();
+    desk.shows("First?").await;
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    milliseconds(100).await;
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.shows("Second?").await;
+    milliseconds(100).await;
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    settled().await;
+    assert_eq!(texts(&desk.shared), ["/does", "First? Some(0)"]);
+    // The command waits for an answer, and the runtime for the command.
+    desk.signals.raise();
+    let _ = within(desk.ends()).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_takes_no_enter_before_it_has_stood() {
+    let (desk, go) = doing(&[Step::Ask("Name?")], false).await;
+    go.notify_one();
+    desk.shows("Name?").await;
+    milliseconds(100).await;
+    desk.sends("x");
+    milliseconds(300).await;
+    assert_eq!(texts(&desk.shared), ["/does", "Name?"]);
+    // The command waits for an answer, and the runtime for the command.
+    desk.signals.raise();
+    let _ = within(desk.ends()).await;
+}
+
+/// Nobody asked to leave, so what failed is said once the terminal is back, the surface
+/// exits as one that failed, and what was written is there to recall.
+#[tokio::test(start_paused = true)]
+async fn a_command_that_closed_the_session_and_failed_ends_the_surface_as_a_failure() {
+    let (desk, go) = sent_meanwhile(Outcome::Fails, false, false).await;
+    desk.host.session().falls_silent();
+    settled().await;
+    let shared = Arc::clone(&desk.shared);
+    go.notify_one();
+    assert_eq!(within(desk.ends()).await, Ok(1));
+    let recall = shared.app().history.entries().to_vec();
+    assert_eq!(recall, ["/stand", "!deploy", "and th"]);
+}
+
+/// `/worktree rm` of the session's own worktree opens the next session and can fail after.
+#[tokio::test(start_paused = true)]
+async fn lines_given_back_across_a_switch_say_why() {
+    let (desk, go) = doing(&[Step::Switch, Step::Fail], false).await;
+    desk.sends("fix it");
+    desk.until("queued", |desk| desk.waiting() == 1).await;
+    go.notify_one();
+    desk.until("over", |desk| !desk.shared.app().running).await;
+    settled().await;
+    assert_eq!(desk.shared.app().input.text(), "fix it");
+    assert!(
+        texts(&desk.shared).contains(&"it fell".to_owned()),
+        "{:?}",
+        texts(&desk.shared)
+    );
+    assert_eq!(desk.notices().len(), 1, "{:?}", texts(&desk.shared));
+}
+
+#[tokio::test(start_paused = true)]
+async fn asking_to_leave_outlives_a_switch() {
+    let (desk, go) = doing(&[Step::Switch], true).await;
+    desk.sends("/quit");
+    desk.shows("Still running").await;
+    go.notify_one();
+    desk.until("over", |desk| !desk.shared.app().running).await;
+    settled().await;
+    let asked = desk.shared.app().leaving.is_some();
+    assert!(
+        asked || desk.running.is_finished(),
+        "the person asked to leave and is in a new session:\n{}",
+        desk.screen()
+    );
+}
+
+/// The loop's own order: the command lands while the turn settles, which is after `finish`
+/// looked and before a key is read.
+#[tokio::test]
+async fn a_command_that_lands_as_a_turn_settles_is_not_run_over() {
+    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+    let mut attended = attended(&mut session, Signals::none());
+    let go = Arc::new(Notify::new());
+    go.notify_one();
+    attended.shared.replace_slash_commands(vec![
+        entry(Quiet("next")),
+        entry(Does(Arc::clone(&go), vec![Step::Fail])),
+    ]);
+    attended.run_slash("/does".to_owned());
+    // One pass of the loop, up to where it waits.
+    attended.finish().expect("goes on");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    tokio::task::yield_now().await;
+    attended.monitor.settling = Some(crate::frontend::Settling {
+        outcome: None,
+        patience: crate::frontend::Patience {
+            quiet: Instant::now(),
+            until: Instant::now(),
+        },
+    });
+    attended.follow_turn();
+    attended.release().await.expect("goes on");
+    // The key that is there by now.
+    for c in "/next".chars() {
+        attended.shared.app().input.insert(&c.to_string());
+    }
+    let action = pressed_enter(&attended);
+    attended.act(action).await.expect("goes on");
+    ends(&mut attended).await;
+    assert!(
+        texts(&attended.shared).contains(&"it fell".to_owned()),
+        "{:?}",
+        texts(&attended.shared)
+    );
+}
+
+fn pressed_enter(attended: &Attended<'_>) -> Action {
+    crate::frontend::pressed(
+        &attended.shared,
+        crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+    )
+}
+
+/// The same in the loop itself, which finds the end of the turn, the end of the command and
+/// `Enter` all there after one long frame. Which it takes first is chance.
+#[tokio::test(start_paused = true)]
+async fn a_command_that_ends_with_the_turn_is_not_run_over() {
+    for round in 0..60 {
+        let (desk, go) = doing(&[Step::Print, Step::Fail], true).await;
+        desk.writes("/help");
+        desk.draft_is("/help").await;
+        // The end of the turn is read before the session counts itself idle, as it is.
+        let session = Arc::clone(desk.host.session());
+        let turn_id = servo_agent_sdk::TurnId::new("turn");
+        session.commit(servo_agent_sdk::CommittedPayload::TurnStarted {
+            turn_id: turn_id.clone(),
+        });
+        session.commit(servo_agent_sdk::CommittedPayload::TurnFinished {
+            turn_id,
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        });
+        desk.until("read", |desk| !desk.shared.app().status.busy())
+            .await;
+        // One long frame, in which all of this happens.
+        go.notify_one();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        session.turn.send_replace(false);
+        desk.press(KeyCode::Enter, KeyModifiers::NONE);
+        milliseconds(400).await;
+        let said = texts(&desk.shared);
+        assert!(
+            said.contains(&"it fell".to_owned()),
+            "round {round}: {said:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn keybinds_opened_by_a_queued_line_does_not_take_the_enter_of_the_next() {
+    let (desk, go) = doing(&[Step::Print], false).await;
+    desk.sends("/keybinds");
+    desk.until("queued", |desk| desk.waiting() == 1).await;
+    go.notify_one();
+    desk.until("the screen", |desk| {
+        matches!(
+            desk.shared.app().shown(),
+            Some(crate::app::modal::Shown::Keybinds { .. })
+        )
+    })
+    .await;
+    milliseconds(100).await;
+    desk.sends("page");
+    milliseconds(100).await;
+    let screen = desk.screen();
+    assert!(!screen.contains("Press the new key"), "{screen}");
+}
+
+/// Nobody answers, so the command hears so and the surface ends.
+#[tokio::test(start_paused = true)]
+async fn leaving_ends_a_command_that_waits_for_an_answer() {
+    for step in [Step::Pick("Which?"), Step::Ask("Which?")] {
+        let (desk, go) = doing(&[step, Step::Pick("Again?"), Step::Ask("More?")], false).await;
+        go.notify_one();
+        desk.shows("Which?").await;
+        desk.signals.raise();
+        assert_eq!(within(desk.ends()).await, Ok(3));
+    }
 }
