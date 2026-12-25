@@ -68,6 +68,9 @@ pub struct RemoteSession {
 #[derive(Debug, Default)]
 struct Seen {
     state: State,
+    /// The newest turn that the events tell of. They come at once and `state` a moment
+    /// later, so until that says how this turn ended, it is one that runs.
+    turn: Option<TurnId>,
     /// How the last turn ended, with what it said.
     last: Option<Arc<TurnOutcome>>,
     /// How many things the host said have been taken, the events with them.
@@ -84,7 +87,10 @@ impl Seen {
     }
 
     fn busy(&self) -> bool {
-        self.sending > 0 || self.phase() == Some(Phase::Working)
+        let last = self.last.as_ref().map(|last| &last.turn_id);
+        self.sending > 0
+            || self.phase() == Some(Phase::Working)
+            || self.turn.as_ref().is_some_and(|turn| last != Some(turn))
     }
 
     /// Take over what `change` says, once the events before it are in `fanout`.
@@ -291,9 +297,14 @@ impl RemoteSession {
 /// Take everything the host says, until the connection ends.
 async fn follow(mut from_host: FromHost, fanout: Arc<Fanout>, seen: Arc<watch::Sender<Seen>>) {
     while let Some(said) = from_host.next().await {
-        let mut change = None;
+        let (mut change, mut turn) = (None, None);
         match said {
             HostSaid::Event(StreamItem::Event { event, .. }) => {
+                if let EventPayload::TurnStarted { turn_id, .. }
+                | EventPayload::TurnFinished { turn_id, .. } = &event.payload
+                {
+                    turn = Some(turn_id.clone());
+                }
                 // It is written nowhere but here, so there is nothing to fail.
                 let _ = fanout.write(*event);
             }
@@ -306,6 +317,7 @@ async fn follow(mut from_host: FromHost, fanout: Arc<Fanout>, seen: Arc<watch::S
             if let Some(change) = change {
                 seen.merge(change, &fanout);
             }
+            seen.turn = turn.or_else(|| seen.turn.take());
             seen.taken += 1;
         });
     }

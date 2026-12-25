@@ -116,6 +116,13 @@ impl Terminal {
         screen.text()
     }
 
+    /// What was written after the screen was given back, as a program that fails says why.
+    pub(crate) fn last_words(&self) -> String {
+        let written = String::from_utf8_lossy(&self.written);
+        let (_, after) = written.rsplit_once("\u{1b}[?1049l").unwrap_or_default();
+        after.to_owned()
+    }
+
     /// Read until `so` is true of the screen.
     fn until(&mut self, what: &str, so: impl Fn(&str) -> bool) {
         let give_up = Instant::now() + PATIENCE;
@@ -177,6 +184,10 @@ impl Terminal {
             // A program that has more to draw than fits in the pty waits for its reader.
             self.written.extend(self.seen.try_iter().flatten());
             if let Some(status) = self.child.try_wait().expect("its status") {
+                // Its last words may still be on their way, and say why it ended.
+                while let Ok(more) = self.seen.recv_timeout(Duration::from_millis(100)) {
+                    self.written.extend(more);
+                }
                 return status.exit_code();
             }
             assert!(

@@ -60,6 +60,36 @@ async fn a_remote_session_says_of_itself_what_the_host_says() {
     assert_eq!(session.activity(), host.session.activity());
 }
 
+/// The events of a turn that somebody else started arrive before the `state` that says so.
+/// A surface that asks in between would take the turn for one that nobody can report on.
+#[tokio::test]
+async fn a_turn_of_another_client_runs_as_soon_as_its_events_say_so() {
+    let host = Host::start();
+    let (one, _left) = joined(&host).await;
+    let (other, _left) = joined(&host).await;
+    for (at, text) in ["first", "second"].into_iter().enumerate() {
+        let mut events = other.subscribe(None).await.unwrap();
+        one.send(text.into()).await.expect("it is taken");
+        let started = async {
+            while let Some(item) = events.next().await {
+                if let StreamItem::Event { event, .. } = item
+                    && let EventPayload::TurnStarted { turn_id, .. } = event.payload
+                {
+                    return turn_id;
+                }
+            }
+            panic!("the stream ended");
+        };
+        let turn = soon("the turn starts", started).await;
+        assert!(other.activity().busy);
+        assert!(other.wait_idle().now_or_never().is_none());
+        host.model.say(at, text).await;
+        let last = soon("the turn ends", other.wait_idle()).await.unwrap();
+        assert_eq!((last.turn_id, last.text.as_str()), (turn, text));
+        assert!(!other.activity().busy);
+    }
+}
+
 /// The host can wait minutes for the provider's key, so a message goes to it while the one
 /// before it still waits. One that was kept here would be sent after the interrupt.
 #[tokio::test]

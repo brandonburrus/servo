@@ -39,7 +39,7 @@ fn two_terminals_that_open_a_session_at_once_show_the_same_one() {
     }
     // One of them ends it for both.
     other.type_at("/quit\r");
-    assert_eq!(other.wait_for_exit(), 0);
+    assert_eq!(other.wait_for_exit(), 0, "{}", other.last_words());
     eventually("the host ended", || !runs(host.pid));
     drop(one);
     eventually("nothing is left", || home.nothing_runs());
