@@ -84,7 +84,7 @@ impl SlashCommand for Pick {
     }
 }
 
-fn picking() -> (Host, Arc<Notify>, Arc<Notify>) {
+pub(super) fn picking() -> (Host, Arc<Notify>, Arc<Notify>) {
     let pick = Pick::default();
     let (asked, dropped) = (Arc::clone(&pick.asked), Arc::clone(&pick.dropped));
     let host = Host::with(Contributed {

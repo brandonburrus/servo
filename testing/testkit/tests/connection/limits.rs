@@ -1,5 +1,8 @@
 //! What a client that misbehaves cannot do to its host, nor to itself.
 
+use servo_agent_sdk::protocol::connection::Complete;
+
+use super::completing::picking;
 use super::*;
 
 /// The most calls one client can have waiting for their answers.
@@ -53,12 +56,15 @@ async fn a_client_has_only_so_many_calls_waiting_and_can_still_stop_them() {
 
 /// One client that has calls which never end, and agents that cannot be listed, is told of
 /// the ending all the same, and before its host stops waiting for all of them together.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn everything_that_is_slow_at_the_end_has_one_deadline() {
-    let host = Host::doing(Doing::new(|_, _| Box::pin(std::future::pending())));
+    let (host, asked, _dropped) = picking();
     let mut surface = host.join().await;
     surface.open().await;
-    let _never = surface.run();
+    let client = surface.client.clone();
+    let _never =
+        tokio::spawn(async move { client.call(Complete::arguments("pick", "wait")).await });
+    asked.notified().await;
     surface.until(|state| state.agents.is_some()).await;
     let _held = host.listing.lock().await;
     // Until a look at the agents is held up.
@@ -66,6 +72,15 @@ async fn everything_that_is_slow_at_the_end_has_one_deadline() {
     let ending = tokio::time::Instant::now();
     let other = host.join().await;
     other.client.call(Stop::default()).await.expect("it stops");
+    // The log is written by a thread that a paused clock would not wait for. After the last
+    // record nothing is left but the deadline.
+    soon("the session ends", async {
+        while !host.session.activity().ended {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    tokio::time::pause();
 
     surface
         .until(|state| Surface::phase(state) == Some(Phase::Ended))
