@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 
 # Workflows
 
-**Status**: Draft, nothing is built. The owner approved the file format, the folder, and one run at a time in a session. The commands, the flags, the helper, and the SDK additions wait for approval · **Owner**: @brandonburrus
+**Status**: Draft, nothing is built. The owner approved the file format, the folder, one run at a time in a session, no circles, and how a step hands back its results. The other commands and flags, the helper, and the SDK additions wait for approval · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F58`) · **Decisions**: [ADR-0098](../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [ADR-0056](../adr/0056-subagents-are-background-jobs.md)
 
 A workflow is a plan that Servo carries out: which agents work, on what, in what order, and what each
@@ -414,16 +414,18 @@ workflow finish serious=1 findings="search.rs:40 builds SQL from input" findings
 workflow finish report=- < report.md
 ```
 
-**It is told so at the top of its system prompt**, above everything else, Servo's own base prompt included:
+**Its system prompt ends with this**, in place of the line that asks every other session for a summary:
 
 ```
-You are the step Security of the workflow build-feature. When your work is done, run
+When your task is complete, hand back your results with this command, and then end your turn:
 
   workflow finish serious=<number> findings=<text> findings=<text>...
 
-with your results. Only they reach the other steps. If the command is refused, correct what it names and run it again. Your step
-has failed if you end your turn without a call that succeeded.
+If it is refused, correct what it names and run it again. If you cannot complete the task, end your turn without it and say why.
 ```
+
+What an [agent is told about itself](subagents.md#what-an-agent-starts-with) changes with it. The part that says its last message is its answer is
+replaced by one that says its task is a step of a workflow. That nobody can answer a question while it works stays.
 
 - **One call gives every result**, and is taken whole or not at all. A list is given by repeating its name, and `-` reads one value
   from standard input.
@@ -441,10 +443,10 @@ error: serious has to be a number, not "two"
 hint: nothing was handed back; run it again with every result
 ```
 
-The block is the same for each time that a step is started, so those share the provider's prompt cache. Two different steps do not share
-it, because their prompts differ from the first line.
+The command is the only part of the prompt that differs because of the step, and it comes last. So steps that are set up alike share the
+provider's prompt cache up to there.
 
-A step without `outputs`, and every other agent, does not have the command. A helper that a step starts is an ordinary agent.
+A step without `outputs` keeps the usual ending, and its last message is its `answer`. It does not have the command, and neither has any other agent. A helper that a step starts is an ordinary agent.
 
 ### In the prompt
 
@@ -469,7 +471,7 @@ a loop runs out; or when a `next` script goes wrong.
 - **What needs the step waits, and the rest goes on.** In a [dynamic group](#dynamic-groups) nothing waits, because the script decides.
 - **The coordinator is told**, in the two parts that an [agent's result](subagents.md#results) has: what Servo knows, then the words
   of the step or its output as data. For a step that did not hand back its results, Servo says what its last `workflow finish` was refused for,
-  or that there was none. Failures that are ready together arrive together.
+  or that there was none, and its last message says why it gave up. Failures that are ready together arrive together.
 - **It can look into what went wrong**: `workflow show <step>` prints the inputs, the task, and what a command or script printed, and `agent
   transcript` everything that the agent did.
 - **It can repair the run in four ways**: `redo`, `finish` with the results given by hand, `skip`, or `stop`. It can also change the workflow first, or
@@ -609,6 +611,7 @@ Names and signatures go to the owner before they are built.
 | A worktree that a run owns | Several agents and commands use it, and no agent that ends removes it |
 | One account for several agents | Spending of a run's steps and helpers, checked before each request, and a limit on time |
 | A question without a `bash` call | For an `ask` step. Only a live call can ask today |
+| The last line of a child's prompt | A step ends with its command and not with a request for a summary, which is fixed in core today |
 | Who a command is offered to | The coordinator, a step, and any other agent see different parts of `workflow`, or none |
 | Definitions and skills from a folder | `agents/` and `skills/` of a workflow. Reading a definition is in the `agents` plugin today, and plugins depend only on the SDK |
 | The graph as a type | For the terminal and later apps, which draw it |
