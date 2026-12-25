@@ -10,7 +10,7 @@ use std::cell::LazyCell;
 
 use servo_agent_sdk::{
     AssistantBlock, CallId, ChildKind, ContentPart, ContextEdit, EventPayload, HookPoint, Message,
-    PermissionAccess, PermissionKind, ReapOutcome, SessionId, ToolCall, TurnReason,
+    PermissionAccess, PermissionKind, ReapOutcome, SessionId, ToolCall, TurnId, TurnReason,
 };
 
 use crate::config::LogLevel;
@@ -388,13 +388,7 @@ impl<'a> Observation<'a> {
                 reason,
                 stopped_by,
             } => {
-                let (level, outcome) = match reason {
-                    TurnReason::Completed => (LogLevel::Info, "completed"),
-                    TurnReason::Interrupted => (LogLevel::Warn, "interrupted"),
-                    TurnReason::Stopped => (LogLevel::Warn, "stopped"),
-                    TurnReason::Error => (LogLevel::Error, "error"),
-                    _ => (LogLevel::Warn, "unknown"),
-                };
+                let (level, outcome) = ending(*reason);
                 new("turn.finished", level)
                     .both("turn_id", "turn.id", turn_id.as_str())
                     .both("outcome", "turn.reason", outcome)
@@ -831,9 +825,45 @@ impl<'a> Observation<'a> {
             EventPayload::RunResult { result } => new("run.result", LogLevel::Info)
                 .log("valid", result.valid)
                 .log("error_count", result.errors.len() as u64),
+            EventPayload::RunStarted { terms } => new("run.started", LogLevel::Info)
+                .log("max_requests", terms.limits.requests)
+                .log("max_tokens", terms.limits.tokens)
+                .log("max_cost_micros", terms.limits.cost_micros)
+                .log("max_time_ms", terms.max_time_ms)
+                .log("output_schema", terms.output_schema.is_some()),
+            EventPayload::RunEnded {
+                turn_id,
+                reason,
+                stopped_by,
+                result,
+            } => {
+                let (level, outcome) = ending(*reason);
+                new("run.ended", level)
+                    .log("turn_id", turn_id.as_ref().map(TurnId::as_str))
+                    .log("outcome", outcome)
+                    .log(
+                        "plugin",
+                        stopped_by.as_ref().map(|stopped| stopped.plugin.as_str()),
+                    )
+                    .content(Some("reason"), None, || {
+                        stopped_by.as_ref().map(|stopped| stopped.reason.as_str())
+                    })
+                    .log("valid", result.as_ref().map(|result| result.valid))
+            }
             _ => return None,
         };
         Some(observation)
+    }
+}
+
+/// How much the end of a turn or of a run matters, and what it is called.
+fn ending(reason: TurnReason) -> (LogLevel, &'static str) {
+    match reason {
+        TurnReason::Completed => (LogLevel::Info, "completed"),
+        TurnReason::Interrupted => (LogLevel::Warn, "interrupted"),
+        TurnReason::Stopped => (LogLevel::Warn, "stopped"),
+        TurnReason::Error => (LogLevel::Error, "error"),
+        _ => (LogLevel::Warn, "unknown"),
     }
 }
 

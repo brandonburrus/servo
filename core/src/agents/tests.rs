@@ -20,7 +20,7 @@ use super::*;
 use crate::child::{AgentSetup, ChildRequest, Children, Hosting, OpenedAgent};
 use crate::session::ResumeFindings;
 use crate::{
-    DiscardEvents, Emitter, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
+    DiscardEvents, Emitter, HeldRun, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, Shell, ShellSettings, StoredLog,
 };
 
@@ -244,13 +244,15 @@ pub(crate) struct World {
     /// a person sits at does.
     pub(crate) attended: AtomicBool,
     pub(crate) jobs: AtomicBool,
+    /// What the next top session to open is held to, over what its log says.
+    pub(crate) run: Mutex<Option<HeldRun>>,
     /// Every broadcast that wants the owner's attention, with the session it came from.
     pub(crate) wanted: Mutex<Vec<(SessionId, TransientPayload)>>,
     /// What each session asks its owner through, in the order they opened.
     pub(crate) owners: Mutex<Vec<Arc<crate::session::OwnerRequests>>>,
     logs: Mutex<HashMap<SessionId, Arc<Fanout>>>,
     /// Logs of sessions no process has open, which a restart leaves.
-    kept: Mutex<HashMap<SessionId, Vec<Event>>>,
+    pub(crate) kept: Mutex<HashMap<SessionId, Vec<Event>>>,
     gates: Mutex<HashMap<String, Arc<Semaphore>>>,
     asked: Mutex<Vec<String>>,
     pub(crate) counts: Mutex<(usize, usize)>,
@@ -548,6 +550,11 @@ impl Top {
         let tree = place.tree.clone();
         let agents = place.agents.clone();
         let (mut session, fanout) = world.session(id.clone(), 0, None, place.clone());
+        let new = world.run.lock().expect("run").take();
+        if let Some(run) = new.or_else(|| HeldRun::left_open(&history)) {
+            run.limit(&tree, &id);
+            session.hold_to(run).expect("held");
+        }
         let host: Arc<dyn ChildHost> = Arc::new(Host(Arc::clone(&world)));
         let hosting = Hosting::new(id.clone(), 0, world.cwd())
             .with_identity(session.identity())
@@ -640,7 +647,7 @@ impl Top {
         .await
     }
 
-    fn events(&self) -> Vec<Event> {
+    pub(crate) fn events(&self) -> Vec<Event> {
         self.world.events(&self.id)
     }
 

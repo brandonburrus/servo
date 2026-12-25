@@ -386,7 +386,7 @@ impl Session {
         let read_only = self.place().read_only;
         // With no offer, all that is left to allow is running unsandboxed, which a
         // read-only session never does.
-        let can_ask = report.asks && !(read_only && offer.is_none());
+        let can_ask = self.approvals.asks_now() && !(read_only && offer.is_none());
         // Registered before the request is recorded: whoever reads the record
         // can answer it at once. A hook decision is already made, so there is
         // no owner question to register.

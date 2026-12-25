@@ -41,6 +41,7 @@ mod permission;
 mod person_shell;
 mod phase;
 mod reasoning;
+mod run;
 mod turn_state;
 
 pub(crate) use escalation::Approvals;
@@ -54,6 +55,8 @@ use permission::{Asked, Permitted, Settled, Subject};
 pub(crate) use permission::{Checkpoint, Desk, Refusal, checkout_of, settle_hosted, spelled};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+pub(crate) use run::RunAtWork;
+pub use run::{AnswerCheck, HeldRun};
 pub use turn_state::LastReply;
 use turn_state::TurnState;
 
@@ -809,6 +812,11 @@ pub struct Session {
     ids: Ids,
     /// Turn-scoped state and the steering inbox.
     turn: TurnState,
+    /// The run it is held to, while that goes on.
+    run: Option<run::Run>,
+    run_at_work: RunAtWork,
+    /// Whether the spend limits of a run that is over still hold.
+    run_limits: bool,
     /// Where it sits in its tree, with the agents it started and its mail.
     place: Place,
     /// The host-selected context policy shaping the messages each round sends.
@@ -970,6 +978,9 @@ impl Session {
             reasoning: ReasoningMemory::new(),
             ids: Ids::new(),
             turn: TurnState::new(),
+            run: None,
+            run_at_work: RunAtWork::default(),
+            run_limits: false,
             place: Place::default(),
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,

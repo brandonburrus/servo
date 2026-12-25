@@ -411,6 +411,7 @@ pub(crate) fn launch(
         background: session.background(),
         agents: session.agents().clone(),
         fanout: fanout.clone(),
+        run: session.run_at_work(),
     };
     // On the session's own runtime even when a child is being built from a
     // command, which runs on the invocation runtime: the driver of that child is
@@ -1850,6 +1851,9 @@ async fn drive(
             }
         }
     };
+    // Asked while what waits for its turn still counts.
+    let quiet = watch.quiet(|| idle.at_work());
+    session.run_ends_with_session(closing.reason, quiet);
     end(
         fanout.as_deref(),
         session,
@@ -1918,7 +1922,14 @@ async fn turns(
             if let Some(pending) = queue.next() {
                 break pending;
             }
-            let look_again = still_at_work(watch, idle);
+            // An agent that is stopped and a wake that is called off say nothing, so a
+            // run is over when nothing is at work, whoever ended that.
+            if watch.quiet(|| idle.at_work()) {
+                session.run_is_quiet();
+            }
+            let look_again =
+                still_at_work(watch, idle) || watch.run.get() || session.run_limits_stay();
+            let deadline = session.run_deadline();
             let interrupted = async {
                 match interrupt {
                     Some(token) => token.cancelled().await,
@@ -1936,6 +1947,14 @@ async fn turns(
                     };
                 }
                 call = mailbox.recv(queue) => call,
+                () = until(deadline) => {
+                    let at_work = watch.run.get();
+                    session.run_out_of_time();
+                    if at_work {
+                        watch.attention.stopped();
+                    }
+                    continue;
+                }
                 () = tokio::time::sleep(RECHECK), if look_again => continue,
             };
             let Some(call) = call else {
@@ -1968,9 +1987,8 @@ async fn turns(
             idle.finish(None);
             continue;
         }
-        let attention = &watch.attention;
         match run(
-            session, pending, ids, mailbox, queue, idle, attention, interrupt,
+            session, pending, ids, mailbox, queue, idle, watch, interrupt,
         )
         .await
         {
@@ -2024,6 +2042,14 @@ async fn turns(
     }
 }
 
+/// Wait until `deadline`, for good when there is none.
+async fn until(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Whether the work in hand goes on although no turn runs. Once it does not, the owner is
 /// told that it is over.
 ///
@@ -2061,9 +2087,10 @@ async fn run(
     mailbox: &mut Mailbox<'_>,
     queue: &Queue,
     idle: &Idle,
-    attention: &Attention,
+    watch: &Watch,
     interrupt: Option<&CancellationToken>,
 ) -> Ran {
+    let attention = &watch.attention;
     let Pending {
         turn,
         message,
@@ -2088,10 +2115,13 @@ async fn run(
     // when this turn is picked up is answered by the select below, possibly ahead of
     // the turn's own first step, and an inbox not yet open would send it to the queue.
     queue.steering.open(turn.clone());
+    session.run_goes_on(&turn, matches!(source, TurnSource::User));
+    let deadline = session.run_deadline();
 
     let mut left = false;
     let mut abandoned = false;
     let mut interrupted = false;
+    let mut out_of_time = false;
     let outcome = {
         let sending = async {
             match source {
@@ -2144,6 +2174,10 @@ async fn run(
                     }
                 }, if interrupt.is_some() && !left && !interrupted => {
                     interrupted = true;
+                    cancel.cancel();
+                }
+                () = until(deadline), if !out_of_time => {
+                    out_of_time = true;
                     cancel.cancel();
                 }
                 call = mailbox.recv(queue) => match call {
@@ -2235,9 +2269,24 @@ async fn run(
     if closing(mailbox) {
         idle.end();
     }
-    let ended = Ended::of(reason, stopped_by.as_ref());
+    // A turn that was done when the time came up keeps what it earned.
+    let out_of_time = out_of_time && reason == TurnReason::Interrupted;
+    let ended = if out_of_time {
+        Ended::WithError
+    } else {
+        Ended::of(reason, stopped_by.as_ref())
+    };
     let unread = sent.filter(|_| session.entries().len() == before);
     attention.turn_over(ended, unread);
+    // Recorded before the count is released, because whoever sees that the session is
+    // finished reads in the log how its run went.
+    if out_of_time {
+        session.run_out_of_time();
+    } else if !session.run_turn_over(reason, stopped_by.as_ref(), ended == Ended::WithError)
+        && watch.quiet(|| idle.at_work().without_this_turn())
+    {
+        session.run_is_quiet();
+    }
     if ended == Ended::WithError {
         attention.stopped();
     }

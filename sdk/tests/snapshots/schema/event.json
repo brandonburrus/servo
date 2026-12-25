@@ -1934,6 +1934,118 @@
       ]
     },
     {
+      "description": "What a run holds its session to until it ends. After that the session has what its\nconfig says again.",
+      "type": "object",
+      "properties": {
+        "approve": {
+          "description": "How requests to go past the sandbox are answered, when whoever started the run\nsaid so.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "description": "What started the run, in the words of whoever did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limits": {
+          "description": "What the session and everything below it may spend.",
+          "$ref": "#/$defs/SpendLimits"
+        },
+        "max_time_ms": {
+          "description": "How long the run may take, counted from when it began.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "on_ask": {
+          "description": "What becomes of a question. Absent when whoever started the run did not say.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnAsk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output_schema": {
+          "description": "The JSON Schema the answer has to fit.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "type": {
+          "type": "string",
+          "const": "run.started"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/TurnReason"
+        },
+        "result": {
+          "description": "Whether its answer fits the schema it was given.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnswerResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stopped_by": {
+          "description": "What stopped it, when something did.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoppedBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn_id": {
+          "description": "Its last turn. Absent when it had none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "run.ended"
+        }
+      },
+      "required": [
+        "type",
+        "reason"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "data": true,
@@ -2272,6 +2384,36 @@
         "message"
       ]
     },
+    "AnswerResult": {
+      "description": "The checked answer of a run: its value, or why it does not fit.",
+      "type": "object",
+      "properties": {
+        "answer": {
+          "description": "What the model said instead, when it does not fit: empty when it said nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "description": "Why it does not fit.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnswerError"
+          }
+        },
+        "valid": {
+          "description": "Whether the answer fits the schema.",
+          "type": "boolean"
+        },
+        "value": {
+          "description": "The answer, when it fits. An answer of `null` is one too."
+        }
+      },
+      "required": [
+        "valid"
+      ]
+    },
     "ApprovalBy": {
       "description": "Who decided: the person asked, or the standing headless policy.",
       "type": "string",
@@ -2303,6 +2445,21 @@
     "ApprovalId": {
       "description": "Identifies one approval request, so an answer applies to that request\nand no other.",
       "type": "string"
+    },
+    "ApprovalPolicy": {
+      "description": "How a session with nobody to ask answers a request.",
+      "oneOf": [
+        {
+          "description": "Refuse every request.",
+          "type": "string",
+          "const": "never"
+        },
+        {
+          "description": "Grant the narrow capabilities when they are on offer. Never unsandboxed.",
+          "type": "string",
+          "const": "always"
+        }
+      ]
     },
     "AskingAgent": {
       "description": "The agent a permission question comes from.",
@@ -2995,6 +3152,21 @@
           "required": [
             "hosts"
           ]
+        }
+      ]
+    },
+    "OnAsk": {
+      "description": "What becomes of a question when nobody is there to answer it.",
+      "oneOf": [
+        {
+          "description": "It is refused, and the model goes on without what it asked for.",
+          "type": "string",
+          "const": "refuse"
+        },
+        {
+          "description": "It ends the run.",
+          "type": "string",
+          "const": "fail"
         }
       ]
     },

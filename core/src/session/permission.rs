@@ -92,7 +92,7 @@ pub(crate) struct Desk {
 impl Desk {
     /// Whether somebody is there to answer.
     pub(crate) fn attended(&self) -> bool {
-        self.owner.report().asks
+        self.owner.asks_now()
     }
 
     fn next_id(&self) -> PermissionId {

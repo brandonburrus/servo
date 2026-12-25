@@ -183,6 +183,15 @@ impl Permissions {
         self.ends_run.store(true, Ordering::Relaxed);
     }
 
+    /// Refuse such a question from here on, because the run is over.
+    pub(crate) fn release_run(&self) {
+        self.ends_run.store(false, Ordering::Relaxed);
+        *self
+            .unanswered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     pub(crate) fn ends_run(&self) -> bool {
         self.ends_run.load(Ordering::Relaxed)
     }

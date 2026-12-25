@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
@@ -88,6 +89,8 @@ pub(crate) struct Given {
 /// them and with the dispatcher that creates per-call question hosts.
 pub(crate) struct OwnerRequests {
     report: Mutex<ApprovalReport>,
+    /// Whether a run goes on without its owner, who could be asked otherwise.
+    unattended: AtomicBool,
     approvals: Mutex<HashMap<ApprovalId, PendingApproval>>,
     permissions: Mutex<HashMap<PermissionId, PendingPermission>>,
     questions: Mutex<HashMap<QuestionId, PendingQuestion>>,
@@ -118,6 +121,7 @@ impl OwnerRequests {
     pub(crate) fn new(report: ApprovalReport) -> Self {
         Self {
             report: Mutex::new(report),
+            unattended: AtomicBool::new(false),
             approvals: Mutex::default(),
             permissions: Mutex::default(),
             questions: Mutex::default(),
@@ -137,6 +141,16 @@ impl OwnerRequests {
     /// Change who answers approvals, for the requests that come after.
     pub(crate) fn set_report(&self, report: ApprovalReport) {
         *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
+    }
+
+    /// Say whether questions are answered as if nobody were there.
+    pub(crate) fn leave_unattended(&self, unattended: bool) {
+        self.unattended.store(unattended, Ordering::SeqCst);
+    }
+
+    /// Whether somebody answers a question that is asked now.
+    pub(crate) fn asks_now(&self) -> bool {
+        self.report().asks && !self.unattended.load(Ordering::SeqCst)
     }
 
     /// Have the owner told through `attention` that something waits for them.
@@ -329,6 +343,11 @@ impl OwnerRequests {
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(oneshot::Receiver<QuestionReply>, QuestionAttempt)> {
+        if self.unattended.load(Ordering::SeqCst) {
+            return Err(Error::Invalid(
+                "nobody is there to answer a question during this run".to_owned(),
+            ));
+        }
         let (answer, receiver) = oneshot::channel();
         let outcome = Arc::new(Mutex::new(None));
         let mut pending = self.questions();

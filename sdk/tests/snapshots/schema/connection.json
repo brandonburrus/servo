@@ -457,6 +457,36 @@
       ],
       "type": "object"
     },
+    "AnswerResult": {
+      "description": "The checked answer of a run: its value, or why it does not fit.",
+      "properties": {
+        "answer": {
+          "description": "What the model said instead, when it does not fit: empty when it said nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "description": "Why it does not fit.",
+          "items": {
+            "$ref": "#/$defs/AnswerError"
+          },
+          "type": "array"
+        },
+        "valid": {
+          "description": "Whether the answer fits the schema.",
+          "type": "boolean"
+        },
+        "value": {
+          "description": "The answer, when it fits. An answer of `null` is one too."
+        }
+      },
+      "required": [
+        "valid"
+      ],
+      "type": "object"
+    },
     "ApprovalBy": {
       "description": "Who decided: the person asked, or the standing headless policy.",
       "enum": [
@@ -3308,6 +3338,118 @@
           "type": "object"
         },
         {
+          "description": "What a run holds its session to until it ends. After that the session has what its\nconfig says again.",
+          "properties": {
+            "approve": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ApprovalPolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How requests to go past the sandbox are answered, when whoever started the run\nsaid so."
+            },
+            "from": {
+              "description": "What started the run, in the words of whoever did.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "limits": {
+              "$ref": "#/$defs/SpendLimits",
+              "description": "What the session and everything below it may spend."
+            },
+            "max_time_ms": {
+              "description": "How long the run may take, counted from when it began.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "on_ask": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OnAsk"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What becomes of a question. Absent when whoever started the run did not say."
+            },
+            "output_schema": {
+              "additionalProperties": true,
+              "description": "The JSON Schema the answer has to fit.",
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "run.started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/TurnReason"
+            },
+            "result": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnswerResult"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether its answer fits the schema it was given."
+            },
+            "stopped_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StoppedBy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What stopped it, when something did."
+            },
+            "turn_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TurnId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Its last turn. Absent when it had none."
+            },
+            "type": {
+              "const": "run.ended",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "data": true,
             "kind": {
@@ -4238,6 +4380,21 @@
         }
       },
       "type": "object"
+    },
+    "OnAsk": {
+      "description": "What becomes of a question when nobody is there to answer it.",
+      "oneOf": [
+        {
+          "const": "refuse",
+          "description": "It is refused, and the model goes on without what it asked for.",
+          "type": "string"
+        },
+        {
+          "const": "fail",
+          "description": "It ends the run.",
+          "type": "string"
+        }
+      ]
     },
     "Open": {
       "description": "Join the session: the answer is one moment of it, and [`StreamItem`]s follow\nfrom exactly there.",

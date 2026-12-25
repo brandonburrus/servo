@@ -435,7 +435,7 @@ impl ElicitationService {
             }
             _ => {}
         }
-        if !self.approvals.report().asks {
+        if !self.approvals.asks_now() {
             return Resolution::decline("policy", Some("no_owner".to_owned()));
         }
         match request.mode.as_str() {

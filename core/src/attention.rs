@@ -20,7 +20,7 @@ use crate::agents::AgentTable;
 use crate::background::Background;
 use crate::clock::now_ms;
 use crate::events::{Emitter, Fanout};
-use crate::session::OwnerRequests;
+use crate::session::{OwnerRequests, RunAtWork};
 
 /// How often plugins are asked whether they wait for the owner.
 const LOOK: Duration = Duration::from_secs(1);
@@ -213,7 +213,7 @@ impl Attention {
 }
 
 /// A length of time as a person says it: `12s`, `4m 12s`, `1h 04m`.
-fn duration(ms: u64) -> String {
+pub(crate) fn duration(ms: u64) -> String {
     let seconds = ms / 1_000;
     match seconds {
         0..60 => format!("{seconds}s"),
@@ -322,6 +322,16 @@ pub(crate) struct Busy {
     pub(crate) between: u32,
 }
 
+impl Busy {
+    /// The same once the turn that asks is over.
+    pub(crate) fn without_this_turn(self) -> Self {
+        Self {
+            turns: self.turns.saturating_sub(1),
+            ..self
+        }
+    }
+}
+
 /// Follows the work of one session, and says how the session stands.
 #[derive(Clone, Default)]
 pub(crate) struct Watch {
@@ -329,14 +339,28 @@ pub(crate) struct Watch {
     pub(crate) background: Option<Arc<Background>>,
     pub(crate) agents: AgentTable,
     pub(crate) fanout: Option<Arc<Fanout>>,
+    pub(crate) run: RunAtWork,
 }
 
 impl Watch {
-    /// How the session stands.
-    ///
+    /// How the session stands. It is not finished before the end of its run is recorded.
+    pub(crate) fn standing(&self, busy: impl FnOnce() -> Busy) -> Standing {
+        let at_work = self.run.get();
+        let standing = self.standing_beside_run(busy);
+        let (finished, empty) = (standing.finished, standing.empty);
+        standing
+            .with_finished(finished && !at_work)
+            .with_empty(empty && !at_work)
+    }
+
+    /// Whether nothing is at work any more, which is what ends a run.
+    pub(crate) fn quiet(&self, busy: impl FnOnce() -> Busy) -> bool {
+        self.standing_beside_run(busy).finished
+    }
+
     /// `busy` is read last: a wake that fires and an answer that arrives count the turn
     /// they start before they stop being waited for.
-    pub(crate) fn standing(&self, busy: impl FnOnce() -> Busy) -> Standing {
+    fn standing_beside_run(&self, busy: impl FnOnce() -> Busy) -> Standing {
         let waited_for = match &self.background {
             Some(background) => background.has_more_to_say(),
             None => self.agents.live() > 0 || self.agents.has_unread(),
