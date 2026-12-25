@@ -812,6 +812,8 @@ async fn a_message_that_is_taken_too_late_is_kept_to_recall() {
     desk.host.open.comes_to(Ok(()));
     desk.sends("/new");
     unsent(&desk, &["another"]).await;
+    // Should the surface end before the answer.
+    assert!(recalls(&desk).contains(&"left over".to_owned()));
     session.answers("take queue_1", Ok(()));
     let why = "1 message was not sent because another session is open; it is in input history";
     desk.until("a word of it", |desk| said(desk) == [why]).await;
@@ -872,6 +874,45 @@ async fn a_message_that_is_open_when_the_surface_is_ended_is_kept_to_recall() {
         Some("one more")
     );
     assert_eq!(app.input.text(), "a draft");
+}
+
+/// It may be in the session no more, and nobody is left whom it could be opened for.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_is_on_its_way_when_the_surface_ends_is_kept_to_recall() {
+    for answered in [false, true] {
+        let (desk, session) = busy(&["one", "two"]).await;
+        session.sits_on("take queue_1");
+        let shared = Arc::clone(&desk.shared);
+        desk.writes("a draft");
+        edits_first(&desk);
+        desk.until("the call", |_| asked(&session) == ["take queue_1"])
+            .await;
+        desk.signals.raise();
+        if answered {
+            session.answers("take queue_1", Ok(()));
+        }
+        desk.ends().await.expect("it ends");
+        let app = shared.app();
+        let newest = app.history.entries().last();
+        assert_eq!(newest.map(String::as_str), Some("one"), "{answered}");
+        assert_eq!(app.input.text(), "a draft");
+    }
+
+    // What it was changed to is what the person comes back for.
+    let (desk, session) = over(vec!["left over".into()]).await;
+    session.sits_on("take queue_1");
+    let shared = Arc::clone(&desk.shared);
+    edits_first(&desk);
+    desk.draft_is("left over").await;
+    desk.sends(" and more");
+    desk.until("the call", |_| asked(&session) == ["take queue_1"])
+        .await;
+    desk.signals.raise();
+    desk.ends().await.expect("it ends");
+    assert_eq!(
+        shared.app().history.entries(),
+        ["left over", "left over and more"]
+    );
 }
 
 /// What the session says to every message that waits for the provider's key once it is

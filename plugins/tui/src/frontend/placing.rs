@@ -308,7 +308,7 @@ impl Attended<'_> {
         self.reads(stream);
         // What the other session was asked is no answer of this one.
         self.files = Asking::default();
-        self.pressed = None;
+        self.keep_taken();
         self.stopped = false;
         self.monitor.put_away();
         // Closed once the replacement is up, so nothing running is lost to a switch that

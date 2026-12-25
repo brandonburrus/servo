@@ -978,6 +978,8 @@ impl Attended<'_> {
         // surface last, which can be a command that is still at work.
         self.shared.give_back().await;
         self.shared.app().hang_up();
+        // First, for what its message was changed to is kept with the edit.
+        self.keep_taken();
         self.shared.app().keep_edit();
         self.keep_refused();
         let mut unclosed_before = Vec::new();
