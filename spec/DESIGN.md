@@ -569,6 +569,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   message` in `WARN`, the tone the message has in the dock. ` · 2 files` follows
   when it carries some, because they are no part of the text and stay with it. The
   message is not in the dock meanwhile. A typed `!` still turns the border `SHELL`.
+- **Files that came back to the field with a message** are counted on the same edge, as
+  `╭─ Message with 2 files ──╮` with the border in `DIM`.
 - **The border is dim on purpose** outside shell mode so the field recedes, while
   prompt text the surface handles in a special way takes a role of its own: a
   typed leading `/` command is `ACCENT` through its name, a typed mid-prompt `/`
@@ -577,8 +579,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   through the path, and a paste is `PASTE` purple as shown or held. A pasted
   slash, `!` or `@` is plain `PROSE`, and a mid-prompt path or unfinished slash
   word is plain `PROSE`.
-- **The `→` reports what Enter will do**: `DIM` on an empty field, `STEER` blue
-  when the line will start a turn, and `SHELL` orange on a shell line. While a turn
+- **The `→` reports what Enter will do**: `DIM` on a field with neither text nor
+  files, `STEER` blue when the line will start a turn, and `SHELL` orange on a shell line. While a turn
   is running the word for what the line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
   line joins the running turn, `Queue` with a `QUEUED` orange arrow when it waits
   behind it, as `tui.submit_while_running` says. `Ctrl+Enter` and `Enter` both

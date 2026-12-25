@@ -2217,21 +2217,27 @@ impl App {
         if self.input.is_empty() {
             return Action::None;
         }
-        let line = Line {
+        let mut line = Line {
             draft: self.input.draft(),
             alternate,
         };
         if self.shows_in_full(&line) {
             return Action::None;
         }
+        let files = std::mem::take(&mut self.input.files);
         self.input.clear();
+        // A command takes none, so they stay for the words that are sent after it.
+        match line.is_command() {
+            true => self.input.files = files,
+            false => line.draft.files = files,
+        }
         if !self.waiting.takes() {
             // Nothing waits, so whatever is sent from here on they sent themselves.
             self.seen = true;
             self.released = false;
             let action = self.read_line(line);
             // A line handed back to the field was not sent, and its walk goes on.
-            if self.input.is_empty() {
+            if self.input.text().is_empty() {
                 self.history.reset();
             }
             return action;
@@ -2337,11 +2343,13 @@ impl App {
     }
 
     /// What goes to the session for `line`, the line the surface just handed to
-    /// the frontend: the line, and where it names files and skills.
+    /// the frontend: the line, where it names files and skills, and the files it came with.
     ///
     /// Every way of sending a line goes through here, or what it names is lost.
     pub(crate) fn wire(&mut self, line: &str) -> servo_agent_sdk::Input {
-        servo_agent_sdk::Input::new(line).with_expand(std::mem::take(&mut self.expand))
+        servo_agent_sdk::Input::new(line)
+            .with_expand(std::mem::take(&mut self.expand))
+            .with_attachments(self.typed(line).draft.files)
     }
 
     /// The line read last goes to the session as `input`. The ticket is for its answer.
@@ -2367,7 +2375,6 @@ impl App {
     fn enqueue(&mut self, line: Line, input: &servo_agent_sdk::Input) -> Ticket {
         self.put_startup_warnings_away();
         let ticket = self.queue.sent(line, &input.text, input.front);
-        self.queue.carries(ticket, input.attachments.len());
         self.awaits_a_turn();
         ticket
     }

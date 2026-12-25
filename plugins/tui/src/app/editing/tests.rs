@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::{QueuedInput, TurnId, UnsentInput};
+use servo_agent_sdk::{QueuedInput, TurnId, UnsentInput, Withdrawal};
 use tokio::sync::oneshot;
 
 use super::*;
@@ -38,7 +38,7 @@ fn opens(app: &mut App, end: End) {
         true => app.open_left(found),
         false => {
             let input = Input::new(found.text.clone()).with_expand(found.expand.clone());
-            app.queue.withdrawn(&found.id);
+            app.queue.withdrawn(&found.id, Withdrawal::Taken);
             app.open_queued(&found, input, end);
         }
     }

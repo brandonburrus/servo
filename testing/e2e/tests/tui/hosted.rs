@@ -91,5 +91,13 @@ hosted! {
         a_held_line_behind_a_session_command_that_refused_comes_back,
     a_reload_brings_other_commands: reload_and_plugin_work_from_the_surface,
     a_wait_for_the_keychain_is_said: a_turn_blocked_on_the_keychain_says_it_is_waiting,
+    lines_that_wait_for_the_keychain_come_back:
+        lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped,
+    a_line_steers_the_turn: a_line_typed_over_a_running_turn_steers_it_by_default,
+    a_line_waits_behind_the_turn: a_line_typed_over_a_running_turn_queues_when_the_config_says_to,
+    a_line_waits_with_the_other_key: alt_enter_queues_a_line_when_enter_steers,
+    messages_that_wait_are_changed: messages_that_wait_can_be_changed_before_the_model_reads_them,
+    a_message_that_was_not_sent_is_sent_later:
+        a_message_that_waited_at_the_quit_can_be_sent_after_a_resume,
     a_removed_worktree_is_left_for_another_session: the_worktree_servo_was_started_in_can_be_removed,
 }

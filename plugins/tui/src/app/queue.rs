@@ -16,9 +16,19 @@ impl Conversation {
         }
     }
 
+    /// Whether the session has not said yet what becomes of a line from here.
+    pub(crate) fn is_undecided(&self) -> bool {
+        self.queue.is_undecided(self.turn.as_ref())
+    }
+
+    /// Whether a turn runs or is still to come, as far as anything was heard of it.
+    pub(crate) fn is_owed_a_turn(&self) -> bool {
+        self.turn.is_some() || self.queue.owes()
+    }
+
     /// The message `id` will not be sent. A turn that was owed only for it is not any more.
     pub(super) fn withdrawn(&mut self, id: &QueueId, why: Withdrawal) {
-        let said = self.queue.withdrawn(id);
+        let said = self.queue.withdrawn(id, why);
         // Of the others the reason is told next, on the line itself.
         if let Some(said) = said
             && matches!(why, Withdrawal::Taken | Withdrawal::Dropped)
@@ -73,7 +83,7 @@ impl App {
         for returned in &returned {
             self.take_back_the_echo(returned);
         }
-        let had_files = returned.iter().any(|returned| returned.files > 0);
+        let had_files = returned.iter().any(|returned| returned.had_files);
         self.give_back_because(returned.into_iter().map(|returned| returned.line), why);
         if had_files {
             self.warning(

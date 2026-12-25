@@ -10,21 +10,28 @@
 //! message was the one from here. Until then the first message that says the same is taken for
 //! it, and the line is hidden and not forgotten: an answer that names another turn brings it
 //! back.
+//!
+//! A line that the session took is kept until a turn reads it ([`taken`]).
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use servo_agent_sdk::{Delivery, QueueId, QueuedInput, TurnId, UnsentInput, display_safe};
+use servo_agent_sdk::{
+    Delivery, QueueId, QueuedInput, TurnId, TurnReason, UnsentInput, Withdrawal, display_safe,
+};
 
 use crate::app::{accepted, skill_turns};
 use crate::held::Line;
+use taken::{Taken, TakenLine};
+
+mod taken;
 
 /// Names a line that was sent from here, for the answer to it. The one that was sent first is
 /// the least of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Ticket(u64);
 
-/// A line that the session did not take.
+/// A line that the session did not take, or that no turn read.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Returned {
     pub(crate) ticket: Ticket,
@@ -32,8 +39,8 @@ pub(crate) struct Returned {
     pub(crate) line: Line,
     /// What the session was sent for it.
     pub(crate) says: String,
-    /// How many files went with it, which are nowhere any more.
-    pub(crate) files: usize,
+    /// Whether files went with it that only the session had.
+    pub(crate) had_files: bool,
 }
 
 /// An end of what waits, as the keys go through it: what was never sent is before what is
@@ -131,7 +138,8 @@ struct Sent {
     line: Line,
     /// What the session was sent for it, which for a command is not what was typed.
     says: String,
-    files: usize,
+    /// Whether files go with it that only the session has.
+    has_files: bool,
     steering: bool,
     front: bool,
     /// The message it is, when that was never sent until now.
@@ -139,6 +147,8 @@ struct Sent {
     /// The turn that the session answered will read it.
     turn: Option<TurnId>,
     hidden: Option<Hidden>,
+    /// The message in the list that is taken for it.
+    met: Option<QueueId>,
 }
 
 /// Why a line that was sent is not shown, though the session has not answered for it.
@@ -175,6 +185,9 @@ pub(crate) struct Queue {
     /// What left the list since a turn last began, whose turns are not those of a line
     /// from here.
     left: Vec<Waiting>,
+    taken: Taken,
+    /// Whether the session named the message of which it says next that it was refused.
+    named: bool,
     /// What a message said that will not be sent, until the reason is told.
     withdrawn: Option<String>,
     /// The turn that ended last. What it did not read runs next, and the session lists it
@@ -194,6 +207,7 @@ impl Queue {
         let is_listed = |id: &QueueId| queue.iter().any(|waits| waits.id == *id);
         self.lines.retain(|id, _| is_listed(id));
         self.mine.retain(is_listed);
+        self.taken.listed(&queue);
         let gone = before
             .into_iter()
             .filter(|known| !is_listed(&known.input.id));
@@ -221,10 +235,38 @@ impl Queue {
             let line = sent.line.draft.text.clone();
             self.lines.insert(waits.id.clone(), line);
         }
-        match sent.turn {
-            Some(_) => drop(self.sent.remove(at)),
+        sent.met = Some(waits.id.clone());
+        match sent.turn.clone() {
+            Some(turn) => self.takes(at, turn),
             None => sent.hidden = Some(Hidden::As(waits.turn_id.clone())),
         }
+    }
+
+    /// The session's own word is there for the line at `at`, which `turn` is to read.
+    fn takes(&mut self, at: usize, turn: TurnId) {
+        let sent = self.sent.remove(at);
+        self.taken.keep(TakenLine {
+            turn,
+            steering: sent.steering,
+            id: sent.met.clone(),
+            line: sent.returned(),
+        });
+    }
+
+    /// A turn read the message `id`, which is the one it begins with unless it was `steered`.
+    pub(crate) fn heard(&mut self, id: Option<QueueId>, steered: bool) {
+        self.taken.read(id, steered);
+    }
+
+    /// The lines from here that no turn read, and how the one that was to read each ended.
+    pub(crate) fn unread(&mut self) -> Vec<(Returned, TurnReason)> {
+        self.taken.unread()
+    }
+
+    /// Some of what the session said was not heard, so what became of the lines from here is
+    /// not known.
+    pub(crate) fn missed_some(&mut self) {
+        self.taken.missed_some();
     }
 
     /// `line` is on its way to the session, which reads `says` for it as a turn of its own:
@@ -233,18 +275,12 @@ impl Queue {
         self.sends(line, says.to_owned(), false, front)
     }
 
-    /// `files` of them go with the line of `ticket`.
-    pub(crate) fn carries(&mut self, ticket: Ticket, files: usize) {
-        if let Some(sent) = self.sent.iter_mut().find(|sent| sent.ticket == ticket) {
-            sent.files = files;
-        }
-    }
-
-    /// The unsent message `id`, which is shown as `line`, is on its way to the session.
-    pub(crate) fn sent_after_all(&mut self, id: QueueId, line: Line, says: &str) -> Ticket {
-        let ticket = self.sends(line, says.to_owned(), false, false);
+    /// The unsent message `found`, which is shown as `line`, is on its way to the session.
+    pub(crate) fn sent_after_all(&mut self, found: &Found, line: Line) -> Ticket {
+        let ticket = self.sends(line, found.text.clone(), false, false);
         if let Some(sent) = self.sent.last_mut() {
-            sent.unsent = Some(id);
+            sent.unsent = Some(found.id.clone());
+            sent.has_files = found.files > 0;
         }
         ticket
     }
@@ -256,18 +292,22 @@ impl Queue {
     }
 
     fn sends(&mut self, line: Line, says: String, steering: bool, front: bool) -> Ticket {
+        if !self.is_owed_an_answer() {
+            self.taken.forget();
+        }
         let ticket = Ticket(self.tickets);
         self.tickets += 1;
         self.sent.push(Sent {
             ticket,
             line,
             says,
-            files: 0,
+            has_files: false,
             steering,
             front,
             unsent: None,
             turn: None,
             hidden: None,
+            met: None,
         });
         ticket
     }
@@ -298,9 +338,14 @@ impl Queue {
         sent.steering = steering;
         sent.turn = Some(turn.clone());
         sent.hidden = None;
-        let listed = self.waiting.iter().any(|known| sent.is(&known.input));
-        if taken_for_it || listed || (begun && !steering) {
-            self.sent.remove(at);
+        let listed = self.waiting.iter().find(|known| sent.is(&known.input));
+        if let Some(listed) = listed {
+            sent.met = Some(listed.input.id.clone());
+        } else if !taken_for_it {
+            sent.met = None;
+        }
+        if taken_for_it || listed.is_some() || (begun && !steering) {
+            self.takes(at, turn.clone());
         }
         Some(typed)
     }
@@ -308,17 +353,21 @@ impl Queue {
     /// Take back the line of `ticket`, which the session did not take.
     pub(crate) fn taken_back(&mut self, ticket: Ticket) -> Option<Returned> {
         let at = self.sent.iter().position(|sent| sent.ticket == ticket)?;
-        let sent = self.sent.remove(at);
-        Some(Returned {
-            ticket,
-            line: sent.line,
-            says: sent.says,
-            files: sent.files,
-        })
+        Some(self.sent.remove(at).returned())
     }
 
-    /// Whether the session has not said yet what becomes of a line from here.
-    pub(crate) fn is_owed_an_answer(&self) -> bool {
+    /// Whether the session has not said yet what becomes of a line from here: it has not
+    /// answered for it, or `turn`, the one that runs, has not read it. With none running it
+    /// is that of the one that begins next.
+    pub(crate) fn is_undecided(&self, turn: Option<&TurnId>) -> bool {
+        let is_next = |reads: &TurnId| turn.is_none_or(|turn| turn == reads);
+        let answered = self.sent.iter().filter(|sent| !sent.steering);
+        let answered = answered.filter_map(|sent| sent.turn.as_ref());
+        let mut turns = answered.chain(self.taken.opens());
+        self.is_owed_an_answer() || turns.any(is_next)
+    }
+
+    fn is_owed_an_answer(&self) -> bool {
         self.sent.iter().any(|sent| sent.turn.is_none())
     }
 
@@ -330,10 +379,14 @@ impl Queue {
         let opens = |waits: &Waiting| !waits.input.steering && waits.input.turn_id == *turn;
         let known = left.iter().chain(&self.waiting).any(opens);
         self.waiting.retain(|waits| !opens(waits));
-        let sent = self.sent.len();
-        self.sent
-            .retain(|sent| sent.steering || sent.turn.as_ref() != Some(turn));
-        if known || self.sent.len() != sent {
+        let opens = |sent: &Sent| !sent.steering && sent.turn.as_ref() == Some(turn);
+        let sent = self.sent.iter().position(opens);
+        if let Some(at) = sent {
+            self.takes(at, turn.clone());
+        }
+        self.taken.begun(turn);
+        self.named = false;
+        if known || sent.is_some() {
             return;
         }
         let mut unanswered = self.sent.iter_mut();
@@ -344,8 +397,10 @@ impl Queue {
         }
     }
 
-    /// `turn` ended, so what it did not read runs next, in the order it was typed.
-    pub(crate) fn over(&mut self, turn: &TurnId) {
+    /// `turn` ended for `reason`, so what it did not read runs next, in the order it was
+    /// typed. Only the message that it was to begin with does not.
+    pub(crate) fn over(&mut self, turn: &TurnId, reason: TurnReason) {
+        self.taken.over(turn, reason);
         for sent in &mut self.sent {
             if sent.steering && sent.turn.as_ref() == Some(turn) {
                 (sent.steering, sent.front, sent.turn) = (false, true, None);
@@ -365,8 +420,11 @@ impl Queue {
         }
     }
 
-    /// A hook refused what `turn` was to read next.
+    /// What `turn` was to read next was refused.
     pub(crate) fn refused(&mut self, turn: &TurnId) {
+        if std::mem::take(&mut self.named) {
+            return;
+        }
         if let Some(at) = self.sent.iter().position(|sent| sent.steers(turn)) {
             self.sent.remove(at);
         }
@@ -374,7 +432,9 @@ impl Queue {
 
     /// The message `id` will not be sent. The session says so before it lists the others.
     /// Answers what it said when it was sent from here.
-    pub(crate) fn withdrawn(&mut self, id: &QueueId) -> Option<String> {
+    pub(crate) fn withdrawn(&mut self, id: &QueueId, why: Withdrawal) -> Option<String> {
+        self.named = why == Withdrawal::Refused;
+        self.taken.withdrawn(id, why);
         self.unsent.retain(|left| left.input.id != *id);
         let is = |waits: &Waiting| waits.input.id == *id;
         if let Some(at) = self.waiting.iter().position(is) {
@@ -386,8 +446,10 @@ impl Queue {
     }
 
     /// What the message said that will not be sent, of which the reason is being told: the one
-    /// that was withdrawn, or else the oldest that waits for `turn`, or for one to begin.
+    /// that was withdrawn, or else the oldest that waits for `turn`, or for one to begin. Its
+    /// line stays where it is, so it is not given back.
     pub(crate) fn taken_off(&mut self, turn: Option<&TurnId>) -> Option<String> {
+        self.taken.stays(turn.is_none());
         self.withdrawn.take().or_else(|| {
             let oldest = match turn {
                 Some(turn) => self.sent.iter().find(|sent| sent.steers(turn)),
@@ -399,6 +461,9 @@ impl Queue {
 
     /// The session is at rest. What it lists is its own to give up.
     pub(crate) fn give_up(&mut self) {
+        let waiting = &self.waiting;
+        self.taken
+            .give_up(|id| waiting.iter().any(|waits| waits.input.id == *id));
         self.sent.retain(|sent| sent.turn.is_none());
         for sent in &mut self.sent {
             sent.hidden = Some(Hidden::GivenUp);
@@ -485,6 +550,15 @@ impl Queue {
 }
 
 impl Sent {
+    fn returned(self) -> Returned {
+        Returned {
+            ticket: self.ticket,
+            line: self.line,
+            says: self.says,
+            had_files: self.has_files,
+        }
+    }
+
     fn shown(&self) -> &str {
         &self.line.draft.text
     }

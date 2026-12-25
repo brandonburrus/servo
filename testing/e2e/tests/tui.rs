@@ -3094,6 +3094,10 @@ fn a_budget_reaches_an_open_session_with_a_reload() {
     surface.wait_for(SETTLED);
     surface.type_at("go on\r");
     surface.wait_for("budget reached: 3 of 3 requests");
+    // The model never had it, so it is the person's to send again or to drop.
+    surface.wait_for("\u{2502} go on");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("\u{2502} go on");
     surface.wait_for(SETTLED);
 
     limit(4);
@@ -3444,7 +3448,8 @@ fn a_turn_behind_the_keychain_prompt_of_another_servo_says_it_is_waiting() {
 }
 
 /// The surface still reads keys while the keychain is locked: what is typed shows in
-/// the field, and Ctrl-C stops the turn without a request being made.
+/// the field, and Ctrl-C stops the turn without a request being made. The message comes
+/// back ahead of what was typed.
 #[test]
 fn a_turn_blocked_on_the_keychain_can_be_stopped() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
@@ -3462,9 +3467,20 @@ fn a_turn_blocked_on_the_keychain_can_be_stopped() {
     surface.type_at("\u{3}it");
     surface.wait_for("/quit");
 
+    surface.wait_for("\u{2502} hello");
+    let shown = surface.screen.text();
+    let row = |line: &str| shown.lines().position(|row| row.contains(line));
+    assert_eq!(
+        row("\u{2502} /quit"),
+        row("\u{2502} hello").map(|row| row + 1)
+    );
+
     unlock(&backend);
     surface.wait_until_gone(KEYCHAIN_WAIT);
-    surface.type_at("\r");
+    surface.wait_until_idle();
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("\u{2502} hello");
+    surface.type_at("/quit\r");
     surface.wait_for_exit();
     assert_eq!(mock.received(), 0, "a stopped turn asks nothing");
 }
@@ -3487,14 +3503,15 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
     surface.wait_for("Steering Messages");
 
     surface.type_at("\u{3}");
-    surface.wait_for("2 messages were not sent because you asked to stop");
+    surface.wait_for("3 messages were not sent because you asked to stop");
     surface.wait_until_gone("Queued Messages");
     let shown = surface.screen.text();
     assert_eq!(shown.matches("not sent").count(), 1, "{shown}");
     let row = |line: &str| shown.lines().position(|row| row.contains(line));
-    let queued = row("\u{2502} queued words").expect("it is back in the prompt");
-    assert_eq!(row("\u{2502} steered words"), Some(queued + 1), "{shown}");
-    let log = session_log(scratch.path());
+    let first = row("\u{2502} hello").expect("it is back in the prompt");
+    assert_eq!(row("\u{2502} queued words"), Some(first + 1), "{shown}");
+    assert_eq!(row("\u{2502} steered words"), Some(first + 2), "{shown}");
+    let log = session_log_with_children(scratch.path());
     assert!(!log.contains("words"), "{log}");
 
     unlock(&backend);
@@ -3503,7 +3520,7 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
     surface.wait_until_idle();
     assert_eq!(
         last_message(&mock.requests()[0]).1,
-        "queued words\nsteered words"
+        "hello\nqueued words\nsteered words"
     );
     assert_eq!(mock.received(), 1);
     surface.type_at("/quit\r");

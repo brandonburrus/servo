@@ -136,6 +136,8 @@ pub(crate) struct View<'a> {
     /// Lines that were still waiting when the session was last open, and that nothing
     /// sends until the person does.
     pub(crate) unsent: Vec<&'a str>,
+    /// How many files go with what is in the prompt.
+    pub(crate) files: usize,
     /// The message that waits and is open in the prompt, when one is.
     pub(crate) open: Option<Open>,
     /// The end that has a waiting message to open, when one does.
@@ -329,6 +331,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .collect(),
             steering: app.queue.steering(),
             unsent: app.queue.unsent(app.open_unsent()),
+            files: app.input.files.len(),
             open: app.open_message(),
             opens: app.queue.opens(),
             submit_while_running: app.submit_while_running,
@@ -3092,6 +3095,10 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     drawn.push(match view.open {
         _ if view.menu.is_some() => crate::menu::seam(width, view.palette),
         Some(open) => list::titled_edge('╭', '╮', width, &open_title(open), border),
+        None if view.files > 0 => {
+            let title = format!("Message with {}", counted_files(view.files));
+            list::titled_edge('╭', '╮', width, &title, border)
+        }
         None => field_edge('╭', '╮', width, border),
     });
     for index in 0..rows {
@@ -3176,8 +3183,14 @@ fn open_title(open: Open) -> String {
     };
     match open.files {
         0 => what.to_owned(),
-        1 => format!("{what} · 1 file"),
-        files => format!("{what} · {files} files"),
+        files => format!("{what} · {}", counted_files(files)),
+    }
+}
+
+fn counted_files(files: usize) -> String {
+    match files {
+        1 => "1 file".to_owned(),
+        files => format!("{files} files"),
     }
 }
 
@@ -3211,7 +3224,7 @@ fn send(view: &View<'_>) -> Arrow {
         Some(_) if view.status.busy() => return does(Role::Queued, "Queue"),
         _ => {}
     }
-    if view.prompt.is_empty() {
+    if view.prompt.is_empty() && view.files == 0 {
         return Arrow {
             style: view.palette.style(Role::Dim),
             word: None,
