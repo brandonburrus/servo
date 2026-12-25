@@ -201,12 +201,12 @@ fn a_skill_that_came_after_the_terminal_looked_is_not_opened_by_the_host() {
         says("The last answer."),
     ]);
     let project = project(&home);
-    let trusted = harness::command(home.path(), &mock.base_url())
+    let grant = harness::command(home.path(), &mock.base_url())
         .current_dir(&project)
         .args(["trust", "grant"])
         .output()
         .expect("it runs");
-    assert!(trusted.status.success(), "{trusted:?}");
+    assert!(grant.status.success(), "{grant:?}");
     let id = saved_in(&project, &home, &mock);
     let asked = mock.requests()[0].to_string();
     assert!(asked.contains("What the project knows."), "{asked}");

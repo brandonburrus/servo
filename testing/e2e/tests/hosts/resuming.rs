@@ -22,8 +22,8 @@ fn folders(home: &Home) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(here.join(".git")).expect("a checkout");
     std::fs::create_dir_all(here.join("below")).expect("a folder");
     std::fs::create_dir_all(&elsewhere).expect("a folder");
-    let trusted = home.servo_at(&here, &answers(&[]), &["trust", "grant"]);
-    assert!(trusted.status.success(), "{trusted:?}");
+    let grant = home.servo_at(&here, &answers(&[]), &["trust", "grant"]);
+    assert!(grant.status.success(), "{grant:?}");
     (here, elsewhere)
 }
 
