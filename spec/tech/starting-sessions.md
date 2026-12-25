@@ -43,7 +43,8 @@ same session, and take the same flags. `resume` is the documented name, and `att
 - **On plain `servo`** the word after `-r` is always the session, since no command can follow it. It is
   an ID, the start of one, or words from a title, matched as `/resume` matches them and in the same
   sessions: those of the repository with all of its worktrees. Words that fit several exit `2` and list
-  them with their folders, and words that fit none exit `2`.
+  up to 10 of them with their folders and count the rest. Words that fit none exit `2`, and so does an empty value,
+  which is a variable that was not set.
 - **On `servo run`** the word after `-r` may be the task, so the number of words decides:
 
 | Typed | Session | Task |
@@ -58,7 +59,8 @@ same session, and take the same flags. `resume` is the documented name, and `att
 - **The last row is a guard.** With a `-r` that has no `=`, a single word that looks like an ID is refused
   with exit code `2`. Otherwise it would be sent to the model as a prompt. It looks like one when it
   starts with `01`, has six characters or more, and has only the letters and digits that IDs use, in
-  either case. Without `-r`, or with `-r=ID`, nothing is checked.
+  either case. Without `-r`, or with `-r=ID`, nothing is checked. The hint says how to send such a word anyway: pipe it to
+  `servo run -r -`.
 - **Titles are not matched on `servo run`**, so a script never continues a session by a guess.
 - **`--permissions`, `-m`, and `--effort` apply to the resumed session**, and are stored with it as
   `servo run` does. `--worktree` is refused, since a session keeps its folder.

@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 
+- [Starting and resuming](tech/starting-sessions.md#resuming): how many matching titles are listed, an empty session, and how to
+  send a word that looks like an ID.
 - Dropped a `servo skill add` command: `npx skills` already installs into folders that Servo reads.
 - The owner compared Servo's commands with those of six other agents and approved thirteen additions:
   [further start options](tech/starting-sessions.md#further-options) (`F172`, [ADR-0093](adr/0093-a-run-can-be-trusted-without-saving-it.md)), `config ls --resolved`,
