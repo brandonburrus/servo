@@ -6,6 +6,10 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+mod notice;
+
+pub use notice::{OwnerNotice, OwnerNotices};
+
 /// Why a session wants its owner's attention.
 ///
 /// A surface ignores a kind it does not know, so a new one never breaks an older reader.
