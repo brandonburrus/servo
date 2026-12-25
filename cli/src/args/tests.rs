@@ -1956,7 +1956,7 @@ fn run_help_names_every_exit_code_a_run_can_give() {
         "1 on a model or tool failure",
         "2 on a usage or config problem",
         "3 when interrupted",
-        "4 when a budget limit stopped the turn",
+        "4 when a budget or time limit stopped it",
         "6 when the answer does not fit --output-schema",
     ] {
         assert!(

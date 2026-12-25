@@ -2868,8 +2868,7 @@ Options:
                         needs permission (default: permissions.mode, else all)
       --on-ask ACTION   When a command needs permission, which nobody can give
                         here: `refuse` it and go on (the default), or `fail` the
-                        run at the first one. With --detach also `wait` for you;
-                        the default there is session.on_ask_detached
+                        run at the first one
 
 The answer goes on stdout and progress on stderr. Commands refused for want of
 permission are listed on stderr at the end. Exits 0 when the turn completed, 1
