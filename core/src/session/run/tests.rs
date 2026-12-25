@@ -381,6 +381,56 @@ async fn a_run_is_stopped_with_its_agents_when_its_time_is_up() {
     in_state(&agent, AgentState::Stopped).await;
 }
 
+/// Start a job of the session that runs `line`.
+async fn job(top: &Top, id: &str, line: &str) {
+    let background = top.session.background().expect("jobs");
+    let argv = ["/bin/sh", "-c", line].map(str::to_owned);
+    let started = background.start(id, &argv, &top.world.cwd()).await;
+    started.expect("a job");
+}
+
+/// Have the session take a turn once its job `id` is over.
+async fn wakes(top: &Top, id: &str) {
+    let background = top.session.background().expect("jobs");
+    let armed = background.wake(BackgroundWake::Job(id.to_owned())).await;
+    armed.expect("armed");
+}
+
+async fn until_no_job_runs(top: &Top) {
+    let background = top.session.background().expect("jobs");
+    eventually(|| background.active_ids().is_empty().then_some(())).await;
+}
+
+/// No limit holds a job, and one that goes on keeps the process of the session.
+#[tokio::test]
+async fn a_run_is_stopped_with_its_jobs_when_its_time_is_up() {
+    let top = running(RunTerms::default().with_max_time_ms(Some(1_000))).await;
+    job(&top, "1", "sleep 600").await;
+    send(&top, "hold:b").await;
+    until_finished(&top).await;
+    assert_eq!(reasons(&top), [TurnReason::Stopped]);
+    until_no_job_runs(&top).await;
+}
+
+/// What it would say to the model is nothing to spend more on. A person can go on after it,
+/// with jobs too.
+#[tokio::test]
+async fn a_job_that_a_time_limit_stops_does_not_wake_the_session_and_a_later_one_does() {
+    let top = running(RunTerms::default().with_max_time_ms(Some(1_000))).await;
+    job(&top, "1", "sleep 600").await;
+    wakes(&top, "1").await;
+    say(&top, "one").await;
+    until_no_job_runs(&top).await;
+    assert_eq!(reasons(&top), [TurnReason::Stopped]);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(turns(&top).len(), 1);
+
+    say(&top, "two").await;
+    job(&top, "2", "sleep 0.1").await;
+    wakes(&top, "2").await;
+    eventually(|| (turns(&top).len() == 3).then_some(())).await;
+}
+
 /// The time also passes between turns, and while no process has the session.
 #[tokio::test(start_paused = true)]
 async fn the_time_of_a_run_is_counted_from_when_it_began() {
