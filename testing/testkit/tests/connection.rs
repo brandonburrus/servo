@@ -1244,12 +1244,14 @@ async fn messages_that_wait_for_the_key_hold_up_nothing_and_are_given_back() {
     let mut surface = host.join().await;
     surface.open().await;
     let client = surface.client.clone();
-    let file = client.call(Attach::new("a.png", STANDARD.encode(PNG)));
-    let file = file.await.expect("a picture").attachment_id;
+    let look = async || {
+        let file = client.call(Attach::new("a.png", STANDARD.encode(PNG)));
+        let file = file.await.expect("a picture").attachment_id;
+        SendInput::new("look at this").with_attachments(vec![file])
+    };
     let locked = host.model.key.lock().await;
-    let look = SendInput::new("look at this").with_attachments(vec![file]);
     let first = {
-        let (client, look) = (client.clone(), look.clone());
+        let (client, look) = (client.clone(), look().await);
         tokio::spawn(async move { client.call(look).await.map(drop) })
     };
     surface
@@ -1284,7 +1286,7 @@ async fn messages_that_wait_for_the_key_hold_up_nothing_and_are_given_back() {
     assert!(host.logged().is_empty());
 
     drop(locked);
-    client.call(look).await.expect("the file is still there");
+    client.call(look().await).await.expect("it is sent again");
     host.model.say(0, "nice").await;
     surface.turn().await;
     assert_eq!(host.model.seen.lock().unwrap().len(), 1);

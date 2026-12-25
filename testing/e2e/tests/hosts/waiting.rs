@@ -103,7 +103,8 @@ fn a_wait_gives_up_at_its_time_and_ends_with_a_session_that_is_stopped() {
     let (mut terminal, host) = answered(&home, &mock, home.path());
     let id = host.session.as_str();
     terminal.type_at("take your time\r");
-    eventually("it works", || home.host().state == HostState::Working);
+    // What its file says can still be of the turn before.
+    eventually("the model is asked", || mock.requests().len() == 2);
 
     let started = Instant::now();
     let args = ["session", "wait", id, "--timeout", "1", "--json"];

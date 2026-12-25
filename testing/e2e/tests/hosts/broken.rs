@@ -24,8 +24,17 @@ fn on_a_full_disk(home: &Home, mock: &Mock, host: &HostRecord, kib: usize) -> Te
         "resume",
         host.session.as_str(),
     ];
-    // Bash counts in KiB, and not every other shell does.
-    Terminal::of(Path::new("/bin/bash"), home.path(), mock, &args, |_| {})
+    // Bash counts in KiB, and not every other shell does. The copy of the program that a host
+    // runs from would be over the limit as well.
+    Terminal::of(
+        Path::new("/bin/bash"),
+        home.path(),
+        mock,
+        &args,
+        |command| {
+            command.env_remove("FIXTURE_COPIES");
+        },
+    )
 }
 
 /// The session ends, because it would keep nothing more of what is done in it. Everybody who
