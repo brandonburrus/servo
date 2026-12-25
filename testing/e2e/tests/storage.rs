@@ -4,9 +4,10 @@
 
 use std::path::Path;
 use std::process::Output;
+use std::time::Duration;
 
 use serde_json::Value;
-use servo_agent_e2e::common::agents::{Workspace, runs, says};
+use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, says, wait_until};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -158,4 +159,62 @@ fn a_project_cannot_set_what_is_removed() {
     let output = servo(&work, &mock, false, &["run", "hello"]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(err(&output).contains("session.storage"), "{output:?}");
+}
+
+/// Press `key` in a list, once it has been up for the half second in which it takes no
+/// answer.
+fn choose(terminal: &mut Terminal, key: &str) {
+    std::thread::sleep(Duration::from_millis(800));
+    terminal.press(key);
+}
+
+/// In the terminal, `/storage` trims the session picked from its list once the person says
+/// so, and `/sessions keep` protects the one on screen, which is open.
+#[test]
+fn the_terminal_shows_trims_and_keeps() {
+    let work = Workspace::new();
+    let mock = Mock::start(vec![runs(WORK), says("counted"), says("hello there")]);
+    worked(servo(&work, &mock, false, &["run", "count to a lot"]));
+    let old = work.session_of("count to a lot");
+    let sessions = work.home.join("sessions");
+    let spill = sessions.join(&old).join("outputs/bash-1.txt");
+    age(&work, &sessions.join(&old));
+
+    let mut command = work.command(&mock);
+    // The cleanup at the start would leave nothing to trim by hand.
+    command.args(["-c", "session.storage.over_limit=warn"]);
+    let mut terminal = Terminal::start(&command);
+    terminal.wait_for("mock/scenario");
+    terminal.enter("say hello");
+    terminal.wait_for("hello there");
+    let here = work.session_of("say hello");
+
+    terminal.enter("/storage");
+    terminal.wait_for("The largest sessions");
+    let shown = terminal.text();
+    assert!(shown.contains("count to a lot"), "{shown}");
+    assert!(shown.contains("can be removed"), "{shown}");
+    choose(&mut terminal, "\r");
+    terminal.wait_for("Trim it");
+    choose(&mut terminal, "j");
+    choose(&mut terminal, "\r");
+    terminal.wait_for("cannot be brought back");
+    assert!(text(&spill).lines().count() > 1, "nothing went yet");
+    choose(&mut terminal, "j");
+    choose(&mut terminal, "\r");
+    terminal.wait_for("Freed ");
+    assert_eq!(text(&spill), "Servo removed this to free disk space.\n");
+
+    terminal.enter("/sessions keep");
+    terminal.wait_for("Kept: nothing is removed from this session");
+    let record = sessions.join(&here).join("storage.json");
+    let kept = || text(&record).contains("\"kept\":true");
+    wait_until("the session is kept", kept);
+    terminal.enter("/sessions keep off");
+    terminal.wait_for("No longer kept");
+    assert!(!kept(), "{}", text(&record));
+}
+
+fn text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
 }

@@ -27,6 +27,7 @@ use crate::list;
 use crate::seen;
 use crate::view::{MARK, plain_feedback};
 use permissions::Permissions;
+use storage::{Sessions, Storage};
 
 /// The commands this surface contributes, in the order `/help` lists them.
 pub(crate) fn builtins() -> Vec<Arc<SlashCommandEntry>> {
@@ -43,6 +44,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashComma
         ordinary(Resume),
         ordinary(Fork),
         ordinary(Rename),
+        ordinary(Sessions),
         ordinary(Copy),
         ordinary(Model),
         ordinary(SystemPrompt),
@@ -51,6 +53,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashComma
         ordinary(Plugin),
         ordinary(Permissions),
         ordinary(Sandbox),
+        ordinary(Storage),
         ordinary(Themes),
         ordinary(Keybinds),
         ordinary(Config),
@@ -116,11 +119,12 @@ impl SlashCommand for Help {
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and quit at
 /// the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 27] = [
+const LISTED: [&str; 29] = [
     "new",
     "resume",
     "fork",
     "rename",
+    "sessions",
     "copy",
     "model",
     "effort",
@@ -137,6 +141,7 @@ const LISTED: [&str; 27] = [
     "sandbox",
     "system-prompt",
     "inspect",
+    "storage",
     "theme",
     "keybinds",
     "config",
@@ -2811,6 +2816,7 @@ fn say_warnings(services: &dyn FrontendServices, warnings: &[servo_agent_sdk::Wa
 }
 
 mod permissions;
+mod storage;
 
 #[cfg(test)]
 pub(crate) mod tests;
