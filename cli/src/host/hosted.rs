@@ -81,6 +81,22 @@ impl Hosted {
             .any(|session| session.id() == *id && !session.activity().ended)
     }
 
+    /// Go to the folder of a session that is open here if a command in a host removed the one
+    /// this process stands in, from which it could read no config and open no session.
+    fn leave_removed_folder(&self) {
+        if std::env::current_dir().is_ok() {
+            return;
+        }
+        let open = self.open();
+        let mut folders = open
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter_map(|session| session.cwd());
+        if let Some(folder) = folders.find(|folder| folder.is_dir()) {
+            let _ = std::env::set_current_dir(folder);
+        }
+    }
+
     /// What was opened here as `session`. Another terminal has a handle with the same ID.
     fn remote(&self, session: &Arc<dyn SessionHandle>) -> Result<Arc<RemoteSession>> {
         let wanted = Arc::as_ptr(session).cast::<()>();
@@ -133,7 +149,9 @@ impl Sessions for Hosted {
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
-        self.remote(&session)?.stop().await
+        let closed = self.remote(&session)?.stop().await;
+        self.leave_removed_folder();
+        closed
     }
 
     async fn leave(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {

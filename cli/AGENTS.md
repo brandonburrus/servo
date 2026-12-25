@@ -40,6 +40,9 @@ each surface does is in `spec/tech/surfaces.md`.
   terminal's own process would say (`SessionSurfaces`) is of no session, so commands,
   statuses, and decorations come from the `RemoteSession`. Only the commands marked
   `for_surface` stay the terminal's, first in the list, so that a name both have is its own.
+- **A host stands in its session's folder, a terminal where it was started.** So what a
+  command in a host does to its process's folder says nothing about the terminal's, which
+  `Hosted::close` moves out of one that is gone.
 - **The first host is handed the terminal's walk** (`Manager::startup_walk`, `after_walk`).
   It says where trust files were and is good for that one start, so nothing may keep it:
   a later open or reload in a host walks the project itself.

@@ -125,6 +125,11 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         return Ok(Some(Answer::Locked));
     };
     let session = Arc::clone(&opened.session);
+    // Its commands resolve paths and read the config from where they run. The folder the
+    // terminal was started in can be another one, and can be removed.
+    if let Some(folder) = session.cwd() {
+        let _ = std::env::set_current_dir(folder);
+    }
     let served = announce(&home, program.path(), &manager, opened).await;
     let ended = match served {
         Ok(listener) => {

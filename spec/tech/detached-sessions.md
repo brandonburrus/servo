@@ -388,7 +388,9 @@ session's lock.
    client gives up. The time until the host runs is not part of that, and has 60 seconds of its own:
    macOS looks at a program that it has not run before, which took 0.6 seconds for a new copy of a
    release build and up to 2 on a busy machine.
-2. The host takes the session's lock itself, binds its socket, publishes its file, and says ready.
+2. The host takes the session's lock itself, goes to the session's folder, binds its socket, publishes
+   its file, and says ready. A terminal stays in the folder it was started in, and goes to its session's
+   when a command such as `/worktree rm` has removed that one.
 3. "Locked" means that another host is starting, is ending, or is not a host at all. The client keeps
    looking at the file and the lock for up to 10 seconds: it attaches when a file appears, and starts
    again when the lock is free. In trials all 35 pairs of clients that opened one session together
