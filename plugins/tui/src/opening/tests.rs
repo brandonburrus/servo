@@ -8,15 +8,15 @@ use futures::StreamExt;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    CommandLevel, CommittedPayload, CreateOpts, Event, FrontendHost, ListFilter, Listing,
-    NoticeKind, Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
+    CommandLevel, CommittedPayload, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind,
+    Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
     SlashCommand,
 };
 use tokio::sync::Notify;
 
 use super::*;
-use crate::agents::fake::{FakeTree, event};
+use crate::agents::fake::FakeTree;
 use crate::app::SETTLE;
 use crate::commands::tests::{ThemeManager, meta};
 use crate::frontend::tests::{Compacts, Fixed, Goes, Quiet, Unloadable, entry};
@@ -452,15 +452,11 @@ async fn the_mode_key_is_no_answer_to_the_startup_question() {
     assert!(!desk.host.answered.asked());
 }
 
-/// Files are the workspace's, and so is what a slash means: neither is known before the
-/// session, so nothing is read or looked up before then.
+/// What a slash means is the session's to say, so a line is looked at for names once there
+/// is one.
 #[tokio::test(start_paused = true)]
-async fn a_held_line_takes_its_files_from_the_session_and_pasted_text_stays_text() {
-    let workspace = tempfile::tempdir().expect("a workspace");
-    std::fs::write(workspace.path().join("a.txt"), "alpha").expect("write");
+async fn a_held_line_names_its_files_to_the_session_and_pasted_text_stays_text() {
     let desk = Desk::new();
-    *desk.host.session().log.lock().expect("not poisoned") =
-        vec![created(&workspace.path().display().to_string())];
     desk.sends("read @a.txt");
     desk.typed
         .send(Ok(Input::Paste("/x".to_owned())))
@@ -474,11 +470,10 @@ async fn a_held_line_takes_its_files_from_the_session_and_pasted_text_stays_text
     desk.until("sent both", |desk| desk.host.took().len() == 2)
         .await;
     let took = desk.host.took();
-    assert!(
-        took[0].starts_with("read @a.txt") && took[0].contains("alpha"),
-        "{took:?}"
-    );
-    assert_eq!(took[1], "/x", "it was pasted, so it runs nothing");
+    assert_eq!(took, ["read @a.txt", "/x"], "a pasted slash runs nothing");
+    let session = desk.host.session();
+    let named = session.named.lock().expect("not poisoned").clone();
+    assert_eq!(named, ["@a.txt"]);
 }
 
 /// A command runs between turns: one that was held is not refused for the turn ahead of
@@ -1934,28 +1929,4 @@ async fn keys_typed_before_the_terminal_answered_grant_nothing() {
     desk.until("answered", |desk| desk.host.answered.asked())
         .await;
     assert_eq!(*desk.host.agreed.lock().expect("not poisoned"), [true]);
-}
-
-/// The event a session working in `cwd` begins with.
-fn created(cwd: &str) -> Event {
-    event(
-        1,
-        CommittedPayload::SessionCreated {
-            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
-            session_id: SessionId::new("tree"),
-            parent_id: None,
-            depth: 0,
-            cwd: cwd.to_owned(),
-            model: "m".to_owned(),
-            provider: "p".to_owned(),
-            api: "chat_completions".to_owned(),
-            executor: "host".to_owned(),
-            servo_version: "0.0.0".to_owned(),
-            plugins: Vec::new(),
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("0".repeat(64)),
-            system_prompt_blob: servo_agent_sdk::BlobRef::new(""),
-            reasoning_effort: None,
-            forked_from: None,
-        },
-    )
 }

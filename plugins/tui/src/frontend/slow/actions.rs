@@ -106,12 +106,12 @@ async fn cancelling_a_command_does_not_hold_the_surface() {
 #[tokio::test(start_paused = true)]
 async fn a_skill_named_in_a_prompt_does_not_hold_the_surface() {
     let desk = Desk::open().await;
-    desk.gates.hold(Call::Command);
+    desk.gates.hold(Call::Send);
     desk.sends("follow /okf here");
-    desk.stays_up_during(Call::Command).await;
+    desk.stays_up_during(Call::Send).await;
 
-    desk.gates.let_go(Call::Command);
-    desk.sends_the_skill_once("send").await;
+    desk.gates.let_go(Call::Send);
+    desk.does_once(&["send follow /okf here"]).await;
 }
 
 #[tokio::test(start_paused = true)]

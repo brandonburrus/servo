@@ -1,4 +1,4 @@
-//! Slash commands, and the skills a prompt names, at work beside the loop.
+//! Slash commands, at work beside the loop.
 //!
 //! One runs at a time, as a [`Kind::Command`] among the calls, so the lines sent meanwhile
 //! wait for it. It has a thread of its own: a command that blocks one holds up nothing. It
@@ -16,16 +16,14 @@ use std::task::Poll;
 
 use futures::FutureExt;
 use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{Error, FrontendServices, MentionedFile, Placed, Result, SessionHandle};
+use servo_agent_sdk::{Error, FrontendServices, Placed, Result, SessionHandle};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::placing::{Next, OPENING, Outgoing, PLACING};
-use super::{
-    Attended, CLOSING, NOTICE, asked, panicked, protected, refresh_branch, refresh_reasoning, route,
-};
-use crate::app::{Block, Compactor, ERROR_ABOVE};
+use super::{Attended, CLOSING, NOTICE, asked, panicked, refresh_branch, refresh_reasoning, route};
+use crate::app::{Block, Compactor};
 use crate::calls::{Came, Kind};
 use crate::commands;
 use crate::held::{Ahead, Ending, Work};
@@ -50,15 +48,6 @@ pub(super) enum Job {
         name: String,
         cancellable: bool,
     },
-    /// The skills that `line` names, whose turns are sent with it.
-    Skills {
-        line: String,
-        names: String,
-        /// The files that `line` names, as they go to the session.
-        suffix: String,
-        files: Vec<MentionedFile>,
-        steer: bool,
-    },
     /// Asking where the session belongs, for what is to be sent to it. The person can take
     /// that back meanwhile.
     Place(Option<Outgoing>),
@@ -78,8 +67,6 @@ pub(crate) enum Ran {
         saw: Seen,
         warned: bool,
     },
-    /// The skills gave these turns.
-    Loaded(std::result::Result<Vec<String>, Refused>),
     /// It was stopped, or told to before it had begun.
     Stopped,
     /// The manager said where the session belongs.
@@ -110,7 +97,6 @@ impl Running {
     fn label(&self) -> String {
         match &self.job {
             Job::Command { name, .. } => format!("Running /{name}"),
-            Job::Skills { names, .. } => format!("Running {names}"),
             Job::Place(_) => PLACING.to_owned(),
             Job::Open { .. } => OPENING.to_owned(),
         }
@@ -119,7 +105,7 @@ impl Running {
     fn outgoing(&self) -> Option<&Outgoing> {
         match &self.job {
             Job::Place(outgoing) | Job::Open { outgoing, .. } => outgoing.as_ref(),
-            Job::Command { .. } | Job::Skills { .. } => None,
+            Job::Command { .. } => None,
         }
     }
 
@@ -131,7 +117,7 @@ impl Running {
     /// What a line that is sent now has to wait for.
     pub(super) fn ahead(&self) -> Ahead {
         match (&self.job, self.sends()) {
-            (Job::Command { .. } | Job::Skills { .. }, _) => Ahead::Work(Work::Command),
+            (Job::Command { .. }, _) => Ahead::Work(Work::Command),
             // Words join a turn that is about to start as they join one that runs.
             (_, Some(Work::Turn)) => Ahead::Answer(Some(Work::Turn)),
             (_, Some(work)) => Ahead::Work(work),
@@ -245,37 +231,6 @@ impl Attended<'_> {
         });
     }
 
-    /// Load the skills a line names, to send them with it.
-    pub(super) fn send_skills(&mut self, line: String, skills: Vec<String>, steer: bool) {
-        self.dirty = true;
-        // The line is what was typed, with any files it named
-        // shown beside it, and what the session receives is the
-        // loaded skills with the line as their arguments.
-        let wired = self.shared.app().wire(&line);
-        let suffix = wired.strip_prefix(&line).unwrap_or_default().to_owned();
-        let files = servo_agent_sdk::split_mentions(&wired)
-            .map(|(_, files)| files)
-            .unwrap_or_default();
-        {
-            let mut app = self.shared.app();
-            app.slashed_with(&line, files.clone());
-            let row = app.blocks.len() - 1;
-            app.begin_command(Some(row));
-        }
-        let names: Vec<String> = skills.iter().map(|name| format!("/{name}")).collect();
-        let job = Job::Skills {
-            line,
-            names: names.join(", "),
-            suffix,
-            files,
-            steer,
-        };
-        self.begins(job, None);
-        self.on_a_thread(Ran::died, |shared, session| async move {
-            Ran::Loaded(skills_loaded(&shared, &session, &skills).await)
-        });
-    }
-
     pub(super) fn begins(&mut self, job: Job, stop: Option<oneshot::Sender<()>>) {
         let mut app = self.shared.app();
         app.running = true;
@@ -283,7 +238,7 @@ impl Attended<'_> {
             Job::Place(outgoing) | Job::Open { outgoing, .. } => {
                 outgoing.as_ref().map(Outgoing::typed)
             }
-            Job::Command { .. } | Job::Skills { .. } => None,
+            Job::Command { .. } => None,
         };
         app.cancellable = matches!(
             job,
@@ -400,26 +355,6 @@ impl Attended<'_> {
         self.dirty = true;
         match (job, ran) {
             (Job::Command { line, name, .. }, ran) => self.command_ended(line, &name, ran),
-            (
-                Job::Skills {
-                    line,
-                    suffix,
-                    files,
-                    steer,
-                    ..
-                },
-                ran,
-            ) => {
-                if let Some(turns) = self.skills_ended(&line, ran) {
-                    let turn = crate::app::inline_skill_turn(&turns, &line);
-                    self.send_placed(Outgoing::Skills {
-                        turn: format!("{turn}{suffix}"),
-                        line,
-                        files,
-                        steer,
-                    });
-                }
-            }
             (Job::Place(outgoing), Ran::Placed(placed)) => self.is_placed(outgoing, placed),
             (
                 Job::Open {
@@ -478,9 +413,6 @@ impl Attended<'_> {
             return self.open(next, None, outgoing);
         }
         self.refresh_permissions();
-        // A `/reload` can change what the sandbox protects, and a mention is kept from what
-        // it protects.
-        self.shared.app().protected = protected(&**self.session);
         if let Some(outgoing) = outgoing {
             self.send_placed(outgoing);
         }
@@ -518,27 +450,6 @@ impl Attended<'_> {
         refresh_branch(&self.shared, &**self.session);
     }
 
-    /// The turns the skills of `line` gave, or nothing to send when they gave none.
-    fn skills_ended(&self, line: &str, ran: Ran) -> Option<Vec<String>> {
-        let failure = match ran {
-            Ran::Loaded(Ok(turns)) => {
-                // What waits for the skills waits for the turn from here on.
-                self.shared.app().waiting.sends_a_turn();
-                return Some(turns);
-            }
-            Ran::Loaded(Err(failure)) => Some(failure),
-            Ran::Finished { failure, .. } => failure,
-            _ => None,
-        };
-        let mut app = self.shared.app();
-        if let Some(said) = failure {
-            app.command_failed(said.problem, said.hint);
-        }
-        app.discard_mention_notes(line);
-        app.give_back_because(None, ERROR_ABOVE);
-        None
-    }
-
     /// Wait for a command that is still at work, once the terminal is the person's again,
     /// and answer with why it failed when it did: there is no screen left to say it on.
     ///
@@ -563,8 +474,8 @@ impl Attended<'_> {
         })
         .await;
         let running = self.running.take()?;
-        if let Some(Outgoing::Prompt { line, .. }) = running.outgoing() {
-            self.shared.app().recall(line);
+        if let Some(Outgoing::Prompt(input)) = running.outgoing() {
+            self.shared.app().recall(&input.text);
         }
         // A session that nobody will see is closed with the rest.
         match running.job {
@@ -574,11 +485,10 @@ impl Attended<'_> {
                     self.shared.keep_unshown(Arc::clone(&opened.session));
                 }
             }
-            Job::Command { .. } | Job::Skills { .. } => {}
+            Job::Command { .. } => {}
         }
         match ran {
             Some(Ran::Finished { failure, .. }) => failure,
-            Some(Ran::Loaded(loaded)) => loaded.err(),
             _ => None,
         }
     }
@@ -647,47 +557,6 @@ fn echo(shared: &Shared, line: &str) {
     }
     let row = shown.then(|| app.blocks.len() - 1);
     app.begin_command(row);
-}
-
-/// Load each skill named mid-prompt and give back the turns its command sent.
-///
-/// One that cannot be loaded sends nothing: what an earlier skill loaded is
-/// dropped with it, rather than sending half a prompt under a line that failed.
-async fn skills_loaded(
-    shared: &Shared,
-    session: &Arc<dyn SessionHandle>,
-    skills: &[String],
-) -> std::result::Result<Vec<String>, Refused> {
-    let mut turns = Vec::new();
-    for name in skills {
-        let Some(command) = shared.find(name) else {
-            return Err(Refused {
-                problem: format!("there is no /{name}"),
-                hint: "/help lists what this build has".to_owned(),
-            });
-        };
-        let failure = caught(name, command.run("", shared, Arc::clone(session))).await;
-        let submitted = shared.take_submitted();
-        if let Some(failure) = failure {
-            return Err(failure);
-        }
-        if submitted.is_empty() {
-            return Err(Refused {
-                problem: format!("/{name} loaded but sent nothing to answer"),
-                hint: "check the skill sends a turn when loaded, or type the prompt yourself"
-                    .to_owned(),
-            });
-        }
-        turns.extend(submitted);
-    }
-    if turns.is_empty() {
-        return Err(Refused {
-            problem: "the skills loaded sent nothing to answer".to_owned(),
-            hint: "check the skills send a turn when loaded, or type the prompt yourself"
-                .to_owned(),
-        });
-    }
-    Ok(turns)
 }
 
 /// A command a plugin supplied, run with a panic caught rather than unwound.

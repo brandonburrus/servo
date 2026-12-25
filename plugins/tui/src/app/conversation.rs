@@ -69,9 +69,6 @@ pub(crate) struct Conversation {
     pub(crate) agents: HashMap<String, SeenAgent>,
     /// Hosted commands that are still running and that a rollup counts.
     pub(crate) nested: HashMap<InvocationId, (CallId, Nested)>,
-    /// What to say about the mentions of each line sent, held until that line
-    /// commits so a line queued behind a turn gets its own.
-    pub(crate) mention_notes: Vec<(String, Vec<Warning>)>,
     pub(crate) person: Option<CallId>,
     /// The notes that say a compaction is running, until each says how it went.
     pub(crate) compacting: Compacting,
@@ -233,7 +230,6 @@ impl Conversation {
             live_agents: 0,
             agents: HashMap::new(),
             nested: HashMap::new(),
-            mention_notes: Vec::new(),
             person: None,
             compacting: Compacting::default(),
             own: Own::default(),
@@ -1012,6 +1008,14 @@ impl Conversation {
                 code,
                 message,
                 hint,
+            } if code == "skill_not_loaded" => {
+                self.unloaded(message, hint.unwrap_or_default());
+                true
+            }
+            EventPayload::Warning {
+                code,
+                message,
+                hint,
             } => {
                 match hint {
                     Some(hint) if code == NoticeKind::Compaction.as_str() => {
@@ -1203,30 +1207,15 @@ impl Conversation {
         }
         let skills = skill_turns(&text);
         if !skills.is_empty() {
-            let notes = self
-                .mention_notes
-                .iter()
-                .position(|(line, _)| skill_accepted(&typed, line))
-                .map(|at| self.mention_notes.remove(at).1)
-                .unwrap_or_default();
+            self.carried(&typed, files);
             for name in skills {
                 self.push_block(Block::Skill {
                     name: name.to_owned(),
                 });
             }
-            for note in notes {
-                self.emit_warning(note);
-            }
         } else if !typed.trim().is_empty() || !attachments.is_empty() {
             // A message of files alone is still a turn: dropping it
             // would leave the reply that answers it with nothing above.
-            // What was said about the line goes under the line it is about.
-            let notes = self
-                .mention_notes
-                .iter()
-                .position(|(line, _)| accepted(line, &typed))
-                .map(|at| self.mention_notes.remove(at).1)
-                .unwrap_or_default();
             self.push_block(Block::User {
                 text: typed,
                 ran: true,
@@ -1234,12 +1223,51 @@ impl Conversation {
                 attachments,
                 marks: Vec::new(),
             });
-            for note in notes {
-                self.emit_warning(note);
-            }
         }
         self.reply = None;
         true
+    }
+
+    /// Show `files` on the line that `turn` was made of, which went up as it was sent and
+    /// before anything it names was read.
+    fn carried(&mut self, turn: &str, files: Vec<MentionedFile>) {
+        let waits = |block: &Block| match block {
+            // One that has its files is another turn of the same words.
+            Block::User { text, files, .. } => files.is_empty() && skill_accepted(turn, text),
+            _ => false,
+        };
+        let Some(at) = self.blocks.iter().rposition(waits) else {
+            return;
+        };
+        self.preserve(at);
+        if let Some(Block::User { files: shown, .. }) = self.blocks.get_mut(at) {
+            *shown = files;
+        }
+        self.mark(at);
+    }
+
+    /// A line names a skill that could not be loaded, so nothing of it was sent. It is
+    /// the oldest of those the session still has: what waits for the turn that runs, or
+    /// for one to start.
+    fn unloaded(&mut self, problem: String, hint: String) {
+        let line = match &self.turn {
+            Some(turn) => {
+                let mut steering = self.steering.iter();
+                steering
+                    .find(|line| &line.turn == turn)
+                    .map(|line| &line.text)
+            }
+            None => self.queued.first(),
+        };
+        let at = line.and_then(|line| {
+            let of_line = |block: &Block| matches!(block, Block::User { text, .. } if text == line);
+            self.blocks.iter().rposition(of_line)
+        });
+        self.unmark(at);
+        self.report(problem, hint);
+        if self.turn.is_none() && !self.replaying {
+            self.ended = Some((Work::Turn, Ending::Failed));
+        }
     }
 
     /// Start the turn's clock and take its line out of the queue.

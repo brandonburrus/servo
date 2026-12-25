@@ -26,7 +26,7 @@ use tokio::time::Instant;
 use crate::app::{Action, App};
 use crate::frontend::{
     Capabilities, NOTICE, TICK, asked, beside, drain, edit_line, end_reason, exit_code, finish,
-    here, open, pressed, protected,
+    here, open, pressed,
 };
 use crate::held::{self, Ahead};
 use crate::history::History;
@@ -569,7 +569,6 @@ async fn read(
         Some(cwd) => app.opened(&cwd),
         None => app.rooted(),
     }
-    app.protected = protected(&*session);
     app.commands = start.presentation.commands;
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;

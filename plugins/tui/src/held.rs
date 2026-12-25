@@ -2,8 +2,8 @@
 //!
 //! `Enter` is not refused while the surface is still getting ready: the line waits here
 //! and goes in its turn. It is kept as it was typed and not as what it comes to, because
-//! that is only known once the session is open: which files its `@` names, whether a
-//! word is a skill, and what the sandbox protects. The app reads it when it goes.
+//! only an open session says that: whether a word is a skill is up to its commands. The
+//! app reads the line when it goes.
 //!
 //! One that has gone holds the rest until its work is said to have done well. Anything
 //! else sends none of them, saying nothing included, so a way for work to end that nobody

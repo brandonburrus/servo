@@ -37,8 +37,7 @@ pub(crate) enum Kind {
     Mode,
     /// Starting a command for the person's shell, which a line sent after it comes after.
     Shell,
-    /// A `/` command, or the skills of a line, at work beside the loop. A line sent
-    /// meanwhile waits for it.
+    /// A `/` command at work beside the loop. A line sent meanwhile waits for it.
     Command,
     /// Closing the session, which is not on screen any more. Only leaving waits for it, and
     /// a command that could want what it still holds.
@@ -60,8 +59,8 @@ impl Kind {
 
 /// What a call came to.
 pub(crate) enum Came {
-    /// The prompt shown as `line` started its turn, or could not.
-    Sent { line: String, taken: Result<()> },
+    /// The prompt started its turn, or could not.
+    Sent(Result<()>),
     /// The session said where `line` went, or would not take it.
     Steered {
         line: String,
@@ -89,7 +88,7 @@ pub(crate) enum Came {
         report: Option<PermissionReport>,
         since: Position,
     },
-    /// The command, or the skills, came to an end.
+    /// The command came to an end.
     Ran(Ran),
 }
 

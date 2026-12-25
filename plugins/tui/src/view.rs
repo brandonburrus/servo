@@ -263,7 +263,7 @@ fn prompt_marks(
 fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Range<usize>, Role)> {
     crate::menu::inline_skills(draft, candidates)
         .into_iter()
-        .map(|(range, _)| (range, Role::Accent))
+        .map(|range| (range, Role::Accent))
         .collect()
 }
 

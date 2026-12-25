@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
-use crate::files::Index;
+use crate::files::Files;
 use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
 use crate::input::{Draft, Input};
@@ -345,7 +345,7 @@ impl Tool {
 /// The session redacts what it is sent before it commits it, so a line with a
 /// secret in it comes back with each one written `[redacted]` and the count the host
 /// appends after the words. The line is what the person wrote and the message is
-/// what the session kept, and a warning about the first belongs under the second.
+/// what the session kept, and the files of the second belong under the first.
 fn accepted(line: &str, sent: &str) -> bool {
     if line == sent {
         return true;
@@ -437,16 +437,13 @@ pub(crate) fn skill_accepted(typed: &str, line: &str) -> bool {
         .is_some_and(|(_, args)| accepted(line.trim(), args))
 }
 
-/// The turn sent when skills are named in the middle of a prompt: the loaded
-/// skills in order, then the prompt as the person typed it for their arguments.
-pub(crate) fn inline_skill_turn(turns: &[String], line: &str) -> String {
-    let mut text = turns.join("\n\n");
-    let args = line.trim();
-    if !args.is_empty() {
-        text.push_str("\n\nARGUMENTS: ");
-        text.push_str(args);
-    }
-    text
+/// Those of the names at `expand` in `line` that are of skills.
+fn skill_names(line: &str, expand: &[Range<usize>]) -> Vec<Range<usize>> {
+    let names = expand.iter().filter(|name| {
+        let written = line.get((*name).clone());
+        written.is_some_and(|written| written.starts_with('/'))
+    });
+    names.cloned().collect()
 }
 
 /// Whether `name` is spelled the way a skill's name is: lowercase letters, digits,
@@ -865,12 +862,8 @@ pub(crate) enum Action {
     Steer(String),
     /// Run this `/name` line here rather than sending it.
     Slash(String),
-    /// Load the skills named mid-prompt, then send `line` with them.
-    InlineSkills {
-        line: String,
-        skills: Vec<String>,
-        steer: bool,
-    },
+    /// Send `line`, which names skills after its start.
+    InlineSkills { line: String, steer: bool },
     /// Run this command for the person, without a turn: what follows a typed `!`.
     Shell(String),
     /// Write the line in the person's own editor.
@@ -903,10 +896,6 @@ const PATH_CELLS: usize = 72;
 
 /// The most paths and hosts one choice names, so a choice stays a few rows tall.
 const GRANT_ITEMS: usize = 3;
-
-/// How old what was read of the workspace may be before a mention that opens reads
-/// it again. A file made a moment ago is offered by the next mention after this.
-const FILES_FRESH: Duration = Duration::from_secs(5);
 
 /// How long a box stands before `Enter` answers it. It arrives when the command
 /// says, not the reader, so a key already on its way must not approve anything.
@@ -1386,15 +1375,10 @@ pub(crate) struct App {
     /// What the command on the line offers for its arguments.
     pub(crate) offered: Offered,
     /// The files a mention can name, as the completion list offers them.
-    pub(crate) files: Index,
-    /// What the sandbox keeps from commands, which a mention is kept from too.
-    pub(crate) protected: Vec<PathBuf>,
-    /// The files the line just handed to the frontend named, to follow it to the
-    /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
-    attached: Option<String>,
-    /// Where the line just submitted typed the name of a skill, for the row
-    /// that echoes it.
-    skill_marks: Vec<Range<usize>>,
+    pub(crate) files: Files,
+    /// Where the line just handed to the frontend names files and skills, to follow it to
+    /// the session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
+    expand: Vec<Range<usize>>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
@@ -1403,12 +1387,8 @@ pub(crate) struct App {
     /// Whether the person has sent a line with this on screen. One that was sent while the
     /// session was opening goes to it all the same, and says nothing of what they have read.
     seen: bool,
-    /// The directory the session runs in, which is where mentions are read from.
-    /// Empty until the session says, and while it is nothing is scanned.
+    /// The directory the session runs in. Empty until the session says.
     pub(crate) workspace: PathBuf,
-    /// A scan of the workspace that has not finished, and when the last one did.
-    scan: Option<crate::files::Slot>,
-    scanned: Option<Instant>,
     /// The row the completion list is on, the first row it shows, and the edit of
     /// the line the two were made on and where in it the list is for.
     ///
@@ -1570,16 +1550,12 @@ impl App {
             commands: CommandLevel::default(),
             candidates: Vec::new(),
             offered: Offered::default(),
-            files: Index::default(),
-            protected: Vec::new(),
-            attached: None,
-            skill_marks: Vec::new(),
+            files: Files::default(),
+            expand: Vec::new(),
             unsent: None,
             sending: None,
             seen: false,
             workspace: PathBuf::new(),
-            scan: None,
-            scanned: None,
             walk: None,
             closed: None,
             modal: None,
@@ -1666,7 +1642,6 @@ impl App {
             self.conversation
                 .take_startup_warnings(&mut from.conversation);
         }
-        self.refresh_files();
     }
 
     /// Put `question` in the prompt slot until it is answered.
@@ -1772,13 +1747,10 @@ impl App {
         self.cwd = shorten(path);
         self.branch = branch_at(path);
         self.checkout = Some(path.to_path_buf());
-        // Another workspace has other files: what was read of the last one is not
-        // offered in this one while the scan of it runs.
+        // Another workspace has other files: what the last one had is not offered in it.
         if self.workspace != path {
             self.workspace = path.to_path_buf();
-            self.files = Index::default();
-            self.scan = None;
-            self.scanned = None;
+            self.files = Files::default();
         }
     }
 
@@ -1791,44 +1763,16 @@ impl App {
         }
     }
 
-    /// Take the scan of the workspace if it has finished.
-    ///
-    /// Whether anything changed is whether the surface has a list on screen that
-    /// should be drawn again, which is only ever a list that was waiting.
-    fn collect_files(&mut self) -> bool {
-        let Some(slot) = &self.scan else {
-            return false;
-        };
-        let Some(index) = slot.lock().ok().and_then(|mut held| held.take()) else {
-            return false;
-        };
-        self.files = index;
-        self.scan = None;
-        self.scanned = Some(Instant::now());
-        true
-    }
-
-    /// Start reading the workspace when a mention is open and what was read is
-    /// missing or old.
-    ///
-    /// Reading is on its own thread and the old answer is offered until the new one
-    /// lands. It starts on a mention rather than on a session, so a session that
-    /// never names a file never walks one.
-    fn refresh_files(&mut self) {
-        if self.scan.is_some() || self.workspace.as_os_str().is_empty() {
-            return;
-        }
+    /// What the mention that is being typed has of its path, for the surface to ask the
+    /// session what finishes it. A command, a shell line, and what was pasted have none.
+    pub(crate) fn naming(&self) -> Option<String> {
         let text = self.input.text();
-        let open = !text.starts_with(['/', '!'])
-            && crate::menu::mention_at(text, self.input.cursor())
-                .is_some_and(|mention| self.input.typed_at(mention.range.start));
-        if !open || self.scanned.is_some_and(|at| at.elapsed() < FILES_FRESH) {
-            return;
+        if text.starts_with(['/', '!']) {
+            return None;
         }
-        if self.files.is_empty() {
-            self.files = Index::scanning();
-        }
-        self.scan = Some(crate::files::scan_in_background(self.workspace.clone()));
+        let mention = crate::menu::mention_at(text, self.input.cursor())?;
+        let typed = self.input.typed_at(mention.range.start);
+        typed.then_some(mention.query)
     }
 
     /// Read the title row's branch again, from `dir` when the session can name
@@ -1854,8 +1798,7 @@ impl App {
     /// its frame: the ticks still run, and the first tick that has something to
     /// turn draws again.
     pub(crate) fn spin(&mut self) -> bool {
-        let mut changed = self.collect_files();
-        changed |= self.startup.is_some() && self.startup_standing.comes_to_settle();
+        let mut changed = self.startup.is_some() && self.startup_standing.comes_to_settle();
         // The box turns on its own count: the one below only moves while a turn is
         // running, and an answer is pending just as often with the session idle.
         if let Some(open) = &mut self.aside {
@@ -2333,38 +2276,21 @@ impl App {
         if typed && draft.text.starts_with('/') {
             return Action::Slash(draft.text);
         }
-        // The files the line names are read now, while the person is looking, and
-        // follow the line to the session. The line itself stays as typed: it is
-        // what the history keeps and what the docks show.
-        let named = mention::attach(&draft, &self.workspace, &self.protected);
-        self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
-        let mut skills: Vec<String> = Vec::new();
-        self.skill_marks.clear();
-        for (range, name) in crate::menu::inline_skills(&draft, &self.candidates) {
-            self.skill_marks.push(range);
-            if !skills.contains(&name) {
-                skills.push(name);
-            }
-        }
+        // The session reads what the line names once its turn comes, and is only told
+        // where that is. The line itself stays as typed: it is what the history keeps
+        // and what the docks show.
+        self.expand = mention::names(&draft, &self.candidates);
         let line = draft.text;
-        if !named.warnings.is_empty() {
-            self.mention_notes.push((line.clone(), named.warnings));
-        }
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
             false => self.submit_while_running,
         };
         let steer = self.status.busy() && mode == SubmitWhileRunning::Steer;
-        // A skill named anywhere in the line is loaded and the whole line is sent
-        // as its arguments: a slash only commands the surface when it opens the
-        // line, so `/okf` in a sentence names the skill the model would otherwise
-        // have to find for itself.
-        if !skills.is_empty() {
-            return Action::InlineSkills {
-                line,
-                skills,
-                steer,
-            };
+        // A slash only commands the surface when it opens the line, so `/okf` in a
+        // sentence names the skill the model would otherwise have to find for itself:
+        // the session loads it, and gives it the whole line as its arguments.
+        if !skill_names(&line, &self.expand).is_empty() {
+            return Action::InlineSkills { line, steer };
         }
         match steer {
             true => Action::Steer(line),
@@ -2385,14 +2311,11 @@ impl App {
     }
 
     /// What goes to the session for `line`, the line the surface just handed to
-    /// the frontend: the line, and after it the files it named.
+    /// the frontend: the line, and where it names files and skills.
     ///
-    /// Every way of sending a line goes through here, or its files are lost.
-    pub(crate) fn wire(&mut self, line: &str) -> String {
-        match self.attached.take() {
-            Some(files) => format!("{line}{files}"),
-            None => line.to_owned(),
-        }
+    /// Every way of sending a line goes through here, or what it names is lost.
+    pub(crate) fn wire(&mut self, line: &str) -> servo_agent_sdk::Input {
+        servo_agent_sdk::Input::new(line).with_expand(std::mem::take(&mut self.expand))
     }
 
     /// Send what is in the line, if anything is.
@@ -2537,7 +2460,6 @@ impl App {
     /// Give back `line`, which the person took back before it was sent, with what waits
     /// behind it.
     pub(crate) fn taken_back(&mut self, line: String, why: &str) {
-        self.discard_mention_notes(&line);
         let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
         self.give_back_because(Some(typed), why);
     }
@@ -2561,9 +2483,6 @@ impl App {
         problem: impl Into<String>,
         hint: impl Into<String>,
     ) {
-        // What was said about the line goes back with it: the next Enter reads it
-        // again and says it again, and a note left behind would be said twice.
-        self.mention_notes.retain(|(noted, _)| *noted != line);
         self.push_block(Block::Failure {
             problem: problem.into(),
             hint: hint.into(),
@@ -2808,22 +2727,25 @@ impl App {
     /// It is remembered for recall and counted as nothing else: a command is not a
     /// turn, so the queue the status line counts never sees it.
     pub(crate) fn slashed(&mut self, line: &str) {
-        self.slashed_with(line, Vec::new());
+        // Only the name is one: what follows are its arguments, which load no skill of
+        // their own.
+        let marks = self.command_name(line);
+        self.shows(line, marks);
     }
 
-    /// The line a prompt sent for a command, with the files it named shown beside it.
-    pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<MentionedFile>) {
+    /// A line that names skills, shown as it is sent. The files it names come under it once
+    /// the session has read them.
+    pub(crate) fn echoed(&mut self, input: &servo_agent_sdk::Input) {
+        self.shows(&input.text, skill_names(&input.text, &input.expand));
+    }
+
+    /// Keep `line` for recall and show it, marked where `marks` are.
+    fn shows(&mut self, line: &str, marks: Vec<Range<usize>>) {
         self.recall(line);
-        // A line that opens with a slash is a command, and only its name is one:
-        // what follows are its arguments, which load no skill of their own.
-        let marks = match line.starts_with('/') {
-            true => self.command_name(line),
-            false => std::mem::take(&mut self.skill_marks),
-        };
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
-            files,
+            files: Vec::new(),
             attachments: Vec::new(),
             marks,
         });
@@ -2847,32 +2769,6 @@ impl App {
         }
     }
 
-    /// Drop what was said about a line that will never become a user message.
-    pub(crate) fn discard_mention_notes(&mut self, line: &str) {
-        self.mention_notes.retain(|(noted, _)| noted != line);
-    }
-
-    /// Take what was said about `line` off this app, so it can follow the line
-    /// to the app a placement move puts up.
-    pub(crate) fn take_mention_notes(&mut self, line: &str) -> Vec<Warning> {
-        let mut notes = Vec::new();
-        self.mention_notes.retain(|(noted, warnings)| {
-            if noted == line {
-                notes.extend(warnings.iter().cloned());
-                false
-            } else {
-                true
-            }
-        });
-        notes
-    }
-
-    /// Put what was said about `line` back beside the line it belongs to.
-    pub(crate) fn restore_mention_notes(&mut self, line: &str, notes: Vec<Warning>) {
-        if !notes.is_empty() {
-            self.mention_notes.push((line.to_owned(), notes));
-        }
-    }
     /// The turn that is over, once it is.
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
         self.ended(Work::Turn, Ending::of_turn(outcome.reason));
@@ -2942,9 +2838,7 @@ impl App {
         self.track_modifiers(&key);
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
-        let action = self.handle(key);
-        self.refresh_files();
-        action
+        self.handle(key)
     }
 
     /// Whether `Enter` would be the alternate submit with what is held now: the
