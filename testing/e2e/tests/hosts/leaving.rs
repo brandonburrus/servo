@@ -297,6 +297,20 @@ fn quitting_after_a_refused_message_exits_alike_in_a_host_and_without_one() {
     eventually("the host ended", || home.hosts().is_empty());
 }
 
+/// What is said to a window that is gone has nobody to read it, and changes no exit code.
+#[test]
+fn a_failure_said_to_nobody_keeps_its_exit_code() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let (nobody, stderr) = std::io::pipe().expect("a pipe");
+    drop(nobody);
+    let status = harness::command_for("servo", home.path(), &mock.base_url())
+        .args(["session", "stop", "no-such-session"])
+        .stderr(stderr)
+        .status();
+    assert_eq!(status.expect("it ran").code(), Some(2));
+}
+
 #[test]
 fn a_host_that_hangs_does_not_keep_a_person_who_leaves() {
     let home = Home::new();

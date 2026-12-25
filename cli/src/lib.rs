@@ -48,7 +48,6 @@ mod waits;
 mod worktree;
 mod worktree_cmd;
 
-use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -575,11 +574,9 @@ fn see_out<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
         beside.spawn(run::exit_on_signal());
         beside.spawn(async move {
             tokio::time::sleep(PATIENCE).await;
-            // Not `eprintln`, which panics once the terminal is gone.
-            let _ = writeln!(
-                std::io::stderr(),
+            style::say(format_args!(
                 "servo is still {what}; press Ctrl+C to stop waiting"
-            );
+            ));
         });
     }
     work()
@@ -602,8 +599,7 @@ fn attend(
         let ran = opened_by(manager, commands)
             .and_then(|host| runtime.block_on(frontend.run(host, start)));
         if let Some(farewell) = manager.farewell() {
-            // Not `eprintln`, which panics once the terminal is gone.
-            let _ = writeln!(std::io::stderr(), "{}", style::literal(farewell));
+            style::say(style::literal(farewell));
         }
         ran
     };

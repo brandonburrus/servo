@@ -49,6 +49,13 @@ each surface does is in `spec/tech/surfaces.md`.
 - **A host stands in its session's folder, a terminal where it was started.** So what a
   command in a host does to its process's folder says nothing about the terminal's, which
   `Hosted::close` moves out of one that is gone.
+- **A host ends by itself in one place** (`src/host/staying.rs`), and through the door
+  (`Listener::door`): shut it, look once more for a client or a message, and only then end.
+  Whatever else would end a host has to go the same way, or it drops who arrives just then.
+- **`Sessions::leave` with `EndReason::Completed` is a person who leaves on purpose**, and the
+  session goes on. Any other reason is a terminal that was lost, where `session.on_disconnect`
+  decides in the host. Every call to a host on the way out has a limit (`within` in
+  `src/host/hosted.rs`), and one that passes it hangs up.
 - **The first host is handed the terminal's walk** (`Manager::startup_walk`, `after_walk`).
   It says where trust files were and is good for that one start, so nothing may keep it:
   a later open or reload in a host walks the project itself.
@@ -57,3 +64,5 @@ each surface does is in `spec/tech/surfaces.md`.
 - **Nobody hears a signal once a frontend has returned.** Its handlers stay for the
   life of the process and are read by no one, so whatever `attend` then waits for goes
   through `see_out`, which says what it is and lets a signal end it.
+- **Print with `style::say` on the way out**, never `eprintln!`, which panics when the
+  window is gone, so the process ends with `101`.

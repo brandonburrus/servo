@@ -13,7 +13,7 @@
 
 use std::ffi::OsStr;
 use std::fmt::Display;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write as _};
 use std::sync::OnceLock;
 
 use servo_agent_sdk::palette::{Palette, Role, Theme};
@@ -35,6 +35,12 @@ fn theme_of_words(adopted: Option<&Theme>) -> Theme {
         .cloned()
         .or_else(|| Theme::builtin("ansi"))
         .unwrap_or_default()
+}
+
+/// Print `line` to stderr, on the way out. The window can be gone by then, which makes
+/// `eprintln!` panic and the process end with that in place of its own exit code.
+pub(crate) fn say(line: impl Display) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// The problem line: `Error:` and the text.
