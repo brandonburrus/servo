@@ -29,7 +29,7 @@ use crate::plugins::RedactionBoundary;
 use crate::provider::ConfiguredProviders;
 use crate::provider::tests::{Keychain, Owner};
 use crate::session::{ResumeFindings, Session, SessionSettings};
-use crate::steer::REMOTE;
+use crate::steer::{REMOTE, Remote};
 use crate::{
     LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell, ShellSettings, StoredLog,
 };
@@ -281,7 +281,7 @@ impl Opened {
     async fn client_sends(&self, text: &str) -> JoinHandle<Result<TurnId>> {
         let (session, input) = (Arc::clone(&self.session), Input::new(text));
         let sending = async move { session.send(input).await };
-        let sent = tokio::spawn(REMOTE.scope(None.into(), sending));
+        let sent = tokio::spawn(REMOTE.scope(Remote::default(), sending));
         settle().await;
         sent
     }
@@ -289,7 +289,7 @@ impl Opened {
     async fn client_steers(&self, text: &str) -> JoinHandle<Result<Delivery>> {
         let (session, input) = (Arc::clone(&self.session), Input::new(text));
         let sending = async move { session.steer(input).await };
-        let sent = tokio::spawn(REMOTE.scope(None.into(), sending));
+        let sent = tokio::spawn(REMOTE.scope(Remote::default(), sending));
         settle().await;
         sent
     }

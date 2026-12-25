@@ -16,6 +16,8 @@ mod completing;
 mod names;
 #[path = "connection/permissions.rs"]
 mod permissions;
+#[path = "connection/placing.rs"]
+mod placing;
 #[path = "connection/surroundings.rs"]
 mod surroundings;
 
@@ -173,6 +175,7 @@ impl Provider for Model {
 
 /// What the host of the session knows about it besides its conversation.
 struct Hosted {
+    id: SessionId,
     cwd: PathBuf,
     jobs: Arc<Jobs>,
     names: Arc<Mutex<Vec<String>>>,
@@ -190,7 +193,7 @@ impl Hosted {
 
 impl SessionRef for Hosted {
     fn id(&self) -> SessionId {
-        "sess_connection".into()
+        self.id.clone()
     }
 
     fn depth(&self) -> u8 {
@@ -308,6 +311,13 @@ struct Owner {
     statuses: Vec<Arc<dyn StatusContribution>>,
 }
 
+impl Owner {
+    fn frontend(self: &Arc<Self>) -> FrontendHost {
+        FrontendHost::new(Arc::clone(self) as Arc<dyn Sessions>)
+            .with_surfaces(Arc::clone(self) as Arc<dyn SessionSurfaces>)
+    }
+}
+
 fn not_here<T>() -> Result<T> {
     Err(Error::Invalid("this host has one session".to_owned()))
 }
@@ -361,6 +371,7 @@ impl SessionSurfaces for Owner {
 }
 
 /// A session, and the host's end of any number of connections to it.
+#[derive(Clone)]
 struct Host {
     cwd: PathBuf,
     server: Server,
@@ -376,6 +387,10 @@ struct Host {
 
 #[derive(Default)]
 struct Contributed {
+    /// What the session is called, when a test has two.
+    id: Option<&'static str>,
+    /// The session it takes the place of.
+    first: Option<servo_agent_core::FirstNames>,
     /// The log to open the session from, and the files it cites.
     stored: (Vec<Event>, Arc<MemoryBlobs>),
     reasoning: servo_agent_core::ReasoningProfile,
@@ -409,6 +424,9 @@ impl Host {
         let (log, blobs) = contributed.stored;
         let mut settings = settings(&cwd);
         settings.blobs = Some(Arc::clone(&blobs) as _);
+        if let Some(id) = contributed.id {
+            settings.session_id = id.into();
+        }
         let efforts = contributed.reasoning.supported.clone();
         settings.reasoning = contributed.reasoning;
         settings.providers = contributed.providers;
@@ -430,6 +448,7 @@ impl Host {
         let emitter = Emitter::with_clock(Arc::clone(&fanout) as Arc<dyn EventSink>, || {
             "1970-01-01T00:00:00.000Z".to_owned()
         });
+        let id = settings.session_id.clone();
         let mut session = if log.is_empty() {
             Session::start(settings, prompt, provider, shell, emitter)
         } else {
@@ -440,6 +459,7 @@ impl Host {
         let jobs = Arc::new(Jobs::default());
         let names = Arc::<Mutex<Vec<String>>>::default();
         let hosted = Arc::new(Hosted {
+            id,
             cwd: cwd.clone(),
             jobs: Arc::clone(&jobs),
             names: Arc::clone(&names),
@@ -448,6 +468,9 @@ impl Host {
         });
         session.share_context(&servo_agent_core::SharedContext::default());
         session.set_slash_commands(contributed.commands.clone());
+        if let Some(first) = contributed.first {
+            session.set_first_names(first);
+        }
         if let Some(permissions) = &contributed.permissions {
             session.set_permissions(Arc::new(Permissions::new(permissions)));
             session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));
@@ -459,8 +482,7 @@ impl Host {
             adornments: contributed.adornments,
             statuses: contributed.statuses,
         });
-        let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>)
-            .with_surfaces(Arc::clone(&owner) as Arc<dyn SessionSurfaces>);
+        let mut frontend = owner.frontend();
         if let Some(config) = contributed.config {
             frontend = frontend.with_config(config);
         }

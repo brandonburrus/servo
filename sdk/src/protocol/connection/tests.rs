@@ -120,6 +120,37 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
 }
 
 #[test]
+fn where_a_session_goes_on_is_asked_and_told() {
+    called(&Place::default(), "place", json!({}));
+    called(
+        &Place::default().with_from(Some(SessionId::new("one"))),
+        "place",
+        json!({"from": "one"}),
+    );
+    shaped(&Settled::default(), json!({}));
+    shaped(
+        &Settled::default().with_note(Some("there is no commit yet".to_owned())),
+        json!({"note": "there is no commit yet"}),
+    );
+    shaped(
+        &Settled::default().with_moved(Some(Moved::new(SessionId::new("two")))),
+        json!({"moved": {"session_id": "two"}}),
+    );
+    let moved = Moved::new(SessionId::new("two"))
+        .with_cwd(Some("/trees/two".into()))
+        .with_warnings(vec![Warning::new("it is not trusted", "trust it")]);
+    shaped(
+        &Settled::default()
+            .with_note(Some("in a worktree".to_owned()))
+            .with_moved(Some(moved)),
+        json!({"note": "in a worktree", "moved": {
+            "session_id": "two", "cwd": "/trees/two",
+            "warnings": [{"message": "it is not trusted", "hint": "trust it"}],
+        }}),
+    );
+}
+
+#[test]
 fn what_a_person_types_is_completed_by_its_kind() {
     called(
         &Complete::file("src/m"),

@@ -17,31 +17,34 @@ use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind, CloseAside, Complete,
     Data, DeliveryKind, DropQueued, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
-    Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, ReadData, ReadDetail,
+    Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, Place, ReadData, ReadDetail,
     Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted,
     SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop, StoredRequest,
     TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
-    Result, RpcError, SessionHandle, StreamItem, WatchFrom, Watched,
+    Result, RpcError, SessionHandle, SessionId, StoredSession, StreamItem, SwitchTo, WatchFrom,
+    Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedMutexGuard, Semaphore};
 use tokio::task::{AbortHandle, JoinSet, unconstrained};
+use tokio::time::Instant;
 
 use super::agents::{self, About, Followed, Listed};
 use super::completing::complete;
 use super::link::Link;
 use super::permission;
+use super::placing::{self, Placing, Ready, Turn};
 use super::services::Services;
 use super::state::{Surfaces, Told, redacted};
 use super::wire::{Incoming, Lane, Outbound, Reader, WireError, encode_refusal, encode_reply};
 use crate::events::unix_us;
 use crate::replay::{ReplayError, replay};
 use crate::socket::{self, BindError};
-use crate::steer::REMOTE;
+use crate::steer::{REMOTE, Remote};
 use crate::store::SessionStore;
 
 /// About how many events the newest page holds, for a client that does not say.
@@ -67,7 +70,7 @@ const CLIENTS_MOST: usize = 64;
 /// One session, served to any number of clients.
 #[derive(Clone)]
 pub struct Server {
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
 }
 
 /// What every client of one host shares.
@@ -77,6 +80,7 @@ pub(super) struct Shared {
     version: String,
     pub(super) surfaces: Surfaces,
     pub(super) listed: Listed,
+    pub(super) place: placing::Place,
     /// How many clients are a person's screen.
     screens: Arc<AtomicUsize>,
     /// How many slash commands are running, whether or not their client is still there.
@@ -139,10 +143,19 @@ impl Server {
                 version: version.into(),
                 surfaces,
                 listed: Listed::default(),
+                place: placing::Place::default(),
                 screens: Arc::default(),
                 commands: Arc::default(),
             }),
         }
+    }
+
+    /// Have `placing` settle where the session goes on when a client asks before its first
+    /// message. Without it the session stays where it is.
+    #[must_use]
+    pub fn placed_by(self, placing: Arc<dyn Placing>) -> Self {
+        self.shared.place.settled_by(placing);
+        self
     }
 
     /// Serve one client until it leaves or the session ends.
@@ -221,12 +234,20 @@ impl Listener {
         &self.path
     }
 
+    /// What is served there.
+    #[must_use]
+    pub fn server(&self) -> Server {
+        self.server.clone()
+    }
+
     /// Serve every client that connects, until the session has ended and each of them
     /// has been told.
     pub async fn serve(self) {
         let room = Arc::new(Semaphore::new(CLIENTS_MOST));
         let mut clients = JoinSet::new();
         let mut look = tokio::time::interval(STATE_EVERY);
+        let shared = Arc::clone(&self.server.shared);
+        let mut moved = None;
         loop {
             tokio::select! {
                 accepted = self.listener.accept() => {
@@ -250,17 +271,63 @@ impl Listener {
                     });
                 }
                 _ = look.tick() => {
-                    if self.server.shared.session.activity().ended {
+                    if shared.session.activity().ended {
+                        break;
+                    }
+                    let Some(left) = shared.moved_to() else {
+                        continue;
+                    };
+                    // Its clients are given the time to go to the other session, and those
+                    // that run a command as long as that takes.
+                    let since: Instant = *moved.get_or_insert_with(Instant::now);
+                    let commands = shared.commands.load(Ordering::Relaxed);
+                    let waited = since.elapsed() >= PATIENCE && commands == 0;
+                    if clients.is_empty() || waited || left.session.activity().ended {
+                        let session = Arc::clone(&shared.session);
+                        let sessions = shared.frontend.sessions();
+                        // It did nothing, so there is nothing it could fail to keep.
+                        let _ = sessions.close(session, EndReason::Completed).await;
                         break;
                     }
                 }
                 Some(_) = clients.join_next(), if !clients.is_empty() => {}
             }
         }
-        let _ = tokio::time::timeout(PATIENCE * 2, async {
-            while clients.join_next().await.is_some() {}
-        })
-        .await;
+        // Whoever comes now would wait at a socket nobody answers any more.
+        drop(self);
+        let gone = async { while clients.join_next().await.is_some() {} };
+        tokio::select! {
+            () = gone => {}
+            () = shared.outlasted(PATIENCE * 2) => {}
+        }
+    }
+}
+
+impl Shared {
+    /// Who takes a message of a client, and what goes with it: what the client sent after
+    /// it waits until the session has it.
+    fn takes(&self, turn: Turn, typed_in: Option<SessionId>) -> (Arc<dyn SessionHandle>, Remote) {
+        let session = Arc::clone(&turn.ready.host.session);
+        // What comes by way of a session that has moved was typed in that one.
+        let passed_on = self.moved_to().map(|_| self.session.id());
+        (session, Remote::new(turn, passed_on.or(typed_in)))
+    }
+
+    /// The session that is at work, if any is. While it is not settled which one that will
+    /// be, nothing is.
+    async fn running(self: &Arc<Self>) -> Arc<dyn SessionHandle> {
+        Arc::clone(&self.ready().await.host.session)
+    }
+
+    /// Wait until the session is over for as long as `patience`. What it passed on to the
+    /// one that took its place is waited for while that one can still do it.
+    async fn outlasted(&self, patience: Duration) {
+        if let Some(moved) = self.moved_to() {
+            while !moved.session.activity().ended {
+                tokio::time::sleep(STATE_EVERY).await;
+            }
+        }
+        tokio::time::sleep(patience).await;
     }
 }
 
@@ -324,6 +391,10 @@ struct Served {
     told: State,
     told_commands: Told,
     slash: Option<Slash>,
+    /// The session that what this client sends next was typed in, if not this one.
+    typed_in: Option<SessionId>,
+    /// Whether it was told that another session took the place of this one.
+    sent_along: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -339,7 +410,8 @@ struct Slash {
     /// The call it was started by.
     id: u64,
     name: String,
-    cancellable: bool,
+    /// Until it has started it always can be, since it has done nothing.
+    cancellable: Arc<Mutex<bool>>,
     work: AbortHandle,
 }
 
@@ -368,6 +440,8 @@ impl Served {
             told: State::default(),
             told_commands: Told::default(),
             slash: None,
+            typed_in: None,
+            sent_along: false,
         }
     }
 
@@ -390,7 +464,7 @@ impl Served {
         &mut self,
         reader: &mut Reader<R>,
     ) -> Stopped {
-        let greeted_by = tokio::time::Instant::now() + PATIENCE;
+        let greeted_by = Instant::now() + PATIENCE;
         let mut look = tokio::time::interval(STATE_EVERY);
         look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -428,13 +502,14 @@ impl Served {
                 () = self.out.below(UNREAD_MOST), if full => {}
                 _ = look.tick() => {
                     if self.greeting == Greeting::Awaited {
-                        if tokio::time::Instant::now() >= greeted_by {
+                        if Instant::now() >= greeted_by {
                             return Stopped::Left(Left::Lost);
                         }
                         continue;
                     }
                     self.shared.look_at_agents();
                     self.tell_state();
+                    self.send_along();
                     // A client that follows the events is given the last of them first.
                     if self.events.is_none() && self.shared.session.activity().ended {
                         return Stopped::Left(self.ended().await);
@@ -449,12 +524,16 @@ impl Served {
         self.closing = true;
         // A command that waits for the person would hold up its own ending.
         self.link.close();
-        let _ = tokio::time::timeout(PATIENCE, async {
+        let shared = Arc::clone(&self.shared);
+        let answered = async {
             while let Some(done) = self.calls.next().await {
                 let _ = self.finish(done);
             }
-        })
-        .await;
+        };
+        tokio::select! {
+            () = answered => {}
+            () = shared.outlasted(PATIENCE) => {}
+        }
         self.tell_events(u64::MAX);
         while let Some(followed) = self.agents.first() {
             let agent = followed.agent.clone();
@@ -465,6 +544,23 @@ impl Served {
         self.owe(None, true);
         self.give_due();
         Left::Ended
+    }
+
+    /// Have the client go to the session that took the place of this one. One that runs a
+    /// command is told after it: until then a session to show is what the command asks for.
+    fn send_along(&mut self) {
+        let runs_one = self.slash.is_some() || !self.due.is_empty();
+        if self.sent_along || runs_one || self.greeting != Greeting::Given {
+            return;
+        }
+        let Some(moved) = self.shared.moved_to() else {
+            return;
+        };
+        self.sent_along = true;
+        let link = Arc::clone(&self.link);
+        let to = SwitchTo::Stored(StoredSession::new(moved.session.id().as_str()));
+        // One that cannot go is told soon that this session is over.
+        tokio::spawn(async move { drop(link.ask(&to).await) });
     }
 
     /// The session of an agent the client has open closed, and was told whole.
@@ -660,36 +756,49 @@ impl Served {
             History::METHOD => self.run(id, params, |asked: History| async move {
                 session.history(asked.before, page(asked.limit)).await
             }),
-            SendInput::METHOD => self.run(id, params, |sent: SendInput| async move {
-                let first = turnstile.lock_owned().await;
-                let input = files
-                    .input(sent.text, &sent.attachments)?
-                    .with_expand(sent.expand);
-                let turn = REMOTE
-                    .scope(Some(first).into(), session.send(input))
-                    .await?;
-                files.used(&sent.attachments);
-                Ok(Sent::new(turn))
-            }),
-            SteerInput::METHOD => self.run(id, params, |sent: SteerInput| async move {
-                let first = turnstile.lock_owned().await;
-                let input = files
-                    .input(sent.text, &sent.attachments)?
-                    .with_expand(sent.expand);
-                let delivery = REMOTE
-                    .scope(Some(first).into(), session.steer(input))
-                    .await?;
-                files.used(&sent.attachments);
-                Ok(match delivery {
-                    Delivery::Steered(turn) => Steered::new(DeliveryKind::Steered, turn),
-                    Delivery::Queued(turn) => Steered::new(DeliveryKind::Queued, turn),
-                    _ => {
-                        return Err(Error::Other(
-                            "the message went somewhere unknown".to_owned(),
-                        ));
-                    }
+            Place::METHOD => {
+                // Now, so that it is for what the client sends after this.
+                if let Ok(asked) = parsed::<Place>(params) {
+                    self.typed_in = asked.from;
+                }
+                self.run(id, params, |_: Place| shared.settle())
+            }
+            SendInput::METHOD => {
+                let typed_in = self.typed_in.take();
+                self.run(id, params, |sent: SendInput| async move {
+                    let turn = shared.turn(turnstile).await;
+                    let input = files
+                        .input(sent.text, &sent.attachments)?
+                        .with_expand(sent.expand);
+                    let (session, remote) = shared.takes(turn, typed_in);
+                    let turn = REMOTE.scope(remote, session.send(input)).await?;
+                    shared.place.begun();
+                    files.used(&sent.attachments);
+                    Ok(Sent::new(turn))
                 })
-            }),
+            }
+            SteerInput::METHOD => {
+                let typed_in = self.typed_in.take();
+                self.run(id, params, |sent: SteerInput| async move {
+                    let turn = shared.turn(turnstile).await;
+                    let input = files
+                        .input(sent.text, &sent.attachments)?
+                        .with_expand(sent.expand);
+                    let (session, remote) = shared.takes(turn, typed_in);
+                    let delivery = REMOTE.scope(remote, session.steer(input)).await?;
+                    shared.place.begun();
+                    files.used(&sent.attachments);
+                    Ok(match delivery {
+                        Delivery::Steered(turn) => Steered::new(DeliveryKind::Steered, turn),
+                        Delivery::Queued(turn) => Steered::new(DeliveryKind::Queued, turn),
+                        _ => {
+                            return Err(Error::Other(
+                                "the message went somewhere unknown".to_owned(),
+                            ));
+                        }
+                    })
+                })
+            }
             TakeQueued::METHOD => self.run(id, params, |asked: TakeQueued| async move {
                 // A client this far behind may never read the answer, and the message
                 // would be nowhere: it stays in the queue until the answer can go out.
@@ -705,7 +814,10 @@ impl Served {
             SendUnsent::METHOD => self.run(id, params, |asked: SendUnsent| async move {
                 let first = turnstile.lock_owned().await;
                 let turn = REMOTE
-                    .scope(Some(first).into(), session.send_unsent(&asked.queue_id))
+                    .scope(
+                        Remote::new(first, None),
+                        session.send_unsent(&asked.queue_id),
+                    )
                     .await?;
                 Ok(Sent::new(turn))
             }),
@@ -715,6 +827,7 @@ impl Served {
                 |file: Attach| async move { files.upload(&file) },
             ),
             Interrupt::METHOD => self.run(id, params, |asked: Interrupt| async move {
+                let session = shared.running().await;
                 session.interrupt().await?;
                 if asked.jobs
                     && let Some(background) = session.background()
@@ -724,27 +837,28 @@ impl Served {
                 Ok(EmptyResult::new())
             }),
             RunShell::METHOD => self.run(id, params, |asked: RunShell| async move {
-                session
-                    .run_shell(&asked.command)
-                    .await
-                    .map(ShellStarted::new)
+                let turn = shared.turn(turnstile).await;
+                let (session, remote) = shared.takes(turn, None);
+                let started = REMOTE
+                    .scope(remote, session.run_shell(&asked.command))
+                    .await?;
+                shared.place.begun();
+                Ok(ShellStarted::new(started))
             }),
             Set::METHOD => self.run(id, params, |set: Set| async move {
-                match set {
-                    Set::Model(model) => drop(session.set_model(&model).await?),
-                    Set::Effort(effort) => drop(session.set_reasoning(effort.as_deref()).await?),
-                    Set::Name(name) => session.rename(&name).await?,
-                    Set::Mode(mode) => session.set_permission_mode(mode).await?,
-                    _ => return Err(Error::Invalid("there is no such setting".to_owned())),
-                }
+                let Turn { ready, line } = shared.turn(turnstile).await;
+                let setting = change(&*ready.host.session, set);
+                asked_first(setting, line).await?;
                 Ok(EmptyResult::new())
             }),
             Reload::METHOD => self.run(id, params, |_: Reload| async move {
+                let Turn { ready, line } = shared.turn(turnstile).await;
                 // In a task of its own: the session reloads for every client, whether
                 // or not the one that asked is still there at the end of it.
                 let reloaded = tokio::spawn(async move {
-                    let report = session.reload().await?;
-                    shared.surfaces.refresh(&shared.frontend, &session);
+                    let host = &ready.host;
+                    let report = asked_first(host.session.reload(), line).await?;
+                    host.surfaces.refresh(&host.frontend, &host.session);
                     Ok(report)
                 });
                 reloaded
@@ -803,12 +917,15 @@ impl Served {
                 Some(done)
             }
             Stop::METHOD => self.run(id, params, |_: Stop| async move {
+                shared.place.stop();
+                let Ready { host, .. } = shared.ready().await;
+                let session = Arc::clone(&host.session);
                 let reason = if session.activity().busy {
                     EndReason::Interrupted
                 } else {
                     EndReason::Completed
                 };
-                shared.frontend.sessions().close(session, reason).await?;
+                host.frontend.sessions().close(session, reason).await?;
                 Ok(EmptyResult::new())
             }),
             _ => Some(refused(
@@ -974,22 +1091,32 @@ impl Served {
         if let Some(running) = &self.slash {
             return refuse(format!("/{} is still running", running.name));
         }
-        let Some(command) = self.shared.surfaces.command(&line.name) else {
-            return refuse(format!("there is no /{}", line.name));
-        };
-        let name = command.name().to_owned();
-        let cancellable = command.cancellable();
-        let shared = Arc::clone(&self.shared);
-        let services = Services::new(Arc::clone(&self.link), Arc::clone(&shared));
+        let name = line.name.clone();
+        let (shared, link) = (Arc::clone(&self.shared), Arc::clone(&self.link));
+        let turnstile = Arc::clone(&self.turnstile);
+        let cancellable = Arc::new(Mutex::new(true));
+        let may_cancel = Arc::clone(&cancellable);
         let running = Counted::among(&shared.commands);
         let task = tokio::spawn(async move {
             let _running = running;
-            let session = Arc::clone(&shared.session);
+            let Turn { ready, line: order } = shared.turn(turnstile).await;
+            drop(order);
+            let host = Arc::clone(&ready.host);
+            let Some(command) = host.surfaces.command(&line.name) else {
+                let problem = format!("there is no /{}", line.name);
+                return Err(Error::Invalid(problem));
+            };
+            *locked(&may_cancel) = command.cancellable();
+            // One that was cancelled up to now is not started.
+            tokio::task::yield_now().await;
+            let _there = (!Arc::ptr_eq(&shared, &host)).then(|| Counted::among(&host.commands));
+            let services = Services::new(link, shared, ready);
+            let session = Arc::clone(&host.session);
             let ran = AssertUnwindSafe(command.run(&line.args, &services, session))
                 .catch_unwind()
                 .await;
             // A command can load plugins again, whatever else it did.
-            shared.surfaces.refresh(&shared.frontend, &shared.session);
+            host.surfaces.refresh(&host.frontend, &host.session);
             match ran {
                 Ok(Ok(())) => {
                     services.send_submitted();
@@ -1020,7 +1147,9 @@ impl Served {
             .slash
             .as_ref()
             .ok_or_else(|| Error::Invalid("no command is running".to_owned()))?;
-        if !slash.cancellable {
+        // Held until it is told, so that it cannot start in between.
+        let cancellable = locked(&slash.cancellable);
+        if !*cancellable {
             return Err(Error::Invalid(format!(
                 "/{} cannot be cancelled",
                 slash.name
@@ -1061,6 +1190,33 @@ fn drain(
     false
 }
 
+/// Make `asking` ask the session, and let what the client sent after it through.
+///
+/// The session takes calls in the order it is first asked, which this one poll does.
+async fn asked_first<T>(asking: impl Future<Output = T>, line: OwnedMutexGuard<()>) -> T {
+    futures::pin_mut!(asking);
+    let answered = asking.as_mut().now_or_never();
+    drop(line);
+    match answered {
+        Some(answer) => answer,
+        None => asking.await,
+    }
+}
+
+async fn change(session: &dyn SessionHandle, set: Set) -> Result<()> {
+    match set {
+        Set::Model(model) => session.set_model(&model).await.map(drop),
+        Set::Effort(effort) => session.set_reasoning(effort.as_deref()).await.map(drop),
+        Set::Name(name) => session.rename(&name).await,
+        Set::Mode(mode) => session.set_permission_mode(mode).await,
+        _ => Err(Error::Invalid("there is no such setting".to_owned())),
+    }
+}
+
+fn locked<T>(it: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn from(open: Open) -> WatchFrom {
     match open.after {
         Some(seq) => WatchFrom::After(seq),
@@ -1084,6 +1240,7 @@ fn keeps_place(method: &str) -> bool {
         method,
         Hello::METHOD
             | Open::METHOD
+            | Place::METHOD
             | SendInput::METHOD
             | SteerInput::METHOD
             | TakeQueued::METHOD

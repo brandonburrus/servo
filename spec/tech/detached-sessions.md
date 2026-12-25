@@ -275,7 +275,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
 | Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. *Later* (`F136`): `from` and `front` in a `send`, and `limits` for an [automation](automations.md#where-a-run-goes) |
-| Settling the worktree of a new session before its first message | Host | *later* (`F136`): `place` |
+| Settling the worktree of a new session before its first message | Host | `place`, and `ui.switch` for every client that did not ask: [where a session goes on](protocols.md#where-a-session-goes-on) |
 | `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload | Host | `interrupt`, `shell`, `set`, `reload` |

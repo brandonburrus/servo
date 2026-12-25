@@ -36,6 +36,7 @@ use crate::session::{
     ApprovalReport, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport, StreamItem,
     TurnOutcome,
 };
+use crate::warning::Warning;
 
 /// The version of this protocol. It moves only when two sides that disagree could
 /// not work together: a new method or field does not move it. A new value of an enum does,
@@ -135,6 +136,7 @@ methods! {
         Hello => "hello" -> Welcome,
         Open => "open" -> Moment,
         History => "history" -> HistoryPage,
+        Place => "place" -> Settled,
         SendInput => "send" -> Sent,
         SteerInput => "steer" -> Steered,
         TakeQueued => "queue.take" -> Taken,
@@ -396,6 +398,78 @@ impl History {
     }
 
     with_fields!(with_limit => limit: Option<usize>);
+}
+
+/// Settle where the session goes on, which a surface asks right before the first message
+/// it sends. A new session can move to a worktree of its own then, as another session of the
+/// same host.
+///
+/// Whatever else is sent to the session waits until that is settled and goes to the session
+/// that is left. Asked again, it answers the same. If it fails, nothing has moved, and the
+/// next one that asks tries again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Place {
+    /// The session that the next message of this client was typed in, when this one took its
+    /// place. What the message names is read there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<SessionId>,
+}
+
+impl Place {
+    with_fields!(with_from => from: Option<SessionId>);
+}
+
+/// Where the session goes on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Settled {
+    /// What to tell the person: which worktree it got, or why it got none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The session that took its place. Nothing when it stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<Moved>,
+}
+
+impl Settled {
+    with_fields!(
+        with_note => note: Option<String>,
+        with_moved => moved: Option<Moved>,
+    );
+}
+
+/// The session that took the place of another. Its host is running, and is found as the one
+/// of any session is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Moved {
+    pub session_id: SessionId,
+    /// The folder it works in. Nothing for one that is not UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// What there is to say of how it was opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Warning>,
+}
+
+impl Moved {
+    #[must_use]
+    pub fn new(session_id: SessionId) -> Self {
+        Self {
+            session_id,
+            cwd: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_cwd => cwd: Option<PathBuf>,
+        with_warnings => warnings: Vec<Warning>,
+    );
 }
 
 /// Send a message as a turn of its own.

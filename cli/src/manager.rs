@@ -1276,6 +1276,7 @@ impl Manager {
     fn first_names(&self, session: &Arc<dyn SessionHandle>, source: &Path) -> FirstNames {
         let protected = session.sandbox().map(|posture| posture.protected_paths);
         FirstNames {
+            session: session.id(),
             folder: source.to_path_buf(),
             protected: protected.unwrap_or_default(),
             commands: self.slash_commands(session).unwrap_or_default(),

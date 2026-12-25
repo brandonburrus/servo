@@ -15,7 +15,8 @@ session in a host (`cli/src/host.rs`).
   client as a running slash command reaches it, `services.rs` the `FrontendServices` over
   it, and `state.rs` what surrounds the conversation. `agents.rs` reaches the session's
   agents, `permission.rs` checks and gives an answer to a permission question, and
-  `completing.rs` finishes what a person types.
+  `completing.rs` finishes what a person types. `placing.rs` is where a session goes on,
+  which is settled before its first message.
   `client.rs` is a surface's end, and `remote.rs` a session over it that a surface holds as
   it would one of its own process: `remote/log.rs` keeps the events of a session or an
   agent, `remote/agents.rs` the agents a surface has open, `remote/slash.rs` runs the
@@ -47,6 +48,21 @@ session in a host (`cli/src/host.rs`).
 - **A message from a client is handed over inside `steer::REMOTE`.** That is how the
   session knows to have it in the log before the answer, also when it does not have to
   wait. A new call that sends one needs the same.
+- **A session can move to another one before its first message** (`placing.rs`). The two
+  are two `Server`s in one process, and whatever a client still says to the first is done
+  to the second. So a call that gives the session something to do, or changes it, takes
+  the session from `Shared::turn` or `Shared::ready`, never from `Shared::session`: that
+  waits while it is being settled. Take the turnstile first and the gate second, as `turn`
+  does, or a later call of the client gets through ahead of an earlier one.
+- **What moves a session is undone when nobody wants it** (`Placing`, `Asker::is_gone`), in
+  a task that outlives the client. The gate stays shut until that is done.
+- **The first session does not end when it moved, for its surfaces.** `RemoteSession` reads
+  the `ended` of one as nothing (`Seen::ended`), its events end when it is told to go, and
+  `is_moved` says why. The host asks a client to go with `ui.switch` only while it runs no
+  slash command, since a switch during one is what the command asks for (`HostSaid::Moved`
+  and `HostSaid::Switch`).
+- **A client reads on when it can no longer write.** The host's last answers are still in
+  the stream when it has closed, and its caller waits for one of them.
 - **A slash command runs in a task of its own** and outlives its client. It reaches the
   client only through `Link`, which answers "nobody" once the client has left. `reload`
   has a task of its own too, since it changes what every client is told. Other calls are

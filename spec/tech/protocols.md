@@ -291,6 +291,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`) | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`, `agents`, `slash`}: the agents that work or wait for a slot, and the slash commands of any client |
 | `open` | `limit?` (400, at most 4,000) or `after?` (a `seq`) | `page` {`events`, `more`}, `live` [event], `waiting` [event], `queue`, `unsent?`, `position`. Events follow from there. A `seq` past the log's end is refused |
 | `history` | `before` (a `seq`), `limit?` | `events`, `more` |
+| `place` | `from?`: the ID of the session that what follows was typed in, when that is another one | `note?`, `moved?` {`session_id`, `cwd?`, `warnings?`}. [Where the session goes on](#where-a-session-goes-on), which a client asks right before the first message |
 | `send` | `text`, `attachments?` [id], `expand?` [{`start`, `end`}] | `turn_id`. The message is in the log before the answer, which can [wait for the provider's key](sessions.md#messages-that-wait); an `interrupt` then refuses it. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded. `expand` says where in `text` the person typed a name, in bytes. A range that holds none, overlaps another, or names a skill the session does not have is refused as well |
 | `steer` | as `send` | `delivery` (`steered`\|`queued`), `turn_id` |
 | `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}], `expand?`. Takes one that was not sent as well. Refused once the message has left both lists. The message is then the client's: one that is lost before it reads the answer takes it along |
@@ -325,7 +326,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `ui.aside` | told | `aside_id`, `title`, and later the same with `text` or `error` |
 | `ui.ask`, `ui.pick` | asked | as in the external plugin protocol |
 | `ui.page` | asked | `page_id`, `title`, `content`: text, text in `parts` (a `text` part with an optional `marker`, a `note`, or a `rule`), or a table whose rows say with `has_detail` whether there is something behind them. Answered when it is closed |
-| `ui.switch` | asked | a stored session's ID, or a new session's folder and worktree. Answered with the `id` and `cwd` it opened |
+| `ui.switch` | asked | a stored session's ID, or a new session's folder and worktree. Answered with the `id` and `cwd` it opened. A client that runs no slash command is asked once when the session [has moved](#where-a-session-goes-on) |
 
 **Agents.** `open`, `history`, `send`, `steer`, and `interrupt` take an optional `agent`, the name the session has for it:
 `3`, or `3.1` for one that agent 3 started. A client can have the session and any number of its agents open at once. Every
@@ -370,7 +371,27 @@ starts where no call is open: at a message that opens a turn, at `shell.started`
 longer. That holds for `after` too: a client that missed more than a page is given the newest of it. It sees that by a
 first event past `after` + 1, and asks `history` for those between.
 
-**Order.** Events, `state`, and the answers to calls that change them (`hello`, `open`, `send`, `steer`, `queue.take`,
+### Where a session goes on
+
+A new session can [get a worktree of its own](surfaces.md#cli-surface) with its first message. A client asks for that with `place`,
+once it has a message and before it sends it. The answer says that the session stays, with a `note` when there is something
+to say of that, or in `moved` which session took its place: its ID, its folder unless the path is not UTF-8, and what
+there is to warn of. By then the new session has
+[a socket and a host file of its own](detached-sessions.md#before-a-session-exists), in the same process. The client
+connects to it and sends the message there. When the question cannot be settled, the call fails, the session is as it was,
+and the next `place` asks again. Once it is settled, everybody who asks is told the same. A session that has begun stays.
+
+- **While it is being settled**, every client's `send`, `steer`, `shell`, `slash.run`, `set`, `reload`, `interrupt`, and
+  `stop` wait. Then they are done to the session that is left, in the order they came. What a client says to the first
+  session afterwards is done to the new one too, so nobody has to say anything twice.
+- **Every other client is asked to go there** with `ui.switch`, once, and after the slash command it runs. The first session
+  ends when they have gone, at the latest after 5 seconds, but not while one of their commands runs.
+- **What a message names was typed in the first session's folder.** A client that sends it over the new connection says so
+  with `place` and `from` right before it. That counts for one message, and only from the session that was left.
+- **When whoever asked is gone** before the worktree is there, it is taken away again and the session stays. So it does when
+  the session is stopped meanwhile.
+
+**Order.** Events, `state`, and the answers to calls that change them (`hello`, `open`, `place`, `send`, `steer`, `queue.take`,
 `queue.drop`, `queue.send`, `shell`, `set`, `reload`, `slash.run`, `leave`) arrive in the order they were made. The
 host gives such an answer only after every event the session had made when it was ready, and after what had changed in
 `state` by then. A `state` is never ahead of the events before it, and can be a moment behind them. What a slash

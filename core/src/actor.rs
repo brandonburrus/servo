@@ -47,7 +47,7 @@ use crate::session::Approvals;
 use crate::session::{
     BlobStore, Ids, LastReply, Session, SessionSettings, check_attachments, keep_attachments,
 };
-use crate::steer::{Accepted, NotTaken, Steering, handed_over};
+use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
 mod held;
 
@@ -629,10 +629,21 @@ impl Driven {
     /// transcript.
     async fn accept(&self, mut input: Input) -> Result<Accepted> {
         input.expand.sort_unstable_by_key(|range| range.start);
-        self.names.check(&input.text, &input.expand)?;
+        // What comes over a connection says itself where it was typed. In this process it
+        // is the first thing the session is sent that was typed before it was there.
+        let from = typed_in();
+        let elsewhere = match &from {
+            Some(from) => from.as_ref().and_then(|from| self.names.typed_in(from)),
+            None => self.names.typed_before(),
+        };
+        let names = &input.expand;
+        self.names.check(&input.text, names, elsewhere.as_ref())?;
         let mut message = Accepted::from_owner(input);
         message.files = kept_files(&self.aside, &self.hosted.id(), &message.input).await?;
-        message.elsewhere = self.names.sent();
+        message.elsewhere = match from {
+            Some(_) => elsewhere,
+            None => self.names.sent(),
+        };
         Ok(message)
     }
 
@@ -1046,7 +1057,9 @@ impl SessionDriver for Driven {
         if command.trim().is_empty() {
             return Err(Error::Invalid("there is no command to run".to_owned()));
         }
-        self.names.sent();
+        if typed_in().is_none() {
+            self.names.sent();
+        }
         let (reply, answer) = oneshot::channel();
         if self
             .calls
@@ -1059,6 +1072,7 @@ impl SessionDriver for Driven {
         {
             return Err(gone(&"the session"));
         }
+        handed_over();
         answer.await.map_err(|_| gone(&"the session"))?
     }
 

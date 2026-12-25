@@ -4140,6 +4140,32 @@
       ],
       "type": "object"
     },
+    "Moved": {
+      "description": "The session that took the place of another. Its host is running, and is found as the one\nof any session is.",
+      "properties": {
+        "cwd": {
+          "description": "The folder it works in. Nothing for one that is not UTF-8.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "warnings": {
+          "description": "What there is to say of how it was opened.",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
     "MsgId": {
       "description": "Identifies a message in the transcript.",
       "type": "string"
@@ -4857,6 +4883,23 @@
         "id",
         "data"
       ],
+      "type": "object"
+    },
+    "Place": {
+      "description": "Settle where the session goes on, which a surface asks right before the first message\nit sends. A new session can move to a worktree of its own then, as another session of the\nsame host.\n\nWhatever else is sent to the session waits until that is settled and goes to the session\nthat is left. Asked again, it answers the same. If it fails, nothing has moved, and the\nnext one that asks tries again.",
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that the next message of this client was typed in, when this one took its\nplace. What the message names is read there."
+        }
+      },
       "type": "object"
     },
     "PluginRef": {
@@ -5931,6 +5974,30 @@
           "type": "object"
         }
       ]
+    },
+    "Settled": {
+      "description": "Where the session goes on.",
+      "properties": {
+        "moved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Moved"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that took its place. Nothing when it stays."
+        },
+        "note": {
+          "description": "What to tell the person: which worktree it got, or why it got none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "Sha256Hex": {
       "description": "Hex-encoded sha256. A stored hash must keep verifying, so this is only ever\nderived from the bytes themselves.",
@@ -7173,6 +7240,14 @@
     "piece": {
       "params": {
         "$ref": "#/$defs/Piece"
+      }
+    },
+    "place": {
+      "params": {
+        "$ref": "#/$defs/Place"
+      },
+      "reply": {
+        "$ref": "#/$defs/Settled"
       }
     },
     "queue.drop": {
