@@ -614,12 +614,15 @@ fn default_effort_from(
             fn declared(capabilities: &ReasoningCapabilities) -> Option<&[ReasoningEffort]> {
                 capabilities.efforts.as_deref()
             }
+            // Undeclared levels are for the other sources to settle, once the model is
+            // known (`ReasoningProfile::check_default`).
             let supported = capabilities
                 .and_then(|capabilities| capabilities.reasoning.as_ref())
                 .and_then(declared)
-                .or_else(|| provider_capabilities.reasoning.as_ref().and_then(declared))
-                .unwrap_or(&[]);
-            if !supported.contains(&effort) {
+                .or_else(|| provider_capabilities.reasoning.as_ref().and_then(declared));
+            if let Some(supported) = supported
+                && !supported.contains(&effort)
+            {
                 let hint = if supported.is_empty() {
                     REASONING_CAPABILITIES_HINT.to_owned()
                 } else {

@@ -120,7 +120,7 @@ fn audio_the_catalog_rules_out_is_refused_naming_the_catalog_and_the_override() 
             .into_iter()
             .collect(),
         ),
-        parts_from_catalog: true,
+        parts_source: Some(servo_agent_core::FactSource::Catalog),
         ..Default::default()
     };
 
@@ -133,7 +133,7 @@ fn audio_the_catalog_rules_out_is_refused_naming_the_catalog_and_the_override() 
     assert!(said.contains("without audio input"), "{said}");
     assert!(said.contains("models.dev catalog"), "{said}");
     assert!(said.contains("capabilities.parts"), "{said}");
-    assert!(said.contains("overrides the catalog"), "{said}");
+    assert!(said.contains("overrides the models.dev catalog"), "{said}");
 }
 
 #[test]

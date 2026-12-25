@@ -984,7 +984,8 @@ const FACTORY_CONFIG: &str = r#"{
   "model": {"default": "local/m", "summarizer": "other/small"},
   "providers": {
     "local": {"base_url": "http://127.0.0.1:9", "api": "chat_completions",
-              "api_key_env": "CHILD_TEST_KEY"},
+              "api_key_env": "CHILD_TEST_KEY",
+              "capabilities": {"reasoning": {"efforts": []}}},
     "other": {"base_url": "http://127.0.0.1:9", "api": "chat_completions",
               "api_key_env": "CHILD_TEST_KEY"}
   }

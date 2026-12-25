@@ -1244,29 +1244,18 @@ pub(crate) fn validate_reasoning(
     if reasoning.supports(effort) {
         return Ok(());
     }
-    let provider = &prepared.config.model.provider;
-    let model = &prepared.config.model.id;
-    if reasoning.supported.is_empty() {
-        return Err(Fail::new(
-            format!(
-                "provider {provider} model {model} declares no reasoning levels, so \
-                 {effort} cannot be selected"
-            ),
-            REASONING_CAPABILITIES_HINT,
-        ));
-    }
-    let supported: Vec<&str> = reasoning
-        .supported
-        .iter()
-        .map(ReasoningEffort::as_str)
-        .collect();
-    Err(Fail::new(
+    let model = &prepared.config.model;
+    let hint = if reasoning.supported.is_empty() {
+        REASONING_CAPABILITIES_HINT.to_owned()
+    } else {
         format!(
-            "provider {provider} model {model} does not support reasoning effort \
-             {effort}; supported: {}",
-            supported.join(", ")
-        ),
-        "pass a supported level with --effort, or clear the override",
+            "pass a supported level with --effort, or clear the override; to allow another, \
+             {REASONING_CAPABILITIES_HINT}"
+        )
+    };
+    Err(Fail::new(
+        reasoning.refusal_problem(&model.provider, &model.id, effort),
+        hint,
     ))
 }
 

@@ -31,6 +31,7 @@ mod narrow;
 mod permissions;
 mod request;
 mod schema;
+pub(crate) mod source;
 mod theme;
 mod types;
 mod write;
@@ -75,6 +76,7 @@ pub use models_dev::{
 };
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
 pub use schema::{KeyOwner, config_json_schema, locate as locate_key};
+pub use source::FactSource;
 pub use theme::{list_themes, load_theme};
 
 /// Where the JSON Schema of a config file is published (ADR-0077).

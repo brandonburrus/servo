@@ -442,6 +442,38 @@ pub fn resolve_key(
     }
 }
 
+/// Whether the endpoint rejected the request for the reasoning level it asked for.
+///
+/// Every API answers with a status for an invalid request, and with the name of the
+/// field in the envelope or in the message. Anything that names neither is some
+/// other failure.
+pub(crate) fn rejects_effort(error: &Error) -> bool {
+    let Error::Status {
+        status: 400 | 422,
+        message,
+        api_error,
+        ..
+    } = error
+    else {
+        return false;
+    };
+    let names = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        [
+            "effort",
+            "thinking_level",
+            "thinkinglevel",
+            "thinking level",
+        ]
+        .iter()
+        .any(|field| text.contains(field))
+    };
+    match api_error.as_ref().and_then(|error| error.param.as_deref()) {
+        Some(param) if !param.is_empty() => names(param),
+        _ => names(message),
+    }
+}
+
 /// The endpoints a [`Config`] names, built on demand for a model named after the
 /// session started.
 ///
