@@ -173,3 +173,29 @@ fn a_session_that_hangs_is_listed_at_once() {
     signal(host.pid, "CONT");
     home.stop_all();
 }
+
+#[test]
+fn a_start_says_what_else_runs_and_who_needs_the_owner() {
+    let home = Home::new();
+    let mock = Mock::start(vec![calls("touch once"), says("An answer.")]);
+    let args = ["--permissions", "manual", "-p", "change it"];
+    let mut asking = Terminal::open(home.path(), &mock, &args);
+    asking.wait_for("Command: touch once");
+    assert!(!asking.text().contains("other session"));
+    eventually("it needs the owner", || {
+        home.host().state == HostState::NeedsYou
+    });
+
+    let mut second = Terminal::open(home.path(), &mock, &[]);
+    second.wait_until_ready();
+    second.wait_for("1 other session is running, 1 needs you: servo session ls --running");
+    home.stop_all();
+    for terminal in [&mut asking, &mut second] {
+        terminal.wait_for_exit();
+    }
+    let mut alone = Terminal::open(home.path(), &mock, &["-p", "say something"]);
+    alone.wait_for("An answer.");
+    assert!(!alone.text().contains("other session"), "{}", alone.text());
+    home.stop_all();
+    alone.wait_for_exit();
+}

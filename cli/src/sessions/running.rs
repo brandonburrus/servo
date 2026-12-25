@@ -97,6 +97,30 @@ pub(crate) fn unread(error: &HostError) -> Fail {
     )
 }
 
+/// How many of the sessions of `hosts` run beside `shown`, and how many of those need the
+/// owner. Nothing is said of none, nor of one that nobody has written in yet, which no
+/// listing has either.
+pub(crate) fn others(hosts: &[HostRecord], shown: &SessionId) -> Option<String> {
+    let others = hosts.iter().filter(|host| {
+        host.session != *shown
+            && host.state != HostState::Ending
+            && (host.title.is_some() || host.state != HostState::Idle)
+    });
+    let states: Vec<HostState> = others.map(|host| host.state).collect();
+    let waiting = states.iter().filter(|state| **state == HostState::NeedsYou);
+    let running = match states.len() {
+        0 => return None,
+        1 => "1 other session is running".to_owned(),
+        count => format!("{count} other sessions are running"),
+    };
+    let waiting = match waiting.count() {
+        0 => String::new(),
+        1 => ", 1 needs you".to_owned(),
+        count => format!(", {count} need you"),
+    };
+    Some(format!("{running}{waiting}: servo session ls --running"))
+}
+
 /// What a running session does, as `--json` has it.
 #[derive(Debug, Serialize)]
 pub(super) struct Now<'a> {

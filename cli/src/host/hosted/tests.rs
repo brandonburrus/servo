@@ -2,6 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::json;
+use servo_agent_core::host::HostState;
 use servo_agent_core::{ProjectConfigPolicy, ProjectContent};
 use servo_agent_sdk::{
     FrontendServices, OpenOptions, Placed, SlashCommand, SlashCommandOptions, WorktreeChoice,
@@ -325,6 +326,39 @@ fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
                     assert_eq!(serde_json::to_value(start.walk).expect("JSON"), walk);
                 }
             }
+        },
+    );
+}
+
+#[test]
+fn a_terminal_says_once_what_else_runs() {
+    at_home(
+        "host::hosted::tests::a_terminal_says_once_what_else_runs",
+        |root| async move {
+            store_session(&root, STORED, "/elsewhere");
+            let mut other = crate::sessions::running::tests::host(STORED, HostState::NeedsYou);
+            other.title = Some("tidy the shed".to_owned());
+            let file = files(&root).publish(&other).expect("published");
+
+            let sessions = hosted(&root);
+            let first = sessions.create(new_in(&root)).await.expect("it opens");
+            assert_eq!(
+                first.notes,
+                ["1 other session is running, 1 needs you: servo session ls --running"]
+            );
+            let second = sessions.create(new_in(&root)).await.expect("it opens");
+            assert_eq!(second.notes, [] as [&str; 0]);
+            for opened in [first, second] {
+                let ended = sessions.close(opened.session, EndReason::Completed).await;
+                ended.expect("it ends");
+            }
+            file.remove().expect("removed");
+
+            let alone = hosted(&root);
+            let opened = alone.create(new_in(&root)).await.expect("it opens");
+            assert_eq!(opened.notes, [] as [&str; 0]);
+            let ended = alone.close(opened.session, EndReason::Completed).await;
+            ended.expect("it ends");
         },
     );
 }

@@ -157,3 +157,40 @@ fn a_folder_that_others_could_write_is_an_error() {
     let refused = Running::read(home.path()).expect_err("a link");
     assert!(refused.to_string().contains("hosts"), "{refused}");
 }
+
+#[test]
+fn the_others_that_run_are_counted_in_one_line() {
+    let shown = SessionId::new("shown");
+    let titled = |id: &str, state| HostRecord {
+        title: Some("tidy".to_owned()),
+        ..host(id, state)
+    };
+    let own = || titled("shown", HostState::NeedsYou);
+    let line = |hosts: Vec<HostRecord>| others(&hosts, &shown);
+    assert_eq!(line(vec![]), None);
+    // The one that is shown, one that ends, and one that nobody has written in yet.
+    let unused = HostRecord {
+        title: None,
+        ..host("unused", HostState::Idle)
+    };
+    let ending = titled("ending", HostState::Ending);
+    assert_eq!(line(vec![own(), ending, unused.clone()]), None);
+    let said = line(vec![own(), titled("a", HostState::Idle), unused]);
+    assert_eq!(
+        said.as_deref(),
+        Some("1 other session is running: servo session ls --running")
+    );
+    let said = line(vec![
+        titled("a", HostState::Working),
+        titled("b", HostState::NeedsYou),
+    ]);
+    assert_eq!(
+        said.as_deref(),
+        Some("2 other sessions are running, 1 needs you: servo session ls --running")
+    );
+    let waiting = ["a", "b", "c"].map(|id| titled(id, HostState::NeedsYou));
+    assert_eq!(
+        line(waiting.into()).as_deref(),
+        Some("3 other sessions are running, 3 need you: servo session ls --running")
+    );
+}

@@ -258,6 +258,17 @@ impl Hosts {
         Ok(now.is_some_and(|now| now.socket == host.socket))
     }
 
+    /// Every host that runs, or none when that cannot be read.
+    pub(super) async fn all(&self) -> Vec<HostRecord> {
+        let files = HostFiles::new(&self.home);
+        let found = tokio::task::spawn_blocking(move || files.list()).await;
+        found
+            .ok()
+            .and_then(std::result::Result::ok)
+            .unwrap_or_default()
+            .hosts
+    }
+
     /// The host of `id`, unless it has none or that one is ending.
     pub(super) async fn host_of(&self, id: &SessionId) -> Result<Option<HostRecord>> {
         let (files, id) = (HostFiles::new(&self.home), id.clone());
