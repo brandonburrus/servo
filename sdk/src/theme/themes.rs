@@ -33,7 +33,7 @@ pub(super) const DARK: Table = Table {
     name: "dark",
     ground: Ground::Dark,
     slots_only: false,
-    page: Some(rgb(0x20_1d_26)),
+    page: Some(rgb(0x17_15_1c)),
     roles: [
         rgb(0xe8_e8_e8), // prose
         rgb(0x98_98_98), // dim
@@ -51,8 +51,8 @@ pub(super) const DARK: Table = Table {
         // The band groups a turn; it is not a surface competing with the words on
         // it. Half a step off the page is all it takes to read as one region, and
         // the smaller step is what keeps dim metadata legible on it.
-        rgb(0x26_22_2d), // band
-        rgb(0x33_2d_3f), // selected
+        rgb(0x23_1f_29), // band
+        rgb(0x2f_29_3a), // selected
     ],
     code: [
         rgb(0xda_0c_aa), // keyword
@@ -72,8 +72,8 @@ pub(super) const DARK: Table = Table {
     ],
 };
 
-/// The same roles re-derived for paper, because an ink that reads on `#201d26`
-/// does not read on `#fdf6e3`.
+/// The same roles re-derived for paper, because an ink that reads on the dark
+/// page does not read on `#fdf6e3`.
 ///
 /// The two greens and the orange are the brief's; the rest are the dark tones
 /// mixed toward the paper until each holds 4.5:1 against it. The code tones are

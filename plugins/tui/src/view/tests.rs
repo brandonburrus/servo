@@ -2527,7 +2527,7 @@ fn a_theme_that_paints_a_page_fills_every_cell_with_it() {
     let blocks = vec![turn("hello"), Block::Tool(finished("ok\n"))];
     let status = Status::Idle;
     for (name, page) in [
-        ("dark", Color::Rgb(0x20, 0x1d, 0x26)),
+        ("dark", Color::Rgb(0x17, 0x15, 0x1c)),
         ("light", Color::Rgb(0xfd, 0xf6, 0xe3)),
         ("dark-high-contrast", Color::Rgb(0, 0, 0)),
         ("light-high-contrast", Color::Rgb(0xff, 0xff, 0xff)),
@@ -2610,7 +2610,7 @@ fn no_page_is_painted_where_there_is_none_to_paint() {
             for x in 0..40 {
                 let ground = probe.ground(x, y);
                 assert!(
-                    ground == Color::Reset || ground == Color::Rgb(0x26, 0x22, 0x2d),
+                    ground == Color::Reset || ground == Color::Rgb(0x23, 0x1f, 0x29),
                     "{what}: ({x}, {y}) is {ground:?}"
                 );
             }

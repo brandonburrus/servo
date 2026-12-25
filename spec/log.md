@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+- The dark `dark` TUI theme moved to a `#17151c` page, `#231f29` band, and `#2f293a`
+  selected fill, and the docs dark surfaces moved with it ([TUI design](DESIGN.md#themes)).
 - `--allow` and `--deny` of a [detached run](tech/detached-sessions.md#servo-run---detach) end with the run, and a run with one
   of them or `--agent` does not log `--approve always`. A locale with another character set than the
   [permission check](tech/permissions.md) reads is unreadable there, and no [named shell](tech/named-shells.md) keeps it.
