@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 
 # Workflows
 
-**Status**: Approved by the owner on 2026-12-25, except the names and signatures of the [SDK additions](#sdk-additions) and the entry that turns off [the question at a start](#when-the-model-starts-one). Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F58`) · **Decisions**: [ADR-0098](../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [ADR-0056](../adr/0056-subagents-are-background-jobs.md)
 
 A workflow is a plan that Servo carries out: which agents work, on what, in what order, and what each
@@ -653,7 +653,7 @@ trust, since the session wrote it, and everything it runs is held to the same ru
 
 ## SDK additions
 
-Names and signatures go to the owner before they are built.
+The owner approved these additions. Their exact names and signatures are worked out against the code and reviewed with the owner before they are built.
 
 | Addition | Purpose |
 |---|---|

@@ -3,8 +3,7 @@
 ## 2026-12-25
 
 - Drafted [workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)). The owner
-  approved the design. The model may start one only with their yes. The entry that turns this off, and the names and
-  signatures of the SDK additions, wait for approval.
+  approved the design. The model may start one only with their yes, until an `allow` entry turns that off.
 - Added `F177`: trust is to cover the scripts, references, and assets of a project's skills, and not only their
   `SKILL.md` ([roadmap](roadmap/open/e05-plugins.md)).
 - Goals (`F175`) and loops (`F176`) are no longer deferred. The owner wants each as a feature of its own, at a low
