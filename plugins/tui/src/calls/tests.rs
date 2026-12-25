@@ -851,9 +851,12 @@ async fn the_question_about_leaving_gives_back_only_what_was_sent_after_asking()
     assert_eq!(desk.waiting(), 1);
 }
 
+/// What makes a call, and what the session hears of it.
+type Making = (fn(&Desk), &'static str);
+
 /// How a call of `kind` is made and what the session hears of it, when a line sent after it
 /// waits for it.
-fn holds_lines(kind: Kind) -> Option<(fn(&Desk), &'static str)> {
+fn holds_lines(kind: Kind) -> Option<Making> {
     match kind {
         Kind::Refresh | Kind::Ask | Kind::Close => None,
         Kind::Mode => Some((

@@ -24,7 +24,7 @@ use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModif
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
+    CreateOpts, Delivery, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
     FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionControl,
     SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem,
     TurnOutcome, Warning,
@@ -662,24 +662,8 @@ impl Attended<'_> {
                     "check the session is still running, then send it again",
                 );
             }
-            // Booked after the answer, which says which dock the line waits in: a turn
-            // that had already decided its last reply cannot take it.
-            Came::Steered {
-                line,
-                taken: Ok(delivery),
-            } => {
-                let mut app = self.shared.app();
-                app.answered_for(&line);
-                app.delivered(line, &delivery);
-                drop(app);
-                self.monitor.watch(Arc::clone(self.session));
-            }
-            Came::Steered {
-                line,
-                taken: Err(error),
-            } => {
-                let hint = crate::error_hint::hint(&error, STEER_AGAIN);
-                self.shared.app().refused(line, error.to_string(), hint);
+            Came::Steered { line, taken } => {
+                steered(&self.shared, self.session, &mut self.monitor, line, taken);
             }
             Came::Done {
                 done: Err(error),
@@ -1285,6 +1269,28 @@ impl Monitor {
         }
     }
 
+    /// Hand `turn`, shown as `line`, to the turn that is running in `session`, and go on.
+    fn steer(
+        &mut self,
+        shared: &Shared,
+        session: &Arc<dyn SessionHandle>,
+        turn: String,
+        line: &str,
+    ) {
+        let line = line.to_owned();
+        let steered_at_once = self.calls.make(session, Kind::Ask, |session| async move {
+            let taken = session.steer(servo_agent_sdk::Input::new(turn)).await;
+            Came::Steered { line, taken }
+        });
+        if let Some(Landed {
+            came: Came::Steered { line, taken },
+            ..
+        }) = steered_at_once
+        {
+            steered(shared, session, self, line, taken);
+        }
+    }
+
     /// The turn's outcome if it is in hand, and the probe let go of either way: a
     /// turn that has ended has nothing left to watch.
     fn settled(&mut self) -> Option<Result<TurnOutcome>> {
@@ -1427,6 +1433,32 @@ pub(crate) fn pressed(shared: &Shared, key: KeyEvent) -> Action {
 /// What to do about a steer the session did not take.
 const STEER_AGAIN: &str =
     "retry the steer once the turn is running, or send the message after it finishes";
+
+/// Take in where a line steered into the running turn went.
+///
+/// It is booked after the answer, which says which dock the line waits in: a turn that had
+/// already decided its last reply cannot take it.
+fn steered(
+    shared: &Shared,
+    session: &Arc<dyn SessionHandle>,
+    monitor: &mut Monitor,
+    line: String,
+    taken: Result<Delivery>,
+) {
+    match taken {
+        Ok(delivery) => {
+            let mut app = shared.app();
+            app.answered_for(&line);
+            app.delivered(line, &delivery);
+            drop(app);
+            monitor.watch(Arc::clone(session));
+        }
+        Err(error) => {
+            let hint = crate::error_hint::hint(&error, STEER_AGAIN);
+            shared.app().refused(line, error.to_string(), hint);
+        }
+    }
+}
 
 /// Report a session or provider failure with the hint for its cause.
 fn failed(shared: &Shared, error: &Error, fallback: &str) {
@@ -1677,29 +1709,23 @@ async fn send_inline_skill_turn(
         }
     };
     if steer {
-        match session.steer(servo_agent_sdk::Input::new(turn)).await {
-            Ok(delivery) => shared.app().delivered(line.to_owned(), &delivery),
-            Err(error) => {
-                let hint = crate::error_hint::hint(&error, STEER_AGAIN);
-                shared
-                    .app()
-                    .unsent(line.to_owned(), error.to_string(), hint);
-                return Ok(moved);
-            }
-        }
-    } else {
-        shared.app().sent_by_command(line.to_owned());
-        if let Err(error) = monitor.send(session, turn, line) {
+        shared.app().handing();
+        monitor.steer(shared, session, turn, line);
+        return Ok(moved);
+    }
+    shared.app().clear_startup_warnings();
+    shared.app().sent_by_command(line.to_owned());
+    match monitor.send(session, turn, line) {
+        Ok(()) => monitor.watch(Arc::clone(session)),
+        Err(error) => {
             shared.app().discard_mention_notes(line);
             failed(
                 shared,
                 &error,
                 "check the session is still running, then send the turn again",
             );
-            return Ok(moved);
         }
     }
-    monitor.watch(Arc::clone(session));
     Ok(moved)
 }
 

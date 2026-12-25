@@ -50,6 +50,17 @@ async fn an_answer_kept_for_good_does_not_hold_the_surface() {
     desk.keeps_what_was_typed();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_skill_steered_into_a_turn_does_not_hold_the_surface() {
+    let desk = Desk::in_a_turn().await;
+    desk.gates.hold(Call::Steer);
+    desk.sends("follow /okf here");
+    desk.stays_up_during(Call::Steer).await;
+
+    desk.gates.let_go(Call::Steer);
+    desk.sends_the_skill_once("steer").await;
+}
+
 /// The prompt goes to the session it was moved to, and the one it was typed in is put
 /// away.
 #[tokio::test(start_paused = true)]

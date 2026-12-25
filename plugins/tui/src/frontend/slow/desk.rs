@@ -408,6 +408,26 @@ impl Desk {
         self.keeps_what_was_typed();
     }
 
+    /// Wait for the turn of `follow /okf here`, and see that `way` is how it went and that
+    /// it went once.
+    pub(super) async fn sends_the_skill_once(&self, way: &str) {
+        let turns = |desk: &Self| {
+            let mut did = desk.host.did();
+            did.retain(|did| did.contains("the okf skill"));
+            did
+        };
+        self.until("the skill's turn", |desk| !turns(desk).is_empty())
+            .await;
+        self.settles().await;
+        let turns = turns(self);
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        assert!(
+            turns[0].starts_with(way) && turns[0].contains("follow /okf here"),
+            "{turns:?}"
+        );
+        self.keeps_what_was_typed();
+    }
+
     pub(super) fn keeps_what_was_typed(&self) {
         assert_eq!(self.shared.app().input.text(), TYPED);
     }
