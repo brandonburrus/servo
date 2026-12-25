@@ -885,6 +885,21 @@ async fn a_subscription_after_the_session_ended_ends_at_once() {
     assert!(ended, "an ended session owes nothing");
 }
 
+/// Whoever took what a stream had in hand cannot tell its end from a moment without news,
+/// and reads on.
+#[tokio::test]
+async fn a_stream_that_is_over_stays_over() {
+    let fanout = fanout(4);
+    emitter_over(&fanout).commit(payload());
+    let watched = fanout.watch(WatchFrom::Newest(1)).expect("it is live");
+    let subscribed = fanout.subscribe(Some(0));
+    fanout.release();
+    for (mut events, had) in [(watched.events, 0), (subscribed, 1)] {
+        assert_eq!(events.by_ref().count().await, had);
+        assert!(events.next().await.is_none(), "it says so again");
+    }
+}
+
 /// A session that has ended lets go of what it held, and its watchers end
 /// with it: a stream that waited on a broadcast nobody may send to again would
 /// never finish.

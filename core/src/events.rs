@@ -1167,7 +1167,7 @@ impl Fanout {
         moment.page = page_of(&page, more);
         Ok(Watched::new(
             moment,
-            stream::unfold(watching, next_watched).boxed(),
+            stream::unfold(watching, next_watched).fuse().boxed(),
         ))
     }
 
@@ -1266,7 +1266,7 @@ impl Fanout {
             pending: VecDeque::new(),
         };
         stream::iter(replay)
-            .chain(stream::unfold(watching, next_watched))
+            .chain(stream::unfold(watching, next_watched).fuse())
             .boxed()
     }
 }
