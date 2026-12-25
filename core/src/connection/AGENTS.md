@@ -13,7 +13,8 @@ in a host of their own (`F136`), so the tests are the only clients.
   number of clients), `Served` (one client's loop), and `Listener`. `link.rs` is one
   client as a running slash command reaches it, `services.rs` the `FrontendServices` over
   it, and `state.rs` what surrounds the conversation. `agents.rs` reaches the session's
-  agents, and `permission.rs` checks and gives an answer to a permission question.
+  agents, `permission.rs` checks and gives an answer to a permission question, and
+  `completing.rs` finishes what a person types.
   `client.rs` is a surface's end.
 - The session's side is not here. `Fanout::watch` (`core/src/events.rs`, `events/live.rs`)
   makes the moment `open` answers with, for an agent too (`AgentHandle::watch` in
@@ -30,6 +31,9 @@ in a host of their own (`F136`), so the tests are the only clients.
   looks for `agent` before anything else, for `hello` and `stop` too, and refuses it for a
   method without such an arm: a field that is not known is otherwise ignored, and the
   session would be messaged or stopped instead.
+- **A command that completes its arguments runs plugin code for each key.** It is given
+  services that read and do nothing else (`completing.rs`), and a panic in it is caught.
+  What a surface may ask for and get is bounded there, not in the command.
 - **`hello` and `stop` never change.** Two versions that agree on nothing else still
   use them.
 - **Calls are polled once in arrival order, then concurrently.** That first poll is what

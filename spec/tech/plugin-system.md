@@ -449,7 +449,7 @@ Failure never allows.
 `HookPoint` names the point in the event log and in listings; it is not part of the call contract. A hook returns a per-point answer such as `ToolBeforeAnswer::Continue { patch }` or `Deny { reason, patch }`; the host applies the patch only when the answer is valid.
 
 - **The patch is the permission.** A point that accepts a patch hands the hook an owned input and accepts a typed change back; `ModelResponse` and `SessionStart`/`SessionEnd` have no patch. Inputs and answers are `#[non_exhaustive]` and serializable, so adding a field or a point is not a breaking change for a plugin built against an older SDK.
-- **`UserMessage` is not where `@file` mentions are read.** The hook sees every message that opens or joins a turn, including the ones a plugin or a `delegate` child sends, and it runs on the host outside the executor's sandbox, so a hook that read files named in the text would read them for the model's own words too. The terminal surface reads the files a person typed `@` mentions for when the line is sent, inside the workspace ([surfaces](surfaces.md)), and the session receives one ordinary message.
+- **`UserMessage` is not where `@file` mentions are read.** The hook sees every message that opens or joins a turn, including the ones a plugin or a `delegate` child sends, and it runs on the host outside the executor's sandbox, so a hook that read files named in the text would read them for the model's own words too. The session reads only the names that whoever sent the message marked in it, before these hooks run, so a hook sees one ordinary message ([names in a message](sessions.md#names-in-a-message)).
 - **`TurnStart` carries the transcript**, not a folded snapshot: a live session holds the transcript, and everything else a log reader sees is derived from it.
 - **A `ModelRequest` hook may set or clear `reasoning_effort`**, and the core validates the canonical effort after the hooks return and before it builds or sends anything: the level must be one of the model's declared levels and be accepted by the provider's encoder. A hook cannot inject an undeclared level, and a refused round sends nothing to the provider.
 - **`ModelResponse` is read-only.** A reply is what the model said; a plugin that rewrote it would be putting words in the model's mouth in the transcript.
@@ -902,6 +902,11 @@ pub trait SessionOps: SessionRef {
     /// SummarizerRequest { purpose, instructions, input } in, SummarizerReply { text,
     /// end, usage } out. Dropping the call abandons it. Defaults to an error.
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
+    /// The files of the session's folder that finish `typed`, what follows an `@` as far
+    /// as it goes. Completions { rows, reading } out; it never waits for the folder to be
+    /// read, and `reading` says that it still is. A command's arguments are finished by
+    /// `SlashCommand::completions`. Defaults to an error.
+    async fn complete(&self, typed: &str) -> Result<Completions>;
 }
 
 /// What drives a session: a frontend, a slash command, or a plugin on its own child.
@@ -910,7 +915,9 @@ pub trait SessionDriver: SessionOps {
     /// One more turn on a session that was already started.
     async fn ask(&self, task: &str) -> Result<String>;
     /// Attached files are checked and kept before either answers, also when it queues.
-    async fn send(&self, input: Input) -> Result<TurnId>;          // Input { text, attachments, front }
+    /// `expand` holds the byte ranges in which a person typed the name of a file or a
+    /// skill; they are checked then too, and read when the turn starts.
+    async fn send(&self, input: Input) -> Result<TurnId>;          // Input { text, attachments, front, expand }
     async fn steer(&self, input: Input) -> Result<Delivery>;       // default: send, reported Queued
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
     /// The session at one moment (a page of the log, what is under way, what waits for

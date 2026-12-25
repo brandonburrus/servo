@@ -2,6 +2,10 @@
 
 ## 2026-12-25
 
+- The session reads the [files and skills a message names](tech/sessions.md#names-in-a-message), in place of the
+  terminal, so a surface over a connection sends the same. Whoever sends a message marks where a person typed a
+  name (`Input::expand`, `expand` in `send` and `steer`), and `complete` finishes one. The owner approved both,
+  and that a message which waits is read when its turn starts, by when a file can have changed.
 - A lock on a [copy of the program](tech/detached-sessions.md#versions-and-updates) is on a file in `~/.servo/run/programs/`. A
   sandboxed command can read the copies, so on them it could take the lock itself and block every later start. A copy has mode
   `0500`, and every wait for a lock has a limit.
