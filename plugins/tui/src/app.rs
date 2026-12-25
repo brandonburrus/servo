@@ -1334,6 +1334,9 @@ pub(crate) struct App {
     unsent: Option<Draft>,
     /// The line read last, as it was typed: what goes back when it cannot be sent.
     sending: Option<Line>,
+    /// Whether the person has sent a line with this on screen. One that was sent while the
+    /// session was opening goes to it all the same, and says nothing of what they have read.
+    seen: bool,
     /// The directory the session runs in, which is where mentions are read from.
     /// Empty until the session says, and while it is nothing is scanned.
     pub(crate) workspace: PathBuf,
@@ -1504,6 +1507,7 @@ impl App {
             skill_marks: Vec::new(),
             unsent: None,
             sending: None,
+            seen: false,
             workspace: PathBuf::new(),
             scan: None,
             scanned: None,
@@ -1588,6 +1592,10 @@ impl App {
         self.waiting = std::mem::take(&mut from.waiting);
         self.held = std::mem::take(&mut from.held);
         self.adornment_ticks = from.adornment_ticks;
+        if !from.seen {
+            self.conversation
+                .take_startup_warnings(&mut from.conversation);
+        }
         self.refresh_files();
     }
 
@@ -2117,6 +2125,8 @@ impl App {
             return Action::None;
         }
         if !self.waiting.takes() {
+            // Nothing waits, so whatever is sent from here on they sent themselves.
+            self.seen = true;
             let action = self.read_line(line);
             // A line handed back to the field was not sent, and its walk goes on.
             if self.input.is_empty() {
@@ -2128,6 +2138,8 @@ impl App {
         if line.draft.typed_at(0) && crate::commands::leaves(&line.draft.text) {
             return Action::Quit;
         }
+        // A command is no sign that they have read what is above it.
+        self.seen |= !line.is_command();
         self.waiting.push(line);
         Action::None
     }
@@ -2234,6 +2246,7 @@ impl App {
     }
 
     fn queue(&mut self, line: String) {
+        self.put_startup_warnings_away();
         self.queued.push(line);
         // The session owes a turn from the moment it is accepted. Nothing else
         // says so until its `TurnStarted` arrives, and until then ctrl-c would
@@ -2268,8 +2281,17 @@ impl App {
     /// Unlike [`App::sent`] it starts nothing, so the status is the running
     /// turn's own and stays that way.
     pub(crate) fn steered(&mut self, line: String, turn: TurnId) {
+        self.put_startup_warnings_away();
         self.history.push(&line).ok();
         self.steering.push(SteeredLine { turn, text: line });
+    }
+
+    /// Take what the session opened with off the screen as a line goes to it, once the
+    /// person has had it in front of them.
+    fn put_startup_warnings_away(&mut self) {
+        if self.seen {
+            self.clear_startup_warnings();
+        }
     }
 
     /// A block a command printed.

@@ -1216,6 +1216,61 @@ async fn settling_placement_for_a_submitted_turn_moves_the_session_like_a_typed_
     assert!(matches!(again, Settled::AlreadyPlaced));
 }
 
+/// The session a line sent early is moved to is the one the person first sees, so what the
+/// start had to say is said there, once, until they send a line of their own.
+#[tokio::test]
+async fn a_move_for_a_line_sent_early_keeps_the_startup_warnings() {
+    let warning = |said: &str| Warning::new(said, "resolve the reported condition");
+    let replacement = Taking::named("replacement");
+    let manager = Where::placing(vec![moved(
+        Arc::clone(&replacement),
+        "working in a new worktree",
+        &["said by both"],
+    )]);
+    let shared = surface(&manager, None);
+    shared
+        .app()
+        .replay([], &[warning("said at the start"), warning("said by both")]);
+    let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+    let warnings = |shared: &Shared| -> Vec<String> {
+        let app = shared.app();
+        let said = app.blocks.iter().filter_map(|block| match block {
+            Block::Warning { message, .. } => Some(message.clone()),
+            _ => None,
+        });
+        said.collect()
+    };
+
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "sent early".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
+    assert_eq!(replacement.sent(), ["sent early"]);
+    assert_eq!(warnings(&shared), ["said by both", "said at the start"]);
+
+    shared.app().input.insert("theirs");
+    let action = shared.app().key(KeyEvent::from(KeyCode::Enter));
+    let line = match action {
+        Action::Send(line) | Action::Steer(line) => line,
+        _ => panic!("it is sent"),
+    };
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        line,
+    )
+    .await
+    .expect("the prompt is delivered");
+    assert_eq!(warnings(&shared), ["said by both"], "the move's own stays");
+}
+
 /// The manager's word on where the replacement works is in the transcript
 /// the replacement is shown with, not the one the move put away.
 #[tokio::test]

@@ -932,6 +932,101 @@ async fn a_single_line_comes_back_as_it_was_typed() {
     );
 }
 
+const WARNED: &str = "two skills share a name";
+
+/// A desk whose session opens with a warning, on `lines` sent before it did. The first of
+/// them, if there is one, has gone, and its turn is running.
+async fn warned(lines: &[&str]) -> Desk {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    for line in lines {
+        desk.sends(line);
+    }
+    let warning = Warning::new(WARNED, "rename one of them");
+    desk.host
+        .settles(StartupAnswer::proceed().with_warnings(vec![warning]));
+    desk.host.open.comes_to(Ok(()));
+    desk.ready().await;
+    let sent = lines.len().min(1);
+    desk.until("the first is sent", |desk| desk.host.took().len() == sent)
+        .await;
+    desk
+}
+
+impl Desk {
+    fn still_warns(&self) -> bool {
+        self.shared.app().blocks.iter().any(|block| {
+            matches!(block, crate::app::Block::Warning { message, .. } if message == WARNED)
+        })
+    }
+}
+
+/// What is wrong with the start is read once the session is up, and by then a line sent
+/// ahead of it has gone already. The person has not seen the warning, so it stays until
+/// they send a line with it in front of them.
+#[tokio::test(start_paused = true)]
+async fn a_line_sent_early_leaves_the_startup_warnings_up() {
+    let desk = warned(&["fix it", "then test it"]).await;
+    settled().await;
+    assert!(desk.still_warns());
+
+    desk.host.session().finish_turn(TurnReason::Completed);
+    desk.until("the second is sent", |desk| desk.host.took().len() == 2)
+        .await;
+    settled().await;
+    assert!(desk.still_warns());
+    desk.host.session().finish_turn(TurnReason::Completed);
+    settled().await;
+    assert!(desk.still_warns());
+
+    desk.sends("and this");
+    desk.until("theirs is sent", |desk| desk.host.took().len() == 3)
+        .await;
+    settled().await;
+    assert!(!desk.still_warns());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_line_of_all_takes_the_startup_warnings_down() {
+    let desk = warned(&[]).await;
+    settled().await;
+    assert!(desk.still_warns());
+    desk.sends("fix it");
+    desk.until("sent", |desk| desk.host.took().len() == 1).await;
+    settled().await;
+    assert!(!desk.still_warns());
+}
+
+/// A line of the person's own can join the turn that the early one started.
+#[tokio::test(start_paused = true)]
+async fn a_line_that_joins_an_early_turn_takes_the_startup_warnings_down() {
+    let desk = warned(&["fix it"]).await;
+    desk.host.session().commit(CommittedPayload::TurnStarted {
+        turn_id: servo_agent_sdk::TurnId::new("turn"),
+    });
+    desk.until("running", |desk| desk.shared.app().turn.is_some())
+        .await;
+    assert!(desk.still_warns());
+
+    desk.sends("use tabs");
+    settled().await;
+    desk.shows("use tabs").await;
+    assert!(!desk.still_warns());
+}
+
+/// A command of the person's own is not the line that says they have read the warning, and
+/// neither is the early line that goes after it.
+#[tokio::test(start_paused = true)]
+async fn a_command_behind_early_lines_leaves_the_startup_warnings_up() {
+    let desk = warned(&["fix it", "then test it"]).await;
+    desk.sends("/permissions");
+    desk.host.session().finish_turn(TurnReason::Completed);
+    desk.until("the second is sent", |desk| desk.host.took().len() == 2)
+        .await;
+    settled().await;
+    assert!(desk.still_warns());
+}
+
 /// Text that was pasted is the model's to read, and still is once it has come back.
 #[tokio::test(start_paused = true)]
 async fn a_pasted_slash_is_still_words_when_it_comes_back() {

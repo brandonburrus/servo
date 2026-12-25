@@ -450,6 +450,26 @@ impl Conversation {
         }
     }
 
+    /// Say here what `from`, which this goes up in place of, still says it opened with, but
+    /// for what is said here already.
+    pub(crate) fn take_startup_warnings(&mut self, from: &mut Self) {
+        let range = std::mem::take(&mut from.startup_warnings);
+        if range.is_empty() {
+            return;
+        }
+        let first = self.blocks.len();
+        for at in range.rev() {
+            let Some(Block::Warning { message, .. }) = from.blocks.get(at) else {
+                continue;
+            };
+            let said = |here: &Block| matches!(here, Block::Warning { message: said, .. } if said == message);
+            if !self.blocks.iter().any(said) {
+                self.blocks.insert(first, from.blocks.remove(at));
+            }
+        }
+        self.startup_warnings = first..self.blocks.len();
+    }
+
     /// Fold one stream item in.
     pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
         match item {

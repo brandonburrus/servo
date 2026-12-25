@@ -1520,9 +1520,7 @@ async fn deliver(
         Settled::Moved(stream) => Some(stream),
         Settled::Kept | Settled::AlreadyPlaced => None,
     };
-    // Recorded on the app the prompt is shown in, which a move has just replaced;
-    // a fresh app from a move has none of its own, so clearing them is a no-op.
-    shared.app().clear_startup_warnings();
+    // Recorded on the app the prompt is shown in, which a move has just replaced.
     shared.app().sent(line.clone());
     let wire = shared.app().wire(&line);
     match monitor.send(session, wire, &line) {
@@ -1610,7 +1608,6 @@ async fn send_command_turns(
         }
     };
     for turn in submitted {
-        shared.app().clear_startup_warnings();
         shared.app().sent_by_command(line.to_owned());
         if let Err(error) = monitor.send(session, turn, line) {
             shared.app().discard_mention_notes(line);
@@ -1686,7 +1683,6 @@ async fn send_inline_skill_turn(
             }
         }
     } else {
-        shared.app().clear_startup_warnings();
         shared.app().sent_by_command(line.to_owned());
         if let Err(error) = monitor.send(session, turn, line) {
             shared.app().discard_mention_notes(line);
