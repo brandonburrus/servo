@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- The prompt field has [vim editing](tech/vim-editing.md) with `tui.editing_mode` (`S300`), which completes the
+  keybindings (`F93`). The owner asked for the scroll keys on every screen with it: the transcript's keys for a line, half a
+  page, a page, and the ends now [work in pickers, pages, and lists](tech/surfaces.md#scroll-keys) too.
 - Administration from the shell (`F170`) is delivered, with `servo config ls|get --resolved`, `servo mcp logout`,
   `servo mcp add-json`, and `servo session ls --limit` ([commands](tech/surfaces.md#cli-surface)). A resolved listing shows
   permissions, MCP servers, and hooks as they are applied, which is not how the layers merge.

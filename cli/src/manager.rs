@@ -1819,6 +1819,7 @@ pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
         .with_commands(tui.bash_verbosity)
         .with_transcript(tui.transcript_verbosity)
         .with_submit_while_running(tui.submit_while_running)
+        .with_editing_mode(tui.editing_mode)
 }
 
 /// The session that takes the place of one moving into the worktree at `path`:
