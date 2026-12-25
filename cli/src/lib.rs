@@ -56,7 +56,7 @@ use std::time::Duration;
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
 use servo_agent_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
-    ResumeTarget, SessionControl, SessionSurfaces, Sessions, WorktreeAdmin,
+    ResumeTarget, SessionControl, SessionSurfaces, Sessions, SlashCommandEntry, WorktreeAdmin,
 };
 
 use args::{
@@ -493,7 +493,7 @@ fn surface(
     start.theme = tui.theme;
     // The commands go in before the surface can accept a typed line, so a
     // `/name` line always has somewhere to go.
-    chosen.frontend.install(chosen.commands);
+    chosen.frontend.install(chosen.commands.clone());
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
@@ -511,7 +511,8 @@ fn surface(
             ..assemble::StartPermissions::default()
         }),
     );
-    match attend(runtime, &manager, chosen.frontend.as_ref(), start) {
+    let frontend = chosen.frontend.as_ref();
+    match attend(runtime, &manager, frontend, chosen.commands, start) {
         Ok(code) => ExitCode::from(code),
         // What an option asked for can be refused only once the session opens, and
         // that refusal has its own hint.
@@ -569,11 +570,13 @@ fn see_out<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
     work()
 }
 
-/// Run `frontend` on `manager` until the person leaves it, and end `runtime`.
+/// Run `frontend`, whose build has `commands`, on `manager` until the person leaves it, and
+/// end `runtime`.
 fn attend(
     runtime: tokio::runtime::Runtime,
     manager: &Arc<manager::Manager>,
     frontend: &dyn Frontend,
+    commands: Vec<Arc<SlashCommandEntry>>,
     start: FrontendStart,
 ) -> servo_agent_sdk::Result<u8> {
     // A frontend can be left before it has asked the host for anything, or while the host
@@ -581,7 +584,8 @@ fn attend(
     // with that still going. The terminal has been given back by the time it is waited for.
     let ran = {
         let _leftovers = Leftovers(manager);
-        let ran = opened_by(manager).and_then(|host| runtime.block_on(frontend.run(host, start)));
+        let ran = opened_by(manager, commands)
+            .and_then(|host| runtime.block_on(frontend.run(host, start)));
         if let Some(farewell) = manager.farewell() {
             // Not `eprintln`, which panics once the terminal is gone.
             let _ = writeln!(std::io::stderr(), "{}", style::literal(farewell));
@@ -600,24 +604,28 @@ fn attend(
 }
 
 /// What a frontend on `manager` is given: its sessions are in this process or in hosts.
-fn opened_by(manager: &Arc<manager::Manager>) -> servo_agent_sdk::Result<FrontendHost> {
-    Ok(match host::hosted(manager).map_err(manager::failed)? {
-        Some(hosted) => frontend_host(manager, hosted.clone(), hosted),
+fn opened_by(
+    manager: &Arc<manager::Manager>,
+    commands: Vec<Arc<SlashCommandEntry>>,
+) -> servo_agent_sdk::Result<FrontendHost> {
+    let hosted = host::hosted(manager, commands).map_err(manager::failed)?;
+    Ok(match hosted {
+        Some(hosted) => frontend_host(manager, hosted.clone(), hosted.clone(), hosted),
         None => served_by(manager),
     })
 }
 
 /// What a frontend is given when `manager` opens its sessions too.
 fn served_by(manager: &Arc<manager::Manager>) -> FrontendHost {
-    frontend_host(manager, manager.clone(), manager.clone())
+    frontend_host(manager, manager.clone(), manager.clone(), manager.clone())
 }
 
 fn frontend_host(
     manager: &Arc<manager::Manager>,
     sessions: Arc<dyn Sessions>,
     control: Arc<dyn SessionControl>,
+    surfaces: Arc<dyn SessionSurfaces>,
 ) -> FrontendHost {
-    let surfaces: Arc<dyn SessionSurfaces> = manager.clone();
     let config: Arc<dyn ConfigAdmin> = manager.clone();
     let plugins: Arc<dyn PluginAdmin> = manager.clone();
     let worktrees: Arc<dyn WorktreeAdmin> = manager.clone();

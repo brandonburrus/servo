@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use serde_json::json;
 use servo_agent_core::{ProjectConfigPolicy, ProjectContent};
-use servo_agent_sdk::{OpenOptions, Placed, WorktreeChoice};
+use servo_agent_sdk::{
+    FrontendServices, OpenOptions, Placed, SlashCommand, SlashCommandOptions, WorktreeChoice,
+};
 
 use super::super::tests::{STORED, at_home, effort, eventually, files, program, runs, scripted};
 use super::*;
@@ -15,7 +17,42 @@ use crate::worktree::testing::repository;
 fn hosted(root: &Path) -> Hosted {
     let manager = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let hosts = Hosts::new(root.join("home/.servo"), program(root));
-    Hosted::new(Arc::new(manager), hosts)
+    Hosted::new(Arc::new(manager), hosts, vec![own("new", &["model"])])
+}
+
+/// A command of the terminal's.
+struct Own(&'static str, &'static [&'static str]);
+
+fn own(name: &'static str, aliases: &'static [&'static str]) -> Arc<SlashCommandEntry> {
+    let options = SlashCommandOptions::new().for_surface();
+    Arc::new(SlashCommandEntry::new(
+        Arc::new(Own(name, aliases)),
+        options,
+    ))
+}
+
+#[async_trait]
+impl SlashCommand for Own {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn aliases(&self) -> Vec<&str> {
+        self.1.to_vec()
+    }
+
+    fn summary(&self) -> &str {
+        "The terminal's"
+    }
+
+    async fn run(
+        &self,
+        _: &str,
+        _: &dyn FrontendServices,
+        _: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
 fn new_in(root: &Path) -> CreateOpts {
@@ -147,6 +184,47 @@ fn a_session_that_is_not_there_is_no_session_to_open_or_close() {
     );
 }
 
+/// What the terminal's own plugins would say is of no session that it shows.
+#[test]
+fn a_terminal_has_the_commands_of_the_host_beside_its_own() {
+    at_home(
+        "host::hosted::tests::a_terminal_has_the_commands_of_the_host_beside_its_own",
+        |root| async move {
+            let sessions = hosted(&root);
+            let session = sessions
+                .create(new_in(&root))
+                .await
+                .expect("it opens")
+                .session;
+            let commands = || {
+                let commands = sessions.slash_commands(&session).expect("it is here");
+                let of = |command: &Arc<SlashCommandEntry>| {
+                    (command.name().to_owned(), command.is_for_surface())
+                };
+                commands.iter().map(of).collect::<Vec<_>>()
+            };
+            eventually("the host tells of its commands", || commands().len() > 1).await;
+            let has = |name: &str, own| commands().contains(&(name.to_owned(), own));
+            // The host has the first of these too, and one with the other name of it.
+            assert_eq!(commands()[0], ("new".to_owned(), true));
+            assert!(!has("new", false) && !has("model", false));
+            assert!(has("effort", false) && has("config", false));
+
+            assert_eq!(sessions.statuses(&session).expect("it is here").len(), 1);
+            assert!(sessions.prompt_adornments(&session).is_some());
+            // Another terminal has its own handle of it.
+            let other = hosted(&root);
+            assert!(other.slash_commands(&session).is_none());
+            assert!(other.statuses(&session).is_none());
+            assert!(other.prompt_adornments(&session).is_none());
+            sessions
+                .close(session, EndReason::Completed)
+                .await
+                .expect("it ends");
+        },
+    );
+}
+
 /// `-m`, `--effort`, and `--worktree`, for a session that is new.
 #[test]
 fn a_new_session_is_what_the_command_line_says() {
@@ -234,7 +312,7 @@ fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
                 };
                 let manager = Arc::new(Manager::for_surface(launch, Vec::new()));
                 let hosts = Hosts::new(root.join("home/.servo"), program.clone());
-                let sessions = Hosted::new(manager, hosts);
+                let sessions = Hosted::new(manager, hosts, Vec::new());
                 let asked = sessions.startup().await.expect("settled");
                 assert!(matches!(asked, StartupStep::Ask(_)), "{asked:?}");
                 sessions.answer_startup(accept).await.expect("answered");
