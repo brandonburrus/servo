@@ -976,6 +976,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             attach: Vec::new(),
             output_schema: None,
             limits: SpendLimits::default(),
+            max_time: None,
             no_session: false,
         })
     );
@@ -2940,4 +2941,55 @@ fn a_first_message_is_one_text_and_no_command_follows_it() {
     assert!(parse_args(&["run", "-p", "a"]).is_err());
     assert!(!help(HelpTopic::Root, Access::AgentBash).contains("--prompt"));
     assert!(help(HelpTopic::Root, Access::Human).contains("-p, --prompt <text>"));
+}
+
+#[test]
+fn a_time_limit_is_a_whole_number_with_a_unit() {
+    for (typed, seconds) in [("1s", 1), ("90s", 90), ("30m", 1800), ("2h", 7200)] {
+        let limit = run_of(&["run", "--max-time", typed, "do it"])
+            .max_time
+            .expect("a limit");
+        assert_eq!(limit.after.as_secs(), seconds, "{typed}");
+        assert_eq!(limit.typed, typed);
+    }
+    assert!(
+        run_of(&["run", "--max-time=5m", "do it"])
+            .max_time
+            .is_some()
+    );
+    assert_eq!(run_of(&["run", "do it"]).max_time, None);
+}
+
+#[test]
+fn a_time_limit_in_any_other_form_is_refused() {
+    for typed in [
+        "90",
+        "0s",
+        "0h",
+        "1.5h",
+        "-1s",
+        "+5s",
+        "1d",
+        "m",
+        "",
+        "1h30m",
+        "5S",
+        "9999999999999999999h",
+    ] {
+        let fail = parse_args(&["run", "--max-time", typed, "do it"]).unwrap_err();
+        assert!(
+            fail.message().contains("is not a time of at least 1s"),
+            "{typed}: {}",
+            fail.message()
+        );
+    }
+    let twice = ["run", "--max-time", "1m", "--max-time", "2m", "do it"];
+    let fail = parse_args(&twice).unwrap_err();
+    assert!(fail.message().contains("only once"), "{}", fail.message());
+    let fail = parse_args(&["run", "do it", "--max-time"]).unwrap_err();
+    assert!(
+        fail.message().contains("takes a time"),
+        "{}",
+        fail.message()
+    );
 }

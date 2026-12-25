@@ -7,6 +7,7 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use lexopt::prelude::*;
 use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride};
@@ -537,6 +538,8 @@ pub(crate) struct RunArgs {
     pub output_schema: Option<SchemaSource>,
     /// `--max-requests`, `--max-tokens`, and `--max-cost`: what this run may spend.
     pub limits: SpendLimits,
+    /// `--max-time`: how long the run may take on the clock.
+    pub max_time: Option<TimeLimit>,
     /// `--no-session`: nothing of the session is kept once the run ends.
     pub no_session: bool,
 }
@@ -550,6 +553,14 @@ impl RunArgs {
         };
         self.attach.iter_mut().chain(schema)
     }
+}
+
+/// The time `--max-time` gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TimeLimit {
+    pub after: Duration,
+    /// As the command line spelled it, which is what the run says it reached.
+    pub typed: String,
 }
 
 /// Which session `--resume` continues.
@@ -968,6 +979,28 @@ fn limit(
     parse(name, &value.to_string_lossy()).map_err(|problem| Fail::new(problem, hint))
 }
 
+fn time_limit(parser: &mut lexopt::Parser) -> Result<TimeLimit, Fail> {
+    const HINT: &str = "pass a whole number with s, m, or h, such as --max-time 30m";
+    let value = parser
+        .value()
+        .map_err(|_| Fail::new("--max-time takes a time", HINT))?;
+    let typed = value.to_string_lossy().into_owned();
+    let seconds = [('s', 1), ('m', 60), ('h', 3600)]
+        .into_iter()
+        .find_map(|(unit, each)| {
+            let number = typed.strip_suffix(unit)?;
+            // `parse` would take a sign.
+            let digits = number.bytes().all(|byte| byte.is_ascii_digit());
+            digits.then(|| number.parse::<u64>().ok()?.checked_mul(each))?
+        })
+        .filter(|seconds| *seconds > 0)
+        .ok_or_else(|| Fail::new(format!("{typed} is not a time of at least 1s"), HINT))?;
+    Ok(TimeLimit {
+        after: Duration::from_secs(seconds),
+        typed,
+    })
+}
+
 fn set_limit(limit: &mut Option<u64>, name: &str, value: u64) -> Result<(), Fail> {
     if limit.replace(value).is_some() {
         return Err(Fail::new(
@@ -997,6 +1030,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         attach: Vec::new(),
         output_schema: None,
         limits: SpendLimits::default(),
+        max_time: None,
         no_session: false,
     };
     // The word right after a `-r` with no `=`: the session when a task is given
@@ -1047,6 +1081,14 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("max-cost") => {
                 let micros = limit(parser, "--max-cost", SpendLimits::parse_cost)?;
                 set_limit(&mut args.limits.cost_micros, "--max-cost", micros)?;
+            }
+            Long("max-time") => {
+                if args.max_time.replace(time_limit(parser)?).is_some() {
+                    return Err(Fail::new(
+                        "a run has one time limit",
+                        "pass --max-time only once",
+                    ));
+                }
             }
             Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
@@ -2287,6 +2329,8 @@ Options:
       --max-cost <usd>  Stop after this many US dollars, such as 0.50. The limits
                         cover this run and the agents it starts, and nothing the
                         session used before
+      --max-time <time> Stop after this long on the clock, such as 90s, 30m, or
+                        2h, and exit 4
       --bash-verbosity LEVEL
                         What a command block shows: description, command, or
                         output (default: command)

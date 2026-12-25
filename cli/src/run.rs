@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
@@ -71,6 +72,7 @@ pub(crate) async fn run(
         attach,
         output_schema,
         limits,
+        max_time,
         no_session,
     } = args;
     // Before the store is touched: a run that may not start leaves nothing behind.
@@ -236,13 +238,29 @@ pub(crate) async fn run(
         draws: !json && schema.is_none(),
         saved: !no_session,
     };
+    let waiting = || background.as_ref().is_some_and(|b| b.has_more_to_say());
+    let clock = max_time
+        .as_ref()
+        .map(|limit| Clock::start(limit.after, cancel.clone()));
     let mut finished = conversation
         .hold(
             Input::new(task).with_attachments(attachments),
             &mut hears,
-            || background.as_ref().is_some_and(|b| b.has_more_to_say()),
+            waiting,
         )
         .await;
+    let expired = clock.is_some_and(Clock::stop);
+    // A run that was done when the time came up keeps what it earned.
+    if let Some(limit) = &max_time
+        && expired
+        && (finished.code == INTERRUPTED || waiting())
+    {
+        finished.code = LIMITED;
+        finished.reason = EndReason::Interrupted;
+        for line in time_lines(&limit.typed, !no_session) {
+            eprintln!("{line}");
+        }
+    }
     let result = match &schema {
         Some(schema) if finished.code == 0 => {
             let reply = manager.last_reply(&session);
@@ -486,6 +504,10 @@ struct Conversation<'a> {
 
 /// How often an interrupt is asked again while a turn has not ended.
 const INTERRUPT_AGAIN: Duration = Duration::from_millis(100);
+
+/// The exit code of a run that was interrupted, and of one a limit stopped.
+const INTERRUPTED: u8 = 3;
+const LIMITED: u8 = 4;
 
 /// How often a run that waits asks whether there is still something to wait for.
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
@@ -1192,12 +1214,12 @@ fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     match reason {
         TurnReason::Completed => 0,
         TurnReason::Stopped => match stopped_by.and_then(|stop| stop.kind.as_ref()) {
-            Some(kind) if kind.as_str() == StopKind::LIMIT => 4,
+            Some(kind) if kind.as_str() == StopKind::LIMIT => LIMITED,
             Some(kind) if kind.as_str() == StopKind::HOOK_FAULT => 1,
             Some(kind) if kind.as_str() == StopKind::PERMISSION => 5,
             _ => 0,
         },
-        TurnReason::Interrupted => 3,
+        TurnReason::Interrupted => INTERRUPTED,
         TurnReason::Error => 1,
         _ => 1,
     }
@@ -1236,6 +1258,53 @@ fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>, saved: bool) -
     std::iter::once(style::error(&stop.reason))
         .chain(hint.map(style::hint))
         .collect()
+}
+
+/// Cancels a run when `--max-time` is up, as an interrupt does.
+struct Clock {
+    task: tokio::task::JoinHandle<()>,
+    expired: Arc<AtomicBool>,
+}
+
+impl Clock {
+    fn start(after: Duration, cancel: CancellationToken) -> Self {
+        let expired = Arc::new(AtomicBool::new(false));
+        let set = Arc::clone(&expired);
+        let task = tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                // Someone else ended the run, and the time is not why.
+                () = cancel.cancelled() => {}
+                () = tokio::time::sleep(after) => {
+                    set.store(true, Ordering::SeqCst);
+                    cancel.cancel();
+                }
+            }
+        });
+        Self { task, expired }
+    }
+
+    /// Stop the clock, and say whether it is what cancelled the run.
+    fn stop(self) -> bool {
+        self.task.abort();
+        self.expired.load(Ordering::SeqCst)
+    }
+}
+
+/// What a run that `--max-time` stopped says. A session that is not `saved` cannot
+/// be resumed.
+fn time_lines(typed: &str, saved: bool) -> [String; 2] {
+    let hint = if saved {
+        "resume the session with servo run -r, with a higher --max-time or without it"
+    } else {
+        "run it again with a higher --max-time, or without it"
+    };
+    [
+        style::error(format!(
+            "time limit reached: {typed}, the limit on this run"
+        )),
+        style::hint(hint),
+    ]
 }
 
 /// Clears the background wake listener when the headless run leaves, whether it

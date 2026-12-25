@@ -55,6 +55,7 @@ servo run --no-session "suggest a name for this branch"
 | `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
 | `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
+| `--max-time <time>` | Stop after this long on the clock, such as `30m`. See [Limit how long a run takes](#limit-how-long-a-run-takes). |
 | `--output-schema <file\|->` | Get the answer as JSON that fits the JSON Schema in this file. `-` reads the schema from standard input. See [Get the answer as JSON](#get-the-answer-as-json). |
 
 ## Continue a session
@@ -272,6 +273,30 @@ The run exits `2` before anything is sent when:
   model is stopped before its first request;
 - a flag is given twice.
 
+## Limit how long a run takes
+
+`--max-time` stops a run that takes too long, including one that hangs on a command
+or a provider that never answers.
+
+```sh
+servo run --max-time 30m "fix the flaky test"
+```
+
+Give a whole number with `s`, `m`, or `h`, at least `1s`: `90s`, `30m`, `2h`. The
+clock starts with the first turn. It counts commands, agents, and waiting.
+
+At the limit the run stops as `Ctrl+C` stops it, agents and running commands
+included. It says so on stderr and exits `4`:
+
+```text
+Error: time limit reached: 30m, the limit on this run
+Hint: resume the session with servo run -r, with a higher --max-time or without it
+```
+
+The session is kept, so you can continue it. In the log and in `--json` the last
+turn ends as `interrupted`. The exit code tells a time limit (`4`) from a `Ctrl+C`
+(`3`).
+
 ## Get the answer as JSON
 
 `--output-schema <file>` holds the answer to a [JSON Schema](https://json-schema.org),
@@ -432,7 +457,7 @@ line on stderr, which `-q` keeps and `--json` keeps off stdout.
 | `1` | A model or tool failure, or a turn stopped because a plugin hook failed. |
 | `2` | Usage or configuration problem. |
 | `3` | Interrupted (`Ctrl-C` or a termination signal). |
-| `4` | A limit stopped the turn. |
+| `4` | A limit stopped the run: a spending limit, or `--max-time`. |
 | `5` | A command needed permission, and `--on-ask fail` ended the run. |
 | `6` | The answer does not fit `--output-schema`, or there is none. |
 
