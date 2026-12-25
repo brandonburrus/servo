@@ -141,6 +141,9 @@ pub(super) enum Node {
     Any(Form),
     /// An object with exactly these keys.
     Object(&'static [Entry]),
+    /// One of these strings, or a time such as `10m`. The extractor owns the check, as it
+    /// does for `OneOf`.
+    OneOfOrTime(&'static [&'static str]),
     /// One of these strings, or an object with exactly these keys. The extractor
     /// owns the check of the string, as it does for `OneOf`.
     OneOfOrObject(&'static [&'static str], &'static [Entry]),
@@ -865,6 +868,25 @@ const SESSION: Node = Node::Object(&[
         ),
         Node::OneOf(&["detach", "finish_turn", "stop"]),
     ),
+    entry(
+        "on_ask_detached",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""wait""#),
+            "What becomes of a question for you while no terminal shows its session, which then \
+             runs in a process of its own: permission to run a command, a rerun that the sandbox \
+             refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps \
+             it open until you answer. `refuse` refuses it at once, and also one that is open \
+             when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it \
+             open that long and then refuses it. It counts from when the last terminal went, or \
+             from the question if that came later. A terminal that comes back stops it, and it \
+             starts over when that one goes. The time a computer sleeps does not count. The \
+             model is told that nobody is there to answer, and goes on without it. A script that \
+             is connected is no terminal.",
+        ),
+        Node::OneOfOrTime(&["wait", "refuse"]),
+    ),
 ]);
 
 const TRUST: Node = Node::Object(&[entry(
@@ -1249,6 +1271,7 @@ fn locate_in(
         Node::Map(inner) => inner,
         Node::String
         | Node::OneOf(_)
+        | Node::OneOfOrTime(_)
         | Node::Integer
         | Node::Number
         | Node::Bool
@@ -1558,7 +1581,9 @@ fn walk(
 ) -> Result<(), ConfigError> {
     match node {
         Node::Any(_) => Ok(()),
-        Node::String | Node::OneOf(_) => expect(value, path, source, "a string", Value::is_string),
+        Node::String | Node::OneOf(_) | Node::OneOfOrTime(_) => {
+            expect(value, path, source, "a string", Value::is_string)
+        }
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
             value.as_u64().is_some()
@@ -1758,8 +1783,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              \"permissions\": { \"commands\": { \"git push\": \"ask\" } }",
         ),
         "session" => Some(
-            "the session settings this build reads are session.auto_title and \
-             session.on_disconnect; worktree settings are worktree.root and worktree.auto",
+            "the session settings this build reads are session.auto_title, \
+             session.on_disconnect, and session.on_ask_detached; worktree settings are \
+             worktree.root and worktree.auto",
         ),
         "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
             "roles is not a capability: model roles are chosen with model.default, \

@@ -2,6 +2,7 @@
 
 #![cfg(unix)]
 
+mod asking;
 mod commands;
 mod detaching;
 mod ending;

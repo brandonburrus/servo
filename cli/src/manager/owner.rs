@@ -8,8 +8,8 @@
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{
-    AttachedEnv, Background, Closer, LastReply, OnDisconnect, ProjectConfigPolicy, SinkError,
-    TuiConfig, load_session_config,
+    AttachedEnv, Background, Closer, LastReply, OnAskDetached, OnDisconnect, ProjectConfigPolicy,
+    SessionConfig, SinkError, TuiConfig, load_session_config,
 };
 use servo_agent_sdk::{
     AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, SessionId, Warning,
@@ -147,12 +147,21 @@ impl Manager {
     /// What this process does with a session whose terminal is lost, as the user's config has
     /// it now. One that cannot be read says nothing, and then the session goes on.
     pub(crate) fn on_disconnect(&self) -> OnDisconnect {
+        self.own_session_config().on_disconnect
+    }
+
+    /// What this process does with a question while no terminal is there, as the user's config
+    /// has it now. One that cannot be read says nothing, and then the question waits.
+    pub(crate) fn on_ask_detached(&self) -> OnAskDetached {
+        self.own_session_config().on_ask_detached
+    }
+
+    fn own_session_config(&self) -> SessionConfig {
         self.config_sources()
             .ok()
             .map(|sources| sources.with_project_config(ProjectConfigPolicy::UserOnly))
             .and_then(|sources| load_session_config(&sources).ok())
             .unwrap_or_default()
-            .on_disconnect
     }
 
     /// Write to the diagnostic log where a thread of this process panics, and nothing to

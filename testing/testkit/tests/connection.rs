@@ -26,6 +26,8 @@ mod permissions;
 mod placing;
 #[path = "connection/surroundings.rs"]
 mod surroundings;
+#[path = "connection/unattended.rs"]
+mod unattended;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

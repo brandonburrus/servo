@@ -24,6 +24,7 @@ fn what_the_reload_refresher_rebuilds_applies_after_reload() {
         "model.decision",
         "tui.hook_timeout_s",
         "session.on_disconnect",
+        "session.on_ask_detached",
         "compaction.auto",
         "compaction.disabled",
         "secrets.hook_timeout_s",

@@ -7,11 +7,11 @@ use std::path::{Component, Path, PathBuf};
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
     CommittedPayload, Denial, ESCALATION_KIND, Escalation, FileRule, Grant, HostPort, NetworkGrant,
-    OwnerNeed,
 };
 use tokio_util::sync::CancellationToken;
 
 use super::Session;
+use super::owner::{Nobody, Waiting};
 use super::permission::{Asked, Settled, Subject, file_access};
 use crate::permissions::{Examined, Refused, sort_refused};
 use crate::shell::{CallClock, Outcome, OutputTap, Shell, ShellCall, ShellError};
@@ -307,11 +307,10 @@ impl Session {
         let offer = watch.shell.grant_for(denials);
         let detail = Escalation::new(outcome.status.code, outcome.denials.clone(), offer.clone())
             .with_guarded(guarded);
-        let (decision, by) = self.decide(call.call_id, detail, watch.cancel).await;
+        let (decision, refusal) = self.decide(call.call_id, detail, watch.cancel).await;
 
         let denied = named(&outcome.denials);
         let grant = granted(decision, offer);
-        let refusal = refused_by(by);
         // Nothing runs on an approval the log does not hold.
         let Some(grant) =
             grant.filter(|_| !watch.cancel.is_cancelled() && self.emitter.failure().is_none())
@@ -347,13 +346,13 @@ impl Session {
     }
 
     /// Put one request about the call `call_id` to whoever decides, and record
-    /// the request and the answer.
+    /// the request and the answer. Also gives who said no, as a result tells it.
     pub(super) async fn decide(
         &self,
         call_id: &str,
         detail: Escalation,
         cancel: &CancellationToken,
-    ) -> (ApprovalDecision, ApprovalBy) {
+    ) -> (ApprovalDecision, &'static str) {
         let offer = detail.grant.clone();
         let guarded = detail.guarded;
         let approval_id = ApprovalId::new(self.mint("apr"));
@@ -402,18 +401,26 @@ impl Session {
         // A request the log could not take is never shown, so nobody will
         // answer it: waiting would hold the turn for good.
         let unrecorded = self.emitter.failure().is_some();
+        let mut nobody = false;
         let (decision, by) = if let Some(decided) = decided_by_hook {
             decided
         } else {
             match answer.filter(|_| !unrecorded) {
-                Some(answer) => {
-                    self.approvals.waits(&approval_id, OwnerNeed::Permission);
+                Some(mut answer) => {
+                    let request = Waiting::Approval(&approval_id);
                     let decision = tokio::select! {
                         biased;
                         () = cancel.cancelled() => None,
-                        decision = answer => decision.ok(),
+                        decision = self.approvals.wait(request, &mut answer) => decision.ok(),
                     };
-                    (decision.unwrap_or(ApprovalDecision::Deny), ApprovalBy::User)
+                    nobody = decision == Some(Err(Nobody));
+                    match decision {
+                        Some(Ok(decision)) => (decision, ApprovalBy::User),
+                        // What the owner wants done when they are not there, and not a no of
+                        // theirs.
+                        Some(Err(Nobody)) => (ApprovalDecision::Deny, ApprovalBy::Policy),
+                        None => (ApprovalDecision::Deny, ApprovalBy::User),
+                    }
                 }
                 None => {
                     let allowed = offer
@@ -443,7 +450,8 @@ impl Session {
             decision,
             by,
         });
-        (decision, by)
+        let refusal = if nobody { UNATTENDED } else { refused_by(by) };
+        (decision, refusal)
     }
 
     /// The copy of `detail` the log keeps.
@@ -477,8 +485,11 @@ fn granted(decision: ApprovalDecision, offer: Option<Capabilities>) -> Option<Gr
     }
 }
 
+/// Why there was a no with nobody there, as a result tells it. It ends in [`Nobody::WHY`].
+const UNATTENDED: &str = "refused, because nobody is there to answer";
+
 /// Who said no, as a result tells it.
-pub(super) fn refused_by(by: ApprovalBy) -> &'static str {
+fn refused_by(by: ApprovalBy) -> &'static str {
     match by {
         ApprovalBy::User => "refused by the user",
         ApprovalBy::Policy => "refused by policy",

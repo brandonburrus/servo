@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use servo_agent_core::OnAskDetached;
 use servo_agent_core::connection::{Client, RemoteSession, Server, socket_path};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
 use servo_agent_sdk::{Input, SessionDriver as _, SessionId, SessionRef as _};
@@ -350,6 +351,38 @@ fn a_surface_that_arrives_as_the_session_ends_is_served_or_turned_away() {
                 count(served) > 0 && count(turned_away) > 0,
                 "they never met"
             );
+        },
+    );
+}
+
+/// The key is the user's alone, and a config that broke since says nothing.
+#[test]
+fn what_becomes_of_a_question_is_what_the_users_config_says_now() {
+    at_home(
+        "host::staying::tests::what_becomes_of_a_question_is_what_the_users_config_says_now",
+        |root| async move {
+            let opened = crate::host::open(asked(new_in(root.join("project")))).await;
+            let (manager, opened, _) = opened.expect("it opens").expect("it is free");
+            let config = root.join("home/.servo/config.json");
+            let text = std::fs::read_to_string(&config).expect("read");
+            let says = |wanted: &str| {
+                let mut value: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+                value["session"]["on_ask_detached"] = wanted.into();
+                std::fs::write(&config, value.to_string()).expect("write");
+            };
+            assert_eq!(manager.on_ask_detached(), OnAskDetached::Wait);
+            says("refuse");
+            assert_eq!(manager.on_ask_detached(), OnAskDetached::Refuse);
+            let project = root.join("project/.servo.json");
+            let theirs = r#"{"session": {"on_ask_detached": "wait"}}"#;
+            std::fs::write(project, theirs).expect("write");
+            says("90s");
+            let time = Duration::from_secs(90);
+            assert_eq!(manager.on_ask_detached(), OnAskDetached::After(time));
+            says("soon");
+            assert_eq!(manager.on_ask_detached(), OnAskDetached::Wait);
+            let closed = manager.close(opened.session, EndReason::Completed);
+            closed.await.expect("it closes");
         },
     );
 }

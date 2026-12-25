@@ -40,6 +40,7 @@ use crate::attached_env::AttachedEnv;
 use crate::attention::{Attention, Busy, Ended, Watch};
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
+use crate::config::OnAskDetached;
 use crate::connection::Attendance;
 use crate::events::{Fanout, SinkError};
 use crate::names;
@@ -236,6 +237,22 @@ impl Closer {
             owner: self.owner.clone(),
             over: Some(is_over),
             _held: held,
+        }
+    }
+
+    /// Have `attendance` say when nobody is there to answer what the session and its agents
+    /// ask, and `on_ask_detached` what becomes of a question then. That is asked each time
+    /// the last surface goes, and may read a file.
+    ///
+    /// Until this is called somebody always is there, as at a session in the process of its
+    /// own terminal.
+    pub fn attended_by(
+        &self,
+        attendance: watch::Receiver<Attendance>,
+        on_ask_detached: impl Fn() -> OnAskDetached + Send + Sync + 'static,
+    ) {
+        if let Some(owner) = self.owner.upgrade() {
+            owner.attended_by(attendance, Arc::new(on_ask_detached));
         }
     }
 

@@ -27,7 +27,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use servo_agent_sdk::{
     CallId, CommittedPayload, EmptyResult, Error, FileRule, InvocationId, InvokeParams,
     InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED, METHOD_SESSION_RENAME,
-    Notification, OUTPUT_CHUNK, OutputParams, OwnerNeed, QuestionHost, QuestionId, QuestionOutcome,
+    Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId, QuestionOutcome,
     QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, RenameParams, RenameResult, Request,
     Response, Result as SdkResult, RpcError, STDIN_LIMIT, SecretResolvedParams, SessionId, Stream,
     VERSION, Warning,
@@ -47,7 +47,7 @@ use crate::events::Emitter;
 use crate::external_command::granted;
 use crate::id;
 use crate::permissions::{Inherited, METHOD_INHERIT};
-use crate::session::{Checkpoint, Ids, OwnerRequests};
+use crate::session::{Checkpoint, Ids, Nobody, OwnerRequests, Waiting};
 use crate::shell::{BASH_ENV, CallClock, CallClocks};
 use crate::socket::{BindError, bind_private, socket_path};
 use crate::title::chosen_title;
@@ -1579,7 +1579,7 @@ impl QuestionHost for ModelQuestionHost {
             .and_then(|clock| clock.pause());
         let release: Option<Box<dyn FnOnce() + Send>> =
             pause.map(|pause| Box::new(move || drop(pause)) as Box<dyn FnOnce() + Send>);
-        let (receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
+        let (mut receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
             question_id.clone(),
             self.call_id.clone(),
             request.choices.clone(),
@@ -1603,23 +1603,28 @@ impl QuestionHost for ModelQuestionHost {
             ));
         }
         attempt.mark_requested();
-        self.wiring.owner.waits(&question_id, OwnerNeed::Question);
 
+        let request = Waiting::Question(&question_id);
         let reply = tokio::select! {
             biased;
             () = self.cancel.cancelled() => {
                 attempt.finish(QuestionOutcome::Cancelled);
                 return Err(Error::Invalid("the question was cancelled".to_owned()));
             }
-            reply = receiver => reply,
+            reply = self.wiring.owner.wait(request, &mut receiver) => reply,
         };
         match reply {
-            Ok(reply @ QuestionReply::Answered(_))
-            | Ok(reply @ QuestionReply::AnsweredChoices { .. }) => {
+            Ok(Ok(
+                reply @ (QuestionReply::Answered(_) | QuestionReply::AnsweredChoices { .. }),
+            )) => {
                 attempt.finish(QuestionOutcome::Answered);
                 Ok(reply)
             }
-            Ok(QuestionReply::Declined) => {
+            Ok(Err(Nobody)) => {
+                attempt.finish(QuestionOutcome::Declined);
+                Err(Error::Invalid(Nobody::WHY.to_owned()))
+            }
+            Ok(Ok(QuestionReply::Declined)) => {
                 attempt.finish(QuestionOutcome::Declined);
                 Err(Error::Invalid("the owner declined to answer".to_owned()))
             }
@@ -1627,7 +1632,7 @@ impl QuestionHost for ModelQuestionHost {
                 attempt.finish(QuestionOutcome::Cancelled);
                 Err(Error::Invalid("the question was cancelled".to_owned()))
             }
-            Ok(_) => {
+            Ok(Ok(_)) => {
                 attempt.finish(QuestionOutcome::Declined);
                 Err(Error::Invalid(
                     "the owner returned an unknown reply".to_owned(),

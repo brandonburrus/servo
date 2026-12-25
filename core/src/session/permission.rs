@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use servo_agent_sdk::{
     ApprovalBy, AskingAgent, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload,
-    Denial, FileAccess, FileRule, HookPayload, HookPoint, OwnerNeed, PathGlob, PermissionAccess,
+    Denial, FileAccess, FileRule, HookPayload, HookPoint, PathGlob, PermissionAccess,
     PermissionAnswer, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
     PermissionKind, PermissionVerdict,
 };
@@ -19,7 +19,7 @@ use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::Ids;
-use super::owner::{Given, OwnerRequests};
+use super::owner::{Answer, Given, Nobody, OwnerRequests, Waiting};
 use crate::background::JobPass;
 use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
@@ -157,6 +157,8 @@ pub(crate) struct Refusal {
 /// How a wait for the owner ended.
 enum Answered {
     With(PermissionAnswer),
+    /// Nobody was there, for as long as the owner wants that waited for.
+    Unattended,
     /// What they allowed elsewhere covers it.
     Already,
     /// Whoever asked went away.
@@ -308,7 +310,6 @@ impl Gate {
                 if let Some(seat) = self.seat.as_ref().filter(|_| asked.call_id.is_some()) {
                     seat.release();
                 }
-                desk.owner.waits(&permission_id, OwnerNeed::Permission);
                 let answered = self
                     .wait(&desk, &permission_id, waiting, &mut asked, cancel)
                     .await;
@@ -320,6 +321,7 @@ impl Gate {
             ),
         };
         desk.owner.forget_permission(&permission_id);
+        let unattended = matches!(answered, Answered::Unattended);
         let answer = match answered {
             Answered::With(answer) => {
                 let reason = match &answer {
@@ -327,6 +329,13 @@ impl Gate {
                     _ => None,
                 };
                 desk.record(&permission_id, &answer, by, reason);
+                answer
+            }
+            Answered::Unattended => {
+                let answer = PermissionAnswer::deny(Some(Nobody::WHY.to_owned()));
+                // What the owner wants done when they are not there, and not a no of theirs.
+                let by = ApprovalBy::Policy;
+                desk.record(&permission_id, &answer, by, Some(Nobody::WHY));
                 answer
             }
             Answered::Already => {
@@ -351,7 +360,12 @@ impl Gate {
         }
         match answer {
             PermissionAnswer::Deny { reason, .. } => {
-                Settled::Refused(self.refused(&asked, by, reason.as_deref()))
+                let refusal = self.refused(&asked, by, reason.as_deref());
+                Settled::Refused(Refusal {
+                    // A job may ask again, because somebody can be there by then.
+                    by_owner: refusal.by_owner && !unattended,
+                    ..refusal
+                })
             }
             _ if !kept => Settled::Cancelled,
             _ => Settled::Runs(Permitted {
@@ -368,31 +382,35 @@ impl Gate {
         &self,
         desk: &Desk,
         permission_id: &PermissionId,
-        mut waiting: oneshot::Receiver<Given>,
+        mut waiting: oneshot::Receiver<Answer<Given>>,
         asked: &mut Asked<'_>,
         cancel: &CancellationToken,
     ) -> Answered {
-        let otherwise = loop {
-            tokio::select! {
-                biased;
-                given = &mut waiting => {
-                    return match given {
-                        Ok(given) => Answered::With(as_written(given, cancel).await),
-                        Err(_) => Answered::With(PermissionAnswer::deny(None)),
-                    };
+        let otherwise = {
+            let request = Waiting::Permission(permission_id);
+            let mut answer = std::pin::pin!(desk.owner.wait(request, &mut waiting));
+            loop {
+                tokio::select! {
+                    biased;
+                    given = &mut answer => {
+                        return match given {
+                            Ok(given) => as_given(given, cancel).await,
+                            Err(_) => Answered::With(PermissionAnswer::deny(None)),
+                        };
+                    }
+                    () = cancel.cancelled() => break Answered::Never,
+                    Ok(()) = asked.answers.changed() => {}
                 }
-                () = cancel.cancelled() => break Answered::Never,
-                Ok(()) = asked.answers.changed() => {}
-            }
-            if self.now_allowed(asked, cancel).await {
-                break Answered::Already;
+                if self.now_allowed(asked, cancel).await {
+                    break Answered::Already;
+                }
             }
         };
         // Nobody can answer from here on. Whoever did before that was told that it
         // counts, so it does, whatever else would have settled the question by now.
         desk.owner.forget_permission(permission_id);
         match waiting.try_recv() {
-            Ok(given) => Answered::With(as_written(given, cancel).await),
+            Ok(given) => as_given(given, cancel).await,
             Err(_) => otherwise,
         }
     }
@@ -538,6 +556,13 @@ impl Gate {
             unanswered: by == ApprovalBy::Policy,
             by_owner: by == ApprovalBy::User,
         }
+    }
+}
+
+async fn as_given(given: Answer<Given>, cancel: &CancellationToken) -> Answered {
+    match given {
+        Ok(given) => Answered::With(as_written(given, cancel).await),
+        Err(Nobody) => Answered::Unattended,
     }
 }
 

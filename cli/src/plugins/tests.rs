@@ -118,6 +118,7 @@ fn only_the_terminals_own_commands_are_for_the_surface() {
             "keybinds",
             "changelog",
             "help",
+            "detach",
             "quit"
         ]
     );

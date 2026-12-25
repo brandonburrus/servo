@@ -7,7 +7,7 @@ use servo_agent_sdk::{
 };
 use tokio::sync::oneshot;
 
-use super::{Given, OwnerRequests};
+use super::{Answer, Given, Nobody, OwnerRequests};
 use crate::events::DiscardEvents;
 use crate::events::{Emitter, EventSink};
 
@@ -95,7 +95,10 @@ fn an_answer_resolves_once_and_an_unknown_one_is_refused() {
     requests
         .resolve_question(&QuestionId::from("q_1"), QuestionReply::Declined)
         .expect("pending");
-    assert_eq!(receiver.blocking_recv().unwrap(), QuestionReply::Declined);
+    assert_eq!(
+        receiver.blocking_recv().unwrap(),
+        Ok(QuestionReply::Declined)
+    );
     assert!(
         requests
             .resolve_question(&QuestionId::from("q_1"), QuestionReply::Declined)
@@ -213,7 +216,7 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
     requests
         .resolve_question(&QuestionId::from("q_1"), reply.clone())
         .expect("one offered choice with context");
-    assert_eq!(receiver.blocking_recv().unwrap(), reply);
+    assert_eq!(receiver.blocking_recv().unwrap(), Ok(reply));
     drop(guard);
 
     let (receiver, guard) = requests
@@ -234,7 +237,7 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
     requests
         .resolve_question(&QuestionId::from("q_2"), reply.clone())
         .expect("both choices");
-    assert_eq!(receiver.blocking_recv().unwrap(), reply);
+    assert_eq!(receiver.blocking_recv().unwrap(), Ok(reply));
     drop(guard);
 }
 
@@ -279,7 +282,7 @@ fn a_multi_choice_question_requires_a_unique_nonempty_selection() {
     requests
         .resolve_question(&QuestionId::from("q_1"), reply.clone())
         .expect("one choice is valid for multi-select");
-    assert_eq!(receiver.blocking_recv().unwrap(), reply);
+    assert_eq!(receiver.blocking_recv().unwrap(), Ok(reply));
     drop(guard);
 }
 
@@ -318,7 +321,7 @@ fn a_duplicate_pending_question_id_is_refused_without_losing_the_first() {
         .expect("original waiter remains pending");
     assert_eq!(
         first_receiver.blocking_recv().unwrap(),
-        QuestionReply::Answered("first".to_owned())
+        Ok(QuestionReply::Answered("first".to_owned()))
     );
     drop(first_guard);
     assert_eq!(requests.pending_questions(), 0);
@@ -488,13 +491,16 @@ fn a_choice_answered_as_a_surface_shows_it_is_the_one_that_was_offered() {
         .resolve_question(&QuestionId::from("q_1"), answer(&["Tests"]))
         .expect("the choice as it is drawn");
 
-    assert_eq!(receiver.blocking_recv().unwrap(), answer(&[&offered]));
+    assert_eq!(receiver.blocking_recv().unwrap(), Ok(answer(&[&offered])));
     drop(guard);
 }
 
 /// A question about running `touch` and about writing `said`, which `readable` says
 /// could be read whole.
-fn asked(requests: &OwnerRequests, readable: bool) -> (PermissionId, oneshot::Receiver<Given>) {
+fn asked(
+    requests: &OwnerRequests,
+    readable: bool,
+) -> (PermissionId, oneshot::Receiver<Answer<Given>>) {
     let id = PermissionId::from("perm_1");
     let ask = PermissionVerdict::Ask;
     let by = || PermissionCause::mode(PermissionMode::Manual, None);
@@ -531,7 +537,7 @@ fn only_what_a_permission_question_asks_can_be_remembered() {
 
     let given = PermissionAnswer::Session(vec![touch(), said(write)]);
     requests.resolve_permission(&id, given.clone()).unwrap();
-    assert_eq!(answer.try_recv().unwrap().answer, given);
+    assert_eq!(answer.try_recv().unwrap().unwrap().answer, given);
 }
 
 #[test]
@@ -544,7 +550,10 @@ fn a_line_that_was_not_read_whole_is_answered_once_or_not_at_all() {
     requests
         .resolve_permission(&id, PermissionAnswer::Once)
         .unwrap();
-    assert_eq!(answer.try_recv().unwrap().answer, PermissionAnswer::Once);
+    assert_eq!(
+        answer.try_recv().unwrap().unwrap().answer,
+        PermissionAnswer::Once
+    );
 }
 
 /// A question goes to one answer, and to none when nobody waits for one any more.
@@ -569,9 +578,9 @@ fn a_permission_question_that_is_settled_takes_no_answer() {
 /// Ask for one of each, and say how they are settled, which is nothing for as long as they
 /// wait.
 struct OneOfEach {
-    approval: oneshot::Receiver<ApprovalDecision>,
-    permission: oneshot::Receiver<Given>,
-    question: oneshot::Receiver<QuestionReply>,
+    approval: oneshot::Receiver<Answer<ApprovalDecision>>,
+    permission: oneshot::Receiver<Answer<Given>>,
+    question: oneshot::Receiver<Answer<QuestionReply>>,
     attempt: Option<super::QuestionAttempt>,
     recorded: Recorded,
 }
@@ -604,13 +613,10 @@ impl OneOfEach {
     }
 
     fn are_refused(&mut self) {
-        assert_eq!(self.approval.try_recv(), Ok(ApprovalDecision::Deny));
-        let given = self.permission.try_recv().expect("it is settled").answer;
-        let PermissionAnswer::Deny { reason, .. } = given else {
-            panic!("it is refused: {given:?}");
-        };
-        assert_eq!(reason.as_deref(), Some("nobody is there to answer"));
-        assert_eq!(self.question.try_recv(), Ok(QuestionReply::Declined));
+        assert_eq!(self.approval.try_recv(), Ok(Err(Nobody)));
+        let permission = self.permission.try_recv().expect("it is settled");
+        assert_eq!(permission.unwrap_err(), Nobody);
+        assert_eq!(self.question.try_recv(), Ok(Err(Nobody)));
         // The waiter can go before it reads that, and the log still says so.
         drop(self.attempt.take());
         let recorded = self.recorded.0.lock().expect("recorded");

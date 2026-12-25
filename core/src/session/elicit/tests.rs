@@ -14,6 +14,8 @@ use servo_agent_sdk::{
 use super::*;
 use crate::EventSink;
 use crate::attention::tests::Heard;
+use crate::config::OnAskDetached;
+use crate::session::nobody_at;
 use crate::session::owner::OwnerRequests;
 
 /// A sink that keeps what was committed, so a test can read the log.
@@ -1038,4 +1040,31 @@ async fn the_owner_is_told_of_each_field_that_waits() {
 
     assert_eq!(task.await.expect("task").action, "accept");
     assert_eq!(heard.lines(), ["Needs you: question"; 2]);
+}
+
+/// One refusal is for the whole request. A form whose fields can all be skipped is not
+/// accepted empty by nobody.
+#[tokio::test]
+async fn what_a_server_asks_while_nobody_is_there_is_declined_by_policy() {
+    let skippable = json!({
+        "type": "object",
+        "properties": { "name": { "type": "string" }, "email": { "type": "string" } }
+    });
+    for request in [
+        form_request(skippable),
+        url_request(Some("https://example.com/sign-in")),
+    ] {
+        let harness = harness(true, Vec::new());
+        let _there = nobody_at(&harness.requests, OnAskDetached::Refuse);
+        let asked = tokio::time::timeout(Duration::from_secs(20), ask(&harness, request)).await;
+        let outcome = asked.expect("nobody is waited for").expect("task");
+        let said = (outcome.action.as_str(), outcome.source.as_str());
+        assert_eq!(said, ("decline", "policy"));
+        assert_eq!(outcome.content, None);
+        assert_eq!(
+            resolved(&harness.log),
+            [("decline".into(), "policy".into(), Some("no_owner".into()))]
+        );
+        assert_eq!(question_details(&harness.log).len(), 1);
+    }
 }
