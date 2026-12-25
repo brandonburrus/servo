@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Distribution and updates
-description: "The planned release binaries, install script, servo update and uninstall commands, and daily version check: how each file is built, checked, and put in place, and what is never replaced."
+description: "Release binaries, and the planned install script, servo update and uninstall commands, and daily version check: how each file is built, checked, and put in place, and what is never replaced."
 tags: [spec, tech, release, cli]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,12 +9,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Distribution and updates
 
-**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24. The release workflow exists and no release has used it yet; the rest is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md)
 
-Today `cargo install servo-agent` is the only way to get Servo. It needs a Rust toolchain and takes
-minutes to compile. This adds binaries to each release, a script that installs one, and a command
-that replaces it with a newer one. `cargo install` stays.
+`cargo install servo-agent` needs a Rust toolchain and takes minutes to compile. So each release also
+holds binaries. A script that installs one and a command that replaces it with a newer one are
+planned. `cargo install` stays.
 
 The owner approved the file names, the release order, the commands, flags, and exit codes, the config
 key, and the messages below. A change to one goes back to the owner before it is built.
@@ -29,29 +29,34 @@ key, and the messages below. A change to one goes back to the owner before it is
 | `servo-<version>-x86_64-unknown-linux-musl.tar.gz` | The same, static, for Linux on x86_64 |
 | `SHA256SUMS` | One line for each archive, as `sha256sum` prints it |
 
-A binary has the default features and the `dist` profile. It also carries a mark that says it is a
-release binary, which the workflow sets with the variable `SERVO_RELEASE_BUILD` while it compiles, as
-Cargo sets `SERVO_TARGET`. A running Servo never reads it. A build from source has no mark.
+A binary has the default features and the `dist` profile. The workflow sets the variable
+`SERVO_RELEASE_BUILD` while it compiles. With `servo update` (`F76`) the build turns it into a mark in
+the binary that says it is a release binary, as it does with `SERVO_TARGET`. A running Servo never
+reads the variable. A build from source has no mark.
 
 ## How a release is made
 
 The [release skill](../adr/0014-local-releases-with-the-release-skill.md) still makes every release.
-Its second phase gets a new order. Today the crates are published first and the tag comes last:
+Its second phase, after the release pull request merges:
 
-1. It checks that the crates can be packaged (`scripts/publish-crates.sh --preflight`).
+1. It checks that immutable releases are on and that the crates can be packaged
+   (`scripts/publish-crates.sh --preflight`).
 2. It creates the GitHub release as a **draft** on the release commit, then pushes the tag.
-3. The tag starts a workflow. Four jobs build one target each and run its `--version`. A last job
-   writes `SHA256SUMS`, attests the five files, and uploads them to the draft.
+3. The tag starts a workflow (`.github/workflows/release.yml`). Four jobs build one target each and
+   run its `--version`. A last job writes `SHA256SUMS`, attests the five files, and uploads them to
+   the draft.
 4. The skill waits for the workflow, then checks that the draft holds exactly the five files, that
    each archive matches its checksum, and that each has an attestation for this repository and
-   commit.
-5. It publishes the crates, as today.
-6. It publishes the release, which deploys the docs as today.
+   commit (`scripts/release-assets.py check`).
+5. It publishes the crates.
+6. It publishes the release, which deploys the docs.
 
 - **Nobody sees a release without its files.** A draft is not public and is never the latest release.
 - **Nothing final happens before the binaries exist.** crates.io versions cannot be taken back, so
-  they come after the build. No pull request builds these targets this way, so this is where a fault
-  shows.
+  they come after the build.
+- **A fault should show before the tag.** The same four builds run, and upload nothing, when a
+  `release/v*` branch is pushed and on a pull request that changes the workflow. Only the attestation
+  and the upload wait for a real tag.
 - **A build that fails by accident is run again** on the same tag. A fault in the code or the
   workflow needs a new version, since a tag is never moved. The draft is deleted, and that version
   number is never published anywhere.
@@ -76,16 +81,18 @@ Its second phase gets a new order. Today the crates are published first and the 
   `attestations: write` for the attestation. Every action is pinned to a commit.
 - **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
   under Rosetta. Each Linux file on a runner of its own processor.
-- **The `dist` profile changes to thin LTO with 16 codegen units**, so that each job stays under the
-  10 minute cap of [quality](quality.md). Measured on 2026-12-24 on a 10-core M1 Pro, from nothing:
+- **The `dist` profile uses 16 codegen units and no LTO**, so that each job stays under the 10 minute
+  cap of [quality](quality.md). Each pair was built from nothing on one machine:
 
-  | Setting | Build | Binary | Archive |
-  |---|---|---|---|
-  | Full LTO, one unit, as today | 7m 26s | 25.2 MiB | 12.5 MiB |
-  | Thin LTO, 16 units | 2m 53s | 34.7 MiB | 15.2 MiB |
+  | Machine | Setting | Build | Binary | Archive |
+  |---|---|---|---|---|
+  | 10-core M1 Pro, for Apple silicon | Full LTO, one unit | 7m 26s | 25.2 MiB | 12.5 MiB |
+  | The same | Thin LTO, 16 units | 2m 53s | 34.7 MiB | 15.2 MiB |
+  | 4-core Linux, for x86_64 | Thin LTO, 16 units | 5m 22s | 45.4 MiB | 18.9 MiB |
+  | The same | No LTO, 16 units | 3m 35s | 46.2 MiB | 19.0 MiB |
 
-  Hosted runners have fewer cores and are not measured yet. The first run of the workflow measures
-  them, and full LTO comes back if it stays under 8 minutes there.
+  On GitHub's Mac runners the whole job took from 6m 06s to 9m 13s in two runs with thin LTO, and 5m 50s
+  and 7m 23s in one run without. Each Linux job took under 5 minutes without. The largest archive is 1.0 MiB under its [limit](#performance-targets).
 
 ## The install script
 
@@ -266,7 +273,7 @@ local server in place of GitHub, through a build of the test binary and never th
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |
 | `update.check` is user-only | A project must not decide whether the owner's machine makes a request |
 | `7` for an available update | A script can tell it from an error (`1`) and from today's codes |
-| Thin LTO for release binaries | Full LTO took 2.6 times as long for an archive 2.7 MiB smaller, and the job cap is not raised |
+| No LTO for release binaries | Thin LTO took half as long again for an archive of the same size and came within 47 seconds of the job cap, which is not raised. Full LTO took 2.6 times as long as thin for an archive 2.7 MiB smaller |
 | No Apple signature yet | It needs a paid developer account. [ADR-0081](../adr/0081-release-binaries-built-in-ci.md) says when to look again |
 
 ## Out of scope

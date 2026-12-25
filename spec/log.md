@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- Built the workflow, check script, and skill steps that put [binaries in a release](tech/distribution.md#how-a-release-is-made) (`S201`).
+  The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
+  the whole order on a release candidate first. Release binaries are built without LTO, by owner decision. `S201` stays open until one has run.
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
   permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
   `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every

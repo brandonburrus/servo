@@ -1,0 +1,144 @@
+name: Release binaries
+
+# The release skill creates a draft release and then pushes its tag. This builds
+# the binaries from that tag and puts them in the draft, which the skill checks and
+# publishes. The same builds run on a release branch, and on a pull request that
+# changes this file, and upload nothing: a tag is never moved, so a fault is best
+# found before there is one.
+on:
+  push:
+    tags: ["v*"]
+    branches: ["release/v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+
+permissions:
+  contents: read
+
+# A newer push to a branch makes its previous run pointless. A tag's run is never
+# cancelled.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      # One target's failure must not hide another's.
+      fail-fast: false
+      matrix:
+        include:
+          # The Intel binary is cross-compiled, and starts under Rosetta.
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read the version
+        run: |
+          version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME and the workspace version is $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      # No cache: a release is built from its commit and the lockfile alone.
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache: false
+      - name: Add the target
+        run: rustup target add "$TARGET"
+      - name: Install the musl C compiler
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+      # The mark says that this is a release binary, for `servo update` to tell it
+      # from a build from source.
+      - name: Build
+        env:
+          SERVO_RELEASE_BUILD: "1"
+        run: cargo build --profile dist --locked -p servo-agent --bin servo --target "$TARGET"
+      - name: Pack
+        run: |
+          python3 scripts/release-assets.py pack \
+            "$VERSION" "$TARGET" "target/$TARGET/dist/servo" dist | tee -a "$GITHUB_STEP_SUMMARY"
+      # The packed binary, not the built one, since the packed one is what ships.
+      - name: Run the packed binary
+        run: |
+          mkdir unpacked
+          tar -xzf "dist/servo-$VERSION-$TARGET.tar.gz" -C unpacked
+          if [ "$RUNNER_OS" = Linux ]; then
+            # An image with nothing else in it, so a binary that is not static fails.
+            printf 'FROM scratch\nCOPY servo /servo\nENTRYPOINT ["/servo"]\n' \
+              | docker build --quiet --tag servo-bare --file - unpacked
+            printed="$(docker run --rm --network none servo-bare --version)"
+          else
+            printed="$(unpacked/servo --version)"
+          fi
+          echo "$printed"
+          test "$printed" = "$VERSION ($TARGET)"
+      - name: Keep the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          # The archive is already compressed.
+          compression-level: 0
+
+  # The only job that can write, and it compiles nothing.
+  upload:
+    name: Upload to the draft release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Before the attestation, which is public and cannot be taken back.
+      - name: Check that the release is a draft
+        run: test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+      - name: Fetch the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write the checksums
+        run: python3 scripts/release-assets.py sums "${GITHUB_REF_NAME#v}" dist
+      - name: Attest the files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: dist/*
+      # `--clobber` lets a run that failed halfway be run again.
+      - name: Upload the files
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber

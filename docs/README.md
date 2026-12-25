@@ -87,9 +87,9 @@ served at `/v/<version>/`. Archived directories are immutable.
 
 Releases run through the repository `release` skill at
 `.claude/skills/release/SKILL.md`: its release PR performs the archive,
-changelog, metadata, and manifest steps below; after that PR merges, it publishes
-the crates locally, tags the release commit, and creates the GitHub Release that
-deploys the docs. The manual commands below remain valid for recovery.
+changelog, metadata, and manifest steps below; after that PR merges, it tags the
+release commit, waits for CI to build the binaries into a draft GitHub Release,
+publishes the crates locally, and publishes the release, which deploys the docs. The manual commands below remain valid for recovery.
 
 When starting the next release cycle:
 
