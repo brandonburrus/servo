@@ -164,6 +164,24 @@ impl Policy {
                 .any(|rule| rule.verdict != PermissionVerdict::Allow)
     }
 
+    /// Whether an `allow` entry covers `argv` and spells out its command and first
+    /// argument, with no wildcard in either.
+    ///
+    /// An entry like `mcp-*` is written to stop questions. It does not also say that
+    /// the owner looked at one tool and vouches for it. An answer given for the
+    /// session does not count either: it was about a session that may write.
+    pub(crate) fn allows_by_name(&self, argv: &[String]) -> bool {
+        let words: Vec<Option<String>> = argv.iter().cloned().map(Some).collect();
+        self.commands.iter().any(|rule| {
+            let mut written = rule.glob.as_str().split(' ');
+            let mut spelled_out = || written.next().is_some_and(|word| !word.contains('*'));
+            rule.verdict == PermissionVerdict::Allow
+                && spelled_out()
+                && spelled_out()
+                && rule.glob.covers(&words)
+        })
+    }
+
     /// Whether an entry asks about a file, which a command can then run into
     /// without failing.
     pub(crate) fn asks_about_files(&self) -> bool {

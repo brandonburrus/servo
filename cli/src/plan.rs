@@ -367,7 +367,8 @@ impl SessionPlan {
             .with_context(context.clone())
             .with_redaction(redaction.clone())
             .with_posture(Arc::clone(&posture))
-            .with_place(place.clone());
+            .with_place(place.clone())
+            .with_permissions(Arc::clone(&permissions.held));
         place.tree.configure(
             hosting.id(),
             prepared.plugins.spend_cap().unwrap_or_default(),

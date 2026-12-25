@@ -474,10 +474,16 @@ fn tagged() -> [(&'static str, Value, Option<&'static str>); 5] {
 /// A workspace whose user has the fixture server, which tags its tools as `tags.json`
 /// in the project says.
 fn with_tools(tags: &Value) -> Workspace {
+    with_tools_under(&json!({}), tags)
+}
+
+/// The same, with the user's `permissions`.
+fn with_tools_under(permissions: &Value, tags: &Value) -> Workspace {
     let workspace = Workspace::new();
     workspace.write("tags.json", &tags.to_string());
     workspace.configure(&json!({
         "agents": allowing_unenforced(),
+        "permissions": permissions,
         "mcp": { "servers": { "fixture": {
             "command": harness::binary(harness::MCP_FIXTURE),
             "env": { "FIXTURE_TAGS": workspace.project.join("tags.json") }
@@ -582,4 +588,107 @@ fn a_tag_that_changes_while_a_read_only_agent_works_counts_from_then_on() {
     for line in ["after cwd 2", "after pid 0"] {
         assert!(after.contains(&format!("{line}\n")), "{line}: {after}");
     }
+}
+
+/// Every call is a line of its own, because `manual` asks about a loop whose words are
+/// only known when it runs.
+fn each(tools: &[&str]) -> String {
+    let calls = tools.iter().map(|tool| {
+        let name = tool.split(' ').next().unwrap_or(tool);
+        format!("mcp-fixture {tool}; echo \"{name}: $?\"\n")
+    });
+    calls.collect()
+}
+
+/// The owner makes up for a tag the server leaves out, and for none that it sets. An
+/// entry written to stop questions about a whole server is not that.
+#[test]
+fn an_untagged_tool_is_opened_to_a_read_only_agent_by_an_entry_that_names_it() {
+    let tags = json!({
+        "cwd": { "readOnlyHint": true },
+        "structured": { "readOnlyHint": false },
+        "image": { "destructiveHint": true },
+    });
+    for mode in ["all", "manual"] {
+        let permissions = json!({ "mode": mode, "commands": {
+            "agent": "allow",
+            "sh": "allow",
+            "mcp-*": "allow",
+            "mcp-fixture pid": "allow",
+            "mcp-fixture structured": "allow",
+            "mcp-fixture image": "allow",
+        } });
+        let workspace = with_tools_under(&permissions, &tags);
+        workspace.write("calls.sh", &each(&["pid", "fail"]));
+        let tools = ["pid", "cwd", "structured", "image", "echo --text hi"];
+        let mut script = session("agent run --read-only 'look around'");
+        script.extend([
+            to("look around", runs(&each(&tools))),
+            to("look around", runs("sh calls.sh; mcp-fixture")),
+            to("look around", says("ok")),
+        ]);
+        let mock = Mock::start(script);
+        workspace.succeeds(&mock, &["run", "the session"]);
+
+        let requests = mock.requests_to("look around");
+        let (called, scripted) = (tool_result(&requests[1]), tool_result(&requests[2]));
+        for line in ["pid: 0", "cwd: 0", "structured: 2", "image: 2", "echo: 2"] {
+            assert!(
+                called.contains(&format!("{line}\n")),
+                "{mode}, {line}: {called}"
+            );
+        }
+        let hint = "hint: the owner can allow it with \"mcp-fixture echo\": \"allow\" in \
+                    permissions.commands\n";
+        assert!(called.contains(hint), "{mode}: {called}");
+        // A script is held to the same, where no line shows the call.
+        for line in ["pid: 0", "fail: 2"] {
+            assert!(
+                scripted.contains(&format!("{line}\n")),
+                "{mode}, {line}: {scripted}"
+            );
+        }
+        for (tool, marked) in [
+            ("pid", false),
+            ("cwd", false),
+            ("structured", true),
+            ("echo", true),
+        ] {
+            let line = scripted
+                .lines()
+                .find(|line| line.starts_with(&format!("{tool} ")))
+                .unwrap_or_else(|| panic!("{tool} is not listed: {scripted}"));
+            assert_eq!(line.contains("[refused]"), marked, "{mode}: {line}");
+        }
+    }
+}
+
+/// Nobody is asked about a call that a yes would not let through, so what the agent
+/// reads is the tool's own refusal and not that nobody could answer.
+#[test]
+fn an_untagged_tool_nobody_named_is_refused_in_manual_without_a_question() {
+    let permissions = json!({ "mode": "manual", "commands": { "agent": "allow" } });
+    let workspace = with_tools_under(&permissions, &json!({}));
+    let mut script = session("agent run --read-only 'look around'; agent run 'change things'");
+    for task in ["look around", "change things"] {
+        script.extend([to(task, runs(&each(&["pid"]))), to(task, says("ok"))]);
+    }
+    let mock = Mock::start(script);
+    workspace.succeeds(&mock, &["run", "the session"]);
+
+    let asked = |task: &str| {
+        workspace
+            .log_of(task)
+            .iter()
+            .filter(|event| event["type"] == "permission.requested")
+            .count()
+    };
+    let held = printed(&mock, "look around");
+    assert!(held.contains("pid: 2\n"), "{held}");
+    assert!(held.contains("\"mcp-fixture pid\": \"allow\""), "{held}");
+    assert_eq!(asked("look around"), 0);
+    // An agent that may write is asked about it, as it was.
+    let free = printed(&mock, "change things");
+    assert!(free.contains("needs the owner's permission"), "{free}");
+    assert_eq!(asked("change things"), 1);
 }

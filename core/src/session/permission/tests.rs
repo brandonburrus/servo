@@ -840,14 +840,19 @@ async fn a_child_that_is_already_running_follows_its_parent() {
 }
 
 /// `git status && job list` only reads when `job list` says it only touches the
-/// session, and what it says comes after the line was read.
+/// session, and what it says comes after the line was read. What a command refuses to
+/// a read-only session by itself needs no question in one, because a yes would do
+/// nothing. One that never says it honors read-only is not taken at its word.
 #[tokio::test]
 async fn git_beside_a_servo_command_waits_for_what_that_one_says() {
     use servo_agent_sdk::{
         Command, CommandEffect, CommandIo, CommandSpec, Invocation, PermissionCause,
     };
 
-    struct Says(CommandEffect);
+    struct Says {
+        effect: CommandEffect,
+        honors_read_only: bool,
+    }
 
     #[async_trait]
     impl Command for Says {
@@ -855,8 +860,12 @@ async fn git_beside_a_servo_command_waits_for_what_that_one_says() {
             CommandSpec::new("tool", "a tool", "tool")
         }
 
+        fn honors_read_only(&self) -> bool {
+            self.honors_read_only
+        }
+
         async fn effect(&self, _: &[String]) -> CommandEffect {
-            self.0
+            self.effect
         }
 
         async fn invoke(&self, _: Invocation, _: CommandIo) -> servo_agent_sdk::Result<i32> {
@@ -871,7 +880,15 @@ async fn git_beside_a_servo_command_waits_for_what_that_one_says() {
             PermissionCause::mode(PermissionMode::Manual, None),
         )
     };
-    for (effect, left) in [(CommandEffect::Session, 0), (CommandEffect::Acts, 2)] {
+    for (effect, read_only, honors_read_only, left) in [
+        (CommandEffect::Session, false, true, 0),
+        (CommandEffect::Session, true, true, 0),
+        (CommandEffect::Writes, false, true, 2),
+        (CommandEffect::Writes, true, true, 0),
+        (CommandEffect::Writes, true, false, 2),
+        (CommandEffect::Acts, false, true, 2),
+        (CommandEffect::Acts, true, true, 2),
+    ] {
         let mut examined = crate::permissions::Examined::clear();
         examined.items = vec![item("git"), item("tool")];
         examined.git_reads = vec![0];
@@ -880,13 +897,19 @@ async fn git_beside_a_servo_command_waits_for_what_that_one_says() {
             name: "tool".to_owned(),
             argv: Vec::new(),
         }];
+        let says = Says {
+            effect,
+            honors_read_only,
+        };
         let hosted: std::collections::BTreeMap<String, Arc<dyn Command>> =
-            [("tool".to_owned(), Arc::new(Says(effect)) as _)].into();
+            [("tool".to_owned(), Arc::new(says) as _)].into();
 
-        super::settle_hosted(&mut examined, &hosted, &CancellationToken::new()).await;
+        let cancel = CancellationToken::new();
+        super::settle_hosted(&mut examined, &hosted, read_only, &cancel).await;
 
-        assert_eq!(examined.items.len(), left, "{effect:?}");
-        assert_eq!(examined.hardened_git, left == 0, "{effect:?}");
+        let case = format!("{effect:?}, read-only: {read_only}, honored: {honors_read_only}");
+        assert_eq!(examined.items.len(), left, "{case}");
+        assert_eq!(examined.hardened_git, left == 0, "{case}");
     }
 }
 
