@@ -473,6 +473,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   pressing `Ctrl+End` clears it. The `⋯` marker at the top of a scrolled
   transcript remains separate. It says there is something to scroll back to and
   not how much: counting it would mean laying out every row above the window.
+- **The marker says what is not loaded.** It keeps its row above the first one
+  loaded until that is the first message, so no row moves when older ones come.
+  A reader who gets there, or asked for the first message with `Ctrl+Home`, sees
+  `⋯ Loading older messages` in `DIM`. When they did not come it says
+  `⋯ Older messages could not be loaded. Scroll up to try again.`, the words in
+  `WARN`.
 - **A live block is clamped; an expanded one is not.** While a thought, a
   command or a command's output is still arriving, its block takes at most
   `max(8, floor(terminal height / 2))` rows, including the leading `…` omission

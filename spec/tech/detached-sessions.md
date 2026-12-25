@@ -325,9 +325,9 @@ for external plugins, and the conversation is the session's own events.
   ([plugin system](plugin-system.md)), since a host cannot take a session that a command opened.
 - `steer` takes the same input as `send`, so a file can go with it.
 
-The terminal has to change where it assumes a session in the same process. For example, it reads
-"whatever is ready now" for the first frame of a session, asks whether a turn is running without waiting, and
-remembers its scroll position by block number, which an older page would shift.
+The terminal opens every session through `open` and `history`, in this process too, so a session of any length
+is shown from its newest messages back and [older ones are loaded](surfaces.md#a-long-session) as the person scrolls to
+them.
 
 ### Slash commands move
 
@@ -507,8 +507,12 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 
 An idle terminal with its session was measured at 7 MB when the target was set, and at 18 MB with
 0.10.0. Over a socket pair inside one process, a piece of a reply reaches a client in under 0.1 ms at p95, and joining a
-session of 10,000 messages takes under 8 ms ([bench](../../core/benches/connection.rs), macOS release build). The numbers
-for a whole terminal are goals until it is a client.
+session of 10,000 messages takes under 8 ms ([bench](../../core/benches/connection.rs), macOS release build).
+
+A whole terminal was measured with the test build whose sessions run in hosts, on a busy macOS machine. One that joins a
+host is ready after 34 ms, 53 ms at p95, at 10,000 messages as at 100, and takes 33 MB, or 79 MB once a person has gone to
+the first of them. Its host takes 24 MB at 100 messages and 85 MB at 10,000. So the two together are over their memory
+target, with what they share counted twice.
 
 ## Testing
 

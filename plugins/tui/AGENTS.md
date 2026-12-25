@@ -85,6 +85,16 @@ gotcha there unless it spans files.
 - **Say what changed in the transcript.** `mark(from)` when blocks come, go or
   move, `touch(at)` for one changed in place, and `preserve(at)` before changing
   a settled block that leaves the view frozen. A miss shows stale rows.
+- **A block is known by its number, not by its place** (`Blocks` in `app/blocks.rs`).
+  Older pages come in front of what is loaded, so the first block is seldom number 0:
+  a walk goes from `blocks.start()` to `blocks.end()`, and what is kept of a block is its
+  number, never a distance from the first or the last one. A position in rows is moved
+  along by `put_in_front` in `view/cache/front.rs`.
+- **Only part of the log is loaded** (`app/older.rs`). Never count anything of the whole
+  session from events: ask the session, or it is short until the first page is there. An
+  event can go on with something whose start is not loaded. It then waits for the page that
+  has it, so a new kind of event that goes on with an earlier one needs an arm in
+  `Conversation::began_before`.
 - **Lay out only what a window reads** (`view/cache.rs`, `view/scroll.rs`).
   Nothing may need the total row count, and anything a unit's rows depend on
   belongs in its `Key`.
@@ -132,7 +142,10 @@ one:
   `frontend/command.rs`: a slash command at work beside the loop.
   `frontend/placing.rs`: where a session belongs, and putting another one up.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
+- `joining.rs`: showing a session that exists already, for `opening.rs` and `placing.rs`.
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
+  `app/blocks.rs`: the blocks and their numbers. `app/older.rs`: older pages of the log.
+  `app/agent_steps.rs`: what an agent's events say of it, kept so a page can go in front.
   `app/modal.rs`: the list, question or page a command shows, and its keys.
   `view.rs`: draws a `View` of the app and decides nothing.
 - `commands.rs`: the slash commands that act on the terminal, and the order of every
