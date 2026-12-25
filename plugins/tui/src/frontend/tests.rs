@@ -2771,6 +2771,7 @@ pub(super) fn attended_on<'a>(
         stream: Box::pin(futures::stream::pending()),
         over: false,
         fell: None,
+        chosen: None,
         monitor: Monitor::default(),
         running: None,
         reply: Reply::default(),

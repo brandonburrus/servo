@@ -138,6 +138,7 @@ async fn attended<'a>(
         stream,
         over: false,
         fell: None,
+        chosen: None,
         monitor: Monitor::default(),
         running: None,
         reply: Reply::default(),
