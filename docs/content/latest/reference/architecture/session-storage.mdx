@@ -196,12 +196,12 @@ anything that can fail early. The sequence is:
 5. Rebuild the system prompt, write it as a blob, and append `session.resumed`
    with the recovered event count, dropped bytes, version, and prompt reference.
    When this run changes the model or overrides the stored reasoning effort, the
-   event also carries those fields. If the resolved model does not declare the
+   event also carries those fields. If the resolved model does not support the
    stored effort, Servo appends `reasoning.changed` with no `reasoning_effort`
    to clear it.
 
    When `-m` resumes on another model, Servo restores that model's remembered
-   effort when it declares the level, recorded with `reasoning.changed` when it
+   effort when it supports the level, recorded with `reasoning.changed` when it
    differs from the stored override.
 
 6. Append `command.reaped` for each group the reconciliation stopped or could
@@ -232,9 +232,9 @@ model flag keeps the model the last run used. An explicit `-m` on
 `servo run --resume` records the new model and provider on `session.resumed`.
 
 A resume without `--effort` keeps the stored override when the model still
-declares that level; an explicit `--effort` replaces it, and an unsupported
+supports that level; an explicit `--effort` replaces it, and an unsupported
 stored override is cleared so the model's configured default applies. Resuming
-on another model applies that model's remembered effort when it declares the
+on another model applies that model's remembered effort when it supports the
 level, and otherwise its configured default. Switching models does the same
 per-model restoration or fallback.
 
@@ -287,7 +287,7 @@ synthetic events so the next model request remains valid.
 | Orphans | `run/` guards name process groups; resume stops confirmed groups and records verdicts. |
 | Resume order | Lock, reconcile orphans, read and repair log, fold and close turn, rebuild prompt and append `session.resumed`. |
 | Model on resume | Kept from the log unless an explicit `-m` overrides it. |
-| Reasoning effort on resume | Kept while the model declares the level; `--effort` replaces it, a model change applies that model's remembered level, and an unsupported override is cleared. |
+| Reasoning effort on resume | Kept while the model supports the level; `--effort` replaces it, a model change applies that model's remembered level, and an unsupported override is cleared. |
 
 ## Next
 

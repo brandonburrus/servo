@@ -274,7 +274,7 @@ adornments and live statuses.
 | `owner_questions` | `true`; `false` when headless | | A command may ask the owner a question. |
 | `approval` | `None` | `with_approval` | The `ApprovalPolicy` when nobody is asked, over `permissions.approval.headless`. It answers sandbox reruns only, never a permission question. |
 | `params` | empty | `with_params` | Provider request parameters. |
-| `effort` | `None` | `with_effort` | The reasoning effort, refused when the model does not declare it. |
+| `effort` | `None` | `with_effort` | The reasoning effort, refused when the model does not support it. |
 | `attachments` | none | `with_attachments` | Files the first turn will carry. A kind the model is declared not to take is refused before a session is stored; the frontend still sends them with the turn. |
 | `limits` | none | `with_limits` | The `SpendLimits` of this run, its agents included. What the session used before does not count. |
 | `output_schema` | `None` | `with_output_schema` | The JSON Schema the answer has to fit, refused when the model is not known to support it. |
@@ -815,8 +815,10 @@ question that is interrupted, or left pending by a resume or copied into a fork,
 resolves `cancelled`.
 
 `ReasoningInfo` carries `effort: Option<String>` (the effective effort the next
-request will carry, from the stored override or the model's configured default)
-and `supported: Vec<String>` (the levels the model declares). The default
+request will carry, from the stored override or the model's configured default),
+`supported: Vec<String>` (the levels the model takes), and `source: Option<String>` (who
+lists them, such as `your config`). With no `source`, nothing lists levels for the model and
+any is sent. With one, an empty `supported` means the model has none. The default
 `SessionHandle::reasoning` reports no effort and no supported levels for a stub
 or log-only handle. `set_reasoning(Some(level))` validates the level against the
 model and encoder before committing `reasoning.changed`; a refusal leaves the
@@ -830,7 +832,7 @@ started it.
 
 A child session uses its own model profile and configured default reasoning
 effort; it never inherits the parent's explicit override. Switching models with
-`set_model` clears a stored override the new model does not declare, and the new
+`set_model` clears a stored override the new model does not support, and the new
 model's configured default applies.
 
 `ChildSpec::new(task)` sets the child's first turn. Set the other fields with
