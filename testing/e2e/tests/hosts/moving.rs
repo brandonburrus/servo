@@ -187,6 +187,8 @@ fn a_terminal_that_is_killed_while_the_worktree_is_made_leaves_none() {
     let moving = Moving::new();
     let mock = Mock::start(vec![says("The first answer.")]);
     let (mut one, before) = moving.trusted(&mock);
+    let mut other = moving.open(&mock, &["session", "resume", before.session.as_str()]);
+    other.wait_until_ready();
     moving.mark("hold");
     one.type_at("from the one\r");
     eventually("the hook is asked", || moving.is_marked("asked"));
@@ -194,8 +196,9 @@ fn a_terminal_that_is_killed_while_the_worktree_is_made_leaves_none() {
     one.wait_for_exit();
     moving.clear("hold");
 
-    let mut other = moving.open(&mock, &["session", "resume", before.session.as_str()]);
-    other.wait_until_ready();
+    eventually("only the other is there", || {
+        moving.home.host().surfaces == 1
+    });
     eventually("its worktree is gone", || moving.worktrees() == 0);
     let still = moving.home.host();
     assert_eq!((still.pid, &still.session), (before.pid, &before.session));
@@ -213,6 +216,29 @@ fn a_terminal_that_is_killed_while_the_worktree_is_made_leaves_none() {
     other.type_at("/quit\r");
     assert_eq!(other.wait_for_exit(), 0, "{}", other.last_words());
     eventually("nothing is left", || moving.home.nothing_runs());
+}
+
+/// Nobody comes back to a session that was never used, so it ends at once. What was being
+/// made for its first message is taken away before the process goes.
+#[test]
+fn an_unused_session_that_ends_while_its_worktree_is_made_leaves_none() {
+    let moving = Moving::new();
+    let mock = Mock::start(Vec::new());
+    let (mut one, before) = moving.trusted(&mock);
+    moving.mark("hold");
+    one.type_at("from the one\r");
+    eventually("the hook is asked", || moving.is_marked("asked"));
+    one.signal("KILL");
+    one.wait_for_exit();
+    eventually("the session ended", || moving.home.hosts().is_empty());
+    assert!(runs(before.pid), "the hook still runs");
+    moving.clear("hold");
+    eventually("its process ended", || !runs(before.pid));
+    assert_eq!(moving.worktrees(), 0);
+    assert!(moving.home.nothing_runs());
+    let logs = moving.logs();
+    assert!(logs.iter().all(|log| said(log, "from the one") == 0));
+    assert_eq!(mock.received(), 0);
 }
 
 /// Whatever the host was at, a message is in the log of one session, in a worktree, or its

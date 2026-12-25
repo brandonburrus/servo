@@ -312,6 +312,7 @@ impl Listener {
         // First, so that whoever connects from here on is turned away at once, and not
         // left without an answer until the last client is gone.
         drop(self);
+        shared.place.stop();
         if let Some(told) = shut {
             let _ = told.send(true);
         }
@@ -326,6 +327,9 @@ impl Listener {
             () = gone => {}
             () = shared.outlasted(PATIENCE * 2) => {}
         }
+        // What is being made for a move is taken away again, or becomes the session to go on
+        // with. The process must not end before that.
+        drop(shared.ready().await);
     }
 
     fn take_in(&self, stream: UnixStream, room: &Arc<Semaphore>, clients: &mut JoinSet<()>) {
