@@ -15,7 +15,7 @@ use servo_agent_sdk::{ReasoningBlock, TextBlock};
 /// and adds input and viewport state.
 pub(crate) struct Conversation {
     pub(crate) canonical: Transcript,
-    pub(crate) blocks: Vec<Block>,
+    pub(crate) blocks: Blocks,
     pub(crate) model: String,
     pub(crate) effort: Option<String>,
     pub(crate) usage: Option<Usage>,
@@ -190,7 +190,7 @@ impl Conversation {
     pub(crate) fn new(model: String) -> Self {
         Self {
             canonical: Transcript::default(),
-            blocks: Vec::new(),
+            blocks: Blocks::default(),
             model,
             effort: None,
             usage: None,
@@ -301,7 +301,7 @@ impl Conversation {
     /// nor a mark to turn, and is left to the cache.
     pub(crate) fn tick_calls(&mut self, now: Instant, turn: bool) {
         let mut turned = Vec::new();
-        for (at, block) in self.blocks.iter_mut().enumerate() {
+        for (at, block) in self.blocks.numbered_mut() {
             let Block::Tool(tool) = block else {
                 continue;
             };
@@ -389,12 +389,12 @@ impl Conversation {
 
     /// Keep `block` at the end of the transcript.
     pub(crate) fn push_block(&mut self, block: Block) {
-        let at = self.blocks.len();
+        let at = self.blocks.end();
         let from = if self.transcript == TranscriptVerbosity::Condensed
             && self.blocks.last().is_some_and(groupable)
         {
             let mut start = at - 1;
-            while start > 0 && groupable(&self.blocks[start - 1]) {
+            while start > self.blocks.start() && groupable(&self.blocks[start - 1]) {
                 start -= 1;
             }
             start
@@ -452,11 +452,11 @@ impl Conversation {
             self.apply(item);
         }
         self.replaying = replaying;
-        let first = self.blocks.len();
+        let first = self.blocks.end();
         for warning in warnings {
             self.emit_warning(warning.clone());
         }
-        self.startup_warnings = first..self.blocks.len();
+        self.startup_warnings = first..self.blocks.end();
         // A log that ends with nothing in flight is a session at rest, whatever
         // the last event left the status saying.
         if !self.status.busy() || matches!(self.status, Status::Working) {
@@ -487,7 +487,7 @@ impl Conversation {
         if range.is_empty() {
             return;
         }
-        let first = self.blocks.len();
+        let first = self.blocks.end();
         for at in range.rev() {
             let Some(Block::Warning { message, .. }) = from.blocks.get(at) else {
                 continue;
@@ -497,7 +497,7 @@ impl Conversation {
                 self.blocks.insert(first, from.blocks.remove(at));
             }
         }
-        self.startup_warnings = first..self.blocks.len();
+        self.startup_warnings = first..self.blocks.end();
     }
 
     /// Fold one stream item in.
@@ -1236,7 +1236,7 @@ impl Conversation {
             Block::User { text, files, .. } => files.is_empty() && skill_accepted(turn, text),
             _ => false,
         };
-        let Some(at) = self.blocks.iter().rposition(waits) else {
+        let Some(at) = self.blocks.rposition(waits) else {
             return;
         };
         self.preserve(at);
@@ -1261,7 +1261,7 @@ impl Conversation {
         };
         let at = line.and_then(|line| {
             let of_line = |block: &Block| matches!(block, Block::User { text, .. } if text == line);
-            self.blocks.iter().rposition(of_line)
+            self.blocks.rposition(of_line)
         });
         self.unmark(at);
         self.report(problem, hint);
@@ -1279,7 +1279,7 @@ impl Conversation {
         self.set_status(Status::Working);
         self.model_failure = None;
         self.turn = Some(turn_id);
-        self.turn_start = self.blocks.len();
+        self.turn_start = self.blocks.end();
         self.turn_since = Some(Instant::now());
         self.turn_ms = Some(0);
         self.thinking = None;
@@ -1454,7 +1454,7 @@ impl Conversation {
             tool.output = tail(&tool.output);
         }
         tool.output_whole = tool.output.len() as u64 == seen;
-        let from = group_start_at(&self.blocks, self.transcript, at);
+        let from = group_start_at(self.blocks.all(), self.transcript, at);
         self.mark(from);
         true
     }
@@ -1580,7 +1580,7 @@ impl Conversation {
         // the one that counts that wait; a reply's is the thought it spent,
         // and is opened by the thought itself.
         self.after_command(person);
-        let from = group_start_at(&self.blocks, self.transcript, at);
+        let from = group_start_at(self.blocks.all(), self.transcript, at);
         self.mark(from);
         true
     }
@@ -1660,7 +1660,7 @@ impl Conversation {
         }
         if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
             self.turn = None;
-            self.turn_start = self.blocks.len();
+            self.turn_start = self.blocks.end();
             self.drop_call_permissions();
             self.drop_composing();
             self.finish_reply();
@@ -1794,7 +1794,7 @@ impl Conversation {
     /// The invocation can close just after its bash call has finished, so both a
     /// running and a succeeded call are still eligible.
     fn count_nested(&mut self, call_id: &CallId, kind: Nested) -> bool {
-        let Some(at) = self.blocks.iter().rposition(|block| {
+        let Some(at) = self.blocks.rposition(|block| {
             matches!(block, Block::Tool(tool)
                 if &tool.call_id == call_id
                     && matches!(tool.state, ToolState::Running | ToolState::Ok))
@@ -1822,7 +1822,7 @@ impl Conversation {
     /// the words rather than in a block of its own that the words then follow.
     pub(crate) fn thought_text(&mut self) -> &mut String {
         let at = self.reply_slot();
-        self.mark(group_start_at(&self.blocks, self.transcript, at));
+        self.mark(group_start_at(self.blocks.all(), self.transcript, at));
         // Each stretch of reasoning is its own window. A turn thinks, acts, and
         // thinks again, and a thought that opens while the last one is still open
         // is the same thought still being written; one that opens after the model
@@ -1977,7 +1977,7 @@ impl Conversation {
                     (head, placeholder, command, call_id)
                 };
                 if let Some(writing) = self.composing.get_mut(at) {
-                    writing.block = Some(self.blocks.len());
+                    writing.block = Some(self.blocks.end());
                 }
                 self.push_block(Block::Tool(Tool {
                     call_id,
@@ -2005,7 +2005,7 @@ impl Conversation {
                     agents_started: 0,
                     agents_completed: 0,
                 }));
-                self.mark(self.blocks.len());
+                self.mark(self.blocks.end());
                 true
             }
             // A call whose arguments say nothing yet has nothing to draw, and a row
@@ -2055,7 +2055,7 @@ impl Conversation {
 
     /// Take one block out, keeping every saved block index naming its own block.
     pub(crate) fn remove_block(&mut self, at: usize) -> Block {
-        let group = group_start_at(&self.blocks, self.transcript, at);
+        let group = group_start_at(self.blocks.all(), self.transcript, at);
         let removed = self.blocks.remove(at);
         self.reply = shifted(self.reply, at);
         self.expanded_reply = shifted(self.expanded_reply, at);
@@ -2079,7 +2079,7 @@ impl Conversation {
     pub(crate) fn close_reply(&mut self) {
         self.settle_thought();
         if let Some(at) = self.reply {
-            self.mark(group_start_at(&self.blocks, self.transcript, at));
+            self.mark(group_start_at(self.blocks.all(), self.transcript, at));
             if let Some(Block::Reply {
                 running, thinking, ..
             }) = self.blocks.get_mut(at)
@@ -2112,11 +2112,11 @@ impl Conversation {
         }
         self.mark(at);
         let in_group = self.expanded_group.is_some_and(|start| {
-            units(&self.blocks, self.transcript).iter().any(|unit| {
+            units(self.blocks.all(), self.transcript).iter().any(|unit| {
                 matches!(unit, Unit::Group { start: group, end } if *group == start && *group <= at && at < *end)
             })
         });
-        if at + 1 == self.blocks.len() {
+        if at + 1 == self.blocks.end() {
             self.remove_block(at);
         } else if let Some(Block::Reply {
             text,
@@ -2158,7 +2158,7 @@ impl Conversation {
         {
             return at;
         }
-        let at = self.blocks.len();
+        let at = self.blocks.end();
         self.push_block(Block::Reply {
             text: String::new(),
             reasoning: String::new(),
@@ -2179,7 +2179,7 @@ impl Conversation {
     /// flight is one that never started, and the block an earlier call with that id
     /// left behind is a finished command, not where its result belongs.
     pub(crate) fn tool(&mut self, call_id: &CallId) -> Option<usize> {
-        let at = self.blocks.iter().rposition(|block| {
+        let at = self.blocks.rposition(|block| {
             matches!(block, Block::Tool(tool)
                 if &tool.call_id == call_id && tool.state == ToolState::Running)
         })?;
@@ -2229,7 +2229,7 @@ impl Conversation {
     /// A compaction is running: one note, which its outcome takes the place of.
     pub(crate) fn compaction_running(&mut self, by: Compactor, text: impl Into<String>) {
         if self.compacting.of(by).is_none() {
-            let at = self.blocks.len();
+            let at = self.blocks.end();
             self.note(NoteKind::Compaction, text);
             *self.compacting.of(by) = Some(at);
         }
@@ -2363,7 +2363,7 @@ impl Conversation {
     /// here first.
     fn preserve(&mut self, at: usize) {
         if let Some(snapshot) = &mut self.frozen {
-            snapshot.preserve(&self.blocks, at);
+            snapshot.preserve(self.blocks.all(), at);
         }
     }
 

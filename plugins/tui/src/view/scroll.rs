@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use ratatui::text::Line;
 
-use super::{Anchor, Block, Rendered, Snapshot, Unit};
+use super::{Anchor, BlocksRef, Rendered, Snapshot, Unit};
 
 /// The rows a unit not yet laid out is numbered as: more than any unit takes, so
 /// a page key counting up from below one never stops short of it.
@@ -30,7 +30,7 @@ pub(super) struct Pos {
 /// scrolled away.
 pub(super) struct Sheet<'a> {
     pub(super) rendered: &'a mut Rendered,
-    pub(super) blocks: &'a [Block],
+    pub(super) blocks: BlocksRef<'a>,
     pub(super) layout: &'a [Unit],
     pub(super) kept: Option<&'a Snapshot>,
 }

@@ -437,7 +437,7 @@ async fn the_names_in_a_message_go_with_it_and_come_back_with_it() {
     let host = Host::start();
     std::fs::write(host.cwd.join("a.txt"), "alpha").expect("a file");
     let (session, _left) = joined(&host).await;
-    let named = |text: &str| Input::new(text).with_expand(names::one(4..10));
+    let named = |text: &str| Input::new(text).with_expand(vec![4..10]);
     session.send(named("see @a.txt")).await.expect("it starts");
     host.model.reply(0).await;
     let steered = session.steer(named("and @a.txt")).await;

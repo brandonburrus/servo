@@ -149,7 +149,7 @@ fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
 
 fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]) -> View<'a> {
     View {
-        blocks,
+        blocks: blocks.into(),
         prompt: "run the tests",
         cursor: "run the tests".len(),
         marks: Vec::new(),
@@ -7898,7 +7898,7 @@ fn surface_of(blocks: Vec<Block>) -> crate::app::App {
     let mut app = crate::app::App::new("a/model".to_owned(), crate::history::History::at(None));
     app.palette = palette().clone();
     app.transcript = TranscriptVerbosity::Full;
-    app.blocks = blocks;
+    app.blocks = blocks.into();
     app
 }
 
@@ -8493,13 +8493,13 @@ fn only_what_draws_rows_counts_as_between_two_commands() {
             let mut rows = Vec::new();
             block_lines(&mut rows, shape, 40, ink(), level(), 8, expanded);
             assert_eq!(
-                super::cache::draws(&shapes, at, expanded),
+                super::cache::draws(shapes[..].into(), at, expanded),
                 !rows.is_empty(),
                 "shape {at}, expanded {expanded}"
             );
         }
     }
-    assert!(!super::cache::draws(&shapes, shapes.len(), false));
+    assert!(!super::cache::draws(shapes[..].into(), shapes.len(), false));
 }
 
 /// A new width while following shows the newest rows, not the row number the

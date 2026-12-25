@@ -2600,7 +2600,7 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
         })));
         assert_eq!(notes(&app), [caption]);
         assert!(matches!(
-            app.blocks.as_slice(),
+            &app.blocks[..],
             [Block::Note {
                 kind: NoteKind::Wake,
                 ..
@@ -2626,7 +2626,7 @@ fn an_unknown_wake_trigger_is_shown_generically() {
     })));
     assert_eq!(notes(&app), ["Servo activated"]);
     assert!(matches!(
-        app.blocks.as_slice(),
+        &app.blocks[..],
         [Block::Note {
             kind: NoteKind::Wake,
             ..
@@ -5427,7 +5427,8 @@ fn a_command_is_opened_in_full_and_closed_again() {
     app.blocks = vec![
         Block::Tool(tool("read", false, Some(path.display().to_string()))),
         Block::Tool(tool("whole", true, None)),
-    ];
+    ]
+    .into();
     assert!(
         tools(&app).iter().all(|tool| !tool.expanded),
         "every command starts closed"
@@ -5453,7 +5454,8 @@ fn a_command_is_opened_in_full_and_closed_again() {
         "read",
         false,
         Some(path.display().to_string()),
-    ))];
+    ))]
+    .into();
     app.command = Some(0);
     ctrl(&mut app, 'o');
     let opened = tools(&app);
@@ -5535,7 +5537,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         agents_completed: 0,
     };
     let mut app = app();
-    app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
+    app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))].into();
 
     // The reader scrolled back to the older command, which is what the
     // draw last said the transcript holds.
@@ -5590,7 +5592,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     };
 
     let mut moved = app();
-    moved.blocks = vec![Block::Tool(tool("old"))];
+    moved.blocks = vec![Block::Tool(tool("old"))].into();
     moved.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
     moved.blocks.push(Block::Tool(tool("below")));
     moved.command = Some(2);
@@ -5602,7 +5604,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     assert!(opened[1].expanded, "the block that was on screen opens");
 
     let mut restarted = app();
-    restarted.blocks = vec![Block::Tool(tool("old"))];
+    restarted.blocks = vec![Block::Tool(tool("old"))].into();
     restarted.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
     restarted.command = Some(1);
     restarted.apply(finish());
@@ -5674,7 +5676,8 @@ fn opening_a_reply_or_command_closes_the_other_one() {
             reasoning_tokens: None,
         },
         Block::Tool(tool("ls")),
-    ];
+    ]
+    .into();
 
     app.command = Some(0);
     ctrl(&mut app, 'o');
@@ -5706,7 +5709,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
     use ratatui::backend::TestBackend;
 
     let mut app = app();
-    app.blocks = (0..6)
+    let blocks: Vec<Block> = (0..6)
         .map(|at| Block::User {
             text: format!("line {at}"),
             ran: true,
@@ -5723,6 +5726,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             reasoning_tokens: None,
         }))
         .collect();
+    app.blocks = blocks.into();
     let mut terminal = Terminal::new(TestBackend::new(40, 16)).expect("terminal");
     let mut draw = |app: &mut App| {
         let mut settled = crate::view::Settled {
@@ -5874,7 +5878,7 @@ fn condensed_units_group_only_working_blocks() {
     app.apply(started("c2"));
     app.apply(finished("c2", Some(1), "bad\n"));
     assert_eq!(
-        units(&app.blocks, app.transcript),
+        units(app.blocks.all(), app.transcript),
         vec![
             Unit::Group { start: 0, end: 2 },
             Unit::Block(2),
@@ -5892,45 +5896,57 @@ fn only_the_turn_in_flight_has_a_current_action() {
     let mut app = condensed();
     app.apply(turn_started("t1"));
     app.apply(reply_event(Some("think"), "", Some(1_200)));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         1,
         "a settled thought folds at once rather than staying current"
     );
     app.apply(started("c1"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         1,
         "the thought folded when the command arrived"
     );
     app.apply(finished("c1", Some(0), "ok\n"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         1,
         "the settled command is still the current action of the turn"
     );
     app.apply(turn_finished("t1"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         2,
         "a closed turn folds its whole group"
     );
 
     app.apply(turn_started("t2"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         2,
         "the prior turn is history before the next action arrives"
     );
     app.apply(started("c2"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         2,
         "the new action is current; the prior group is its summary"
     );
@@ -6001,22 +6017,26 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
         app.apply(finished(&id, Some(0), "ok\n"));
     }
     app.apply(thought("check the result"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         app.blocks.len() - 1,
         "a streaming thought is the current action"
     );
 
     app.apply(reply_event(Some("check the result"), "", Some(576)));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         app.blocks.len(),
         "a settled tail thought folds into the summary"
     );
     assert_eq!(
-        group_summary_stats(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
             thought: Some(Duration::from_millis(6_576)),
             commands: 5,
@@ -6095,9 +6115,11 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
     ));
     app.apply(finished("call_q", Some(0), "both answers\n"));
     app.apply(turn_finished("t1"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_summary_stats(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
             thought: Some(Duration::from_millis(6_600)),
             commands: 6,
@@ -6257,7 +6279,7 @@ fn a_tool_call_only_response_without_a_thought_opens_no_reply_block() {
     assert_eq!(app.reply, None);
 
     app.apply(started("c1"));
-    assert!(matches!(app.blocks.as_slice(), [Block::Tool(_)]));
+    assert!(matches!(&app.blocks[..], [Block::Tool(_)]));
 }
 
 /// A live event bypasses the core fold, so the text it carries is cleaned
@@ -6432,7 +6454,7 @@ fn a_failed_request_is_said_once() {
     for app in [live, opened] {
         assert!(
             matches!(
-                app.blocks.as_slice(),
+                &app.blocks[..],
                 [Block::Failure { problem, .. }]
                     if problem == "the model failed: HTTP 429: usage limit reached"
             ),
@@ -6637,7 +6659,8 @@ fn a_retry_takes_back_the_tokens_the_thought_spent() {
             message: "a block after the reply keeps it from being removed".to_owned(),
             hint: "resolve the condition and retry the request".to_owned(),
         },
-    ];
+    ]
+    .into();
     app.reply = Some(0);
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
@@ -7982,7 +8005,8 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
             trigger: Some(trigger),
             steered,
         }));
-        app.blocks.pop().map(|block| match block {
+        let last = app.blocks.end().checked_sub(1)?;
+        Some(match app.blocks.remove(last) {
             Block::Note { kind, text } => (kind, text),
             _ => panic!("a note"),
         })

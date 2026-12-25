@@ -676,9 +676,10 @@ impl Shared {
     /// across.
     pub(crate) fn take_since(&self, before: usize) -> Vec<Block> {
         let mut app = self.app();
-        if before >= app.blocks.len() {
+        if before >= app.blocks.end() {
             return Vec::new();
         }
+        let before = before.max(app.blocks.start());
         app.blocks.split_off(before)
     }
 

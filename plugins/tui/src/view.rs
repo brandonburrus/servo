@@ -34,9 +34,9 @@ use ratatui::widgets::{Clear, Paragraph};
 use crate::ansi;
 use crate::app::modal::Shown;
 use crate::app::{
-    App, Approval, Attachment, AttachmentKind, Block, Front, NoteKind, Question, Status, Summary,
-    Tool, ToolState, Unit, carried_thought, group_normal_start, group_summary_stats, plain,
-    unit_expandable, units,
+    App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind, Question, Status,
+    Summary, Tool, ToolState, Unit, carried_thought, group_normal_start, group_summary_stats,
+    plain, unit_expandable, units,
 };
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
@@ -55,7 +55,7 @@ use servo_agent_sdk::Usage;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
-use cache::{Changed, Settings};
+use cache::{Changed, Settings, range};
 pub(crate) use cache::{Rendered, Snapshot};
 use scroll::{Pos, Sheet};
 
@@ -80,7 +80,7 @@ fn chrome(menu: usize, dock: usize) -> usize {
 
 /// What the view draws, borrowed so a test can build one without a session.
 pub(crate) struct View<'a> {
-    pub(crate) blocks: &'a [Block],
+    pub(crate) blocks: BlocksRef<'a>,
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
@@ -285,7 +285,7 @@ impl<'a> From<&'a App> for View<'a> {
         let up = app.shown();
         let writing = matches!(up, None | Some(Shown::Ask { .. }));
         Self {
-            blocks: &app.blocks,
+            blocks: app.blocks.all(),
             prompt,
             cursor: app.input.cursor(),
             marks: prompt_marks(&draft, &app.candidates),
@@ -1413,8 +1413,7 @@ fn window_rows(
         if animates
             && skip == 0
             && sheet.layout.get(index).is_some_and(|unit| {
-                view.blocks[unit.start()..unit.end()]
-                    .iter()
+                range(*unit, view.blocks)
                     .any(|block| matches!(block, Block::Reply { running: true, .. }))
             })
         {
@@ -1978,7 +1977,7 @@ impl Ink {
 
 /// The summary row a group draws, if it draws one.
 fn group_summary_text(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     unit: Unit,

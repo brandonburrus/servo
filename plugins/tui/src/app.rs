@@ -39,6 +39,7 @@ use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
+pub(crate) use blocks::{Blocks, BlocksRef};
 use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
 use modal::Modal;
@@ -484,17 +485,17 @@ impl Unit {
 }
 
 /// The units the transcript draws at the chosen verbosity.
-pub(crate) fn units(blocks: &[Block], transcript: TranscriptVerbosity) -> Vec<Unit> {
+pub(crate) fn units(blocks: BlocksRef<'_>, transcript: TranscriptVerbosity) -> Vec<Unit> {
     if transcript == TranscriptVerbosity::Full {
-        return (0..blocks.len()).map(Unit::Block).collect();
+        return (blocks.start()..blocks.end()).map(Unit::Block).collect();
     }
     let mut units = Vec::new();
-    let mut at = 0;
-    while at < blocks.len() {
+    let mut at = blocks.start();
+    while at < blocks.end() {
         if groupable(&blocks[at]) {
             let start = at;
             at += 1;
-            while at < blocks.len() && groupable(&blocks[at]) {
+            while at < blocks.end() && groupable(&blocks[at]) {
                 at += 1;
             }
             units.push(Unit::Group { start, end: at });
@@ -508,7 +509,7 @@ pub(crate) fn units(blocks: &[Block], transcript: TranscriptVerbosity) -> Vec<Un
 
 /// The first block of the group `at` belongs to, or `at` when it is alone.
 pub(crate) fn group_start_at(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     transcript: TranscriptVerbosity,
     at: usize,
 ) -> usize {
@@ -516,7 +517,7 @@ pub(crate) fn group_start_at(
         return at;
     }
     let mut start = at;
-    while start > 0 && blocks.get(start - 1).is_some_and(groupable) {
+    while start > blocks.start() && blocks.get(start - 1).is_some_and(groupable) {
         start -= 1;
     }
     start
@@ -567,7 +568,7 @@ fn active_member(block: &Block) -> bool {
 /// something takes its place; a settled thought has no result of its own and folds into the
 /// summary as soon as its clock closes.
 pub(crate) fn group_normal_start(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     unit: Unit,
@@ -576,7 +577,7 @@ pub(crate) fn group_normal_start(
         Unit::Block(at) => at,
         Unit::Group { start, end } => {
             let current = start.max(turn_start);
-            if busy && end == blocks.len() && current < end {
+            if busy && end == blocks.end() && current < end {
                 (current..end)
                     .find(|&at| active_member(&blocks[at]))
                     .or_else(|| {
@@ -650,7 +651,7 @@ impl Summary {
 /// What a folded work group adds up to, including a trailing prose reply's
 /// closed thought when the answer follows the group.
 pub(crate) fn group_summary_stats(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     unit: Unit,
@@ -659,7 +660,7 @@ pub(crate) fn group_summary_stats(
         return None;
     };
     let normal = group_normal_start(blocks, busy, turn_start, unit);
-    let mut summary = summary_stats(blocks.get(start..normal)?).unwrap_or_default();
+    let mut summary = summary_stats(blocks.slice(start..normal)?).unwrap_or_default();
     if normal == end
         && let Some(extra) = blocks.get(end).and_then(carried_thought)
     {
@@ -731,7 +732,7 @@ pub(crate) fn expandable(block: &Block) -> bool {
 
 /// Whether a unit offers anything for `Ctrl+O` to open or close.
 pub(crate) fn unit_expandable(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     transcript: TranscriptVerbosity,
@@ -1882,7 +1883,7 @@ impl App {
             }
         }
         self.answer_top = settled.answer_top;
-        self.dirty = self.blocks.len();
+        self.dirty = self.blocks.end();
         self.touched.clear();
     }
 
@@ -2399,9 +2400,9 @@ impl App {
 
     /// Do `say` for the running command, whose own the blocks that it adds are.
     pub(crate) fn by_command<T>(&mut self, say: impl FnOnce(&mut Self) -> T) -> T {
-        let from = self.blocks.len();
+        let from = self.blocks.end();
         let out = say(self);
-        let to = self.blocks.len();
+        let to = self.blocks.end();
         self.own.said.extend(from..to);
         out
     }
@@ -2774,7 +2775,7 @@ impl App {
         self.ended(Work::Turn, Ending::of_turn(outcome.reason));
         self.last = Some(outcome.reason);
         self.turn = None;
-        self.turn_start = self.blocks.len();
+        self.turn_start = self.blocks.end();
         self.status = Status::Idle;
         self.abandoned();
     }
@@ -2788,7 +2789,7 @@ impl App {
         self.ended(Work::Turn, Ending::Unsaid);
         self.last = Some(TurnReason::Error);
         self.turn = None;
-        self.turn_start = self.blocks.len();
+        self.turn_start = self.blocks.end();
         self.status = Status::Idle;
         self.abandoned();
     }
@@ -2809,8 +2810,8 @@ impl App {
                 *running = false;
             }
         }
-        let mut from = self.blocks.len();
-        for (at, block) in self.blocks.iter_mut().enumerate() {
+        let mut from = self.blocks.end();
+        for (at, block) in self.blocks.numbered_mut() {
             if let Block::Tool(tool) = block
                 && tool.state == ToolState::Running
             {
@@ -3578,7 +3579,7 @@ impl App {
         let Some(at) = self.command else {
             return;
         };
-        let Some(unit) = units(&self.blocks, self.transcript)
+        let Some(unit) = units(self.blocks.all(), self.transcript)
             .into_iter()
             .find(|unit| unit.start() == at)
         else {
@@ -3592,7 +3593,7 @@ impl App {
                 return;
             }
             if !unit_expandable(
-                &self.blocks,
+                self.blocks.all(),
                 self.status.busy(),
                 self.turn_start,
                 self.transcript,
@@ -3654,7 +3655,7 @@ impl App {
     /// opens.
     fn collapse_expanded(&mut self) {
         let mut closed = Vec::new();
-        for (at, block) in self.blocks.iter_mut().enumerate() {
+        for (at, block) in self.blocks.numbered_mut() {
             if let Block::Tool(Tool { expanded, .. }) | Block::Report { expanded, .. } = block
                 && std::mem::take(expanded)
             {
@@ -3913,6 +3914,7 @@ fn holds_through_approval(action: KeyAction) -> bool {
         )
 }
 
+mod blocks;
 mod conversation;
 pub(crate) mod modal;
 pub(crate) mod permission;
