@@ -10,6 +10,7 @@
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
 
 use crate::config::path_name;
+use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -18,13 +19,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
-use nix::fcntl::{Flock, FlockArg};
+use nix::fcntl::Flock;
 use serde_json::{Map, Value};
-use servo_agent_sdk::{PROJECT_FILE, Sha256Hex};
+use servo_agent_sdk::{PROJECT_FILE, Sha256Hex, lock_beside};
 use sha2::{Digest as _, Sha256};
 
 #[cfg(any(test, feature = "testing"))]
@@ -1117,7 +1119,20 @@ impl TrustStore {
             )
         })?;
 
-        let lock_path = parent.join(format!("{TRUST_FILE}.lock"));
+        let _lock = self.lock_in(parent, LOCK_PATIENCE)?;
+
+        let mut state = self.read_state()?;
+        if !change(&mut state)? {
+            return Ok(false);
+        }
+        self.write_state(&state)?;
+        Ok(true)
+    }
+
+    /// Hold the exclusive lock on the store in `parent` until the returned guard drops,
+    /// or fail when it is not free within `limit`.
+    fn lock_in(&self, parent: &Path, limit: Duration) -> Result<Flock<fs::File>, TrustError> {
+        let lock_path = lock_beside(&parent.join(TRUST_FILE));
         let lock_file = open_private(
             &lock_path,
             OpenOptions::new().read(true).write(true).create(true),
@@ -1131,22 +1146,19 @@ impl TrustStore {
                 "check that servo's home directory is writable by you",
             )
         })?;
-        let _lock = Flock::lock(lock_file, FlockArg::LockExclusive).map_err(|(_, error)| {
+        lock_exclusive(lock_file, limit).map_err(|error| {
+            let hint = match error.kind() {
+                std::io::ErrorKind::TimedOut => LOCK_HELD_HINT,
+                _ => "check that servo's home directory is writable by you",
+            };
             TrustError::new(
                 format!(
-                    "could not lock the trust store {}: {error}",
-                    self.path.display()
+                    "could not take the trust store lock {}: {error}",
+                    lock_path.display()
                 ),
-                "check that servo's home directory is writable by you",
+                hint,
             )
-        })?;
-
-        let mut state = self.read_state()?;
-        if !change(&mut state)? {
-            return Ok(false);
-        }
-        self.write_state(&state)?;
-        Ok(true)
+        })
     }
 
     fn write_state(&self, state: &StoreState) -> Result<(), TrustError> {

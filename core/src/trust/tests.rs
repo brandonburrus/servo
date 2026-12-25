@@ -1071,6 +1071,65 @@ fn a_lock_that_cannot_be_opened_refuses_the_grant() {
     assert!(!store.path().exists());
 }
 
+/// A process that never lets go costs one change, which says what to do about it. What the
+/// store holds is read without the lock.
+#[test]
+fn a_trust_lock_that_is_never_let_go_of_is_named_after_a_while() {
+    use crate::durable::tests::{hold, in_time};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    let project = repo();
+    let trusted = content(project.path());
+    assert!(store.grant(&trusted).expect("a first grant"));
+    let home = store.path().parent().expect("a parent").to_path_buf();
+    let lock = home.join(format!("{TRUST_FILE}.lock"));
+    let _held = hold(&lock);
+
+    let asked = store.clone();
+    let limit = Duration::from_millis(50);
+    let refused = in_time(move || asked.lock_in(&home, limit).map(drop));
+
+    let error = refused.expect_err("still held");
+    assert_eq!(
+        error.problem(),
+        format!(
+            "could not take the trust store lock {}: another process does not let go of it",
+            lock.display()
+        )
+    );
+    assert_eq!(
+        error.hint(),
+        "end the process that lsof shows for the lock, and try again"
+    );
+    assert!(
+        lock.exists(),
+        "a lock is never removed from under its holder"
+    );
+    assert_eq!(store.grants().expect("a listing").len(), 1);
+}
+
+#[test]
+fn a_grant_waits_for_the_other_writer_and_keeps_what_it_wrote() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    let (first, second) = (repo(), repo());
+    store.grant(&content(first.path())).expect("a first grant");
+    let written = fs::read(store.path()).expect("the store");
+    fs::remove_file(store.path()).expect("nothing yet");
+    let home = store.path().parent().expect("a parent");
+    let held = crate::durable::tests::hold(&home.join(format!("{TRUST_FILE}.lock")));
+
+    let (waits, wanted) = (store.clone(), content(second.path()));
+    let grant = thread::spawn(move || waits.grant(&wanted));
+    thread::sleep(Duration::from_millis(100));
+    assert!(!grant.is_finished(), "the grant did not wait for the lock");
+    fs::write(store.path(), written).expect("the other writer");
+    drop(held);
+
+    assert!(grant.join().expect("joins").expect("granted"));
+    assert_eq!(store.grants().expect("a listing").len(), 2);
+}
+
 #[test]
 fn a_working_directory_that_does_not_exist_has_no_root_to_trust() {
     let dir = tempfile::tempdir().expect("temp dir");

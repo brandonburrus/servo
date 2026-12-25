@@ -18,14 +18,13 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
-use nix::errno::Errno;
-use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::{EventPayload, HookPoint, SessionId, ToolCall};
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
 use crate::config::LogLevel;
+use crate::durable::lock_exclusive;
 use crate::observation::{FieldValue, Observation};
 use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
@@ -42,7 +41,6 @@ const LOCK_FILE: &str = ".servo.log.lock";
 const ARCHIVE_PREFIX: &str = "servo.log.";
 const KEPT_ARCHIVES: usize = 6;
 const LOCK_WAIT: Duration = Duration::from_millis(100);
-const LOCK_POLL: Duration = Duration::from_millis(1);
 /// How long the sink waits after a failed write before it tries again, doubled
 /// for each failure in a row up to [`RETRY_MAX`].
 const RETRY_FIRST: Duration = Duration::from_secs(1);
@@ -391,7 +389,7 @@ impl Sink {
             .truncate(false);
         lock_options.mode(0o600);
         let lock_file = lock_options.open(&self.lock)?;
-        let _lock = lock_exclusive(lock_file)?;
+        let _lock = lock_exclusive(lock_file, LOCK_WAIT)?;
 
         let today = local_date(at);
         let mut day = lock(&self.day);
@@ -603,27 +601,6 @@ fn ensure_dir(path: &Path) -> std::io::Result<()> {
         Err(error) => return Err(error),
     }
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-}
-
-fn lock_exclusive(mut file: File) -> std::io::Result<Flock<File>> {
-    let deadline = Instant::now() + LOCK_WAIT;
-    loop {
-        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-            Ok(lock) => return Ok(lock),
-            Err((returned, error)) if error == Errno::EWOULDBLOCK => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "timed out waiting for the local log lock",
-                    ));
-                }
-                file = returned;
-                std::thread::sleep(LOCK_POLL.min(remaining));
-            }
-            Err((_, error)) => return Err(std::io::Error::from(error)),
-        }
-    }
 }
 
 fn rotate(active: &Path, archive: &Path) -> std::io::Result<()> {
