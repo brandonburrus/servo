@@ -19,8 +19,9 @@ use servo_agent_sdk::{
     SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome,
 };
 use servo_agent_sdk::{
-    AgentWorktree, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit, ContextInfo, Event,
-    Message, MsgId, PromptReport, SessionId, SessionSnapshot, TranscriptEntry, TurnId, TurnReason,
+    AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
+    ContextInfo, Event, Message, MsgId, PromptReport, SessionId, SessionSnapshot, TranscriptEntry,
+    TurnId, TurnReason,
 };
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
@@ -75,6 +76,9 @@ pub struct Place {
     pub read_only: bool,
     /// The depth it was itself held to when it was started. `None` for a top session.
     pub max_depth: Option<u8>,
+    /// What the top session calls it, when it is an agent with only agents above it.
+    /// Its permission questions are put to the owner under this name.
+    pub agent: Option<AskingAgent>,
 }
 
 /// An agent's session to open, for the first time or again.
@@ -1698,6 +1702,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         agents: AgentTable::default(),
         read_only: above.read_only,
         max_depth: above.max_depth,
+        agent: None,
     };
     let mut session = build_child(lineage, &spec, depth, place).await?;
     above

@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Permissions
 
-**Status**: Built, except [questions from agents](#questions-from-agents) (`S516`) · **Owner**: @brandonburrus
+**Status**: Built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F38`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0018](../adr/0018-sandbox-escalation-in-the-tool-path.md), [ADR-0015](../adr/0015-macos-containment-policy-and-egress.md)
 
 Permissions decide whether a command the model wrote may run, before it runs. The owner
@@ -293,7 +293,7 @@ A file rule is enforced twice, because each way misses something.
 - **A stopped `ask` path raises a question** that can offer it, whether or not the command
   failed, since `rm x || true` hides the failure. Reading the refusals costs about 10 ms, and a
   command that succeeded is read only when an `ask` file entry exists. It uses the queue and the box in this spec,
-  and `--approve` never answers it. In an agent nobody is asked and the path stays refused. The whole command runs
+  and `--approve` never answers it. In an agent it is a [question from that agent](#questions-from-agents). The whole command runs
   again, so anything it already did happens twice, and the question says so.
 - **A `deny` path is never offered.** When a refusal includes one, the sandbox's own question
   does not offer to run without the sandbox either. When every refusal is one, no question is
@@ -416,8 +416,8 @@ An agent follows the mode, the entries, and the session answers of the session t
   that is continued after a restart.
 - **Nothing of its own loosens them**, neither its definition nor the config of the directory it
   works in, which can be a worktree of its own.
-- **What would ask is refused**, and the agent is told that nobody can approve it. With
-  `--on-ask fail` the whole run ends there, before any session of it asks a model again.
+- **Where nobody can answer, what would ask is refused**, as in `servo run`, and the agent is told
+  so. With `--on-ask fail` the whole run ends there, before any session of it asks a model again.
 - **The git commands Servo runs for its worktree are held to the file entries too.** They would
   otherwise put a file the model may not read into a commit, which `git show` prints. The start is
   refused in place of that. One that did not change, by its time and size, is not read and stays as
@@ -425,21 +425,26 @@ An agent follows the mode, the entries, and the session answers of the session t
   When it holds one the agent may not read, the start takes a second longer: git reads a file as new as
   its index again, and would then count it as changed and commit nothing.
 
-**Not built** (`S516`): asking the owner instead. The agent still never prompts by itself. Its
-question goes to the surface that has its top session open, labelled with the agent, and the answer
-is recorded in the top session's log.
+An agent never prompts by itself. Its question goes to the surface that has its top session open,
+labelled with the agent and the folder the line runs in. Question and answer are recorded in the top
+session's log. What a hook settles stays in the agent's own log. A child that is not an agent asks
+nobody, and what would ask is refused in it.
 
 - **It waits for a good moment.** The status row says at once how many agents are waiting. The
   box opens when the prompt field is empty and no other box is up. With text in the field,
-  `Ctrl+Y` opens it and keeps the text. It can be rebound.
+  `Ctrl+Y` (`prompt.answer_agent`) opens it and keeps the text, and the ones behind it follow. It can
+  be rebound.
 - **Questions queue**, oldest first, and show their place in the queue. An answer for the
-  session settles any other waiting question it covers.
+  session or from now on settles any other waiting question it covers, the session's own included,
+  and that one is recorded as answered for the session.
 - **The agent holds no slot while it waits** ([subagents](subagents.md#limits)), and the
   others keep working.
+- **`Ctrl+C` in the box** refuses that question and leaves the owner's own turn running.
 - With no surface attached, a session that has a [host](detached-sessions.md#while-nobody-is-attached)
   waits for one, unless `session.on_ask_detached` says otherwise. The headless rule applies only to
   `servo run`.
-- An agent that is stopped or interrupted takes its question with it.
+- An agent that is stopped or interrupted takes its question with it. It is recorded as refused by
+  `policy`, and the command never starts.
 
 ## Hooks
 
@@ -454,7 +459,7 @@ A hook that fails leaves the question to the owner.
 
 | Event | Holds |
 |---|---|
-| `permission.requested` | The line, each command and file that raised the question with the rule or mode behind it, why a line could not be read, and whether it already ran once |
+| `permission.requested` | The line, each command and file that raised the question with the rule or mode behind it, why a line could not be read, whether it already ran once, and the agent that asks |
 | `permission.resolved` | The answer, who gave it, and the owner's reason |
 | `permission.remembered`, `permission.forgotten` | A glob or path, in the top session's log |
 | `permission.mode_changed` | The mode the owner chose |
@@ -539,7 +544,7 @@ for `F38`.
 | Memory | An answer and a mode survive a resume and a crash; a later `deny` wins; a fork has none; `forget`; an answer holds in the session's agents |
 | Modes | Config, flag, command, and key; an agent already running; a project's stricter mode |
 | Headless | Refused and listed; `--on-ask fail`; a nested run takes the parent's mode and rules; each loosening is refused |
-| Agents | Entries, the mode, and answers hold two levels deep, after a restart, and in a worktree with a config of its own; what would ask is refused. With `S516`: two waiting questions; typing is not interrupted; one answer settles both; stop while waiting |
+| Agents | Entries, the mode, and answers hold two levels deep, after a restart, and in a worktree with a config of its own; what would ask is refused with nobody there; two waiting questions; typing is not interrupted; one answer settles both; stop while waiting |
 | Hooks | Deny, allow, failure, no effect on `deny`, and `allow` from a project handler ignored |
 | Model's own line | `browser` and `job start --port` from a script, with other arguments, with the same before and after the model's own, twice on one line, in a loop, from a job, and with an argument from a variable |
 | Owner's commands | `!` is not asked about or stopped by a file rule; a background loop cannot use its token |
