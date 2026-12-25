@@ -57,8 +57,9 @@ disabled.
 ## Chat Completions encoding
 
 The `chat_completions` factory encodes an image attachment as an `image_url` part
-and a PDF attachment as a `file` part, each as a base64 data URL ahead of the
-task text.
+and a PDF attachment as a `file` part, each as a base64 data URL. A WAV or MP3
+recording goes as an `input_audio` part with its base64 bytes and a `wav` or
+`mp3` format. Attachments come ahead of the task text.
 
 ## Prompt blocks
 

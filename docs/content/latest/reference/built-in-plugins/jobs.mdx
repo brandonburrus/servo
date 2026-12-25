@@ -55,6 +55,19 @@ refuses one.
 The `job` help, and its line in the model's command index, say to prefer a
 background job over `sleep`.
 
+## Exit status
+
+| Exit | Meaning |
+|---|---|
+| `0` | The command succeeded. |
+| `1` | An unknown ID, a refusal, a failure, or no session hosting the command. |
+| `2` | Bad usage. The problem and the usage lines go to stderr. |
+
+Refusals with exit `1` include a `--from` offset past the end of the log, `job
+logs` on an agent, and `job wake` on an unverified job. Bad usage includes
+`--only` beside a job ID, `--tail` together with `--from`, and a `--name` that is
+empty or holds control characters.
+
 ## Statuses
 
 | Status | Meaning |
