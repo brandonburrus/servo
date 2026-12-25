@@ -207,7 +207,10 @@ fn a_terminal_session_starts_and_resumes_on_what_the_command_line_asks() {
 
     // What only opening the session can refuse reads as it does on a run.
     for (option, problem) in [
-        ("--effort=medium", "supported: low, high\n"),
+        (
+            "--effort=medium",
+            "supported: low, high (from your config)\n",
+        ),
         ("--worktree=Bad", "Error: Bad is not a worktree name"),
     ] {
         let refused = work.servo(&mock, &[option]);
