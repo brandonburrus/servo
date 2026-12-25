@@ -269,6 +269,7 @@ impl Registry {
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>);
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
     pub fn status(&mut self, status: Arc<dyn StatusContribution>);
+    pub fn dictation(&mut self, source: Arc<dyn Dictation>);
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>);
@@ -280,7 +281,7 @@ impl Registry {
 
 `with_priority` is set by the host from the manifest's load priority and tags
 every contribution this plugin adds. Duplicate command names, slash command
-names and aliases, frontend ids, secret stores, redactors, executor ids,
+names and aliases, frontend ids, secret stores, redactors, dictation sources, executor ids,
 provider `api` ids, context-policy ids, and external-command names across
 plugins are refused when the set is frozen, naming both plugins.
 
@@ -290,6 +291,8 @@ are described in
 must have the shape of a command name and be unique within its plugin; two
 plugins may use the same status id, and the first non-empty status by plugin
 priority wins. See [Live statuses](/reference/plugin-sdk/statuses/).
+`dictation` adds a source of spoken text for the prompt field, described in
+[Dictation](/reference/plugin-sdk/dictation/).
 
 `Plugin::register` is called again on an explicit `/reload`, so it must be safe
 to repeat and must not rely on being called once per process.

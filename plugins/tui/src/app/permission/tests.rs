@@ -1,9 +1,9 @@
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, CallId, Capabilities, CommittedPayload,
-    Denial, Escalation, Event, PermissionAccess, PermissionAnswer, PermissionCause,
-    PermissionDecision, PermissionId, PermissionItem, PermissionMode, PermissionPattern,
-    PermissionReport, PermissionVerdict, QuestionId, StreamItem, ToolCallDelta, TransientPayload,
-    TurnId, TurnReason,
+    ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, CallId, Capabilities,
+    CommittedPayload, Denial, Escalation, Event, PermissionAccess, PermissionAnswer,
+    PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionMode,
+    PermissionPattern, PermissionReport, PermissionVerdict, QuestionId, StreamItem, ToolCallDelta,
+    TransientPayload, TurnId, TurnReason,
 };
 
 use crate::app::permission::Stage;
@@ -90,6 +90,7 @@ pub(crate) struct Asking {
     pub(crate) unreadable: Option<&'static str>,
     pub(crate) rerun: bool,
     pub(crate) agent: Option<AskingAgent>,
+    pub(crate) shell: Option<AskingShell>,
 }
 
 impl Asking {
@@ -102,6 +103,7 @@ impl Asking {
             unreadable: None,
             rerun: false,
             agent: None,
+            shell: None,
         }
     }
 
@@ -132,6 +134,7 @@ impl Asking {
             unreadable: self.unreadable.map(str::to_owned),
             rerun: self.rerun,
             agent: self.agent,
+            shell: self.shell,
         })
     }
 }

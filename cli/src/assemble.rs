@@ -768,6 +768,7 @@ pub(crate) struct Installed {
     pub(crate) slash_commands: Vec<Arc<SlashCommandEntry>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
+    pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
 }
 
 impl Installed {
@@ -780,6 +781,7 @@ impl Installed {
             slash_commands: crate::plugins::commands(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
+            dictations: crate::plugins::dictations(&prepared.plugins),
         }
     }
 

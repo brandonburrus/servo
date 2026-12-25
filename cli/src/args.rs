@@ -20,6 +20,7 @@ use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::{CommandGlob, CommandLevel, ReasoningEffort, SpendLimits};
 
 use crate::answer::SchemaSource;
+use crate::completions::Shell;
 use crate::style;
 use crate::verbs;
 
@@ -67,6 +68,8 @@ pub(crate) enum Command {
     Usage(UsageArgs),
     Docs(DocsArgs),
     Config(ConfigArgs),
+    VoiceRm,
+    Completions(CompletionsArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
     /// `-V`, `--version`: where this build came from.
@@ -421,6 +424,15 @@ pub(crate) enum Reopen {
     Named(String),
 }
 
+/// What `servo completions` prints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CompletionsArgs {
+    /// The script a shell loads.
+    Script(Shell),
+    /// What completes the last of the words after `servo`, as the script asks.
+    Answer { shell: Shell, words: Vec<OsString> },
+}
+
 /// `servo docs`: the manual built into this binary.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DocsArgs {
@@ -641,6 +653,7 @@ pub(crate) enum HelpTopic {
     SkillLs,
     SkillLoad,
     Usage,
+    Completions,
     Docs,
     Config,
     ConfigGet,
@@ -648,6 +661,8 @@ pub(crate) enum HelpTopic {
     ConfigList,
     ConfigUnset,
     ConfigEdit,
+    Voice,
+    VoiceRm,
 }
 
 /// `servo run`: one task, headless.
@@ -1151,6 +1166,18 @@ pub(crate) fn json_only(
         }
     }
     Ok(command(json))
+}
+
+/// `servo voice`. Its one command deletes something, so it runs only when named.
+pub(crate) fn voice(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let bare = line
+        .parser
+        .try_raw_args()
+        .is_some_and(|rest| rest.as_slice().is_empty());
+    match bare {
+        true => Ok(Command::Help(line.verb.topic)),
+        false => group(line, "rm", &[]),
+    }
 }
 
 /// A verb that takes nothing but `--help`.
@@ -2287,6 +2314,43 @@ pub(crate) fn doctor_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Doctor(mode))
 }
 
+pub(crate) fn completions_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let hint = "write it as servo completions zsh, bash, or fish";
+    let parser = &mut *line.parser;
+    let named = match parser.next()? {
+        None => return Err(Fail::new("completions needs a shell", hint)),
+        Some(Short('h') | Long("help")) => return Ok(Command::Help(HelpTopic::Completions)),
+        Some(Value(named)) => named,
+        Some(other) => return Err(other.unexpected().into()),
+    };
+    let shell = named.to_str().and_then(Shell::parse).ok_or_else(|| {
+        let named = named.to_string_lossy();
+        Fail::new(format!("{named} is not a shell servo completes in"), hint)
+    })?;
+    // Taken whole: the words are another command line, flags and all.
+    let mut rest = parser.raw_args()?;
+    let args = match rest.next() {
+        None => CompletionsArgs::Script(shell),
+        Some(end) if end == "--" => CompletionsArgs::Answer {
+            shell,
+            words: rest.collect(),
+        },
+        Some(flag) if flag == "--help" || flag == "-h" => {
+            return Ok(Command::Help(HelpTopic::Completions));
+        }
+        Some(extra) => {
+            return Err(Fail::new(
+                format!(
+                    "completions takes one shell, but {} came after it",
+                    extra.to_string_lossy()
+                ),
+                hint,
+            ));
+        }
+    };
+    Ok(Command::Completions(args))
+}
+
 pub(crate) fn docs_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut named = None;
@@ -2827,8 +2891,10 @@ Commands:
   worktree <cmd>         List or remove git worktrees
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
+  voice <cmd>            Remove the model that voice input downloaded
   doctor [options]       Diagnose the installation and environment
   docs [page]            Read or search the manual built into servo
+  completions <shell>    Print a completion script for zsh, bash, or fish
   help [command]         Show this text, or one command's
 
 Options:
@@ -2892,6 +2958,27 @@ Options:
                  as page:line: words; at most 100 lines
 
 A page or a search that finds nothing exits 1.
+";
+
+pub(crate) const COMPLETIONS_HELP: &str = "\
+Usage: servo completions <shell>
+       servo completions <shell> -- <word>...
+
+Print a script that completes servo's commands, flags, and stored names, such as
+session ids, in your shell. Load it from the shell's config file:
+
+  zsh     eval \"$(servo completions zsh)\"      in ~/.zshrc
+  bash    eval \"$(servo completions bash)\"     in ~/.bashrc
+  fish    servo completions fish | source      in ~/.config/fish/config.fish
+
+Arguments:
+  <shell>    zsh, bash, or fish
+  <word>     What was typed after `servo`. Prints what can complete the last word,
+             which is how the script asks
+
+The script asks the installed servo each time, so an update needs no new script. No
+answer uses the network, opens the keychain, or reads the config of a project you
+do not trust.
 ";
 
 pub(crate) const USAGE_HELP: &str = "\
@@ -3601,6 +3688,23 @@ Approve one MCP server defined in the trusted project's config. Approval covers
 that exact anchored definition; any change to the server's definition invalidates
 it. A project server does not start, connect, or log in until it is approved.
 User-scoped servers are always approved and need no approval.
+";
+
+pub(crate) const VOICE_HELP: &str = "\
+Usage: servo voice <cmd>
+
+Voice input's downloads. Speak into the prompt field with /voice in a session.
+
+Sub-commands:
+  rm    Remove the model and the program that runs it (aliases: remove, delete)
+";
+
+pub(crate) const VOICE_RM_HELP: &str = "\
+Usage: servo voice rm
+
+Remove the model that voice input downloaded, and the program that runs it, which
+gives back about 700 MB for each model. Using /voice asks to download them again.
+Aliases: `remove`, `delete`.
 ";
 
 pub(crate) const CONFIG_HELP: &str = "\

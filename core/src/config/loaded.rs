@@ -12,8 +12,9 @@ use servo_agent_sdk::EndpointSecrets;
 use super::extract::{self, Settings};
 use super::{
     Config, ConfigError, Layers, ModelCatalog, ModelRoles, PermissionsConfig, ProjectTrustGate,
-    PromptSetup, RuntimeSelection, SandboxSetup, Sources, TuiConfig, catalog_cache, env_model,
-    model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role, role_error,
+    PromptSetup, ResolvedModel, RuntimeSelection, SandboxSetup, Sources, TuiConfig, catalog_cache,
+    env_model, model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role,
+    role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -346,14 +347,13 @@ impl LoadedConfig {
         sensitive_values.sort();
         sensitive_values.dedup();
         let env_provides = env_provides(env);
-        let default_provider = self.default_provider();
-        let role_providers = ["/model/summarizer", "/model/decision"]
+        let default_model = self.default_model();
+        let role_models: Vec<_> = ["/model/summarizer", "/model/decision"]
             .iter()
             .filter_map(|pointer| merged.pointer(pointer).and_then(Value::as_str))
             .filter_map(|spec| {
                 model::resolve_role(spec, &settings.providers, env_provides, "model").ok()
             })
-            .map(|resolved| resolved.provider)
             .collect();
         let env_key = env
             .get("SERVO_API_KEY_ENV")
@@ -361,10 +361,15 @@ impl LoadedConfig {
         let pricing = price_table(&settings.providers, self.catalog().price_catalog());
         let runtime = RuntimeSelection {
             providers: settings.providers.clone(),
-            default_provider,
+            default_provider: default_model.as_ref().map(|model| model.provider.clone()),
+            role_providers: role_models
+                .iter()
+                .map(|model| model.provider.clone())
+                .collect(),
+            default_model,
+            role_models,
             env_provides,
             env_key,
-            role_providers,
             sandbox_mode: settings.sandbox.mode.clone(),
         };
         PromptSetup {
@@ -378,26 +383,22 @@ impl LoadedConfig {
         }
     }
 
-    /// The provider the default model is served by, when that model resolves.
-    pub(super) fn default_provider(&self) -> Option<String> {
+    /// The model a session starts on, when it is named and resolves.
+    fn default_model(&self) -> Option<ResolvedModel> {
         let (env, settings) = (&self.sources.env, &self.settings);
         let env_provides = env_provides(env);
-        if let Some(value) = env_model(env, &self.layers.origins) {
-            model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
-                .ok()
-                .map(|resolved| resolved.provider)
-        } else if let Some(value) = self
-            .layers
-            .value
-            .pointer("/model/default")
-            .and_then(Value::as_str)
-        {
-            model::resolve(value, &settings.providers, env_provides, "model.default")
-                .ok()
-                .map(|resolved| resolved.provider)
+        let (value, source) = if let Some(value) = env_model(env, &self.layers.origins) {
+            (value.as_str(), "$SERVO_MODEL")
         } else {
-            None
-        }
+            let value = self.layers.value.pointer("/model/default")?;
+            (value.as_str()?, "model.default")
+        };
+        model::resolve(value, &settings.providers, env_provides, source).ok()
+    }
+
+    /// The provider the default model is served by, when that model resolves.
+    pub(super) fn default_provider(&self) -> Option<String> {
+        self.default_model().map(|model| model.provider)
     }
 
     /// The permission settings.

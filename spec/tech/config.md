@@ -573,7 +573,7 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
 
 ## Config keys by roadmap feature
 
-Persistent-shell limits (`S96`/`S444`), provider and executor selection (`S129`),
+Named-shell limits (`F34`), provider and executor selection (`S129`),
 the local provider (`F98`), agent-definition discovery (`S464`), and plugin registration
 (`F47`) introduce no additional config keys. Skill discovery (`F49`/`S305`) adds only the
 `skills` plugin entry's `global_dirs` and `project_dirs`. Model-managed context (`F10`) adds
@@ -771,7 +771,7 @@ place.
 Future domains, owned by existing roadmap slices, are:
 
 - **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
-  plugin entry, described in [voice input](voice.md).
+  plugin entry ships, with `language`, `record`, and `max_recording_s`, described in [voice input](voice.md).
 - **GitHub references** (`F95`, [ADR-0099](../adr/0099-github-references-resolve-through-gh.md)): the
   `github` plugin entry, with its `repo` and `include_body` keys, described in
   [GitHub references](github.md#configuration).

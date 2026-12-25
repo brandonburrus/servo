@@ -66,12 +66,12 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0052 | [The SDK contract is extensible, owned, serializable, and narrowed](0052-sdk-contract-shape.md) | Accepted, amends 0046, 0048 | 2026-12-22 |
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |
 | 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Accepted, amends 0011, 0018, 0074, amended by 0062, 0064, 0098 | 2026-12-22 |
-| 0055 | [Voice input is a plugin that transcribes locally with Nemotron and never sends](0055-local-voice-input.md) | Proposed | 2026-12-22 |
+| 0055 | [Voice input is a plugin that transcribes locally with Nemotron and never sends](0055-local-voice-input.md) | Accepted | 2026-12-22 |
 | 0056 | [A subagent is a background job backed by a child session, and budgets cover the whole tree](0056-subagents-are-background-jobs.md) | Accepted, amends 0015, 0029, 0036, 0043 | 2026-12-22 |
 | 0057 | [Background job logs are redacted as they are written](0057-redact-job-logs-as-written.md) | Accepted, amends 0036 | 2026-12-22 |
 | 0058 | [The checkpoint shadow takes the checkout's object format](0058-shadow-takes-the-checkouts-object-format.md) | Accepted, amends 0034 | 2026-12-22 |
 | 0059 | [A fork gets its own worktree, and its work comes back as uncommitted changes](0059-forks-get-a-worktree.md) | Proposed, amends 0028 | 2026-12-22 |
-| 0060 | [A named shell is saved state, not a process that stays alive](0060-named-shells-are-saved-state.md) | Proposed | 2026-12-22 |
+| 0060 | [A named shell is saved state, not a process that stays alive](0060-named-shells-are-saved-state.md) | Accepted | 2026-12-22 |
 | 0061 | [Old extras are trimmed to stay under a storage limit, and conversations are kept](0061-storage-is-trimmed-before-sessions.md) | Proposed, amends 0011, 0034 | 2026-12-22 |
 | 0062 | [An interactive session runs in a host of its own, and no service ever owns sessions](0062-a-session-has-its-own-host.md) | Proposed, amends 0005, 0036, 0050, 0054 | 2026-12-22 |
 | 0063 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0063-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, 0048, amended by 0064 | 2026-12-22 |

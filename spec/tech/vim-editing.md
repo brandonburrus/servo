@@ -115,6 +115,7 @@ The first row that applies takes the key. Rows 3 and 4 are vim mode's own.
 `Ctrl+C` is unchanged in both modes: it interrupts a running turn, clears a line that has text,
 and leaves on an empty one. With a turn running and the field in INSERT, `Esc` twice or `Ctrl+C`
 once stops it. A voice recording's `Esc` ([voice](voice.md)) comes before row 3.
+A recording started in NORMAL goes to INSERT after the cursor, as `a` does.
 
 **Escape then a letter.** A terminal without keyboard enhancement sends `Esc` and then `j` as the
 same bytes as `Alt+j`. Without vim mode an `Alt` character that nothing is bound to types the

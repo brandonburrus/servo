@@ -7,6 +7,20 @@
   into a bounded `<github-reference>` block treated as data, with a cached completion list that ranks open issues and PRs
   first, the project-only `github.repo` and user-only `github.include_body` settings, a `ReferenceSource` SDK contribution,
   and a `ProjectOnly` narrowing check. `F95` moves ahead of `F59`.
+- A plugin can write spoken text into the prompt field through `Registry::dictation`
+  ([plugin system](tech/plugin-system.md#other-contribution-traits)), the prompt side of voice input
+  (`F128`). `prompt.dictate` is `Ctrl+T`. `parakeet-rs` is out of the runtime trial, because its files are
+  over the download limit ([ADR-0055](adr/0055-local-voice-input.md#the-trial)).
+- The `voice` plugin is built ([voice input](tech/voice.md)), with `/voice` and `servo voice rm`. The owner approved
+  downloading NVIDIA's program beside the model. In the trial (`S533`) it keeps every limit but memory, about 1.6 GB
+  against 1 GB ([numbers](adr/0055-local-voice-input.md#the-trial)). The owner accepted that, and ADR-0055, and
+  tried it with a real microphone, which delivers `F128`. A status says when the model loads.
+- [Named shells](tech/named-shells.md) (`F34`) are delivered, and [ADR-0060](adr/0060-named-shells-are-saved-state.md) is
+  accepted. `BASH_COMPAT` and `POSIXLY_CORRECT` joined the variables that are never kept. The owner decided that a
+  permission question records the names of the variables a shell changed, and that nothing else does.
+- `servo completions <zsh|bash|fish>` completes commands, flags, and stored names (`F171`). The owner approved a script that
+  asks the installed `servo` on each Tab, over one with the commands written into it
+  ([shell completions](tech/surfaces.md#shell-completions)).
 - Drafted [workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)). The owner
   approved the design. The model may start one only with their yes, until an `allow` entry turns that off. It also has fixed
   choices, one agent for every round of a loop, past runs, `wake` to look in on a run, and a start from an [automation](tech/automations.md#starting-a-workflow). A second review

@@ -275,6 +275,7 @@ fn a_verb_without_its_family_is_reported_with_what_it_lacks() {
         help: "",
         needs: NOTHING,
         plugin: None,
+        takes: NO_WORDS,
     }];
     let found = problems(&lone);
     for lacking in ["`rm`", "`delete`"] {
@@ -302,6 +303,7 @@ fn a_verb_help_does_not_list_is_reported() {
         help: "",
         needs: NOTHING,
         plugin: None,
+        takes: NO_WORDS,
     }];
     let found = problems(&unlisted);
     assert!(
@@ -403,12 +405,15 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::SkillLoad,
         HelpTopic::Usage,
         HelpTopic::Docs,
+        HelpTopic::Completions,
         HelpTopic::Config,
         HelpTopic::ConfigGet,
         HelpTopic::ConfigSet,
         HelpTopic::ConfigList,
         HelpTopic::ConfigUnset,
         HelpTopic::ConfigEdit,
+        HelpTopic::Voice,
+        HelpTopic::VoiceRm,
     ];
     let mut names = BTreeSet::new();
     for topic in &topics {
@@ -463,12 +468,15 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::SkillLoad => "skill load",
             HelpTopic::Usage => "usage",
             HelpTopic::Docs => "docs",
+            HelpTopic::Completions => "completions",
             HelpTopic::Config => "config",
             HelpTopic::ConfigGet => "config get",
             HelpTopic::ConfigSet => "config set",
             HelpTopic::ConfigList => "config list",
             HelpTopic::ConfigUnset => "config unset",
             HelpTopic::ConfigEdit => "config edit",
+            HelpTopic::Voice => "voice",
+            HelpTopic::VoiceRm => "voice rm",
         };
         assert!(names.insert(name), "duplicate help topic: {name}");
     }
@@ -548,6 +556,8 @@ fn an_agent_bash_call_is_refused_before_parsing_a_denied_verb_path() {
         &["secret", "bogus"][..],
         &["help", "secret"][..],
         &["trust", "status"][..],
+        &["completions", "zsh"][..],
+        &["help", "completions"][..],
         &["trust", "ls"][..],
         &["trust", "revoke", "/elsewhere"][..],
         &["config", "set", "sandbox.mode", "none"][..],
@@ -771,6 +781,7 @@ fn a_verb_without_a_page_or_with_contradicting_needs_is_reported() {
             id: "nope",
             off: None,
         }),
+        takes: NO_WORDS,
     }];
     let found = column_problems(&broken).join("\n");
     for expected in [
@@ -827,10 +838,12 @@ const LINES: &[&str] = &[
     "config ls",
     "config unset a",
     "config edit",
+    "voice rm",
     "doctor",
     "docs",
     "docs use/sessions",
     "docs --grep sandbox",
+    "completions zsh",
 ];
 
 /// The commands that only hand off to a sub-command when none is named.

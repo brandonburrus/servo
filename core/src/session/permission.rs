@@ -9,10 +9,10 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use servo_agent_sdk::{
-    ApprovalBy, AskingAgent, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload,
-    Denial, FileAccess, FileRule, HookPayload, HookPoint, PathGlob, PermissionAccess,
-    PermissionAnswer, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
-    PermissionKind, PermissionVerdict,
+    ApprovalBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, CallId, CommandEffect,
+    CommittedPayload, Denial, FileAccess, FileRule, HookPayload, HookPoint, PathGlob,
+    PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision, PermissionId,
+    PermissionItem, PermissionKind, PermissionVerdict,
 };
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -429,6 +429,13 @@ impl Gate {
             .clone()
             .filter(|_| above.is_some())
             .map(|agent| agent.in_dir(asked.around.dir.display().to_string()));
+        let mut shell = asked.around.shell.as_ref().map(|shell| {
+            AskingShell::new(
+                &shell.name,
+                asked.around.dir.display().to_string(),
+                shell.changed.clone(),
+            )
+        });
         for redaction in std::iter::once(&self.desk.redaction).chain(above) {
             let scrub = |text: &mut String| *text = redaction.redact_text(text);
             let shown = redaction.redact_text(&line);
@@ -442,6 +449,10 @@ impl Gate {
                 scrub(&mut agent.label);
                 agent.dir.iter_mut().for_each(scrub);
             }
+            if let Some(shell) = &mut shell {
+                scrub(&mut shell.dir);
+                shell.changed.iter_mut().for_each(scrub);
+            }
         }
         CommittedPayload::PermissionRequested {
             permission_id: permission_id.clone(),
@@ -452,6 +463,7 @@ impl Gate {
             unreadable,
             rerun: asked.rerun,
             agent,
+            shell,
         }
     }
 

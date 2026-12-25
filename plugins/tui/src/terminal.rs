@@ -12,8 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crossterm::cursor::{Hide, SetCursorStyle, Show};
 use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event,
+    EventStream, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use crossterm::style::Print;
@@ -172,6 +173,8 @@ impl Screen {
             EnterAlternateScreen,
             Clear(ClearType::All),
             EnableBracketedPaste,
+            // A key held to record may be let go in another window, which nobody reports.
+            EnableFocusChange,
             Print("\x1b[?1000h\x1b[?1006h"),
             Hide
         )?;
@@ -284,6 +287,7 @@ impl Screen {
             let _ = execute!(
                 stdout(),
                 Print("\x1b[?1000l\x1b[?1006l"),
+                DisableFocusChange,
                 DisableBracketedPaste,
                 LeaveAlternateScreen,
                 Show
@@ -382,6 +386,7 @@ fn install_hook() {
         let _ = execute!(
             stdout(),
             Print("\x1b[?1000l\x1b[?1006l"),
+            DisableFocusChange,
             DisableBracketedPaste,
             LeaveAlternateScreen,
             Show

@@ -60,7 +60,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo provider [ls\|show <name>\|add …\|rm <name>\|test <name>]` | Planned ([provider setup](provider-setup.md#from-a-script)): list the providers the config resolves; `show` reports one provider's API, endpoint, key source, and models without printing a secret; `add` and `rm` (with the `remove` and `delete` aliases) write or delete `providers.<name>`, asking nothing; an added key is stored by the secrets plugin under `provider/<name>` and never in config, which holds at most `api_key_env` or `api_key_secret`; the provider reports its key source (keychain or environment) and `test` reaches the endpoint once, reporting a bad key, a bad URL, and an unreachable host as distinct results; a provider the build has no implementation for or a name that collides with a configured one is refused rather than storing a definition nothing can load, where the guided setup offers `<name>-2` instead |
 | `servo automation [ls\|show\|add\|enable\|disable\|run\|test\|log\|rm]` | Planned: list, make, turn on, and review automations, each one file whose runs are ordinary sessions ([automations](automations.md#commands)). For the model, only `automation propose`, `ls`, and `show` |
 | `servo workflow [ls\|show <name>\|check <name\|folder>\|setup <name>]`, `servo run --workflow <name> [--input name=value]...` | Planned: list, read, check, and prepare workflows, and run one headlessly ([workflows](workflows.md#the-owners-side)). `setup` is refused under `SERVO_BASH` |
-| `servo voice rm` | Planned: remove the downloaded voice model and helper ([voice](voice.md)). Refused under `SERVO_BASH` |
+| `servo voice rm` | Delete the voice models and the program that runs them, and say how much that gave back ([voice](voice.md)). It asks nothing, works while the plugin is off, and is refused under `SERVO_BASH` |
 | `servo skill [ls] [--json]` / `servo skill load <name>` | `ls` (alias `list`; the default) lists the skills a session in this directory could load as a `NAME` / `SCOPE` / `PATH` table, with `(user only)`, `(model only)`, or `(neither)` after the path of a skill whose frontmatter limits who may invoke it, then the skills shadowed by an earlier one of the same name, the ones skipped as invalid and why, and the project skills withheld because the project is not trusted; `--json` prints one versioned object (`schema_version: 1`) whose skills also carry `argument_hint` (or `null`), `model_invocable`, and `user_invocable`. `load` prints what the model's `skill <name>` prints, for any skill, including one held back from the model: the skill's first 200 lines, `Full skill path:`, and `Other skill files:`; an unknown skill exits 1 with `error:`/`hint:`. Both run the plugin's own command over the same catalog (`F49`, `S463`), are not refused under `SERVO_BASH` but answer there as the model's own `skill` command does (a skill held back from the model is neither listed nor loaded), and report a disabled `skills` plugin with `servo plugin enable skills`. |
 | `servo mcp [ls] [--json]` | List (`list` is an alias) the configured MCP servers by name, a definition a nearer file overrides following the one that won as `shadowed`, with `NAME`, `TYPE`, `SCOPE`, `STATUS` (`ready`, `failed: <reason>`, `needs login`, or `shadowed by <file>`), `TOOLS`, and `SOURCE`; every server is connected to in parallel with a 10-second limit, and a server that fails is a row, not an exit status. `--json` prints an array of `{name, type, scope, source, status, error?, tools?, shadowed_by?}` with `status` one of `ready`, `failed`, `needs_login`, `shadowed`. A project skipped for want of trust is named on stderr with the `servo trust grant` hint. `ls` (alias `list`) is the default sub-command |
 | `servo mcp tools <name> [--json]` | List one server's tools as `mcp-<name>` does (name, then the first line of its description cut at 100 characters), or `[{name, title?, description?, input_schema}]`. A name nothing defines exits 2; a server that cannot be started or reached prints `error:`/`hint:` and exits 1 |
@@ -94,12 +94,8 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo mcp enable <name>` / `servo mcp disable <name>`, `[--scope user\|project]` | Turn one server off and on without deleting its entry, by [`mcp.servers.<name>.disabled`](mcp.md#surfaces). Refused under `SERVO_BASH` |
 | `servo usage --here` | Count only the sessions of this repository with all of its worktrees, agents' sessions included, as in `servo session search --here`; outside Git, those of this folder. The first line is `Usage across <n> sessions in <main checkout>`, and the JSON `scope` has the kind `here` and gains `root`. Sessions whose folder is gone cannot be placed, and a line on stderr counts them. An agent whose worktree was removed is one, so its spend is not counted. Inside a session it counts the repository and not that session. With `--session` it exits `2`. Allowed under `SERVO_BASH`, with the cache figures withheld as always |
 | `servo permissions check "<command>" [--mode all\|manual] [--json]` | Say what decides a command here, without a session and without running it: `allow`, `ask`, `deny`, or `unreadable`, then a row for each command and file in it with its verdict and the entry or mode, and the file that is in. `--json` prints `{command, verdict, mode, items: [{command or path, access, verdict, entry, source}]}`. A file has a row when a file entry or rule decides it, and the target of a redirect also when mode `all` allows it. A built-in refusal gives its reason in the text, and `null` `entry` and `source` in JSON. A tool of an MCP server is not asked what it does. Exit `0` for any verdict, since a `deny` is an answer. Answers given in a session, hooks, and the sandbox are not covered, and the help says so. `/permissions` stays the view of the open session. Refused under `SERVO_BASH`, where it would let the model look for a spelling that the entries miss |
-
-This smaller command is planned (`F171`). Its contract goes to the owner before it is built:
-
-| Command | Behavior |
-|---|---|
-| `servo completions <zsh\|bash\|fish>` | Print a script that completes commands, flags, and what is stored here, such as session IDs (`F171`) |
+| `servo completions <zsh\|bash\|fish>` | Print the script a shell loads to complete `servo` ([completions](#shell-completions)). Refused under `SERVO_BASH`, since an answer names commands that are kept from the model |
+| `servo completions <shell> -- <word>...` | What the script runs on Tab: what can complete the last word, given the words after `servo`. Exit `0` with nothing on stderr whatever goes wrong. The form of the answer belongs to the script of the same build and is no contract |
 
 Commands group by subject rather than by kind: everything about stored sessions is under
 `session`. A sub-command is only ever named in its parent's page, so the index stays one
@@ -184,6 +180,22 @@ job. Sensitive command output is redacted before the model sees it (see Quality)
 `bash.max_output_bytes`, live `tool.output` and `shell.output` streams pass the
 bounded stream redactor, and pattern matching cannot catch encoded or transformed
 secrets.
+
+### Shell completions
+
+The scripts in [`cli/src/completions/`](../../cli/src/completions.rs) hold no command and no flag. On each Tab they ask the
+installed `servo`, so an update needs no new script, and bash, zsh, and fish give the same answers.
+
+- **Commands and flags** come from the verb table: its names and aliases, and its `takes` column, which says what each word
+  and flag names. A test runs every flag past every parser and fails when the column differs. Descriptions are the first
+  statement of the row on the help page.
+- **Stored names** are read where the command that takes them reads them, after any `--cwd` and `-c` on the line: sessions of
+  this checkout with their titles, newest first, or of every folder once an ID is begun that is not among them; the models
+  the config names, and the reasoning levels it declares for the one in use; agent definitions, skills, MCP servers, plugins,
+  worktrees Servo made, names of secrets, keys the user file sets, trusted projects, and pages of the manual.
+- **What it never does**: use the network, connect to an MCP server, open the keychain, print a value from the config, or
+  start or lock a session. The config of an untrusted project is left out whole, and nothing asks about it.
+- **Paths** are left to the shell.
 
 ### Command structure
 

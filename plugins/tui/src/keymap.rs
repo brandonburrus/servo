@@ -171,6 +171,7 @@ actions! {
     DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w"], false;
     Edit, Prompt, "edit", "Edit in editor", ["ctrl+e"], false;
     CyclePermissions, Prompt, "cycle_permissions", "Next permission mode", ["ctrl+p"], false;
+    Dictate, Prompt, "dictate", "Dictate", ["ctrl+t"], false;
     AnswerAgent, Prompt, "answer_agent", "Answer an agent", ["ctrl+y"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;

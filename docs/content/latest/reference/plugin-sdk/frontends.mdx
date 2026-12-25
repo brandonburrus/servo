@@ -17,6 +17,7 @@ pub trait Frontend: Send + Sync + 'static {
     fn install(&self, commands: Vec<Arc<SlashCommandEntry>>) {}
     fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {}
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {}
+    fn install_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {}
     async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8>;
 }
 
@@ -93,9 +94,11 @@ enabled plugins contributed, aliases included; a surface that never routes
 once before `run` with every prompt adornment the enabled plugins contributed; a
 surface with no prompt can ignore it. `Frontend::install_statuses` is called in
 the same place with the ordered live statuses; see
-[Live statuses](/reference/plugin-sdk/statuses/).
+[Live statuses](/reference/plugin-sdk/statuses/). `Frontend::install_dictations`
+follows with the source of spoken text, if a plugin contributed one; see
+[Dictation](/reference/plugin-sdk/dictation/).
 
-All three hold what the user's own config gives. What the project changes comes
+All four hold what the user's own config gives. What the project changes comes
 later, from [`SessionControl::startup`](#startup-and-presentation).
 
 `run` owns the process for the length of the call and returns the exit code
@@ -133,6 +136,8 @@ process starts, so it is the same in every workspace the surface opens
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
 | `replace_prompt_adornments` | Replace the surface's prompt adornments after a reload or session switch. The default is a no-op. |
 | `replace_statuses` | Replace the surface's live statuses after a session reload or session switch. The default is a no-op. |
+| `replace_dictations` | Replace the surface's [source of spoken text](/reference/plugin-sdk/dictation/) after a reload or session switch. The default is a no-op. |
+| `dictate` | Start a recording into the prompt field once the command returns, or stop the one that is on. The default refuses. |
 | `quit` | Ask the frontend to exit. |
 
 `Registry::slash_command_with(command, options)` registers a command with a
@@ -249,6 +254,9 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     fn statuses(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn StatusContribution>>>;
+    fn dictations(
+        &self, session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn Dictation>>>;
 }
 ```
 
@@ -260,8 +268,8 @@ frontend is showing can be forked.
 `slash_commands` returns the commands of the plugins an open session loaded, which
 the terminal installs when it opens or switches sessions and after `/reload`. It
 defaults to `None`, which leaves the frontend's commands as they are.
-`prompt_adornments` and `statuses` do the same for that session's prompt
-adornments and live statuses.
+`prompt_adornments`, `statuses`, and `dictations` do the same for that session's
+prompt adornments, live statuses, and source of spoken text.
 
 ### Open options
 
@@ -313,8 +321,8 @@ pub enum StartupStep {
 
 `StartupAnswer` says whether to `proceed`. It carries `warnings` as typed
 `Warning` values (message and required hint) and, when they changed, the slash
-`commands`, `prompt_adornments`, `statuses`, and `presentation` to use in place of
-the installed ones.
+`commands`, `prompt_adornments`, `statuses`, `dictations`, and `presentation` to
+use in place of the installed ones.
 
 - Call `startup` once, before opening a session or asking anything else of the
   host. A second call is refused, whatever became of the first.

@@ -137,6 +137,7 @@ impl Session {
                 cancel,
                 live: &tap,
                 clock: None,
+                named: None,
             };
             let escalated = self.escalate(call, refused, &denials, false, watch).await;
             outcome = escalated.outcome.map_err(|error| error.to_string());

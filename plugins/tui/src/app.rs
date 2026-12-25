@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
+use crate::dictation::Dictating;
 use crate::files::Index;
 use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
@@ -227,6 +228,8 @@ pub(crate) struct Tool {
     /// own sentence, drawn dim and italic until the description arrives.
     pub(crate) description_placeholder: bool,
     pub(crate) command: String,
+    /// The named shell it runs in.
+    pub(crate) shell: Option<String>,
     pub(crate) output: String,
     pub(crate) state: ToolState,
     pub(crate) exit: Option<i32>,
@@ -878,6 +881,8 @@ pub(crate) enum Action {
     Shell(String),
     /// Write the line in the person's own editor.
     Edit,
+    /// Start a recording into the field, or stop the one that is on.
+    Dictate,
     /// Stop the turn that is running.
     Interrupt,
     /// Stop the command that is running.
@@ -1334,6 +1339,12 @@ pub(crate) struct App {
     /// Sampled from the installed statuses on every draw rather than held by the
     /// loop: a status can begin and end inside a command the loop is awaiting.
     pub(crate) plugin_status: Option<String>,
+    /// The recording that fills the field, until its last word is settled.
+    pub(crate) dictation: Option<Dictating>,
+    /// The key that asked for a recording last, which is the one that is held for it.
+    pub(crate) dictation_pressed: Option<KeyCode>,
+    /// What the last recording came to, while the status row says it.
+    pub(crate) dictation_note: Option<(&'static str, Instant)>,
     /// What the surface itself is waiting on, such as a command or a session
     /// being opened. Apart from [`Status`], which is the session's and decides
     /// what a key does.
@@ -1562,6 +1573,9 @@ impl App {
             checkout: std::env::current_dir().ok(),
             palette: Palette::default(),
             plugin_status: None,
+            dictation: None,
+            dictation_note: None,
+            dictation_pressed: None,
             activity: None,
             handed: Vec::new(),
             running: false,
@@ -1666,6 +1680,8 @@ impl App {
         self.keymap = Arc::clone(&from.keymap);
         self.history = std::mem::replace(&mut from.history, History::at(None));
         self.input = std::mem::take(&mut from.input);
+        // The recording ends with the session it was made in.
+        self.input.accept_dictation();
         // Whether vim editing is on is the session's to say, and what it holds the person's.
         let hands = self
             .hands
@@ -1886,6 +1902,7 @@ impl App {
             changed |= open.tick();
         }
         changed |= self.clock();
+        changed |= self.expire_dictation_note();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
@@ -2268,6 +2285,7 @@ impl App {
         } else if let Some(screen) = &mut self.agents {
             screen.paste(text);
         } else if self.aside.is_none() && !self.force_stop {
+            self.stop_dictation();
             self.input.paste(text);
         }
     }
@@ -3067,6 +3085,7 @@ impl App {
 
     fn handle(&mut self, key: KeyEvent) -> Action {
         if key.kind == KeyEventKind::Release {
+            self.dictation_key_up(&key);
             return Action::None;
         }
         // A handle of its own, so the map can be read while the app is changed.
@@ -3153,6 +3172,9 @@ impl App {
                 self.aside = None;
             }
             return Action::None;
+        }
+        if let Some(action) = self.dictation_key(&keymap, &key) {
+            return action;
         }
         self.route(&keymap, &key)
     }
@@ -3686,6 +3708,7 @@ impl App {
             // writing a long prompt somewhere with room is what this key is for.
             KeyAction::Edit => return self.edit(),
             KeyAction::CyclePermissions => return Action::CyclePermissions,
+            KeyAction::Dictate => return Action::Dictate,
             KeyAction::AnswerAgent => self.take_agents(),
             KeyAction::Interrupt => return self.interrupt(),
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),

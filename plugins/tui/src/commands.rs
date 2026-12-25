@@ -116,7 +116,7 @@ impl SlashCommand for Help {
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and quit at
 /// the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 26] = [
+const LISTED: [&str; 27] = [
     "new",
     "resume",
     "fork",
@@ -130,6 +130,7 @@ const LISTED: [&str; 26] = [
     "undo",
     "agents",
     "btw",
+    "voice",
     "compact",
     "plugin",
     "permissions",
@@ -2311,6 +2312,7 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
             .map(|status| format!("{} ({})", status.id, status.priority))
             .collect(),
     );
+    add("dictation", code_list(&contributions.dictations));
     add("frontends", code_list(&contributions.frontends));
     add("secret stores", code_list(&contributions.secret_stores));
     add("redactors", code_list(&contributions.redactors));

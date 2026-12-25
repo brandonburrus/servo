@@ -7,10 +7,12 @@
 //! it, the truncation of long output, the bounded drain that stops `foo &` from
 //! holding the call open, and the one-line header a result begins with.
 //!
-//! A call carries no state. Every one starts a fresh `bash`, so nothing survives
-//! from the previous call except what a command wrote to disk.
+//! Every call starts a fresh `bash`, so nothing survives from the previous one
+//! except what a command wrote to disk and what a named shell holds ([`named`]).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+mod named;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt::{self, Write as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -30,7 +32,12 @@ use crate::dispatch::Root;
 
 use crate::background::Background;
 use crate::config::{BashConfig, Config};
+use crate::permissions::is_program;
 use crate::supervisor::{GuardFailure, GuardFailureKind, Supervisor};
+
+pub use named::ShellState;
+use named::{Channel, Given};
+pub(crate) use named::{Kept, NamedShells};
 
 /// How long output keeps being collected once the shell has exited.
 ///
@@ -442,6 +449,9 @@ pub struct ShellCall<'a> {
     pub watch_files: bool,
     /// Variables this run gets in place of the shell's own of the same name.
     pub env: &'a [(String, String)],
+    /// The named shell to run in, as its last command left it. `None` starts clean
+    /// and reports nothing.
+    pub named: Option<&'a ShellState>,
     /// Told which process the command runs as.
     pub(crate) root: Option<&'a Root>,
 }
@@ -459,6 +469,7 @@ impl<'a> ShellCall<'a> {
             files: None,
             watch_files: false,
             env: &[],
+            named: None,
             root: None,
         }
     }
@@ -504,6 +515,9 @@ pub struct Outcome {
     /// The output was mostly NUL or invalid bytes, so `output` describes it
     /// instead of showing it.
     pub binary: bool,
+    /// For a call in a named shell, what it leaves for the next one, or why that
+    /// is not known.
+    pub state: Option<Result<ShellState, String>>,
 }
 
 impl Outcome {
@@ -567,6 +581,8 @@ pub fn result_header(
 pub enum ShellError {
     /// `dir` is not an existing directory, so nothing ran.
     NoSuchDirectory(PathBuf),
+    /// The folder a named shell was left in is gone, so nothing ran.
+    ShellFolderGone(PathBuf),
     /// The process record could not be written, so the command was stopped
     /// instead of run unrecorded.
     NoProcessRecord { path: PathBuf, error: Error },
@@ -580,6 +596,12 @@ impl fmt::Display for ShellError {
             Self::NoSuchDirectory(path) => write!(
                 f,
                 "{} is not a directory, so the command did not run",
+                path.display()
+            ),
+            Self::ShellFolderGone(path) => write!(
+                f,
+                "{}, the folder this shell is in, no longer exists, so the command did not \
+                 run. Pass `dir` to run it somewhere else",
                 path.display()
             ),
             Self::NoProcessRecord { path, error } => write!(
@@ -597,7 +619,7 @@ impl fmt::Display for ShellError {
 impl std::error::Error for ShellError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::NoSuchDirectory(_) => None,
+            Self::NoSuchDirectory(_) | Self::ShellFolderGone(_) => None,
             Self::NoProcessRecord { error, .. } | Self::Executor(error) => Some(error),
         }
     }
@@ -619,6 +641,10 @@ pub struct Shell {
     executor: Arc<dyn Executor>,
     settings: ShellSettings,
     env: Vec<(String, String)>,
+    /// The variables in `env` that Servo sets itself, `PATH` aside.
+    own: BTreeSet<String>,
+    /// The `bash` every command runs in.
+    program: String,
     /// The session's background process service, when this shell belongs to a session.
     background: Option<Arc<Background>>,
 }
@@ -643,6 +669,8 @@ impl Shell {
             executor: Arc::clone(&self.executor),
             settings: self.settings.clone(),
             env,
+            own: self.own.clone(),
+            program: self.program.clone(),
             background: self.background.clone(),
         }
     }
@@ -696,10 +724,18 @@ impl Shell {
             .session_dir
             .as_deref()
             .map(|dir| Background::new(executor.clone(), env.clone(), settings.grace, dir));
+        let own = extra
+            .into_iter()
+            .map(|(name, _)| name)
+            .chain(QUIET.iter().map(|(name, _)| (*name).to_owned()))
+            .filter(|name| name != "PATH")
+            .collect();
         Self {
             executor,
             settings,
             env,
+            own,
+            program: find_bash(std::env::var_os("PATH").as_deref()),
             background,
         }
     }
@@ -711,6 +747,43 @@ impl Shell {
             .rev()
             .find(|(name, _)| name == "PATH")
             .map(|(_, value)| value.as_str())
+    }
+
+    /// The `PATH` a command in the named shell `state` is found on.
+    pub(crate) fn path_in(&self, state: &ShellState) -> Option<String> {
+        self.given()
+            .env_in(state, Path::new("/"))
+            .into_iter()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value)
+    }
+
+    fn given(&self) -> Given<'_> {
+        let bin = self.settings.session_dir.as_ref().and_then(|dir| {
+            let first = self.path()?.split(':').next()?;
+            (Path::new(first) == dir.join("bin")).then_some(first)
+        });
+        Given {
+            env: &self.env,
+            own: &self.own,
+            strip: &self.settings.strip,
+            bin,
+        }
+    }
+
+    /// Where a call that names `dir` starts, in the named shell `state` if any.
+    ///
+    /// `dir` is relative to the workspace in a named shell too, and `~` in it is the
+    /// shell's.
+    pub(crate) fn start_dir(&self, dir: Option<&str>, state: Option<&ShellState>) -> PathBuf {
+        if let (None, Some(folder)) = (dir, state.and_then(ShellState::folder)) {
+            return folder.to_path_buf();
+        }
+        let home = match state {
+            Some(state) => state.home(self.settings.home.as_deref()),
+            None => self.settings.home.clone(),
+        };
+        resolve_dir(&self.settings.workspace_root, dir, home.as_deref())
     }
 
     /// The session's background process service, when this shell belongs to a
@@ -813,17 +886,26 @@ impl Shell {
         redaction: Option<&crate::plugins::RedactionPass>,
         clock: Option<&CallClock>,
     ) -> Result<Outcome, ShellError> {
-        let cwd = resolve_dir(
-            &self.settings.workspace_root,
-            call.dir,
-            self.settings.home.as_deref(),
-        );
+        let cwd = self.start_dir(call.dir, call.named);
         if !cwd.is_dir() {
-            return Err(ShellError::NoSuchDirectory(cwd));
+            let left_there =
+                call.dir.is_none() && call.named.is_some_and(|state| state.folder().is_some());
+            return Err(if left_there {
+                ShellError::ShellFolderGone(cwd)
+            } else {
+                ShellError::NoSuchDirectory(cwd)
+            });
         }
         let budget = Duration::from_secs(self.applied_timeout_s(call.timeout_s));
 
-        let mut child = self.start_child(&call, &cwd).await?;
+        let env = self.env_for(&call, &cwd);
+        // A command whose state cannot be kept still runs, and its result says so.
+        let channel = call.named.map(|_| self.channel());
+        let command = match &channel {
+            Some(Ok(channel)) => channel.script(call.command),
+            _ => call.command.to_owned(),
+        };
+        let mut child = self.start_child(&call, command, env.clone(), &cwd).await?;
         let mut output = child.output();
         let started = Instant::now();
         if let Some(clock) = clock {
@@ -884,6 +966,16 @@ impl Shell {
                 call.watch_files,
             )
             .await;
+        let outcome = Outcome {
+            state: match (call.named, channel) {
+                (Some(before), Some(channel)) => Some(
+                    self.state_after(channel, before, &env, &call, &outcome)
+                        .await,
+                ),
+                _ => None,
+            },
+            ..outcome
+        };
         // The record is the last thing the call lets go of: everything else it
         // does has finished, so a killed servo that finds the record still here
         // has the whole call to reconcile and not a half-written one. A record
@@ -895,9 +987,52 @@ impl Shell {
         Ok(outcome)
     }
 
-    /// The shell's environment, with `own` in place of the variables it names.
-    fn env_for(&self, own: &[(String, String)]) -> Vec<(String, String)> {
-        let mut env = self.env.clone();
+    /// The pipe a command in a named shell reports through, in the session's scratch
+    /// directory, which is the one place a sandbox lets every command write.
+    fn channel(&self) -> Result<Channel, String> {
+        let dir = self.settings.temp_dir.as_deref();
+        dir.ok_or_else(|| "this session has no folder for its report".to_owned())
+            .and_then(|dir| {
+                Channel::open(dir)
+                    .map_err(|error| format!("the pipe for its report could not be made: {error}"))
+            })
+    }
+
+    /// What a command in a named shell leaves for the next one, or why that is not
+    /// known.
+    async fn state_after(
+        &self,
+        channel: Result<Channel, String>,
+        before: &ShellState,
+        sent: &[(String, String)],
+        call: &ShellCall<'_>,
+        outcome: &Outcome,
+    ) -> Result<ShellState, String> {
+        let channel = channel?;
+        // It was stopped partway, so what it says is where it happened to be.
+        match outcome.stopped {
+            Some(Stop::Timeout) => return Err("the command timed out".to_owned()),
+            Some(Stop::Cancelled) => return Err("the command was interrupted".to_owned()),
+            None => {}
+        }
+        let Some(report) = channel.report().await? else {
+            return Err(match outcome.status.signal {
+                Some(_) => "the command was killed",
+                None => "the command did not report it, as after `exec` or its own exit trap",
+            }
+            .to_owned());
+        };
+        self.given().state_after(report, sent, call.env, before)
+    }
+
+    /// The environment `call` runs with in `cwd`: the shell's, with the call's own in
+    /// place of the variables it names.
+    fn env_for(&self, call: &ShellCall<'_>, cwd: &Path) -> Vec<(String, String)> {
+        let own = call.env;
+        let mut env = match call.named {
+            Some(state) => self.given().env_in(state, cwd),
+            None => self.env.clone(),
+        };
         env.retain(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name));
         env.extend(own.iter().cloned());
         env
@@ -907,6 +1042,8 @@ impl Shell {
     async fn start_child(
         &self,
         call: &ShellCall<'_>,
+        command: String,
+        env: Vec<(String, String)>,
         cwd: &Path,
     ) -> Result<Supervisor, ShellError> {
         // Whatever the executor has to wait for before a spawn, waited for here
@@ -919,9 +1056,10 @@ impl Shell {
         let child = self
             .executor
             .spawn(
-                SpawnSpec::new("bash", cwd.to_path_buf())
-                    .with_args(vec!["-c".to_owned(), call.command.to_owned()])
-                    .with_env(self.env_for(call.env))
+                SpawnSpec::new(&self.program, cwd.to_path_buf())
+                    // The last word is what its messages call the shell.
+                    .with_args(vec!["-c".to_owned(), command, "bash".to_owned()])
+                    .with_env(env)
                     .with_command_id(Some(call.call_id.to_owned()))
                     .with_grant(call.grant.cloned())
                     .with_files(call.files.cloned().unwrap_or_default()),
@@ -979,6 +1117,7 @@ impl Shell {
             output_bytes: view.bytes,
             output_lines: view.lines,
             binary: view.binary,
+            state: None,
         }
     }
 
@@ -1374,6 +1513,26 @@ fn applied_timeout(requested: Option<u64>, default_s: u64, max_s: u64) -> u64 {
     requested.unwrap_or(fallback).clamp(1, ceiling)
 }
 
+/// What keeps a command non-interactive. One that pages its output would wait for a
+/// keypress nobody can send.
+const QUIET: [(&str, &str); 3] = [("PAGER", "cat"), ("GIT_PAGER", "cat"), ("TERM", "dumb")];
+
+/// The `bash` that Servo's own `path` finds, for every command.
+///
+/// Left to the command's environment, a program called `bash` in a virtual
+/// environment would run in its place once a named shell has activated one.
+fn find_bash(path: Option<&std::ffi::OsStr>) -> String {
+    let fallback = std::ffi::OsStr::new("/usr/bin:/bin");
+    [path.unwrap_or(fallback), fallback]
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join("bash"))
+        .find(|file| is_program(file))
+        .and_then(|file| file.into_os_string().into_string().ok())
+        .unwrap_or_else(|| "bash".to_owned())
+}
+
 /// The environment one command sees.
 ///
 /// The caller's environment, restricted to `allow`, minus every variable the
@@ -1393,8 +1552,7 @@ pub fn command_env(
     for name in strip {
         env.remove(name);
     }
-    // A command that pages its output would wait for a keypress nobody can send.
-    for (name, value) in [("PAGER", "cat"), ("GIT_PAGER", "cat"), ("TERM", "dumb")] {
+    for (name, value) in QUIET {
         env.insert(name.to_owned(), value.to_owned());
     }
     for (name, value) in extra {
