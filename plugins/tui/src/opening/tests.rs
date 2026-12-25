@@ -280,7 +280,7 @@ impl Desk {
             if done(self) {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            a_millisecond().await;
         }
         panic!("never {what}; the screen:\n{}", self.screen());
     }
@@ -1199,7 +1199,34 @@ async fn released(lines: &[&str], set_up: impl FnOnce(&FakeTree)) -> Desk {
 
 /// Give the surface time to send more than it should.
 pub(crate) async fn settled() {
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    for _ in 0..2000 {
+        a_millisecond().await;
+    }
+}
+
+/// Let a millisecond go by on a paused clock.
+///
+/// The clock moves on by itself when nothing is left to do, which is never while a command
+/// sits on the blocking pool. A beat for each millisecond that really passes moves it then.
+pub(crate) async fn a_millisecond() {
+    const STEP: Duration = Duration::from_millis(1);
+    thread_local!(static BEATS: Arc<Notify> = {
+        let beats = Arc::new(Notify::new());
+        let heard = Arc::downgrade(&beats);
+        std::thread::spawn(move || {
+            while let Some(beats) = heard.upgrade() {
+                beats.notify_one();
+                drop(beats);
+                std::thread::sleep(STEP);
+            }
+        });
+        beats
+    });
+    let beats = BEATS.with(Arc::clone);
+    tokio::select! {
+        () = tokio::time::sleep(STEP) => {}
+        () = beats.notified() => tokio::time::advance(STEP).await,
+    }
 }
 
 impl Desk {

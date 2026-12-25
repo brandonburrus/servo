@@ -186,6 +186,14 @@ impl Held {
         self.out = (!self.lines.is_empty()).then_some(Out { work, ending: None });
     }
 
+    /// Have the line that was just sent wait for `work`, which is going on. The lines ahead
+    /// of it do already, unless there are none.
+    pub(crate) fn join(&mut self, work: Work) {
+        if self.lines.len() == 1 {
+            self.behind(work);
+        }
+    }
+
     /// Whether the line that was let go is over with nothing to say that it went well, so
     /// that nothing waiting is to be sent.
     pub(crate) fn stalled(&self, idle: bool) -> bool {

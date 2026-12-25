@@ -3191,9 +3191,14 @@ fn the_view_of_an_app_holds_the_page_the_app_has_open() {
         crate::history::History::at(None),
     );
     assert!(View::from(&app).page.is_none());
-    app.page = Some(inspected());
+    let (heard, closed) = tokio::sync::oneshot::channel();
+    app.show_modal(crate::app::modal::Shown::Page {
+        pager: inspected(),
+        heard,
+    });
     assert!(View::from(&app).page.is_some());
-    app.page = None;
+    drop(closed);
+    assert!(app.close_abandoned());
     assert!(View::from(&app).page.is_none());
 }
 

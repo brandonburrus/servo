@@ -1,14 +1,15 @@
 //! The interactive surface: a session, a transcript, and a prompt.
 //!
-//! The loop is one `select` over three things that can happen — the session wrote
-//! an event, a key was pressed, time passed — and one draw after each. Drawing on a
+//! The loop is one `select` over what can happen (the session wrote an event, a key was
+//! pressed, something asked for came to an end, time passed) and one draw after each. It is
+//! the only reader of keys and the only thing that draws. Drawing on a
 //! timer rather than on every delta is what keeps a fast reply from spending the
 //! turn redrawing: the deltas fold in as they arrive, and the screen catches up at
 //! the next tick or at the next keystroke.
 //!
 //! A line that opens with `/` does not reach the session. It names a slash command
-//! the build registered, which runs here and talks to the person instead: what it
-//! says is a block in the transcript, and none of it is logged.
+//! the build registered, which runs beside the loop ([`command`]) and talks to the person
+//! instead: what it says is a block in the transcript, and none of it is logged.
 
 use std::fmt;
 use std::future::Future;
@@ -20,9 +21,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event as Input, KeyEvent};
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
+use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, Delivery, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
     FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionControl,
@@ -32,7 +34,7 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
 
-use crate::app::{Action, App, Block, Compactor, ERROR_ABOVE, NoteKind};
+use crate::app::{Action, App, Block, NoteKind};
 use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
 use crate::editor::Edited;
@@ -43,9 +45,9 @@ use crate::leaving::{Going, Leaving};
 use crate::notice;
 use crate::offers::Offers;
 use crate::opening::{self, Ended, Ready, Taken};
-use crate::seen;
 use crate::surface::{Shared, Signals, terminal_error};
 use crate::trace;
+use command::Running;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
@@ -154,7 +156,6 @@ impl Interactive {
             self.commands.get().cloned().unwrap_or_default(),
             self.adornments.get().cloned().unwrap_or_default(),
             host,
-            Arc::clone(&signals),
         ));
         shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
         show(shared, caps, start, key_warnings, signals).await
@@ -244,6 +245,7 @@ async fn attend(
         signals,
         stream,
         monitor,
+        running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
@@ -272,11 +274,13 @@ struct Attended<'a> {
     /// and the actor stays silent about the turn it could not record. The probe
     /// is polled rather than awaited so the fold keeps draining while a turn runs.
     monitor: Monitor,
+    /// The command that is at work, or has ended and not been acted on yet.
+    running: Option<Running>,
     /// The answer a floated box is waiting on, polled by the loop rather than
-    /// inside the command that floated it: that command is awaited by the loop,
-    /// so the session's events would not be read for as long as the answer took.
+    /// inside the command that floated it, which would hold every line sent for as long
+    /// as the answer took.
     reply: Reply,
-    /// What the open `/agents` screen is waiting on, polled here for the same reason.
+    /// What the open `/agents` screen is waiting on.
     agents: crate::agents::Watch,
     /// What the command on the line is being asked about its arguments.
     offers: Offers,
@@ -311,12 +315,10 @@ impl Attended<'_> {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
+            // First, so that a line that waited for a command is let go by how it ended.
+            self.finish().await?;
             self.answer_leaving();
             if self.dirty {
-                // Taking the terminal back from a hook that panicked belongs to
-                // the draw rather than to the loop: a command prints and asks on
-                // its own, and those frames would otherwise land on the shell's
-                // screen in cooked mode.
                 self.shared.draw()?;
                 self.dirty = false;
                 self.resized = false;
@@ -348,9 +350,9 @@ impl Attended<'_> {
                         self.shared.app().paste(&text);
                         self.dirty = true;
                     }
-                    // The wheel moves the transcript, and only that: a click
-                    // is not a thing this surface has a target for, so it
-                    // asks for no frame.
+                    // The wheel moves the transcript or what is over it, and only
+                    // that: a click is not a thing this surface has a target for, so
+                    // it asks for no frame.
                     Some(Input::Mouse(mouse)) => {
                         if self.shared.app().wheel(&mouse) {
                             self.dirty = true;
@@ -360,7 +362,10 @@ impl Attended<'_> {
                     // keeps nothing and the next draw lays it out again. The
                     // tick schedules that draw so a drag's resize reports
                     // become one frame.
-                    Some(Input::Resize(_, _)) => self.resized = true,
+                    Some(Input::Resize(_, height)) => {
+                        self.shared.app().resize_modal(height);
+                        self.resized = true;
+                    }
                     // The stream is over: there is no key left to route, and a
                     // redraw on a stream that stays ready would spin.
                     None => break,
@@ -382,6 +387,8 @@ impl Attended<'_> {
                 // frame and the keys: a turn can take as long to start as an OS
                 // keychain prompt stays up.
                 Some(landed) = self.monitor.calls.next() => self.land(landed),
+                // Drawn at the next tick, for the reason a delta is.
+                () = self.shared.frame_asked() => self.arrived = true,
                 news = self.agents.next() => {
                     self.arrived |= self.agents.heard(&mut self.shared.app(), news);
                 }
@@ -508,11 +515,11 @@ impl Attended<'_> {
     fn tick(&mut self) {
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
-        let closing = self.say_closing();
+        let noted = self.say_what_is_going_on();
         let spinned = self.shared.app().spin();
         if self.arrived
             || background
-            || closing
+            || noted
             || spinned
             || self.resized
             || self.shared.plugin_adornments()
@@ -522,19 +529,6 @@ impl Attended<'_> {
             self.resized = false;
             self.dirty = true;
         }
-    }
-
-    /// Say that a session put away is still being closed, once that has taken long enough to
-    /// notice and while the one on screen has nothing to say itself. Says whether that
-    /// changed what is shown.
-    fn say_closing(&self) -> bool {
-        let closing = self.monitor.calls.closing();
-        let noticed = closing.is_some_and(|since| since.elapsed() >= NOTICE);
-        let mut app = self.shared.app();
-        let label = (noticed && !app.status.busy()).then(|| CLOSING.to_owned());
-        let changed = app.activity != label;
-        app.activity = label;
-        changed
     }
 
     /// Watch the running turn, and take in how it ended once it has settled.
@@ -618,9 +612,10 @@ impl Attended<'_> {
     /// Take in what a call came to.
     fn land(&mut self, landed: Landed) {
         // A session that was put away has nothing to say in the one that took its place,
-        // but that it did not close: this is where anyone would look for it.
-        let closed = matches!(landed.came, Came::Closed(_));
-        if !closed && !Arc::ptr_eq(&landed.session, self.session) {
+        // but that it did not close: this is where anyone would look for it. A command is the
+        // person's and not the session's.
+        let heard = matches!(landed.came, Came::Closed(_) | Came::Ran(_));
+        if !heard && !Arc::ptr_eq(&landed.session, self.session) {
             return;
         }
         match landed.came {
@@ -690,6 +685,12 @@ impl Attended<'_> {
                 report,
                 ahead,
             } => self.mode_settled(changed, report, ahead),
+            // Acted on by `finish`, which can wait for what is still awaited in the loop.
+            Came::Ran(ran) => {
+                if let Some(running) = &mut self.running {
+                    running.ran = Some(ran);
+                }
+            }
         }
         self.dirty = true;
     }
@@ -726,12 +727,12 @@ impl Attended<'_> {
                 self.dirty = true;
             }
             Action::Shell(command) => self.run_line(command).await?,
-            Action::Slash(line) => self.run_slash(line).await?,
+            Action::Slash(line) => self.run_slash(line),
             Action::InlineSkills {
                 line,
                 skills,
                 steer,
-            } => self.send_skills(line, skills, steer).await?,
+            } => self.send_skills(line, skills, steer),
             Action::Interrupt => {
                 self.call(Kind::Ask, |session| async move {
                     Came::Done {
@@ -741,6 +742,7 @@ impl Attended<'_> {
                 });
                 self.dirty = true;
             }
+            Action::Cancel => self.cancel(),
             Action::Quit => self.shared.app().leave = true,
             Action::Agents(ask) => {
                 self.agents.ask(ask, self.session);
@@ -829,10 +831,11 @@ impl Attended<'_> {
     /// What leaving now would end, `turn` being whether the session is at work.
     fn going(&self, turn: bool) -> Going {
         let app = self.shared.app();
-        let command = app.person_running() || self.monitor.calls.start_a_command(self.session);
+        let shell = app.person_running() || self.monitor.calls.start_a_command(self.session);
+        let slash = self.running.as_ref().is_some_and(Running::ends_by_leaving);
         Going {
-            turns: usize::from(turn && !command),
-            commands: usize::from(command),
+            turns: usize::from(turn && !shell),
+            commands: usize::from(shell) + usize::from(slash),
             agents: app.live_agents,
             jobs: app.background_jobs,
         }
@@ -855,128 +858,6 @@ impl Attended<'_> {
                 .leaving
                 .as_mut()
                 .is_some_and(|leaving| leaving.recount(going))
-    }
-
-    /// Load the skills a line names and send them with it.
-    async fn send_skills(&mut self, line: String, skills: Vec<String>, steer: bool) -> Result<()> {
-        // The line is what was typed, with any files it named
-        // shown beside it, and what the session receives is the
-        // loaded skills with the line as their arguments.
-        let wired = self.shared.app().wire(&line);
-        let suffix = wired.strip_prefix(&line).unwrap_or_default().to_owned();
-        let files = crate::mention::split(&wired)
-            .map(|(_, files)| files)
-            .unwrap_or_default();
-        {
-            let mut app = self.shared.app();
-            app.slashed_with(&line, files.clone());
-            let row = app.blocks.len() - 1;
-            app.begin_command(Some(row));
-        }
-        let loaded = inline_skills_loaded(&self.shared, self.session, &skills).await;
-        let sent = match loaded {
-            Some(turns) if !turns.is_empty() => {
-                let turn = format!("{}{suffix}", crate::app::inline_skill_turn(&turns, &line));
-                send_inline_skill_turn(
-                    &self.shared,
-                    self.session,
-                    &self.caps,
-                    &mut self.monitor,
-                    InlineSkillTurn {
-                        turn,
-                        line: &line,
-                        files,
-                        steer,
-                    },
-                )
-                .await?
-            }
-            _ => {
-                let mut app = self.shared.app();
-                app.discard_mention_notes(&line);
-                app.give_back_because(None, ERROR_ABOVE);
-                None
-            }
-        };
-        if let Some(next) = sent {
-            self.stream = next;
-        }
-        self.dirty = true;
-        Ok(())
-    }
-
-    /// Run a slash command, and send what it asked to send.
-    async fn run_slash(&mut self, line: String) -> Result<()> {
-        echo(&self.shared, &line);
-        // A command can want back what a session put away holds until it is closed: its log,
-        // or the worktree it works in.
-        if !commands::leaves(&line) {
-            self.until_closed().await;
-        }
-        let ran = if self.signals.shutdown_requested() {
-            None
-        } else if slash_is_cancellable(&self.shared, &line) {
-            slash_cancellable(&self.shared, self.session, &line, &self.signals).await
-        } else {
-            slash_while_running(&self.shared, self.session, &line).await
-        };
-        if self.signals.shutdown_requested() {
-            self.shared.app().quit = true;
-            self.dirty = true;
-            return Ok(());
-        }
-        if let Some((next, said)) = ran {
-            self.stream = switch(
-                &self.shared,
-                &mut *self.session,
-                next,
-                said,
-                &self.caps,
-                &mut self.monitor,
-            )
-            .await?;
-        } else {
-            self.refresh_permissions();
-        }
-        // A `/reload` can change what the sandbox protects, and a
-        // mention is kept from what it protects.
-        self.shared.app().protected = protected(&**self.session);
-        // What the command asked to send goes to the session
-        // now on screen, the way a typed line would, placement
-        // included: a skill submitted as the first thing typed
-        // must settle where the session belongs too, or the
-        // next typed prompt would ask again and could move the
-        // session out from under the turn just sent.
-        let submitted = self.shared.take_submitted();
-        if let Some(next) = send_command_turns(
-            &self.shared,
-            self.session,
-            &self.caps,
-            &mut self.monitor,
-            submitted,
-            &line,
-        )
-        .await?
-        {
-            self.stream = next;
-        }
-        self.dirty = true;
-        Ok(())
-    }
-
-    /// Wait for every session that was put away to be closed, or for a signal.
-    async fn until_closed(&mut self) {
-        while self.monitor.calls.closing().is_some() {
-            let next = attending(&self.shared, CLOSING, self.monitor.calls.next());
-            let landed = tokio::select! {
-                biased;
-                () = self.signals.shutdown() => return,
-                landed = next => landed,
-            };
-            if let Some(landed) = landed {
-                self.land(landed);
-            }
-        }
     }
 
     /// Run a `!` line the person typed.
@@ -1011,13 +892,18 @@ impl Attended<'_> {
 
     /// Give the terminal back, take in what is still owed, and close every session.
     async fn leave(mut self, failure: Option<Error>) -> Result<u8> {
+        // Before the terminal is given back, because from then on Ctrl+C is a signal.
+        let mut again = SignalWatcher::install();
         // The terminal is the user's again before anything is waited for, and before
         // anything is said: what is said is printed under the surface rather than into it,
-        // where it would be drawn over and then wiped.
+        // where it would be drawn over and then wiped. Not left to whoever drops the
+        // surface last, which can be a command that is still at work.
         self.shared.give_back().await;
-        // A turn that ended while the loop was busy elsewhere — a command being
-        // awaited, a `/resume` picker open — landed in the stream and not in the
-        // app, because nothing was reading. Folded before the close reason is
+        self.shared.app().hang_up();
+        let mut unclosed_before = Vec::new();
+        let refused = self.see_command_out(&mut again, &mut unclosed_before).await;
+        // A turn that ended just now can be in the stream and not in the app, because
+        // nothing was reading. Folded before the close reason is
         // chosen: `/quit` straight after such a turn must not close the turn
         // before it, and a turn that failed must not exit 0.
         for item in drain(&mut self.stream) {
@@ -1090,22 +976,34 @@ impl Attended<'_> {
         let ended = std::future::ready(end_reason(reason));
         let calls = &mut self.monitor.calls;
         calls.close(Arc::clone(self.session), sessions, ended);
+        // One a command opened that nobody will see.
+        let unshown = self.shared.take_switch();
+        if let Some(unshown) = &unshown {
+            let (unshown, sessions) = (Arc::clone(unshown), Arc::clone(&self.caps.sessions));
+            calls.close(unshown, sessions, std::future::ready(EndReason::Completed));
+        }
         // Nothing else closes a session that was put away, so those are waited for too. What
         // else was asked of one has nobody left to hear what it comes to.
         let mut closed = None;
-        let mut unclosed_before = Vec::new();
-        while calls.closing().is_some() {
-            if let Some(Landed {
-                session,
-                came: Came::Closed(Err(error)),
-            }) = calls.next().await
-            {
-                match Arc::ptr_eq(&session, self.session) {
-                    true => closed = Some(error),
-                    false => unclosed_before.push(error),
+        let mut unclosed_unshown = None;
+        opening::see_out("closing the session", &mut again, async {
+            while calls.closing().is_some() {
+                if let Some(Landed {
+                    session,
+                    came: Came::Closed(Err(error)),
+                }) = calls.next().await
+                {
+                    match &unshown {
+                        _ if Arc::ptr_eq(&session, self.session) => closed = Some(error),
+                        Some(unshown) if Arc::ptr_eq(&session, unshown) => {
+                            unclosed_unshown = Some(error);
+                        }
+                        _ => unclosed_before.push(error),
+                    }
                 }
             }
-        }
+        })
+        .await;
         // Closing can write the record the run was waiting on: a send followed
         // straight by `/quit` reaches the close before the surface has folded
         // `session.created`, and a run that kept a session has to say where it is.
@@ -1117,8 +1015,18 @@ impl Attended<'_> {
         if let Some(error) = &failure {
             eprintln!("{}", notice::error(&palette, error));
         }
+        if let Some(refused) = refused {
+            eprintln!("{}", notice::error(&palette, refused.problem));
+            eprintln!("{}", notice::hint(&palette, &refused.hint));
+        }
         for error in &unclosed_before {
             say_unclosed(&palette, unclosed(error));
+        }
+        if let Some(error) = unclosed_unshown {
+            say_unclosed(
+                &palette,
+                format_args!("a session that was opened could not be closed: {error}"),
+            );
         }
         Ok(finish(&id, committed, reason, closed.as_ref(), &palette))
     }
@@ -1573,53 +1481,6 @@ async fn deliver(
     Ok(moved)
 }
 
-/// Load each skill named mid-prompt and give back the turns its command sent.
-///
-/// One that cannot be loaded sends nothing: what an earlier skill loaded is
-/// dropped with it, rather than sending half a prompt under a line that failed.
-async fn inline_skills_loaded(
-    shared: &Shared,
-    session: &Arc<dyn SessionHandle>,
-    skills: &[String],
-) -> Option<Vec<String>> {
-    let mut turns = Vec::new();
-    for name in skills {
-        let Some(command) = shared.find(name) else {
-            shared.app().command_failed(
-                format!("there is no /{name}"),
-                "/help lists what this build has",
-            );
-            let _ = shared.draw();
-            return None;
-        };
-        if let Some(said) = caught(name, command.run("", shared, Arc::clone(session))).await {
-            shared.app().command_failed(said.problem, said.hint);
-            shared.take_submitted();
-            let _ = shared.draw();
-            return None;
-        }
-        let submitted = shared.take_submitted();
-        if submitted.is_empty() {
-            shared.app().command_failed(
-                format!("/{name} loaded but sent nothing to answer"),
-                "check the skill sends a turn when loaded, or type the prompt yourself",
-            );
-            let _ = shared.draw();
-            return None;
-        }
-        turns.extend(submitted);
-    }
-    if turns.is_empty() {
-        shared.app().command_failed(
-            "the skills loaded sent nothing to answer",
-            "check the skills send a turn when loaded, or type the prompt yourself",
-        );
-        let _ = shared.draw();
-        return None;
-    }
-    Some(turns)
-}
-
 /// Place the session and send the turns a command submitted, the way a typed
 /// line is placed and sent. Returns the stream when placement moved the session.
 async fn send_command_turns(
@@ -1728,158 +1589,8 @@ async fn send_inline_skill_turn(
     Ok(moved)
 }
 
-/// Run the command a `/name` line names, and give back the session it asked to be
-/// shown instead, with what it said on the way.
-async fn slash(
-    shared: &Shared,
-    session: &Arc<dyn SessionHandle>,
-    line: &str,
-) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
-    let (name, args) = route(line);
-    // The agents of a session are its own, with or without the plugin that starts
-    // them, so the screen that shows them does not wait on its command. It is up when
-    // this returns, and the loop keeps it.
-    if name == commands::AGENTS && args.is_empty() {
-        let mut app = shared.app();
-        app.agents = Some(crate::agents::Screen::new(&app));
-        app.ended(Work::Command, Ending::Done);
-        return None;
-    }
-    let Some(command) = shared.find(&name) else {
-        {
-            let mut app = shared.app();
-            app.failed(
-                format!("there is no /{name}"),
-                "/help lists what this build has",
-            );
-            app.give_back_after(Work::Command, Ending::Failed);
-        }
-        let _ = shared.draw();
-        return None;
-    };
-    let docs = shared.slash_docs();
-    if let Some(path) = commands::help_path(&docs, &name, args) {
-        shared.print(&commands::help_page(&docs, &path));
-        shared.app().ended(Work::Command, Ending::Done);
-        return None;
-    }
-    // The keybinds screen is the surface's own, so the surface runs it: a command
-    // reaches the terminal only through `FrontendServices`, which has no screen to
-    // open, and adding one would put this surface's view in the plugin contract.
-    if name == commands::KEYBINDS {
-        match shared.keybinds(args).await {
-            Ok(()) => shared.app().ended(Work::Command, Ending::Done),
-            Err(error) => {
-                failed(
-                    shared,
-                    &error,
-                    "check the keybindings file it names, fix the reported entry, then run /reload",
-                );
-                shared.app().give_back_after(Work::Command, Ending::Failed);
-            }
-        }
-        let _ = shared.draw();
-        return None;
-    }
-    shared.take_warned();
-    let (failure, saw) = seen::watch(caught(
-        &name,
-        command.run(args, shared, Arc::clone(session)),
-    ))
-    .await;
-    shared.app().compaction_abandoned();
-    // A command that can be cancelled does work of its own, as a compaction does, and
-    // says as a warning that the work failed.
-    let warned = shared.take_warned() && command.cancellable();
-    let failed = failure.is_some() || warned;
-    if let Some(said) = failure {
-        shared.app().command_failed(said.problem, said.hint);
-        // A command that failed has sent nothing, whatever it asked for first.
-        shared.take_submitted();
-    }
-    if failed {
-        shared.app().give_back_after(Work::Command, Ending::Failed);
-    } else if !saw.waits_for_an_answer() {
-        let ending = match saw.did_its_work() {
-            true => Ending::Done,
-            false => Ending::Unsaid,
-        };
-        shared.app().ended(Work::Command, ending);
-    }
-    // A command can be the thing that changed the model, and the session is asked
-    // rather than the log: a switch made before the first turn commits no
-    // `model.changed`, and the row and `/model` must not disagree with the model
-    // the next turn will ask. A handle that cannot say leaves what is shown alone.
-    let model = asked(&**session, None);
-    if !model.is_empty() {
-        shared.app().model = model;
-    }
-    refresh_reasoning(shared, &**session);
-    refresh_branch(shared, &**session);
-    let switched = shared.take_switch();
-    // The app is about to be replaced, so what the command said in it goes with
-    // it unless it is taken off here and put up again in the new one.
-    let said = switched.map(|next| (next, shared.app().take_own()));
-    let _ = shared.draw();
-    said
-}
-
-/// Put a `/name` line where a typed line goes, unless its command keeps it off the
-/// screen. Either way it is there to recall.
-fn echo(shared: &Shared, line: &str) {
-    let (name, args) = route(line);
-    // A line that names no command is shown, so the refusal under it has
-    // something to refer to, and so is one that asks for a help page.
-    let shown = shared.find(&name).is_none_or(|command| command.echoed())
-        || commands::help_path(&shared.slash_docs(), &name, args).is_some();
-    let mut app = shared.app();
-    if shown {
-        app.slashed(line);
-    } else {
-        app.recall(line);
-    }
-    let row = shown.then(|| app.blocks.len() - 1);
-    app.begin_command(row);
-}
-
-/// Whether the command a `/name` line names says a person may cancel it.
-fn slash_is_cancellable(shared: &Shared, line: &str) -> bool {
-    let (name, _) = route(line);
-    shared
-        .find(&name)
-        .is_some_and(|command| command.cancellable())
-}
-
-/// Whether an input asks to cancel a command that is running: Esc or Ctrl-C pressed,
-/// and nothing else. A key going back up, a paste, and a resize are not asks.
-fn cancels(input: &Input) -> bool {
-    let Input::Key(key) = input else {
-        return false;
-    };
-    if key.kind == KeyEventKind::Release {
-        return false;
-    }
-    match key.code {
-        KeyCode::Esc => key.modifiers.is_empty(),
-        KeyCode::Char('c') => key.modifiers == KeyModifiers::CONTROL,
-        _ => false,
-    }
-}
-
-/// `running` until it finishes or `cancel` does, whichever is first: the loser is
-/// dropped where it stands, so a command that is cancelled stops at its `await` and
-/// lets go of whatever it held.
-async fn race<T>(running: impl Future<Output = T>, cancel: impl Future<Output = ()>) -> Option<T> {
-    tokio::select! {
-        biased;
-        out = running => Some(out),
-        () = cancel => None,
-    }
-}
-
 /// Await `work` while the surface keeps its clock and redraws, saying `label`
-/// once the wait is long enough to notice. Keys are left alone: a command that
-/// asks reads them through the surface itself.
+/// once the wait is long enough to notice. Keys wait until it is over.
 ///
 /// The session's [`Status`](crate::app::Status) is not touched, because it
 /// decides what a key does, and nothing here is a turn.
@@ -1892,7 +1603,7 @@ async fn attending<T>(shared: &Shared, label: &str, work: impl Future<Output = T
             tick.tick().await;
             {
                 let mut app = shared.app();
-                if began.elapsed() >= NOTICE && !shared.asking() {
+                if began.elapsed() >= NOTICE {
                     app.activity = Some(label.to_owned());
                 }
                 app.spin();
@@ -1900,151 +1611,15 @@ async fn attending<T>(shared: &Shared, label: &str, work: impl Future<Output = T
             let _ = shared.draw();
         }
     };
-    let done = race(work, ticking).await.expect("the tick loop never ends");
+    let done = tokio::select! {
+        biased;
+        done = work => done,
+        () = ticking => unreachable!("the tick loop never ends"),
+    };
     if shared.app().activity.take().is_some() {
         let _ = shared.draw();
     }
     done
-}
-
-/// [`slash`] for a command that cannot be cancelled. The screen redraws while the
-/// command runs, so a command blocked on the keychain shows that wait and keeps
-/// its mark turning.
-async fn slash_while_running(
-    shared: &Shared,
-    session: &Arc<dyn SessionHandle>,
-    line: &str,
-) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
-    let (name, _) = route(line);
-    attending(
-        shared,
-        &format!("Running /{name}"),
-        slash(shared, session, line),
-    )
-    .await
-}
-
-/// [`slash`] for a command that says it can be cancelled.
-///
-/// The command is not the only thing the surface waits on any more: the loop that
-/// would read keys is not running while it is awaited, so this one does, and redraws
-/// on the tick so the screen does not freeze. Esc or Ctrl-C (or a termination
-/// signal the process was sent) drops the command and says nothing changed. Every other key typed
-/// meanwhile is ignored, not queued and not applied: the prompt is not being edited,
-/// and replaying keys afterwards would act on a line the person typed blind. A cancellable
-/// command does not read keys of its own, so nothing competes for them.
-async fn slash_cancellable(
-    shared: &Shared,
-    session: &Arc<dyn SessionHandle>,
-    line: &str,
-    signals: &Signals,
-) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
-    let (name, _) = route(line);
-    shared.app().cancellable = true;
-    let _ = shared.draw();
-    let waiting = async {
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut resized = false;
-        loop {
-            tokio::select! {
-                // A signal already raised is answered without opening the
-                // keyboard, which there may be none of.
-                biased;
-                _ = signals.shutdown() => return,
-                event = shared.next_key() => match event {
-                    Some(input) if cancels(&input) && !shared.opening() => return,
-                    Some(Input::Resize(_, _)) => resized = true,
-                    Some(_) => {}
-                    // The terminal is gone: nothing will ever answer, so stop waiting.
-                    None => return,
-                },
-                _ = tick.tick() => {
-                    if shared.app().spin()
-                        || resized
-                        || shared.plugin_adornments()
-                        || shared.plugin_status_changed()
-                    {
-                        resized = false;
-                        let _ = shared.draw();
-                    }
-                }
-            }
-        }
-    };
-    let ran = race(slash(shared, session, line), waiting).await;
-    shared.app().cancellable = false;
-    if let Some(ran) = ran {
-        let _ = shared.draw();
-        return ran;
-    }
-    cancelled(shared, &name, signals.shutdown_requested()).await
-}
-
-/// Say a command was cancelled, and settle what it had already opened.
-///
-/// A session it opened is shown: it is stored, and may hold a new worktree that
-/// closing it would leave behind with nothing pointing at it. A surface that is
-/// leaving shows nothing, so it closes the session instead.
-async fn cancelled(
-    shared: &Shared,
-    name: &str,
-    leaving: bool,
-) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
-    let opened = shared.take_switch();
-    {
-        let mut app = shared.app();
-        if !app.compaction_cancelled(Compactor::Command) {
-            let outcome = match (&opened, leaving) {
-                (Some(_), false) => "the session it had opened is shown",
-                // It said what it did and was waiting on something after that.
-                _ if app.said_something() => "what it had already said stands",
-                _ => "nothing was changed",
-            };
-            app.by_command(|app| app.feedback(format!("/{name} was cancelled; {outcome}")));
-        }
-        app.give_back_after(Work::Command, Ending::Cancelled);
-    }
-    let moved = match opened {
-        Some(unshown) if leaving => {
-            shared.discard(unshown).await;
-            None
-        }
-        Some(next) => Some((next, shared.app().take_own())),
-        None => None,
-    };
-    let _ = shared.draw();
-    moved
-}
-
-/// A command a plugin supplied, run with a panic caught rather than unwound.
-///
-/// A panic would unwind through the surface's own loop, which is where the session
-/// is closed and its end hooks awaited: it is caught here and answered with what it
-/// said, so the transcript carries the failure and the surface carries on. The
-/// frame after it takes the terminal back from the hook that gave it away.
-async fn caught(
-    name: &str,
-    ran: impl std::future::Future<Output = servo_agent_sdk::Result<()>>,
-) -> Option<Refused> {
-    match std::panic::AssertUnwindSafe(ran).catch_unwind().await {
-        Ok(Ok(())) => None,
-        Ok(Err(error)) => Some(Refused {
-            problem: error.to_string(),
-            hint: crate::error_hint::hint(&error, "reload the plugin or try the command again"),
-        }),
-        Err(payload) => Some(Refused {
-            problem: format!("/{name} panicked: {}", panicked(&*payload)),
-            hint: crate::error_hint::panic_hint(name),
-        }),
-    }
-}
-
-/// A command that failed, with the specific next step for its cause.
-#[derive(Debug, PartialEq, Eq)]
-struct Refused {
-    problem: String,
-    hint: String,
 }
 
 /// What a panic payload said, for the line the surface shows in place of
@@ -2403,6 +1978,7 @@ pub(crate) fn here() -> Result<PathBuf> {
         .map_err(|error| Error::Other(format!("the working directory is unreadable: {error}")))
 }
 
+pub(crate) mod command;
 mod permission;
 
 #[cfg(test)]

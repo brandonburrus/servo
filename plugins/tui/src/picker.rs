@@ -60,6 +60,11 @@ pub(crate) struct Picker {
     /// The rows the box has room for, which is what scrolling is measured in. Set
     /// from the terminal when the box opens and again when it changes size.
     pub(crate) room: usize,
+    /// Whether `Enter` takes the row the cursor is on. Not until a key has marked one, in a
+    /// box that can come up under a line being typed.
+    pub(crate) marked: bool,
+    /// Whether it did, so that letters are the line's and not the box's.
+    pub(crate) typing: bool,
 }
 
 impl Picker {
@@ -69,7 +74,16 @@ impl Picker {
             rows,
             window: list::Window::default(),
             room: room.clamp(1, SHOWN),
+            marked: true,
+            typing: false,
         }
+    }
+
+    /// The same list for somebody who may be in the middle of a line.
+    pub(crate) fn under_typing(mut self) -> Self {
+        self.marked = false;
+        self.typing = true;
+        self
     }
 
     /// The same list with the cursor on `row`, or on its last row when there is
@@ -82,12 +96,16 @@ impl Picker {
 
     /// The row `Enter` takes.
     pub(crate) fn picked(&self) -> Option<usize> {
-        (self.window.picked < self.rows.len()).then_some(self.window.picked)
+        (self.marked && self.window.picked < self.rows.len()).then_some(self.window.picked)
     }
 
-    /// Move the cursor one row, and keep it inside the box.
+    /// Move the cursor one row, and keep it inside the box. With nothing marked, going down
+    /// marks the row the list opened at.
     pub(crate) fn step(&mut self, down: bool) {
-        self.window.step(self.rows.len(), self.room, down);
+        let marked = std::mem::replace(&mut self.marked, true);
+        if marked || !down {
+            self.window.step(self.rows.len(), self.room, down);
+        }
         self.follow();
     }
 
@@ -245,9 +263,14 @@ pub(crate) fn draw(
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(area.height as usize);
     // The question belongs on the edge, so no row of the box is spent saying what
     // is being asked or which keys answer it.
-    drawn.push(top(width, picker, &keys_line(keymap), palette));
+    drawn.push(top(
+        width,
+        picker,
+        &keys_line(keymap, picker.typing),
+        palette,
+    ));
     for (index, row) in shown {
-        drawn.push(line(width, row, index == picker.window.picked, palette));
+        drawn.push(line(width, row, picker.picked() == Some(index), palette));
     }
     drawn.push(bottom(width, picker.range(first, last), palette));
     frame.render_widget(Paragraph::new(drawn), area);
@@ -284,15 +307,32 @@ pub(crate) fn seam(
     Line::from(spans)
 }
 
+/// The keys that move through a box and take a row. Over a line being typed they are the
+/// ones of a box that grants something, which no binding can give a character to.
+pub(crate) fn keys_of(typing: bool) -> [KeyAction; 3] {
+    match typing {
+        true => [
+            KeyAction::ApprovalPrevious,
+            KeyAction::ApprovalNext,
+            KeyAction::ApprovalChoose,
+        ],
+        false => [
+            KeyAction::PickerPrevious,
+            KeyAction::PickerNext,
+            KeyAction::PickerChoose,
+        ],
+    }
+}
+
 /// The keys the box answers to, on its top edge so that no row of the box is spent
 /// saying what to do with it: `↑↓ choose · Enter select · Esc cancel` until a person
 /// moves one.
-fn keys_line(keymap: &Keymap) -> String {
+fn keys_line(keymap: &Keymap, typing: bool) -> String {
     let first = |action: KeyAction| keymap.first(action).map(|key| key.caps().join("+"));
+    let [previous, next, choose] = keys_of(typing);
     [
-        moving(keymap, KeyAction::PickerPrevious, KeyAction::PickerNext)
-            .map(|keys| format!("{keys} choose")),
-        first(KeyAction::PickerChoose).map(|keys| format!("{keys} select")),
+        moving(keymap, previous, next).map(|keys| format!("{keys} choose")),
+        first(choose).map(|keys| format!("{keys} select")),
         first(KeyAction::PickerCancel).map(|keys| format!("{keys} cancel")),
     ]
     .into_iter()

@@ -44,13 +44,13 @@ const DEFAULT_KEYS: &str = "\u{2191}\u{2193} choose \u{b7} Enter select \u{b7} E
 /// defaults are the line it has always carried, and a moved key is named.
 #[test]
 fn the_edge_names_the_keys_the_box_answers_to() {
-    assert_eq!(keys_line(&Keymap::default()), DEFAULT_KEYS);
+    assert_eq!(keys_line(&Keymap::default(), false), DEFAULT_KEYS);
 
     let mut keys = Keymap::default_keys();
     keys[KeyAction::PickerNext as usize] = vec![crate::keymap::Key::parse("ctrl+n").unwrap()];
     keys[KeyAction::PickerPrevious as usize] = vec![crate::keymap::Key::parse("ctrl+p").unwrap()];
     assert_eq!(
-        keys_line(&Keymap::from_keys(keys)),
+        keys_line(&Keymap::from_keys(keys), false),
         "Ctrl+P/Ctrl+N choose \u{b7} Enter select \u{b7} Esc cancel",
         "no arrow is bound, so the keys are named"
     );

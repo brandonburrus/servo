@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_sdk::{
@@ -134,6 +135,7 @@ async fn attended<'a>(
         signals: Arc::new(Signals::raised()),
         stream,
         monitor: Monitor::default(),
+        running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),

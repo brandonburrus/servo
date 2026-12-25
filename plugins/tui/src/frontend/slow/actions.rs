@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::AgentState;
 
+use super::command::DONE;
 use super::desk::Desk;
 use super::host::Call;
 use crate::agents::fake::agent;
@@ -17,8 +18,9 @@ const _: fn(&Action) -> fn() = |action| match action {
     Action::Send(_) => a_prompt_does_not_hold_the_surface,
     Action::Steer(_) => a_steer_does_not_hold_the_surface,
     Action::Shell(_) => a_shell_command_does_not_hold_the_surface,
-    // The loop waits for these where they are asked for, so that a test of one would fail.
-    Action::Slash(_) | Action::InlineSkills { .. } => || (),
+    Action::Slash(_) => a_command_does_not_hold_the_surface,
+    Action::InlineSkills { .. } => a_skill_named_in_a_prompt_does_not_hold_the_surface,
+    Action::Cancel => cancelling_a_command_does_not_hold_the_surface,
     // The terminal is the editor's while it runs, so this is the one that has to hold the
     // surface: a frame would be drawn over the editor, and a key would be taken from it.
     Action::Edit => || (),
@@ -75,6 +77,41 @@ async fn a_steer_does_not_hold_the_surface() {
     desk.gates.let_go(Call::Steer);
     desk.lands_once("use tabs").await;
     assert_eq!(desk.host.did(), ["send fix it", "steer use tabs"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Command).await;
+    desk.stays_up_during(Call::Command).await;
+
+    desk.gates.let_go(Call::Command);
+    desk.lands_once(DONE).await;
+    assert_eq!(desk.gates.made(Call::Command), 1);
+}
+
+/// It is told to stop and has not: it stands where nothing can stop it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_a_command_does_not_hold_the_surface() {
+    let desk = Desk::on_threads().await;
+    desk.gates.hold(Call::Command);
+    desk.sends("/grind");
+    desk.until_stuck(Call::Command).await;
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
+    desk.stays_up_during(Call::Command).await;
+
+    desk.gates.let_go(Call::Command);
+    desk.lands_once(DONE).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_skill_named_in_a_prompt_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::Command);
+    desk.sends("follow /okf here");
+    desk.stays_up_during(Call::Command).await;
+
+    desk.gates.let_go(Call::Command);
+    desk.sends_the_skill_once("send").await;
 }
 
 #[tokio::test(start_paused = true)]
