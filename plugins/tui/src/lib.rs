@@ -41,7 +41,6 @@ mod pager;
 mod palette_style;
 mod picker;
 mod plugin;
-mod resume;
 mod seen;
 mod surface;
 mod terminal;

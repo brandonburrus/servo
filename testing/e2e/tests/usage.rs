@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
 use serde_json::Value;
+use servo_agent_e2e::common::agents::{Workspace, says};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
@@ -549,4 +550,47 @@ fn a_bash_tool_call_gets_no_cache_figures_and_a_cost_that_does_not_move_with_hit
         "{shown}"
     );
     assert!(!shown.contains('%'), "no hit rate anywhere: {shown}");
+}
+
+/// `--here` counts one repository with its worktrees, whatever session asks.
+#[test]
+fn usage_here_counts_this_repository_with_its_worktrees_and_nothing_else() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("one"), says("two"), says("three")]);
+    work.succeeds(&mock, &["trust", "grant"]);
+    work.succeeds(&mock, &["run", "repair the parser"]);
+    work.succeeds(&mock, &["run", "--worktree=side", "tidy the docs"]);
+    let elsewhere = work.project.with_file_name("elsewhere");
+    std::fs::create_dir(&elsewhere).expect("a folder");
+    let mut command = work.command(&mock);
+    command.current_dir(&elsewhere).args(["run", "other work"]);
+    assert!(command.output().expect("servo runs").status.success());
+
+    let text = work.succeeds(&mock, &["usage", "--here"]);
+    let first = format!("Usage across 2 sessions in {}\n", work.project.display());
+    let said = String::from_utf8_lossy(&text.stdout).into_owned();
+    assert!(said.starts_with(&first), "{said}");
+
+    let mut command = work.command(&mock);
+    command
+        .env("SERVO_BASH", "1")
+        .env("SERVO_SESSION_ID", work.session_of("repair the parser"))
+        .args(["usage", "--here", "--json"]);
+    let output = command.output().expect("servo runs");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(report["scope"]["kind"], "here");
+    assert_eq!(report["scope"]["sessions"], 2);
+    assert_eq!(
+        report["scope"]["root"],
+        work.project.to_str().expect("utf8")
+    );
+    assert_eq!(report["total"]["cached_tokens"], Value::Null);
+
+    std::fs::remove_dir_all(&elsewhere).expect("removed");
+    let after = work.succeeds(&mock, &["usage", "--here"]);
+    let said = String::from_utf8_lossy(&after.stderr).into_owned();
+    assert!(said.contains("1 session whose folder is gone"), "{said}");
+
+    let both = work.servo(&mock, &["usage", "--here", "--session", "01"]);
+    assert_eq!(both.status.code(), Some(2), "{both:?}");
 }

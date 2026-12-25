@@ -715,6 +715,11 @@
                     "description": "The command's line in the index, at most 60 words.",
                     "type": "string"
                   },
+                  "disabled": {
+                    "default": false,
+                    "description": "Keep the entry and do not use the server.",
+                    "type": "boolean"
+                  },
                   "env": {
                     "additionalProperties": {
                       "anyOf": [
@@ -774,6 +779,11 @@
                   "description": {
                     "description": "The command's line in the index, at most 60 words.",
                     "type": "string"
+                  },
+                  "disabled": {
+                    "default": false,
+                    "description": "Keep the entry and do not use the server.",
+                    "type": "boolean"
                   },
                   "headers": {
                     "additionalProperties": {

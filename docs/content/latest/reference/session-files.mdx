@@ -37,7 +37,7 @@ sessions/<ulid>/
 change. It is derived from the log and rebuilt when lost. The title is the
 latest `session.renamed`, or the first line of the first message when the
 session was never named. A session is dated by the `ts` of its last event, not
-by the cache; a rename is not counted as an event for this. Session directories
+by the cache; a rename and a move are not counted as events for this. Session directories
 are mode `0700` and files `0600`. Each session directory is created exclusively,
 so an id collision is refused rather than adopted. `$SERVO_HOME` belongs on a
 local filesystem with reliable `flock`; network mounts cannot enforce

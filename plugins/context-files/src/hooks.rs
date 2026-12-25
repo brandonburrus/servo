@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use servo_agent_sdk::FOLDER_MOVED_NOTE;
 use servo_agent_sdk::protocol::{CallId, Message, OutputAnnotation};
 use servo_agent_sdk::{
     FaultPolicy, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, Result, SessionCtx,
@@ -94,6 +95,13 @@ fn attached_in_cached(
 ) -> HashSet<PathBuf> {
     let mut shown = HashSet::new();
     for message in messages {
+        // What was shown before the folder changed is shown again, since the
+        // same relative path now names a file of another folder.
+        if let Message::Developer { content } = message
+            && content.starts_with(FOLDER_MOVED_NOTE)
+        {
+            shown.clear();
+        }
         let Message::Tool { annotations, .. } = message else {
             continue;
         };

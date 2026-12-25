@@ -18,6 +18,7 @@ use std::sync::Arc;
 use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
 
 use commands::{BranchCommand, WorktreeCommand};
+pub use commands::{Counts, Removal, assess, counts_of, removed_message};
 pub use settings::{ID, Settings};
 
 /// The plugin handle for the composition root.

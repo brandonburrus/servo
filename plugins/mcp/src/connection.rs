@@ -960,9 +960,11 @@ impl Connections {
         let lock_dir = resolved.lock_dir;
         let pid_dir = resolved.pid_dir;
         let elicitation = Arc::new(ElicitationBridge::default());
+        // A disabled server has no connection, so nothing can start or probe it.
         let servers = resolved
             .servers
             .into_iter()
+            .filter(|(_, entry)| !entry.def.disabled)
             .map(|(name, entry)| {
                 let server = Server::new(entry, secrets.clone(), Arc::clone(&starter))
                     .with_project_root(project_root.clone())

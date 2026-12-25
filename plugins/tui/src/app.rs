@@ -2371,6 +2371,18 @@ impl App {
         }
     }
 
+    /// Hold `line` as one typed and sent before there was a session, to be read when
+    /// there is one: a command of it runs then, as it would have typed.
+    pub(crate) fn hold(&mut self, line: &str) {
+        self.input
+            .insert(&line.replace("\r\n", "\n").replace('\r', "\n"));
+        let draft = self.input.take_draft();
+        self.waiting.push(Line {
+            draft,
+            alternate: false,
+        });
+    }
+
     /// What goes to the session for `line`, the line the surface just handed to
     /// the frontend: the line, and after it the files it named.
     ///

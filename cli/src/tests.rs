@@ -474,6 +474,141 @@ fn a_stored_session_is_listed_renamed_and_forked() {
     );
 }
 
+/// The project of `home`, as a session records it.
+fn project(home: &ThrowawayHome) -> String {
+    let project = std::fs::canonicalize(home.path("project")).expect("project");
+    project.to_str().expect("utf8").to_owned()
+}
+
+/// Both spellings of a resume in the terminal find the session the same way, and
+/// say the same when no one session answers.
+#[test]
+fn words_that_name_no_one_session_are_refused_before_the_terminal_opens() {
+    let home = ThrowawayHome::new();
+    for id in ["01AAA1", "01AAA2"] {
+        store_session(&home.path(""), id, &project(&home));
+    }
+    store_session(&home.path(""), "01BBB3", "/somewhere/else");
+
+    for resume in [&["-r"][..], &["session", "resume"][..]] {
+        let named = |words: &'static str| home.servo(&[resume, &[words]].concat()).exits(2);
+
+        let several = named("the shed").stderr;
+        assert!(
+            several.contains("Error: \"the shed\" matches the titles of 2 sessions"),
+            "{several}"
+        );
+        for id in ["01AAA1", "01AAA2"] {
+            let row = format!("{}  tidy the shed  {id}", project(&home));
+            assert!(several.contains(&row), "{several}");
+        }
+        assert!(!several.contains("01BBB3"), "another folder's: {several}");
+        assert!(several.contains("Hint: resume one by its id"), "{several}");
+
+        let none = named("kubernetes").stderr;
+        assert!(
+            none.contains("no session in this repository has a title that matches \"kubernetes\""),
+            "{none}"
+        );
+        assert!(none.contains("servo session ls --all"), "{none}");
+
+        let prefix = named("01AAA").stderr;
+        assert!(prefix.contains("names more than one session"), "{prefix}");
+        let unknown = named("01ZZZ9").stderr;
+        assert!(unknown.contains("no session 01ZZZ9"), "{unknown}");
+    }
+}
+
+#[test]
+fn a_command_runs_in_the_folder_it_is_given() {
+    let home = ThrowawayHome::new();
+    std::fs::create_dir_all(home.path("other/.git")).expect("another repository");
+    let other = std::fs::canonicalize(home.path("other")).expect("other");
+    store_session(&home.path(""), "01AAA1", &project(&home));
+    store_session(&home.path(""), "01BBB3", other.to_str().expect("utf8"));
+
+    let there = home.servo(&["--cwd", "../other", "session", "ls"]).exits(0);
+    assert!(there.stdout.contains("01BBB3"), "{}", there.stdout);
+    assert!(!there.stdout.contains("01AAA1"), "{}", there.stdout);
+    home.servo(&["--cwd=../other", "trust", "grant"]).exits(0);
+    let trusted = |args: &[&str]| {
+        let status = home.servo(&[args, &["trust", "status", "--json"]].concat());
+        status.exits(0).json()["trusted"].clone()
+    };
+    assert_eq!(trusted(&["--cwd", "../other"]), json!(true));
+    assert_eq!(trusted(&[]), json!(false));
+    // A page is the same from anywhere.
+    home.servo(&["--cwd", "gone", "--help"]).exits(0);
+}
+
+/// Read from the other folder, a relative home would take config and trust out of the
+/// project that folder holds.
+#[test]
+fn a_relative_servo_home_stays_with_the_caller() {
+    let home = ThrowawayHome::new();
+    std::fs::create_dir_all(home.path("other/.git")).expect("another repository");
+    let other = std::fs::canonicalize(home.path("other")).expect("other");
+    store_session(&home.path(""), "01BBB3", other.to_str().expect("utf8"));
+    home.write(
+        "project/user.json",
+        r#"{"trust":{"deny_behavior":"no_config"}}"#,
+    );
+    let relative = [
+        ("SERVO_HOME", "../home/.servo"),
+        ("SERVO_CONFIG", "user.json"),
+    ];
+
+    let ls = ["--cwd", "../other", "session", "ls"];
+    let there = home.servo_with(&ls, &relative, "").exits(0);
+    assert!(there.stdout.contains("01BBB3"), "{}", there.stdout);
+    let get = ["--cwd", "../other", "config", "get", "trust.deny_behavior"];
+    let read = home.servo_with(&get, &relative, "").exits(0);
+    assert!(read.stdout.contains("no_config"), "{}", read.stdout);
+
+    // The folder is still judged, and what the caller typed is what is named.
+    let gone = home.servo_with(&["--cwd", "gone", "doctor"], &relative, "");
+    let gone = gone.exits(2);
+    assert!(
+        gone.stderr.contains("--cwd gone does not exist"),
+        "{}",
+        gone.stderr
+    );
+}
+
+#[test]
+fn a_folder_that_cannot_be_entered_is_named() {
+    let home = ThrowawayHome::new();
+    home.write("project/notes", "");
+    for (folder, why) in [
+        ("gone", "--cwd gone does not exist"),
+        ("notes", "--cwd notes is not a folder"),
+    ] {
+        for line in [
+            &["--cwd", folder, "doctor"][..],
+            &["run", "--cwd", folder, "x"][..],
+        ] {
+            let ran = home.servo(line).exits(2);
+            assert!(ran.stderr.contains(why), "{line:?}: {}", ran.stderr);
+            assert!(ran.stderr.contains("Hint: "), "{}", ran.stderr);
+        }
+    }
+}
+
+/// The session a person cannot find may be the one that could not be read.
+#[test]
+fn a_session_that_could_not_be_searched_is_named_with_the_refusal() {
+    let home = ThrowawayHome::new();
+    store_session(&home.path(""), "01AAA1", &project(&home));
+    home.write(
+        "home/.servo/sessions/01DEAD/events.jsonl",
+        "not a record\nnot a record\n",
+    );
+
+    let none = home.servo(&["-r", "kubernetes"]).exits(2);
+
+    assert!(none.stderr.contains("skipped 01DEAD"), "{}", none.stderr);
+}
+
 #[test]
 fn an_unreadable_session_is_a_warning_and_the_listing_goes_on() {
     let home = ThrowawayHome::new();
@@ -620,11 +755,10 @@ fn a_start_with_no_frontend_still_deletes_a_run_that_was_not_saved() {
 
             super::surface(
                 "nothing",
-                super::started(None),
+                super::TerminalArgs::default(),
                 Fail::new("no frontend", "link one"),
                 needs,
                 Vec::new(),
-                None,
             );
 
             assert!(!session.exists());

@@ -91,8 +91,8 @@ Its second phase, after the release pull request merges:
   | 4-core Linux, for x86_64 | Thin LTO, 16 units | 5m 22s | 45.4 MiB | 18.9 MiB |
   | The same | No LTO, 16 units | 3m 35s | 46.2 MiB | 19.0 MiB |
 
-  With thin LTO, two runs on GitHub's Mac runners took from 6m 06s to 9m 13s for the whole job. The
-  largest archive is 1.0 MiB under its [limit](#performance-targets).
+  On GitHub's Mac runners the whole job took from 6m 06s to 9m 13s in two runs with thin LTO, and 5m 50s
+  and 7m 23s in one run without. Each Linux job took under 5 minutes without. The largest archive is 1.0 MiB under its [limit](#performance-targets).
 
 ## The install script
 

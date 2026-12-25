@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::palette::Theme;
+use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
     ApprovalDecision, BuildInfo, CommandDoc, Completion, ConfigAdmin, ConfigApply, ConfigChange,
     ConfigEntry, Error, ForkOpts, FrontendServices, InspectedMessage, Inspection, ListFilter,
@@ -23,7 +24,6 @@ use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::keymap::{Key, KeyAction};
 use crate::list;
-use crate::resume::{self, Named};
 use crate::seen;
 use crate::view::{MARK, plain_feedback};
 use permissions::Permissions;
@@ -977,7 +977,7 @@ impl SlashCommand for Resume {
             _ => match resume::named(&stored.entries, line) {
                 Named::Id(id) => Some(id.to_owned()),
                 Named::Several(matched) => stored.pick(services, matched).await?,
-                Named::Nothing => {
+                _ => {
                     services.notice(
                         NoticeKind::Feedback,
                         &format!("No session's title matches `{line}`"),

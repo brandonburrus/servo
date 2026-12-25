@@ -31,6 +31,8 @@ pub enum RowStatus {
     NeedsApproval,
     /// It could not be started or reached.
     Failed(String),
+    /// Its entry turns it off.
+    Disabled,
     /// A nearer file defines the same name, and this definition is not used.
     Shadowed {
         /// The file whose definition is in effect.
@@ -39,7 +41,8 @@ pub enum RowStatus {
 }
 
 impl RowStatus {
-    /// The word `--json` uses: `ready`, `needs_login`, `needs_approval`, `failed`, or `shadowed`.
+    /// The word `--json` uses: `ready`, `needs_login`, `needs_approval`, `failed`,
+    /// `disabled`, or `shadowed`.
     #[must_use]
     pub fn word(&self) -> &'static str {
         match self {
@@ -47,6 +50,7 @@ impl RowStatus {
             Self::NeedsLogin => "needs_login",
             Self::NeedsApproval => "needs_approval",
             Self::Failed(_) => "failed",
+            Self::Disabled => "disabled",
             Self::Shadowed { .. } => "shadowed",
         }
     }
@@ -128,6 +132,19 @@ pub(crate) async fn rows(connections: &Connections, resolved: &Resolved, cwd: &P
         }
     });
     let mut rows = futures::future::join_all(probes).await;
+    rows.extend(
+        resolved
+            .servers
+            .values()
+            .filter(|entry| entry.def.disabled)
+            .map(|entry| Row {
+                name: entry.def.name.clone(),
+                transport: entry.def.transport.kind(),
+                scope: entry.scope,
+                file: entry.file.clone(),
+                status: RowStatus::Disabled,
+            }),
+    );
     for lost in &resolved.shadowed {
         let transport = resolved
             .servers
@@ -162,9 +179,7 @@ pub async fn tools(
     secrets: &SecretsHandle,
     cwd: &Path,
 ) -> Result<Vec<ToolInfo>, McpError> {
-    if !resolved.servers.contains_key(name) {
-        return Err(unknown_server(resolved, name));
-    }
+    in_use(resolved, name)?;
     let connections = Connections::new(resolved.clone(), secrets, Arc::new(Transports));
     let server = connections.get(name).expect("the server was just found");
     let listed = server.tools(cwd).await;
@@ -172,6 +187,17 @@ pub async fn tools(
     let mut tools: Vec<ToolInfo> = listed?.iter().map(ToolInfo::from_tool).collect();
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(tools)
+}
+
+/// Refuse a server that nothing defines, or that its entry turns off.
+pub(crate) fn in_use(resolved: &Resolved, name: &str) -> Result<(), McpError> {
+    let Some(entry) = resolved.servers.get(name) else {
+        return Err(unknown_server(resolved, name));
+    };
+    if entry.def.disabled {
+        return Err(McpError::disabled(name, entry.scope.as_str()));
+    }
+    Ok(())
 }
 
 /// The refusal for a server name nothing defines, with the names that are defined.
@@ -230,55 +256,99 @@ pub fn add_edit(
     ))
 }
 
-/// The config edit that removes the server called `name` from a file of `scope`.
+/// The file of `scope` that defines `name`, and whether that entry is turned off.
 ///
 /// For a project scope that is the nearest project file that defines it, and the
 /// refusal names where the server is defined when `scope` does not hold it.
+fn defined_in(
+    resolved: &Resolved,
+    name: &str,
+    scope: ConfigScope,
+) -> Result<(PathBuf, bool), McpError> {
+    let winner = resolved
+        .servers
+        .get(name)
+        .map(|entry| (entry.scope, &entry.file, entry.def.disabled));
+    let losers = resolved
+        .shadowed
+        .iter()
+        .rev()
+        .filter(|lost| lost.name == name)
+        .map(|lost| (lost.scope, &lost.file, lost.disabled));
+    // A winner is nearer than any loser, and a later loser nearer than an earlier one.
+    let defined: Vec<_> = winner.into_iter().chain(losers).collect();
+    if let Some((_, file, disabled)) = defined.iter().find(|(found, ..)| *found == scope) {
+        return Ok(((*file).clone(), *disabled));
+    }
+    let hint = match defined.first() {
+        Some((other, file, _)) => format!(
+            "it is defined in the {} config{}; use --scope {}",
+            other.as_str(),
+            if file.as_os_str().is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", file.display())
+            },
+            other.as_str()
+        ),
+        None => "run servo mcp ls to see the configured servers".to_owned(),
+    };
+    Err(McpError::usage(
+        format!(
+            "the mcp server {name} is not defined in the {} config",
+            scope.as_str()
+        ),
+        hint,
+    ))
+}
+
+/// What turning a server off or on does.
+#[derive(Clone, Debug)]
+pub struct Toggle {
+    /// The edit to make, or `None` when the entry is already that way.
+    pub edit: Option<SettingEdit>,
+    /// The file that holds the entry.
+    pub file: PathBuf,
+    /// The nearer file whose definition is the one in effect, when it is not this.
+    pub shadowed_by: Option<PathBuf>,
+}
+
+/// Turn the server called `name` off or on in a file of `scope`.
+pub fn toggle_edit(
+    resolved: &Resolved,
+    name: &str,
+    scope: ConfigScope,
+    disabled: bool,
+) -> Result<Toggle, McpError> {
+    let (file, was) = defined_in(resolved, name, scope)?;
+    let edit = (was != disabled).then(|| {
+        let change = match disabled {
+            true => SettingChange::Set(Value::Bool(true)),
+            false => SettingChange::Remove,
+        };
+        let path = ["servers", name, "disabled"].map(str::to_owned).to_vec();
+        SettingEdit::new("mcp", path, change, scope)
+            .with_file((scope == ConfigScope::Project).then(|| file.clone()))
+    });
+    let shadowed_by = resolved
+        .servers
+        .get(name)
+        .filter(|entry| entry.file != file)
+        .map(|entry| entry.file.clone());
+    Ok(Toggle {
+        edit,
+        file,
+        shadowed_by,
+    })
+}
+
+/// The config edit that removes the server called `name` from a file of `scope`.
 pub fn remove_edit(
     resolved: &Resolved,
     name: &str,
     scope: ConfigScope,
 ) -> Result<SettingEdit, McpError> {
-    let defined: Vec<(ConfigScope, &PathBuf)> = resolved
-        .servers
-        .get(name)
-        .map(|entry| (entry.scope, &entry.file))
-        .into_iter()
-        .chain(
-            resolved
-                .shadowed
-                .iter()
-                .filter(|lost| lost.name == name)
-                .map(|lost| (lost.scope, &lost.file)),
-        )
-        .collect();
-    // The nearest file is the last one read, and a winner is nearer than any loser.
-    let found = defined
-        .iter()
-        .find(|(found, _)| *found == scope)
-        .map(|(_, file)| (*file).clone());
-    let Some(file) = found else {
-        let hint = match defined.first() {
-            Some((other, file)) => format!(
-                "it is defined in the {} config{}; use --scope {}",
-                other.as_str(),
-                if file.as_os_str().is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", file.display())
-                },
-                other.as_str()
-            ),
-            None => "run servo mcp ls to see the configured servers".to_owned(),
-        };
-        return Err(McpError::usage(
-            format!(
-                "the mcp server {name} is not defined in the {} config",
-                scope.as_str()
-            ),
-            hint,
-        ));
-    };
+    let (file, _) = defined_in(resolved, name, scope)?;
     Ok(SettingEdit::new(
         "mcp",
         vec!["servers".to_owned(), name.to_owned()],
@@ -298,10 +368,8 @@ pub async fn login(
     secrets: &SecretsHandle,
     announce: &(dyn Fn(&str) + Sync),
 ) -> Result<Vec<String>, McpError> {
-    let entry = resolved
-        .servers
-        .get(name)
-        .ok_or_else(|| unknown_server(resolved, name))?;
+    in_use(resolved, name)?;
+    let entry = &resolved.servers[name];
     if !entry.approved {
         return Err(McpError::needs_approval(name));
     }

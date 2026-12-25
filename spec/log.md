@@ -4,7 +4,7 @@
 
 - Built the workflow, check script, and skill steps that put [binaries in a release](tech/distribution.md#how-a-release-is-made) (`S201`).
   The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
-  the whole order on a release candidate first. `S201` stays open until one has run.
+  the whole order on a release candidate first. Release binaries are built without LTO, by owner decision. `S201` stays open until one has run.
 - The terminal draws before it looks at the project (`F168`,
   [ADR-0097](adr/0097-draw-before-trust.md)). One walk of the tree decides on trust for a whole
   start, `SessionControl::startup()` replaces `startup_question()`, a line entered early is held,
@@ -16,6 +16,9 @@
 
 ## 2026-12-24
 
+- [Start and resume options](tech/starting-sessions.md) (`F169`) are delivered, with `servo worktree ls|rm`, `trust ls` and
+  `revoke`, `mcp enable|disable`, `usage --here`, and `permissions check` of [`F170`](tech/surfaces.md#cli-surface). The owner
+  approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).
 - A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
   connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
   The hint under it no longer prints a password or query key written into `base_url`.

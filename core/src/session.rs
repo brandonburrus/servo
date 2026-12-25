@@ -51,7 +51,7 @@ pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;
 use permission::{Asked, Permitted, Settled};
-pub(crate) use permission::{Checkpoint, Refusal, checkout_of};
+pub(crate) use permission::{Checkpoint, Refusal, checkout_of, settle_hosted, spelled};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 pub use turn_state::LastReply;

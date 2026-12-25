@@ -137,6 +137,10 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
         Some(_) => Ahead::Work(held::Work::Turn),
         None => Ahead::Answer(None),
     });
+    // `--prompt` is a line sent before anything else could be typed, so it waits like one.
+    if let Some(line) = &start.prompt {
+        app.hold(line);
+    }
     app
 }
 
@@ -470,6 +474,7 @@ async fn prepare(
     let Opened {
         session,
         mut warnings,
+        notes,
         ..
     } = open(&*caps.sessions, &start, &here()?).await?;
     let _ = warming.await;
@@ -488,6 +493,10 @@ async fn prepare(
     // say leaves what settling the project came to, and that leaves what was installed.
     let surfaces = caps.surfaces.as_deref();
     ready.declined = declined;
+    // What the start asked for and did, such as the worktree it made.
+    if !notes.is_empty() {
+        ready.app.feedback(notes.join("\n"));
+    }
     let session = &ready.session;
     ready.commands = surfaces
         .and_then(|surfaces| surfaces.slash_commands(session))

@@ -1808,3 +1808,38 @@ async fn a_write_nobody_reads_ends_when_the_run_is_interrupted() {
     let stuck = move || never.recv().map_err(std::io::Error::other);
     assert!(unless_cancelled(stuck, &cancel).await.is_none());
 }
+
+#[tokio::test]
+async fn the_clock_cancels_a_run_when_its_time_is_up() {
+    let cancel = CancellationToken::new();
+    let clock = super::Clock::start(std::time::Duration::from_millis(1), cancel.clone());
+    cancel.cancelled().await;
+    assert!(clock.stop());
+}
+
+#[tokio::test]
+async fn the_clock_takes_no_credit_for_a_run_that_something_else_ended() {
+    let hour = std::time::Duration::from_secs(3600);
+    let cancel = CancellationToken::new();
+    let stopped_first = super::Clock::start(hour, cancel.clone());
+    assert!(!stopped_first.stop(), "the run ended in time");
+    assert!(!cancel.is_cancelled());
+
+    let interrupted = super::Clock::start(std::time::Duration::from_millis(1), cancel.clone());
+    cancel.cancel();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(!interrupted.stop(), "it was interrupted before its time");
+}
+
+#[test]
+fn a_time_limit_says_how_to_go_on() {
+    let [said, hint] = super::time_lines("30m", true);
+    assert!(
+        said.contains("time limit reached: 30m, the limit on this run"),
+        "{said}"
+    );
+    assert!(hint.contains("servo run -r"), "{hint}");
+    let [_, hint] = super::time_lines("30m", false);
+    assert!(hint.contains("run it again"), "{hint}");
+    assert!(!hint.contains("servo run -r"), "{hint}");
+}

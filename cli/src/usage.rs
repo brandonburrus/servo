@@ -10,7 +10,7 @@ use servo_agent_core::{
     ConfigOverride, EVENTS_FILE, SESSION_ENV, SessionStore, Sources, StoreError,
 };
 use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, Unreadable, report};
-use servo_agent_sdk::{PriceTable, Warning};
+use servo_agent_sdk::{PriceTable, Warning, resume};
 
 use crate::app::sources_for;
 use crate::args::{Access, Fail, UsageArgs};
@@ -35,7 +35,39 @@ fn requested<'a>(flag: Option<&'a str>, inside: Option<&'a str>) -> Option<&'a s
     flag.or(inside.filter(|id| !id.is_empty()))
 }
 
-/// Resolve `requested` against the store, or take every stored session.
+/// The sessions of one project: those of a folder's repository with all of its
+/// worktrees, or of the folder alone outside Git.
+struct Project {
+    /// The main checkout, or the folder itself.
+    root: PathBuf,
+    /// Every checkout of the repository; empty outside one.
+    checkouts: Vec<PathBuf>,
+}
+
+impl Project {
+    fn of(cwd: &Path) -> Self {
+        let checkouts = resume::checkouts(cwd);
+        // The main checkout is the one whose `.git` is the repository itself. A
+        // submodule and a bare repository have none, and answer with their own.
+        let root = checkouts
+            .iter()
+            .find(|root| root.join(".git").is_dir())
+            .cloned()
+            .or_else(|| resume::checkout(cwd))
+            .unwrap_or_else(|| cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()));
+        Self { root, checkouts }
+    }
+
+    fn holds(&self, dir: &Path) -> bool {
+        if self.checkouts.is_empty() {
+            return dir.canonicalize().is_ok_and(|dir| dir == self.root);
+        }
+        resume::checkout_of(dir, &self.checkouts).is_some()
+    }
+}
+
+/// Resolve `requested` against the store, or take every stored session, or with
+/// `here` those of the project the folder is in.
 ///
 /// Every session is listed, children and forks included: a child spent real money,
 /// and a fork's copied prefix is skipped by the plugin when it reads the log. A run
@@ -45,6 +77,7 @@ fn gather(
     store: &SessionStore,
     requested: Option<&str>,
     inside: Option<&str>,
+    here: Option<&Path>,
 ) -> Result<Gathered, Fail> {
     // Settled from the directory names alone, so a prefix that names no session
     // or several is said so before any log is read.
@@ -60,7 +93,20 @@ fn gather(
     } else {
         &[]
     };
+    let project = here.map(Project::of);
+    // A session whose folder is gone cannot be told to be of this project or not.
+    let mut gone = 0;
     for meta in listed.entries.iter().chain(unsaved) {
+        if let Some(project) = &project {
+            let dir = Path::new(&meta.cwd);
+            if !dir.is_dir() {
+                gone += 1;
+                continue;
+            }
+            if !project.holds(dir) {
+                continue;
+            }
+        }
         found.push(SessionSource {
             id: meta.id.to_string(),
             title: meta.title.clone(),
@@ -72,13 +118,31 @@ fn gather(
     }
 
     let Some(id) = wanted else {
+        let scope = match project {
+            Some(project) => Scope::Here {
+                root: project.root.display().to_string(),
+                sessions: found,
+            },
+            None => Scope::All(found),
+        };
+        let mut warnings: Vec<Warning> = listed
+            .skipped
+            .iter()
+            .map(sessions::skipped_warning)
+            .collect();
+        if gone > 0 {
+            let counted = match gone {
+                1 => "1 session whose folder is gone cannot be placed and is".to_owned(),
+                many => format!("{many} sessions whose folders are gone cannot be placed and are"),
+            };
+            warnings.push(Warning::new(
+                format!("{counted} not counted"),
+                "servo usage without --here counts every stored session",
+            ));
+        }
         return Ok(Gathered {
-            scope: Scope::All(found),
-            warnings: listed
-                .skipped
-                .iter()
-                .map(sessions::skipped_warning)
-                .collect(),
+            scope,
+            warnings,
             skipped: listed
                 .skipped
                 .iter()
@@ -120,6 +184,8 @@ struct Asked<'a> {
     session: Option<&'a str>,
     /// The session the command runs inside.
     inside: Option<&'a str>,
+    /// The folder whose project `--here` asked for.
+    here: Option<&'a Path>,
 }
 
 /// The report for `asked`, as JSON or as a table.
@@ -131,7 +197,7 @@ fn say(
     json: bool,
     access: Access,
 ) -> Result<Said, Fail> {
-    let gathered = gather(store, asked.session, asked.inside)?;
+    let gathered = gather(store, asked.session, asked.inside, asked.here)?;
     let single = matches!(gathered.scope, Scope::Session(_));
     let outcome = report(
         &Query {
@@ -242,8 +308,13 @@ fn report_for(
         &store,
         &setup.pricing,
         Asked {
-            session: requested(args.session.as_deref(), inside),
+            // The project is asked for, also from inside one of its sessions.
+            session: match args.here {
+                true => None,
+                false => requested(args.session.as_deref(), inside),
+            },
             inside,
+            here: args.here.then_some(sources.cwd.as_path()),
         },
         args.since.clone(),
         args.json,

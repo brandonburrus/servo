@@ -1400,6 +1400,7 @@ impl Sessions for FakeManager {
         Ok(Opened {
             session: self.remember(Arc::new(session)),
             warnings: self.warnings.clone(),
+            notes: Vec::new(),
         })
     }
 
@@ -1445,6 +1446,7 @@ impl Sessions for FakeManager {
         Ok(Opened {
             session,
             warnings: self.warnings.clone(),
+            notes: Vec::new(),
         })
     }
 

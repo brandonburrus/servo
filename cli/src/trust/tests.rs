@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::*;
 use crate::checkouts::{Checkouts, has_project_skill};
 
@@ -43,9 +45,9 @@ fn status_grant_and_revoke_report_the_canonical_root() {
     );
     assert_eq!(value["trusted"], true);
 
-    let revoked = output(TrustArgs::Revoke, &sub, &env);
+    let revoked = output(TrustArgs::Revoke { path: None }, &sub, &env);
     assert_eq!(revoked, format!("Revoked trust for {canonical}.\n"));
-    let revoked_again = output(TrustArgs::Revoke, &sub, &env);
+    let revoked_again = output(TrustArgs::Revoke { path: None }, &sub, &env);
     assert_eq!(revoked_again, format!("{canonical} was not trusted.\n"));
     let after = output(TrustArgs::Status { json: true }, &sub, &env);
     let value: serde_json::Value = serde_json::from_str(&after).expect("json");
@@ -408,6 +410,85 @@ fn a_security_key_is_a_hard_error_without_a_prompt() {
     let sources = sources_in(&dir);
     let fail = inspect_with(&sources).expect_err("security keys never ask for trust");
     assert!(!fail.to_string().is_empty());
+}
+
+/// A trusted project, one whose files changed since, and one whose folder is gone.
+fn three_grants(dir: &tempfile::TempDir, env: &BTreeMap<String, String>) -> [PathBuf; 3] {
+    let root = dir.path().canonicalize().expect("canonical");
+    ["changed", "gone", "trusted"].map(|name| {
+        let project = root.join(name);
+        std::fs::create_dir_all(project.join(".git")).expect("a project");
+        output(TrustArgs::Grant, &project, env);
+        project
+    })
+}
+
+#[test]
+fn ls_says_of_each_grant_whether_it_still_holds() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let env = env(&dir);
+    let empty = output(TrustArgs::Ls { json: false }, dir.path(), &env);
+    assert_eq!(empty, "No project is trusted.\n");
+    assert_eq!(
+        output(TrustArgs::Ls { json: true }, dir.path(), &env),
+        "[]\n"
+    );
+
+    let [changed, gone, trusted] = three_grants(&dir, &env);
+    std::fs::write(changed.join(".servo.json"), "{}").expect("an edit");
+    std::fs::remove_dir_all(&gone).expect("removed");
+
+    let listed = output(TrustArgs::Ls { json: true }, dir.path(), &env);
+    let rows: serde_json::Value = serde_json::from_str(&listed).expect("json");
+    let row = |root: &Path, status: &str| serde_json::json!({"root": root.to_str(), "status": status, "approvals": 0});
+    assert_eq!(
+        rows,
+        serde_json::json!([
+            row(&changed, "changed"),
+            row(&gone, "missing"),
+            row(&trusted, "trusted"),
+        ])
+    );
+    let table = output(TrustArgs::Ls { json: false }, dir.path(), &env);
+    assert!(table.starts_with("STATUS"), "{table}");
+    assert!(table.contains("missing"), "{table}");
+}
+
+#[test]
+fn revoke_takes_another_project_by_a_folder_in_it_or_by_a_gone_root() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let env = env(&dir);
+    let [changed, gone, trusted] = three_grants(&dir, &env);
+    std::fs::remove_dir_all(&gone).expect("removed");
+    std::fs::create_dir(trusted.join("sub")).expect("a folder");
+    let revoke = |path: PathBuf| TrustArgs::Revoke { path: Some(path) };
+
+    let said = output(
+        revoke(PathBuf::from("trusted/sub")),
+        dir.path().canonicalize().expect("cwd").as_path(),
+        &env,
+    );
+    assert_eq!(said, format!("Revoked trust for {}.\n", trusted.display()));
+    let said = output(revoke(gone.clone()), &changed, &env);
+    assert_eq!(said, format!("Revoked trust for {}.\n", gone.display()));
+
+    for unknown in [trusted, gone, PathBuf::from("nowhere")] {
+        let mut out = Vec::new();
+        let fail = run_with(revoke(unknown.clone()), &changed, &env, &mut out)
+            .expect_err("nothing to revoke");
+        assert!(
+            fail.message().contains("has no grant"),
+            "{}",
+            fail.message()
+        );
+        assert!(
+            fail.message().contains("servo trust ls"),
+            "{}",
+            fail.message()
+        );
+    }
+    let listed = output(TrustArgs::Ls { json: false }, &changed, &env);
+    assert_eq!(listed.lines().count(), 2, "one grant is left: {listed}");
 }
 
 /// What a surface does before it draws: it decides on trust, loads the config, and

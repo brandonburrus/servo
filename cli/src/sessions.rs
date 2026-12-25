@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
 use servo_agent_plugin_worktree::git;
+use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
-    METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionMeta, SessionStatus, TurnReason,
-    Warning,
+    METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionId, SessionMeta, SessionStatus,
+    TurnReason, Warning,
 };
 
 use crate::args::Fail;
@@ -117,7 +118,9 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         } => {
             "a child session is never the latest; resume one by its id, which servo session ls lists, while the session that started it is still stored"
         }
-        StoreError::NothingToResume { .. } => "start one without --resume",
+        StoreError::NothingToResume { .. } => {
+            "start one without --resume; servo session ls --all shows every session"
+        }
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Unsaved(_) => {
             "its sessions go when the run ends; servo session ls shows what is stored"
@@ -160,19 +163,99 @@ pub(crate) fn skipped_warning(skipped: &Skipped) -> Warning {
     Warning::new(skipped_message(skipped), hint(&skipped.error))
 }
 
+/// How many sessions a refusal lists before it only counts the rest.
+const CANDIDATES: usize = 10;
+
+/// The stored session `words` name: an id, enough of one to name it, or words from
+/// a title.
+///
+/// Every command that opens a session a person named reads it here, with the match
+/// `/resume` makes and among the sessions `/resume` offers: those of this
+/// repository, its worktrees included, or of this directory outside one. An id is
+/// looked for in the whole store, because it can only mean one session.
+pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
+    let (store, cwd) = store()?;
+    let checkouts = resume::checkouts(Path::new(&cwd));
+    let mut listed = store
+        .list(checkouts.is_empty().then_some(cwd.as_str()))
+        .map_err(fail)?;
+    if !checkouts.is_empty() {
+        listed
+            .entries
+            .retain(|meta| resume::checkout_of(Path::new(&meta.cwd), &checkouts).is_some());
+    }
+    let refusal = match resume::named(&listed.entries, words.trim()) {
+        Named::Id(id) => return store.resolve(id).map_err(fail),
+        Named::Several(matched) => several(words, &matched),
+        _ => {
+            // A whole id is one however it is spelled, and may be another project's.
+            if let Ok(id) = store.resolve(words.trim()) {
+                return Ok(id);
+            }
+            let place = match checkouts.is_empty() {
+                true => "directory",
+                false => "repository",
+            };
+            Fail::new(
+                format!("no session in this {place} has a title that matches {words:?}"),
+                "servo session ls --all shows every session; resume one by its id",
+            )
+        }
+    };
+    // The one the person means may be one that could not be read.
+    for skipped in &listed.skipped {
+        warn_skipped(skipped);
+    }
+    Err(refusal)
+}
+
+/// The refusal for words that several titles answer, which lists them so the next
+/// command can name one.
+fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
+    let headers = ["LAST-ACTIVITY", "DIR", "TITLE", "ID"]
+        .map(str::to_owned)
+        .to_vec();
+    let rows = matched
+        .iter()
+        .take(CANDIDATES)
+        .map(|meta| {
+            let title = meta.title.clone().unwrap_or_default();
+            let dir = meta.cwd.clone();
+            vec![stamp(&meta.updated_at), dir, title, meta.id.to_string()]
+        })
+        .collect();
+    let mut problem = format!("{words:?} matches the titles of {} sessions", matched.len());
+    for line in crate::table::render(headers, rows).lines() {
+        problem.push_str("\n  ");
+        problem.push_str(line);
+    }
+    if matched.len() > CANDIDATES {
+        problem.push_str(&format!("\n  and {} more", matched.len() - CANDIDATES));
+    }
+    Fail::new(problem, "resume one by its id, or type more of its title")
+}
+
+/// Say on stderr that a listing left a session out.
+fn warn_skipped(skipped: &Skipped) {
+    eprintln!(
+        "{}",
+        crate::style::stderr(format_args!("warning: {}", skipped_message(skipped)))
+    );
+}
+
 /// Print the stored sessions, newest first.
 ///
 /// A session that cannot be read is one warning on stderr, not a failed
 /// listing: the rest of the store is still what the person asked to see.
 pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     let (store, cwd) = store()?;
-    let filter = (!all).then_some(cwd.as_str());
-    let listed = store.list(filter).map_err(fail)?;
+    let listed = match all {
+        true => store.list(None),
+        false => store.list_here(&cwd),
+    }
+    .map_err(fail)?;
     for skipped in &listed.skipped {
-        eprintln!(
-            "{}",
-            crate::style::stderr(format_args!("warning: {}", skipped_message(skipped)))
-        );
+        warn_skipped(skipped);
     }
     let rows = rows(&listed.entries);
     let mut out = Out::stdout();
@@ -371,5 +454,6 @@ fn status_text(status: SessionStatus) -> &'static str {
     }
 }
 
+pub(crate) mod moving;
 #[cfg(test)]
 mod tests;

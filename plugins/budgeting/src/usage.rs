@@ -81,6 +81,12 @@ pub enum Scope {
     Session(SessionSource),
     /// Every session given, which the caller chose to be all that are stored.
     All(Vec<SessionSource>),
+    /// The sessions of one project, which the caller chose, under the folder that
+    /// names it.
+    Here {
+        root: String,
+        sessions: Vec<SessionSource>,
+    },
 }
 
 /// What to report.
@@ -205,6 +211,7 @@ impl Row {
 pub enum Heading {
     Session { id: String, title: Option<String> },
     All,
+    Here { root: String },
 }
 
 /// What the sessions used, ready to print.
@@ -356,6 +363,17 @@ impl Report {
                 }
                 line
             }
+            Heading::Here { root } => {
+                let mut line = format!(
+                    "Usage across {} in {}",
+                    counted(self.sessions as u64, "session"),
+                    printable(root)
+                );
+                if let Some(since) = since {
+                    line.push_str(&format!(" since {since}"));
+                }
+                line
+            }
         }
     }
 
@@ -419,8 +437,9 @@ impl Report {
         let (kind, session) = match &self.heading {
             Heading::Session { id, title } => ("session", json!({"id": id, "title": title})),
             Heading::All => ("all", Value::Null),
+            Heading::Here { .. } => ("here", Value::Null),
         };
-        json!({
+        let mut report = json!({
             "schema_version": 1,
             "scope": {
                 "kind": kind,
@@ -442,7 +461,11 @@ impl Report {
             "skipped_sessions": self.skipped.iter().map(|skipped| {
                 json!({"id": skipped.id, "reason": skipped.reason})
             }).collect::<Vec<_>>(),
-        })
+        });
+        if let Heading::Here { root } = &self.heading {
+            report["scope"]["root"] = json!(root);
+        }
+        report
     }
 }
 
@@ -713,6 +736,9 @@ pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
             std::slice::from_ref(session),
         ),
         Scope::All(sources) => (Heading::All, sources.as_slice()),
+        Scope::Here { root, sessions } => {
+            (Heading::Here { root: root.clone() }, sessions.as_slice())
+        }
     };
 
     let mut rows: BTreeMap<(String, String), Tally> = BTreeMap::new();
