@@ -6,7 +6,8 @@ order: 80
 
 Each session keeps its state in its own directory under `$SERVO_HOME`. Servo
 writes the log and derived records there so a session can be inspected, audited,
-and resumed. Host-wide audit records such as
+and resumed. Files that say [which sessions run](#files-of-a-running-session) are in
+`$SERVO_HOME/run/`, and host-wide audit records such as
 `<servo_home>/logs/network-denials.jsonl` live under `$SERVO_HOME/logs/`.
 
 ## Session directory
@@ -18,7 +19,7 @@ Each session is a directory under `$SERVO_HOME/sessions/<ulid>/`. The id is a
 sessions/<ulid>/
   meta.json              # index cache: what `session ls` reads
   events.jsonl           # append-only event log, the source of truth
-  lock                   # flock held by the one process allowed to write
+  lock                   # flock held by the one process allowed to write: its host, or servo run
   dropped                # torn-tail bytes a resume accounted for
   reaped                 # what a resume found running in run/, until recorded
   unsaved                # only with `servo run --no-session`: the run's first session id
@@ -51,6 +52,49 @@ has a file `unsaved` and is in no list. Servo deletes a session by moving its di
 The id is the name the UI shows; `servo session ls` puts it last on the row,
 after the title, because a ULID is 26 cells of noise ahead of what the session
 is about.
+
+## Files of a running session
+
+A session opened in a terminal or by `servo run --detach` runs in a process of its own, its
+host. Three kinds of files belong to hosts and are outside the session directories:
+
+```text
+$SERVO_HOME/
+  run/hosts/<ulid>.json              # what a running session is and does
+  run/programs/<version>-<key>.lock  # held by the processes that use a copy
+  programs/<version>-<key>/          # the copy of the servo program that hosts run from
+```
+
+### Host files
+
+`run/hosts/<ulid>.json` has mode `0600`. The host holds a lock on it for as long as it lives,
+so a file whose lock is free is one a crash left behind. `servo session ls` reads these files
+and nothing else to say what is running.
+
+| Field | Meaning |
+|---|---|
+| `schema` | The version of this format, `1`. A newer one is refused. |
+| `session`, `pid` | The session, and the process id of its host. |
+| `protocol`, `version` | The [connection protocol](/reference/servo-protocol/#session-connection) it speaks, and its Servo version. |
+| `program` | The copy of the program it runs from. |
+| `socket`, `cwd` | Where it listens, and the folder the session works in. |
+| `title` | The session's title, when it has one. |
+| `state`, `since` | `working`, `needs_you`, `idle`, or `ending`, and since when. |
+| `line` | One redacted line of what it needs you for, when something waits. |
+| `agents`, `surfaces` | How many agents are at work, and how many terminals show it. |
+| `news` | The last thing you should hear of: `at`, `kind` (`needs_you`, `error`, or `finished`), and `line`. |
+
+The file is replaced whole at each change: written under another name, locked, and renamed.
+Never delete one. A host removes its own file when it ends, and the next host of a session
+replaces the file of one that was killed.
+
+### Program copies
+
+A host runs from a copy of the `servo` program in `programs/`, so an update cannot change the
+program under a session that is running. There is one copy for each version and program file,
+with mode `0500`. When a host starts, it removes the copies that no process uses.
+
+The macOS sandbox lets no command write in `programs/` or open anything in `run/`.
 
 ## Plugin state
 
@@ -91,9 +135,10 @@ was cut at, the fork's log ends with a `message.withdrawn` record that says it w
 
 ## Resume and recovery
 
-A session has one writer. Opening takes the `lock` before reading or repairing,
-so a second process learns who holds the session instead of interleaving with
-it.
+A session has one writer: its host, or the `servo run` that works in it. Opening takes the
+`lock` before reading or repairing, so a second process learns who holds the session
+instead of interleaving with it. A terminal that joins a running session connects to its
+host and takes no lock.
 
 - A torn tail in `events.jsonl` is truncated to the last valid newline. The
   dropped bytes are recorded in `dropped` and reported as `dropped_bytes` in
@@ -102,8 +147,12 @@ it.
   folded transcript stays valid: tool calls and commands get their missing
   endings before the turn's `turn.finished`.
 - A message that still waited for its turn when the session ended is not sent. The
-  log keeps its text and files in a `message.queued` record, and it stays unsent
-  until a frontend sends, drops, or takes it back.
+  log keeps its text and files in a `message.queued` record, with where it came
+  from when it was sent with `--from`, and it stays unsent until a frontend sends,
+  drops, or takes it back.
+- A detached run that had not ended goes on under the limits, the output schema, and the
+  permission answers it was started with. Its log has a `run.started` record with no
+  `run.ended`.
 - Process groups left in `run/` are checked. If the group is confirmed to be the
   recorded one, it is killed and `command.reaped` records `stopped`; if it
   cannot be confirmed, nothing is signalled and the outcome is `unverified` with
@@ -120,7 +169,7 @@ it.
   or stopped.
 
   Descendant sessions' job guards are checked on the same resume, and unresolved
-  guards produce a `background_jobs` warning. At the end of a real session,
+  guards produce a `background_jobs` warning. When a session's process ends,
   every background job is stopped regardless of whether the jobs plugin is
   enabled.
 

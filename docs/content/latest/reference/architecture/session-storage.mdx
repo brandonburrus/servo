@@ -7,8 +7,8 @@ order: 20
 Servo stores each session as a directory under `$SERVO_HOME/sessions/<ulid>/`.
 The event log is the source of truth, and every other file in that directory is
 either a cache, a payload the log points at, or bookkeeping for a process that
-might still be running. This page explains what lives there, how Servo resumes
-it safely, and what happens when a process dies mid-turn.
+might still be running. This page explains what lives there, which process writes it, how
+Servo resumes it safely, and what happens when a process dies mid-turn.
 
 For the event vocabulary, see
 [Session Events](/reference/architecture/session-events/). For the full field
@@ -78,12 +78,33 @@ session does not hide the others; when that log has a valid cached `meta.json`,
 the cache still lists and dates the session, and opening it reports the read
 failure.
 
+## The process of a session
+
+An interactive session runs in a process of its own, called its host. The host holds the
+session's lock, runs its turns, agents, and jobs, and listens on a socket. Every terminal that
+shows the session is a client on that socket and writes nothing to the session directory.
+[Servo Protocol](/reference/servo-protocol/#session-connection) describes what they say to
+each other.
+
+A client finds a host through its file in `$SERVO_HOME/run/hosts/`, which the host keeps
+locked. Opening a session looks there first: with a live host the client connects, and without
+one it starts a host, which takes the session's lock itself. Two terminals that open one session
+at the same moment reach the same host. The
+[Session Files](/reference/session-files/#files-of-a-running-session) reference lists the
+fields of that file.
+
+A host ends when it is told to, or when its session has had nothing to do and no terminal for 10
+minutes. A signal to stop, as at a shutdown of the computer, ends it in the same way as
+`servo session stop`. The session is then an ordinary directory, and opening it starts another
+host. `servo run` without `--detach` starts no host and holds the lock itself.
+
 ## Locks and readers
 
 A session has one writer. Resume and creation take an exclusive `flock` on
 `lock` before reading or repairing anything. While held, the lock file carries
 the holder's PID, and releasing it clears the PID. A second writer learns the
-holder's PID from `SessionLocked` and leaves the directory alone.
+holder's PID from `SessionLocked` and leaves the directory alone. A terminal meets that only
+for a session that `servo run` works in, because it joins any other through its host.
 
 A run started with
 [`--no-session`](/reference/commands/run/#run-without-keeping-a-session) is deleted
