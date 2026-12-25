@@ -12,6 +12,7 @@ mod relay;
 mod resuming;
 mod stopping;
 mod surviving;
+mod switching;
 mod terminal;
 
 use std::path::{Path, PathBuf};
