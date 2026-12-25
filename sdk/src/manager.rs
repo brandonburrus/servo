@@ -793,6 +793,16 @@ pub trait SessionControl: Send + Sync + 'static {
         let _ = id;
         Ok(None)
     }
+    /// What the sessions that no surface shows have to tell their owner: that one needs
+    /// them, stopped with an error, or has finished, each as a line to put on screen.
+    ///
+    /// Only what has happened since it was last asked, so the first answer is empty. A
+    /// frontend asks every few seconds, beside its loop, and shows each line once. The
+    /// answer of a call that is dropped may be lost. The default is of a manager whose
+    /// sessions all end with their surface, which has nothing to tell.
+    async fn news(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {

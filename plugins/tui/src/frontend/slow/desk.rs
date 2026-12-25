@@ -258,6 +258,7 @@ impl Desk {
             Call::Presentation | Call::Detail => {
                 panic!("a call that blocks its thread needs `on_threads`")
             }
+            Call::News => panic!("the clock makes this call, and nothing that is typed"),
             // Whoever leaves with nothing on screen going asks the session itself.
             Call::Outcome => desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c')),
         }

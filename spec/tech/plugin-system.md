@@ -665,6 +665,7 @@ pub trait SessionControl: Send + Sync + 'static {
     /// The process holding a session open, by a lock probe that never waits.
     /// Defaults to `None`.
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
+    async fn news(&self) -> Vec<String>;   // what sessions that no surface shows have to tell, since last asked
 }
 
 #[non_exhaustive]
