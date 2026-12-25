@@ -389,9 +389,13 @@ impl Host {
         let next = Next::default();
         let mover = Mover::new(Arc::clone(self), Arc::clone(&next));
         let frontend = crate::served_by(&self.manager);
-        let listener = Server::new(Arc::clone(session), frontend, SERVO_VERSION)
+        let mut server = Server::new(Arc::clone(session), frontend, SERVO_VERSION)
             .placed_by(Arc::new(mover))
-            .lending(self.manager.attached_env(session))
+            .lending(self.manager.attached_env(session));
+        if let Some(closer) = self.manager.closer(session) {
+            server = server.closed_by(closer);
+        }
+        let listener = server
             .listen(&socket_path())
             .map_err(|error| failure("the session's process could not listen", &error))?;
         let record = HostRecord {

@@ -330,7 +330,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `state` | told | The groups `session`, `model`, `activity`, `guard`, `permissions`, `jobs`, `agents`, `display`, `commands`, `prompt`, and `surfaces`. All of them after the greeting, `agents` a moment later, then each one whole when anything in it changed |
 | `ui.print` | told | `text`, `notice?` |
 | `ui.progress` | told | `notice`, `text`: what the client's slash command is busy with. It stands until a `ui.print` with the same `notice` or a `ui.warn`, and at the latest until the answer to `slash.run` |
-| `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol) |
+| `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol). A `ui.warn` right before the `state` that says `ended` is what was wrong with how the session ended |
 | `ui.aside` | told | `aside_id`, `title`, and later the same with `text` or `error` |
 | `ui.ask`, `ui.pick` | asked | as in the external plugin protocol |
 | `ui.page` | asked | `page_id`, `title`, `content`: text, text in `parts` (a `text` part with an optional `marker`, a `note`, or a `rule`), or a table whose rows say with `has_detail` whether there is something behind them. Answered when it is closed |

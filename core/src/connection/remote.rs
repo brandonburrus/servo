@@ -111,6 +111,8 @@ struct Seen {
     over: bool,
     /// The session that took the place of this one.
     moved: Option<SessionId>,
+    /// What was wrong with how the session ended.
+    ended_badly: Option<String>,
 }
 
 impl Seen {
@@ -329,25 +331,32 @@ impl RemoteSession {
             return stopped.map(drop);
         }
         if self.ends().await {
-            return Ok(());
+            return self.ended_well();
         }
         stopped.map(drop)
     }
 
     /// Let go of the session, which goes on. Leaving one whose connection has ended is no
-    /// error.
+    /// error, unless the host said that something was wrong with how the session ended.
     pub async fn leave(&self) -> Result<()> {
         if self.client.is_lost() {
-            return Ok(());
+            return self.ended_well();
         }
         self.slash.leaves();
         let left = self.client.call(Leave::default()).await;
         if left.is_err() && self.client.is_lost() {
-            return Ok(());
+            return self.ended_well();
         }
         left?;
         let _ = self.goes_on.set(true);
         Ok(())
+    }
+
+    fn ended_well(&self) -> Result<()> {
+        match &self.seen.borrow().ended_badly {
+            Some(wrong) => Err(Error::Other(wrong.clone())),
+            None => Ok(()),
+        }
     }
 
     /// Let go of the session without a word, as a terminal that is lost does. `goes_on` is
@@ -492,9 +501,11 @@ async fn follow(
     slash: Arc<Slash>,
     seen: Arc<watch::Sender<Seen>>,
 ) {
+    let mut warned_last = None;
     while let Some(said) = from_host.next().await {
         let at = seen.borrow().taken;
         let (mut change, mut turn) = (None, None);
+        let warned_before = warned_last.take();
         match slash.take(&client, said) {
             Some(HostSaid::Event(StreamItem::Event { event, .. })) => {
                 if let EventPayload::TurnStarted { turn_id, .. }
@@ -511,7 +522,10 @@ async fn follow(
             }
             Some(HostSaid::AgentClosed(closed)) => agents.take(&closed.agent, at, Told::Closed),
             Some(HostSaid::State(state)) => change = Some(*state),
-            Some(HostSaid::Warn(warned)) => drop(fanout.write(warning(warned))),
+            Some(HostSaid::Warn(warned)) => {
+                warned_last = Some(warned.message.clone());
+                drop(fanout.write(warning(warned)));
+            }
             Some(HostSaid::Moved(to, answering)) => {
                 seen.send_modify(|seen| goes(seen, &to, answering));
                 // Nothing more is said here, and whoever reads it is to look why.
@@ -523,6 +537,8 @@ async fn follow(
         seen.send_modify(|seen| {
             if let Some(change) = change {
                 seen.merge(change, &fanout);
+                // A host that warns of something and ends says why.
+                seen.ended_badly = warned_before.filter(|_| seen.phase() == Some(Phase::Ended));
             }
             seen.starting &= turn.is_none();
             seen.turn = turn.or_else(|| seen.turn.take());

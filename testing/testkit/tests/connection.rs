@@ -534,7 +534,9 @@ impl Host {
         }
         Self {
             cwd,
-            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3").lending(attached),
+            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3")
+                .lending(attached)
+                .closed_by(owner.closer.clone()),
             model,
             sink,
             disk_full,

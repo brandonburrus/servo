@@ -628,7 +628,7 @@ rest stay.
 | Another process is where the host's file says it listens | Nothing is sent, and the client names the process |
 | A client crashes | As a lost terminal. The session is not affected |
 | The socket's path is too long | The shorter shared folder is used, as for the dispatcher |
-| The disk is full, or the log is lost | The host tells its clients and ends, as a session does today |
+| The disk is full, or the log is lost | The session ends once its turn is over, and the host tells its clients why. Each exits with `1` and says how to open it again, which goes on from what the log has |
 
 ## Performance targets
 

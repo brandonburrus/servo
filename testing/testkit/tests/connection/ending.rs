@@ -1,9 +1,11 @@
 //! How a session is ended by whoever keeps it: between two messages, or after the turn that
 //! runs.
 
-use servo_agent_sdk::{Input, PermissionAnswer, PermissionDecision};
+use servo_agent_sdk::{Input, PermissionAnswer, PermissionDecision, SessionDriver as _};
 
 use super::permissions::asking;
+use super::remote::{eventually, joined};
+use super::scripted::{Scripted, tell};
 use super::*;
 
 impl Host {
@@ -237,4 +239,56 @@ async fn the_last_turn_is_refused_what_it_asks() {
     host.model.say(4, "made it").await;
     surface.settled().await;
     assert!(host.made("made"));
+}
+
+/// Every client hears it, and not only the one that asked for the end.
+#[tokio::test]
+async fn a_session_that_ends_with_a_short_log_says_so_to_every_client() {
+    for whole in [true, false] {
+        let host = Host::start();
+        let (one, _one_left) = joined(&host).await;
+        let (other, _other_left) = joined(&host).await;
+        one.send("go".into()).await.expect("it is taken");
+        host.model.reply(0).await;
+        host.disk_full.store(!whole, Ordering::SeqCst);
+        host.model.say(0, "yes").await;
+        soon("the turn ends", one.wait_idle()).await.unwrap();
+        let closed = host.closer().close(EndReason::Error);
+        assert_eq!(soon("it ends", closed).await.is_ok(), whole);
+
+        for session in [one, other] {
+            eventually("it has ended", || session.activity().ended).await;
+            let left = soon("it is left", session.leave()).await;
+            assert_eq!(left.is_ok(), whole);
+            if let Err(error) = left {
+                let said = error.to_string();
+                assert!(said.contains("log could not be written"), "{said}");
+                assert!(said.contains("no storage space"), "{said}");
+            }
+        }
+    }
+}
+
+/// Only the last thing that a host says before the end is about the end.
+#[tokio::test]
+async fn a_warning_from_before_the_end_is_not_what_was_wrong_with_it() {
+    let warns = tell(
+        "ui.warn",
+        serde_json::json!({"session_id": "sess_scripted", "message": "careful", "hint": "look"}),
+    );
+    let is = |phase: &str| {
+        let activity = serde_json::json!({"phase": phase});
+        tell("state", serde_json::json!({"activity": activity}))
+    };
+    for (said, ended_well) in [
+        (vec![warns.clone(), is("idle"), is("ended")], true),
+        (vec![is("idle"), warns, is("ended")], false),
+    ] {
+        let (mut host, session) = Scripted::join().await;
+        host.say(&said).await;
+        drop(host);
+        eventually("it has ended", || session.activity().ended).await;
+        let left = soon("it is left", session.leave()).await;
+        assert_eq!(left.is_ok(), ended_well, "{left:?}");
+    }
 }

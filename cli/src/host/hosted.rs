@@ -197,7 +197,8 @@ impl Sessions for Hosted {
     /// config says, which is told here without waiting for it.
     async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
         let remote = self.remote(&session)?;
-        if reason == EndReason::Completed {
+        // Of one that has ended there is only to hear whether it ended well.
+        if reason == EndReason::Completed || remote.activity().ended {
             let left = within(LETS_GO, &remote, "answer", remote.leave()).await;
             self.leave_removed_folder();
             return left;

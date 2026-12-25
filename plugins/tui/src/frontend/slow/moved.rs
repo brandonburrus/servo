@@ -87,14 +87,17 @@ async fn a_session_that_cannot_be_followed_is_left_with_what_was_typed() {
     assert_eq!(shared.app().history.entries(), ["a draft"]);
 }
 
-/// One that somebody ended has gone nowhere either.
+/// One that somebody ended has gone nowhere either, and what was typed was not for it alone.
 #[tokio::test(start_paused = true)]
 async fn a_session_that_ended_is_left_as_one_that_did() {
     let desk = Desk::open().await;
+    desk.writes("a draft");
+    desk.settles().await;
     desk.session().ends();
-    let gates = Arc::clone(&desk.gates);
+    let (gates, shared) = (Arc::clone(&desk.gates), Arc::clone(&desk.shared));
     assert_eq!(desk.ends().await, 0);
     assert_eq!(gates.made(Call::Place), 1);
+    assert_eq!(shared.app().history.entries(), ["a draft"]);
 }
 
 /// Its process died while nothing went on. A line that was typed is not gone with it.
