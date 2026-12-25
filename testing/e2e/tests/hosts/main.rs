@@ -18,7 +18,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
-use servo_agent_core::host::{HostFiles, HostRecord, ProgramCopies};
+use servo_agent_core::host::{HostFile, HostFiles, HostRecord, ProgramCopies};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};

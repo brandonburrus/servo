@@ -69,8 +69,8 @@ fn overheard(home: &Home, mock: &Mock, id: &str) -> (Terminal, Relay) {
     let mut first = Terminal::open(home.path(), mock, &["session", "resume", id]);
     first.wait_for(&newest());
     first.wait_until_ready();
-    let relay = Relay::before(&home.host());
     drop(first);
+    let relay = Relay::before(home);
     // Over `ssh` it asks the terminal to copy, and no clipboard is touched.
     let over_ssh = |command: &mut CommandBuilder| {
         command.env("SSH_TTY", "/dev/pts/9");
@@ -80,6 +80,10 @@ fn overheard(home: &Home, mock: &Mock, id: &str) -> (Terminal, Relay) {
     let mut second = Terminal::of(&program, home.path(), mock, &resume, over_ssh);
     second.wait_for(&newest());
     second.wait_until_ready();
+    // Whoever ends the host goes by the number in its file.
+    eventually("the host has its file again", || {
+        home.host().pid != std::process::id()
+    });
     (second, relay)
 }
 
