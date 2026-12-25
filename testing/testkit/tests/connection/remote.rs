@@ -324,6 +324,67 @@ async fn waiting_for_idle_is_waiting_for_the_message_just_sent() {
     assert_eq!(last.reason, TurnReason::Completed);
 }
 
+/// What the loop of a terminal does: it looks once at what it asked for, and then asks
+/// whether the session is at rest. The turn before is no answer to that.
+#[tokio::test]
+async fn whatever_was_just_asked_for_is_not_answered_with_the_turn_before() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    session.send("first".into()).await.expect("it is taken");
+    host.model.say(0, "first").await;
+    let first = soon("the turn ends", session.wait_idle()).await.unwrap();
+
+    let at_rest = || session.wait_idle().now_or_never().is_some();
+    {
+        let sending = session.send("second".into());
+        futures::pin_mut!(sending);
+        assert!(sending.as_mut().now_or_never().is_none());
+        assert!(!at_rest(), "a message is on its way");
+        let second = sending.await.expect("it is taken");
+        assert!(!at_rest(), "its turn runs");
+        host.model.say(1, "second").await;
+        let last = soon("the turn ends", session.wait_idle()).await.unwrap();
+        assert_eq!(last.turn_id, second);
+        assert_ne!(last.turn_id, first.turn_id);
+    }
+    {
+        let steering = session.steer("third".into());
+        futures::pin_mut!(steering);
+        assert!(steering.as_mut().now_or_never().is_none());
+        assert!(!at_rest(), "a message is on its way");
+        steering.await.expect("it is taken");
+        assert!(!at_rest(), "its turn runs");
+        host.model.say(2, "third").await;
+        soon("the turn ends", session.wait_idle()).await.unwrap();
+    }
+}
+
+/// However fast a turn is over, whoever sent it is told of that one or a later one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_that_was_taken_is_never_followed_by_the_turn_before() {
+    let host = Arc::new(Host::start());
+    let (session, _left) = joined(&host).await;
+    let answers = tokio::spawn({
+        let host = Arc::clone(&host);
+        async move {
+            for turn in 0..20 {
+                host.model.say(turn, &format!("answer {turn}")).await;
+            }
+        }
+    });
+    let mut before = None;
+    for turn in 0..20 {
+        let sent = session.send("go".into()).await.expect("it is taken");
+        if let Some(Ok(last)) = session.wait_idle().now_or_never() {
+            assert_eq!(last.turn_id, sent, "after turn {turn}");
+        }
+        let last = soon("the turn ends", session.wait_idle()).await.unwrap();
+        assert_eq!(last.turn_id, sent, "after turn {turn}");
+        assert_ne!(before.replace(last.turn_id), Some(sent));
+    }
+    answers.await.expect("they are read");
+}
+
 #[tokio::test]
 async fn asking_gives_the_answer_to_the_question_asked() {
     let host = Host::start();

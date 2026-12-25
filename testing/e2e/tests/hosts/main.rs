@@ -4,6 +4,8 @@
 
 mod ending;
 mod opening;
+mod paging;
+mod relay;
 mod surviving;
 mod terminal;
 

@@ -3938,7 +3938,7 @@ pub(crate) mod modal;
 mod older;
 #[cfg(test)]
 pub(crate) use older::log;
-pub(crate) use older::{Above, PAGE, Reading};
+pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) mod permission;
 
 #[cfg(test)]

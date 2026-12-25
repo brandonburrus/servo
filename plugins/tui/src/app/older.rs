@@ -165,8 +165,8 @@ impl Conversation {
 
 /// How many events a page holds that comes as the person scrolls up.
 pub(crate) const PAGE: usize = 400;
-/// How many it holds when they asked for the first message of the session.
-const LONG_PAGE: usize = 4_000;
+/// How many it holds when what is wanted is far back, such as the first message.
+pub(crate) const LONG_PAGE: usize = 4_000;
 
 /// About how many rows are loaded before a session is shown: a few screens, and enough for
 /// a terminal that is taller than most.

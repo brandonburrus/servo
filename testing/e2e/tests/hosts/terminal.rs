@@ -8,6 +8,8 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
@@ -121,6 +123,30 @@ impl Terminal {
         let written = String::from_utf8_lossy(&self.written);
         let (_, after) = written.rsplit_once("\u{1b}[?1049l").unwrap_or_default();
         after.to_owned()
+    }
+
+    /// Each text that the terminal was asked to put on the clipboard.
+    pub(crate) fn copied(&self) -> Vec<String> {
+        let written = String::from_utf8_lossy(&self.written);
+        let asked = written.split("\u{1b}]52;c;").skip(1);
+        let asked = asked.filter_map(|asked| asked.split_once('\u{7}'));
+        asked
+            .map(|(text, _)| {
+                let text = STANDARD.decode(text).expect("it is base64");
+                String::from_utf8(text).expect("it is text")
+            })
+            .collect()
+    }
+
+    /// Wait until it was asked `times` times.
+    pub(crate) fn until_copied(&mut self, times: usize) {
+        let give_up = Instant::now() + PATIENCE;
+        while self.copied().len() < times {
+            assert!(Instant::now() < give_up, "never copied:\n{}", self.text());
+            if let Ok(more) = self.seen.recv_timeout(Duration::from_millis(50)) {
+                self.written.extend(more);
+            }
+        }
     }
 
     /// Read until `so` is true of the screen.

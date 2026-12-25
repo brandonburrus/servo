@@ -15,7 +15,7 @@ use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
     BuildInfo, CommandDoc, Completion, ConfigAdmin, Error, FrontendServices, ListFilter,
     NoticeKind, PickItem, Result, SessionHandle, SessionMeta, SlashCommand, SlashCommandEntry,
-    SlashCommandOptions, ThemeList, Warning,
+    SlashCommandOptions, ThemeList, Warning, WatchFrom,
 };
 
 use crate::clipboard::{self, Copied};
@@ -848,12 +848,10 @@ impl SlashCommand for New {
         // Asked before the switch, because the session is closed by it. One that
         // committed nothing has no log to come back to, and is not named: a session
         // that only ran commands for the person committed those.
-        let previous = match session.snapshot().await {
-            Ok(snapshot) if !snapshot.turns.is_empty() || snapshot.session.is_some() => {
-                Some(session.id())
-            }
-            _ => None,
-        };
+        let watched = session.watch(WatchFrom::Newest(1)).await;
+        let previous = watched
+            .is_ok_and(|watched| watched.moment.position > 0)
+            .then(|| session.id());
         // Where the session works, which a worktree or a resume can move away from
         // where the surface was started.
         let dir = session.cwd().map_or_else(here, Ok)?;
@@ -913,9 +911,7 @@ impl SlashCommand for Copy {
                     ))
                 })?,
         };
-        let mut stream = session.subscribe(Some(0)).await?;
-        let said = clipboard::said(&mut stream);
-        let text = clipboard::reply(&said, back).map_err(Error::Invalid)?;
+        let text = clipboard::reply(&*session, back).await?;
         let (text, left_out) = clipboard::plain(&text);
         let size = text.chars().count();
         let left_out = match left_out {

@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, EndReason, EventStream,
-    ModelInfo, SessionSurfaces, Sessions, Spawned, ThemeAdmin, TurnOutcome, Warning,
+    HistoryPage, ModelInfo, Moment, SessionSurfaces, Sessions, Spawned, ThemeAdmin, TurnOutcome,
+    Warning, WatchFrom, Watched,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
@@ -93,15 +94,15 @@ impl SessionDriver for Fake {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Ok(futures::stream::empty().boxed())
     }
+
+    async fn watch(&self, _from: WatchFrom) -> Result<Watched> {
+        let page = HistoryPage::new(Vec::new(), self.finished);
+        let moment = Moment::new(page, u64::from(self.finished));
+        Ok(Watched::new(moment, futures::stream::empty().boxed()))
+    }
+
     async fn snapshot(&self) -> Result<SessionSnapshot> {
-        let mut snapshot = SessionSnapshot::default();
-        if self.finished {
-            snapshot.turns.push(servo_agent_sdk::TurnRecord::new(
-                TurnId::new("turn_1"),
-                Some(TurnReason::Completed),
-            ));
-        }
-        Ok(snapshot)
+        Err(Error::Other("nothing here reads all of a session".into()))
     }
 
     async fn interrupt(&self) -> Result<()> {

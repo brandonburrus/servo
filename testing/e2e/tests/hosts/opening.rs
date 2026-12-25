@@ -9,7 +9,7 @@ use super::terminal::Terminal;
 use super::*;
 
 /// Store a session with one answer in `home`, and give its ID.
-fn saved(home: &Home, mock: &Mock) -> String {
+pub(crate) fn saved(home: &Home, mock: &Mock) -> String {
     let ran = harness::command(home.path(), &mock.base_url())
         .args(["run", "say something"])
         .output()

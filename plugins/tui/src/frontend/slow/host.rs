@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -200,6 +201,7 @@ impl SlowHost {
             gates: Arc::clone(&self.gates),
             did: Arc::clone(&self.did),
             mode: Mutex::default(),
+            shown: AtomicBool::default(),
         });
         opened.push(Arc::clone(&session));
         Opened::new(session)
@@ -343,6 +345,8 @@ pub(super) struct SlowSession {
     gates: Arc<Gates>,
     did: Arc<Mutex<Vec<String>>>,
     pub(super) mode: Mutex<PermissionMode>,
+    /// Whether the surface has asked for it to be put on screen.
+    shown: AtomicBool,
 }
 
 impl SlowSession {
@@ -475,7 +479,10 @@ impl SessionDriver for SlowSession {
     }
 
     async fn watch(&self, from: WatchFrom) -> Result<Watched> {
-        self.gates.pass(Call::Watch).await?;
+        // `/new` asks the one on screen what it holds, which puts nothing there.
+        if !self.shown.swap(true, Ordering::Relaxed) {
+            self.gates.pass(Call::Watch).await?;
+        }
         self.tree.watch(from).await
     }
 
