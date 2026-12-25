@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::command::{Command, CommandSpec};
 use crate::context::ContextPolicy;
+use crate::dictation::Dictation;
 use crate::extensions::Extensions;
 use crate::frontend::{
     Frontend, PromptAdornment, SlashCommand, SlashCommandEntry, SlashCommandOptions,
@@ -823,6 +824,18 @@ impl Registry {
         ));
     }
 
+    /// Install a source of spoken text for the prompt field.
+    ///
+    /// At most one enabled plugin may contribute one; a second is a startup
+    /// error naming both plugins.
+    pub fn dictation(&mut self, source: Arc<dyn Dictation>) {
+        self.contributions.dictations.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            source,
+        ));
+    }
+
     /// Report something a person should be told about this plugin's
     /// contributions without failing the build: a configured item it skipped, or
     /// two sources it had to choose between.
@@ -865,6 +878,7 @@ pub struct Contributions {
     providers: Vec<RegisteredProvider>,
     context_policies: Vec<RegisteredContextPolicy>,
     statuses: Vec<RegisteredStatus>,
+    dictations: Vec<RegisteredDictation>,
     external_commands: Vec<RegisteredExternalCommand>,
     warnings: Vec<PluginWarning>,
 }
@@ -887,6 +901,7 @@ impl Contributions {
             providers,
             context_policies,
             statuses,
+            dictations,
             external_commands,
             warnings,
         } = registry.contributions;
@@ -904,6 +919,7 @@ impl Contributions {
         self.providers.extend(providers);
         self.context_policies.extend(context_policies);
         self.statuses.extend(statuses);
+        self.dictations.extend(dictations);
         self.external_commands.extend(external_commands);
         self.warnings.extend(warnings);
     }
@@ -978,6 +994,12 @@ impl Contributions {
     #[must_use]
     pub fn secret_stores(&self) -> &[RegisteredSecretStore] {
         &self.secret_stores
+    }
+
+    /// Every source of spoken text, in the order the plugins registered them.
+    #[must_use]
+    pub fn dictations(&self) -> &[RegisteredDictation] {
+        &self.dictations
     }
 
     /// Every redactor, in the order the plugins registered them.
@@ -1210,6 +1232,9 @@ pub type RegisteredPrompt = Registered<dyn PromptContribution>;
 
 /// A [`StatusContribution`] and the plugin that registered it.
 pub type RegisteredStatus = Registered<dyn StatusContribution>;
+
+/// A [`Dictation`] source and the plugin that registered it.
+pub type RegisteredDictation = Registered<dyn Dictation>;
 
 /// A [`SecretStore`] and the plugin that registered it.
 pub type RegisteredSecretStore = Registered<dyn SecretStore>;

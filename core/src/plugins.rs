@@ -264,6 +264,7 @@ impl PluginSet {
         check_slash_commands(&contributions)?;
         check_secret_stores(&contributions)?;
         check_redactors(&contributions)?;
+        check_dictations(&contributions)?;
         check_providers(&contributions)?;
         check_context_policies(&contributions)?;
         check_statuses(&contributions)?;
@@ -1985,6 +1986,21 @@ fn check_redactors(contributions: &Contributions) -> std::result::Result<(), Plu
             ));
         }
         seen = Some(registered.plugin());
+    }
+    Ok(())
+}
+
+/// Two plugins cannot both write what they hear into one prompt field.
+fn check_dictations(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    if let [first, second, ..] = contributions.dictations() {
+        return Err(PluginError::new(
+            format!(
+                "the {} and {} plugins both install a source of spoken text",
+                first.plugin(),
+                second.plugin()
+            ),
+            "a prompt field listens to one source; remove one of the plugins",
+        ));
     }
     Ok(())
 }

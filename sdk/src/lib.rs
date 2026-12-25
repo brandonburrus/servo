@@ -47,6 +47,8 @@ mod background;
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
+#[cfg(feature = "plugin")]
+mod dictation;
 #[cfg(feature = "protocol")]
 mod error;
 #[cfg(feature = "plugin")]
@@ -150,6 +152,8 @@ pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
+#[cfg(feature = "plugin")]
+pub use dictation::{Dictation, DictationEvent, RecordMode, Recording};
 #[cfg(feature = "protocol")]
 pub use error::{
     ApiError, Error, ErrorCode, ErrorEnvelope, PluginError, ProviderError, Result, SecretError,
@@ -215,9 +219,10 @@ pub use permissions::{
 pub use plugin::{
     BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend,
-    RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor,
-    RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, Registry, SettingsLayer,
+    RegisteredContextPolicy, RegisteredDictation, RegisteredExecutor, RegisteredExternalCommand,
+    RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider,
+    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, Registry,
+    SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};

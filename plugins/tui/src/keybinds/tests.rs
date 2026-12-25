@@ -345,7 +345,7 @@ fn reset_does_not_take_a_default_back_from_the_action_that_has_it_now() {
     let home = temporary();
     std::fs::write(
         home.join("keybinds.json"),
-        r#"{ "prompt": { "newline": "ctrl+t" }, "transcript": { "top": "shift+enter" } }"#,
+        r#"{ "prompt": { "newline": "ctrl+g" }, "transcript": { "top": "shift+enter" } }"#,
     )
     .unwrap();
     let mut editor = editor(&home);

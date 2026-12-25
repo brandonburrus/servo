@@ -19,9 +19,10 @@ use servo_agent_core::{
     admin,
 };
 use servo_agent_sdk::{
-    Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable, PromptAdornment,
-    PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus,
-    Registry, Result, SlashCommandEntry, StatusContribution,
+    Dictation, Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
+    PromptAdornment, PromptAdornmentSlot, RegisteredDictation, RegisteredPromptAdornment,
+    RegisteredSlashCommand, RegisteredStatus, Registry, Result, SlashCommandEntry,
+    StatusContribution,
 };
 
 use crate::args::Fail;
@@ -145,6 +146,8 @@ pub(crate) struct Surface {
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     /// Every live status the build's plugins registered, in load order.
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
+    /// The source of spoken text a plugin registered, when one did.
+    pub(crate) dictations: Vec<Arc<dyn Dictation>>,
 }
 
 /// The surface this build has under `id`, when it linked one.
@@ -164,6 +167,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
     let commands = commands(plugins);
     let prompt_adornments = adornments(plugins);
     let statuses = statuses(plugins);
+    let dictations = dictations(plugins);
     contributions
         .frontends()
         .iter()
@@ -175,6 +179,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
             commands,
             prompt_adornments,
             statuses,
+            dictations,
         })
 }
 
@@ -207,6 +212,17 @@ pub(crate) fn statuses(plugins: &PluginSet) -> Vec<Arc<dyn StatusContribution>> 
     registered
         .into_iter()
         .map(RegisteredStatus::into_item)
+        .collect()
+}
+
+/// The source of spoken text the loaded plugins registered, when one did.
+pub(crate) fn dictations(plugins: &PluginSet) -> Vec<Arc<dyn Dictation>> {
+    plugins
+        .contributions()
+        .dictations()
+        .iter()
+        .cloned()
+        .map(RegisteredDictation::into_item)
         .collect()
 }
 
@@ -251,6 +267,8 @@ struct Row {
     prompt_adornments: Vec<(String, PromptAdornmentSlot, i32)>,
     /// Status ids and owner priority, in registration order.
     statuses: Vec<(String, i32)>,
+    /// Ids of the sources of spoken text.
+    dictations: Vec<String>,
     /// Frontend ids.
     frontends: Vec<String>,
     /// Secret-store ids.
@@ -298,6 +316,7 @@ impl From<PluginListing> for Row {
                 .into_iter()
                 .map(|status| (status.id, status.priority))
                 .collect(),
+            dictations: contributions.dictations,
             frontends: contributions.frontends,
             secret_stores: contributions.secret_stores,
             redactors: contributions.redactors,
@@ -583,6 +602,7 @@ fn render_table(rows: &[Row]) -> String {
         "SLASH",
         "ADORNMENTS",
         "STATUSES",
+        "DICTATION",
         "FRONTENDS",
         "STORES",
         "REDACTORS",
@@ -627,6 +647,7 @@ fn render_table(rows: &[Row]) -> String {
                         .map(|(id, priority)| format!("{id}@{priority}"))
                         .collect::<Vec<_>>(),
                 ),
+                column(&row.dictations),
                 column(&row.frontends),
                 column(&row.secret_stores),
                 column(&row.redactors),
@@ -696,6 +717,7 @@ impl Row {
             "slash_commands": self.slash_commands,
             "prompt_adornments": prompt_adornments,
             "statuses": statuses,
+            "dictations": self.dictations,
             "frontends": self.frontends,
             "secret_stores": self.secret_stores,
             "redactors": self.redactors,

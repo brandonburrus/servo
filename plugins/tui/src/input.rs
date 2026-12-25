@@ -55,12 +55,27 @@ struct Paste {
     held: Option<String>,
 }
 
+/// What a recording has put in the field so far.
+#[derive(Clone, Debug, Default)]
+struct Dictated {
+    /// Where it is in the text, with the space that parts it from what was before.
+    range: Range<usize>,
+    /// The words that will not change, as they were heard.
+    settled: String,
+    /// The words that still may.
+    partial: String,
+    /// Where in the text the words that still may change begin.
+    unsettled: usize,
+}
+
 #[derive(Default)]
 pub(crate) struct Input {
     text: String,
     cursor: usize,
     /// The pasted stretches of `text`, in order and never overlapping.
     pastes: Vec<Paste>,
+    /// What the recording that is on, or whose last words are awaited, wrote.
+    dictated: Option<Dictated>,
     /// How many times the text has been edited, counted from the first.
     ///
     /// The completion list is read from the text rather than kept beside it, and a
@@ -100,6 +115,7 @@ impl Input {
         self.text = text.into();
         self.cursor = self.text.len();
         self.pastes.clear();
+        self.dictated = None;
         self.edits = self.edits.wrapping_add(1);
     }
 
@@ -111,6 +127,7 @@ impl Input {
     /// the one a person can tell the words of.
     pub(crate) fn restore(&mut self, draft: Draft) {
         self.text = draft.text;
+        self.dictated = None;
         self.cursor = self.text.len();
         self.pastes = draft
             .pasted
@@ -183,6 +200,7 @@ impl Input {
         self.cursor = 0;
         self.text.clear();
         self.pastes.clear();
+        self.dictated = None;
         self.edits = self.edits.wrapping_add(1);
     }
 
@@ -275,6 +293,7 @@ impl Input {
     /// pastes on the wrong bytes and the edit count, which reopens the completion
     /// list, unmoved.
     fn splice(&mut self, start: usize, end: usize, new: &str) {
+        self.move_dictated(start, end, new.len());
         self.text.replace_range(start..end, new);
         self.edits = self.edits.wrapping_add(1);
         let removed = end - start;
@@ -323,6 +342,135 @@ impl Input {
             }
         }
         self.pastes = kept;
+    }
+
+    /// Keep what a recording wrote on its own words through an edit of `start..end`.
+    ///
+    /// Text typed where the recording writes goes after it: the words that are still to
+    /// come were said first. An edit of the recorded words themselves makes them the
+    /// person's, and nothing more is written over them.
+    fn move_dictated(&mut self, start: usize, end: usize, added: usize) {
+        let Some(dictated) = &mut self.dictated else {
+            return;
+        };
+        let range = &dictated.range;
+        if start >= range.end {
+            return;
+        }
+        if end > range.start {
+            self.dictated = None;
+            return;
+        }
+        let moved = |at: usize| at - (end - start) + added;
+        dictated.range = moved(range.start)..moved(range.end);
+        dictated.unsettled = moved(dictated.unsettled);
+    }
+
+    /// Have a recording write at the cursor.
+    pub(crate) fn begin_dictation(&mut self) {
+        self.dictated = Some(Dictated {
+            range: self.cursor..self.cursor,
+            unsettled: self.cursor,
+            ..Dictated::default()
+        });
+    }
+
+    /// Whether a recording may still write here. It may not once the line was sent, thrown
+    /// away, or edited where the recording wrote.
+    pub(crate) fn dictating(&self) -> bool {
+        self.dictated.is_some()
+    }
+
+    /// Show `text` as the words that may still change, in place of those before.
+    pub(crate) fn dictate_partial(&mut self, text: &str) {
+        self.write_dictated(|dictated| dictated.partial = spoken(text));
+    }
+
+    /// Keep `text`, in place of the words that could still change.
+    pub(crate) fn dictate_settled(&mut self, text: &str) {
+        self.write_dictated(|dictated| {
+            dictated.settled.push_str(&spoken(text));
+            dictated.partial.clear();
+        });
+    }
+
+    /// The recording is over: only what was settled stays.
+    pub(crate) fn finish_dictation(&mut self) {
+        self.write_dictated(|dictated| dictated.partial.clear());
+        let Some(dictated) = self.dictated.take() else {
+            return;
+        };
+        // Words said in the middle of a line do not run into the one after them.
+        let end = dictated.range.end;
+        let follows = self.text[end..].chars().next();
+        if !dictated.range.is_empty()
+            && follows.is_some_and(char::is_alphanumeric)
+            && !self.text[..end].ends_with(char::is_whitespace)
+        {
+            self.splice(end, end, " ");
+            if self.cursor >= end {
+                self.cursor += 1;
+            }
+        }
+    }
+
+    /// Keep every word that is shown, and write no more.
+    pub(crate) fn accept_dictation(&mut self) {
+        self.dictated = None;
+    }
+
+    /// Take out what the recording wrote, and write no more.
+    pub(crate) fn drop_dictation(&mut self) {
+        self.write_dictated(|dictated| {
+            dictated.settled.clear();
+            dictated.partial.clear();
+        });
+        self.dictated = None;
+    }
+
+    /// The words that may still change, which the view draws apart.
+    pub(crate) fn unsettled(&self) -> Option<Range<usize>> {
+        self.dictated
+            .as_ref()
+            .map(|dictated| dictated.unsettled..dictated.range.end)
+            .filter(|range| !range.is_empty())
+    }
+
+    /// Change what the recording said, and write it where it stands.
+    fn write_dictated(&mut self, change: impl FnOnce(&mut Dictated)) {
+        // Out of the field while it is written, so `splice` does not take it for an edit
+        // of the recorded words.
+        let Some(mut dictated) = self.dictated.take() else {
+            return;
+        };
+        change(&mut dictated);
+        let Range { start, end } = dictated.range;
+        let said = format!("{}{}", dictated.settled, dictated.partial);
+        let parted = self.text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
+        // The source spaces its own words, and the field knows what they follow.
+        let words = said.trim_start();
+        let lead = if parted || words.is_empty() { "" } else { " " };
+        let cut = said.len() - words.len();
+        let settled = dictated.settled.len().saturating_sub(cut);
+        let new = format!("{lead}{words}");
+        self.splice(start, end, &new);
+        let after = start + new.len();
+        if self.cursor >= end {
+            self.cursor = self.cursor - end + after;
+        } else if self.cursor > start {
+            self.cursor = after;
+        }
+        dictated.unsettled = start
+            + if settled == 0 {
+                0
+            } else {
+                lead.len() + settled
+            };
+        dictated.range = start..after;
+        self.dictated = Some(dictated);
     }
 
     /// Delete the character before the cursor, or the whole placeholder.
@@ -525,6 +673,14 @@ fn at_column(line: &str, column: usize) -> usize {
         at = index + ch.len_utf8();
     }
     at
+}
+
+/// Recognized text as the field takes it: words on one line, and nothing that a terminal
+/// would act on.
+fn spoken(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
 }
 
 #[cfg(test)]

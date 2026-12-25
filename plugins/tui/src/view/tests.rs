@@ -155,6 +155,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         marks: Vec::new(),
         shell: false,
         model: "claude-sonnet-5",
+        dictation: None,
+        dictating: false,
         effort: None,
         mode: None,
         agents_asking: 0,

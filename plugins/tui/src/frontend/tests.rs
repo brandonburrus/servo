@@ -2796,6 +2796,7 @@ pub(super) fn attended_on<'a>(
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
         leaving: None,
+        listening: Listening::default(),
         dirty: false,
         arrived: false,
         resized: false,

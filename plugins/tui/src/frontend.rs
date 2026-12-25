@@ -26,10 +26,10 @@ use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CreateOpts, Delivery, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
-    FrontendStart, OpenOptions, Opened, PromptAdornment, Result, ResumeOpts, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem,
-    TurnOutcome, Warning,
+    CreateOpts, Delivery, Dictation, EndReason, Error, EventStream, Frontend, FrontendHost,
+    FrontendServices, FrontendStart, OpenOptions, Opened, PromptAdornment, Result, ResumeOpts,
+    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
+    StatusContribution, StreamItem, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
@@ -48,6 +48,7 @@ use crate::opening::{self, Ended, Ready, Taken};
 use crate::surface::{Shared, Signals, terminal_error};
 use crate::trace;
 use command::Running;
+use dictation::Listening;
 use placing::Outgoing;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
@@ -84,6 +85,8 @@ pub(crate) struct Interactive {
     adornments: OnceLock<Vec<Arc<dyn PromptAdornment>>>,
     /// The build's live statuses, set once before the surface runs.
     statuses: OnceLock<Vec<Arc<dyn StatusContribution>>>,
+    /// The build's source of spoken text, set once before the surface runs.
+    dictations: OnceLock<Vec<Arc<dyn Dictation>>>,
 }
 
 impl fmt::Debug for Interactive {
@@ -92,6 +95,7 @@ impl fmt::Debug for Interactive {
             .field("commands", &self.commands.get().map(Vec::len))
             .field("adornments", &self.adornments.get().map(Vec::len))
             .field("statuses", &self.statuses.get().map(Vec::len))
+            .field("dictations", &self.dictations.get().map(Vec::len))
             .finish()
     }
 }
@@ -114,6 +118,10 @@ impl Frontend for Interactive {
 
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
         let _ = self.statuses.set(statuses);
+    }
+
+    fn install_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        let _ = self.dictations.set(dictations);
     }
 
     async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8> {
@@ -159,6 +167,7 @@ impl Interactive {
             host,
         ));
         shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
+        shared.replace_dictations(self.dictations.get().cloned().unwrap_or_default());
         show(shared, caps, start, key_warnings, signals).await
     }
 }
@@ -253,6 +262,7 @@ async fn attend(
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
         leaving: None,
+        listening: Listening::default(),
         dirty: true,
         arrived: false,
         resized: false,
@@ -296,6 +306,8 @@ struct Attended<'a> {
     offers: Offers,
     /// The person asked to leave, and the session may be about to come to rest.
     leaving: Option<Asked>,
+    /// The recording that fills the prompt field.
+    listening: Listening,
     dirty: bool,
     /// Whether a folded event changed something the screen shows since the last
     /// frame. A burst of deltas folds without drawing; the next tick puts one
@@ -344,6 +356,7 @@ impl Attended<'_> {
             }
             self.agents.follow(&self.shared.app(), self.session);
             self.follow_offers();
+            self.follow_dictation();
             tokio::select! {
                 // Folded without a draw: a burst of deltas is one redraw on the
                 // next tick, not one redraw each.
@@ -383,6 +396,11 @@ impl Attended<'_> {
                     // The stream is over: there is no key left to route, and a
                     // redraw on a stream that stays ready would spin.
                     None => break,
+                    // Nobody reports a key that is let go in another window.
+                    Some(Input::FocusLost) => {
+                        self.shared.app().dictation_focus_lost();
+                        self.dirty = true;
+                    }
                     // Focus changes and other terminal-only reports are
                     // dropped by the surface; they draw nothing.
                     Some(_) => {}
@@ -392,6 +410,10 @@ impl Attended<'_> {
                 landed = self.reply.landed(), if self.reply.is_waiting() => {
                     self.shared.app().landed(landed);
                     self.dirty = true;
+                }
+                heard = self.listening.next(), if self.listening.is_on() => {
+                    self.shared.app().dictated(heard);
+                    self.arrived = true;
                 }
                 offered = self.offers.landed(), if self.offers.is_waiting() => {
                     self.shared.app().offered = offered;
@@ -787,6 +809,7 @@ impl Attended<'_> {
                 self.dirty = true;
             }
             Action::Cancel => self.cancel(),
+            Action::Dictate => self.dictate(true),
             Action::Quit => self.shared.app().leave = true,
             Action::Agents(ask) => {
                 self.agents.ask(ask, self.session);
@@ -911,6 +934,8 @@ impl Attended<'_> {
     async fn leave(mut self, failure: Option<Error>) -> Result<u8> {
         // Before the terminal is given back, because from then on Ctrl+C is a signal.
         let mut again = SignalWatcher::install();
+        // Nobody is left to read what is said, so nothing listens.
+        self.listening = Listening::default();
         // The terminal is the user's again before anything is waited for, and before
         // anything is said: what is said is printed under the surface rather than into it,
         // where it would be drawn over and then wiped. Not left to whoever drops the
@@ -1333,7 +1358,11 @@ impl Reply {
 
 /// Hand the draft to the editor, and take back what it saved.
 pub(crate) async fn edit_line(shared: &Shared) {
-    let draft = shared.app().input.draft().text;
+    let draft = {
+        let mut app = shared.app();
+        app.input.accept_dictation();
+        app.input.draft().text
+    };
     match shared.edit(&draft).await {
         Ok(Edited::Saved(text)) => shared.app().edited(text),
         // The draft is as it was, and the person is told
@@ -1451,6 +1480,9 @@ pub(crate) fn install_surfaces(
     }
     if let Some(statuses) = surfaces.statuses(session) {
         services.replace_statuses(statuses);
+    }
+    if let Some(dictations) = surfaces.dictations(session) {
+        services.replace_dictations(dictations);
     }
 }
 
@@ -1684,6 +1716,7 @@ pub(crate) fn here() -> Result<PathBuf> {
 }
 
 pub(crate) mod command;
+mod dictation;
 mod permission;
 mod placing;
 

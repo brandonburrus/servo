@@ -465,6 +465,7 @@ impl Manager {
             .with_commands(Some(plugins::commands(&plugins)))
             .with_prompt_adornments(Some(plugins::adornments(&plugins)))
             .with_statuses(Some(plugins::statuses(&plugins)))
+            .with_dictations(Some(plugins::dictations(&plugins)))
             .with_presentation(Some(presentation_of(&setup.tui)));
         *self
             .inner
@@ -1511,6 +1512,22 @@ impl SessionSurfaces for Manager {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         Some(installed.statuses.clone())
+    }
+
+    fn dictations(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn servo_agent_sdk::Dictation>>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(installed.dictations.clone())
     }
 }
 

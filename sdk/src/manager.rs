@@ -19,6 +19,7 @@ use crate::admin::{
     ThemeList,
 };
 use crate::attachment::Attachment;
+use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
     CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
@@ -572,6 +573,8 @@ pub struct StartupAnswer {
     pub prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
     /// The live statuses the surface should poll, when they changed.
     pub statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+    /// The sources of spoken text the surface should listen through, when they changed.
+    pub dictations: Option<Vec<Arc<dyn Dictation>>>,
     /// How the surface should present a workspace's session, when it changed.
     pub presentation: Option<Presentation>,
 }
@@ -587,6 +590,7 @@ impl fmt::Debug for StartupAnswer {
                 &self.prompt_adornments.as_ref().map(Vec::len),
             )
             .field("statuses", &self.statuses.as_ref().map(Vec::len))
+            .field("dictations", &self.dictations.as_ref().map(Vec::len))
             .field("presentation", &self.presentation)
             .finish()
     }
@@ -602,6 +606,7 @@ impl StartupAnswer {
             commands: None,
             prompt_adornments: None,
             statuses: None,
+            dictations: None,
             presentation: None,
         }
     }
@@ -615,6 +620,7 @@ impl StartupAnswer {
             commands: None,
             prompt_adornments: None,
             statuses: None,
+            dictations: None,
             presentation: None,
         }
     }
@@ -624,6 +630,7 @@ impl StartupAnswer {
         with_commands => commands: Option<Vec<Arc<SlashCommandEntry>>>,
         with_prompt_adornments => prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
         with_statuses => statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+        with_dictations => dictations: Option<Vec<Arc<dyn Dictation>>>,
         with_presentation => presentation: Option<Presentation>,
     );
 }
@@ -830,6 +837,13 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        let _ = session;
+        None
+    }
+    /// The sources of spoken text of the plugins an open session loaded.
+    ///
+    /// `None` leaves the frontend's as they are.
+    fn dictations(&self, session: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn Dictation>>> {
         let _ = session;
         None
     }

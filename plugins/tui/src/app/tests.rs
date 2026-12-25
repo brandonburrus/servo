@@ -7347,14 +7347,14 @@ fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
 fn a_key_the_field_or_the_transcript_has_does_not_reach_the_floated_answer() {
     let mut app = keyed(
         r#"{ "prompt": { "newline": "alt+n" },
-                 "transcript": { "toggle_output": "ctrl+t" },
+                 "transcript": { "toggle_output": "ctrl+g" },
                  "picker": { "next": "n" } }"#,
     );
     app.input.insert("draft");
     app.float("btw");
     for event in [
         keyed_press(KeyCode::Char('n'), KeyModifiers::ALT),
-        keyed_press(KeyCode::Char('t'), KeyModifiers::CONTROL),
+        keyed_press(KeyCode::Char('g'), KeyModifiers::CONTROL),
         keyed_press(KeyCode::Char('n'), KeyModifiers::NONE),
         keyed_press(KeyCode::Char('o'), KeyModifiers::CONTROL),
         keyed_press(KeyCode::Backspace, KeyModifiers::NONE),
