@@ -227,6 +227,29 @@ fn a_flush_stores_what_a_locked_send_left_owed() {
     );
 }
 
+/// Nothing is sent after these, so they are counted only when the file has them.
+#[test]
+fn lines_kept_unsent_are_counted_as_the_file_has_them() {
+    let path = temporary().join("history");
+    fs::create_dir_all(path.parent().expect("a directory")).expect("the directory is made");
+    let lines = ["first", "", "second", "first"].map(str::to_owned);
+    let mut history = History::at(Some(path.clone()));
+    let elsewhere = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"))
+        .expect("the lock file opens");
+    elsewhere.lock().expect("the other session takes the lock");
+    assert_eq!(history.keep(&lines), 0, "another session has the file");
+    assert!(read(&path).expect("the history reads").is_empty());
+
+    elsewhere.unlock().expect("the other session lets go");
+    assert_eq!(history.keep(&lines), 2, "a line sent twice is kept once");
+    assert_eq!(read(&path).expect("the history reads"), ["second", "first"]);
+    assert_eq!(History::at(None).keep(&lines), 0, "there is no file");
+}
+
 /// A switch replaces the app, so a prompt typed into the session being left
 /// goes with it unless it is carried, even though the file never took it.
 #[test]

@@ -38,6 +38,8 @@ gotcha there unless it spans files.
   for, and the queue keeps that with the line, since nobody knows it any more once the
   hold is over. A hold for an answer (`Ahead::Answer`) also gives back what was sent since
   it was asked when it is a refusal (`give_back_since`).
+  Whatever gives lines back says why (`App::give_back_after`, `give_back_because`), and
+  says that work failed only when it did: `Ending::Unsaid` is no failure.
 - **A new send path calls `App::wire` once**, or the mentioned files are lost.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with

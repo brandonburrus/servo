@@ -190,7 +190,7 @@ impl Attended<'_> {
                 format!("the permission mode could not be changed: {error}"),
                 hint,
             );
-            app.give_back_since(since);
+            app.give_back_since(since, crate::app::ERROR_ABOVE);
         }
     }
 

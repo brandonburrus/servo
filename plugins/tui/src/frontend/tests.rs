@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::NoteKind;
+use crate::opening::tests::unsent;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use servo_agent_sdk::StoredSession;
@@ -263,6 +264,46 @@ async fn a_steered_inline_skill_turn_uses_steer_and_shows_where_it_was_delivered
         shared.app().take_mention_notes(line),
         [note("read as text")]
     );
+}
+
+/// A line that names a skill comes back as any other steer does when it is refused: what
+/// was typed, not what was loaded for it.
+#[tokio::test]
+async fn an_inline_skill_turn_the_session_will_not_be_steered_by_comes_back() {
+    let session = Taking::named("original");
+    *session.refuses.lock().expect("the record is not poisoned") =
+        Some(Error::Other("no more room".to_owned()));
+    let manager = Where::placing(vec![Ok(Placed::Kept { note: None })]);
+    let shared = surface(&manager, None);
+    let mut handle: Arc<dyn SessionHandle> = session;
+    let line = "use /okf on @notes.txt";
+    shared.app().slashed_with(line, Vec::new());
+    shared
+        .app()
+        .restore_mention_notes(line, vec![note("read as text")]);
+
+    send_inline_skill_turn(
+        &shared,
+        &mut handle,
+        &caps(&manager),
+        &mut Monitor::default(),
+        InlineSkillTurn {
+            turn: "turn".to_owned(),
+            line,
+            files: Vec::new(),
+            steer: true,
+        },
+    )
+    .await
+    .expect("reported on the surface");
+
+    assert_eq!(given_back(&shared).0, line);
+    let said = match shared.app().blocks.last() {
+        Some(Block::Note { text, .. }) => text.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(said, unsent("of the error above"));
+    assert!(shared.app().take_mention_notes(line).is_empty());
 }
 
 /// A command that panics is a line in the transcript, not an unwind through
@@ -1215,6 +1256,61 @@ async fn settling_placement_for_a_submitted_turn_moves_the_session_like_a_typed_
     assert!(matches!(again, Settled::AlreadyPlaced));
 }
 
+/// The session a line sent early is moved to is the one the person first sees, so what the
+/// start had to say is said there, once, until they send a line of their own.
+#[tokio::test]
+async fn a_move_for_a_line_sent_early_keeps_the_startup_warnings() {
+    let warning = |said: &str| Warning::new(said, "resolve the reported condition");
+    let replacement = Taking::named("replacement");
+    let manager = Where::placing(vec![moved(
+        Arc::clone(&replacement),
+        "working in a new worktree",
+        &["said by both"],
+    )]);
+    let shared = surface(&manager, None);
+    shared
+        .app()
+        .replay([], &[warning("said at the start"), warning("said by both")]);
+    let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+    let warnings = |shared: &Shared| -> Vec<String> {
+        let app = shared.app();
+        let said = app.blocks.iter().filter_map(|block| match block {
+            Block::Warning { message, .. } => Some(message.clone()),
+            _ => None,
+        });
+        said.collect()
+    };
+
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "sent early".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
+    assert_eq!(replacement.sent(), ["sent early"]);
+    assert_eq!(warnings(&shared), ["said by both", "said at the start"]);
+
+    shared.app().input.insert("theirs");
+    let action = shared.app().key(KeyEvent::from(KeyCode::Enter));
+    let line = match action {
+        Action::Send(line) | Action::Steer(line) => line,
+        _ => panic!("it is sent"),
+    };
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        line,
+    )
+    .await
+    .expect("the prompt is delivered");
+    assert_eq!(warnings(&shared), ["said by both"], "the move's own stays");
+}
+
 /// The manager's word on where the replacement works is in the transcript
 /// the replacement is shown with, not the one the move put away.
 #[tokio::test]
@@ -1737,6 +1833,8 @@ struct Taking {
     sent: std::sync::Mutex<Vec<String>>,
     steered: std::sync::Mutex<Vec<String>>,
     delivery: std::sync::Mutex<Option<Delivery>>,
+    /// Why no steer is taken, when none is.
+    refuses: std::sync::Mutex<Option<Error>>,
     /// What a subscription replays before it goes quiet.
     log: Vec<servo_agent_sdk::Event>,
     /// How often the whole history was asked for.
@@ -1756,6 +1854,7 @@ impl Taking {
             sent: std::sync::Mutex::new(Vec::new()),
             steered: std::sync::Mutex::new(Vec::new()),
             delivery: std::sync::Mutex::new(None),
+            refuses: std::sync::Mutex::new(None),
             log: Vec::new(),
             snapshots: std::sync::atomic::AtomicUsize::new(0),
         })
@@ -1868,6 +1967,10 @@ impl SessionDriver for Taking {
     }
 
     async fn steer(&self, input: servo_agent_sdk::Input) -> Result<Delivery> {
+        let refusal = self.refuses.lock().expect("the record is not poisoned");
+        if let Some(error) = &*refusal {
+            return Err(error.clone());
+        }
         self.steered
             .lock()
             .expect("the record is not poisoned")
@@ -3599,6 +3702,11 @@ async fn what_waits_behind_a_line_that_was_refused_comes_back() {
         .expect("refused on the surface");
     let (field, waiting, _) = given_back(&attended.shared);
     assert_eq!((field.as_str(), waiting.len()), ("and this", 0));
+    let said = match attended.shared.app().blocks.last() {
+        Some(Block::Note { text, .. }) => text.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(said, unsent("of the error above"));
 
     // The keys screen is the surface's own, and here it has no keys to read.
     attended.shared.app().input.take();
