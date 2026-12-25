@@ -23,6 +23,7 @@ use tokio::time::{Instant, sleep, timeout_at};
 
 use super::{fail, home, moving, running, store};
 use crate::args::Fail;
+use crate::host::CHECK_IT;
 use crate::out::Out;
 use crate::style;
 use crate::version::VERSION as SERVO_VERSION;
@@ -157,7 +158,7 @@ impl Stopping {
         let (mut known, mut refused) = (false, None);
         while self.has(&host)? {
             match timeout_at(give_up, self.ask(&host, &mut known)).await {
-                Ok(Asked::Another(why)) => return Err(not_ended(session, &why, host.pid)),
+                Ok(Asked::Another(why)) => return Err(not_ended(session, &why)),
                 Ok(Asked::Refused(why)) => refused = Some(why),
                 Ok(Asked::Lost) | Err(_) => {}
                 Ok(Asked::Ended) => refused = None,
@@ -165,7 +166,7 @@ impl Stopping {
             if Instant::now() >= give_up {
                 if !known {
                     let why = format!("its process {} could not be reached", host.pid);
-                    return Err(not_ended(session, &why, host.pid));
+                    return Err(not_ended(session, &why));
                 }
                 return self.kill(&host).await;
             }
@@ -272,7 +273,7 @@ impl Stopping {
                 Ok(()) | Err(Errno::ESRCH) => {}
                 Err(error) => {
                     let why = format!("its process {} could not be killed: {error}", host.pid);
-                    return Err(not_ended(session, &why, host.pid));
+                    return Err(not_ended(session, &why));
                 }
             }
         }
@@ -304,11 +305,12 @@ enum Asked {
     Another(String),
 }
 
-/// A session that was left as it is, since its process `pid` could not be told to end it.
-fn not_ended(session: &SessionId, why: &str, pid: u32) -> Fail {
+/// A session that was left as it is, since its process could not be told to end it, or `why`
+/// names another one in its place.
+fn not_ended(session: &SessionId, why: &str) -> Fail {
     Fail::new(
         format!("session {session} was not stopped: {why}"),
-        format!("ps -p {pid} shows what that process is; end it yourself if it is Servo's"),
+        CHECK_IT,
     )
 }
 

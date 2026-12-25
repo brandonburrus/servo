@@ -32,6 +32,7 @@ use crate::sessions;
 use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
 use keep::Kept;
+pub(crate) use open::CHECK_IT;
 use open::Hosts;
 use start::{Answer, Asked, Ready, Start};
 

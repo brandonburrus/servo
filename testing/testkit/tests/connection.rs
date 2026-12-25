@@ -2558,11 +2558,14 @@ async fn nothing_is_said_to_another_process_than_the_host() {
     drop(Host::start().server.listen(&socket).expect("a folder"));
     let other = std::os::unix::net::UnixListener::bind(&socket).unwrap();
 
-    let refused = Client::dial(&home, &socket, std::process::id() + 1).await;
-    assert!(
-        matches!(&refused, Err(Error::Invalid(why)) if why.contains("another process")),
-        "{refused:?}"
+    // Which one is which matters to a person who goes on to end one of them.
+    let (ours, its) = (std::process::id(), std::process::id() + 1);
+    let refused = Client::dial(&home, &socket, its).await.unwrap_err();
+    assert_eq!(
+        refused.message(),
+        format!("process {ours} listens at its socket, and not its own, {its}")
     );
+    assert!(matches!(refused, Error::Invalid(_)), "{refused:?}");
     assert_eq!(heard(&other).as_deref(), Some(&b""[..]));
 }
 

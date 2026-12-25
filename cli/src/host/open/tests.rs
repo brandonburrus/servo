@@ -436,7 +436,8 @@ fn nothing_is_said_to_a_process_that_is_not_the_host() {
             let (file, listener) = posing(&root, std::os::unix::process::parent_id());
             let why = refused(&hosts(&root), &start).await;
             assert!(why.contains(STORED), "{why}");
-            assert!(why.contains("another process"), "{why}");
+            let us = format!("process {} listens at its socket", std::process::id());
+            assert!(why.contains(&us), "{why}");
             let (mut stream, _) = listener.accept().expect("somebody connected");
             let mut heard = String::new();
             stream.read_to_string(&mut heard).expect("it is closed");

@@ -32,6 +32,11 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// is at work.
 const MOMENT: Duration = Duration::from_secs(1);
 
+/// What to do about a process that was found where a session's own should be. Its number is in
+/// what went wrong.
+pub(crate) const CHECK_IT: &str =
+    "ps -p with its number shows what a process is; end it yourself if it is Servo's";
+
 /// How long to wait before a session that another process has is looked at again.
 const NEXT_LOOK: Duration = Duration::from_millis(50);
 
@@ -231,7 +236,7 @@ impl Hosts {
             Err(Error::Invalid(why)) => {
                 return Err(failed(Fail::new(
                     format!("session {id} runs, but is not connected to: {why}"),
-                    format!("ps -p {pid} shows what that process is; end it if it is Servo's"),
+                    CHECK_IT,
                 )));
             }
             Err(error) => return Ok(Err(error)),

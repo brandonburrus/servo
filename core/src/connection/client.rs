@@ -218,9 +218,11 @@ impl Client {
         })?;
         let stream = UnixStream::connect(socket).await.map_err(lost)?;
         let peer = stream.peer_cred().map_err(lost)?;
-        if peer.uid() != socket::uid() || peer.pid().map(i32::cast_unsigned) != Some(pid) {
+        let listens = peer.pid().map(i32::cast_unsigned);
+        if peer.uid() != socket::uid() || listens != Some(pid) {
+            let who = listens.map_or("another process".to_owned(), |it| format!("process {it}"));
             return Err(Error::Invalid(format!(
-                "another process than its own, {pid}, listens at its socket"
+                "{who} listens at its socket, and not its own, {pid}"
             )));
         }
         Ok(stream)
