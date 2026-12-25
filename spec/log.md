@@ -3,8 +3,8 @@
 ## 2026-12-25
 
 - Drafted [workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)). The owner
-  approved the `WORKFLOW.md` format, the folder, one run at a time in a session, the `workflow` command, and the
-  CLI. `/workflows`, the Python helper, and the SDK additions wait for approval.
+  approved the `WORKFLOW.md` format, the folder, one run at a time in a session, the `workflow` command, the
+  CLI, and the Python helper. `/workflows`, `/<name>`, and the SDK additions wait for approval.
 - Added `F177`: trust is to cover the scripts, references, and assets of a project's skills, and not only their
   `SKILL.md` ([roadmap](roadmap/open/e05-plugins.md)).
 - Goals (`F175`) and loops (`F176`) are no longer deferred. The owner wants each as a feature of its own, at a low

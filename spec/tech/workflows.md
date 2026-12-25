@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 
 # Workflows
 
-**Status**: Draft, nothing is built. The owner approved the file format, the folder, one run at a time in a session, no circles, the `workflow` command, `servo workflow`, and `servo run --workflow`. `/workflows` and `/<name>`, the helper, and the SDK additions wait for approval · **Owner**: @brandonburrus
+**Status**: Draft, nothing is built. The owner approved the file format, the folder, one run at a time in a session, no circles, the `workflow` command, `servo workflow`, `servo run --workflow`, and the Python helper. `/workflows` and `/<name>`, and the SDK additions wait for approval · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F58`) · **Decisions**: [ADR-0098](../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [ADR-0056](../adr/0056-subagents-are-background-jobs.md)
 
 A workflow is a plan that Servo carries out: which agents work, on what, in what order, and what each
@@ -503,12 +503,14 @@ is refused when nobody is there. Without a yes the rest of the session would los
 
 **`/workflows`** is for workflows what [`/agents`](subagents.md#the-owners-side) is for agents. The terminal draws it as a screen over the
 transcript: the current run with its steps, then every workflow that can be started, with its description, inputs, and where it comes from.
-Enter on a step opens its live transcript or its output, and Enter on a workflow shows its steps. `x` stops the run after a confirmation. On a step
+Enter on a step opens its live transcript, where the owner can type a message to it, or a command's output. Enter on a workflow shows its steps. `x` stops the
+whole run, whatever is selected, after a confirmation that says so. One step is stopped on `/agents`. On a step
 that failed, `r` runs it again and `s` skips it. The coordinator is told what the owner did, at its next request.
 
 | Command | Behavior |
 |---|---|
-| `/workflows [list]` | The screen. `list` prints the same as text, as does a surface that has no screen for it |
+| `/workflows` | The screen, or the text of `list` on a surface that has none |
+| `/workflows list` | The current run and the workflows as text. `ls` is the same |
 | `/workflows start <name> [input=value]... [text]` | Start one, as `/<name>` does |
 | `/workflows stop` | Stop the current run |
 | `/workflows save <name> [--global]` | Keep the run's workflow. The owner's own request is the yes to trust it. `--global` writes to `~/.servo/workflows/`, which commands cannot |
@@ -521,7 +523,9 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 ```
 
 - **It starts at once and asks no model.** The run's end arrives in the conversation like any other.
-- **Text that names no input fills the first required one.** Servo asks for every other required input that is missing, one at a time.
+- **Words like `start=HEAD` come first**, and only a name that is an input counts as one. What follows is text for the first required input that
+  has no value yet, or else for the first optional one. So `/build-feature fix a=b in the parser` is all text. Text that no input is left for is refused.
+- **Servo asks for every required input that is still missing**, one at a time.
 - **While a run is current it is refused**, as `workflow start` is.
 - **It gives way** to a command of Servo or a plugin with that name, as a skill does. **A skill keeps its name before a workflow**, because typing it
   is the only way a person loads a skill, and a workflow has `/workflows start`. A warning at the start names each that gave way.
