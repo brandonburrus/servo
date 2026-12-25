@@ -50,10 +50,11 @@ It exits `2` when:
 - the command names a session to resume, by id or title, because a session runs
   in its own folder.
 
-A `bash` call in a session may use `--cwd` with the commands it may already run.
-[Permission entries](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
-about `servo run` also cover `servo --cwd <dir> run`, and file entries see
-`<dir>`.
+A `bash` call in a session may use it only after `run`. Before a command it exits
+`2`, because it would stand in front of the words that a
+[permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+such as `"servo run": "ask"` is matched against. File entries hold `<dir>` as they
+hold any other path in the line.
 
 ## Commands
 

@@ -1712,12 +1712,11 @@ fn cwd_is_refused_with_a_session_that_is_named() {
 }
 
 #[test]
-fn an_agent_bash_call_may_name_a_folder_for_what_it_may_run() {
-    let run = invoke(&["--cwd", "sub", "run", "x"]).unwrap();
+fn an_agent_bash_call_may_name_a_folder_after_run_alone() {
+    let run = invoke(&["run", "--cwd", "sub", "x"]).unwrap();
     assert!(Access::AgentBash.denied(&run).is_none());
-    let terminal = invoke(&["--cwd", "sub"]).unwrap();
-    assert!(Access::AgentBash.denied(&terminal).is_some());
-    assert!(help(HelpTopic::Root, Access::AgentBash).contains("--cwd <dir>"));
+    assert!(!help(HelpTopic::Root, Access::AgentBash).contains("--cwd"));
+    assert!(help(HelpTopic::Root, Access::Human).contains("--cwd <dir>"));
     assert!(help(HelpTopic::Run, Access::AgentBash).contains("--cwd <dir>"));
 }
 

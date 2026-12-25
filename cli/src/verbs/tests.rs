@@ -535,6 +535,11 @@ fn an_agent_bash_call_is_refused_before_parsing_a_denied_verb_path() {
         &["-cx=y", "secret", "bogus"][..],
         &["--cwd", "sub", "secret", "bogus"][..],
         &["--cwd=sub", "-c", "x=y", "trust", "grant"][..],
+        // Refused whatever follows, which an entry about `servo run` would miss.
+        &["--cwd", "sub", "run", "task"][..],
+        &["-c", "x=y", "--cwd=sub", "session", "ls"][..],
+        &["--cwd", "sub", "--help"][..],
+        &["--cwd"][..],
         &["--", "secret", "bogus"][..],
         &["--", "help", "session", "resume"][..],
         &["help", "--", "session", "resume"][..],
@@ -567,6 +572,7 @@ fn the_before_parse_gate_leaves_allowed_and_possible_commands_to_the_parser() {
         &["--version"][..],
         &["session", "fork", "resume"][..],
         &["run", "secret"][..],
+        &["run", "--cwd", "sub", "task"][..],
         &["-c", "x=y", "run", "task"][..],
         &["-c"][..],
     ] {
