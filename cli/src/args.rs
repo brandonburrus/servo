@@ -312,6 +312,8 @@ pub(crate) enum SessionArgs {
     },
     Ls {
         all: bool,
+        /// `--running`: only the sessions that run now, wherever they work.
+        running: bool,
         json: bool,
     },
     /// Bring a stored session back in the terminal, as `servo --resume` does.
@@ -1502,16 +1504,18 @@ fn worktree_conflict() -> Fail {
 
 pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut all = line.lead == Some("all");
+    let mut running = line.lead == Some("running");
     let mut json = line.lead == Some("json");
     while let Some(arg) = line.parser.next()? {
         match arg {
             Long("all") => all = true,
+            Long("running") => running = true,
             Long("json") => json = true,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Session(SessionArgs::Ls { all, json }))
+    Ok(Command::Session(SessionArgs::Ls { all, running, json }))
 }
 
 pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
@@ -2627,8 +2631,9 @@ checkouts.
 Aliases: `list`.
 
 Options:
-  --all     List sessions from every directory
-  --json    Print one JSON object per session
+  --all      List sessions from every directory
+  --running  List only the sessions that are running, from every directory
+  --json     Print one JSON object per session
 ";
 
 pub(crate) const SESSION_RESUME_HELP: &str = "\

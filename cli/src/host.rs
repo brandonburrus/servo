@@ -51,13 +51,18 @@ pub(crate) fn use_hosts() {
     HOSTS.store(true, Ordering::Relaxed);
 }
 
+/// Whether the terminals of this build open their sessions in hosts.
+pub(crate) fn in_use() -> bool {
+    HOSTS.load(Ordering::Relaxed)
+}
+
 /// What opens the sessions of a terminal whose build has `commands`, unless `manager` does
 /// that itself.
 pub(crate) fn hosted(
     manager: &Arc<Manager>,
     commands: Vec<Arc<SlashCommandEntry>>,
 ) -> Result<Option<Arc<Hosted>>, Fail> {
-    if !HOSTS.load(Ordering::Relaxed) {
+    if !in_use() {
         return Ok(None);
     }
     let program = std::env::current_exe()

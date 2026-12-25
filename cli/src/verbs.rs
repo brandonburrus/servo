@@ -366,7 +366,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Session,
         access: ALLOWED,
-        parse: |line| args::group(line, "ls", &["all", "json"]),
+        parse: |line| args::group(line, "ls", &["all", "running", "json"]),
         help: args::SESSION_HELP,
         needs: NOTHING,
         plugin: None,

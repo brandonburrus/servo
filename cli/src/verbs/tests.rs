@@ -832,6 +832,7 @@ const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
     ("session", "session ls"),
     ("session --all", "session ls"),
     ("session --json", "session ls"),
+    ("session --running", "session ls"),
     ("secret", "secret ls"),
     ("secret --json", "secret ls"),
     ("trust", "trust status"),

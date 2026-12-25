@@ -518,6 +518,7 @@ fn list_is_an_alias_of_ls_wherever_a_command_lists() {
         parse_args(&["session", "list", "--all"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
+            running: false,
             json: false
         })
     );
@@ -1207,6 +1208,7 @@ fn inspect_request_needs_a_session_and_a_number() {
 fn a_bare_session_lists_and_ls_says_the_same() {
     let listed = Command::Session(SessionArgs::Ls {
         all: false,
+        running: false,
         json: false,
     });
     assert_eq!(parse_args(&["session"]).unwrap(), listed);
@@ -1215,6 +1217,7 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         parse_args(&["session", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
+            running: false,
             json: true
         })
     );
@@ -1222,9 +1225,33 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         parse_args(&["session", "ls", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
+            running: false,
             json: true
         })
     );
+}
+
+#[test]
+fn the_running_sessions_are_asked_for_with_and_without_ls() {
+    let running = |json| {
+        Command::Session(SessionArgs::Ls {
+            all: false,
+            running: true,
+            json,
+        })
+    };
+    for args in [
+        &["session", "--running"][..],
+        &["session", "ls", "--running"],
+    ] {
+        assert_eq!(parse_args(args).unwrap(), running(false), "{args:?}");
+    }
+    assert_eq!(
+        parse_args(&["session", "ls", "--running", "--json"]).unwrap(),
+        running(true)
+    );
+    let refused = parse_args(&["session", "ls", "--running=yes"]).unwrap_err();
+    assert!(refused.to_string().contains("--running"), "{refused}");
 }
 
 #[test]
