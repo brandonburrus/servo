@@ -1685,7 +1685,24 @@ async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
     assert_eq!(resumed[0].model.as_deref(), Some("a/model"));
     assert_eq!(manager.created().len(), 1, "a resume creates nothing");
 
-    let unset = FrontendStart::default().with_resume(Some(ResumeTarget::Latest));
+    let effort = servo_agent_sdk::ReasoningEffort::parse("high").expect("a level");
+    let tuned = FrontendStart::default()
+        .with_effort(Some(effort.clone()))
+        .with_worktree(servo_agent_sdk::WorktreeChoice::New(None));
+    open(&manager, &tuned, Path::new("/work"))
+        .await
+        .expect("a session in a worktree opens");
+    let created = manager.created();
+    assert_eq!(
+        created[1].worktree,
+        servo_agent_sdk::WorktreeChoice::New(None)
+    );
+    assert_eq!(created[1].open.effort, Some(effort.clone()));
+    assert!(created[1].open.asks, "a person is there to answer");
+
+    let unset = FrontendStart::default()
+        .with_resume(Some(ResumeTarget::Latest))
+        .with_effort(Some(effort.clone()));
     open(&manager, &unset, Path::new("/work"))
         .await
         .expect("the newest session resumes");
@@ -1694,6 +1711,7 @@ async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
         None,
         "a resume that named no model keeps the one it was stored with"
     );
+    assert_eq!(manager.resumed()[1].open.effort, Some(effort));
 }
 
 /// A session that keeps the prompts it is sent and has no log behind it, as a

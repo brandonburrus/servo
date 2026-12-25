@@ -208,6 +208,35 @@ fn a_line_in_another_checkout_is_held_to_both() {
     assert!(raised("echo x > ../work/a").is_empty());
 }
 
+/// Naming the folder raises what going there first does, and the folder is named
+/// itself. The files a run is given are still found from where the line starts.
+#[test]
+fn a_run_in_another_folder_raises_what_going_there_first_does() {
+    let project = project();
+    let rules = [
+        rule("certs/key.pem", READ, ASK),
+        rule("migrations/**", READ, ASK),
+        rule("migrations", READ, ASK),
+    ];
+    for folder in ["migrations", "src/../migrations", "src", "certs"] {
+        let run = "servo run key.pem";
+        let raised = project.raised(&format!("cd {folder} && {run}"), &rules);
+        let named = project.raised(&format!("servo --cwd {folder} run key.pem"), &rules);
+        assert_eq!(named, raised, "{folder}");
+        assert_eq!(raised.is_empty(), folder == "src", "{folder}: {raised:?}");
+    }
+    let one: &[&str] = &["read certs/key.pem"];
+    project.check(
+        &rules,
+        &[
+            ("servo run --cwd migrations x", &["read migrations"]),
+            ("servo run --cwd=src/../migrations x", &["read migrations"]),
+            ("servo --cwd src run --attach certs/key.pem x", one),
+            ("servo run --cwd src --attach certs/key.pem x", one),
+        ],
+    );
+}
+
 #[test]
 fn a_git_path_can_start_at_the_top_of_the_repository() {
     let project = project();

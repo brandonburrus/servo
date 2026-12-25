@@ -27,9 +27,9 @@ use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, Delivery, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
-    FrontendStart, Opened, PromptAdornment, Result, ResumeOpts, SessionControl, SessionHandle,
-    SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem, TurnOutcome,
-    Warning,
+    FrontendStart, OpenOptions, Opened, PromptAdornment, Result, ResumeOpts, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem,
+    TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
@@ -1647,12 +1647,14 @@ pub(crate) async fn open(
     start: &FrontendStart,
     here: &Path,
 ) -> Result<Opened> {
+    let mut asked = OpenOptions::default();
+    asked.effort.clone_from(&start.effort);
     match &start.resume {
         Some(target) => {
             // The model goes in the resume rather than after it: it is applied
             // before the stored provider is set up, so a session whose provider
             // was removed still opens on the model that was named.
-            let mut opts = ResumeOpts::new(target.clone(), here);
+            let mut opts = ResumeOpts::new(target.clone(), here).with_open(asked);
             if let Some(model) = start.model.clone() {
                 opts = opts.with_model(model);
             }
@@ -1665,7 +1667,8 @@ pub(crate) async fn open(
             sessions.resume(opts).await
         }
         None => {
-            let mut opts = CreateOpts::none().with_cwd(here);
+            let mut opts = CreateOpts::none().with_cwd(here).with_open(asked);
+            opts.worktree = start.worktree.clone();
             if let Some(model) = start.model.clone() {
                 opts = opts.with_model(model);
             }

@@ -601,41 +601,16 @@ impl WorktreeCommand {
         main: &Path,
         current: bool,
     ) -> Result<Option<Confirmed>> {
-        let report = blocking({
-            let (path, branch, head, main) = (
-                entry.path.clone(),
-                entry.branch.clone(),
-                entry.head.clone(),
-                main.to_path_buf(),
-            );
-            move || -> std::result::Result<_, Refusal> {
-                let changes = git::changes(&path)?;
-                let uncommitted = git::uncommitted(&path)?;
-                let unmerged = match (&branch, &head) {
-                    (Some(branch), _) => git::unmerged(&main, branch)?,
-                    // A detached worktree has no branch to keep its commits
-                    // reachable, so the question is whether removing it would
-                    // lose any: the same check, against its own HEAD commit.
-                    (None, Some(head)) => git::unreachable_from_main(&main, head)?,
-                    (None, None) => Vec::new(),
-                };
-                Ok((changes, uncommitted, unmerged))
-            }
-        })
-        .await?;
-        let (changes, shown, unmerged) = match report {
-            Ok(report) => report,
+        let (shown_path, entry_of, main_of) =
+            (self.shown(&entry.path), entry.clone(), main.to_path_buf());
+        let assessed = blocking(move || assess(&shown_path, &entry_of, &main_of)).await?;
+        let (removal, shown) = match assessed {
+            Ok(assessed) => assessed,
             Err(refusal) => {
                 say(services, &refusal);
                 return Ok(None);
             }
         };
-        let removal = plan_removal(
-            &self.shown(&entry.path),
-            entry.branch.as_deref(),
-            &changes,
-            &unmerged,
-        );
         if !removal.notes.is_empty() {
             let report = removal.notes.join("\n\n");
             // The list opens over the transcript and takes the keys that scroll
@@ -952,7 +927,7 @@ fn canonicalize(path: &Path) -> PathBuf {
 }
 
 /// What to tell the person once `removed` is gone, shown as `shown`.
-fn removed_message(shown: &str, removed: &WorktreeRemoved) -> String {
+pub fn removed_message(shown: &str, removed: &WorktreeRemoved) -> String {
     let mut said = format!("Removed {shown}");
     match (
         &removed.branch,
@@ -971,13 +946,40 @@ fn removed_message(shown: &str, removed: &WorktreeRemoved) -> String {
 
 /// What removing a worktree takes, said before the person is asked.
 #[derive(Debug)]
-struct Removal {
+pub struct Removal {
     /// Whether git has to be forced, which deletes what is not committed.
-    force: bool,
+    pub force: bool,
     /// What the person reads before answering: the work at stake.
-    notes: Vec<String>,
+    pub notes: Vec<String>,
+    /// The work that is gone for good once it is removed, each in a few words.
+    pub lost: Vec<String>,
     /// What the row that removes it says it does.
-    effect: String,
+    pub effect: String,
+}
+
+/// What removing `entry` of the repository at `main` would lose, shown as `shown`,
+/// and what was not committed when that was read.
+///
+/// # Errors
+///
+/// git refused.
+pub fn assess(
+    shown: &str,
+    entry: &git::Entry,
+    main: &Path,
+) -> std::result::Result<(Removal, Vec<git::Uncommitted>), Refusal> {
+    let changes = git::changes(&entry.path)?;
+    let uncommitted = git::uncommitted(&entry.path)?;
+    let unmerged = match (&entry.branch, &entry.head) {
+        (Some(branch), _) => git::unmerged(main, branch)?,
+        // A detached worktree has no branch to keep its commits reachable, so the
+        // question is whether removing it would lose any: the same check, against
+        // its own HEAD commit.
+        (None, Some(head)) => git::unreachable_from_main(main, head)?,
+        (None, None) => Vec::new(),
+    };
+    let removal = plan_removal(shown, entry.branch.as_deref(), &changes, &unmerged);
+    Ok((removal, uncommitted))
 }
 
 /// Work out what removing a worktree would lose.
@@ -1031,7 +1033,7 @@ fn plan_removal(
         )),
         None => {
             notes.push(format!(
-                "{shown} is at a commit nothing else reaches, and removing it loses {} {commits}:\n\n{}\n\nHint: to keep them, choose Keep and run /branch <name> from a session in that worktree",
+                "{shown} is at a commit nothing else reaches, and removing it loses {} {commits}:\n\n{}\n\nHint: to keep them, keep the worktree and run /branch <name> from a session in it",
                 unmerged.len(),
                 listed(unmerged)
             ));
@@ -1050,7 +1052,35 @@ fn plan_removal(
             format!("deletes {}", lost.join(" and "))
         },
         notes,
+        lost,
     }
+}
+
+/// How much of a worktree is not committed, and how many of its branch's commits
+/// nothing else has. Each is `None` where git could not say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Counts {
+    /// The entries that are not committed, and whether there may be more.
+    pub dirty: Option<(usize, bool)>,
+    /// `None` also for the main checkout and a detached HEAD, which have no branch
+    /// of their own to count.
+    pub unmerged: Option<usize>,
+}
+
+/// The counts of the worktree at `path`, on `branch`, in the repository whose main
+/// checkout is `main`.
+#[must_use]
+pub fn counts_of(path: &Path, branch: Option<&str>, main: Option<&Path>, is_main: bool) -> Counts {
+    let dirty = git::changes(path)
+        .ok()
+        .map(|changes| (changes.dirty_count, changes.truncated));
+    let unmerged = match (is_main, branch, main) {
+        (false, Some(branch), Some(main)) => git::unmerged(main, branch)
+            .ok()
+            .map(|commits| commits.len()),
+        _ => None,
+    };
+    Counts { dirty, unmerged }
 }
 
 /// A worktree's dirty-file and unmerged-commit counts, as table cells.
@@ -1060,13 +1090,15 @@ fn counts(
     main: Option<&Path>,
     is_main: bool,
 ) -> (String, String) {
-    let dirty = git::changes(path).map_or_else(
-        |_| "?".to_owned(),
-        |changes| count_cell(changes.dirty_count, changes.truncated),
+    let counted = counts_of(path, branch, main, is_main);
+    let dirty = counted.dirty.map_or_else(
+        || "?".to_owned(),
+        |(count, truncated)| count_cell(count, truncated),
     );
     let unmerged = match (is_main, branch, main) {
-        (false, Some(branch), Some(main)) => git::unmerged(main, branch)
-            .map_or_else(|_| "?".to_owned(), |commits| commits.len().to_string()),
+        (false, Some(_), Some(_)) => counted
+            .unmerged
+            .map_or_else(|| "?".to_owned(), |commits| commits.to_string()),
         _ => String::new(),
     };
     (dirty, unmerged)

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use servo_agent_core::{PluginSet, PluginSettings};
@@ -12,8 +12,12 @@ use crate::plugins;
 /// One stored session: a directory under `root` holding its log, with the
 /// `seq` and `ts` a store writes on every record.
 fn store_session(root: &Path, id: &str, parent: Option<&str>, first_message: &str) {
+    store_session_in(root, id, parent, first_message, "/work");
+}
+
+fn store_session_in(root: &Path, id: &str, parent: Option<&str>, first_message: &str, cwd: &str) {
     let mut created = json!({"type": "session.created", "schema_version": 1,
-            "session_id": id, "depth": u8::from(parent.is_some()), "cwd": "/work",
+            "session_id": id, "depth": u8::from(parent.is_some()), "cwd": cwd,
             "model": "scenario", "provider": "mock", "api": "chat_completions",
             "executor": "none", "servo_version": "0.0.0", "plugins": [],
             "system_prompt_sha256": "abc", "system_prompt_blob": "sha256:abc"});
@@ -60,6 +64,7 @@ fn sources(gathered: &Gathered) -> Vec<(&str, Option<&str>)> {
     let list = match &gathered.scope {
         Scope::All(sources) => sources.iter().collect::<Vec<_>>(),
         Scope::Session(source) => vec![source],
+        Scope::Here { sessions, .. } => sessions.iter().collect(),
     };
     let mut seen: Vec<_> = list
         .into_iter()
@@ -106,7 +111,7 @@ fn inside_a_session_the_default_is_that_session_and_outside_it_is_all() {
 fn every_stored_session_is_reported_on_children_and_all() {
     let (_home, store) = store_with(&[("01AAA", None), ("01BBB", None), ("01CCC", Some("01AAA"))]);
 
-    let gathered = gather(&store, None, None).unwrap();
+    let gathered = gather(&store, None, None, None).unwrap();
 
     assert_eq!(
         sources(&gathered),
@@ -125,7 +130,7 @@ fn every_stored_session_is_reported_on_children_and_all() {
 fn a_unique_prefix_names_one_session_with_its_title_and_log() {
     let (_home, store) = store_with(&[("01AAA1", None), ("01BBB2", None)]);
 
-    let gathered = gather(&store, Some("01B"), None).unwrap();
+    let gathered = gather(&store, Some("01B"), None, None).unwrap();
 
     let Scope::Session(source) = &gathered.scope else {
         panic!("one session");
@@ -139,7 +144,7 @@ fn a_unique_prefix_names_one_session_with_its_title_and_log() {
 fn a_prefix_that_names_two_sessions_is_refused_with_the_id_hint() {
     let (_home, store) = store_with(&[("01AAA1", None), ("01AAA2", None)]);
 
-    let fail = gather(&store, Some("01AAA"), None)
+    let fail = gather(&store, Some("01AAA"), None, None)
         .err()
         .expect("ambiguous");
 
@@ -156,7 +161,9 @@ fn a_prefix_that_names_two_sessions_is_refused_with_the_id_hint() {
 fn an_id_nothing_has_is_refused_pointing_at_the_listing() {
     let (_home, store) = store_with(&[("01AAA1", None)]);
 
-    let fail = gather(&store, Some("01ZZZ"), None).err().expect("unknown");
+    let fail = gather(&store, Some("01ZZZ"), None, None)
+        .err()
+        .expect("unknown");
 
     assert!(
         fail.message()
@@ -178,7 +185,7 @@ fn a_run_that_is_not_saved_counts_in_no_total() {
     mark_unsaved(&store, "01RUN", "01RUN");
     mark_unsaved(&store, "01SUB", "01RUN");
 
-    let gathered = gather(&store, None, None).unwrap();
+    let gathered = gather(&store, None, None, None).unwrap();
 
     assert_eq!(sources(&gathered), [("01AAA", Some("task for 01AAA"))]);
     assert!(gathered.warnings.is_empty());
@@ -192,7 +199,7 @@ fn inside_a_run_that_is_not_saved_its_own_session_is_reported_on() {
     mark_unsaved(&store, "01SUB", "01RUN");
 
     for id in ["01RUN", "01SUB"] {
-        let gathered = gather(&store, requested(None, Some(id)), Some(id)).unwrap();
+        let gathered = gather(&store, requested(None, Some(id)), Some(id), None).unwrap();
         let Scope::Session(source) = &gathered.scope else {
             panic!("one session");
         };
@@ -208,7 +215,7 @@ fn a_run_that_is_not_saved_is_refused_to_everyone_outside_it() {
     mark_unsaved(&store, "01RUN", "01RUN");
 
     for inside in [None, Some("01AAA")] {
-        let fail = gather(&store, Some("01RUN"), inside)
+        let fail = gather(&store, Some("01RUN"), inside, None)
             .err()
             .expect("refused");
         assert!(
@@ -224,7 +231,7 @@ fn a_store_with_no_sessions_reports_on_none() {
     let home = tempfile::tempdir().unwrap();
     let store = SessionStore::new(home.path());
 
-    let gathered = gather(&store, None, None).unwrap();
+    let gathered = gather(&store, None, None, None).unwrap();
 
     assert_eq!(sources(&gathered), []);
     assert!(gathered.warnings.is_empty());
@@ -240,7 +247,7 @@ fn a_directory_with_no_readable_log_is_named_in_a_warning_and_the_rest_report() 
     )
     .unwrap();
 
-    let gathered = gather(&store, None, None).unwrap();
+    let gathered = gather(&store, None, None, None).unwrap();
 
     assert_eq!(sources(&gathered), [("01AAA", Some("task for 01AAA"))]);
     assert_eq!(gathered.warnings.len(), 1, "{:?}", gathered.warnings);
@@ -261,7 +268,7 @@ fn the_session_asked_for_by_name_that_cannot_be_read_is_an_error_not_a_skip() {
     )
     .unwrap();
 
-    let fail = gather(&store, Some("01BAD"), None)
+    let fail = gather(&store, Some("01BAD"), None, None)
         .err()
         .expect("unreadable");
 
@@ -414,6 +421,7 @@ fn said_to(
         Asked {
             session: requested,
             inside: None,
+            here: None,
         },
         since.map(|day| Day::parse(day).unwrap()),
         json,
@@ -833,6 +841,7 @@ fn the_one_session_asked_for_whose_log_the_report_cannot_read_is_an_error() {
         Asked {
             session: Some("01BBB"),
             inside: None,
+            here: None,
         },
         None,
         false,
@@ -873,6 +882,7 @@ fn a_report_is_read_through_the_loader_and_refused_with_the_plugin_off() {
     let usage = crate::verbs::resolve(crate::args::HelpTopic::Root, "usage").expect("a verb");
     let args = UsageArgs {
         session: None,
+        here: false,
         since: None,
         json: false,
     };
@@ -893,5 +903,111 @@ fn a_report_is_read_through_the_loader_and_refused_with_the_plugin_off() {
     assert_eq!(
         fail.to_string(),
         "the budgeting plugin is off, so there is no usage report"
+    );
+}
+
+/// A repository with a subfolder and a linked worktree, another repository, and a
+/// folder outside Git, as Git lays them out.
+fn projects() -> (tempfile::TempDir, PathBuf) {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    for dir in [
+        "main/.git/worktrees/side",
+        "main/src",
+        "side",
+        "other/.git",
+        "loose/inner",
+    ] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let admin = root.join("main/.git/worktrees/side");
+    std::fs::write(admin.join("commondir"), "../..\n").unwrap();
+    std::fs::write(
+        admin.join("gitdir"),
+        format!("{}\n", root.join("side/.git").display()),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("side/.git"),
+        format!("gitdir: {}\n", admin.display()),
+    )
+    .unwrap();
+    (scratch, root)
+}
+
+fn stored_in(root: &Path, sessions: &[(&str, &str)]) -> SessionStore {
+    let store = SessionStore::new(root.join("home"));
+    for (id, cwd) in sessions {
+        let cwd = root.join(cwd).display().to_string();
+        store_session_in(store.root(), id, None, "work", &cwd);
+    }
+    store
+}
+
+fn counted_here(store: &SessionStore, cwd: &Path) -> (String, Vec<String>, Vec<String>) {
+    let gathered = gather(store, None, None, Some(cwd)).unwrap();
+    let Scope::Here { root, sessions } = gathered.scope else {
+        panic!("a project");
+    };
+    let mut ids: Vec<String> = sessions.into_iter().map(|source| source.id).collect();
+    ids.sort_unstable();
+    let warnings = gathered
+        .warnings
+        .into_iter()
+        .map(|warning| warning.message)
+        .collect();
+    (root, ids, warnings)
+}
+
+#[test]
+fn a_project_is_its_repository_with_every_worktree() {
+    let (_scratch, root) = projects();
+    let store = stored_in(
+        &root,
+        &[
+            ("01AAA", "main"),
+            ("01BBB", "main/src"),
+            ("01CCC", "side"),
+            ("01DDD", "other"),
+            ("01EEE", "loose"),
+        ],
+    );
+
+    for from in ["main", "main/src", "side"] {
+        let (project, ids, warnings) = counted_here(&store, &root.join(from));
+        assert_eq!(project, root.join("main").display().to_string(), "{from}");
+        assert_eq!(ids, ["01AAA", "01BBB", "01CCC"], "{from}");
+        assert_eq!(warnings, Vec::<String>::new());
+    }
+}
+
+#[test]
+fn outside_git_a_project_is_the_folder_alone() {
+    let (_scratch, root) = projects();
+    let store = stored_in(&root, &[("01AAA", "loose"), ("01BBB", "loose/inner")]);
+
+    let (project, ids, _) = counted_here(&store, &root.join("loose"));
+
+    assert_eq!(project, root.join("loose").display().to_string());
+    assert_eq!(ids, ["01AAA"]);
+}
+
+#[test]
+fn sessions_whose_folders_are_gone_are_left_out_and_counted() {
+    let (_scratch, root) = projects();
+    let store = stored_in(&root, &[("01AAA", "main"), ("01BBB", "gone")]);
+
+    let (_, ids, warnings) = counted_here(&store, &root.join("main"));
+    assert_eq!(ids, ["01AAA"]);
+    assert_eq!(
+        warnings,
+        ["1 session whose folder is gone cannot be placed and is not counted"]
+    );
+
+    let store = stored_in(&root, &[("01CCC", "gone-too")]);
+    let (_, _, warnings) = counted_here(&store, &root.join("main"));
+    assert_eq!(
+        warnings,
+        ["2 sessions whose folders are gone cannot be placed and are not counted"]
     );
 }

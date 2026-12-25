@@ -23,7 +23,8 @@ mod surface;
 mod testing;
 
 pub use admin::{
-    Row, RowStatus, ToolInfo, add_edit, forget_login, login, overview, remove_edit, tools,
+    Row, RowStatus, Toggle, ToolInfo, add_edit, forget_login, login, overview, remove_edit,
+    toggle_edit, tools,
 };
 pub use config::{
     Entry, MAX_NAME_LEN, OAuthConfig, Resolved, ServerDef, Shadowed, Transport, ValueSource,

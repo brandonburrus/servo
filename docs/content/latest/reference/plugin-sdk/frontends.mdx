@@ -101,7 +101,9 @@ later, from [`SessionControl::startup`](#startup-and-presentation).
 `run` owns the process for the length of the call and returns the exit code
 written to the shell.
 
-`FrontendStart` carries `resume`, `model`, `task`, `presentation` (the `commands`
+`FrontendStart` carries `resume`, `model`, `effort`, `worktree` (a
+`WorktreeChoice` for a new session), `task` (text to send as the first turn), `prompt` (a
+line to submit as if the person had typed it), `presentation` (the `commands`
 verbosity, `CommandLevel::Command` by default, `transcript`, and
 `submit_while_running`, as the user's own config sets them), and `theme`, the
 `Theme` the surface draws in. The theme is user-only and read once when the
@@ -400,7 +402,7 @@ nothing carries or a file that does not load instead of substituting a default.
 | `ForkOpts` | `new(source)`, `at(turn)`; `source` is an id or a prefix naming one session, `turn` counts from 1 and defaults to the latest finished |
 | `Forked` | `id` of the new session, `from: ForkedFrom` (`session_id`, `turn`, `seq`), and the `TurnReason` the turn ended with |
 | `Listing` | The session metadata rows and typed `Warning` values about sessions that could not be read. `unsaved` has the sessions of `servo run --no-session` apart: do not show them, but count them when you ask whether a directory is in use |
-| `Opened` | `session: Arc<dyn SessionHandle>` and typed `Warning` values to surface |
+| `Opened` | `session: Arc<dyn SessionHandle>`, typed `Warning` values to surface, and `notes: Vec<String>`, which say where the worktree made for the session is |
 
 The CLI's concrete manager lives in `cli/src/manager.rs`; it is not part of the
 SDK.

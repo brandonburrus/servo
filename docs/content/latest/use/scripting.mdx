@@ -66,6 +66,12 @@ it starts. A run that reaches one stops with exit code `4`. A cost limit needs a
 model with a known price; without one, the run exits `2` before anything is sent.
 See [Budgets](/docs/use/budgets/#limit-one-run).
 
+No spend limit stops a run that hangs. `--max-time` does, and also exits `4`:
+
+```sh
+servo run --max-time 30m "Fix the flaky test"
+```
+
 ## Get JSON your script can read
 
 `--output-schema` holds the answer to a [JSON Schema](https://json-schema.org).
@@ -176,7 +182,8 @@ not change the code unless you pass `--on-ask fail`.
 - `servo run "task"` prints the answer on stdout; `-` reads the task from stdin.
 - A run never asks. It refuses what needs permission, or fails with
   `--on-ask fail`.
-- `--max-requests`, `--max-tokens`, and `--max-cost` cap one run.
+- `--max-requests`, `--max-tokens`, and `--max-cost` cap one run, and
+  `--max-time` stops one that takes too long.
 - `--output-schema` gives JSON that fits your schema, and `--json` gives every
   step.
 - Check the exit code before you use the answer.

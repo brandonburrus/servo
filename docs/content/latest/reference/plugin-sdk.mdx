@@ -35,7 +35,7 @@ cargo add servo-agent-sdk --dev --features host,testing
 
 ## Root modules and exports
 
-The crate root re-exports three areas:
+The crate root re-exports four areas:
 
 - **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`,
   `CommandIo`, `CommandSpec`, `Invocation`, `QuestionHost`, the typed hook
@@ -77,6 +77,8 @@ The crate root re-exports three areas:
 
 - **`servo_agent_sdk::protocol`**: serializable event, message, session,
   snapshot, hook, prompt, and usage types.
+- **`servo_agent_sdk::resume`**: which stored sessions a resume chooses among,
+  and which of them an id or the words of a title names.
 - **`servo_agent_sdk::palette`**: the role-based colours both terminal surfaces
   share. `Theme` carries the five built-in themes (`Theme::BUILTIN`,
   `Theme::builtin(name)`, and `Default`, which is `dark`) and the builders

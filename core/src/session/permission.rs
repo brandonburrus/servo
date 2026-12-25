@@ -588,7 +588,7 @@ pub(crate) fn file_access(policy: &Policy, approved: &[FileRule]) -> FileAccess 
 
 /// Let the commands this session hosts say whether they only touch it, for the
 /// ones nothing else settled.
-async fn settle_hosted(
+pub(crate) async fn settle_hosted(
     examined: &mut Examined,
     hosted: &std::collections::BTreeMap<String, Arc<dyn servo_agent_sdk::Command>>,
     read_only: bool,
@@ -651,7 +651,7 @@ fn named(item: &PermissionItem) -> String {
 }
 
 /// Words as a sentence shows them.
-fn spelled(words: &[Option<String>]) -> String {
+pub(crate) fn spelled(words: &[Option<String>]) -> String {
     let words: Vec<&str> = words
         .iter()
         .map(|word| word.as_deref().unwrap_or("..."))

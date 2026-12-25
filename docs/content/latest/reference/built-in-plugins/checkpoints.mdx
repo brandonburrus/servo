@@ -93,6 +93,14 @@ An [agent](/docs/use/agents/) goes on after the call that started it. What it
 changes in the same checkout is part of the next restore point the session records,
 so `/undo` can put those files back too.
 
+## A moved session
+
+Restore points belong to one checkout. After
+[`servo session move`](/reference/commands/session/#servo-session-move-id-dir),
+the history starts over in the new folder, so `/undo` cannot write the old
+folder's files over the new ones. The first point there records the files as they
+are, and there is nothing to undo until a call changes one.
+
 ## Keeping the history short
 
 The plugin keeps at most `checkpoints.max_history` restore points, 50 by

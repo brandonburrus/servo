@@ -99,7 +99,8 @@ and does not repair a torn tail, because repairing would write to a session
 another process owns. That choice lets you inspect the session that is running
 right now.
 
-The working directory recorded at creation is the session's key. Servo requires
+The working directory recorded at creation, or by the last
+`servo session move`, is the session's key. Servo requires
 valid UTF-8 and an existing directory, resolves symlinks before recording, and
 compares resolved paths separately from stored strings so a removed directory
 still matches the path it was created under. Resuming uses the stored working

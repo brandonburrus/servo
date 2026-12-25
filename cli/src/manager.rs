@@ -97,8 +97,8 @@ struct Inner {
     /// session to bring back is stored somewhere other than here.
     cwd: OnceLock<PathBuf>,
     /// The one pass over what a killed servo left running, once made, and what it found:
-    /// where the session being brought back is stored.
-    leftovers: OnceLock<Option<String>>,
+    /// which session is being brought back, and where it is stored.
+    leftovers: OnceLock<Option<(SessionId, String)>>,
     /// The one deletion of the runs that were not to be saved that a surface makes, once
     /// made, and what there is to say about it.
     swept: OnceLock<Vec<String>>,
@@ -375,7 +375,10 @@ impl Manager {
         // It also says where the session was stored, and that is where the settings
         // come from: a resume runs in the directory the session was started in, so
         // resuming project A from project B must read A's config and not B's.
-        if let Some(at) = self.settle_leftovers_once() {
+        if let Some((id, at)) = self.settle_leftovers_once() {
+            // Refused before anything is opened or asked: a session cannot run where
+            // there is no longer a folder.
+            assemble::has_its_folder(id, at).map_err(|fail| self.unsettled(fail))?;
             let _ = self.inner.cwd.set(PathBuf::from(at));
         }
         app::sources_at(
@@ -411,14 +414,14 @@ impl Manager {
     /// There is one pass, and a caller that finds it under way waits for it. Another pass
     /// could not stand in for that: the one under way holds the session's lock, so a second
     /// is turned away at once.
-    pub(crate) fn settle_leftovers_once(&self) -> Option<&str> {
+    pub(crate) fn settle_leftovers_once(&self) -> Option<&(SessionId, String)> {
         self.inner
             .leftovers
             .get_or_init(|| {
                 let launch = self.inner.launch.as_ref()?;
                 settle_leftovers(launch.resume.as_ref()?)
             })
-            .as_deref()
+            .as_ref()
     }
 
     /// Decide what the project `sources` name may bring, and load it.
@@ -745,7 +748,7 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
 /// time the resume itself has loaded it the plugin set is already built. `None`
 /// when the store cannot say — nothing stored yet, or a target that does not
 /// resolve — which leaves the settings the ones where the command was typed.
-pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<String> {
+pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<(SessionId, String)> {
     let cwd = std::env::current_dir().ok()?;
     let here = workspace(&cwd).ok()?;
     let request = match target {
@@ -759,7 +762,8 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<String> {
     // so this is a read of the meta and not a second pass over the history.
     let opening = assemble::opening(Some(&request), Some(&here)).ok()?;
     let opened = opening.locked?.into_session().ok()?;
-    Some(opened.meta().cwd)
+    let meta = opened.meta();
+    Some((meta.id, meta.cwd))
 }
 
 fn workspace(path: &Path) -> Result<String> {
@@ -1040,6 +1044,8 @@ impl Manager {
                     say(&warning);
                 }
                 let stored_cwd = stored.meta().cwd;
+                assemble::has_its_folder(&stored.meta().id, &stored_cwd)
+                    .map_err(Unopened::Refused)?;
                 let prepared = prepare(&stored).map_err(Unopened::Failed)?;
                 Ok((stored, torn, prepared, stored_cwd))
             })
@@ -1782,7 +1788,7 @@ impl Manager {
 /// The session working in `path` or below it, with the process that holds it:
 /// one this manager has open, or a stored one whose lock a process holds. A run that
 /// is not saved works in its directory like any other, so its sessions count too.
-fn holder_of(
+pub(crate) fn holder_of(
     store: &SessionStore,
     live: &[(SessionId, PathBuf)],
     path: &Path,

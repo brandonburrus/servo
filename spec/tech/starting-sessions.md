@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Starting and resuming sessions
-description: "The planned start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, what happens when a session's folder is gone, and further options such as --read-only, --fork, and --simple."
+description: "Start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, what happens when a session's folder is gone, and the planned further options such as --read-only, --fork, and --simple."
 tags: [spec, tech, sessions, cli]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Starting and resuming sessions
 
-**Status**: Approved by the owner on 2026-12-24, except [what is still open](#still-open); not on `main` yet · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, except [what is still open](#still-open); [further options](#further-options) (`F172`) are planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F169`, `F172`) · **Decisions**: [ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md), [ADR-0093](../adr/0093-a-run-can-be-trusted-without-saving-it.md), [ADR-0094](../adr/0094-a-closed-session-can-be-moved.md)
 
 `servo run` can continue a session, choose a model, and make a worktree. Plain `servo` can do none
@@ -43,7 +43,7 @@ servo session move 01MAN5 ~/code/new-name
 
 **There is one operation with three spellings.** `servo -r`, `servo session resume`, and
 [`servo session attach`](detached-sessions.md#leaving-and-coming-back) take the same argument, find the
-same session, and take the same flags. `resume` is the documented name, and `attach` is its alias.
+same session, and take the same flags. `resume` is the documented name, and `attach`, planned, is its alias.
 
 - **An ID or the start of one matches in either case**, here and in every other command that takes one.
 - **On plain `servo`** the word after `-r` is always the session, since no command can follow it. It is
@@ -84,7 +84,7 @@ Trust finds a project's root the same way.
 - Outside Git it is this folder alone.
 - `servo session ls` covers the same folders, and lists agents' sessions too, which are never taken
   without an ID.
-- An [archived](session-library.md#archiving) session is passed over.
+- An [archived](session-library.md#archiving) session, once sessions can be archived, is passed over.
 - **Once sessions are [detached](detached-sessions.md#leaving-and-coming-back)**, a running one in this
   checkout comes first in the terminal, which asks when there are several. `servo run -r` never asks. It
   takes the latest, and is refused when that one is running, naming `servo session send`.
@@ -169,6 +169,9 @@ These carry the choices to a frontend, and all of them add to what is there:
   so they are not `warnings`.
 - The module `resume`, with the title matcher and the search for a checkout. The CLI and `/resume` both use it, so the
   same words name the same session in both.
+- `FOLDER_MOVED_NOTE`, the opening words of the developer message that tells the model its session was
+  [moved](#moving-a-session). A plugin that remembers what the model was shown starts again from there, as
+  `context-files` does.
 
 ## `--prompt`
 
@@ -176,7 +179,8 @@ These carry the choices to a frontend, and all of them add to what is there:
 
 - **It is as if the owner had typed it in the prompt field and pressed `Enter`.** So `/name` runs a slash command, `!command` runs a
   command, and `@` files and skills work. A command that opens a picker opens it.
-- It is sent once the terminal is ready and the trust question is answered. Leaving at that question sends nothing.
+- It is sent once the terminal is ready and the trust question is answered. Leaving at that question sends nothing, and going on without the
+  project's config puts the text back in the prompt, unsent: it was written for the project with that config.
 - `worktree.auto` acts when it would for a typed line: before a message or a `!` command, and not before a slash command, so
   `servo -p /help` makes no worktree. `--worktree` makes its own at the start, as always.
 - It goes with every option above. With `-r` it is the next message of that session.

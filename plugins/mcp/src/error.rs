@@ -30,6 +30,8 @@ pub enum Kind {
     MissingSecret,
     /// A request failed after the server was reached.
     Request,
+    /// The entry turns the server off.
+    Disabled,
     /// The caller asked for something that does not exist or is not allowed.
     Usage,
 }
@@ -58,6 +60,14 @@ impl McpError {
             Kind::Connect,
             format!("mcp server {server} could not be reached: {detail}"),
             "run servo mcp ls to see its status, and check its entry in the config",
+        )
+    }
+
+    pub(crate) fn disabled(server: &str, scope: &str) -> Self {
+        Self::new(
+            Kind::Disabled,
+            format!("mcp server {server} is disabled"),
+            format!("turn it on with servo mcp enable {server} --scope {scope}"),
         )
     }
 

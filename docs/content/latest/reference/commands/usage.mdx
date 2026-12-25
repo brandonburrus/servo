@@ -14,7 +14,7 @@ report, so it needs that plugin on.
 ## Synopsis
 
 ```text
-servo usage [--session <id>] [--since <date>] [--json]
+servo usage [--session <id> | --here] [--since <date>] [--json]
 ```
 
 ## Options
@@ -22,6 +22,7 @@ servo usage [--session <id>] [--since <date>] [--json]
 | Option | Meaning |
 |---|---|
 | `--session <id>` | Report one session, named by a unique prefix of its id. |
+| `--here` | Report the sessions of this project. Not with `--session`. |
 | `--since <date>` | Count only requests sent on this UTC day or later, written `YYYY-MM-DD`. |
 | `--json` | Print one JSON object instead of a table. |
 
@@ -40,6 +41,12 @@ The first line of the output says what the report covers.
 | Inside a session, in a command run through its `bash` tool | That session (`SERVO_SESSION_ID`) | `Usage for session <id> "<title>"` |
 | From your terminal | Every stored session, children and forks included | `Usage across all <n> sessions` |
 | With `--session` | The session named, whether or not you are inside one | `Usage for session <id> "<title>"` |
+| With `--here` | The sessions of this repository, all of its worktrees and agents included, or of this directory outside Git | `Usage across <n> sessions in <main checkout>` |
+
+`--here` counts the project also from inside one of its sessions. A session whose
+folder no longer exists cannot be told apart, so it is left out, and one line on
+stderr says how many were. That includes agents whose worktree was removed. Use
+`servo usage` alone to count every stored session.
 
 `--since <date>` adds the date to the line:
 `Usage across all 3 sessions since 2026-12-18`, or
@@ -130,8 +137,9 @@ Each note is one line, and appears only when it applies.
 | Key | Notes |
 |---|---|
 | `schema_version` | `1`. |
-| `scope.kind` | `"session"` or `"all"`. |
-| `scope.session` | `{ "id", "title" }` for a session, with `title` `null` when it has none; `null` for `"all"`. |
+| `scope.kind` | `"session"`, `"all"`, or `"here"`. |
+| `scope.root` | With `"here"` only: the main checkout, or the directory outside Git. |
+| `scope.session` | `{ "id", "title" }` for a session, with `title` `null` when it has none; `null` otherwise. |
 | `scope.since` | The `--since` day, or `null`. |
 | `scope.sessions` | How many sessions were read. |
 | `rows` | One object for each day and model, in day then model order: `day`, `model`, `turns`, `requests`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `cache_hit_rate`, and `cost_usd` (a number, or `null` when the model has no known price). |
@@ -175,7 +183,7 @@ rate, or a cost that fell with hits, would show it.
 | Exit | Meaning |
 |---|---|
 | `0` | The report printed, including a report with nothing in it, and a report that skipped a session it could not read. |
-| `2` | `--session` names no session or more than one, `--since` is not a date, the `budgeting` plugin is off, an option is unknown, `--session` or `--since` is repeated, or the one session asked for has a log that cannot be read. |
+| `2` | `--session` names no session or more than one, `--since` is not a date, the `budgeting` plugin is off, an option is unknown, `--session` or `--since` is repeated, `--here` is given with `--session`, or the one session asked for has a log that cannot be read. |
 
 A stored session whose log cannot be read is skipped in an aggregate, because
 the rest of the store is still worth reporting. Each one is a `warning:` line on

@@ -13,6 +13,7 @@ mod builtins;
 mod disk;
 mod entries;
 mod examine;
+mod explain;
 mod files;
 mod find;
 #[cfg(feature = "fuzz")]
@@ -37,6 +38,7 @@ mod word;
 #[cfg(test)]
 pub(crate) use examine::Unsettled;
 pub(crate) use examine::{Examined, Surroundings, examine, examine_command};
+pub use explain::{ExplainedPart, Explanation, PermissionPlace, explain_permissions};
 #[cfg(feature = "fuzz")]
 pub use fuzz::LineCheck;
 pub(crate) use git::hardened_git_env;

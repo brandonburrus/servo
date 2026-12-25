@@ -503,6 +503,20 @@ async fn a_held_command_waits_for_the_turn_before_it() {
     assert_eq!(desk.host.took(), ["fix it", "!make"]);
 }
 
+/// `--prompt` is the first line of the session, so it waits for one as a typed line does.
+#[tokio::test(start_paused = true)]
+async fn the_prompt_of_the_command_line_is_sent_once_the_session_is_open() {
+    let start = FrontendStart::default().with_prompt(Some("repair the parser".to_owned()));
+    let desk = Desk::with(start);
+    desk.until("drawn", |desk| !desk.screen().is_empty()).await;
+    assert!(desk.host.took().is_empty(), "there is no session yet");
+
+    desk.host.goes_on();
+    desk.until("sent", |desk| !desk.host.took().is_empty())
+        .await;
+    assert_eq!(desk.host.took(), ["repair the parser"]);
+}
+
 /// The task the command line named is the first turn, and what was typed goes behind it.
 #[tokio::test(start_paused = true)]
 async fn the_task_of_the_command_line_goes_before_what_was_typed() {

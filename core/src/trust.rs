@@ -969,6 +969,17 @@ impl TrustStore {
             .collect())
     }
 
+    /// Each granted root, in path order, with how many entries are approved in it.
+    pub fn grants(&self) -> Result<Vec<(ProjectRoot, usize)>, TrustError> {
+        let state = self.read_state()?;
+        let approved = |root: &Path| state.approvals.keys().filter(|key| key.0 == root).count();
+        Ok(state
+            .grants
+            .keys()
+            .map(|root| (ProjectRoot(root.clone()), approved(root)))
+            .collect())
+    }
+
     /// Record trust for this root and content digest. Existing server approvals
     /// stay in place: each is bound to its own definition digest, so an unchanged
     /// definition remains approved while a changed one stops matching. Returns

@@ -11,15 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
 
-- [ ] **F169 — Start and resume options** (M12) (P1) ([ADR-0092](../../adr/0092-a-session-is-found-from-its-checkout.md), [ADR-0094](../../adr/0094-a-closed-session-can-be-moved.md), [spec](../../tech/starting-sessions.md))
-  - [ ] **S766** — Resume in the terminal with `servo -r|--resume [SESSION]`, by ID or title, as the same operation as `servo session resume`.
-  - [ ] **S767** — Take the ID after a space in `servo run -r ID <task>`, and refuse with exit `2` a lone word that looks like an ID.
-  - [ ] **S768** — Find the latest session, and list sessions, from anywhere in the checkout and never from another worktree. It changes what [sessions](../../tech/sessions.md), the [requirements](../../product/requirements.md), and the [journeys](../../product/journeys.md) say of "this directory".
-  - [ ] **S769** — Act as if started in another folder with `--cwd DIR`, before any command and after `run`, refused when it would continue a named session, and from a `bash` call.
-  - [ ] **S770** — Take `-m`, `--effort`, `--worktree`, and `--no-worktree` on plain `servo`, and `-m`, `--effort`, and `--permissions` when resuming in the terminal.
-  - [ ] **S771** — Refuse with exit `2`, before any request, to resume a session whose folder is gone, and give a closed session and its agents another folder with `servo session move <id> <dir>`.
-  - [ ] **S772** — Open the terminal and send a message as if typed there, slash commands and `!` included, with `servo -p|--prompt`.
-  - [ ] **S773** — Stop a headless run after a time with `servo run --max-time`.
 - [ ] **F172 — Further start options** (M12) (P2) (after `F169`) ([ADR-0093](../../adr/0093-a-run-can-be-trusted-without-saving-it.md), [spec](../../tech/starting-sessions.md#further-options))
   - [ ] **S782** — Send what is piped into `servo run` with a task that is an argument, instead of ignoring it.
   - [ ] **S783** — Start or continue a session that cannot write to the project with `--read-only`, held by the sandbox and stored with the session.
@@ -30,11 +21,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S792** — Trust a project for one run with `servo run --trust`, saving nothing.
   - [ ] **S793** — Add permission entries for one run with `servo run --allow` and `--deny`.
 - [ ] **F170 — Administration from the shell** (M12) (P2) ([spec](../../tech/surfaces.md#cli-surface))
-  - [ ] **S774** — List and remove worktrees with `servo worktree ls|rm`.
-  - [ ] **S775** — List what is trusted with `servo trust ls`, and revoke any folder with `servo trust revoke <path>`.
-  - [ ] **S776** — Turn one MCP server off and on with `servo mcp enable|disable <name>`.
-  - [ ] **S777** — Report one project's usage with `servo usage --here`.
-  - [ ] **S778** — Say what decides a command with `servo permissions check`.
+  - [x] **S774** — List and remove worktrees with `servo worktree ls|rm`.
+  - [x] **S775** — List what is trusted with `servo trust ls`, and revoke any folder with `servo trust revoke <path>`.
+  - [x] **S776** — Turn one MCP server off and on with `servo mcp enable|disable <name>`.
+  - [x] **S777** — Report one project's usage with `servo usage --here`.
+  - [x] **S778** — Say what decides a command with `servo permissions check`.
   - [ ] **S788** — Show every setting in force and where it came from with `servo config ls --resolved`.
   - [ ] **S789** — Forget a server's login and keep its entry with `servo mcp logout <name>`.
   - [ ] **S790** — Add a server from the JSON its documentation gives with `servo mcp add-json`.

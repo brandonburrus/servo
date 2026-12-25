@@ -20,7 +20,7 @@ use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
-use crate::protocol::{NoticeKind, PickItem, SessionId};
+use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::theme::{Role, Theme};
@@ -128,8 +128,16 @@ pub struct FrontendStart {
     pub resume: Option<ResumeTarget>,
     /// The model to start on, in the `provider/model` form config uses.
     pub model: Option<String>,
+    /// The reasoning effort to start at, when the command line named one.
+    pub effort: Option<ReasoningEffort>,
+    /// Whether a new session gets a worktree of its own. A resume keeps the
+    /// directory the session was started in.
+    pub worktree: WorktreeChoice,
     /// A task to send as the session's first turn.
     pub task: Option<String>,
+    /// A line to submit as if the person had typed it, once the session is open: a
+    /// surface with commands of its own runs one that names a command.
+    pub prompt: Option<String>,
     /// How the surface presents a session, as the person set it. A project can set some
     /// of it too, which comes with the answer to
     /// [`SessionControl::startup`](crate::SessionControl::startup).
@@ -143,7 +151,10 @@ impl FrontendStart {
     with_fields!(
         with_resume => resume: Option<ResumeTarget>,
         with_model => model: Option<String>,
+        with_effort => effort: Option<ReasoningEffort>,
+        with_worktree => worktree: WorktreeChoice,
         with_task => task: Option<String>,
+        with_prompt => prompt: Option<String>,
         with_presentation => presentation: Presentation,
         with_theme => theme: Theme,
     );

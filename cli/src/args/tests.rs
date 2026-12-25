@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::*;
 
 fn parse_args(args: &[&str]) -> Result<Command, Fail> {
@@ -6,7 +8,10 @@ fn parse_args(args: &[&str]) -> Result<Command, Fail> {
 
 #[test]
 fn no_arguments_is_the_interactive_session() {
-    assert_eq!(parse_args(&[]).unwrap(), Command::Tui { permissions: None });
+    assert_eq!(
+        parse_args(&[]).unwrap(),
+        Command::Tui(TerminalArgs::default())
+    );
 }
 
 #[test]
@@ -202,7 +207,7 @@ fn overrides_come_before_the_command_in_order() {
         .collect();
     assert_eq!(keys, vec!["a=1".to_owned(), "b.c=\"two\"".to_owned()]);
     let bare = invoke(&["-c", "tui.bash_verbosity=output"]).unwrap();
-    assert_eq!(bare.command, Command::Tui { permissions: None });
+    assert_eq!(bare.command, Command::Tui(TerminalArgs::default()));
     assert_eq!(bare.overrides.len(), 1);
     let glued = invoke(&["-ctui.bash_verbosity=output", "session"]).unwrap();
     assert_eq!(glued.overrides.len(), 1);
@@ -309,12 +314,12 @@ fn an_agent_bash_call_does_not_see_interactive_surfaces_in_help() {
     assert!(root.ends_with('\n'), "{root:?}");
 
     let session = help(HelpTopic::Session, Access::AgentBash);
-    assert!(!session.contains("resume [id]"), "{session}");
+    assert!(!session.contains("resume [session]"), "{session}");
     assert!(session.contains("inspect <subject>"), "{session}");
     assert!(session.ends_with('\n'), "{session:?}");
 
     let human = help(HelpTopic::Session, Access::Human);
-    assert!(human.contains("resume [id]"), "{human}");
+    assert!(human.contains("resume [session]"), "{human}");
 }
 
 #[test]
@@ -531,7 +536,7 @@ fn a_spelling_the_table_does_not_name_is_still_refused() {
         &["plugin", "remove", "secrets"][..],
         &["skill", "delete"][..],
         &["config", "rm", "tui.theme"][..],
-        &["trust", "list"][..],
+        &["trust", "lst"][..],
     ] {
         let error = parse_args(argv).unwrap_err();
         assert!(
@@ -603,8 +608,21 @@ fn every_trust_form_parses() {
     );
     assert_eq!(
         parse_args(&["trust", "revoke"]).unwrap(),
-        Command::Trust(TrustArgs::Revoke)
+        Command::Trust(TrustArgs::Revoke { path: None })
     );
+    assert_eq!(
+        parse_args(&["trust", "revoke", "/other"]).unwrap(),
+        Command::Trust(TrustArgs::Revoke {
+            path: Some(PathBuf::from("/other"))
+        })
+    );
+    for argv in [&["trust", "ls"][..], &["trust", "list"][..]] {
+        assert_eq!(
+            parse_args(argv).unwrap(),
+            Command::Trust(TrustArgs::Ls { json: false })
+        );
+    }
+    assert!(parse_args(&["trust", "revoke", "/a", "/b"]).is_err());
     assert!(parse_args(&["trust", "grant", "--json"]).is_err());
     assert!(parse_args(&["trust", "bogus"]).is_err());
 }
@@ -686,6 +704,7 @@ fn every_skill_help_topic_is_reachable() {
 fn usage(session: Option<&str>, since: Option<&str>, json: bool) -> Command {
     Command::Usage(UsageArgs {
         session: session.map(str::to_owned),
+        here: false,
         since: since.map(|day| Day::parse(day).expect("a valid day")),
         json,
     })
@@ -854,12 +873,12 @@ fn every_trust_help_topic_is_reachable() {
 
 #[test]
 fn permissions_names_a_mode_for_a_session_or_a_run() {
-    use servo_agent_sdk::PermissionMode;
     assert_eq!(
         parse_args(&["--permissions", "manual"]).unwrap(),
-        Command::Tui {
-            permissions: Some(PermissionMode::Manual)
-        }
+        Command::Tui(TerminalArgs {
+            permissions: Some(PermissionMode::Manual),
+            ..TerminalArgs::default()
+        })
     );
     let Command::Run(args) = parse_args(&["run", "x", "--permissions=all"]).unwrap() else {
         panic!("a run");
@@ -973,6 +992,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             attach: Vec::new(),
             output_schema: None,
             limits: SpendLimits::default(),
+            max_time: None,
             no_session: false,
         })
     );
@@ -1273,8 +1293,109 @@ fn run_of(argv: &[&str]) -> RunArgs {
     }
 }
 
-/// The name rides on `=` like `--resume`'s id, because the word after the
-/// flag is the task.
+#[test]
+fn a_run_takes_its_session_after_a_space_when_a_task_follows() {
+    let (id, words) = (
+        |id: &str| Some(Resume::Id(id.to_owned())),
+        |words: &str| Task::Text(words.to_owned()),
+    );
+    for (argv, resume, task) in [
+        (&["-r", "01ABC", "do it"][..], id("01ABC"), words("do it")),
+        (
+            &["--resume", "01abc", "do it"][..],
+            id("01abc"),
+            words("do it"),
+        ),
+        (&["-r", "01ABC", "-"][..], id("01ABC"), Task::Stdin),
+        (&["do it", "-r", "01ABC"][..], id("01ABC"), words("do it")),
+        (
+            &["-r", "01ABC", "-q", "do it"][..],
+            id("01ABC"),
+            words("do it"),
+        ),
+        // Attached, the word after it is the task, whatever it looks like.
+        (&["-r=01ABC", "01DEF"][..], id("01ABC"), words("01DEF")),
+        // The number of words decides, not how the first one looks.
+        (&["-r", "0", "do it"][..], id("0"), words("do it")),
+        (&["-r", "do", "it"][..], id("do"), words("it")),
+        // Alone, a word that is not an id is the task it always was.
+        (&["-r", "do it"][..], Some(Resume::Latest), words("do it")),
+        (
+            &["-r", "continue"][..],
+            Some(Resume::Latest),
+            words("continue"),
+        ),
+        (&["-r", "0"][..], Some(Resume::Latest), words("0")),
+        (&["-r", "01"][..], Some(Resume::Latest), words("01")),
+        (&["-r", "01ABC"][..], Some(Resume::Latest), words("01ABC")),
+        (&["-r", "02ABCD"][..], Some(Resume::Latest), words("02ABCD")),
+        (&["-r", "01ABCU"][..], Some(Resume::Latest), words("01ABCU")),
+        (&["-r=01ABCD", "01DEFG"][..], id("01ABCD"), words("01DEFG")),
+        (&["01ABCD"][..], None, words("01ABCD")),
+        (
+            &["-r", "007 is late"][..],
+            Some(Resume::Latest),
+            words("007 is late"),
+        ),
+        (
+            &["-r", "-q", "do it"][..],
+            Some(Resume::Latest),
+            words("do it"),
+        ),
+        (&["-r", "-"][..], Some(Resume::Latest), Task::Stdin),
+        (&["-r"][..], Some(Resume::Latest), Task::Missing),
+    ] {
+        let run = run_of(&[&["run"], argv].concat());
+        assert_eq!((run.resume, run.task), (resume, task), "{argv:?}");
+    }
+}
+
+/// Sent as a prompt, a lone id would start a turn in whichever session is the latest.
+#[test]
+fn a_lone_session_id_after_resume_is_not_sent_as_a_task() {
+    for argv in [
+        &["run", "-r", "01KABC"][..],
+        &["run", "--resume", "01kabc", "--json"][..],
+        &["run", "-r", "01ARZ3NDEKTSV4RRFFQ69G5FAV"][..],
+        &["run", "01KABC", "-r"][..],
+        &["run", "-r", "-q", "01KABC"][..],
+    ] {
+        let error = parse_args(argv).unwrap_err();
+        assert!(
+            error.problem.contains("looks like a session id"),
+            "{argv:?}: {}",
+            error.problem
+        );
+        assert!(
+            error.hint.contains("write the id right after -r"),
+            "{}",
+            error.hint
+        );
+    }
+}
+
+#[test]
+fn a_run_continues_one_session_with_one_task() {
+    for (argv, said) in [
+        // The id stands right after `-r`, so here it is a second task.
+        (
+            &["run", "-r", "-q", "01KABC", "do it"][..],
+            "run takes one task",
+        ),
+        (
+            &["run", "-r", "01ABC", "do", "it"][..],
+            "run takes one task",
+        ),
+        (
+            &["run", "-r=01ABC", "-r", "x"][..],
+            "a run continues one session",
+        ),
+    ] {
+        assert_eq!(parse_args(argv).unwrap_err().problem, said, "{argv:?}");
+    }
+}
+
+/// The name rides on `=`, because the word after the flag is the task.
 #[test]
 fn worktree_takes_its_name_on_the_flag() {
     let bare = run_of(&["run", "--worktree", "fix"]);
@@ -1377,18 +1498,313 @@ fn a_run_follows_one_agent_definition() {
     );
 }
 
+/// What a command line that opens the terminal says about its session.
+fn terminal_of(argv: &[&str]) -> TerminalArgs {
+    match parse_args(argv).unwrap() {
+        Command::Tui(args) | Command::Session(SessionArgs::Resume(args)) => args,
+        other => panic!("{argv:?} opens no terminal session: {other:?}"),
+    }
+}
+
+fn reopened(words: &str) -> Option<Reopen> {
+    Some(Reopen::Named(words.to_owned()))
+}
+
 #[test]
-fn resume_is_a_session_sub_command() {
+fn a_terminal_resume_reads_the_same_from_either_spelling() {
+    for (argv, resume) in [
+        (&["-r"][..], Some(Reopen::Latest)),
+        (&["--resume"][..], Some(Reopen::Latest)),
+        (&["session", "resume"][..], Some(Reopen::Latest)),
+        (&["-r", "01ABC"][..], reopened("01ABC")),
+        (&["--resume", "01ABC"][..], reopened("01ABC")),
+        (&["-r=01ABC"][..], reopened("01ABC")),
+        (&["--resume=01ABC"][..], reopened("01ABC")),
+        (&["session", "resume", "01ABC"][..], reopened("01ABC")),
+        (&["-r", "fix the login"][..], reopened("fix the login")),
+        // The word after it is never a command.
+        (&["-r", "doctor"][..], reopened("doctor")),
+        (&["-r", "--permissions", "manual"][..], Some(Reopen::Latest)),
+        (&["--permissions", "manual", "-r", "x"][..], reopened("x")),
+        (&["-c", "a=1", "-r", "x"][..], reopened("x")),
+    ] {
+        assert_eq!(terminal_of(argv).resume, resume, "{argv:?}");
+    }
+    assert_eq!(terminal_of(&[]).resume, None);
     assert_eq!(
-        parse_args(&["session", "resume"]).unwrap(),
-        Command::Session(SessionArgs::Resume { id: None })
+        terminal_of(&["-r", "x", "--permissions", "manual"]).permissions,
+        Some(PermissionMode::Manual)
+    );
+}
+
+#[test]
+fn a_terminal_resume_takes_one_session_and_no_task() {
+    for argv in [
+        &["-r", "01ABC", "do it"][..],
+        &["-r", "01ABC", "run", "do it"][..],
+        &["-r", "fix", "the", "login"][..],
+        &["-r", "01ABC", "--resume=01DEF"][..],
+    ] {
+        let error = parse_args(argv).unwrap_err();
+        assert!(
+            error.problem.contains("one session"),
+            "{argv:?}: {}",
+            error.problem
+        );
+        assert!(error.hint.contains("quote"), "{argv:?}: {}", error.hint);
+    }
+    let error = parse_args(&["session", "resume", "01ABC", "01DEF"]).unwrap_err();
+    assert_eq!(error.problem, "session resume takes one session");
+}
+
+#[test]
+fn a_terminal_session_takes_the_model_effort_and_worktree_run_takes() {
+    let effort = |level| Some(ReasoningEffort::parse(level).unwrap());
+    let asked = terminal_of(&["-m", "a/b", "--thinking", "high", "--worktree=fix"]);
+    assert_eq!(asked.model.as_deref(), Some("a/b"));
+    assert_eq!(asked.effort, effort("high"));
+    assert_eq!(asked.worktree, WorktreeChoice::New(Some("fix".to_owned())));
+    assert_eq!(asked.resume, None);
+    assert_eq!(
+        terminal_of(&["--worktree"]).worktree,
+        WorktreeChoice::New(None)
     );
     assert_eq!(
-        parse_args(&["session", "resume", "01ABC"]).unwrap(),
-        Command::Session(SessionArgs::Resume {
-            id: Some("01ABC".to_owned())
-        })
+        terminal_of(&["--no-worktree"]).worktree,
+        WorktreeChoice::Off
     );
+    assert_eq!(terminal_of(&[]), TerminalArgs::default());
+
+    // Both spellings of a resume take them, before the session or after it.
+    let resumed = TerminalArgs {
+        resume: reopened("01ABC"),
+        permissions: Some(PermissionMode::Manual),
+        model: Some("a/b".to_owned()),
+        effort: effort("low"),
+        worktree: WorktreeChoice::Off,
+        prompt: None,
+    };
+    let options = [
+        "--permissions",
+        "manual",
+        "--model=a/b",
+        "--effort",
+        "low",
+        "--no-worktree",
+    ];
+    for argv in [
+        [&["-r", "01ABC"][..], &options].concat(),
+        [&options[..], &["--resume=01ABC"]].concat(),
+        [&["session", "resume", "01ABC"][..], &options].concat(),
+        [&["session", "resume"][..], &options, &["01ABC"]].concat(),
+    ] {
+        assert_eq!(terminal_of(&argv), resumed, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_terminal_session_refuses_options_that_disagree() {
+    for (argv, problem) in [
+        (
+            &["--effort", "low", "--thinking", "high"][..],
+            "conflicting reasoning efforts were given: low and high",
+        ),
+        (
+            &["--worktree", "--no-worktree"][..],
+            "--worktree and --no-worktree cannot be used together",
+        ),
+        (
+            &["-r", "--worktree"][..],
+            "--worktree cannot be used with --resume",
+        ),
+        (
+            &["--worktree=x", "-r", "01ABC"][..],
+            "--worktree cannot be used with --resume",
+        ),
+        (
+            &["session", "resume", "--worktree"][..],
+            "--worktree cannot be used with --resume",
+        ),
+        // They are about the session bare `servo` opens, and a command opens none.
+        (
+            &["-m", "a/b", "run", "x"][..],
+            "--model before run is about no session",
+        ),
+        (
+            &["--effort", "low", "doctor"][..],
+            "--effort before doctor is about no session",
+        ),
+        (
+            &["--worktree", "run", "x"][..],
+            "--worktree before run is about no session",
+        ),
+        (
+            &["--no-worktree", "run", "x"][..],
+            "--no-worktree before run is about no session",
+        ),
+    ] {
+        assert_eq!(
+            parse_args(argv).unwrap_err().to_string(),
+            problem,
+            "{argv:?}"
+        );
+    }
+    assert!(parse_args(&["-m"]).is_err());
+    assert!(parse_args(&["--effort", ""]).is_err());
+}
+
+#[test]
+fn a_failure_said_as_one_line_reads_back_as_two() {
+    for (problem, hint) in [
+        ("it broke", "fix it"),
+        ("it (the thing) broke", "run servo (or not) again"),
+    ] {
+        let read = Fail::read(&Fail::new(problem, hint).message(), "other");
+        assert_eq!((read.problem.as_str(), read.hint.as_str()), (problem, hint));
+    }
+    for text in [
+        "no hint",
+        "an open (bracket",
+        "f(x)",
+        "",
+        "a) b",
+        "Device not configured (os error 6)",
+    ] {
+        let read = Fail::read(text, "other");
+        assert_eq!((read.problem.as_str(), read.hint.as_str()), (text, "other"));
+    }
+}
+
+fn cwd_of(argv: &[&str]) -> Option<PathBuf> {
+    invoke(argv)
+        .unwrap_or_else(|fail| panic!("{argv:?}: {fail}"))
+        .cwd
+}
+
+#[test]
+fn cwd_comes_before_any_command_or_after_run() {
+    let sub = Some(PathBuf::from("sub"));
+    for argv in [
+        &["--cwd", "sub"][..],
+        &["--cwd=sub", "-c", "a=1", "session", "ls"][..],
+        &["-c", "a=1", "--cwd", "sub", "run", "x"][..],
+        &["run", "--cwd", "sub", "x"][..],
+        &["run", "x", "--cwd=sub"][..],
+        &["--cwd", "sub", "trust", "grant"][..],
+        // Without a session named, it picks whose latest one comes back.
+        &["--cwd", "sub", "-r"][..],
+        &["--cwd", "sub", "session", "resume"][..],
+        &["run", "--cwd", "sub", "-r", "x"][..],
+    ] {
+        assert_eq!(cwd_of(argv), sub, "{argv:?}");
+    }
+    assert_eq!(cwd_of(&["run", "x"]), None);
+}
+
+#[test]
+fn cwd_is_one_folder_that_is_named() {
+    for argv in [
+        &["--cwd"][..],
+        &["--cwd="][..],
+        &["--cwd", "", "run", "x"][..],
+        &["run", "x", "--cwd"][..],
+    ] {
+        let error = invoke(argv).unwrap_err();
+        assert_eq!(error.problem, "--cwd takes a folder", "{argv:?}");
+    }
+    for argv in [
+        &["--cwd", "a", "--cwd", "b"][..],
+        &["--cwd", "a", "run", "--cwd", "b", "x"][..],
+        &["run", "--cwd", "a", "x", "--cwd=a"][..],
+    ] {
+        let error = invoke(argv).unwrap_err();
+        assert_eq!(error.problem, "servo runs in one folder", "{argv:?}");
+    }
+    // Only `run` reads it after the command.
+    assert!(invoke(&["session", "ls", "--cwd", "a"]).is_err());
+    assert!(invoke(&["-C", "a"]).is_err());
+}
+
+/// A session has a folder of its own, so another one for it is a contradiction.
+#[test]
+fn cwd_is_refused_with_a_session_that_is_named() {
+    for argv in [
+        &["--cwd", "sub", "-r", "01ABC"][..],
+        &["-r", "the login", "--cwd", "sub"][..],
+        &["--cwd", "sub", "session", "resume", "01ABC"][..],
+        &["--cwd", "sub", "run", "-r=01ABC", "x"][..],
+        &["run", "-r", "01ABC", "--cwd", "sub", "x"][..],
+    ] {
+        let error = invoke(argv).unwrap_err();
+        assert!(
+            error.problem.contains("--cwd cannot be used"),
+            "{argv:?}: {}",
+            error.problem
+        );
+    }
+}
+
+#[test]
+fn an_agent_bash_call_cannot_name_a_folder_or_read_about_it() {
+    for argv in [
+        &["run", "--cwd", "sub", "x"][..],
+        &["run", "x", "--cwd=sub"][..],
+        &["--cwd", "sub", "session", "ls"][..],
+    ] {
+        let line = invoke(argv).unwrap();
+        let refusal = Access::AgentBash.denies_cwd(&line).expect("refused");
+        assert!(refusal.problem.contains("--cwd is not available"));
+        assert!(refusal.hint.starts_with("cd to that folder"), "{argv:?}");
+        assert!(Access::Human.denies_cwd(&line).is_none(), "{argv:?}");
+    }
+    // Words that only mention it are a task.
+    for argv in [
+        &["run", "--", "--cwd sub"][..],
+        &["run", "explain --cwd sub"][..],
+    ] {
+        let line = invoke(argv).unwrap();
+        assert!(Access::AgentBash.denies_cwd(&line).is_none(), "{argv:?}");
+    }
+    for topic in [HelpTopic::Root, HelpTopic::Run] {
+        assert!(!help(topic, Access::AgentBash).contains("--cwd"));
+    }
+    assert!(help(HelpTopic::Root, Access::Human).contains("--cwd <dir>"));
+    assert!(help(HelpTopic::Run, Access::Human).contains("--cwd <dir>"));
+}
+
+/// `servo -r "$ID"` with the variable unset asked for a session, not for the
+/// latest one.
+#[test]
+fn an_empty_session_is_not_the_latest_one() {
+    for argv in [
+        &["-r", ""][..],
+        &["-r="][..],
+        &["--resume= "][..],
+        &["session", "resume", ""][..],
+    ] {
+        let error = parse_args(argv).unwrap_err();
+        assert_eq!(error.problem, "the session to resume is empty", "{argv:?}");
+    }
+}
+
+#[test]
+fn an_agent_bash_call_cannot_resume_in_the_terminal_or_read_about_it() {
+    for argv in [&["-r"][..], &["--resume", "01ABC"][..], &["-r=x"][..]] {
+        let fail = Access::AgentBash
+            .denied(&invoke(argv).unwrap())
+            .expect("refused");
+        assert!(
+            fail.to_string()
+                .contains("not available from a bash tool call"),
+            "{argv:?}: {fail}"
+        );
+    }
+    let agent = help(HelpTopic::Root, Access::AgentBash);
+    assert!(!agent.contains("--resume"), "{agent}");
+    assert!(!agent.contains("--permissions"), "{agent}");
+    assert!(agent.contains("--version"), "{agent}");
+    let human = help(HelpTopic::Root, Access::Human);
+    assert!(human.contains("-r, --resume [<session>]"), "{human}");
 }
 
 #[test]
@@ -1479,7 +1895,7 @@ fn help_names_the_command_to_describe() {
 fn the_index_carries_no_command_options() {
     let index = help(HelpTopic::Root, Access::Human);
     assert!(index.contains("Commands:"));
-    for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
+    for flag in ["--json", "--no-stream", "--quiet", "--agent"] {
         assert!(!index.contains(flag), "root help mentions {flag}");
     }
     assert!(!index.contains("a small coding agent with one tool"));
@@ -1615,7 +2031,7 @@ fn a_value_that_is_not_text_is_refused_where_it_was_read() {
     assert_eq!(error.problem, "a sub-command has to be text");
 
     let error = parse_os(vec!["session".into(), "resume".into(), bad()]).unwrap_err();
-    assert_eq!(error.problem, "a session id has to be text");
+    assert_eq!(error.problem, "a session id or title has to be text");
 
     let error = parse_os(vec!["plugin".into(), bad()]).unwrap_err();
     assert_eq!(error.problem, "a sub-command has to be text");
@@ -1658,24 +2074,8 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, fork, rename, and inspect"
+        "the sub-commands are ls, resume, fork, move, rename, and inspect"
     );
-}
-
-#[test]
-fn resume_takes_one_session_id() {
-    assert_eq!(
-        parse_args(&["session", "resume", "01ABC"]).unwrap(),
-        Command::Session(SessionArgs::Resume {
-            id: Some("01ABC".to_owned())
-        })
-    );
-    assert_eq!(
-        parse_args(&["session", "resume"]).unwrap(),
-        Command::Session(SessionArgs::Resume { id: None })
-    );
-    let error = parse_args(&["session", "resume", "01ABC", "01DEF"]).unwrap_err();
-    assert_eq!(error.problem, "session resume takes one session id");
 }
 
 #[test]
@@ -2517,5 +2917,141 @@ fn a_limit_that_is_none_or_given_twice_is_refused() {
             refusal(&["run", flag, "1", flag, "2", "x"]),
             "a run has one limit of each kind"
         );
+    }
+}
+
+#[test]
+fn a_first_message_opens_the_terminal() {
+    let prompt = |argv: &[&str]| match parse_args(argv).unwrap() {
+        Command::Tui(args) | Command::Session(SessionArgs::Resume(args)) => args.prompt,
+        other => panic!("expected the terminal, got {other:?}"),
+    };
+    let said = Some("fix the test".to_owned());
+    for argv in [
+        &["-p", "fix the test"][..],
+        &["--prompt", "fix the test"][..],
+        &["--prompt=fix the test", "-m", "a/b"][..],
+        &["-r", "-p", "fix the test"][..],
+        &["-r", "01ABC", "--prompt=fix the test"][..],
+        &["session", "resume", "01ABC", "-p", "fix the test"][..],
+    ] {
+        assert_eq!(prompt(argv), said, "{argv:?}");
+    }
+    assert_eq!(prompt(&["-p", "/help"]), Some("/help".to_owned()));
+    assert_eq!(prompt(&["-p", "--cwd"]), Some("--cwd".to_owned()));
+    assert_eq!(prompt(&[]), None);
+}
+
+#[test]
+fn a_first_message_is_one_text_and_no_command_follows_it() {
+    for (argv, said) in [
+        (&["-p"][..], "--prompt takes the message"),
+        (&["-p", "  "][..], "--prompt takes the message"),
+        (&["--prompt="][..], "--prompt takes the message"),
+        (&["-p", "a", "--prompt", "b"][..], "one first message"),
+        (&["-p", "a", "run", "b"][..], "no command can follow it"),
+        (&["-p", "a", "b"][..], "no command can follow it"),
+    ] {
+        let error = parse_args(argv).unwrap_err();
+        assert!(error.problem.contains(said), "{argv:?}: {}", error.problem);
+    }
+    assert!(parse_args(&["run", "-p", "a"]).is_err());
+    assert!(!help(HelpTopic::Root, Access::AgentBash).contains("--prompt"));
+    assert!(help(HelpTopic::Root, Access::Human).contains("-p, --prompt <text>"));
+}
+
+#[test]
+fn a_time_limit_is_a_whole_number_with_a_unit() {
+    for (typed, seconds) in [("1s", 1), ("90s", 90), ("30m", 1800), ("2h", 7200)] {
+        let limit = run_of(&["run", "--max-time", typed, "do it"])
+            .max_time
+            .expect("a limit");
+        assert_eq!(limit.after.as_secs(), seconds, "{typed}");
+        assert_eq!(limit.typed, typed);
+    }
+    assert!(
+        run_of(&["run", "--max-time=5m", "do it"])
+            .max_time
+            .is_some()
+    );
+    assert_eq!(run_of(&["run", "do it"]).max_time, None);
+}
+
+#[test]
+fn a_time_limit_in_any_other_form_is_refused() {
+    for typed in [
+        "90",
+        "0s",
+        "0h",
+        "1.5h",
+        "-1s",
+        "+5s",
+        "1d",
+        "m",
+        "",
+        "1h30m",
+        "5S",
+        "9999999999999999999h",
+    ] {
+        let fail = parse_args(&["run", "--max-time", typed, "do it"]).unwrap_err();
+        assert!(
+            fail.message().contains("is not a time of at least 1s"),
+            "{typed}: {}",
+            fail.message()
+        );
+    }
+    let twice = ["run", "--max-time", "1m", "--max-time", "2m", "do it"];
+    let fail = parse_args(&twice).unwrap_err();
+    assert!(fail.message().contains("only once"), "{}", fail.message());
+    let fail = parse_args(&["run", "do it", "--max-time"]).unwrap_err();
+    assert!(
+        fail.message().contains("takes a time"),
+        "{}",
+        fail.message()
+    );
+}
+
+#[test]
+fn usage_of_a_project_is_not_usage_of_a_session() {
+    for argv in [&["usage", "--here"][..], &["usage", "--here", "--json"][..]] {
+        assert!(
+            matches!(
+                parse_args(argv).unwrap(),
+                Command::Usage(UsageArgs { here: true, .. })
+            ),
+            "{argv:?}"
+        );
+    }
+    let fail = parse_args(&["usage", "--here", "--session", "01A"]).unwrap_err();
+    assert!(
+        fail.message().contains("pass one of them"),
+        "{}",
+        fail.message()
+    );
+}
+
+#[test]
+fn mcp_enable_and_disable_take_a_name_and_a_scope() {
+    let switch = |name: &str, scope, disabled| {
+        Command::Mcp(McpArgs::Switch {
+            name: name.to_owned(),
+            scope,
+            disabled,
+        })
+    };
+    assert_eq!(
+        parse_args(&["mcp", "disable", "github"]).unwrap(),
+        switch("github", ConfigScope::User, true)
+    );
+    assert_eq!(
+        parse_args(&["mcp", "enable", "github", "--scope", "project"]).unwrap(),
+        switch("github", ConfigScope::Project, false)
+    );
+    for argv in [
+        &["mcp", "disable"][..],
+        &["mcp", "enable", "a", "b"][..],
+        &["mcp", "disable", "a", "--scope", "global"][..],
+    ] {
+        assert!(parse_args(argv).is_err(), "{argv:?}");
     }
 }

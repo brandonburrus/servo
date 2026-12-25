@@ -543,3 +543,31 @@ proptest! {
         prop_assert!(rendered.contains(&block));
     }
 }
+
+/// What was shown before a move is shown again: the same path is another file now.
+#[test]
+fn a_moved_session_counts_only_what_was_shown_since() {
+    let dir = tempfile::tempdir().expect("a workspace");
+    for name in ["before.md", "after.md"] {
+        std::fs::write(dir.path().join(name), "text").expect("a file");
+    }
+    let shown = |name: &str| {
+        let data = serde_json::json!({ "paths": [name] });
+        annotated("out", vec![record("context_files", "attached", data)])
+    };
+    let moved = Message::Developer {
+        content: format!("{} from /a to /b.", servo_agent_sdk::FOLDER_MOVED_NOTE),
+    };
+    let other = Message::Developer {
+        content: "a job finished".to_owned(),
+    };
+
+    assert_eq!(
+        attached_in(&[shown("before.md"), other], dir.path()),
+        HashSet::from([dir.path().join("before.md")])
+    );
+    assert_eq!(
+        attached_in(&[shown("before.md"), moved, shown("after.md")], dir.path()),
+        HashSet::from([dir.path().join("after.md")])
+    );
+}

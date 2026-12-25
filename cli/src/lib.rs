@@ -22,6 +22,7 @@ mod logging;
 mod manager;
 mod mcp;
 mod out;
+mod permissions_cmd;
 mod plan;
 mod plugins;
 mod refused;
@@ -29,6 +30,7 @@ mod relay;
 mod run;
 mod sandbox;
 mod secrets;
+mod servo_paths;
 mod sessions;
 mod shim;
 mod sink;
@@ -42,6 +44,7 @@ mod usage;
 mod verbs;
 mod version;
 mod worktree;
+mod worktree_cmd;
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -50,11 +53,14 @@ use std::time::Duration;
 
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
 use servo_agent_sdk::{
-    ConfigAdmin, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
+    ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
     ResumeTarget, SessionControl, SessionSurfaces, Sessions, WorktreeAdmin,
 };
 
-use args::{Access, Command, Fail, InspectArgs, PluginArgs, RunArgs, SandboxArgs, SessionArgs};
+use args::{
+    Access, Command, Fail, InspectArgs, PluginArgs, Reopen, RunArgs, SandboxArgs, SessionArgs,
+    TerminalArgs,
+};
 use verbs::{Load, Needs, Verb};
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
@@ -87,7 +93,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
         return usage(fail);
     }
-    let invocation = match args::parse_invocation(raw_args) {
+    let mut invocation = match args::parse_invocation(raw_args) {
         Ok(invocation) => invocation,
         Err(fail) => return usage(fail),
     };
@@ -96,6 +102,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if let Some(fail) = access
         .denied(&invocation)
         .or_else(|| access.denies_overrides(&invocation.overrides))
+        .or_else(|| access.denies_cwd(&invocation))
         .or_else(|| access.denies_env_overrides(&invocation.command))
     {
         return usage(fail);
@@ -107,10 +114,15 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if needs.writes_config && !invocation.overrides.is_empty() {
         return usage(verbs::overrides_refused());
     }
+    // Before anything reads the folder: config, trust, and the session lookup.
+    if let Err(fail) = invocation.enter() {
+        return usage(fail);
+    }
     let args::Invocation {
         overrides,
         command,
         verb,
+        ..
     } = invocation;
     match command {
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
@@ -135,18 +147,21 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Tui { permissions } => surface(
+        Command::Tui(terminal) => surface(
             "tui",
-            started(None),
+            terminal,
             Fail::new(
                 "the terminal frontend is not in this build",
                 "use servo run <task> for a headless run",
             ),
             needs,
             overrides,
-            permissions,
         ),
         Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Session(SessionArgs::Move { id, dir }) => match sessions::moving::run(&id, &dir) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -160,16 +175,15 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Session(SessionArgs::Resume { id }) => surface(
+        Command::Session(SessionArgs::Resume(terminal)) => surface(
             "tui",
-            started(Some(ResumeTarget::from_arg(id.as_deref()))),
+            terminal,
             Fail::new(
                 "session resume needs the terminal frontend",
                 "use servo run --resume to continue a session headlessly",
             ),
             needs,
             overrides,
-            None,
         ),
         Command::Secret(secret_args) => match secrets::run(secret_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
@@ -179,6 +193,18 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Worktree(worktree_args) => {
+            match worktree_cmd::run(worktree_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Permissions(permissions_args) => {
+            match permissions_cmd::run(permissions_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Sandbox(SandboxArgs::Status { json }) => {
             match sandbox::status(json, verb, &overrides) {
                 Ok(code) => ExitCode::from(code),
@@ -268,8 +294,21 @@ fn run_task(
 /// fills in what the person set, and what the workspace changes about it comes with the
 /// answer to [`SessionControl::startup`]: a resume of another project's session is shown
 /// as that project has it, and which project that is takes a look at the store.
-fn started(resume: Option<ResumeTarget>) -> FrontendStart {
-    FrontendStart::default().with_resume(resume)
+///
+/// Words that name a session are looked up here, before anything is drawn: that reads
+/// the session store and nothing of the project, and a refusal prints like any other.
+fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
+    let resume = match &terminal.resume {
+        None => None,
+        Some(Reopen::Latest) => Some(ResumeTarget::Latest),
+        Some(Reopen::Named(words)) => Some(ResumeTarget::Id(sessions::find(words)?.to_string())),
+    };
+    Ok(FrontendStart::default()
+        .with_resume(resume)
+        .with_model(terminal.model.clone())
+        .with_effort(terminal.effort.clone())
+        .with_worktree(terminal.worktree.clone())
+        .with_prompt(terminal.prompt.clone()))
 }
 
 /// One plugin command, run the way a shim would run it.
@@ -406,12 +445,18 @@ fn frontend_for(
 /// terminal frontend starts it with no change here.
 fn surface(
     id: &str,
-    mut start: FrontendStart,
+    terminal: TerminalArgs,
     absent: Fail,
     needs: Needs,
     overrides: Vec<ConfigOverride>,
-    permissions: Option<servo_agent_sdk::PermissionMode>,
 ) -> ExitCode {
+    let mut start = match started(&terminal) {
+        Ok(start) => start,
+        Err(fail) => {
+            unsaved::sweep();
+            return usage(fail);
+        }
+    };
     let found = frontend_for(id, absent, needs, &overrides)
         .and_then(|(chosen, tui)| Ok((chosen, tui, runtime(needs)?)));
     let (chosen, tui, runtime) = match found {
@@ -445,15 +490,23 @@ fn surface(
             overrides,
         )
         .permitting(assemble::StartPermissions {
-            mode: permissions,
+            mode: terminal.permissions,
             ..assemble::StartPermissions::default()
         }),
     );
     match attend(runtime, &manager, chosen.frontend.as_ref(), start) {
         Ok(code) => ExitCode::from(code),
+        // What an option asked for can be refused only once the session opens, and
+        // that refusal has its own hint.
         Err(error) => match manager.unsettled_by(&error) {
             Some(fail) => usage(fail),
-            None => missing(&error.to_string(), "the session could not be started"),
+            None => {
+                let said = match error {
+                    Error::Invalid(refused) => refused,
+                    other => other.to_string(),
+                };
+                usage(Fail::read(&said, "the session could not be started"))
+            }
         },
     }
 }

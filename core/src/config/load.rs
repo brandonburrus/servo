@@ -168,6 +168,12 @@ pub fn load_sandbox_config(sources: &Sources) -> Result<SandboxSetup, ConfigErro
     Ok(LoadedConfig::read(sources)?.sandbox_setup())
 }
 
+/// Read and validate every setting, and answer the permission ones, without a
+/// model.
+pub fn load_permissions_config(sources: &Sources) -> Result<PermissionsConfig, ConfigError> {
+    Ok(LoadedConfig::read(sources)?.permissions())
+}
+
 /// Whether `cwd` sits inside a repository, identified by a `.git` entry at it
 /// or an ancestor.
 pub fn in_repository(cwd: &Path) -> bool {
