@@ -31,6 +31,7 @@ mod fold;
 mod fork;
 mod hash;
 mod hooks;
+pub mod host;
 mod id;
 mod inspect;
 mod logging;

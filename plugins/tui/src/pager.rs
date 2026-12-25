@@ -29,7 +29,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Page, PageContent, PageDetail, PagePart};
+use servo_agent_sdk::{Page, PageContent, PageDetail, PagePart, is_invisible};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::list;
@@ -820,51 +820,13 @@ fn clusters(line: &str) -> impl Iterator<Item = &str> {
 fn spell(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        if ch != '\n' && ch != '\t' && (ch.is_control() || invisible(ch)) {
+        if ch != '\n' && ch != '\t' && (ch.is_control() || is_invisible(ch)) {
             let _ = write!(out, "\\u{{{:x}}}", ch as u32);
         } else {
             out.push(ch);
         }
     }
     out
-}
-
-/// Whether a character has no glyph of its own, so that drawing it hides it: the format
-/// characters of Unicode (`Cf`: bidirectional marks and overrides, zero-width and joiner
-/// characters, word joiners, soft hyphens, tag characters) and the line and paragraph
-/// separators.
-///
-/// A page that says it shows text exactly as given cannot let a reader audit a prompt
-/// or a record while a tag character spells out an instruction in nothing at all, or
-/// a bidirectional override reorders what is read. The one exception is the zero-width
-/// joiner, which an emoji sequence is made of and which is drawn, as part of the emoji,
-/// by the terminal that has one.
-fn invisible(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{ad}'
-            | '\u{600}'..='\u{605}'
-            | '\u{61c}'
-            | '\u{6dd}'
-            | '\u{70f}'
-            | '\u{890}'..='\u{891}'
-            | '\u{8e2}'
-            | '\u{180e}'
-            | '\u{200b}'..='\u{200c}'
-            | '\u{200e}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{110bd}'
-            | '\u{110cd}'
-            | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0001}'
-            | '\u{e0020}'..='\u{e007f}'
-    )
 }
 
 /// A part with everything a terminal would act on spelled out, its marker too.

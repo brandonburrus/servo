@@ -70,3 +70,28 @@ fn display_safe_removes_bidi_formatting_too() {
     let text = "a\u{202e}b\u{2066}c\u{1b}[31md\u{2069}e\u{202a}f\u{2067}g\u{202b}h\u{2068}i\u{202c}j\u{202d}k";
     assert_eq!(super::display_safe(text), "abcdefghijk");
 }
+
+#[test]
+fn a_character_without_a_glyph_is_invisible() {
+    for hidden in [
+        '\u{ad}',
+        '\u{61c}',
+        '\u{200b}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{2069}',
+        '\u{feff}',
+        '\u{e0049}',
+    ] {
+        assert!(super::is_invisible(hidden), "{hidden:?}");
+    }
+}
+
+#[test]
+fn letters_marks_and_the_joiner_of_an_emoji_are_visible() {
+    for drawn in ['a', ' ', 'é', '\u{301}', '日', '🙂', '\u{200d}', '\u{fe0f}'] {
+        assert!(!super::is_invisible(drawn), "{drawn:?}");
+    }
+}

@@ -1,0 +1,614 @@
+use std::fs;
+use std::io::Write as _;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use nix::fcntl::FlockArg;
+
+use super::*;
+use crate::host::record::tests::record;
+use crate::host::{HostState, NewsKind, closes_on_exec};
+
+struct Home {
+    dir: tempfile::TempDir,
+    files: HostFiles,
+}
+
+impl Home {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let files = HostFiles::new(dir.path());
+        Self { dir, files }
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.dir.path().join("run/hosts")
+    }
+
+    fn path(&self, session: &str) -> PathBuf {
+        self.folder().join(format!("{session}.json"))
+    }
+
+    fn find(&self, session: &str) -> Option<HostRecord> {
+        self.files.find(&SessionId::from(session)).expect("a look")
+    }
+
+    /// The names of everything in the folder, sorted.
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.folder())
+            .expect("list")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .into_string()
+                    .expect("text")
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A file named `name` with `content` in it, locked as a running host's is.
+    fn held(&self, name: &str, content: &str) -> Flock<File> {
+        fs::create_dir_all(self.folder()).expect("folder");
+        let mut file = File::create(self.folder().join(name)).expect("create");
+        file.write_all(content.as_bytes()).expect("write");
+        Flock::lock(file, FlockArg::LockExclusiveNonblock).expect("lock")
+    }
+}
+
+fn mode(path: &Path) -> u32 {
+    let there = fs::symlink_metadata(path).expect("it is there");
+    there.permissions().mode() & 0o777
+}
+
+#[test]
+fn a_published_host_is_found_as_it_described_itself() {
+    let home = Home::new();
+    let host = HostRecord {
+        state: HostState::Working,
+        line: Some("Building the docs".to_owned()),
+        ..record("01JF")
+    };
+
+    let _file = home.files.publish(&host).expect("published");
+
+    assert_eq!(home.find("01JF"), Some(host));
+    assert_eq!(home.names(), ["01JF.json"]);
+}
+
+#[test]
+fn a_host_file_and_its_folder_are_the_owners_alone() {
+    let home = Home::new();
+
+    let mut file = home.files.publish(&record("01JF")).expect("published");
+    assert_eq!(mode(&home.path("01JF")), 0o600);
+
+    file.update(&record("01JF")).expect("updated");
+    assert_eq!(mode(&home.path("01JF")), 0o600);
+    assert_eq!(mode(&home.folder()), 0o700);
+}
+
+#[test]
+fn a_session_without_a_host_file_has_no_host() {
+    let home = Home::new();
+    assert_eq!(home.find("01JF"), None, "nothing was ever published");
+
+    let _other = home.files.publish(&record("01JG")).expect("published");
+    assert_eq!(home.find("01JF"), None);
+}
+
+#[test]
+fn an_id_that_is_no_plain_name_reaches_no_file() {
+    let home = Home::new();
+    for id in ["", ".", "..", ".hidden", "a/b", "../01JF", "a.b", "a\0b"] {
+        let session = SessionId::from(id);
+
+        let looked = home.files.find(&session);
+        let published = home.files.publish(&record(id)).map(|_| ());
+
+        assert!(matches!(&looked, Err(HostError::InvalidId(named)) if *named == session));
+        assert!(matches!(&published, Err(HostError::InvalidId(named)) if *named == session));
+    }
+    assert!(!home.folder().exists());
+}
+
+#[test]
+fn a_host_that_crashed_is_not_running_and_leaves_its_file() {
+    let home = Home::new();
+    let file = home.files.publish(&record("01JF")).expect("published");
+
+    drop(file);
+
+    assert_eq!(home.find("01JF"), None);
+    assert_eq!(home.names(), ["01JF.json"], "a look removes nothing");
+}
+
+#[test]
+fn an_update_takes_the_place_of_what_was_said_before() {
+    let home = Home::new();
+    let mut file = home.files.publish(&record("01JF")).expect("published");
+    let asking = HostRecord {
+        state: HostState::NeedsYou,
+        news: Some(crate::host::HostNews {
+            at: "2026-12-24T16:20:11Z".to_owned(),
+            kind: NewsKind::NeedsYou,
+            line: "Needs you: permission".to_owned(),
+        }),
+        ..record("01JF")
+    };
+
+    file.update(&asking).expect("updated");
+
+    assert_eq!(home.find("01JF"), Some(asking));
+    assert_eq!(home.names(), ["01JF.json"]);
+    drop(file);
+    assert_eq!(home.find("01JF"), None, "the lock went with the host");
+}
+
+/// A command can outlive the host that started it. With the lock in its hands, the host
+/// would go on to look alive.
+#[test]
+fn no_program_that_a_host_starts_gets_hold_of_its_file() {
+    let home = Home::new();
+    let temp = durable::open_new(&home.dir.path().join("temporary")).expect("open");
+    assert!(closes_on_exec(&temp), "from the moment it is opened");
+
+    let mut file = home.files.publish(&record("01JF")).expect("published");
+    assert!(closes_on_exec(&file.lock));
+
+    file.update(&record("01JF")).expect("updated");
+    assert!(closes_on_exec(&file.lock), "an update makes another file");
+}
+
+#[test]
+fn an_update_that_fails_leaves_the_host_as_it_was() {
+    let home = Home::new();
+    let mut file = home.files.publish(&record("01JF")).expect("published");
+    // A folder cannot be replaced by a file, whoever runs this.
+    fs::remove_file(home.path("01JF")).expect("remove");
+    fs::create_dir(home.path("01JF")).expect("a folder in its place");
+
+    let refused = file.update(&record("01JF"));
+
+    assert!(matches!(refused, Err(HostError::Io { .. })), "{refused:?}");
+    assert_eq!(home.names(), ["01JF.json"], "no temporary file is left");
+    fs::remove_dir(home.path("01JF")).expect("remove");
+    file.update(&record("01JF")).expect("it can go on");
+    assert_eq!(home.find("01JF"), Some(record("01JF")));
+}
+
+#[test]
+fn an_update_cannot_speak_for_another_session() {
+    let home = Home::new();
+    let mut file = home.files.publish(&record("01JF")).expect("published");
+
+    let refused = file.update(&record("01JG"));
+
+    assert!(
+        matches!(&refused, Err(HostError::OtherSession { session, .. }) if session.as_str() == "01JG"),
+        "{refused:?}"
+    );
+    assert_eq!(home.find("01JF"), Some(record("01JF")));
+    assert_eq!(home.names(), ["01JF.json"]);
+}
+
+#[test]
+fn a_host_that_removes_its_file_is_gone_without_a_trace() {
+    let home = Home::new();
+    let file = home.files.publish(&record("01JF")).expect("published");
+
+    file.remove().expect("removed");
+
+    assert_eq!(home.find("01JF"), None);
+    assert!(home.names().is_empty());
+}
+
+#[test]
+fn the_next_host_replaces_the_file_of_one_that_crashed() {
+    let home = Home::new();
+    drop(home.files.publish(&record("01JF")).expect("published"));
+    let next = HostRecord {
+        pid: 5,
+        ..record("01JF")
+    };
+
+    let _file = home.files.publish(&next).expect("published again");
+
+    assert_eq!(home.find("01JF"), Some(next));
+    assert_eq!(home.names(), ["01JF.json"]);
+}
+
+/// The kernel frees the locks of a process that dies one after another, so the session's
+/// can be free, and taken by the next host, a moment before the one on its file.
+#[test]
+fn a_host_can_publish_while_the_last_one_is_still_going() {
+    let home = Home::new();
+    let last = home.files.publish(&record("01JF")).expect("published");
+    let next = HostRecord {
+        pid: 5,
+        ..record("01JF")
+    };
+
+    let _file = home.files.publish(&next).expect("published over it");
+
+    // Neither the end of the last one nor its goodbye takes the file of the next.
+    last.remove().expect("nothing of its own is left to remove");
+    assert_eq!(home.find("01JF"), Some(next));
+}
+
+#[test]
+fn a_removal_is_no_error_when_the_file_is_gone_already() {
+    let home = Home::new();
+    let file = home.files.publish(&record("01JF")).expect("published");
+    fs::remove_file(home.path("01JF")).expect("remove");
+
+    file.remove().expect("there is nothing to do");
+}
+
+#[test]
+fn a_running_host_that_cannot_be_understood_is_not_taken_for_none() {
+    let home = Home::new();
+    let _bad = home.held("01JA.json", "{\"schema\":1");
+    let _newer = home.held("01JB.json", r#"{"schema":7,"session":7}"#);
+    let other = String::from_utf8(record("01JF").encode().expect("encodes")).expect("text");
+    let _other = home.held("01JC.json", &other);
+
+    let bad = home.files.find(&SessionId::from("01JA"));
+    let newer = home.files.find(&SessionId::from("01JB"));
+    let other = home.files.find(&SessionId::from("01JC"));
+
+    assert!(
+        matches!(&bad, Err(HostError::Unreadable { path, .. }) if *path == home.path("01JA")),
+        "{bad:?}"
+    );
+    assert!(
+        matches!(&newer, Err(HostError::Newer { path, schema: 7 }) if *path == home.path("01JB")),
+        "{newer:?}"
+    );
+    assert!(
+        matches!(&other, Err(HostError::OtherSession { path, session })
+            if *path == home.path("01JC") && session.as_str() == "01JF"),
+        "{other:?}"
+    );
+}
+
+#[test]
+fn a_host_file_that_may_not_be_opened_is_not_taken_for_none() {
+    let home = Home::new();
+    let _file = home.files.publish(&record("01JF")).expect("published");
+    let closed = fs::Permissions::from_mode(0o000);
+    fs::set_permissions(home.path("01JF"), closed).expect("close it");
+    if File::open(home.path("01JF")).is_ok() {
+        return; // Root may open everything.
+    }
+
+    let looked = home.files.find(&SessionId::from("01JF"));
+
+    assert!(
+        matches!(&looked, Err(HostError::Io { path, .. }) if *path == home.path("01JF")),
+        "{looked:?}"
+    );
+}
+
+#[test]
+fn a_file_nobody_holds_is_no_host_whatever_it_says() {
+    let home = Home::new();
+    fs::create_dir_all(home.path("01JC")).expect("a folder in place of one");
+    assert_eq!(home.find("01JC"), None);
+    drop(home.held("01JA.json", "{\"schema\":1"));
+    drop(home.held("01JB.json", r#"{"schema":7,"session":7}"#));
+
+    assert_eq!(home.find("01JA"), None);
+    assert_eq!(home.find("01JB"), None);
+}
+
+#[test]
+fn a_link_in_place_of_a_host_file_is_not_followed() {
+    let home = Home::new();
+    let text = String::from_utf8(record("01JF").encode().expect("encodes")).expect("text");
+    let _held = home.held("elsewhere", &text);
+    symlink(home.folder().join("elsewhere"), home.path("01JF")).expect("link");
+
+    assert_eq!(home.find("01JF"), None);
+
+    // The next host of the session puts its own file there, not where the link leads.
+    let _file = home.files.publish(&record("01JF")).expect("published");
+    assert!(
+        fs::symlink_metadata(home.path("01JF"))
+            .expect("there")
+            .is_file()
+    );
+    assert_eq!(home.find("01JF"), Some(record("01JF")));
+}
+
+#[test]
+fn a_link_in_place_of_the_folder_is_refused() {
+    let home = Home::new();
+    let elsewhere = home.dir.path().join("elsewhere");
+    fs::create_dir(&elsewhere).expect("create");
+    // Named as a leftover, but not in a folder of this home.
+    let theirs = elsewhere.join(".01JA.json.77.0.tmp");
+    fs::write(&theirs, "").expect("write");
+    fs::create_dir(home.dir.path().join("run")).expect("create");
+    symlink(&elsewhere, home.folder()).expect("link");
+
+    let refused = home.files.publish(&record("01JF"));
+
+    assert!(matches!(&refused, Err(HostError::Io { path, .. }) if *path == home.folder()));
+    assert!(theirs.exists());
+    assert_eq!(fs::read_dir(&elsewhere).expect("list").count(), 1);
+}
+
+/// How long a race is run: long enough for thousands of looks, and a bound that does not
+/// depend on how busy the machine is.
+const RACE: Duration = Duration::from_millis(1500);
+
+#[test]
+fn no_look_during_an_update_misses_the_host_or_sees_half_of_it() {
+    const READERS: usize = 3;
+    let home = Home::new();
+    // The number of agents says how long the line is, so a mix of two updates shows.
+    let step = |agents: u32| HostRecord {
+        agents,
+        line: Some("n".repeat(agents as usize)),
+        ..record("01JF")
+    };
+    let mut file = home.files.publish(&step(1)).expect("published");
+    let start = Barrier::new(READERS + 1);
+    let done = AtomicBool::new(false);
+
+    let (looks, updates) = thread::scope(|scope| {
+        let readers: Vec<_> = (0..READERS)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    let mut looks = 0;
+                    while !done.load(Ordering::Relaxed) {
+                        let host = home.find("01JF").expect("the host is running");
+                        assert_eq!(host, step(host.agents));
+                        looks += 1;
+                    }
+                    looks
+                })
+            })
+            .collect();
+        start.wait();
+        let end = Instant::now() + RACE;
+        let mut updates = 0;
+        while Instant::now() < end {
+            file.update(&step(1 + updates % 150)).expect("updated");
+            updates += 1;
+        }
+        done.store(true, Ordering::Relaxed);
+        let looks: u32 = readers
+            .into_iter()
+            .map(|reader| reader.join().expect("every look found it"))
+            .sum();
+        (looks, updates)
+    });
+
+    assert!(looks > 0 && updates > 0, "{looks} looks, {updates} updates");
+    assert_eq!(home.names(), ["01JF.json"]);
+}
+
+#[test]
+fn a_list_has_every_running_host_by_session_and_no_other() {
+    let home = Home::new();
+    let _second = home.files.publish(&record("01JG")).expect("published");
+    let _first = home.files.publish(&record("01JF")).expect("published");
+    drop(home.files.publish(&record("01JA")).expect("published"));
+
+    let list = home.files.list().expect("listed");
+
+    assert_eq!(list.hosts, [record("01JF"), record("01JG")]);
+    assert!(list.unreadable.is_empty(), "{:?}", list.unreadable);
+}
+
+#[test]
+fn a_list_of_a_home_without_hosts_is_empty() {
+    let home = Home::new();
+
+    let list = home.files.list().expect("listed");
+
+    assert!(list.hosts.is_empty() && list.unreadable.is_empty());
+    assert!(!home.folder().exists(), "a look makes nothing");
+}
+
+#[test]
+fn a_list_goes_on_past_a_file_it_cannot_read_and_names_its_session() {
+    let home = Home::new();
+    let _bad = home.held("01JA.json", "half of");
+    let _newer = home.held("01JB.json", r#"{"schema":2}"#);
+    let _good = home.files.publish(&record("01JF")).expect("published");
+
+    let list = home.files.list().expect("listed");
+
+    assert_eq!(list.hosts, [record("01JF")]);
+    let unreadable: Vec<&str> = list.unreadable.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(unreadable, ["01JA", "01JB"]);
+    assert!(matches!(list.unreadable[0].1, HostError::Unreadable { .. }));
+    assert!(matches!(
+        list.unreadable[1].1,
+        HostError::Newer { schema: 2, .. }
+    ));
+}
+
+#[test]
+fn a_list_takes_only_what_is_named_as_a_host_file_for_one() {
+    let home = Home::new();
+    let text = String::from_utf8(record("01JF").encode().expect("encodes")).expect("text");
+    let _strangers = [
+        ".01JF.json.77.0.tmp",
+        "01JF",
+        "01JF.json.bak",
+        "01 JF.json",
+        ".json",
+    ]
+    .map(|name| home.held(name, &text));
+
+    let list = home.files.list().expect("listed");
+
+    assert!(list.hosts.is_empty(), "{:?}", list.hosts);
+    assert!(list.unreadable.is_empty(), "{:?}", list.unreadable);
+}
+
+#[test]
+fn a_list_of_a_folder_that_is_none_is_an_error() {
+    let home = Home::new();
+    fs::create_dir(home.dir.path().join("run")).expect("create");
+    fs::write(home.folder(), "").expect("a file in its place");
+
+    let refused = home.files.list();
+
+    assert!(
+        matches!(&refused, Err(HostError::Io { path, .. }) if *path == home.folder()),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_host_that_starts_clears_what_crashed_writers_left() {
+    let home = Home::new();
+    drop(home.held(".01JA.json.77.0.tmp", "half of"));
+    drop(home.held(".01JF.json.78.12.tmp", ""));
+    drop(home.held("01JA.json", "half of"));
+    // Another host is just writing this one.
+    let _writing = home.held(".01JB.json.79.3.tmp", "half of");
+    let strangers = [".notes.tmp", ".01JF.json.x.1.tmp", "01JA.json.77.0.tmp"];
+    for name in strangers {
+        drop(home.held(name, ""));
+    }
+
+    let _file = home.files.publish(&record("01JF")).expect("published");
+
+    let mut kept = vec![".01JB.json.79.3.tmp", "01JA.json", "01JF.json"];
+    kept.extend(strangers);
+    kept.sort_unstable();
+    assert_eq!(home.names(), kept);
+}
+
+#[test]
+fn a_name_that_a_crashed_process_with_the_same_number_used_is_passed_over() {
+    let home = Home::new();
+    let used = [0, 1, 2].map(|serial| {
+        let name = format!(".01JF.json.{}.{serial}.tmp", std::process::id());
+        home.held(&name, "half of")
+    });
+
+    let _file = home.files.publish(&record("01JF")).expect("published");
+
+    assert_eq!(home.find("01JF"), Some(record("01JF")));
+    assert_eq!(home.names().len(), used.len() + 1);
+}
+
+/// Two hosts that start clear the same leftover, and a lock that kept the other one out
+/// would keep a reader out as well.
+#[test]
+fn a_leftover_that_another_host_is_just_clearing_is_no_hindrance() {
+    let home = Home::new();
+    let name = ".01JA.json.77.0.tmp";
+    drop(home.held(name, "half of"));
+    let leftover = File::open(home.folder().join(name)).expect("open");
+    let _clearing = Flock::lock(leftover, FlockArg::LockSharedNonblock).expect("lock");
+
+    let _file = home.files.publish(&record("01JF")).expect("published");
+
+    assert_eq!(home.names(), ["01JF.json"]);
+}
+
+/// A host clears leftovers as it starts, and must not take what another one is writing for
+/// one, in the moment before that one is locked. Nor may it hold that file when it has got
+/// its name and its host is gone, or a reader takes the host for a running one.
+#[test]
+fn hosts_that_start_together_do_not_disturb_each_other() {
+    const HOSTS: usize = 4;
+    let home = Home::new();
+    let start = Barrier::new(HOSTS);
+
+    let starts: u32 = thread::scope(|scope| {
+        let hosts: Vec<_> = (0..HOSTS)
+            .map(|number| {
+                let (home, start) = (&home, &start);
+                scope.spawn(move || {
+                    let session = format!("01J{number}");
+                    let host = record(&session);
+                    let mut starts = 0;
+                    start.wait();
+                    let end = Instant::now() + RACE;
+                    while Instant::now() < end {
+                        let mut file = home.files.publish(&host).expect("published");
+                        if starts % 4 == 0 {
+                            file.update(&host).expect("updated");
+                            assert_eq!(home.find(&session).as_ref(), Some(&host));
+                            file.remove().expect("removed");
+                        } else {
+                            drop(file); // As the end of its process does.
+                        }
+                        assert_eq!(home.find(&session), None, "it is gone");
+                        starts += 1;
+                    }
+                    let last = home.files.publish(&host).expect("published");
+                    last.remove().expect("removed");
+                    starts
+                })
+            })
+            .collect();
+        hosts
+            .into_iter()
+            .map(|host| host.join().expect("no start failed"))
+            .sum()
+    });
+
+    assert!(starts > 0);
+    assert!(home.names().is_empty(), "{:?}", home.names());
+}
+
+#[test]
+fn an_error_says_which_file_and_what_is_wrong_with_it() {
+    let home = Home::new();
+    let _newer = home.held("01JB.json", r#"{"schema":7}"#);
+    let _bad = home.held("01JA.json", "");
+    let said = |session: &str| {
+        let error = home
+            .files
+            .find(&SessionId::from(session))
+            .expect_err("fails");
+        error.to_string()
+    };
+
+    let path = home.path("01JB");
+    assert_eq!(
+        said("01JB"),
+        format!(
+            "{} was written by a newer Servo, in format 7; this one reads up to format 1",
+            path.display()
+        )
+    );
+    assert!(said("01JA").starts_with(&format!("{}: ", home.path("01JA").display())));
+    assert_eq!(said("../x"), "\"../x\" is not a session id");
+
+    let mut file = home.files.publish(&record("01JF")).expect("published");
+    let other = file.update(&record("01JG")).expect_err("fails");
+    assert_eq!(
+        other.to_string(),
+        format!(
+            "{} and session 01JG do not belong together",
+            home.path("01JF").display()
+        )
+    );
+
+    fs::remove_file(home.path("01JF")).expect("remove");
+    fs::create_dir(home.path("01JF")).expect("a folder in its place");
+    let failed = file.update(&record("01JF")).expect_err("fails");
+    let source = std::error::Error::source(&failed).expect("the cause");
+    assert_eq!(
+        failed.to_string(),
+        format!("{}: {source}", home.path("01JF").display())
+    );
+    assert!(std::error::Error::source(&other).is_none());
+}

@@ -65,7 +65,7 @@ pub(super) fn held_by(id: &SessionId, path: &Path, file: File) -> Result<Option<
 }
 
 /// Whether `file` is the file at `path`, or `None` when nothing is there.
-fn is_at(file: &File, path: &Path) -> io::Result<Option<bool>> {
+pub(crate) fn is_at(file: &File, path: &Path) -> io::Result<Option<bool>> {
     use std::os::unix::fs::MetadataExt as _;
 
     let opened = file.metadata()?;
