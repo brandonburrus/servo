@@ -1215,11 +1215,16 @@ async fn an_unsent_message_that_is_interrupted_is_not_sent_again() {
     desk.draft_is("").await;
 }
 
-/// The prompt has no way to hold a file, and one that is gone without a word is taken for sent.
+/// A message `says` with one file that is in the way of nothing.
+fn with_a_file(says: &str) -> Input {
+    Input::new(says).with_attachments(vec![Attachment::new("plan.pdf", vec![1])])
+}
+
+/// They are no part of its words, so the field says that it holds them, and they go with what
+/// is sent from it next.
 #[tokio::test(start_paused = true)]
-async fn a_message_that_is_refused_after_all_says_that_its_files_are_gone() {
-    let files = vec![Attachment::new("plan.pdf", vec![1])];
-    let (desk, session) = over(vec![Input::new("read this").with_attachments(files)]).await;
+async fn a_message_that_is_refused_after_all_comes_back_with_its_files() {
+    let (desk, session) = over(vec![with_a_file("read this")]).await;
     session.sits_on("read this now");
     desk.writes("a draft");
     edits_first(&desk);
@@ -1229,8 +1234,37 @@ async fn a_message_that_is_refused_after_all_says_that_its_files_are_gone() {
     stops(&desk, &session).await;
     session.answers("read this now", Err(interrupted()));
     desk.draft_is("read this now\na draft").await;
+    desk.shows("╭─ Message with 1 file ─").await;
+    assert_eq!(
+        said(&desk),
+        ["1 message was not sent because you asked to stop; it is back in the prompt"]
+    );
+
+    desk.sends(" of mine");
+    desk.until("the message", |desk| {
+        desk.host.took() == ["read this now\na draft of mine"]
+    })
+    .await;
+    assert_eq!(*session.files.lock().expect("not poisoned"), ["plan.pdf"]);
+    desk.until("an empty field", |desk| !desk.screen().contains("1 file"))
+        .await;
+}
+
+/// The session has them and not this terminal, which asked for the message by its name. One
+/// that is gone without a word is taken for sent.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_was_sent_by_its_name_comes_back_without_its_files() {
+    let (desk, session) = over(vec![with_a_file("read this")]).await;
+    session.needs_a_key.store(true, Ordering::SeqCst);
+    edits_first(&desk);
+    desk.draft_is("read this").await;
+    enters(&desk);
+    desk.until("a turn", |_| *session.turn.borrow()).await;
+    stops(&desk, &session).await;
+    desk.draft_is("read this").await;
     desk.shows("The files that went with a message did not come back with it")
         .await;
+    assert!(!desk.screen().contains("1 file"), "{}", desk.screen());
 }
 
 /// What a refused line leaves behind it is no other line's reason.

@@ -378,8 +378,9 @@ impl App {
     }
 
     /// `line` is on its way to the session again, which reads `input` for it.
-    pub(crate) fn sent_again(&mut self, line: Line, input: &Input) -> Ticket {
+    pub(crate) fn sent_again(&mut self, mut line: Line, input: &Input) -> Ticket {
         self.echo_skills(input);
+        line.draft.files.clone_from(&input.attachments);
         self.enqueue(line, input)
     }
 
@@ -391,8 +392,7 @@ impl App {
             alternate: false,
         };
         self.awaits_a_turn();
-        self.queue
-            .sent_after_all(found.id.clone(), line, &found.text)
+        self.queue.sent_after_all(found, line)
     }
 
     /// Show a line that names skills as it is sent, as [`App::echoed`] does.

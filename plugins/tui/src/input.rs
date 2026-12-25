@@ -13,6 +13,7 @@
 
 use std::ops::Range;
 
+use servo_agent_sdk::Attachment;
 use unicode_width::UnicodeWidthChar;
 
 /// A paste of more lines than this is held as a placeholder.
@@ -27,6 +28,8 @@ pub(crate) struct Draft {
     pub(crate) text: String,
     /// Byte ranges of `text` that arrived as a paste, in order.
     pub(crate) pasted: Vec<Range<usize>>,
+    /// The files that go with it, which are no part of its words.
+    pub(crate) files: Vec<Attachment>,
 }
 
 impl Draft {
@@ -37,7 +40,10 @@ impl Draft {
 
     /// This draft, and `next` on a line of its own under it.
     pub(crate) fn then(mut self, next: Self) -> Self {
-        self.text.push('\n');
+        self.files.extend(next.files);
+        if !self.text.is_empty() && !next.text.is_empty() {
+            self.text.push('\n');
+        }
         let from = self.text.len();
         self.text.push_str(&next.text);
         let moved = next.pasted.into_iter();
@@ -61,6 +67,9 @@ pub(crate) struct Input {
     cursor: usize,
     /// The pasted stretches of `text`, in order and never overlapping.
     pastes: Vec<Paste>,
+    /// The files of what came back to the field. They stay in it whatever becomes of the
+    /// words, until a message is sent or the field is cleared.
+    pub(crate) files: Vec<Attachment>,
     /// How many times the text has been edited, counted from the first.
     ///
     /// The completion list is read from the text rather than kept beside it, and a
@@ -79,8 +88,9 @@ impl Input {
         &self.text
     }
 
+    /// Whether there is nothing to send: no word, and no file either.
     pub(crate) fn is_empty(&self) -> bool {
-        self.text.trim().is_empty()
+        self.text.trim().is_empty() && self.files.is_empty()
     }
 
     pub(crate) fn cursor(&self) -> usize {
@@ -117,6 +127,7 @@ impl Input {
             .into_iter()
             .map(|range| Paste { range, held: None })
             .collect();
+        self.files.splice(0..0, draft.files);
         self.edits = self.edits.wrapping_add(1);
     }
 
@@ -125,6 +136,10 @@ impl Input {
     pub(crate) fn restore_ahead(&mut self, draft: Draft) {
         if self.text.is_empty() {
             self.restore(draft);
+            return;
+        }
+        self.files.splice(0..0, draft.files);
+        if draft.text.is_empty() {
             return;
         }
         self.prepend(&format!("{}\n", draft.text));
@@ -145,11 +160,12 @@ impl Input {
         draft
     }
 
-    /// What the prompt reads as when it is sent, without taking it.
+    /// What the prompt reads as when it is sent, without taking it. Its files stay with it.
     pub(crate) fn draft(&self) -> Draft {
         let mut draft = Draft {
             text: String::with_capacity(self.text.len()),
             pasted: Vec::with_capacity(self.pastes.len()),
+            files: Vec::new(),
         };
         let mut at = 0;
         for paste in &self.pastes {
@@ -176,6 +192,7 @@ impl Input {
                 .iter()
                 .map(|paste| paste.range.clone())
                 .collect(),
+            files: Vec::new(),
         }
     }
 
@@ -183,6 +200,7 @@ impl Input {
         self.cursor = 0;
         self.text.clear();
         self.pastes.clear();
+        self.files.clear();
         self.edits = self.edits.wrapping_add(1);
     }
 

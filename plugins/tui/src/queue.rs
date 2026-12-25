@@ -39,8 +39,8 @@ pub(crate) struct Returned {
     pub(crate) line: Line,
     /// What the session was sent for it.
     pub(crate) says: String,
-    /// How many files went with it, which are nowhere any more.
-    pub(crate) files: usize,
+    /// Whether files went with it that only the session had.
+    pub(crate) had_files: bool,
 }
 
 /// An end of what waits, as the keys go through it: what was never sent is before what is
@@ -138,7 +138,8 @@ struct Sent {
     line: Line,
     /// What the session was sent for it, which for a command is not what was typed.
     says: String,
-    files: usize,
+    /// Whether files go with it that only the session has.
+    has_files: bool,
     steering: bool,
     front: bool,
     /// The message it is, when that was never sent until now.
@@ -274,18 +275,12 @@ impl Queue {
         self.sends(line, says.to_owned(), false, front)
     }
 
-    /// `files` of them go with the line of `ticket`.
-    pub(crate) fn carries(&mut self, ticket: Ticket, files: usize) {
-        if let Some(sent) = self.sent.iter_mut().find(|sent| sent.ticket == ticket) {
-            sent.files = files;
-        }
-    }
-
-    /// The unsent message `id`, which is shown as `line`, is on its way to the session.
-    pub(crate) fn sent_after_all(&mut self, id: QueueId, line: Line, says: &str) -> Ticket {
-        let ticket = self.sends(line, says.to_owned(), false, false);
+    /// The unsent message `found`, which is shown as `line`, is on its way to the session.
+    pub(crate) fn sent_after_all(&mut self, found: &Found, line: Line) -> Ticket {
+        let ticket = self.sends(line, found.text.clone(), false, false);
         if let Some(sent) = self.sent.last_mut() {
-            sent.unsent = Some(id);
+            sent.unsent = Some(found.id.clone());
+            sent.has_files = found.files > 0;
         }
         ticket
     }
@@ -306,7 +301,7 @@ impl Queue {
             ticket,
             line,
             says,
-            files: 0,
+            has_files: false,
             steering,
             front,
             unsent: None,
@@ -560,7 +555,7 @@ impl Sent {
             ticket: self.ticket,
             line: self.line,
             says: self.says,
-            files: self.files,
+            had_files: self.has_files,
         }
     }
 

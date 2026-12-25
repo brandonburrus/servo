@@ -180,6 +180,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         queued: queued.iter().map(String::as_str).collect(),
         steering: Vec::new(),
         unsent: Vec::new(),
+        files: 0,
         open: None,
         opens: None,
         submit_while_running: SubmitWhileRunning::default(),
@@ -1369,6 +1370,37 @@ fn a_message_that_is_open_is_named_on_the_field() {
     let edge = (0..16).find(|&y| frame.row(y).starts_with('╭'));
     let edge = frame.row(edge.expect("a field"));
     assert!(!edge.contains("Editing") && edge.ends_with('╮'), "{edge}");
+}
+
+/// Files are not part of the words in the field, so its edge says that they are there, and
+/// they are something to send without any.
+#[test]
+fn files_that_came_back_are_named_on_the_field() {
+    let blocks = vec![turn("run the tests")];
+    let field = |files, prompt| {
+        let view = View {
+            files,
+            prompt,
+            cursor: 0,
+            ..view(&blocks, &Status::Idle)
+        };
+        let frame = probe_at(&view, 80, 16);
+        let edge = (0..16).find(|&y| frame.row(y).starts_with('╭'));
+        let edge = edge.expect("a field");
+        assert_eq!(frame.hue(0, edge), hue(Role::Dim));
+        let arrow = frame.row(edge + 1).chars().position(|cell| cell == '→');
+        let arrow = frame.hue(arrow.expect("an arrow"), edge + 1);
+        (frame.row(edge).to_owned(), arrow)
+    };
+    let (edge, arrow) = field(1, "read this");
+    assert!(edge.starts_with("╭─ Message with 1 file ─"), "{edge}");
+    assert_eq!(arrow, hue(Role::Steer));
+    let (edge, arrow) = field(2, "");
+    assert!(edge.starts_with("╭─ Message with 2 files ─"), "{edge}");
+    assert_eq!(arrow, hue(Role::Steer));
+    let (edge, arrow) = field(0, "");
+    assert!(edge.starts_with("╭───"), "{edge}");
+    assert_eq!(arrow, hue(Role::Dim));
 }
 
 /// The key is only worth teaching while there is a message for it, and it takes the place of
@@ -5508,7 +5540,7 @@ fn what_came_back_is_said_whole_at_every_width() {
             app.waiting.push(crate::held::Line {
                 draft: crate::input::Draft {
                     text: line.to_owned(),
-                    pasted: Vec::new(),
+                    ..crate::input::Draft::default()
                 },
                 alternate: false,
             });
@@ -5740,6 +5772,7 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
     let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
         text: text.to_owned(),
         pasted,
+        files: Vec::new(),
     };
     assert_eq!(
         prompt_marks(&draft("/help jobs", Vec::new()), &[]),
@@ -5771,6 +5804,7 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
     let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
         text: text.to_owned(),
         pasted,
+        files: Vec::new(),
     };
     let candidates = vec![
         Candidate {

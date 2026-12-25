@@ -624,7 +624,7 @@ async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
             app.waiting.push(crate::held::Line {
                 draft: crate::input::Draft {
                     text: text.to_owned(),
-                    pasted: Vec::new(),
+                    ..crate::input::Draft::default()
                 },
                 alternate: false,
             });

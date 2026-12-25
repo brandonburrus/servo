@@ -86,7 +86,7 @@ impl App {
         for returned in &returned {
             self.take_back_the_echo(returned);
         }
-        let had_files = returned.iter().any(|returned| returned.files > 0);
+        let had_files = returned.iter().any(|returned| returned.had_files);
         self.give_back_because(returned.into_iter().map(|returned| returned.line), why);
         if had_files {
             self.warning(

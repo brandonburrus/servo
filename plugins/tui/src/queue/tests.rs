@@ -345,7 +345,8 @@ fn an_unsent_message_that_is_sent_is_shown_once() {
     let mut here = Queue::default();
     here.left_unsent(vec![UnsentInput::new(QueueId::new("queue_1"), "left over")]);
     let send = |here: &mut Queue| {
-        here.sent_after_all(QueueId::new("queue_1"), line("left over"), "left over")
+        let found = here.decidable(None).remove(0);
+        here.sent_after_all(&found, line("left over"))
     };
     let ticket = send(&mut here);
     assert_eq!(

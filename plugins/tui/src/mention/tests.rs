@@ -4,7 +4,7 @@ use crate::menu::Kind;
 fn typed(text: &str) -> Draft {
     Draft {
         text: text.to_owned(),
-        pasted: Vec::new(),
+        ..Draft::default()
     }
 }
 
@@ -42,6 +42,7 @@ fn a_pasted_at_is_not_a_mention() {
     let draft = Draft {
         text: "review @Override and @notes.txt".to_owned(),
         pasted: std::iter::once(7..16).collect(),
+        ..Draft::default()
     };
     assert_eq!(words(&draft, ranges(&draft)), ["@notes.txt"]);
 }
@@ -83,6 +84,7 @@ fn a_line_that_opens_like_a_command_names_no_file() {
     let draft = Draft {
         text: "/tmp/x with /okf and @a.txt".to_owned(),
         pasted: std::iter::once(0..6).collect(),
+        ..Draft::default()
     };
     assert_eq!(words(&draft, names(&draft, &candidates())), ["/okf"]);
 }

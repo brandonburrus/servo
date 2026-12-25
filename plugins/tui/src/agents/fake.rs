@@ -537,6 +537,8 @@ impl SessionDriver for FakeTree {
         }
         let names = input.expand.iter();
         lock(&self.named).extend(names.map(|name| input.text[name.clone()].to_owned()));
+        let files = input.attachments.iter();
+        lock(&self.files).extend(files.map(|file| file.name().to_owned()));
         lock(&self.took).push(input.text);
         Ok(Delivery::Steered(TurnId::new("turn")))
     }

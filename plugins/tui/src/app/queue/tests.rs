@@ -1,11 +1,13 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{
-    CommittedPayload, ContentPart, Delivery, Event, Input, QueueId, QueuedInput, StreamItem,
-    TransientPayload, TurnId, TurnReason, Withdrawal,
+    Attachment, CommittedPayload, ContentPart, Delivery, Event, Input, QueueId, QueuedInput,
+    StreamItem, TransientPayload, TurnId, TurnReason, Withdrawal,
 };
 
 use crate::app::permission::tests::{app, event};
-use crate::app::{App, Block, Status};
+use crate::app::{Action, App, Block, Status};
 use crate::held::{Ahead, Line};
+use crate::input::Draft;
 use crate::view::View;
 
 fn waits(id: &str, reads: &str, text: &str) -> QueuedInput {
@@ -263,6 +265,91 @@ fn lines_that_come_back_together_are_in_the_order_they_were_sent() {
             "1 command was not run because you asked to stop; it is in input history",
         ]
     );
+}
+
+/// An app whose field holds what came back with one file: `text`.
+fn holding(text: &str) -> App {
+    let mut app = app();
+    app.input.restore(Draft {
+        text: text.to_owned(),
+        files: vec![Attachment::new("plan.pdf", vec![1])],
+        ..Draft::default()
+    });
+    app
+}
+
+fn enter(app: &mut App) -> Action {
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+}
+
+/// The files that go to the session with `line`.
+fn sends_files(app: &mut App, line: &str) -> Vec<String> {
+    let files = app.wire(line).attachments;
+    files.iter().map(|file| file.name().to_owned()).collect()
+}
+
+#[test]
+fn the_files_in_the_field_go_with_the_message_that_is_sent_from_it() {
+    let mut app = holding("read this");
+    assert_eq!(enter(&mut app), Action::Send("read this".to_owned()));
+    assert_eq!(sends_files(&mut app, "read this"), ["plan.pdf"]);
+    assert_eq!(app.input.files, []);
+    // They were for that one.
+    app.input.insert("and this");
+    assert_eq!(enter(&mut app), Action::Send("and this".to_owned()));
+    assert_eq!(sends_files(&mut app, "and this"), [""; 0]);
+
+    // A message that was only files is one too, and so is a line that a turn reads next.
+    let mut app = holding("");
+    app.status = Status::Working;
+    assert_eq!(enter(&mut app), Action::Steer(String::new()));
+    assert_eq!(sends_files(&mut app, ""), ["plan.pdf"]);
+}
+
+/// A command takes none, so they wait for the words that are sent after it.
+#[test]
+fn the_files_in_the_field_are_not_lost_to_a_command() {
+    let mut app = holding("/help");
+    assert_eq!(enter(&mut app), Action::Slash("/help".to_owned()));
+    assert_eq!(app.input.text(), "");
+    assert_eq!(app.input.files.len(), 1);
+    app.input.insert("read this");
+    assert_eq!(enter(&mut app), Action::Send("read this".to_owned()));
+    assert_eq!(sends_files(&mut app, "read this"), ["plan.pdf"]);
+
+    // Nor to a command that is given back to the field.
+    let mut app = holding("!ls");
+    app.status = Status::Working;
+    assert_eq!(enter(&mut app), Action::None);
+    assert_eq!(app.input.text(), "!ls");
+    assert_eq!(app.input.files.len(), 1);
+}
+
+#[test]
+fn a_line_that_is_held_keeps_its_files() {
+    let mut app = holding("read this");
+    app.waiting.bar(Ahead::Answer(None));
+    assert_eq!(enter(&mut app), Action::None);
+    assert_eq!(app.input.files, []);
+    app.give_back_because(None, "you asked to stop");
+    assert_eq!(app.input.text(), "read this");
+    assert_eq!(app.input.files.len(), 1);
+
+    enter(&mut app);
+    app.waiting.unbar();
+    let action = app.release(true);
+    assert_eq!(action, Some(Action::Send("read this".to_owned())));
+    assert_eq!(sends_files(&mut app, "read this"), ["plan.pdf"]);
+}
+
+/// `Ctrl+C` clears the field before it leaves, and files are something to clear.
+#[test]
+fn clearing_the_field_drops_its_files() {
+    let mut app = holding("");
+    let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(app.key(interrupt), Action::None);
+    assert_eq!(app.input.files, []);
+    assert_eq!(app.key(interrupt), Action::Quit);
 }
 
 /// What was dropped may say that the message was read, and then it would be sent twice.

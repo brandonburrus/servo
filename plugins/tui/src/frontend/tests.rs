@@ -3179,7 +3179,7 @@ pub(super) fn hold(shared: &Shared, text: &str) {
     shared.app().waiting.push(crate::held::Line {
         draft: crate::input::Draft {
             text: text.to_owned(),
-            pasted: Vec::new(),
+            ..crate::input::Draft::default()
         },
         alternate: false,
     });
