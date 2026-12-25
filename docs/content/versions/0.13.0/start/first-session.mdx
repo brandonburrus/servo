@@ -1,0 +1,105 @@
+---
+title: Starting Your First Session
+description: "Open Servo in a project, send a first task, follow what it does, and come back to the session later."
+order: 30
+---
+
+With a provider configured, you can open an interactive Servo session in your
+terminal. This page takes you from starting Servo to reading its first reply and
+leaving the session open for more work.
+
+## Start in a project folder
+
+Open a terminal in the project you want to work on and start Servo:
+
+```sh
+cd path/to/your/project
+servo
+```
+
+The prompt opens at once and shows the folder. The branch and model follow when
+the session is ready. You can type before then: a task you send early waits, and
+Servo starts on it once the session is open.
+
+The first time you start Servo in a git repository, or in a folder with a
+`.servo.json`, it asks whether to trust the project. Press `Up` or `Down` to mark
+an answer, then `Enter`.
+
+Trusting it lets the project's own settings, skills, agents, and hooks take
+effect, and some of those run programs on your machine. Declining closes Servo,
+unless your config says otherwise. Read
+[Trust a project](/docs/customize/configuration-and-trust/#trust-a-project)
+before you trust code you did not write.
+
+Type a task and press `Enter`.
+
+A read-only task is a safe first prompt. Ask Servo where the tests live or how a
+part of the project is organized.
+
+<TuiMock
+  cwd="~/projects/todo-api"
+  branch="main"
+  usage="2.4k in · 340 out"
+  prompt="Find where todo titles are validated, then run the todo tests."
+  model="openai/gpt-6.2-sol"
+  label="A completed turn that finds validation and runs the tests"
+  caption="The transcript shows each command above the model's reply."
+>
+  <TuiTurn>
+    Find where todo titles are validated, then run the todo tests.
+  </TuiTurn>
+  <TuiCommand
+    description="Search for title validation and tests"
+    command='rg -n "validateTitle" src tests'
+    result="38ms"
+  />
+  <TuiCommand
+    description="Run the todo test suite"
+    command="npm test -- todo"
+    result="0.9s"
+  />
+  <TuiReply>
+    Title validation lives in `src/todos.ts`, and `tests/todo.test.ts` covers it.
+    The todo suite passes with 12 tests.
+  </TuiReply>
+</TuiMock>
+
+## Follow the turn
+
+As Servo works, each command and its output appears in the transcript, followed
+by the model's reply. The current action stays visible above the prompt while
+the turn runs.
+
+If the model needs input, it asks in a question box where the prompt was. Choose
+an answer and press `Enter`, or type a reply to a free-form question. See
+[Steering and Answering Questions](/docs/use/steering-and-questions/) for every
+control.
+
+## Review the result
+
+When the turn ends, read the commands Servo ran and the files it changed. If the
+result is close but needs a correction, send a follow-up in the same prompt. The
+conversation so far stays in context.
+
+To undo file changes from a git checkout, run `/undo`. See
+[Checkpoints](/docs/use/checkpoints/) for what it saves.
+
+## Exit and come back
+
+Leave the terminal interface with `/quit` or `Ctrl+C`. Servo saves the session
+as it goes. If something is still running, Servo asks whether to stop it first.
+
+From any folder of the same project, reopen the most recent session:
+
+```sh
+servo -r
+```
+
+Servo loads the conversation and continues from your next message. List your
+sessions in this project with `servo session ls`.
+
+## Next
+
+- [Prompting and Context](/docs/use/prompting-and-context/)
+- [Steering and Answering Questions](/docs/use/steering-and-questions/)
+- [Managing Sessions](/docs/use/sessions/)
