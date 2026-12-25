@@ -26,7 +26,7 @@ impl SessionStore {
     /// The one session a prefix names.
     ///
     /// A person reads a short id off a listing and types it back, so a prefix is
-    /// answered as the id it starts. One that starts more than one is refused
+    /// answered as the id it starts, in either case. One that starts more than one is refused
     /// rather than resolved to the first: continuing the wrong conversation is
     /// worse than being asked for more of the id.
     ///
@@ -56,7 +56,9 @@ impl SessionStore {
             }
             let name = entry.file_name();
             if let Some(name) = name.to_str()
-                && name.starts_with(prefix)
+                && name
+                    .get(..prefix.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
             {
                 let id = SessionId::from(name.to_owned());
                 if !is_unsaved(&entry.path()) {

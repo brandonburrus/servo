@@ -450,7 +450,14 @@ fn a_prefix_names_the_one_session_it_starts() {
     let (_home, store) = store();
     let (id, _dir) = leftover(&store);
     let prefix = &id.as_str()[..8];
-    assert_eq!(store.resolve(prefix).expect("one match"), id);
+    for typed in [prefix.to_owned(), prefix.to_lowercase()] {
+        assert_eq!(store.resolve(&typed).expect("one match"), id, "{typed}");
+    }
+    let other = format!("{}!", prefix.to_lowercase());
+    assert!(matches!(
+        store.resolve(&other),
+        Err(StoreError::NotFound(_))
+    ));
 }
 
 #[test]
@@ -460,10 +467,12 @@ fn a_prefix_that_names_two_sessions_is_refused() {
     for name in ["01A-first", "01A-second"] {
         fs::create_dir(store.root().join(name)).expect("a session directory");
     }
-    assert!(
-        matches!(store.resolve("01A"), Err(StoreError::Ambiguous { .. })),
-        "an ambiguous prefix names no session"
-    );
+    for prefix in ["01A", "01a"] {
+        assert!(
+            matches!(store.resolve(prefix), Err(StoreError::Ambiguous { .. })),
+            "an ambiguous prefix names no session"
+        );
+    }
     assert!(matches!(store.resolve("01B"), Err(StoreError::NotFound(_))));
 }
 

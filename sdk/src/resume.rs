@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::SessionMeta;
+use crate::{SessionId, SessionMeta};
 
 /// The canonical roots of every checkout of the repository `cwd` is in, its
 /// linked worktrees included. Empty outside a repository.
@@ -81,9 +81,10 @@ pub fn named<'a>(sessions: &'a [SessionMeta], line: &'a str) -> Named<'a> {
     // Every id has a digit and is one word, which most titles' words are not.
     let like_an_id =
         line.bytes().all(|b| b.is_ascii_alphanumeric()) && line.bytes().any(|b| b.is_ascii_digit());
+    let wanted = line.to_lowercase();
     let mut by_id = sessions
         .iter()
-        .filter(|session| like_an_id && session.id.as_str().starts_with(line));
+        .filter(|session| like_an_id && starts_with_any_case(&session.id, &wanted));
     match (by_id.next(), by_id.next()) {
         (Some(only), None) => return Named::Id(only.id.as_str()),
         // The store refuses a prefix two sessions share, and says so.
@@ -91,7 +92,6 @@ pub fn named<'a>(sessions: &'a [SessionMeta], line: &'a str) -> Named<'a> {
         _ => {}
     }
 
-    let wanted = line.to_lowercase();
     let ranked: Vec<(u8, &SessionMeta)> = sessions
         .iter()
         .filter_map(|session| Some((rank(session.title.as_deref()?, &wanted)?, session)))
@@ -118,7 +118,7 @@ pub fn offered<'a>(sessions: &'a [SessionMeta], line: &str) -> Vec<&'a SessionMe
     let mut ranked: Vec<(u8, &SessionMeta)> = sessions
         .iter()
         .filter_map(|session| {
-            if session.id.as_str().to_lowercase().starts_with(&wanted) {
+            if starts_with_any_case(&session.id, &wanted) {
                 return Some((0, session));
             }
             Some((rank(session.title.as_deref()?, &wanted)?, session))
@@ -126,6 +126,11 @@ pub fn offered<'a>(sessions: &'a [SessionMeta], line: &str) -> Vec<&'a SessionMe
         .collect();
     ranked.sort_by_key(|(rank, _)| *rank);
     ranked.into_iter().map(|(_, session)| session).collect()
+}
+
+/// Whether `id` starts with the lowercased `wanted`.
+fn starts_with_any_case(id: &SessionId, wanted: &str) -> bool {
+    id.as_str().to_lowercase().starts_with(wanted)
 }
 
 /// How closely `title` answers the lowercased `wanted`, lowest first: it is the

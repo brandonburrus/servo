@@ -86,6 +86,8 @@ worktrees included, or of this directory's sessions outside a repository. The
 match ignores case and is the one `/resume` makes: the exact title first, then a
 title that holds the words in that order, then one that holds each of them, then
 one with words they abbreviate. An id is looked up among every stored session.
+Every command that takes a session id takes the start of one too, in upper or lower
+case.
 
 Words that match several titles equally well open nothing. The command lists the
 sessions and exits 2:

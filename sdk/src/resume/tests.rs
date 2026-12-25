@@ -89,6 +89,7 @@ fn an_id_or_its_prefix_is_taken_as_an_id() {
 
     assert_eq!(named(&sessions, "01BBB3"), Named::Id("01BBB3"));
     assert_eq!(named(&sessions, "01B"), Named::Id("01BBB3"));
+    assert_eq!(named(&sessions, "01bb"), Named::Id("01BBB3"));
     // Two share it, which the store says; one from elsewhere is its to find.
     assert_eq!(named(&sessions, "01AAA"), Named::Id("01AAA"));
     assert_eq!(named(&sessions, "09ZZZ"), Named::Id("09ZZZ"));
