@@ -12,8 +12,9 @@ use servo_agent_sdk::EndpointSecrets;
 use super::extract::{self, Settings};
 use super::{
     Config, ConfigError, Layers, ModelCatalog, ModelRoles, PermissionsConfig, ProjectTrustGate,
-    PromptSetup, RuntimeSelection, SandboxSetup, Sources, TuiConfig, catalog_cache, env_model,
-    model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role, role_error,
+    PromptSetup, ResolvedModel, RuntimeSelection, SandboxSetup, Sources, TuiConfig, catalog_cache,
+    env_model, model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role,
+    role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -84,8 +85,8 @@ fn parsed_catalog(path: Option<&Path>) -> ModelCatalog {
 /// one no longer than the operation it was read for.
 #[derive(Clone)]
 pub struct LoadedConfig {
-    sources: Sources,
-    layers: Layers,
+    pub(super) sources: Sources,
+    pub(super) layers: Layers,
     settings: Settings,
     /// Read by the first view that prices or sizes a model.
     catalog: OnceLock<ModelCatalog>,
@@ -312,7 +313,7 @@ impl LoadedConfig {
     pub fn prompt_setup(&self) -> PromptSetup {
         let env = &self.sources.env;
         let settings = &self.settings;
-        let (merged, origins) = (&self.layers.value, &self.layers.origins);
+        let merged = &self.layers.value;
         let mut sensitive_values = Vec::new();
         let push = |values: &mut Vec<String>, value: &str| {
             if !value.is_empty() {
@@ -346,13 +347,7 @@ impl LoadedConfig {
         sensitive_values.sort();
         sensitive_values.dedup();
         let env_provides = env_provides(env);
-        let default_model = if let Some(value) = env_model(env, origins) {
-            model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL").ok()
-        } else if let Some(value) = merged.pointer("/model/default").and_then(Value::as_str) {
-            model::resolve(value, &settings.providers, env_provides, "model.default").ok()
-        } else {
-            None
-        };
+        let default_model = self.default_model();
         let role_models: Vec<_> = ["/model/summarizer", "/model/decision"]
             .iter()
             .filter_map(|pointer| merged.pointer(pointer).and_then(Value::as_str))
@@ -386,6 +381,24 @@ impl LoadedConfig {
             pricing,
             tui: settings.tui.clone(),
         }
+    }
+
+    /// The model a session starts on, when it is named and resolves.
+    fn default_model(&self) -> Option<ResolvedModel> {
+        let (env, settings) = (&self.sources.env, &self.settings);
+        let env_provides = env_provides(env);
+        let (value, source) = if let Some(value) = env_model(env, &self.layers.origins) {
+            (value.as_str(), "$SERVO_MODEL")
+        } else {
+            let value = self.layers.value.pointer("/model/default")?;
+            (value.as_str()?, "model.default")
+        };
+        model::resolve(value, &settings.providers, env_provides, source).ok()
+    }
+
+    /// The provider the default model is served by, when that model resolves.
+    pub(super) fn default_provider(&self) -> Option<String> {
+        self.default_model().map(|model| model.provider)
     }
 
     /// The permission settings.

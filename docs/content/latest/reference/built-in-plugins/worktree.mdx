@@ -29,7 +29,8 @@ user config removes it.
 
 A worktree made for a session, by `servo run --worktree`, `/worktree new`, or
 `worktree.auto`, sits at `<worktree.root>/<repo>/<branch>`, on a new branch from
-the HEAD of the directory it was created from. The branch
+the HEAD of the directory it was created from, or from the commit that
+[`--base`](/reference/commands/run/#worktrees) names. The branch
 is the name under `worktree.default_prefix` (`agents/fix-login`), or the bare
 name when the prefix is empty. `worktree.root` defaults to
 `<SERVO_HOME>/worktrees`, which is `~/.servo/worktrees` when `SERVO_HOME` is

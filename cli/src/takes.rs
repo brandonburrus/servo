@@ -85,6 +85,12 @@ pub(crate) const WORKTREE: Flag = Flag {
     value: Given::Attached(Value::Text),
 };
 pub(crate) const NO_WORKTREE: Flag = switch(&["--no-worktree"]);
+pub(crate) const BASE: Flag = always(&["--base"], Value::Text);
+pub(crate) const FORK: Flag = switch(&["--fork"]);
+pub(crate) const AGENT: Flag = always(&["--agent"], Value::Agent);
+pub(crate) const ATTACH: Flag = always(&["--attach"], Value::File);
+pub(crate) const READ_ONLY: Flag = switch(&["--read-only"]);
+pub(crate) const SIMPLE: Flag = switch(&["--simple"]);
 pub(crate) const PERMISSIONS: Flag = always(&["--permissions"], PERMISSION_MODE);
 pub(crate) const PROMPT: Flag = always(&["--prompt", "-p"], Value::Text);
 pub(crate) const SCOPE: Flag = always(&["--scope"], Value::OneOf(&["user", "project"]));

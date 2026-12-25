@@ -11,25 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
 
-- [ ] **F172 — Further start options** (M12) (P2) (after `F169`) ([ADR-0093](../../adr/0093-a-run-can-be-trusted-without-saving-it.md), [spec](../../tech/starting-sessions.md#further-options))
-  - [ ] **S782** — Send what is piped into `servo run` with a task that is an argument, instead of ignoring it.
-  - [ ] **S783** — Start or continue a session that cannot write to the project with `--read-only`, held by the sandbox and stored with the session.
-  - [ ] **S784** — Continue a copy with `-r --fork`, leaving the original as it is.
-  - [ ] **S785** — Start a worktree from another commit with `--worktree --base REF`, without fetching.
-  - [ ] **S786** — Take `--agent`, `--attach`, and `--name` on plain `servo`.
-  - [ ] **S787** — Start without skills, hooks, MCP servers, instructions, and optional plugins with `--simple`, keeping the sandbox, permission rules, redaction, and budgets.
-  - [ ] **S792** — Trust a project for one run with `servo run --trust`, saving nothing.
-  - [ ] **S793** — Add permission entries for one run with `servo run --allow` and `--deny`.
-- [ ] **F170 — Administration from the shell** (M12) (P2) ([spec](../../tech/surfaces.md#cli-surface))
-  - [x] **S774** — List and remove worktrees with `servo worktree ls|rm`.
-  - [x] **S775** — List what is trusted with `servo trust ls`, and revoke any folder with `servo trust revoke <path>`.
-  - [x] **S776** — Turn one MCP server off and on with `servo mcp enable|disable <name>`.
-  - [x] **S777** — Report one project's usage with `servo usage --here`.
-  - [x] **S778** — Say what decides a command with `servo permissions check`.
-  - [ ] **S788** — Show every setting in force and where it came from with `servo config ls --resolved`.
-  - [ ] **S789** — Forget a server's login and keep its entry with `servo mcp logout <name>`.
-  - [ ] **S790** — Add a server from the JSON its documentation gives with `servo mcp add-json`.
-  - [ ] **S794** — Show only the newest sessions with `servo session ls --limit N`.
 - [ ] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/surfaces.md#cli-surface))
   - [ ] **S795** — Run `worktree_remove` hooks for `servo worktree rm`, which refuses while one is configured, by giving hooks a way to run without a session (contract open).
 - [ ] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`, `F9`, `F126`) ([spec](../../tech/provider-setup.md))

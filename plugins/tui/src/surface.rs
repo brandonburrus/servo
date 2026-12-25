@@ -495,6 +495,7 @@ impl Shared {
                 crate::links::link(frame.buffer_mut());
             })
             .map_err(terminal_error)?;
+        screen.point(app.caret());
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());
         }
@@ -756,8 +757,11 @@ impl Shared {
     /// Show the `/keybinds` screen, narrowed to `filter`, until it is closed.
     pub(crate) async fn keybinds(&self, filter: &str) {
         let height = self.height();
-        let keymap = Arc::clone(&self.app().keymap);
-        let editor = Editor::open(keymap, history::home(), filter, height);
+        let (keymap, vim) = {
+            let app = self.app();
+            (Arc::clone(&app.keymap), app.hands.is_some())
+        };
+        let editor = Editor::open(keymap, history::home(), filter, height).with_vim(vim);
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Keybinds {
             editor: Box::new(editor),

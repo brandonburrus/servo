@@ -103,9 +103,11 @@ written to the shell.
 
 `FrontendStart` carries `resume`, `model`, `effort`, `worktree` (a
 `WorktreeChoice` for a new session), `task` (text to send as the first turn), `prompt` (a
-line to submit as if the person had typed it), `presentation` (the `commands`
-verbosity, `CommandLevel::Command` by default, `transcript`, and
-`submit_while_running`, as the user's own config sets them), and `theme`, the
+line to submit as if the person had typed it), `attachments` (files for the prompt
+field, which wait there with nothing sent), `notice` (a line to show for as long as
+the frontend is open, whichever session it shows), `presentation` (the `commands`
+verbosity, `CommandLevel::Command` by default, `transcript`,
+`submit_while_running`, and `editing_mode`, as the user's own config sets them), and `theme`, the
 `Theme` the surface draws in. The theme is user-only and read once when the
 process starts, so it is the same in every workspace the surface opens
 (`Theme::dark()` by default).
@@ -334,7 +336,7 @@ The default `startup` returns `Ready` with `StartupAnswer::proceed()`, which
 changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
-`transcript`, and `submit_while_running`. A frontend asks
+`transcript`, `submit_while_running`, and `editing_mode`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.

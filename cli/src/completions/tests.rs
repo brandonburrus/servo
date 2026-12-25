@@ -73,8 +73,9 @@ fn parser_takes(verb: &Verb, flag: &str) -> bool {
     if words == ["session", "inspect"] && flag != "--system-prompt" {
         words.push("--system-prompt");
     }
-    // Read there only for its opposite to be refused: a resumed session keeps its folder.
-    if words == ["session", "resume"] && matches!(flag, "--worktree" | "--no-worktree") {
+    // Read there only to say why not: a resumed session keeps its folder and its name.
+    let kept = ["--worktree", "--no-worktree", "--name"];
+    if words == ["session", "resume"] && kept.contains(&flag) {
         return false;
     }
     words.push(flag);
@@ -134,7 +135,6 @@ fn a_flag_takes_a_value_exactly_when_its_parser_wants_one() {
                     let said = fail.message();
                     said.contains("missing argument")
                         || said.contains(&format!("{} takes", flag.names[0]))
-                        || said.contains(&format!("{} needs", flag.names[0]))
                 }
             };
             let always = matches!(flag.value, Given::Always(_));

@@ -135,7 +135,8 @@ struct Read<'c> {
 impl Read<'_> {
     fn sources(&self) -> Option<Sources> {
         let policy = ProjectConfigPolicy::IgnoreUntrusted;
-        app::sources_at(None, policy, &self.context.overrides).ok()
+        let given = self.context.overrides.as_slice().into();
+        app::sources_at(None, policy, &given).ok()
     }
 
     fn reviewed(&self) -> Option<(PromptSetup, HostContext)> {

@@ -31,7 +31,7 @@ use crate::shell::CallClocks;
 use crate::tree::Seat;
 
 /// Says to a nested `servo run` that the session it was started from has
-/// permissions to hand on, so that one which cannot be reached is a refusal and
+/// permissions to hand on, or no write access to its project, so that one which cannot be reached is a refusal and
 /// not a run without any.
 const PERMISSIONS_ENV: &str = "SERVO_PERMISSIONS";
 
@@ -39,10 +39,11 @@ const PERMISSIONS_ENV: &str = "SERVO_PERMISSIONS";
 /// what names it to the session.
 pub(crate) fn command_env(
     permissions: &Permissions,
+    read_only: bool,
     pass: &[(String, String)],
 ) -> Vec<(String, String)> {
     let mut env = pass.to_vec();
-    if permissions.in_use() {
+    if read_only || permissions.in_use() {
         env.push((PERMISSIONS_ENV.to_owned(), "1".to_owned()));
     }
     env
@@ -663,6 +664,8 @@ impl Checkpoint {
 /// guarded files its call was allowed to touch.
 pub(crate) struct JobPasses {
     pub(crate) permissions: Arc<Permissions>,
+    /// Whether the session has no write access to its project.
+    pub(crate) read_only: bool,
     pub(crate) dispatcher: Weak<Dispatcher>,
 }
 
@@ -704,6 +707,7 @@ impl crate::background::Passes for JobPasses {
         } else {
             command_env(
                 &self.permissions,
+                self.read_only,
                 pass.as_ref().map_or(&[], |pass| &pass.env),
             )
         };

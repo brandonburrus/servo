@@ -394,6 +394,7 @@ async fn an_interrupted_call_takes_its_question_with_it() {
 async fn a_job_speaks_for_itself_until_it_ends() {
     let world = World::new(&config(PermissionMode::Manual, &[]), true);
     let passes = JobPasses {
+        read_only: false,
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -428,6 +429,7 @@ async fn a_job_is_not_asked_for_again_once_the_owner_refused_it() {
         true,
     );
     let passes = JobPasses {
+        read_only: false,
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -463,6 +465,7 @@ async fn a_job_is_not_asked_for_again_once_the_owner_refused_it() {
 async fn a_job_nobody_can_answer_for_leaves_every_question_on_record() {
     let world = World::new(&config(PermissionMode::Manual, &[]), false);
     let passes = JobPasses {
+        read_only: false,
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -479,6 +482,7 @@ async fn a_job_nobody_can_answer_for_leaves_every_question_on_record() {
 async fn a_job_is_given_the_files_its_line_was_allowed() {
     let world = World::new(&config(PermissionMode::Manual, &[]), true);
     let passes = JobPasses {
+        read_only: false,
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };

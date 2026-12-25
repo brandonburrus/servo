@@ -13,7 +13,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use serde_json::Map;
+use serde_json::{Map, Value};
 use servo_agent_core::{
     ConfigOverride, CorePlugin, LoadedConfig, PluginError, PluginSet, PluginSettings, Sources,
     admin,
@@ -50,6 +50,48 @@ static EXTRA: OnceLock<Vec<Arc<dyn Plugin>>> = OnceLock::new();
 pub(crate) fn install(program: &str, plugins: Vec<Arc<dyn Plugin>>) {
     let _ = PROGRAM.set(program.to_owned());
     let _ = EXTRA.set(plugins);
+}
+
+/// What a `--simple` start keeps, beside the plugin of each provider: what the person's
+/// rules, keys, and limits are kept by, and what a stored session is read with.
+const SIMPLE: [&str; 7] = [
+    "core",
+    "tui",
+    "secrets",
+    "sandbox",
+    "budgeting",
+    "compaction",
+    "context",
+];
+
+/// What a surface says for as long as a `--simple` start lasts.
+pub(crate) const SIMPLE_NOTICE: &str =
+    "Simple start: skills, hooks, MCP servers, and instructions are off";
+
+/// The settings of a `--simple` start: every plugin off but those of [`SIMPLE`], the ones
+/// that register a provider, and those in `needed`, which another option uses.
+pub(crate) fn simple(needed: &[&str]) -> Vec<ConfigOverride> {
+    builtins()
+        .iter()
+        .filter_map(|plugin| {
+            let id = plugin.manifest().id.to_string();
+            let kept = SIMPLE.contains(&id.as_str())
+                || needed.contains(&id.as_str())
+                || registers_provider(plugin.as_ref(), &id);
+            (!kept).then(|| ConfigOverride {
+                key: vec![id, "disabled".to_owned()],
+                value: Value::Bool(true),
+            })
+        })
+        .collect()
+}
+
+/// Whether `plugin` registers a provider, asked with no settings, which need not be
+/// readable for what a simple start turns off.
+fn registers_provider(plugin: &dyn Plugin, id: &str) -> bool {
+    let mut registry = Registry::new(id);
+    block_on(plugin.register(&mut registry, &PluginConfig::new(Map::new()))).is_ok()
+        && !registry.into_contributions().providers().is_empty()
 }
 
 /// The binary's own name, which a plugin command cannot take.

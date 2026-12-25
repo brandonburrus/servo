@@ -10,11 +10,14 @@ fn palette() -> &'static Palette {
 }
 
 fn press(pager: &mut Pager, code: KeyCode) -> Control {
-    pager.key(KeyEvent::new(code, KeyModifiers::NONE))
+    pager.key(Keymap::standard(), KeyEvent::new(code, KeyModifiers::NONE))
 }
 
 fn ctrl(pager: &mut Pager, ch: char) -> Control {
-    pager.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL))
+    pager.key(
+        Keymap::standard(),
+        KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL),
+    )
 }
 
 /// What a frame of `width` by `height` draws the page as, one string a row.
@@ -332,7 +335,7 @@ fn ctrl_c_closes_and_other_keys_are_ignored() {
     assert_eq!(press(&mut pager, KeyCode::Char('x')), Control::Stay);
     assert_eq!(press(&mut pager, KeyCode::Tab), Control::Stay);
     let alt = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT);
-    assert_eq!(pager.key(alt), Control::Stay);
+    assert_eq!(pager.key(Keymap::standard(), alt), Control::Stay);
 }
 
 /// A chord is not the plain key: Alt+j and Ctrl+j do not scroll where `j` does.
@@ -343,8 +346,14 @@ fn a_chord_is_not_the_plain_key() {
     press(&mut pager, KeyCode::Char('j'));
     assert_eq!(pager.scroll, 1, "the plain key scrolls");
     for modifier in [KeyModifiers::ALT, KeyModifiers::CONTROL] {
-        pager.key(KeyEvent::new(KeyCode::Char('j'), modifier));
-        pager.key(KeyEvent::new(KeyCode::Char('k'), modifier));
+        pager.key(
+            Keymap::standard(),
+            KeyEvent::new(KeyCode::Char('j'), modifier),
+        );
+        pager.key(
+            Keymap::standard(),
+            KeyEvent::new(KeyCode::Char('k'), modifier),
+        );
         assert_eq!(pager.scroll, 1, "{modifier:?} did not scroll");
     }
 }

@@ -26,7 +26,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::PickItem;
 
-use crate::keymap::{KeyAction, Keymap};
+use crate::keymap::{By, KeyAction, Keymap, Scroll};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
@@ -105,6 +105,14 @@ impl Picker {
         let marked = std::mem::replace(&mut self.marked, true);
         if marked || !down {
             self.window.step(self.rows.len(), self.room, down);
+        }
+        self.follow();
+    }
+
+    /// Move the cursor as far as `scroll` says, stopping at the ends.
+    pub(crate) fn scroll(&mut self, scroll: Scroll) {
+        if std::mem::replace(&mut self.marked, true) || scroll.by != By::Line {
+            self.window.scroll(self.rows.len(), self.room, scroll);
         }
         self.follow();
     }

@@ -383,7 +383,7 @@ the project. Its private temporary directory stays writable.
   writable paths, and with it the repository history that a linked worktree can otherwise
   write: objects, refs, and logs. The `macos` executor supports this.
 - **An executor that cannot enforce it refuses the start**, unless the user sets
-  `allow_unenforced_read_only`. The agent is then only told not to write, and every listing
+  `allow_unenforced_read_only` or the session that starts it is [read-only itself](starting-sessions.md#--read-only). The agent is then only told not to write, and every listing
   marks it `read-only (not enforced)`.
 - **No grant can undo it.** The headless policy never allows a write to the project for a
   read-only agent, whatever `permissions.approval.roots` says.

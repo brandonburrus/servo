@@ -18,7 +18,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::Result;
 use servo_agent_sdk::palette::{Palette, Role};
 
-use crate::keymap::{KeyAction, Keymap};
+use crate::keymap::{Context, KeyAction, Keymap};
 use crate::list;
 use crate::markdown::{self, Chrome};
 use crate::palette_style::PaletteStyle;
@@ -129,7 +129,7 @@ impl Aside {
         let top = self.top();
         self.top = match up {
             true => top.saturating_sub(rows),
-            false => (top + rows).min(self.last_top()),
+            false => top.saturating_add(rows).min(self.last_top()),
         };
     }
 
@@ -151,6 +151,10 @@ impl Aside {
     /// it to dismiss the box does not also stop the turn behind it.
     pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> bool {
         let page = self.shown.get().page.max(1);
+        if let Some(scroll) = keymap.scroll(key, Context::Aside) {
+            self.scroll(scroll.up, scroll.rows(page));
+            return false;
+        }
         match keymap.aside(key) {
             Some(KeyAction::AsideCancel | KeyAction::AsideClose) => return true,
             Some(KeyAction::AsideScrollUp) => self.scroll(true, 1),

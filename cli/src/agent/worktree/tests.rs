@@ -59,7 +59,7 @@ impl World {
             TelemetryCell::default(),
             LoggingCell::default(),
             ProjectConfigPolicy::RequireTrust,
-            Vec::new(),
+            Given::default(),
             Arc::new(Mutex::new(ApprovalReport::new(ApprovalPolicy::Never))),
             Arc::<Permissions>::default(),
             Arc::new(Mutex::new(SandboxConfig {

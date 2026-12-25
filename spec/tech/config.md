@@ -74,16 +74,16 @@ The following minimal file loads as written against the current build:
     "env_strip": []
   },
   // Built-ins and plugins are top-level entries keyed by id; there is no wrapper.
-  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer" },
+  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default" },
   // `mcp.servers` is a map keyed by server name; the entry shapes are in the MCP client spec.
   "mcp": { "servers": { "github": { "command": "github-mcp-server", "args": ["stdio"] } } }
 }
 ```
 
-The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "disabled": false, "hook_timeout_s": 5 }`;
-all five are optional, `bash_verbosity` defaults to `"command"`,
+The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default", "disabled": false, "hook_timeout_s": 5 }`;
+all six are optional, `bash_verbosity` defaults to `"command"`,
 `transcript_verbosity` defaults to `"condensed"`, `submit_while_running` defaults
-to `"steer"`, and an omitted `hook_timeout_s` uses the five-second hook default.
+to `"steer"`, `editing_mode` defaults to `"default"`, and an omitted `hook_timeout_s` uses the five-second hook default.
 Keys reserved for later slices fail loudly rather than being ignored or mistaken
 for plugin ids, and the hint says only what this build reads: no roadmap ID, ADR,
 or planned work. For example:
@@ -157,7 +157,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 
   Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), `TMPDIR` (names the directory the terminal surface writes its `Ctrl+E` draft file in; see [Sessions and storage](sessions.md)), `VISUAL` / `EDITOR` (the editor `servo config edit` opens and the terminal surface's `Ctrl+E` writes a prompt in, `VISUAL` first; an empty value counts as unset), `SSH_CONNECTION` / `SSH_TTY` (either one set means the terminal surface runs at the far end of an `ssh` session, so `/copy` asks the terminal with an OSC 52 escape instead of using a clipboard tool that would fill the wrong machine's clipboard), and `WAYLAND_DISPLAY` / `DISPLAY` (set, they select `wl-copy` or `xclip` for `/copy` when that tool is on `PATH`). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
 
-  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN` (one for each call, job, and command a person typed), `SERVO_PERMISSIONS=1` (when the session has permissions to hand to a nested run), `TMPDIR` (the session's private `tmp/` directory), `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
+  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN` (one for each call, job, and command a person typed), `SERVO_PERMISSIONS=1` (when the session has permissions to hand to a nested run, or is read-only), `TMPDIR` (the session's private `tmp/` directory), `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
 
   Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, the planned `SERVO_RELEASE_BUILD` marks a release binary while it compiles (`F75`), `SERVO_BIN` selects the binary in the benchmark Taskfile and in the end-to-end harness, where `SERVO_FIXTURE_BIN` and `SERVO_MCP_FIXTURE_BIN` select the fixture build and the MCP fixture server, `SERVO_DOCS_ARCHIVES=0` builds the docs site without its archived editions, and `SERVO_SECRETS_TEST_BACKEND` is read only by the test-only `servo-fixture` binary to choose the fixture secret backend's path (defaulting to `secrets-backend.json` in the working directory); the production `servo` binary never reads it.
 - **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice. Merging is by key, so a plugin whose entries must win whole (`mcp.servers.<name>`) is also handed each file's own block, carried under the host-reserved key `$layers` and stripped before the plugin reads its settings ([plugin system](plugin-system.md#core-traits)); the plugin then lets the nearest file's definition win whole, as `mcp` does.
@@ -283,6 +283,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - anything under `permissions.approval`, and anything under `permissions` that loosens it
   - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
+  - `tui.editing_mode`: how a person types is theirs alone
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and, once `F155` ships, the lists of built-in names in `tui.components`, but never an entry that names a program), because those only choose among user-defined endpoints, size warnings, or how much is drawn. A project may set the `bash` limit keys `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`, `bash.inline_output_lines`, and `bash.max_output_bytes` only to keep or lower the effective value: it may not raise what user config, defaults, or an earlier project layer set, and a raised limit is a config error naming the file and key. A non-numeric project value still fails shape validation, `bash.max_output_bytes` must be positive, and `-c` is exempt as the person's own command line.
@@ -306,7 +307,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   (`SessionHandle::steer`) or wait for the next one. It is a session behavior
   rather than a rendering key, so only the user's config may set it, and the
   surface reads it when a session opens; an unreadable value is an error naming the
-  two modes. The remaining planned rendering key is
+  two modes. `tui.editing_mode` is `default` or `vim`
+  ([vim editing](vim-editing.md#turning-it-on)), user-only and read at the same time. The remaining planned rendering key is
   `tui.components.titleline` / `tui.components.statusline` (each with `left`,
   `center`, and `right` lists; `F155`, [title and status rows](title-and-status-rows.md));
   it is rejected with a hint until it ships. Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
@@ -715,7 +717,7 @@ place.
     // next turn. Ctrl+Enter (or Alt+Enter) does the other one.
     "submit_while_running": "steer",
 
-    // PLANNED S300 — user-only: "default" or "vim".
+    // USER-ONLY (F93/S300): how the prompt field is edited, "default" or "vim".
     "editing_mode": "default",
     // PLANNED F155 — what each row draws. These are the defaults.
     "components": {
@@ -872,9 +874,9 @@ Future domains, owned by existing roadmap slices, are:
 - **Local ports in the sandbox** (`F166`): the user-only lists `sandbox.network.listen` and `sandbox.network.connect`, empty by
   default ([executors](executors.md#listening-on-this-computer)).
 - **TUI:** `tui.components.titleline`/`statusline`
-  (`F155`, [title and status rows](title-and-status-rows.md)) and the user-only
-  `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)); the dedicated
-  `~/.servo/keybinds.json` already ships (`F93`/`S299`, with the `/keybinds`
+  (`F155`, [title and status rows](title-and-status-rows.md)). The user-only
+  `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)) and the dedicated
+  `~/.servo/keybinds.json` already ship (`F93`/`S299`, with the `/keybinds`
   screen that writes it, `S412`), and so do theme selection and theme files
   (`F27`). `tui.submit_while_running`
   (`F92`) is user-only session behavior.

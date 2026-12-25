@@ -17,8 +17,9 @@ use crate::args::{
 };
 use crate::completions;
 use crate::takes::{
-    self, CWD, EFFORT, JSON, MODEL, NO_WORDS, NO_WORKTREE, ONLY_JSON, PERMISSION_MODE, PERMISSIONS,
-    PROMPT, RESUME, SCOPE, Takes, Value, always, switch, takes,
+    self, AGENT, ATTACH, BASE, CWD, EFFORT, FORK, JSON, MODEL, NO_WORDS, NO_WORKTREE, ONLY_JSON,
+    PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY, RESUME, SCOPE, SIMPLE, Takes, Value, always,
+    switch, takes,
 };
 
 /// Whether a verb is available to a bash tool call.
@@ -266,6 +267,10 @@ const DIAGNOSIS: Needs = Needs {
     ..NOTHING
 };
 
+/// `servo config ls|get --resolved` reads every layer, `-c` among them, where the same
+/// verbs without the flag read the user file.
+pub(crate) const RESOLVED_CONFIG: Needs = DIAGNOSIS;
+
 /// The plugin a verb is the command line of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Owner {
@@ -369,6 +374,13 @@ pub(crate) static BARE: Verb = Verb {
             EFFORT,
             takes::WORKTREE,
             NO_WORKTREE,
+            BASE,
+            FORK,
+            AGENT,
+            ATTACH,
+            always(&["--name"], Value::Text),
+            READ_ONLY,
+            SIMPLE,
             switch(&["--version", "-V"]),
         ],
     ),
@@ -391,7 +403,7 @@ pub(crate) const VERBS: &[Verb] = &[
             &[
                 CWD,
                 JSON,
-                always(&["--attach"], Value::File),
+                ATTACH,
                 switch(&["--no-stream"]),
                 always(&["--output-schema"], Value::File),
                 always(&["--max-requests"], Value::Text),
@@ -403,13 +415,20 @@ pub(crate) const VERBS: &[Verb] = &[
                     Value::OneOf(&["description", "command", "output"]),
                 ),
                 switch(&["--quiet", "-q"]),
-                always(&["--agent"], Value::Agent),
+                AGENT,
                 MODEL,
                 EFFORT,
                 RESUME,
                 switch(&["--no-session"]),
                 takes::WORKTREE,
                 NO_WORKTREE,
+                BASE,
+                FORK,
+                READ_ONLY,
+                SIMPLE,
+                switch(&["--trust"]),
+                always(&["--allow"], Value::Text),
+                always(&["--deny"], Value::Text),
                 always(&["--approve"], Value::OneOf(&["never", "always"])),
                 PERMISSIONS,
                 always(&["--on-ask"], Value::OneOf(&["refuse", "fail"])),
@@ -422,11 +441,14 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Session,
         access: ALLOWED,
-        parse: |line| args::group(line, "ls", &["all", "json"]),
+        parse: |line| args::group(line, "ls", &["all", "json", "limit"]),
         help: args::SESSION_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(&[], &[switch(&["--all"]), JSON]),
+        takes: takes(
+            &[],
+            &[switch(&["--all"]), JSON, always(&["--limit"], Value::Text)],
+        ),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -589,11 +611,11 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Config,
         access: denied(Denial::Config),
-        parse: |line| args::group(line, "ls", &["json"]),
+        parse: |line| args::group(line, "ls", &["json", "resolved"]),
         help: args::CONFIG_HELP,
         needs: USER_CONFIG,
         plugin: None,
-        takes: ONLY_JSON,
+        takes: takes(&[], &[JSON, switch(&["--resolved"])]),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -653,7 +675,10 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_LS_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(&[], &[switch(&["--all"]), JSON]),
+        takes: takes(
+            &[],
+            &[switch(&["--all"]), JSON, always(&["--limit"], Value::Text)],
+        ),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -665,7 +690,20 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_RESUME_HELP,
         needs: SURFACE,
         plugin: None,
-        takes: takes(&[Value::Session], &[MODEL, EFFORT, PERMISSIONS, PROMPT]),
+        takes: takes(
+            &[Value::Session],
+            &[
+                MODEL,
+                EFFORT,
+                PERMISSIONS,
+                PROMPT,
+                FORK,
+                AGENT,
+                ATTACH,
+                READ_ONLY,
+                SIMPLE,
+            ],
+        ),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -938,6 +976,18 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Mcp,
+        name: "add-json",
+        aliases: &[],
+        topic: HelpTopic::McpAddJson,
+        access: denied(Denial::McpAdmin),
+        parse: args::mcp_add_json,
+        help: args::MCP_ADD_JSON_HELP,
+        needs: MCP_EDIT,
+        plugin: MCP,
+        takes: takes(&[Value::Text, Value::Text], &[SCOPE]),
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
         name: "rm",
         aliases: REMOVE,
         topic: HelpTopic::McpRm,
@@ -957,6 +1007,18 @@ pub(crate) const VERBS: &[Verb] = &[
         parse: |line| args::mcp_named(line, |name| McpArgs::Login { name }),
         help: args::MCP_LOGIN_HELP,
         needs: MCP_CONNECT,
+        plugin: MCP,
+        takes: takes(&[Value::McpServer], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "logout",
+        aliases: &[],
+        topic: HelpTopic::McpLogout,
+        access: denied(Denial::McpAdmin),
+        parse: |line| args::mcp_named(line, |name| McpArgs::Logout { name }),
+        help: args::MCP_LOGOUT_HELP,
+        needs: MCP_APPROVE,
         plugin: MCP,
         takes: takes(&[Value::McpServer], &[]),
     },
@@ -1026,11 +1088,11 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::ConfigGet,
         access: denied(Denial::Config),
-        parse: |line| args::config_key(line, |key| ConfigArgs::Get { key }),
+        parse: args::config_get,
         help: args::CONFIG_GET_HELP,
         needs: USER_CONFIG,
         plugin: None,
-        takes: takes(&[Value::ConfigKey], &[]),
+        takes: takes(&[Value::ConfigKey], &[switch(&["--resolved"])]),
     },
     Verb {
         parent: HelpTopic::Config,
@@ -1050,11 +1112,11 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: LIST,
         topic: HelpTopic::ConfigList,
         access: denied(Denial::Config),
-        parse: |line| args::json_only(line, |json| Command::Config(ConfigArgs::List { json })),
+        parse: args::config_ls,
         help: args::CONFIG_LIST_HELP,
         needs: USER_CONFIG,
         plugin: None,
-        takes: ONLY_JSON,
+        takes: takes(&[], &[JSON, switch(&["--resolved"])]),
     },
     Verb {
         parent: HelpTopic::Config,
@@ -1062,7 +1124,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::ConfigUnset,
         access: denied(Denial::Config),
-        parse: |line| args::config_key(line, |key| ConfigArgs::Unset { key }),
+        parse: args::config_unset,
         help: args::CONFIG_UNSET_HELP,
         needs: USER_CONFIG,
         plugin: None,
