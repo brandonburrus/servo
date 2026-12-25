@@ -67,6 +67,12 @@ impl AsideSeed {
             .clone()
     }
 
+    /// The provider the session asks now.
+    pub(crate) fn provider(&self) -> Option<Arc<dyn Provider>> {
+        let seed = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        seed.as_ref().map(|seed| Arc::clone(&seed.provider))
+    }
+
     /// A session of its own, in memory, holding what `committed` says the session
     /// this seed belongs to had said by the time it was last settled.
     pub(crate) fn fork(&self, committed: &[Event]) -> Result<Arc<dyn SessionHandle>> {

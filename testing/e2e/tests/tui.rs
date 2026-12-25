@@ -3304,6 +3304,50 @@ fn a_turn_blocked_on_the_keychain_can_be_stopped() {
     assert_eq!(mock.received(), 0, "a stopped turn asks nothing");
 }
 
+/// Nothing is written down before the key is known, so only the person has what was sent
+/// meanwhile. Stopping the turn gives it back, and the prompt that still stands is the one
+/// that serves the next message.
+#[test]
+fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("answered")]);
+    let backend = locked_keychain(scratch.path(), &mock);
+    let mut surface = start_locked(scratch.path(), &mock, &backend);
+    surface.wait_for(SETTLED);
+    surface.type_at("hello\r");
+    surface.wait_for(KEYCHAIN_WAIT);
+    surface.type_at("queued words\u{1b}\r");
+    surface.wait_for("queued words");
+    surface.type_at("steered words\r");
+    surface.wait_for("Steering Messages");
+
+    surface.type_at("\u{3}");
+    surface.wait_for("was not sent because of the error above; it is back in the prompt");
+    surface.wait_until_gone("Queued Messages");
+    let shown = surface.screen.text();
+    assert_eq!(
+        shown.matches("the message was not sent").count(),
+        2,
+        "{shown}"
+    );
+    assert!(shown.contains("\u{2502} steered words"), "{shown}");
+    surface.type_at("\u{1b}[A");
+    surface.wait_for("\u{2502} queued words");
+    let log = session_log(scratch.path());
+    assert!(!log.contains("words"), "{log}");
+
+    unlock(&backend);
+    surface.type_at("\r");
+    surface.wait_for("answered");
+    surface.wait_until_idle();
+    let log = session_log(scratch.path());
+    assert!(log.contains("queued words"), "{log}");
+    assert!(!log.contains("steered words"), "{log}");
+    assert_eq!(mock.received(), 1);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// `/system-prompt` opens the prompt the model reads as a page over the surface, with
 /// what each part costs, and closing it gives the surface back. A page is looked at:
 /// it spends no turn and the conversation is as it was.

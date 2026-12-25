@@ -291,7 +291,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`) | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`} |
 | `open` | `limit?` (400, at most 4,000) or `after?` (a `seq`) | `page` {`events`, `more`}, `live` [event], `waiting` [event], `queue`, `unsent?`, `position`. Events follow from there. A `seq` past the log's end is refused |
 | `history` | `before` (a `seq`), `limit?` | `events`, `more` |
-| `send` | `text`, `attachments?` [id] | `turn_id`. The message is in the log before the answer. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded |
+| `send` | `text`, `attachments?` [id] | `turn_id`. The message is in the log before the answer, which can [wait for the provider's key](sessions.md#messages-that-wait); an `interrupt` then refuses it. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded |
 | `steer` | as `send` | `delivery` (`steered`\|`queued`), `turn_id` |
 | `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}]. Takes one that was not sent as well. Refused once the message has left both lists. The message is then the client's: one that is lost before it reads the answer takes it along |
 | `attachment` | `name`, `data_b64` | `attachment_id`, `name`. The file is checked here, and kept for this client until a message takes it, 128 MiB in all |
@@ -338,7 +338,7 @@ arrives in its own order and before the command's answer, but may pass an event 
 up to 256 KiB goes ahead of what is waiting, between two pieces if need be. A client does the same with `interrupt`,
 `answer`, `slash.cancel`, `aside.close`, and `stop`, so an interrupt can overtake a message that is itself long enough to
 go in pieces. Calls are taken in the order they arrive. One that has to wait holds up no other, except that a `send` or
-`steer` waits for the one before it to be taken.
+`steer` waits until the session has the one before it.
 
 **`state`** is read every 100 ms while a client is connected, since plugins say their statuses and adornments only when
 asked. `activity.phase` is `idle`, `working`, or `ended`. A session that is ending is `working` until its hooks have run

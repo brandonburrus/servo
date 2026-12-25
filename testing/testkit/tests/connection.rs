@@ -56,6 +56,8 @@ struct Model {
     asked: Mutex<Vec<UnboundedSender<Result<ModelDelta>>>>,
     seen: Mutex<Vec<ModelRequest>>,
     called: tokio::sync::Notify,
+    /// Held by a test for as long as nobody has unlocked the model's key.
+    key: tokio::sync::Mutex<()>,
 }
 
 impl Model {
@@ -112,6 +114,11 @@ impl Provider for Model {
 
     fn encoder_version(&self) -> u32 {
         1
+    }
+
+    async fn prepare(&self) -> Result<()> {
+        drop(self.key.lock().await);
+        Ok(())
     }
 
     async fn send(
@@ -917,6 +924,60 @@ async fn a_message_from_a_client_is_in_the_log_before_its_turn_starts() {
         ]
     );
     assert_eq!(events.iter().find_map(queue), None);
+}
+
+/// The keychain can stand at its prompt for minutes. The session answers everything else
+/// meanwhile, and an interrupt reaches every message that was sent before it.
+#[tokio::test]
+async fn messages_that_wait_for_the_key_hold_up_nothing_and_are_given_back() {
+    let host = Host::start();
+    let mut surface = host.join().await;
+    surface.open().await;
+    let client = surface.client.clone();
+    let file = client.call(Attach::new("a.png", STANDARD.encode(PNG)));
+    let file = file.await.expect("a picture").attachment_id;
+    let locked = host.model.key.lock().await;
+    let look = SendInput::new("look at this").with_attachments(vec![file]);
+    let first = {
+        let (client, look) = (client.clone(), look.clone());
+        tokio::spawn(async move { client.call(look).await.map(drop) })
+    };
+    surface
+        .until(|state| Surface::phase(state) == Some(Phase::Working))
+        .await;
+    let second = {
+        let client = client.clone();
+        tokio::spawn(async move { client.call(SteerInput::new("fix it")).await.map(drop) })
+    };
+    let asked = async {
+        let page = client.call(History::new(1)).await.expect("it is read");
+        assert!(page.events.is_empty(), "nothing is written down yet");
+        let gone = TakeQueued::new(QueueId::new("queue_9"));
+        invalid(client.call(gone).await, "no longer waiting");
+        let stale = Answer::Question {
+            question_id: QuestionId::new("q_9"),
+            reply: QuestionReply::Declined,
+        };
+        invalid(client.call(stale).await, "no question q_9 is pending");
+        invalid(client.call(RunShell::new("true")).await, "busy");
+        client.call(Interrupt::default()).await.expect("it stops");
+    };
+    soon("the session answers", asked).await;
+    for sent in [first, second] {
+        let given_back = soon("the message is given back", sent).await.unwrap();
+        let why = given_back.expect_err("it is not sent").to_string();
+        assert!(why.contains("not sent"), "{why}");
+    }
+    surface
+        .until(|state| Surface::phase(state) == Some(Phase::Idle))
+        .await;
+    assert!(host.logged().is_empty());
+
+    drop(locked);
+    client.call(look).await.expect("the file is still there");
+    host.model.say(0, "nice").await;
+    surface.turn().await;
+    assert_eq!(host.model.seen.lock().unwrap().len(), 1);
 }
 
 /// Keeping a file takes a moment, which does not let the next message past it.

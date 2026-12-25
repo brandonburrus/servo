@@ -17,6 +17,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{ContentPart, Error, Input, QueueId, Result, TurnId, Withdrawal};
+use tokio::sync::OwnedMutexGuard;
 
 use crate::attention::Moment;
 use crate::queue::Board;
@@ -34,12 +35,27 @@ pub(crate) struct Accepted {
     pub(crate) sent: Option<Moment>,
     /// It came over a connection, so its sender is told that it is safe.
     pub(crate) remote: bool,
+    /// It waited for the key of the session's provider, so its turn does not ask for one
+    /// again that was refused.
+    pub(crate) waited_for_key: bool,
 }
 
 tokio::task_local! {
     /// Set while the session is handed a message that came over a connection, which is
     /// then in the log before its sender is answered even when it does not have to wait.
-    pub(crate) static REMOTE: ();
+    ///
+    /// It holds what keeps the next message from there back until this one is
+    /// [`handed_over`].
+    pub(crate) static REMOTE: Mutex<Option<OwnedMutexGuard<()>>>;
+}
+
+/// The session's task has the message, and so the order it came in, but its sender may
+/// have to wait minutes for an answer. What was sent after it is not kept back that long.
+pub(crate) fn handed_over() {
+    let _ = REMOTE.try_with(|next| {
+        let mut next = next.lock().unwrap_or_else(PoisonError::into_inner);
+        *next = None;
+    });
 }
 
 impl Accepted {
@@ -51,6 +67,7 @@ impl Accepted {
             queue_id: None,
             sent: None,
             remote: false,
+            waited_for_key: false,
         }
     }
 
@@ -58,7 +75,7 @@ impl Accepted {
     pub(crate) fn from_owner(input: Input) -> Self {
         Self {
             sent: Some(Moment::now()),
-            remote: REMOTE.try_with(|()| ()).is_ok(),
+            remote: REMOTE.try_with(|_| ()).is_ok(),
             ..Self::plain(input)
         }
     }

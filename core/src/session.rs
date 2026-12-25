@@ -717,6 +717,8 @@ pub(crate) enum TurnOrigin {
         sent: Option<Moment>,
         /// What the log says it waited as, if it does.
         queue_id: Option<QueueId>,
+        /// Why nobody could read the provider's key, if it waited for that.
+        refused: Option<Error>,
     },
     Developer {
         trigger: Option<WakeTrigger>,
@@ -730,6 +732,14 @@ impl TurnOrigin {
     fn queue_id(&self) -> Option<&QueueId> {
         match self {
             Self::User { queue_id, .. } => queue_id.as_ref(),
+            Self::Developer { .. } | Self::Mail => None,
+        }
+    }
+
+    /// Why the provider cannot be prepared, when that was found out before the turn.
+    fn refused(&self) -> Option<Error> {
+        match self {
+            Self::User { refused, .. } => refused.clone(),
             Self::Developer { .. } | Self::Mail => None,
         }
     }
@@ -2386,6 +2396,7 @@ impl Session {
         let origin = TurnOrigin::User {
             sent: None,
             queue_id: None,
+            refused: None,
         };
         self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
@@ -2395,15 +2406,20 @@ impl Session {
     /// when it was accepted, for the model the session had then. A model it has since
     /// moved to that does not take them reads of each in words, as it does of any
     /// other file in the transcript.
+    ///
+    /// `refused` says that nobody could read the provider's key while the message waited
+    /// for it, so the turn fails for that without asking again.
     pub(crate) async fn send_accepted(
         &mut self,
         turn_id: TurnId,
         message: Accepted,
+        refused: Option<Error>,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         let origin = TurnOrigin::User {
             sent: message.sent,
             queue_id: message.queue_id,
+            refused,
         };
         self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
@@ -3276,6 +3292,8 @@ impl Session {
         // before preparation existed, and asks nothing of the provider.
         let preparation = if cancel.is_cancelled() {
             None
+        } else if let Some(refused) = origin.refused() {
+            Some(Err(refused))
         } else {
             // Resolve anything the provider needs, such as a keychain-backed key,
             // before the input or redaction snapshots are written. The wait runs as
@@ -3432,7 +3450,7 @@ impl Session {
     /// Commit the message that opens a turn.
     fn record_input(&mut self, text: String, attachments: Vec<ContentPart>, origin: TurnOrigin) {
         match origin {
-            TurnOrigin::User { sent, queue_id } => {
+            TurnOrigin::User { sent, queue_id, .. } => {
                 // A session with no message from a person yet starts its title
                 // here, even if a developer turn ran first: a resume or a fork
                 // brings a person's history with it and keeps the title it has.

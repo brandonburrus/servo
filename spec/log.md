@@ -10,6 +10,9 @@
   in place of 150 ([quality](tech/quality.md#performance-targets)).
   Commands, placing, and opening a session run [beside the loop](tech/surfaces.md#work-beside-the-loop),
   so keys and frames go on, and every box of a command takes an answer only once it has stood.
+- A [message that waits](tech/sessions.md#messages-that-wait) is recorded only once the provider's key has been read, so a
+  key that is still in the keychain cannot reach the log in it. An interrupt ends that wait and gives the message back. What is
+  [still not covered](tech/quality.md#security) is a key that could not be read or that nothing has used yet.
 - `FrontendServices` gains `done()`, with which a command from any plugin says that it did its work, so the
   [lines held behind it](tech/surfaces.md#held-lines) go out.
 

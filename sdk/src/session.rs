@@ -514,9 +514,10 @@ pub trait SessionDriver: SessionOps {
     /// A send that opens the next turn returns once its `turn.started` is in the
     /// log, so a surface that records something after awaiting it lands inside the
     /// turn. A turn already running is not cancelled: a send then queues behind it
-    /// and returns at once, which is what makes a frontend's send button safe to
-    /// press twice. The answer arrives
-    /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
+    /// and returns once the message is in the log, which is what makes a frontend's
+    /// send button safe to press twice. That can wait for the provider's key, as a
+    /// turn does, and is an error when the session is interrupted first. The answer
+    /// arrives as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
     ///
     /// Attached files are checked and kept before this answers, so a file the session

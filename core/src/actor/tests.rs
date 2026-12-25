@@ -24,6 +24,8 @@ use crate::events::{DiscardEvents, Emitter};
 use crate::session::Ids;
 use crate::steer::{Accepted, Steering};
 
+mod provider_key;
+
 /// A command that waits on the session it runs inside waits forever, so the
 /// call is refused rather than left to hang.
 #[tokio::test]

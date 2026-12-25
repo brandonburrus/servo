@@ -275,7 +275,7 @@ struct Served {
     link: Arc<Link>,
     out: Outbound,
     files: Arc<Files>,
-    /// Held by each message from its arrival until the session has taken it.
+    /// Held by each message from its arrival until it is in the session's own line.
     turnstile: Arc<tokio::sync::Mutex<()>>,
     greeting: Greeting,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
@@ -592,16 +592,20 @@ impl Served {
                 session.history(asked.before, page(asked.limit)).await
             }),
             SendInput::METHOD => self.run(id, params, |sent: SendInput| async move {
-                let _first = turnstile.lock().await;
+                let first = turnstile.lock_owned().await;
                 let input = files.input(sent.text, &sent.attachments)?;
-                let turn = REMOTE.scope((), session.send(input)).await?;
+                let turn = REMOTE
+                    .scope(Some(first).into(), session.send(input))
+                    .await?;
                 files.used(&sent.attachments);
                 Ok(Sent::new(turn))
             }),
             SteerInput::METHOD => self.run(id, params, |sent: SteerInput| async move {
-                let _first = turnstile.lock().await;
+                let first = turnstile.lock_owned().await;
                 let input = files.input(sent.text, &sent.attachments)?;
-                let delivery = REMOTE.scope((), session.steer(input)).await?;
+                let delivery = REMOTE
+                    .scope(Some(first).into(), session.steer(input))
+                    .await?;
                 files.used(&sent.attachments);
                 Ok(match delivery {
                     Delivery::Steered(turn) => Steered::new(DeliveryKind::Steered, turn),
