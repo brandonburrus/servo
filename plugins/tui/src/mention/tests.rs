@@ -4,6 +4,7 @@ fn typed(text: &str) -> Draft {
     Draft {
         text: text.to_owned(),
         pasted: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -77,6 +78,7 @@ fn a_pasted_at_is_not_a_mention() {
     let draft = Draft {
         text: "review @Override and @notes.txt".to_owned(),
         pasted: std::iter::once(7..16).collect(),
+        files: Vec::new(),
     };
     assert_eq!(
         mentioned(tokens(&draft)),

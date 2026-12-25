@@ -16,6 +16,7 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
+use crate::attachment::Attachment;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
@@ -145,6 +146,10 @@ pub struct FrontendStart {
     /// The colours a surface draws in. User-only, so it is the same in every
     /// workspace and is read once, when the process starts.
     pub theme: Theme,
+    /// Files to put in the prompt field, for the person to send with a message.
+    pub attachments: Vec<Attachment>,
+    /// A line about this start that stays on screen for as long as the surface is open.
+    pub notice: Option<String>,
 }
 
 impl FrontendStart {
@@ -157,6 +162,8 @@ impl FrontendStart {
         with_prompt => prompt: Option<String>,
         with_presentation => presentation: Presentation,
         with_theme => theme: Theme,
+        with_attachments => attachments: Vec<Attachment>,
+        with_notice => notice: Option<String>,
     );
 }
 

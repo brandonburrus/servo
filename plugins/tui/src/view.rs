@@ -90,6 +90,8 @@ pub(crate) struct View<'a> {
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     pub(crate) model: &'a str,
+    /// What stays on screen about how the surface was started.
+    pub(crate) notice: Option<&'a str>,
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
     /// The permission mode, when the status row has something to say about it.
@@ -291,6 +293,7 @@ impl<'a> From<&'a App> for View<'a> {
             marks: prompt_marks(&draft, &app.candidates),
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
+            notice: app.notice.as_deref(),
             effort: app.effort.as_deref(),
             mode: app.mode_label(),
             agents_asking: app.agents_asking(),
@@ -1801,11 +1804,19 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    if view.keybinds.is_some() || view.agents.is_some() {
-        return;
-    }
-    let left = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowLeft);
-    let right = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowRight);
+    let screen = view.keybinds.is_some() || view.agents.is_some();
+    let adorned = |slot| match screen {
+        true => Vec::new(),
+        false => prompt_adornment_pieces(view, slot),
+    };
+    // It stays under a screen too: it is about the whole time the surface is open.
+    let notice = view.notice.map(|notice| {
+        let style = view.palette.style(Role::Warn);
+        vec![Span::styled(notice.to_owned(), style)]
+    });
+    let mut left: Vec<Piece> = notice.into_iter().collect();
+    left.extend(adorned(PromptAdornmentSlot::BelowLeft));
+    let right = adorned(PromptAdornmentSlot::BelowRight);
     if left.is_empty() && right.is_empty() {
         return;
     }

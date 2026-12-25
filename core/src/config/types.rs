@@ -1309,6 +1309,8 @@ pub struct Sources {
     /// The `-c key=value` overrides, applied above the environment and below the
     /// dedicated flags, in the order given.
     pub overrides: Vec<Override>,
+    /// What `servo run --trust` trusts, for this run alone.
+    pub run_trust: Option<RunTrust>,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
 }
@@ -1365,6 +1367,7 @@ impl Sources {
             env: BTreeMap::new(),
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            run_trust: None,
             held: None,
         }
     }
@@ -1387,6 +1390,7 @@ impl Sources {
             env,
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            run_trust: None,
             held: None,
         })
     }
@@ -1428,6 +1432,14 @@ impl Sources {
     #[must_use]
     pub fn with_overrides(mut self, items: &[Override]) -> Self {
         self.overrides.extend_from_slice(items);
+        self
+    }
+
+    /// Trust what `trust` covers for the run these are read in.
+    #[must_use]
+    pub fn with_run_trust(mut self, trust: Option<RunTrust>) -> Self {
+        self.run_trust = trust;
+        self.held = None;
         self
     }
 
@@ -1487,7 +1499,7 @@ impl Sources {
             return Ok(Arc::clone(held));
         }
         Ok(Arc::new(match ProjectContent::of(root.clone()) {
-            Ok(content) => Held::of(store, content),
+            Ok(content) => Held::of(store, content, self.run_trust.as_ref()),
             Err(error) => Held {
                 root,
                 store: path,
@@ -1507,12 +1519,16 @@ pub(super) struct Held {
 }
 
 impl Held {
-    fn of(store: Result<TrustStore, TrustError>, content: ProjectContent) -> Self {
+    fn of(
+        store: Result<TrustStore, TrustError>,
+        content: ProjectContent,
+        run: Option<&RunTrust>,
+    ) -> Self {
         let root = content.root().clone();
         Self {
             store: store_path(&store),
             outcome: store
-                .and_then(|store| store.review(content))
+                .and_then(|store| store.review_for(content, run))
                 .map(Arc::new)
                 .map_err(|error| error.of_project(root.clone())),
             root,

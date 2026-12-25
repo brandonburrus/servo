@@ -729,7 +729,7 @@ fn terminal_frontend(
         "tui",
         Fail::new("no frontend", "link one"),
         needs,
-        &overrides,
+        &overrides.into(),
     )
 }
 
@@ -828,4 +828,17 @@ fn a_frontend_the_persons_config_does_not_give_is_said_in_two_lines() {
         said(home.servo(command), ["config.json", "Hint:"]);
         home.write("home/.servo/config.json", "{}");
     }
+}
+
+#[test]
+fn the_files_of_one_line_are_limited_together() {
+    let file = |name: &str| servo_agent_core::Attachment::new(name, vec![0; 32 << 20]);
+    let four: Vec<_> = ["1.png", "2.png", "3.png", "4.png"].map(file).into();
+    super::fits_one_line(&four).expect("128 MiB fit");
+    let more = [four, vec![file("5.png")]].concat();
+    let refused = super::fits_one_line(&more).expect_err("too much");
+    assert!(
+        refused.to_string().contains("5.png would put"),
+        "{refused:?}"
+    );
 }

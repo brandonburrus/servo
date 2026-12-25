@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
-    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Permissions, Place,
-    ProjectConfigPolicy, Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
-    SessionSettings, SharedContext, Shell, StoredLog,
+    BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, HookFaults, Hosting,
+    Identity, ModelSelector, OpenSession, Permissions, Place, ProjectConfigPolicy, Prompt,
+    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
+    Shell, StoredLog,
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, FileRule, Provider,
@@ -22,8 +22,8 @@ use servo_agent_sdk::{
     SessionOps, Warning,
 };
 
-use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
-use crate::app;
+use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld, read_only_note};
+use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::{
     CliRefresher, Installed, effective_approval, effective_hook_timeouts, ignored_effort_warnings,
@@ -43,6 +43,8 @@ pub(crate) enum Role {
         run_as: Option<RunAs>,
         /// Whether the run was given limits of its own.
         limited: bool,
+        /// Whether the sandbox keeps it from writing to the project.
+        read_only: bool,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -112,15 +114,28 @@ impl Role {
             Self::Top {
                 owner,
                 run_as: None,
+                read_only: false,
                 ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
-                run_as: Some(run_as),
+                owner,
+                run_as,
+                read_only,
                 ..
-            } => prepared.child_prompt(workspace, hosted, None, &run_as.prompt.blocks()),
+            } => {
+                let mut added = run_as
+                    .as_ref()
+                    .map(|run_as| run_as.prompt.clone())
+                    .unwrap_or_default();
+                if *read_only {
+                    added.about = Some(read_only_note(false).to_owned());
+                }
+                prepared.child_prompt(workspace, hosted, *owner, None, &added.blocks())
+            }
             Self::Child { base, agent, .. } => {
                 let added = agent.as_ref().map(AgentPrompt::blocks).unwrap_or_default();
-                let prompt = prepared.child_prompt(workspace, hosted, base.as_deref(), &added);
+                let prompt =
+                    prepared.child_prompt(workspace, hosted, false, base.as_deref(), &added);
                 match agent.as_ref().and_then(|agent| agent.verbatim.as_ref()) {
                     // Already scrubbed by the session that sent it.
                     Some(text) => prompt.with_text(text),
@@ -234,11 +249,13 @@ pub(crate) struct SessionPlan {
     pub(crate) children: Children,
     pub(crate) emitter: Emitter,
     pub(crate) policy: ProjectConfigPolicy,
-    overrides: Vec<ConfigOverride>,
+    overrides: Given,
     pub(crate) headless: HeadlessPolicy,
     permissions: SharedPermissions,
     sandbox: RunSandbox,
     place: Place,
+    /// Whether the sandbox keeps the session from writing to its project.
+    enforced: bool,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
     pub(crate) warnings: Vec<Warning>,
@@ -447,6 +464,7 @@ impl SessionPlan {
             headless,
             permissions,
             sandbox,
+            enforced: place.read_only && prepared.enforces_read_only(),
             place,
             prompt,
             redaction,
@@ -535,6 +553,7 @@ impl SessionPlan {
             permissions: self.permissions.clone(),
             sandbox: Arc::clone(&self.sandbox),
             read_only: self.place.read_only,
+            enforced: self.enforced,
         }));
         let permissions = Arc::clone(&self.permissions.held);
         if self.permissions.own {

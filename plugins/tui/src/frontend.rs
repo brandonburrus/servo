@@ -749,19 +749,26 @@ impl Attended<'_> {
         self.dirty = true;
     }
 
+    /// What goes to the session for `line`, and the files attached to it.
+    fn wired(&self, line: &str) -> (String, Vec<servo_agent_sdk::Attachment>) {
+        let mut app = self.shared.app();
+        (app.wire(line), app.carried())
+    }
+
     /// Do what a key asked for.
     async fn act(&mut self, action: Action) -> Result<()> {
         match action {
             Action::None => self.dirty = true,
             Action::Send(line) => {
-                let wire = self.shared.app().wire(&line);
-                self.send_placed(Outgoing::Prompt { line, wire });
+                let (wire, files) = self.wired(&line);
+                self.send_placed(Outgoing::Prompt { line, wire, files });
             }
             Action::Steer(line) => {
-                let wire = self.shared.app().wire(&line);
+                let (wire, files) = self.wired(&line);
                 self.shared.app().handing();
                 self.call(Kind::Ask, |session| async move {
-                    let taken = session.steer(servo_agent_sdk::Input::new(wire)).await;
+                    let input = servo_agent_sdk::Input::new(wire).with_attachments(files);
+                    let taken = session.steer(input).await;
                     Came::Steered { line, taken }
                 });
                 self.dirty = true;
@@ -1179,10 +1186,16 @@ impl Monitor {
     /// The send is polled once here, which puts it in the session's mailbox and
     /// counts the session as busy before anything after it asks either. A refusal
     /// already in hand is returned.
-    fn send(&mut self, session: &Arc<dyn SessionHandle>, turn: String, line: &str) -> Result<()> {
+    fn send(
+        &mut self,
+        session: &Arc<dyn SessionHandle>,
+        turn: impl Into<servo_agent_sdk::Input>,
+        line: &str,
+    ) -> Result<()> {
         let line = line.to_owned();
+        let turn = turn.into();
         let sent = self.calls.make(session, Kind::Ask, |session| async move {
-            let sent = session.send(servo_agent_sdk::Input::new(turn)).await;
+            let sent = session.send(turn).await;
             let taken = sent.map(drop);
             Came::Sent { line, taken }
         });
@@ -1374,8 +1387,8 @@ fn steered(
     match taken {
         Ok(delivery) => {
             let mut app = shared.app();
+            app.delivered(line.clone(), &delivery);
             app.answered_for(&line);
-            app.delivered(line, &delivery);
             drop(app);
             monitor.watch(Arc::clone(session));
         }

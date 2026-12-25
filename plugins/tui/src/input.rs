@@ -10,23 +10,40 @@
 //! is held out of the field and drawn as one `[Pasted N lines]` placeholder that
 //! moves and deletes as a single character, and it is expanded where the line is
 //! read for sending.
+//!
+//! An attached file is a placeholder too, `[Image: shot.png]`. It stands for no text: the
+//! line keeps the label, and the file goes to the session beside the line's own words.
 
 use std::ops::Range;
+use std::sync::Arc;
 
+use servo_agent_sdk::{Attachment, AttachmentKind, display_safe};
 use unicode_width::UnicodeWidthChar;
 
 /// A paste of more lines than this is held as a placeholder.
 const HELD_LINES: usize = 10;
 /// A paste of more characters than this is held as a placeholder.
 const HELD_CHARS: usize = 1000;
+/// The most characters of a file's name its placeholder shows.
+const LABEL_NAME: usize = 40;
 
 /// What the field holds, as it is sent: every placeholder replaced by the text it
 /// stands for, and the bytes that were pasted marked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Draft {
     pub(crate) text: String,
-    /// Byte ranges of `text` that arrived as a paste, in order.
+    /// Byte ranges of `text` that arrived as a paste, in order. The label of a file is
+    /// one of them: it was not typed.
     pub(crate) pasted: Vec<Range<usize>>,
+    /// The files the line carries, in order, each where its label is in `text`.
+    pub(crate) files: Vec<Placed>,
+}
+
+/// A file on a line, and where the label is that stands for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Placed {
+    pub(crate) range: Range<usize>,
+    pub(crate) file: Arc<Attachment>,
 }
 
 impl Draft {
@@ -43,16 +60,71 @@ impl Draft {
         let moved = next.pasted.into_iter();
         self.pasted
             .extend(moved.map(|range| from + range.start..from + range.end));
+        let moved = next.files.into_iter();
+        self.files.extend(moved.map(|placed| Placed {
+            range: from + placed.range.start..from + placed.range.end,
+            ..placed
+        }));
         self
+    }
+
+    /// The line's own words, without the label of each file and one space after it: what
+    /// the model is sent, and what the history keeps.
+    pub(crate) fn words(&self) -> String {
+        let mut words = String::with_capacity(self.text.len());
+        let mut at = 0;
+        for placed in &self.files {
+            words.push_str(&self.text[at..placed.range.start]);
+            at = placed.range.end;
+            at += usize::from(self.text[at..].starts_with(' '));
+        }
+        words.push_str(&self.text[at..]);
+        words
+    }
+
+    /// The files of the line, the same bytes only once.
+    pub(crate) fn attachments(&self) -> Vec<Attachment> {
+        let mut files: Vec<Attachment> = Vec::new();
+        for placed in &self.files {
+            if !files.iter().any(|file| file.bytes() == placed.file.bytes()) {
+                files.push((*placed.file).clone());
+            }
+        }
+        files
     }
 }
 
-/// One paste in the field: where it sits in the text, and when it was too large to
-/// show, the text the placeholder stands for.
+/// One paste in the field: where it sits in the text, and what a placeholder there
+/// stands for.
 #[derive(Clone)]
 struct Paste {
     range: Range<usize>,
-    held: Option<String>,
+    held: Option<Behind>,
+}
+
+/// What a placeholder stands for.
+#[derive(Clone)]
+enum Behind {
+    /// A paste too large to show.
+    Text(String),
+    /// An attached file.
+    File(Arc<Attachment>),
+}
+
+/// The pastes of `draft`: written out, but for the files.
+fn pastes_of(draft: &Draft) -> Vec<Paste> {
+    draft
+        .pasted
+        .iter()
+        .map(|range| Paste {
+            range: range.clone(),
+            held: draft
+                .files
+                .iter()
+                .find(|placed| placed.range == *range)
+                .map(|placed| Behind::File(Arc::clone(&placed.file))),
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -110,13 +182,9 @@ impl Input {
     /// sight is not worth having to read twice, and a line that is shown whole is
     /// the one a person can tell the words of.
     pub(crate) fn restore(&mut self, draft: Draft) {
+        self.pastes = pastes_of(&draft);
         self.text = draft.text;
         self.cursor = self.text.len();
-        self.pastes = draft
-            .pasted
-            .into_iter()
-            .map(|range| Paste { range, held: None })
-            .collect();
         self.edits = self.edits.wrapping_add(1);
     }
 
@@ -128,9 +196,30 @@ impl Input {
             return;
         }
         self.prepend(&format!("{}\n", draft.text));
-        let pastes = draft.pasted.into_iter();
-        self.pastes
-            .splice(0..0, pastes.map(|range| Paste { range, held: None }));
+        self.pastes.splice(0..0, pastes_of(&draft));
+    }
+
+    /// Replace the prompt with what an editor left of it. Each file goes back to where its
+    /// label still is, and one whose label is gone is dropped.
+    pub(crate) fn edited(&mut self, text: String) {
+        let files = self.draft();
+        self.replace(text);
+        for placed in files.files {
+            let label = &files.text[placed.range];
+            let taken = |at: usize| self.pastes.iter().any(|paste| paste.range.contains(&at));
+            let found = self
+                .text
+                .match_indices(label)
+                .map(|(at, _)| at)
+                .find(|at| !taken(*at));
+            if let Some(at) = found {
+                self.pastes.push(Paste {
+                    range: at..at + label.len(),
+                    held: Some(Behind::File(placed.file)),
+                });
+            }
+        }
+        self.pastes.sort_by_key(|paste| paste.range.start);
     }
 
     /// Take the prompt out, leaving an empty one: what sending does.
@@ -150,16 +239,26 @@ impl Input {
         let mut draft = Draft {
             text: String::with_capacity(self.text.len()),
             pasted: Vec::with_capacity(self.pastes.len()),
+            files: Vec::new(),
         };
         let mut at = 0;
         for paste in &self.pastes {
             draft.text.push_str(&self.text[at..paste.range.start]);
             let from = draft.text.len();
             match &paste.held {
-                Some(held) => draft.text.push_str(held),
-                None => draft.text.push_str(&self.text[paste.range.clone()]),
+                Some(Behind::Text(held)) => draft.text.push_str(held),
+                Some(Behind::File(_)) | None => {
+                    draft.text.push_str(&self.text[paste.range.clone()]);
+                }
             }
-            draft.pasted.push(from..draft.text.len());
+            let range = from..draft.text.len();
+            draft.pasted.push(range.clone());
+            if let Some(Behind::File(file)) = &paste.held {
+                draft.files.push(Placed {
+                    range,
+                    file: Arc::clone(file),
+                });
+            }
             at = paste.range.end;
         }
         draft.text.push_str(&self.text[at..]);
@@ -176,6 +275,7 @@ impl Input {
                 .iter()
                 .map(|paste| paste.range.clone())
                 .collect(),
+            files: Vec::new(),
         }
     }
 
@@ -221,14 +321,58 @@ impl Input {
         let lines = text.lines().count();
         let chars = text.chars().count();
         let (shown, held) = if lines > HELD_LINES {
-            (format!("[Pasted {lines} lines]"), Some(text))
+            (format!("[Pasted {lines} lines]"), Some(Behind::Text(text)))
         } else if chars > HELD_CHARS {
-            (format!("[Pasted {chars} characters]"), Some(text))
+            (
+                format!("[Pasted {chars} characters]"),
+                Some(Behind::Text(text)),
+            )
         } else {
             (text, None)
         };
+        self.hold(&shown, held);
+    }
+
+    /// Attach `file` at the cursor: its placeholder and a space after it, so that what is
+    /// typed next stands apart.
+    pub(crate) fn attach(&mut self, file: Attachment) {
+        let label = self.label_for(&file);
+        self.hold(&label, Some(Behind::File(Arc::new(file))));
+        self.insert(" ");
+    }
+
+    /// What the placeholder of `file` reads: unlike every other in the field, so that a
+    /// label always means one file.
+    fn label_for(&self, file: &Attachment) -> String {
+        let kind = match file.kind() {
+            Ok(AttachmentKind::Pdf) => "PDF",
+            Ok(AttachmentKind::Wav | AttachmentKind::Mp3) => "Audio",
+            Ok(_) => "Image",
+            Err(_) => "File",
+        };
+        let name = display_safe(file.name());
+        let mut shown: String = name.chars().take(LABEL_NAME).collect();
+        if shown.len() < name.len() {
+            shown.push('…');
+        }
+        let taken = |label: &str| {
+            let mut pastes = self.pastes.iter();
+            pastes.any(|paste| paste.held.is_some() && self.text[paste.range.clone()] == *label)
+        };
+        let first = format!("[{kind}: {shown}]");
+        if !taken(&first) {
+            return first;
+        }
+        (2..)
+            .map(|number| format!("[{kind}: {shown} {number}]"))
+            .find(|label| !taken(label))
+            .unwrap_or(first)
+    }
+
+    /// Put `shown` at the cursor as something that was not typed, with what it stands for.
+    fn hold(&mut self, shown: &str, held: Option<Behind>) {
         let at = self.cursor;
-        self.splice(at, at, &shown);
+        self.splice(at, at, shown);
         self.cursor = at + shown.len();
         // `splice` split or shifted every paste around the new one; this one goes in
         // among them in order.

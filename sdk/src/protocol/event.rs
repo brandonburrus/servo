@@ -1221,6 +1221,10 @@ event_payload! {
         /// The folder it has now, absolute.
         to: String,
     },
+    /// The session was started, or resumed, with no write access to its project, and a
+    /// resume keeps it to that. One a fork copied from its source says nothing of the
+    /// fork.
+    SessionReadOnly("session.read_only") {},
     UserMessage("user.message") {
         msg_id: MsgId,
         content: Vec<ContentPart>,
