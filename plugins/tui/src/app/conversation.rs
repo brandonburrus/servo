@@ -998,8 +998,8 @@ impl Conversation {
                 self.queue_changed(queue, unsent);
                 true
             }
-            EventPayload::MessageWithdrawn { queue_id, .. } => {
-                self.withdrawn(&queue_id);
+            EventPayload::MessageWithdrawn { queue_id, why } => {
+                self.withdrawn(&queue_id, why);
                 true
             }
             EventPayload::SteerRefused { turn_id } => {

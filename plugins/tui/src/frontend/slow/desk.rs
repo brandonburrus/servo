@@ -22,6 +22,7 @@ use crate::history::History;
 use crate::keymap::Keymap;
 use crate::opening::blank;
 use crate::opening::tests::a_millisecond;
+use crate::queue::fake::FakeQueue;
 use crate::surface::{Shared, Signals};
 use crate::terminal::Keyboard;
 
@@ -180,6 +181,7 @@ impl Desk {
     pub(super) async fn stuck_on(call: Call) -> Self {
         let desk = match call {
             Call::Steer
+            | Call::Queue
             | Call::Interrupt
             | Call::Approval
             | Call::Question
@@ -191,6 +193,13 @@ impl Desk {
         match call {
             Call::Send | Call::Place => desk.sends("fix it"),
             Call::Steer => desk.sends("use tabs"),
+            Call::Queue => {
+                let tree = Arc::clone(&desk.session().tree);
+                *tree.queue.lock().expect("not poisoned") = Some(FakeQueue::default());
+                tree.hears_from_elsewhere("then this".into());
+                desk.shows("then this").await;
+                desk.chord(KeyModifiers::ALT, KeyCode::Up);
+            }
             Call::Interrupt => desk.press(KeyCode::Esc),
             Call::Shell => desk.sends("!make all"),
             Call::Approval => {

@@ -317,7 +317,7 @@ fn what_was_not_sent_is_listed_by_itself_and_is_not_owed_a_turn() {
             "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS: 12",
         ),
     ]);
-    let unsent = here.unsent();
+    let unsent = here.unsent(None);
     assert_eq!((unsent[0], unsent[2]), ("left over", "/fix 12"));
     assert!(!unsent[1].contains('\u{1b}'));
     assert!(here.queued().is_empty());
@@ -327,7 +327,42 @@ fn what_was_not_sent_is_listed_by_itself_and_is_not_owed_a_turn() {
     here.listed(vec![waits("queue_1", "t1", "left over")]);
     here.left_unsent(vec![left("queue_3", "later")]);
     assert_eq!(here.queued(), ["left over"]);
-    assert_eq!(here.unsent(), ["later"]);
+    assert_eq!(here.unsent(None), ["later"]);
     here.withdrawn(&QueueId::new("queue_3"));
-    assert!(here.unsent().is_empty());
+    assert!(here.unsent(None).is_empty());
+}
+
+/// It is queued from the frame of the `Enter`, and is what it was when the session does not
+/// take it.
+#[test]
+fn an_unsent_message_that_is_sent_is_shown_once() {
+    let mut here = Queue::default();
+    here.left_unsent(vec![UnsentInput::new(QueueId::new("queue_1"), "left over")]);
+    let send = |here: &mut Queue| {
+        here.sent_after_all(QueueId::new("queue_1"), line("left over"), "left over")
+    };
+    let ticket = send(&mut here);
+    assert_eq!(
+        (here.unsent(None), here.queued()),
+        (vec![], vec!["left over"])
+    );
+    here.taken_back(ticket);
+    assert_eq!(
+        (here.unsent(None), here.queued()),
+        (vec!["left over"], vec![])
+    );
+
+    // The list can still have it as unsent when the answer comes.
+    let ticket = send(&mut here);
+    here.answered(ticket, &Delivery::Queued(turn("t2")), false);
+    assert_eq!(
+        (here.unsent(None), here.queued()),
+        (vec![], vec!["left over"])
+    );
+    here.listed(vec![waits("queue_1", "t2", "left over")]);
+    here.left_unsent(Vec::new());
+    assert_eq!(
+        (here.unsent(None), here.queued()),
+        (vec![], vec!["left over"])
+    );
 }

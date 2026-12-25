@@ -269,6 +269,8 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                             "The session is not open yet",
                             "wait for the session to open, then change the permission mode",
                         ),
+                        // Nothing waits that is known of: a session says what does.
+                        Action::Queue(_) => {}
                         // No key asks for these yet: a line is held, and there is nothing
                         // running to stop and no box to answer. Named one by one so that an
                         // action a key can ask for is not dropped without a word.

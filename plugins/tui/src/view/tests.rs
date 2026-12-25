@@ -8,7 +8,7 @@ use servo_agent_sdk::PromptAdornmentSpan;
 use servo_agent_sdk::{Page, PageRow, PickItem};
 
 use super::*;
-use crate::keymap::ALT;
+use crate::keymap::{ALT, Key};
 use crate::menu::Kind;
 
 /// One palette for every test, fixed rather than detected: a snapshot is the
@@ -180,6 +180,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         queued: queued.iter().map(String::as_str).collect(),
         steering: Vec::new(),
         unsent: Vec::new(),
+        open: None,
+        opens: None,
         submit_while_running: SubmitWhileRunning::default(),
         enhanced_keys: true,
         alternate_held: false,
@@ -1285,6 +1287,112 @@ fn unsent_lines_dock_above_the_queue_and_each_says_so() {
     assert!(drawn.contains("◆ Not sent · a line"), "{drawn}");
     assert_eq!(dock_rows::<String>(&[], &["a".to_owned()], &[]), 1);
     assert_eq!(dock_rows(&["a"], &["b", "c", "d"], &["e"]), 7);
+}
+
+/// The field says that it holds a message that waits and not a new one, in the tone that
+/// the message has in the dock, and what `Enter` does with it: the same with either key.
+#[test]
+fn a_message_that_is_open_is_named_on_the_field() {
+    let blocks = vec![turn("run the tests")];
+    let open = |unsent, files, emptied| {
+        Some(Open {
+            unsent,
+            files,
+            emptied,
+        })
+    };
+    let cases = [
+        // What is open, the turn, what the edge says, its tone, the word, and the keys.
+        (
+            open(false, 0, false),
+            Status::Executing,
+            "╭─ Editing queued message ─",
+            Role::Queued,
+            Some("Queue →"),
+            "Enter Queue  Esc Cancel",
+        ),
+        (
+            open(false, 2, false),
+            Status::Idle,
+            "╭─ Editing queued message · 2 files ─",
+            Role::Queued,
+            None,
+            "Enter Send  Esc Cancel",
+        ),
+        (
+            open(true, 1, false),
+            Status::Idle,
+            "╭─ Editing unsent message · 1 file ─",
+            Role::Warn,
+            None,
+            "Enter Send  Esc Cancel",
+        ),
+        (
+            open(true, 0, true),
+            Status::Executing,
+            "╭─ Editing unsent message ─",
+            Role::Warn,
+            Some("Drop →"),
+            "Enter Drop  Esc Keep",
+        ),
+    ];
+    for (open, status, edge, tone, word, keys) in cases {
+        let emptied = open.is_some_and(|open| open.emptied);
+        let view = View {
+            open,
+            prompt: if emptied { "" } else { "fix the parser" },
+            cursor: 0,
+            enhanced_keys: false,
+            ..queued_view(&blocks, &status, &[])
+        };
+        let frame = probe_at(&view, 80, 16);
+        let row = (0..16).find(|&y| frame.row(y).starts_with(edge));
+        let row = row.unwrap_or_else(|| panic!("never {edge}:\n{}", drawn_at(&view, 80, 16)));
+        assert_eq!(frame.hue(0, row), hue(tone));
+        assert_eq!(frame.hue(4, row), hue(tone));
+        let field = frame.row(row + 1);
+        let word = word.unwrap_or("  →");
+        assert!(field.contains(word), "{word}: {field}");
+        let status_row = frame.row(15);
+        assert!(
+            status_row.trim_end().ends_with(keys),
+            "{keys}: {status_row}"
+        );
+    }
+
+    // A field that is too narrow for the name keeps its edge.
+    let narrow = View {
+        open: open(false, 0, false),
+        ..view(&blocks, &Status::Idle)
+    };
+    let frame = probe_at(&narrow, 20, 16);
+    let edge = (0..16).find(|&y| frame.row(y).starts_with('╭'));
+    let edge = frame.row(edge.expect("a field"));
+    assert!(!edge.contains("Editing") && edge.ends_with('╮'), "{edge}");
+}
+
+/// The key is only worth teaching while there is a message for it, and it takes the place of
+/// one that the row always teaches.
+#[test]
+fn the_status_row_teaches_the_key_that_opens_a_message() {
+    let blocks = vec![turn("run the tests")];
+    let taught = |opens, status: &Status| {
+        let view = View {
+            opens,
+            ..queued_view(&blocks, status, &[])
+        };
+        probe_at(&view, 80, 16).row(15).trim_end().to_owned()
+    };
+    let up = Keymap::standard().first(KeyAction::EditFirstQueued);
+    let down = Keymap::standard().first(KeyAction::EditLastQueued);
+    let edit = |key: Option<Key>| format!("{} Edit", key.expect("a key").caps().join("+"));
+    let row = taught(Some(End::Last), &Status::Executing);
+    assert!(row.ends_with(&edit(down)), "{row}");
+    assert!(row.contains("Queue") && !row.contains("Newline"), "{row}");
+    let row = taught(Some(End::First), &Status::Idle);
+    assert!(row.ends_with(&edit(up)), "{row}");
+    let row = taught(None, &Status::Idle);
+    assert!(row.contains("Newline") && !row.contains("Edit"), "{row}");
 }
 
 /// The heading and the diamonds carry the section's tone, so the two docks read

@@ -275,6 +275,11 @@ impl Desk {
         }
     }
 
+    pub(crate) fn pastes(&self, text: &str) {
+        let paste = Input::Paste(text.to_owned());
+        self.typed.send(Ok(paste)).expect("the surface reads keys");
+    }
+
     /// Type `text` and send it.
     pub(crate) fn sends(&self, text: &str) {
         self.writes(text);

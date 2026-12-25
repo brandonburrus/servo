@@ -12,6 +12,7 @@ use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReaso
 
 use super::testing::shipped;
 use super::*;
+use crate::keymap::ALT;
 use crate::surface::named;
 use servo_agent_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
 
@@ -585,6 +586,8 @@ fn help_lists_common_shortcuts_between_commands_and_skills() {
             "`Shift+Enter` to add a line",
             "`Tab` to complete commands and file mentions",
             "`Ctrl+Enter` to queue a message while a turn runs",
+            &format!("`{ALT}+Up / {ALT}+Down` to edit a waiting message"),
+            "`Ctrl+X` to drop waiting messages",
             "`Ctrl+O` to expand or collapse the newest output",
             "`Ctrl+C` to interrupt, clear, or leave",
             "`Esc` to close a list, cancel a turn, or dismiss a question",
@@ -609,7 +612,7 @@ fn help_shortcuts_flow_into_columns_and_wrap_inside_them() {
     let rows = rendered_rows(&wide, 120 - MARK);
     assert!(
         rows.iter().any(|row| {
-            row.contains("for file mentions") && row.contains("to complete commands and file")
+            row.contains("for file mentions") && row.contains("to queue a message while")
         }),
         "wide terminals put shortcuts in columns: {rows:#?}"
     );

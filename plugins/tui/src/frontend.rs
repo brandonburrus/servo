@@ -257,6 +257,8 @@ async fn attend(
         offers: Offers::default(),
         files: Asking::default(),
         leaving: None,
+        pressed: None,
+        enter_again: false,
         dirty: true,
         arrived: false,
         resized: false,
@@ -302,6 +304,10 @@ struct Attended<'a> {
     files: Asking,
     /// The person asked to leave, and the session may be about to come to rest.
     leaving: Option<Asked>,
+    /// The key that was pressed for a message that waits, until it is done.
+    pressed: Option<queue::Pressed>,
+    /// Whether the message that is open can be sent now, as `Enter` asked for before.
+    enter_again: bool,
     dirty: bool,
     /// Whether a folded event changed something the screen shows since the last
     /// frame. A burst of deltas folds without drawing; the next tick puts one
@@ -586,6 +592,12 @@ impl Attended<'_> {
         self.follow_turn();
         // Ahead of the release, which waits for the answer a box was floated for.
         self.reply.follow(&self.shared);
+        self.follow_queue();
+        if std::mem::take(&mut self.enter_again) {
+            let action = self.shared.app().submit_edit(false);
+            self.act(action).await?;
+            return Ok(true);
+        }
         if self.release().await? {
             return Ok(true);
         }
@@ -695,9 +707,10 @@ impl Attended<'_> {
     fn land(&mut self, landed: Landed) {
         // A session that was put away has nothing to say in the one that took its place,
         // but that it did not close: this is where anyone would look for it. A command is the
-        // person's and not the session's.
-        let heard = matches!(landed.came, Came::Closed(_) | Came::Ran(_));
-        if !heard && !Arc::ptr_eq(&landed.session, self.session) {
+        // person's and not the session's, and so is a message that was taken from it.
+        let heard = matches!(landed.came, Came::Closed(_) | Came::Ran(_) | Came::Queue(_));
+        let shown = Arc::ptr_eq(&landed.session, self.session);
+        if !heard && !shown {
             return;
         }
         match landed.came {
@@ -721,6 +734,7 @@ impl Attended<'_> {
             Came::Steered { ticket, taken } => {
                 steered(&self.shared, self.session, &mut self.monitor, ticket, taken);
             }
+            Came::Queue(answer) => self.decided(answer, shown),
             Came::Done {
                 done: Err(error),
                 hint,
@@ -816,6 +830,7 @@ impl Attended<'_> {
                 self.agents.ask(ask, self.session);
                 self.dirty = true;
             }
+            Action::Queue(ask) => self.decide(ask),
             Action::Resolve(id, decision) => {
                 // Refused only when the request is no longer
                 // pending, which the reader should know.
@@ -941,6 +956,7 @@ impl Attended<'_> {
         // surface last, which can be a command that is still at work.
         self.shared.give_back().await;
         self.shared.app().hang_up();
+        self.shared.app().keep_edit();
         let mut unclosed_before = Vec::new();
         let refused = self.see_command_out(&mut again, &mut unclosed_before).await;
         // The session went with a command that failed, and nobody asked to leave.
@@ -1736,6 +1752,7 @@ pub(crate) fn here() -> Result<PathBuf> {
 pub(crate) mod command;
 mod permission;
 mod placing;
+pub(crate) mod queue;
 
 #[cfg(test)]
 mod slow;

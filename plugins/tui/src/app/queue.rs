@@ -1,8 +1,8 @@
 //! What the app does with the messages that wait for the session ([`crate::queue`]).
 
-use servo_agent_sdk::{QueueId, QueuedInput, SessionHandle, UnsentInput, WatchFrom};
+use servo_agent_sdk::{QueueId, QueuedInput, SessionHandle, UnsentInput, WatchFrom, Withdrawal};
 
-use super::{Conversation, Status};
+use super::{Block, Conversation, Status, accepted};
 
 impl Conversation {
     /// Show what waits in `session`, which its log does not say. One that cannot be watched
@@ -24,10 +24,33 @@ impl Conversation {
     }
 
     /// The message `id` will not be sent. A turn that was owed only for it is not any more.
-    pub(super) fn withdrawn(&mut self, id: &QueueId) {
-        self.queue.withdrawn(id);
+    pub(super) fn withdrawn(&mut self, id: &QueueId, why: Withdrawal) {
+        let said = self.queue.withdrawn(id);
+        // Of the others the reason is told next, on the line itself.
+        if let Some(said) = said
+            && matches!(why, Withdrawal::Taken | Withdrawal::Dropped)
+        {
+            self.take_off_the_echo(&said);
+        }
         if self.turn.is_none() && !self.person_running() && !self.queue.owes() {
             self.status = Status::Idle;
+        }
+    }
+
+    /// Take the line off the transcript that `said` was sent as, if it is there. One that
+    /// names skills went up as it was sent, and goes up again when it is.
+    fn take_off_the_echo(&mut self, said: &str) {
+        let echo = |block: &Block| match block {
+            Block::User {
+                text: line,
+                marks,
+                files,
+                ..
+            } => !marks.is_empty() && files.is_empty() && accepted(line, said),
+            _ => false,
+        };
+        if let Some(at) = self.blocks.iter().rposition(echo) {
+            self.remove_block(at);
         }
     }
 }

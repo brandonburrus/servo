@@ -301,6 +301,7 @@ impl Attended<'_> {
         self.reads(stream);
         // What the other session was asked is no answer of this one.
         self.files = Asking::default();
+        self.pressed = None;
         self.monitor.put_away();
         // Closed once the replacement is up, so nothing running is lost to a switch that
         // served nothing, and the way it ended: a `/new` typed after a turn failed is not
@@ -326,8 +327,10 @@ impl Attended<'_> {
                 Came::Shell(session.run_shell(&command).await.map(drop))
             }),
             Outgoing::Turns { turns, line } => {
+                // Only one has a place: each goes ahead of the one before it.
+                let front = std::mem::take(&mut self.shared.app().front) && turns.len() == 1;
                 for turn in turns {
-                    let input = Input::new(turn);
+                    let input = Input::new(turn).with_front(front);
                     let ticket = self.shared.app().sent_by_command(&line, &input);
                     if !self.starts(ticket, input) {
                         break;
@@ -347,7 +350,7 @@ impl Attended<'_> {
     }
 
     /// Start a turn on `input`. Says whether it was handed to the session.
-    fn starts(&mut self, ticket: Ticket, input: Input) -> bool {
+    pub(super) fn starts(&mut self, ticket: Ticket, input: Input) -> bool {
         match self.monitor.send(&self.shared, self.session, ticket, input) {
             Ok(()) => {
                 self.monitor.watch(Arc::clone(self.session));

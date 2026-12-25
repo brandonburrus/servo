@@ -32,6 +32,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use crate::ansi;
+use crate::app::editing::Open;
 use crate::app::modal::Shown;
 use crate::app::{
     App, Approval, Attachment, AttachmentKind, Block, Front, NoteKind, Question, Status, Summary,
@@ -46,6 +47,7 @@ use crate::menu::{Candidate, Menu};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
+use crate::queue::End;
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::StartupQuestion;
@@ -132,6 +134,10 @@ pub(crate) struct View<'a> {
     /// Lines that were still waiting when the session was last open, and that nothing
     /// sends until the person does.
     pub(crate) unsent: Vec<&'a str>,
+    /// The message that waits and is open in the prompt, when one is.
+    pub(crate) open: Option<Open>,
+    /// The end that has a waiting message to open, when one does.
+    pub(crate) opens: Option<End>,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
     /// Whether the terminal reports keys in full: it tells `Ctrl+Enter` from `Enter`
@@ -319,7 +325,9 @@ impl<'a> From<&'a App> for View<'a> {
                 .chain(app.waiting.texts())
                 .collect(),
             steering: app.queue.steering(),
-            unsent: app.queue.unsent(),
+            unsent: app.queue.unsent(app.open_unsent()),
+            open: app.open_message(),
+            opens: app.queue.opens(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
             alternate_held: app.alternate_held(),
@@ -1163,6 +1171,22 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    if let Some(open) = view.open {
+        let (does, leaves) = match open.emptied {
+            true => ("Drop", "Keep"),
+            false if view.status.busy() => ("Queue", "Cancel"),
+            false if view.shell => ("Run", "Cancel"),
+            false => ("Send", "Cancel"),
+        };
+        return [
+            hint(KeyAction::Newline, "Newline"),
+            hint(KeyAction::Submit, does),
+            hint(KeyAction::Cancel, leaves),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
     // While such a command runs the key does something else than it does at any other
     // time. The rest of the field's keys do what they always do, and are not taught.
     if view.cancellable {
@@ -1179,8 +1203,13 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    let opens = view.opens.and_then(|end| match end {
+        End::First => hint(KeyAction::EditFirstQueued, "Edit"),
+        End::Last => hint(KeyAction::EditLastQueued, "Edit"),
+    });
     let mut hints: Vec<Hint> = [
-        hint(KeyAction::Newline, "Newline"),
+        // It gives its place up to the key for a message that waits: the row has four.
+        hint(KeyAction::Newline, "Newline").filter(|_| opens.is_none()),
         hint(KeyAction::ToggleOutput, "Expand"),
     ]
     .into_iter()
@@ -1199,6 +1228,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             },
         });
     }
+    hints.extend(opens);
     if view.agents_held {
         hints.extend(hint(KeyAction::AnswerAgent, "Answer"));
     }
@@ -3019,16 +3049,19 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     // The field scrolls rather than growing past what the layout lent it, so the
     // newest line stays the one the caret is on.
     let first = row.saturating_sub(rows.saturating_sub(1));
-    let border = view
-        .palette
-        .style(if view.shell { Role::Shell } else { Role::Dim });
+    let border = view.palette.style(match view.open {
+        _ if view.shell => Role::Shell,
+        Some(open) => waiting_role(open),
+        None => Role::Dim,
+    });
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the
     // seam the two boxes meet on, so they read as one object rather than two.
-    drawn.push(match view.menu.is_some() {
-        true => crate::menu::seam(width, view.palette),
-        false => field_edge('╭', '╮', width, border),
+    drawn.push(match view.open {
+        _ if view.menu.is_some() => crate::menu::seam(width, view.palette),
+        Some(open) => list::titled_edge('╭', '╮', width, &open_title(open), border),
+        None => field_edge('╭', '╮', width, border),
     });
     for index in 0..rows {
         let last = index + 1 == rows;
@@ -3095,6 +3128,28 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     ));
 }
 
+/// The tone of a message that waits, in the dock and in the field.
+fn waiting_role(open: Open) -> Role {
+    match open.unsent {
+        true => Role::Warn,
+        false => Role::Queued,
+    }
+}
+
+/// What the field holds while a message that waits is open in it. Its files are not part of
+/// the text, so they are counted here.
+fn open_title(open: Open) -> String {
+    let what = match open.unsent {
+        true => "Editing unsent message",
+        false => "Editing queued message",
+    };
+    match open.files {
+        0 => what.to_owned(),
+        1 => format!("{what} · 1 file"),
+        files => format!("{what} · {files} files"),
+    }
+}
+
 /// What the send control would do with the line as it stands.
 struct Arrow {
     style: Style,
@@ -3111,7 +3166,20 @@ struct Arrow {
 /// cannot gets the arrow in `Enter`'s tone and no word, because a word it could not
 /// change when the alternate key is pressed would be a claim about only one of the
 /// two keys.
+///
+/// Over a message that is open both keys do the same, so the word is there on every
+/// terminal: `Queue` puts it back behind the turn that runs, and `Drop` is what is left to
+/// do with one that was emptied.
 fn send(view: &View<'_>) -> Arrow {
+    let does = |role, word| Arrow {
+        style: view.palette.style(role),
+        word: Some(word),
+    };
+    match view.open {
+        Some(open) if open.emptied => return does(Role::Warn, "Drop"),
+        Some(_) if view.status.busy() => return does(Role::Queued, "Queue"),
+        _ => {}
+    }
     if view.prompt.is_empty() {
         return Arrow {
             style: view.palette.style(Role::Dim),

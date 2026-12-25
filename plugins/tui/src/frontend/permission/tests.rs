@@ -146,6 +146,8 @@ async fn attended<'a>(
         offers: Offers::default(),
         files: Asking::default(),
         leaving: None,
+        pressed: None,
+        enter_again: false,
         dirty: false,
         arrived: false,
         resized: false,

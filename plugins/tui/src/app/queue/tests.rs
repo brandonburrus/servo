@@ -1,5 +1,5 @@
 use servo_agent_sdk::{
-    CommittedPayload, ContentPart, Delivery, Event, QueueId, QueuedInput, StreamItem,
+    CommittedPayload, ContentPart, Delivery, Event, Input, QueueId, QueuedInput, StreamItem,
     TransientPayload, TurnId, TurnReason, Withdrawal,
 };
 
@@ -191,4 +191,45 @@ fn a_message_whose_skill_does_not_load_marks_the_line_that_was_typed() {
         [("run /fix with sk-1234", false), ("run /okf", true)]
     );
     assert_eq!(docked(&app).1, ["run /okf"]);
+}
+
+/// A line that names skills goes up as it is sent, so it comes down when it is not read, and
+/// goes up again when it is put back.
+#[test]
+fn a_line_that_is_taken_back_leaves_the_transcript() {
+    let said = |app: &App| {
+        let lines = app.blocks.iter().filter_map(|block| match block {
+            Block::User { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        lines.collect::<Vec<_>>()
+    };
+    let line = "follow /okf here";
+    let skill = 7..11;
+    let input = Input::new(line).with_expand(vec![skill]);
+    for why in [Withdrawal::Taken, Withdrawal::Dropped] {
+        let mut app = app();
+        begins(&mut app, "t1");
+        // The turn before this one read the same words.
+        app.echoed(&input);
+        begins(&mut app, "t2");
+        app.echoed(&input);
+        app.sent(&input);
+        lists(&mut app, &[waits("queue_1", "t3", line)]);
+        withdraws(&mut app, "queue_1", why);
+        assert_eq!(said(&app), [line], "{why:?}");
+        app.sent_again(Line::plain(line.to_owned()), &input);
+        assert_eq!(said(&app), [line, line]);
+
+        // What another terminal sent was never shown here.
+        lists(
+            &mut app,
+            &[waits("queue_2", "t4", line), waits("queue_3", "t5", line)],
+        );
+        withdraws(&mut app, "queue_3", why);
+        assert_eq!(said(&app), [line, line]);
+        // Nor is a line that is on its way another message.
+        withdraws(&mut app, "queue_9", why);
+        assert_eq!(said(&app), [line, line]);
+    }
 }

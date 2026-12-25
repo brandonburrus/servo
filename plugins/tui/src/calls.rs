@@ -24,6 +24,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::frontend::command::Ran;
+use crate::frontend::queue;
 use crate::held::{Ahead, Position, Work};
 use crate::queue::Ticket;
 
@@ -70,6 +71,8 @@ pub(crate) enum Came {
         ticket: Ticket,
         taken: Result<Delivery>,
     },
+    /// The session answered about messages that wait.
+    Queue(queue::Answer),
     /// Something there is only word of when it fails, and then with `hint`.
     Done {
         done: Result<()>,

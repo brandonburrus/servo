@@ -11,7 +11,8 @@
 //! it, and the line is hidden and not forgotten: an answer that names another turn brings it
 //! back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use servo_agent_sdk::{Delivery, QueueId, QueuedInput, TurnId, UnsentInput, display_safe};
 
@@ -22,20 +23,91 @@ use crate::held::Line;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ticket(u64);
 
+/// An end of what waits, as the keys go through it: what was never sent is before what is
+/// queued, and what steers a turn is not in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    First,
+    Last,
+}
+
+/// A message that a key found, by which a person can decide about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Found {
+    pub(crate) id: QueueId,
+    /// What it says.
+    pub(crate) text: String,
+    pub(crate) expand: Vec<Range<usize>>,
+    /// The line that was typed for it, when a command made the message of that.
+    pub(crate) line: Option<String>,
+    /// How many files it has.
+    pub(crate) files: usize,
+    /// Whether it was never sent.
+    pub(crate) unsent: bool,
+}
+
 /// A message that the session lists.
 #[derive(Debug)]
 struct Waiting {
     input: QueuedInput,
+    /// The line that a command made it of.
+    line: Option<String>,
     /// What is shown for it.
     shown: String,
+}
+
+impl Waiting {
+    fn of(input: QueuedInput, line: Option<&String>) -> Self {
+        let line = line.cloned().or_else(|| ran(&input.text));
+        Self {
+            shown: shown(line.as_deref(), &input.text, &input.attachments),
+            line,
+            input,
+        }
+    }
+
+    fn found(&self) -> Found {
+        Found {
+            id: self.input.id.clone(),
+            text: self.input.text.clone(),
+            expand: self.input.expand.clone(),
+            line: self.line.clone(),
+            files: self.input.attachments.len(),
+            unsent: false,
+        }
+    }
 }
 
 /// A message that waited when the session was last open, and that nobody has sent since.
 #[derive(Debug)]
 struct Unsent {
     input: UnsentInput,
+    /// The line that a command made it of.
+    line: Option<String>,
     /// What is shown for it.
     shown: String,
+}
+
+impl Unsent {
+    fn of(input: UnsentInput) -> Self {
+        let line = ran(&input.text);
+        Self {
+            shown: shown(line.as_deref(), &input.text, &input.attachments),
+            line,
+            input,
+        }
+    }
+
+    fn found(&self) -> Found {
+        Found {
+            id: self.input.id.clone(),
+            text: self.input.text.clone(),
+            expand: self.input.expand.clone(),
+            line: self.line.clone(),
+            files: self.input.attachments.len(),
+            unsent: true,
+        }
+    }
 }
 
 /// A line that was sent from here, until the session's own word has taken its place.
@@ -48,6 +120,8 @@ struct Sent {
     says: String,
     steering: bool,
     front: bool,
+    /// The message it is, when that was never sent until now.
+    unsent: Option<QueueId>,
     /// The turn that the session answered will read it.
     turn: Option<TurnId>,
     hidden: Option<Hidden>,
@@ -80,6 +154,8 @@ pub(crate) struct Queue {
     unsent: Vec<Unsent>,
     sent: Vec<Sent>,
     tickets: u64,
+    /// The messages in the list that were sent from here.
+    mine: HashSet<QueueId>,
     /// The typed lines that stand for messages a command sent, by message.
     lines: HashMap<QueueId, String>,
     /// What left the list since a turn last began, whose turns are not those of a line
@@ -103,27 +179,21 @@ impl Queue {
         }
         let is_listed = |id: &QueueId| queue.iter().any(|waits| waits.id == *id);
         self.lines.retain(|id, _| is_listed(id));
+        self.mine.retain(is_listed);
         let gone = before
             .into_iter()
             .filter(|known| !is_listed(&known.input.id));
         self.left.extend(gone);
-        let shown = |input: QueuedInput| Waiting {
-            shown: match self.lines.get(&input.id) {
-                Some(line) => line.clone(),
-                None => shown(&input.text, &input.attachments),
-            },
-            input,
+        let waits = |input: QueuedInput| {
+            let line = self.lines.get(&input.id);
+            Waiting::of(input, line)
         };
-        self.waiting = queue.into_iter().map(shown).collect();
+        self.waiting = queue.into_iter().map(waits).collect();
     }
 
     /// Take over what was not sent when the session was last open.
     pub(crate) fn left_unsent(&mut self, unsent: Vec<UnsentInput>) {
-        let left = unsent.into_iter().map(|input| Unsent {
-            shown: shown(&input.text, &input.attachments),
-            input,
-        });
-        self.unsent = left.collect();
+        self.unsent = unsent.into_iter().map(Unsent::of).collect();
     }
 
     /// Have `waits`, which is new in the list, take the place of the line it is made of.
@@ -131,6 +201,7 @@ impl Queue {
         let Some(at) = self.sent.iter().position(|sent| sent.is(waits)) else {
             return;
         };
+        self.mine.insert(waits.id.clone());
         let sent = &mut self.sent[at];
         if sent.says != sent.line.draft.text {
             let line = sent.line.draft.text.clone();
@@ -148,6 +219,15 @@ impl Queue {
         self.sends(line, says.to_owned(), false, front)
     }
 
+    /// The unsent message `id`, which is shown as `line`, is on its way to the session.
+    pub(crate) fn sent_after_all(&mut self, id: QueueId, line: Line, says: &str) -> Ticket {
+        let ticket = self.sends(line, says.to_owned(), false, false);
+        if let Some(sent) = self.sent.last_mut() {
+            sent.unsent = Some(id);
+        }
+        ticket
+    }
+
     /// `line` is on its way to the turn that runs.
     pub(crate) fn steered(&mut self, line: Line) -> Ticket {
         let says = line.draft.text.clone();
@@ -163,6 +243,7 @@ impl Queue {
             says,
             steering,
             front,
+            unsent: None,
             turn: None,
             hidden: None,
         });
@@ -180,6 +261,9 @@ impl Queue {
         let at = self.sent.iter().position(|sent| sent.ticket == ticket)?;
         let sent = &mut self.sent[at];
         let typed = sent.line.draft.text.clone();
+        if let Some(id) = sent.unsent.take() {
+            self.unsent.retain(|left| left.input.id != id);
+        }
         let (turn, steering) = match delivery {
             Delivery::Steered(turn) => (turn, true),
             Delivery::Queued(turn) => (turn, false),
@@ -256,7 +340,8 @@ impl Queue {
     }
 
     /// The message `id` will not be sent. The session says so before it lists the others.
-    pub(crate) fn withdrawn(&mut self, id: &QueueId) {
+    /// Answers what it said when it was sent from here.
+    pub(crate) fn withdrawn(&mut self, id: &QueueId) -> Option<String> {
         self.unsent.retain(|left| left.input.id != *id);
         let is = |waits: &Waiting| waits.input.id == *id;
         if let Some(at) = self.waiting.iter().position(is) {
@@ -264,6 +349,7 @@ impl Queue {
         }
         let left = self.left.iter().rfind(|waits| is(waits));
         self.withdrawn = left.map(|waits| waits.input.text.clone());
+        self.withdrawn.clone().filter(|_| self.mine.remove(id))
     }
 
     /// What the message said that will not be sent, of which the reason is being told: the one
@@ -306,9 +392,44 @@ impl Queue {
             .collect()
     }
 
-    /// What waits for a person to send it, the oldest first. No turn is owed for it.
-    pub(crate) fn unsent(&self) -> Vec<&str> {
-        self.unsent.iter().map(|left| left.shown.as_str()).collect()
+    /// What waits for a person to send it, the oldest first, but for the message that is
+    /// `open`. No turn is owed for it.
+    pub(crate) fn unsent(&self, open: Option<&QueueId>) -> Vec<&str> {
+        let left = self.undecided(open);
+        left.map(|left| left.shown.as_str()).collect()
+    }
+
+    fn undecided(&self, open: Option<&QueueId>) -> impl Iterator<Item = &Unsent> {
+        let sent = |id: &QueueId| {
+            self.sent
+                .iter()
+                .any(|sent| sent.unsent.as_ref() == Some(id))
+        };
+        let left = self.unsent.iter();
+        left.filter(move |left| open != Some(&left.input.id) && !sent(&left.input.id))
+    }
+
+    /// What a person can still decide about, the first of it first: what was never sent but
+    /// for the one that is `open`, and then what is queued.
+    pub(crate) fn decidable(&self, open: Option<&QueueId>) -> Vec<Found> {
+        let queued = self.waiting.iter().filter(|waits| !self.steers(waits));
+        let unsent = self.undecided(open).map(Unsent::found);
+        unsent.chain(queued.map(Waiting::found)).collect()
+    }
+
+    /// The end that a person would open a message at: what was never sent is the first of
+    /// them, and of what is queued they mean the one they sent last.
+    pub(crate) fn opens(&self) -> Option<End> {
+        if !self.unsent.is_empty() {
+            return Some(End::First);
+        }
+        let queued = self.waiting.iter().any(|waits| !self.steers(waits));
+        queued.then_some(End::Last)
+    }
+
+    /// Whether a line is shown as queued that the session has not listed yet.
+    pub(crate) fn expects(&self) -> bool {
+        self.on_the_way(false).next().is_some()
     }
 
     /// What the running turn reads at its next round, the oldest first.
@@ -341,21 +462,25 @@ impl Sent {
     }
 }
 
-/// What is shown for a message that says `text` and carries `files`: a skill's own words are
-/// not what anybody typed.
-fn shown(text: &str, files: &[String]) -> String {
+/// The line that ran the skills whose words `text` is, if it is.
+fn ran(text: &str) -> Option<String> {
     let skills = skill_turns(text);
-    let shown = if skills.is_empty() {
-        text.to_owned()
-    } else {
-        let names = skills.iter().map(|name| format!("/{name}"));
-        let arguments = text.rsplit_once("\n\nARGUMENTS: ");
-        let words = names.chain(arguments.map(|(_, arguments)| arguments.to_owned()));
-        words.collect::<Vec<_>>().join(" ")
-    };
+    if skills.is_empty() {
+        return None;
+    }
+    let names = skills.iter().map(|name| format!("/{name}"));
+    let arguments = text.rsplit_once("\n\nARGUMENTS: ");
+    let words = names.chain(arguments.map(|(_, arguments)| arguments.to_owned()));
+    Some(words.collect::<Vec<_>>().join(" "))
+}
+
+/// What is shown for a message that says `text` and carries `files`, or that a command made
+/// of `line`: what it said is not what anybody typed.
+fn shown(line: Option<&str>, text: &str, files: &[String]) -> String {
+    let shown = line.unwrap_or(text);
     let shown = match shown.trim().is_empty() {
         true => files.join(", "),
-        false => shown,
+        false => shown.to_owned(),
     };
     display_safe(&shown).into_owned()
 }
