@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use servo_agent_core::host::ProgramCopies;
 
 use super::mock::Mock;
 use super::scenario::{Action, Expect, Name, ProcessExpect, Scenario, Since};
@@ -227,6 +228,20 @@ pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
         .env("SERVO_MODELS_DEV_URL", "")
         .env(API_KEY, "scenario-key");
     command
+}
+
+/// Make `servo_home` one that `program` has run a host in before.
+///
+/// macOS checks a program that it has not run yet for some seconds, one at a time, when the
+/// program is as large as a debug build. The copy that a host runs from is new in each home,
+/// so tests that start together would wait for each other's.
+pub fn used_before(servo_home: &Path, program: &Path) {
+    let copies = ProgramCopies::new(servo_home);
+    let copy = copies.prepare(program, env!("CARGO_PKG_VERSION"));
+    let ran = Command::new(copy.expect("a copy").path())
+        .arg("--version")
+        .output();
+    assert!(ran.expect("it runs").status.success());
 }
 
 /// The MCP stdio fixture server, an example of the plugin crate rather than a

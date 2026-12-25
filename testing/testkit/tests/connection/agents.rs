@@ -21,12 +21,12 @@ use super::*;
 pub(super) struct Opening {
     pub(super) model: Arc<Model>,
     /// The session as its own commands have it.
-    ops: Arc<dyn SessionOps>,
+    pub(super) ops: Arc<dyn SessionOps>,
     fanout: Arc<Fanout>,
 }
 
 /// Opens the sessions of the agents of one tree.
-struct Team {
+pub(super) struct Team {
     cwd: PathBuf,
     children: Children,
     /// Every opening there was, oldest first.
@@ -94,7 +94,7 @@ impl Team {
     }
 
     /// The `n`th opening of an agent's session, once it is there.
-    async fn opening(&self, n: usize) -> Opening {
+    pub(super) async fn opening(&self, n: usize) -> Opening {
         soon("the agent's session opens", async {
             loop {
                 let opened = self.opened.notified();
@@ -164,13 +164,13 @@ pub(super) struct Tree {
     pub(super) host: Host,
     /// What the session above the agents has recorded.
     pub(super) top: Arc<Fanout>,
-    team: Arc<Team>,
+    pub(super) team: Arc<Team>,
     /// The session as its own commands have it.
     ops: Arc<dyn SessionOps>,
 }
 
 impl Tree {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::keeping(RedactionBoundary::default(), None, None)
     }
 
@@ -211,11 +211,11 @@ impl Tree {
         let started = servo_agent_core::start(session, hosted, children, fanout);
         let owner = Arc::new(Owner {
             closer: started.closer,
-            commands: Vec::new(),
+            commands: Mutex::default(),
             adornments: Vec::new(),
             statuses: Vec::new(),
         });
-        let mut frontend = FrontendHost::new(owner as Arc<dyn Sessions>);
+        let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>);
         if let Some(config) = config {
             frontend = frontend.with_config(config);
         }
@@ -227,6 +227,7 @@ impl Tree {
             blobs: Arc::default(),
             jobs: Arc::default(),
             names: Arc::default(),
+            owner,
             session: started.session,
         };
         Self {
@@ -244,7 +245,7 @@ impl Tree {
     }
 }
 
-async fn start(ops: &Arc<dyn SessionOps>, task: &str) {
+pub(super) async fn start(ops: &Arc<dyn SessionOps>, task: &str) {
     ops.start_child(ChildSpec::new(task))
         .await
         .expect("it starts");
@@ -255,7 +256,7 @@ pub(super) fn about<T>(agent: &str, call: T) -> ForAgent<T> {
 }
 
 impl Opening {
-    fn logged(&self) -> Vec<u64> {
+    pub(super) fn logged(&self) -> Vec<u64> {
         seqs(&self.fanout.committed())
     }
 }
@@ -313,7 +314,7 @@ fn text_of(blocks: &[AssistantBlock]) -> String {
 }
 
 /// The text of every reply in `events`.
-fn replies(events: &[Event]) -> Vec<String> {
+pub(super) fn replies(events: &[Event]) -> Vec<String> {
     events
         .iter()
         .filter_map(|event| match &event.payload {

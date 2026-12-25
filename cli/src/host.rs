@@ -21,7 +21,9 @@ use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
 use servo_agent_core::connection::{Listener, Server, socket_path};
 use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, ProgramCopies};
 use servo_agent_sdk::protocol::connection::PROTOCOL;
-use servo_agent_sdk::{CreateOpts, EndReason, OpenOptions, Opened, Sessions as _};
+use servo_agent_sdk::{
+    CreateOpts, EndReason, OpenOptions, Opened, Sessions as _, SlashCommandEntry,
+};
 
 use crate::args::{Access, Fail, Resume};
 use crate::assemble::{self, OpenError, StartPermissions};
@@ -49,15 +51,20 @@ pub(crate) fn use_hosts() {
     HOSTS.store(true, Ordering::Relaxed);
 }
 
-/// What opens the sessions of a terminal, unless `manager` does that itself.
-pub(crate) fn hosted(manager: &Arc<Manager>) -> Result<Option<Arc<Hosted>>, Fail> {
+/// What opens the sessions of a terminal whose build has `commands`, unless `manager` does
+/// that itself.
+pub(crate) fn hosted(
+    manager: &Arc<Manager>,
+    commands: Vec<Arc<SlashCommandEntry>>,
+) -> Result<Option<Arc<Hosted>>, Fail> {
     if !HOSTS.load(Ordering::Relaxed) {
         return Ok(None);
     }
     let program = std::env::current_exe()
         .map_err(|error| failure("the program of a session could not be found", &error))?;
     let hosts = Hosts::new(sessions::home()?, program);
-    Ok(Some(Arc::new(Hosted::new(Arc::clone(manager), hosts))))
+    let hosted = Hosted::new(Arc::clone(manager), hosts, commands);
+    Ok(Some(Arc::new(hosted)))
 }
 
 /// Be the host of the session that standard input names, until that session ends.
@@ -118,6 +125,11 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         return Ok(Some(Answer::Locked));
     };
     let session = Arc::clone(&opened.session);
+    // Its commands resolve paths and read the config from where they run. The folder the
+    // terminal was started in can be another one, and can be removed.
+    if let Some(folder) = session.cwd() {
+        let _ = std::env::set_current_dir(folder);
+    }
     let served = announce(&home, program.path(), &manager, opened).await;
     let ended = match served {
         Ok(listener) => {

@@ -17,6 +17,7 @@ use std::task::Poll;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Attach, AttachmentId, Call, Complete, Data, DeliveryKind, DropQueued, History,
@@ -24,11 +25,14 @@ use servo_agent_sdk::protocol::connection::{
     SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
-    Activity, ApprovalDecision, ApprovalId, ApprovalReport, Attachment, BackgroundProcesses,
-    CallId, ChildSpec, Completions, Delivery, Error, EventPayload, EventSink as _, EventStream,
-    HistoryPage, Input, ModelInfo, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo,
-    ReloadReport, Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+    Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
+    BackgroundProcesses, CallId, ChildHandle, ChildSpec, CommittedPayload, Completions, Delivery,
+    Error, Event, EventPayload, EventSink as _, EventStream, HistoryPage, Input, ModelInfo,
+    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
+    PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
+    Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
+    SlashCommandEntry, Spawned, Standing, StatusContribution, StreamItem, TurnId, TurnOutcome,
+    TurnReason, WarnParams, WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -36,11 +40,16 @@ use tokio::task::JoinHandle;
 use super::client::{Client, Connected, FromHost, HostSaid, lost};
 use crate::events::Fanout;
 
+mod agents;
 mod jobs;
+mod log;
+mod prompt;
+mod slash;
 
-/// About how many events a page holds when the whole log is read back. The host gives no
-/// more than this at once.
-const PAGE: usize = 4000;
+use agents::{Agent, Agents, Told};
+use log::Log;
+use prompt::Drawn;
+use slash::Slash;
 
 /// A session in another process.
 ///
@@ -52,11 +61,10 @@ pub struct RemoteSession {
     me: Weak<Self>,
     id: SessionId,
     client: Client,
-    /// The events from some point of the log on, and everything after.
-    fanout: Arc<Fanout>,
-    /// The `seq` of the first event in `fanout`, or `None` when the log has none before
-    /// it. Held while more is read back, so that nothing is asked for twice.
-    first: Mutex<Option<u64>>,
+    log: Log,
+    agents: Arc<Agents>,
+    slash: Arc<Slash>,
+    drawn: Drawn,
     seen: Arc<watch::Sender<Seen>>,
     /// Held by each message until it is on its way to the host. Its files go first, and the
     /// next message must not overtake it meanwhile.
@@ -73,6 +81,8 @@ struct Seen {
     turn: Option<TurnId>,
     /// How the last turn ended, with what it said.
     last: Option<Arc<TurnOutcome>>,
+    /// How many times the host told of its slash commands, which it does when they change.
+    commands: u64,
     /// How many things the host said have been taken, the events with them.
     taken: u64,
     /// How many messages are on their way.
@@ -112,6 +122,7 @@ impl Seen {
                 None => outcome,
             }));
         }
+        self.commands += u64::from(change.commands.is_some());
         self.state.merge(change);
     }
 }
@@ -128,7 +139,10 @@ impl Drop for RemoteSession {
     fn drop(&mut self) {
         // It holds the connection open for as long as it runs.
         self.following.abort();
-        self.fanout.release();
+        self.slash.let_go();
+        self.log.fanout.release();
+        self.agents.end();
+        self.slash.end();
     }
 }
 
@@ -158,31 +172,37 @@ impl RemoteSession {
             }
         };
         let (place, moment) = client.call_in_place(Open::default()).await?;
-        let first = moment
-            .page
-            .more
-            .then(|| moment.page.events.first()?.seq())
-            .flatten();
-        let fanout = Fanout::joined(moment);
+        let log = Log::joined(moment);
         let mut seen = Seen::default();
         // The events start after the answer, so what came before it is only what
         // surrounds the conversation.
         while seen.taken < place {
             match from_host.next().await {
-                Some(HostSaid::State(change)) => seen.merge(*change, &fanout),
+                Some(HostSaid::State(change)) => seen.merge(*change, &log.fanout),
                 Some(_) => {}
                 None => return Err(lost()),
             }
             seen.taken += 1;
         }
         let seen = Arc::new(watch::Sender::new(seen));
-        let following = tokio::spawn(follow(from_host, Arc::clone(&fanout), Arc::clone(&seen)));
+        let agents = Arc::<Agents>::default();
+        let slash = Arc::<Slash>::default();
+        let following = tokio::spawn(follow(
+            from_host,
+            client.clone(),
+            Arc::clone(&log.fanout),
+            Arc::clone(&agents),
+            Arc::clone(&slash),
+            Arc::clone(&seen),
+        ));
         Ok(Arc::new_cyclic(|me| Self {
             me: Weak::clone(me),
             id: welcome.session_id,
             client,
-            fanout,
-            first: Mutex::new(first),
+            log,
+            agents,
+            slash,
+            drawn: Drawn::default(),
             seen,
             turnstile: Mutex::new(()),
             following,
@@ -209,6 +229,34 @@ impl RemoteSession {
             return Ok(());
         }
         self.client.call(Leave::default()).await.map(drop)
+    }
+
+    /// The slash commands of the session's plugins. Each runs in the host, and does what it
+    /// does to a surface through the services it is given here.
+    ///
+    /// They are the same objects for as long as the host has the same commands. There are
+    /// none until it has told of them, which it does within moments of being joined.
+    #[must_use]
+    pub fn slash_commands(&self) -> Vec<Arc<SlashCommandEntry>> {
+        let seen = self.seen.borrow();
+        let commands = seen.state.commands.as_deref();
+        self.slash.commands(&self.me, seen.commands, commands)
+    }
+
+    /// What the session's plugins draw around the prompt now. They are the same objects
+    /// while only what they draw changes.
+    #[must_use]
+    pub fn prompt_adornments(&self) -> Vec<Arc<dyn PromptAdornment>> {
+        let seen = self.seen.borrow();
+        let prompt = seen.state.prompt.as_ref();
+        let told = prompt.map_or(&[][..], |prompt| &prompt.adornments);
+        self.drawn.adornments(&self.me, told)
+    }
+
+    /// What the session's plugins have to report, which the host has chosen one of.
+    #[must_use]
+    pub fn statuses(&self) -> Vec<Arc<dyn StatusContribution>> {
+        vec![self.drawn.status(&self.me)]
     }
 
     /// Wait for the connection to end, and say whether the session had ended by then.
@@ -263,25 +311,7 @@ impl RemoteSession {
 
     /// Read the log back until every event after `since` is here.
     async fn read_back(&self, since: u64) -> Result<()> {
-        let mut first = self.first.lock().await;
-        let mut start = *first;
-        let mut pages = Vec::new();
-        while let Some(before) = start.filter(|first| first - 1 > since) {
-            let asked = History::new(before).with_limit(Some(PAGE));
-            let page = self.client.call(asked).await?;
-            start = page
-                .more
-                .then(|| page.events.first()?.seq())
-                .flatten()
-                .filter(|start| *start < before);
-            pages.push(page.events);
-        }
-        if !pages.is_empty() {
-            pages.reverse();
-            self.fanout.restore_history(pages.concat());
-            *first = start;
-        }
-        Ok(())
+        self.log.read_back(&self.client, since, |asked| asked).await
     }
 
     /// Why nothing more comes of this session.
@@ -295,11 +325,19 @@ impl RemoteSession {
 }
 
 /// Take everything the host says, until the connection ends.
-async fn follow(mut from_host: FromHost, fanout: Arc<Fanout>, seen: Arc<watch::Sender<Seen>>) {
+async fn follow(
+    mut from_host: FromHost,
+    client: Client,
+    fanout: Arc<Fanout>,
+    agents: Arc<Agents>,
+    slash: Arc<Slash>,
+    seen: Arc<watch::Sender<Seen>>,
+) {
     while let Some(said) = from_host.next().await {
+        let at = seen.borrow().taken;
         let (mut change, mut turn) = (None, None);
-        match said {
-            HostSaid::Event(StreamItem::Event { event, .. }) => {
+        match slash.take(&client, said) {
+            Some(HostSaid::Event(StreamItem::Event { event, .. })) => {
                 if let EventPayload::TurnStarted { turn_id, .. }
                 | EventPayload::TurnFinished { turn_id, .. } = &event.payload
                 {
@@ -308,10 +346,15 @@ async fn follow(mut from_host: FromHost, fanout: Arc<Fanout>, seen: Arc<watch::S
                 // It is written nowhere but here, so there is nothing to fail.
                 let _ = fanout.write(*event);
             }
-            HostSaid::Event(StreamItem::Lagged { dropped }) => fanout.lost(dropped),
-            HostSaid::State(state) => change = Some(*state),
-            // Only for a slash command that runs in the host, and none is run.
-            _ => {}
+            Some(HostSaid::Event(StreamItem::Lagged { dropped })) => fanout.lost(dropped),
+            Some(HostSaid::AgentEvent(told)) => {
+                agents.take(&told.agent, at, Told::Item(told.call));
+            }
+            Some(HostSaid::AgentClosed(closed)) => agents.take(&closed.agent, at, Told::Closed),
+            Some(HostSaid::State(state)) => change = Some(*state),
+            Some(HostSaid::Warn(warned)) => drop(fanout.write(warning(warned))),
+            // Of a slash command that is over, or that nobody ran.
+            Some(_) | None => {}
         }
         seen.send_modify(|seen| {
             if let Some(change) = change {
@@ -324,6 +367,21 @@ async fn follow(mut from_host: FromHost, fanout: Arc<Fanout>, seen: Arc<watch::S
     // First, so that whoever sees a stream end finds the session over.
     seen.send_modify(|seen| seen.over = true);
     fanout.release();
+    agents.end();
+    slash.end();
+}
+
+/// What the host warns this client of outside any slash command. It is in no log, and is
+/// shown with the events all the same: a warning of the session is one of them.
+fn warning(warned: WarnParams) -> Event {
+    let payload = CommittedPayload::Warning {
+        code: "host".to_owned(),
+        message: warned.message,
+        hint: Some(warned.hint),
+    };
+    let mut event = Event::committed(0, String::new(), payload);
+    event.stamp = None;
+    event
 }
 
 /// What the model said last in `turn`, which has ended.
@@ -404,8 +462,23 @@ impl SessionRef for RemoteSession {
         Activity::default()
             .with_busy(!ended && seen.busy())
             .with_ended(ended)
-            .with_turn_ms(self.fanout.turn_ms())
+            .with_turn_ms(self.log.fanout.turn_ms())
             .with_last(seen.last.clone())
+    }
+
+    fn standing(&self) -> Standing {
+        let seen = self.seen.borrow();
+        let activity = seen.state.activity.as_ref();
+        let ended = seen.phase() == Some(Phase::Ended);
+        match activity.and_then(|activity| activity.standing) {
+            Some(told) if ended || !(seen.over || seen.busy()) => told,
+            // The events, and a message on its way, are ahead of what was told.
+            Some(told) if !seen.over => {
+                Standing::default().with_used(told.used || self.log.fanout.used())
+            }
+            // What a host said that is lost holds for nothing.
+            _ => Standing::default(),
+        }
     }
 }
 
@@ -413,6 +486,30 @@ impl SessionRef for RemoteSession {
 impl SessionOps for RemoteSession {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(cannot("start an agent"))
+    }
+
+    /// As the host listed them last. It has not yet when it was only just joined.
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        let mut seen = self.seen.subscribe();
+        let seen = seen
+            .wait_for(|seen| seen.over || seen.state.agents.is_some())
+            .await
+            .map_err(|_| lost())?;
+        match &seen.state.agents {
+            Some(agents) => Ok(agents.list.clone()),
+            None => Err(self.gone(&seen)),
+        }
+    }
+
+    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        let listed = self.agents().await?;
+        let info = listed.into_iter().find(|agent| agent.id == id);
+        Ok(info.map(|info| Arc::new(Agent::new(Weak::clone(&self.me), info)) as _))
+    }
+
+    fn agent_load(&self) -> AgentLoad {
+        self.told(|state| Some(state.agents.as_ref()?.load))
+            .unwrap_or_default()
     }
 
     async fn rename(&self, title: &str) -> Result<()> {
@@ -438,7 +535,7 @@ impl SessionDriver for RemoteSession {
             })
             .await
             .map_err(|_| lost())?;
-        let reason = self.fanout.newest(|payload| match payload {
+        let reason = self.log.fanout.newest(|payload| match payload {
             EventPayload::TurnFinished {
                 turn_id, reason, ..
             } if *turn_id == turn => Some(*reason),
@@ -449,7 +546,9 @@ impl SessionDriver for RemoteSession {
                 "session {} could not finish the turn",
                 self.id
             ))),
-            Some(reason) => crate::child::answered(&self.id, reply_of(&self.fanout, &turn), reason),
+            Some(reason) => {
+                crate::child::answered(&self.id, reply_of(&self.log.fanout, &turn), reason)
+            }
             None if seen.over => Err(self.gone(&seen)),
             None => Err(Error::Other(format!(
                 "session {} never read the message",
@@ -493,6 +592,35 @@ impl SessionDriver for RemoteSession {
         self.call(answer).await.map(drop)
     }
 
+    async fn permissions(&self) -> Result<PermissionReport> {
+        self.told(|state| state.permissions.clone())
+            .ok_or_else(|| cannot("report its permissions"))
+    }
+
+    async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
+        self.call(Set::Mode(mode)).await.map(drop)
+    }
+
+    async fn resolve_permission(&self, id: &PermissionId, answer: PermissionAnswer) -> Result<()> {
+        let answer = Answer::Permission {
+            permission_id: id.clone(),
+            answer,
+        };
+        self.call(answer).await.map(drop)
+    }
+
+    /// The host writes the entries, so that there is one that does whoever answers, and
+    /// `_write` is of no use. A write that fails is told as a warning among the events.
+    async fn resolve_permission_always(
+        &self,
+        id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        _write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        self.resolve_permission(id, PermissionAnswer::Always(patterns))
+            .await
+    }
+
     async fn resolve_question(&self, id: &QuestionId, reply: QuestionReply) -> Result<()> {
         let answer = Answer::Question {
             question_id: id.clone(),
@@ -505,18 +633,14 @@ impl SessionDriver for RemoteSession {
         if let Some(since) = since {
             self.read_back(since).await?;
         }
-        Ok(self.fanout.subscribe(since))
+        Ok(self.log.subscribe(since))
     }
 
     async fn watch(&self, from: WatchFrom) -> Result<Watched> {
         if let WatchFrom::After(since) = from {
             self.read_back(since).await?;
         }
-        // Held, so that `more` is said of the page that is given with it.
-        let first = self.first.lock().await;
-        let mut watched = self.fanout.watch(from)?;
-        watched.moment.page.more |= first.is_some();
-        Ok(watched)
+        self.log.watch(from).await
     }
 
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
@@ -525,7 +649,7 @@ impl SessionDriver for RemoteSession {
     }
 
     async fn take_queued(&self, id: &QueueId) -> Result<Input> {
-        let (queued, unsent) = self.fanout.queue();
+        let (queued, unsent) = self.log.fanout.queue();
         let queued = queued.into_iter().map(|left| (left.id, left.attachments));
         let unsent = unsent.into_iter().map(|left| (left.id, left.attachments));
         // The host would keep the files, and the message would come back without them.
@@ -554,7 +678,7 @@ impl SessionDriver for RemoteSession {
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         self.read_back(0).await?;
-        Ok(self.fanout.snapshot())
+        Ok(self.log.fanout.snapshot())
     }
 
     async fn interrupt(&self) -> Result<()> {
@@ -589,7 +713,7 @@ impl SessionDriver for RemoteSession {
         let name = self.model();
         let (now_provider, now_model) = name.split_once('/').unwrap_or(("", &name));
         // Only the log says what encodes for it, and a session with no turn has none.
-        let api = self.fanout.newest(|payload| match payload {
+        let api = self.log.fanout.newest(|payload| match payload {
             EventPayload::ModelChanged {
                 provider,
                 model,

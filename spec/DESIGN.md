@@ -1232,7 +1232,8 @@ at the size of the band, so the two read as one kind of object.
 - **A detail is text, and the heading says whose.** Opening a row replaces the
   table with the row's detail, and the top edge reads `<title> · <first cell>`.
   An eager detail is already in hand; a lazy one is built only when its row is
-  opened and held while it stays open, then dropped on back or close. `Esc`
+  opened and held while it stays open, then dropped on back or close. The opened
+  row is empty until its text is there, which `Esc` does not wait for. `Esc`
   returns to the table with the cursor on the row it left.
 - **Text is drawn exactly as given.** It is wrapped to the page, at the last space
   that fits or at the edge when a token has none, and never cut; blank lines stay;

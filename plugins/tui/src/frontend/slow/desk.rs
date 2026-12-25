@@ -245,7 +245,9 @@ impl Desk {
             Call::Completions => desk.writes("/work it is "),
             Call::Files => desk.writes("read @"),
             Call::Open | Call::Subscribe | Call::Permissions | Call::Close => desk.sends("/new"),
-            Call::Presentation => panic!("a call that blocks its thread needs `on_threads`"),
+            Call::Presentation | Call::Detail => {
+                panic!("a call that blocks its thread needs `on_threads`")
+            }
             // Whoever leaves with nothing on screen going asks the session itself.
             Call::Outcome => desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c')),
         }

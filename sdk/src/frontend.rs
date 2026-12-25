@@ -745,7 +745,9 @@ impl PageDetail {
     }
 
     /// The detail's text. A lazy provider runs each time this is called, so a
-    /// frontend showing the same open detail across frames should hold the result.
+    /// frontend showing the same open detail across frames should hold the result. It
+    /// can block for as long as the provider needs, so a frontend calls it away from the
+    /// thread that draws.
     #[must_use]
     pub fn text(&self) -> Cow<'_, str> {
         match &*self.source {

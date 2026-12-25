@@ -305,7 +305,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `reload` | none | the `ReloadReport` |
 | `answer` | `approval_id` and `decision`, or `question_id` and `reply` | `{}`. Refused when that request is not pending |
 | `answer` | `permission_id`, and `answer`: `"once"`, `{"session": [glob]}`, `{"always": [glob]}`, or `{"deny": {"reason"?}}`. A glob is `kind` (`command`\|`file`), `pattern`, and for a file its `access` | `{}`. The first answer counts: see "Permission answers" below |
-| `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended. One at a time for each client |
+| `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended, and `done?` when it said with `FrontendServices::done` that it did its work. One at a time for each client |
 | `slash.cancel` | none | `{}`. Refused for a command that does not allow it |
 | `page.detail` | `page_id`, `row` | `text` |
 | `aside.close` | `aside_id` | `{}` |
@@ -350,7 +350,7 @@ show that it does not.
 
 Only for an `always` that counts does the host write the entries to the owner's config. The client is answered, and the turn
 goes on, once they are there. They are written also when the client has left in between. If a write fails, the answer holds
-for the session only, and the client that gave it is told why with `ui.warn`. An interrupt that comes after the answer stops
+for the session only, and the client that gave it is told why with `ui.warn`, which can come after the answer. An interrupt that comes after the answer stops
 the command but not the answer. The turn then waits for the entries for at most 500 ms, and records an answer for the
 session if they are not there by then, though they are still written.
 
@@ -383,8 +383,9 @@ other, except that a `send`, `steer`, or `queue.send` waits until the same sessi
 **`state`** is read every 100 ms while a client is connected, since plugins say their statuses and adornments only when
 asked. `activity.phase` is `idle`, `working`, or `ended`. A session that is ending is `working` until its hooks have run
 and its log is closed. `ended` is the last thing a client is told, after every event, and then the connection closes. One
-that closes without `ended` has lost its host. `activity` also has `turn_started_at_ms` while a turn runs, and `last_turn`,
-how the last one ended. `permissions` is the mode, the entries, the answers, and where each comes from. `agents` is the
+that closes without `ended` has lost its host. `activity` also has `turn_started_at_ms` while a turn runs, `last_turn`,
+how the last one ended, and `standing`: whether the session is `finished`, `empty`, and `used`
+([what counts as running](detached-sessions.md#what-counts-as-running)). `permissions` is the mode, the entries, the answers, and where each comes from. `agents` is the
 `load` (how many of the tree run and wait) and the `list` that [`/agents`](subagents.md) shows, read at most twice a second and
 after each call that changed an agent, and once more when the session has ended. `surfaces` counts the clients that greeted as a
 `surface`. The texts in it that a person, a model, or a plugin wrote, such as an agent's task or a glob, are redacted as the

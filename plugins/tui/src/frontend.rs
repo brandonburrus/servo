@@ -26,10 +26,10 @@ use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CreateOpts, Delivery, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
-    FrontendStart, OpenOptions, Opened, PromptAdornment, Result, ResumeOpts, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem,
-    TurnOutcome, Warning,
+    CreateOpts, Delivery, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendStart,
+    OpenOptions, Opened, PromptAdornment, Result, ResumeOpts, SessionControl, SessionHandle,
+    SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem, TurnOutcome,
+    Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
@@ -49,6 +49,7 @@ use crate::opening::{self, Ended, Ready, Taken};
 use crate::surface::{Shared, Signals, terminal_error};
 use crate::trace;
 use command::Running;
+use contributed::Contributed;
 use placing::Outgoing;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
@@ -254,6 +255,7 @@ async fn attend(
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
         files: Asking::default(),
+        contributed: Contributed::default(),
         leaving: None,
         dirty: true,
         arrived: false,
@@ -298,6 +300,7 @@ struct Attended<'a> {
     offers: Offers,
     /// What the session is being asked about the file that is being named.
     files: Asking,
+    contributed: Contributed,
     /// The person asked to leave, and the session may be about to come to rest.
     leaving: Option<Asked>,
     dirty: bool,
@@ -597,8 +600,10 @@ impl Attended<'_> {
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();
+        let contributed = self.refresh_contributed();
         let spinned = self.shared.app().spin();
         if self.arrived
+            || contributed
             || background
             || noted
             || spinned
@@ -610,6 +615,14 @@ impl Attended<'_> {
             self.resized = false;
             self.dirty = true;
         }
+    }
+
+    /// Put up what the session's plugins contribute, where it changed. Says whether it did.
+    fn refresh_contributed(&mut self) -> bool {
+        self.caps.surfaces.as_deref().is_some_and(|surfaces| {
+            self.contributed
+                .put_up(&*self.shared, surfaces, self.session)
+        })
     }
 
     /// Watch the running turn, and take in how it ended once it has settled.
@@ -1464,24 +1477,6 @@ fn unclosed(error: &Error) -> String {
     format!("the previous session could not be closed: {error}")
 }
 
-/// Put what `session`'s plugins contribute on the surface, leaving in place
-/// whatever the host cannot say.
-fn install_surfaces(
-    services: &dyn FrontendServices,
-    surfaces: &dyn SessionSurfaces,
-    session: &Arc<dyn SessionHandle>,
-) {
-    if let Some(commands) = surfaces.slash_commands(session) {
-        services.replace_slash_commands(commands);
-    }
-    if let Some(adornments) = surfaces.prompt_adornments(session) {
-        services.replace_prompt_adornments(adornments);
-    }
-    if let Some(statuses) = surfaces.statuses(session) {
-        services.replace_statuses(statuses);
-    }
-}
-
 /// Apply the destination workspace's presentation settings to a switched session.
 fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, cwd: Option<&str>) {
     let presentation = cwd.map_or_else(Default::default, |cwd| {
@@ -1712,6 +1707,7 @@ pub(crate) fn here() -> Result<PathBuf> {
 }
 
 pub(crate) mod command;
+mod contributed;
 mod permission;
 mod placing;
 

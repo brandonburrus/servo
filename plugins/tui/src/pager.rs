@@ -89,10 +89,14 @@ impl Mode {
     }
 }
 
-/// What a key asks of the loop that is waiting on the page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a key asks of the command that is waiting on the page.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Control {
     Stay,
+    /// Read the detail of this row, which is open and empty until [`Pager::read`]. To get
+    /// it can mean to ask another process, so the loop, which has the page, cannot wait
+    /// for it.
+    Open(usize, PageDetail),
     Close,
 }
 
@@ -183,7 +187,7 @@ pub(crate) struct Pager {
     /// The row whose detail is open, while one is.
     opened: Option<usize>,
     /// The open row's detail, built and spelled once when it is opened rather than
-    /// on every frame.
+    /// on every frame. There is none until it was read.
     opened_detail: Option<String>,
     /// The first line of text drawn.
     scroll: usize,
@@ -270,10 +274,7 @@ impl Pager {
                     false => Control::Close,
                 };
             }
-            KeyCode::Enter | KeyCode::Char(' ') if plain => {
-                self.open();
-                return Control::Stay;
-            }
+            KeyCode::Enter | KeyCode::Char(' ') if plain => return self.open(),
             KeyCode::Down => Motion::Down,
             KeyCode::Char('j') if plain => Motion::Down,
             KeyCode::Up => Motion::Up,
@@ -322,20 +323,24 @@ impl Pager {
     }
 
     /// Open the row the cursor is on, if it has something to open.
-    fn open(&mut self) {
-        if self.mode() != Mode::List {
-            return;
-        }
+    fn open(&mut self) -> Control {
         let picked = self.cursor.picked;
-        let detail = self
-            .rows()
-            .get(picked)
-            .and_then(|row| row.detail.as_ref())
-            .map(|detail| spell(&detail.text()));
-        if let Some(detail) = detail {
-            self.opened = Some(picked);
-            self.opened_detail = Some(detail);
-            self.scroll = 0;
+        let row = self.rows().get(picked);
+        let detail = row.and_then(|row| row.detail.clone());
+        match detail.filter(|_| self.mode() == Mode::List) {
+            Some(detail) => {
+                self.opened = Some(picked);
+                self.scroll = 0;
+                Control::Open(picked, detail)
+            }
+            None => Control::Stay,
+        }
+    }
+
+    /// Show `text` as the detail of `row`, unless the person has left that row since.
+    pub(crate) fn read(&mut self, row: usize, text: &str) {
+        if self.opened == Some(row) {
+            self.opened_detail = Some(spell(text));
             self.wrapped.borrow_mut().take();
         }
     }

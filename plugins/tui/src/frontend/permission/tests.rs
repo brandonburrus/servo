@@ -145,6 +145,7 @@ async fn attended<'a>(
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
         files: Asking::default(),
+        contributed: Contributed::default(),
         leaving: None,
         dirty: false,
         arrived: false,
@@ -354,6 +355,32 @@ async fn a_write_that_fails_part_way_names_what_was_added() {
     let said = said(&attended.shared);
     assert!(said[0].0.contains("\"npm ci\""), "{said:?}");
     assert!(said[0].1.contains("\"git push\" was added"), "{said:?}");
+}
+
+/// Whoever was quicker may have refused it.
+#[tokio::test]
+async fn always_writes_nothing_for_a_question_that_has_another_answer() {
+    let fake = asking(&["git push"]);
+    let mut session: Arc<dyn SessionHandle> = fake.clone();
+    let config = Config::new(Write::Works);
+    let mut attended = attended(&mut session, Some(Arc::clone(&config))).await;
+    fake.resolve_permission(&"perm_1".into(), PermissionAnswer::deny(None))
+        .await
+        .expect("another surface was quicker");
+    attended
+        .act(always(&["git push"]))
+        .await
+        .expect("carried on");
+    saved(&mut attended).await;
+    assert!(config.written().is_empty(), "{:?}", config.written());
+    assert_eq!(fake.resolved_permissions().len(), 1);
+    let said = said(&attended.shared);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].0.contains("no permission perm_1 is pending"),
+        "{said:?}"
+    );
+    assert!(said[0].1.contains("no longer pending"), "{said:?}");
 }
 
 /// The loop goes on reading keys and events while a slow disk writes.

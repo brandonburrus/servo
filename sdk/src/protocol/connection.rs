@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
+use crate::attention::Standing;
 use crate::frontend::{
     CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
     SwitchTo, Switched,
@@ -758,13 +759,23 @@ pub enum SlashOutcome {
 #[non_exhaustive]
 pub struct SlashEnded {
     pub outcome: SlashOutcome,
+    /// Whether it said that it did what was asked of it, which it says when nothing else
+    /// shows that it did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
 }
 
 impl SlashEnded {
+    /// How a command ended that did not say whether it did its work.
     #[must_use]
     pub fn new(outcome: SlashOutcome) -> Self {
-        Self { outcome }
+        Self {
+            outcome,
+            done: false,
+        }
     }
+
+    with_fields!(with_done => done: bool);
 }
 
 /// Ask for the ways to finish what the person at this client types. It changes nothing,
@@ -1136,6 +1147,10 @@ pub struct ActivityState {
     pub turn_started_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_turn: Option<TurnEnd>,
+    /// Whether its work is over and anything is left in it. Absent for a host that does
+    /// not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<Standing>,
 }
 
 impl ActivityState {
@@ -1145,10 +1160,14 @@ impl ActivityState {
             phase,
             turn_started_at_ms: None,
             last_turn,
+            standing: None,
         }
     }
 
-    with_fields!(with_turn_started_at_ms => turn_started_at_ms: Option<u64>);
+    with_fields!(
+        with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
+        with_standing => standing: Option<Standing>,
+    );
 }
 
 /// How a turn ended. What it said is in its events.

@@ -22,6 +22,10 @@ gotcha there unless it spans files.
   is sent meanwhile is held behind it, and it lands in `Attended::command_ended`. It
   never reads a key: what it shows (`Shown` in `app/modal.rs`) is part of the `App`, the
   loop routes keys to it, and the answer goes back over a channel.
+- **What the session's plugins contribute can change at any time**, since another terminal
+  can have the session load them again. `Contributed` (`frontend/contributed.rs`) looks at
+  `SessionSurfaces` with the clock and before the lines behind a command are read, so a host
+  has to give the same `Arc` for what did not change.
 - **What is sent goes through `Attended::send_placed`** (`frontend/placing.rs`), or the
   next line asks where the session belongs and can move it away from the turn already
   sent. Placing a session and reading the next one take the place of a command

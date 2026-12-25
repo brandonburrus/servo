@@ -1,12 +1,15 @@
 //! What a slash command does to the surface it was typed at, over a connection.
 
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::connection::{Aside, Print, Progress, ShowPage};
+use servo_agent_sdk::protocol::connection::{
+    Aside, Print, Progress, ShowPage, SlashEnded, SlashOutcome,
+};
 use servo_agent_sdk::{
     AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, NoticeKind, Page, PickItem,
     PickParams, PluginAdmin, Result, SessionControl, SessionSurfaces, Sessions, SubmitParams,
@@ -22,6 +25,8 @@ pub(super) struct Services {
     host: Arc<Shared>,
     /// Turns the command asked for, which are sent only if it succeeds.
     submitted: Mutex<Vec<String>>,
+    /// Whether the command said that it did what was asked of it.
+    done: AtomicBool,
 }
 
 impl Services {
@@ -30,7 +35,13 @@ impl Services {
             link,
             host,
             submitted: Mutex::default(),
+            done: AtomicBool::new(false),
         }
+    }
+
+    /// How the command ended, now that it has succeeded.
+    pub(super) fn ended(&self) -> SlashEnded {
+        SlashEnded::new(SlashOutcome::Done).with_done(self.done.load(Ordering::Relaxed))
     }
 
     /// Hand the client the turns the command asked for, now that it has succeeded.
@@ -68,6 +79,11 @@ impl FrontendServices for Services {
 
     fn progress(&self, kind: NoticeKind, message: &str) {
         self.link.tell(&Progress::new(kind, message));
+    }
+
+    /// It crosses with the answer: only a command that succeeded has done its work.
+    fn done(&self) {
+        self.done.store(true, Ordering::Relaxed);
     }
 
     fn submit(&self, text: String) -> Result<()> {

@@ -16,6 +16,17 @@
         "phase": {
           "$ref": "#/$defs/Phase"
         },
+        "standing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Standing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether its work is over and anything is left in it. Absent for a host that does\nnot say."
+        },
         "turn_started_at_ms": {
           "description": "When the turn that is running started, in milliseconds since the Unix epoch.",
           "format": "uint64",
@@ -6049,6 +6060,10 @@
     "SlashEnded": {
       "description": "The answer to [`RunSlash`].",
       "properties": {
+        "done": {
+          "description": "Whether it said that it did what was asked of it, which it says when nothing else\nshows that it did.",
+          "type": "boolean"
+        },
         "outcome": {
           "$ref": "#/$defs/SlashOutcome"
         }
@@ -6179,6 +6194,27 @@
         "attachment_id",
         "name"
       ],
+      "type": "object"
+    },
+    "Standing": {
+      "description": "How a session stands: whether its work is over, and whether anything is left in it.\n\nThe default claims nothing, so a session that cannot say is never taken for one that\nis done.",
+      "properties": {
+        "empty": {
+          "default": false,
+          "description": "Finished, and also no job and no command of the owner's at work.\n\nThe session does not see the slash commands that a surface or its host runs, so\nwhoever acts on this has to know about those.",
+          "type": "boolean"
+        },
+        "finished": {
+          "default": false,
+          "description": "No turn runs, no message is queued, no agent works, no `job wake` is armed, and\nevery agent's result has been read. A question that waits belongs to a turn or an\nagent, so a session with one is not finished. A job on its own does not count.",
+          "type": "boolean"
+        },
+        "used": {
+          "default": false,
+          "description": "The session has recorded something the owner did: a message, a command, an agent\nthey started, a name, a reload, or a choice of model or permissions.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "State": {

@@ -556,7 +556,13 @@ fn leftover(root: &Path) -> PathBuf {
 fn attended(resume: Option<ResumeTarget>, frontend: &Left) -> Result<u8> {
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     let manager = Arc::new(for_surface(resume));
-    crate::attend(runtime, &manager, frontend, FrontendStart::default())
+    crate::attend(
+        runtime,
+        &manager,
+        frontend,
+        Vec::new(),
+        FrontendStart::default(),
+    )
 }
 
 fn resuming() -> Option<ResumeTarget> {
@@ -753,7 +759,13 @@ fn a_surface_that_is_left_waits_for_a_setting_to_be_written() {
             let run = std::thread::spawn(move || {
                 let runtime = tokio::runtime::Runtime::new().expect("a runtime");
                 let manager = Arc::new(for_surface(None));
-                crate::attend(runtime, &manager, &frontend, FrontendStart::default())
+                crate::attend(
+                    runtime,
+                    &manager,
+                    &frontend,
+                    Vec::new(),
+                    FrontendStart::default(),
+                )
             });
             left.recv_timeout(Duration::from_secs(5)).expect("left");
 

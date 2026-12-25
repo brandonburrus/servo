@@ -6,17 +6,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses, BackgroundStatus,
     BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId, ChildHandle, ChildSpec,
     CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry,
     CreateOpts, Delivery, EndReason, Error, EventStream, ForkOpts, Forked, Input, ListFilter,
-    Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode, PermissionReport,
-    Placed, Presentation, QuestionId, QuestionReply, Result, ResumeOpts, SessionControl,
-    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot,
-    SessionSurfaces, Sessions, SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin,
-    ThemeList, TurnId, TurnOutcome, TurnReason,
+    Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode, PermissionPattern,
+    PermissionReport, Placed, Presentation, QuestionId, QuestionReply, Result, ResumeOpts,
+    SessionControl, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef,
+    SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned, StatusContribution,
+    ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason,
 };
 use tokio::sync::watch;
 
@@ -59,6 +60,8 @@ pub(super) enum Call {
     Completions,
     /// What finishes the name of a file.
     Files,
+    /// The text of a row of a page, which is read when the row is opened.
+    Detail,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -158,7 +161,9 @@ pub(super) struct SlowHost {
     did: Arc<Mutex<Vec<String>>>,
     /// Every session opened so far, the first one first.
     opened: Mutex<Vec<Arc<SlowSession>>>,
-    commands: Vec<Arc<SlashCommandEntry>>,
+    /// Those of the session's plugins, which somebody else can have it load again.
+    pub(super) commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
+    statuses: Vec<Arc<dyn StatusContribution>>,
     /// Whether the first prompt moves its session to a new worktree.
     pub(super) moves: Mutex<bool>,
 }
@@ -169,7 +174,8 @@ impl SlowHost {
             gates,
             did: Arc::default(),
             opened: Mutex::default(),
-            commands,
+            commands: Mutex::new(commands),
+            statuses: vec![Arc::new(Beat::default())],
             moves: Mutex::default(),
         }
     }
@@ -253,11 +259,11 @@ impl SessionSurfaces for SlowHost {
     }
 
     fn slash_commands(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<SlashCommandEntry>>> {
-        Some(self.commands.clone())
+        Some(lock(&self.commands).clone())
     }
 
     fn statuses(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn StatusContribution>>> {
-        Some(vec![Arc::new(Beat::default())])
+        Some(self.statuses.clone())
     }
 }
 
@@ -444,6 +450,19 @@ impl SessionDriver for SlowSession {
         self.gates.pass(Call::Permission).await?;
         self.does(format!("{id} {answer:?}"));
         Ok(())
+    }
+
+    async fn resolve_permission_always(
+        &self,
+        id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        let answer = match write.await {
+            Ok(()) => PermissionAnswer::Always(patterns),
+            Err(_) => PermissionAnswer::Session(patterns),
+        };
+        self.resolve_permission(id, answer).await
     }
 
     async fn permissions(&self) -> Result<PermissionReport> {

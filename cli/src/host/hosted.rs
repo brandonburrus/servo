@@ -1,15 +1,16 @@
 //! The sessions of a terminal, each in a process of its own.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::StoreError;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, ReasoningEffort,
-    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId, SessionRef as _,
-    Sessions, StartupAnswer, StartupStep, Warning,
+    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Presentation,
+    PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget, SessionControl,
+    SessionHandle, SessionId, SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry,
+    StartupAnswer, StartupStep, StatusContribution, Warning,
 };
 
 use super::open::{Hosts, Reached};
@@ -22,15 +23,25 @@ use crate::{assemble, sessions};
 pub(crate) struct Hosted {
     manager: Arc<Manager>,
     hosts: Hosts,
+    /// The commands that act on the terminal itself, whichever session it shows.
+    own: Vec<Arc<SlashCommandEntry>>,
     /// What was opened here and is still held by somebody.
     open: Mutex<Vec<Weak<RemoteSession>>>,
 }
 
 impl Hosted {
-    pub(super) fn new(manager: Arc<Manager>, hosts: Hosts) -> Self {
+    /// `commands` are those of the terminal's build. Those for a session are its host's to
+    /// run, so only the rest are kept.
+    pub(super) fn new(
+        manager: Arc<Manager>,
+        hosts: Hosts,
+        commands: Vec<Arc<SlashCommandEntry>>,
+    ) -> Self {
+        let own = commands.into_iter();
         Self {
             manager,
             hosts,
+            own: own.filter(|command| command.is_for_surface()).collect(),
             open: Mutex::default(),
         }
     }
@@ -68,6 +79,22 @@ impl Hosted {
         open.iter()
             .filter_map(Weak::upgrade)
             .any(|session| session.id() == *id && !session.activity().ended)
+    }
+
+    /// Go to the folder of a session that is open here if a command in a host removed the one
+    /// this process stands in, from which it could read no config and open no session.
+    fn leave_removed_folder(&self) {
+        if std::env::current_dir().is_ok() {
+            return;
+        }
+        let open = self.open();
+        let mut folders = open
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter_map(|session| session.cwd());
+        if let Some(folder) = folders.find(|folder| folder.is_dir()) {
+            let _ = std::env::set_current_dir(folder);
+        }
     }
 
     /// What was opened here as `session`. Another terminal has a handle with the same ID.
@@ -122,7 +149,9 @@ impl Sessions for Hosted {
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
-        self.remote(&session)?.stop().await
+        let closed = self.remote(&session)?.stop().await;
+        self.leave_removed_folder();
+        closed
     }
 
     async fn leave(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
@@ -164,6 +193,43 @@ impl SessionControl for Hosted {
 
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
         self.manager.holder(id).await
+    }
+}
+
+/// What the plugins of the session's host contribute, since the terminal's own have no
+/// session to say anything of.
+impl SessionSurfaces for Hosted {
+    /// The terminal reads the same files as the host.
+    fn presentation(&self, cwd: &Path) -> Presentation {
+        self.manager.presentation(cwd)
+    }
+
+    /// A name that both have is the terminal's own.
+    fn slash_commands(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<SlashCommandEntry>>> {
+        let theirs = self.remote(session).ok()?.slash_commands();
+        let own = |name: &str| {
+            let mut own = self.own.iter();
+            own.any(|own| own.name() == name || own.aliases().contains(&name))
+        };
+        let theirs = theirs.into_iter().filter(|command| !own(command.name()));
+        Some(self.own.iter().cloned().chain(theirs).collect())
+    }
+
+    fn prompt_adornments(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        Some(self.remote(session).ok()?.prompt_adornments())
+    }
+
+    fn statuses(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        Some(self.remote(session).ok()?.statuses())
     }
 }
 

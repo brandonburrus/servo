@@ -9,8 +9,15 @@ fn palette() -> &'static Palette {
     ONCE.get_or_init(|| Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false))
 }
 
+/// Press `code`, and read the detail it opens, as the command that shows the page does.
 fn press(pager: &mut Pager, code: KeyCode) -> Control {
-    pager.key(KeyEvent::new(code, KeyModifiers::NONE))
+    match pager.key(KeyEvent::new(code, KeyModifiers::NONE)) {
+        Control::Open(row, detail) => {
+            pager.read(row, &detail.text());
+            Control::Stay
+        }
+        control => control,
+    }
 }
 
 fn ctrl(pager: &mut Pager, ch: char) -> Control {
@@ -448,6 +455,33 @@ fn a_lazy_detail_is_built_only_when_opened_and_kept_while_open() {
     press(&mut pager, KeyCode::Esc);
     press(&mut pager, KeyCode::Enter);
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// The text of a detail can be a while in coming, and by then the person may have gone
+/// back or on to another row.
+#[test]
+fn a_detail_that_is_still_read_can_be_left() {
+    let mut pager = listing(3);
+    frame(&pager, 80, 24);
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    let Control::Open(0, first) = pager.key(enter) else {
+        panic!("the row opens");
+    };
+    assert_eq!(pager.mode(), Mode::Detail);
+    assert_eq!(pager.heading(), "Messages · msg_1");
+    assert!(!frame(&pager, 80, 24).join("\n").contains("record"));
+    assert_eq!(press(&mut pager, KeyCode::PageDown), Control::Stay);
+    assert_eq!(press(&mut pager, KeyCode::Esc), Control::Stay);
+    assert_eq!(pager.mode(), Mode::List);
+
+    pager.read(0, &first.text());
+    assert_eq!(pager.mode(), Mode::List);
+    press(&mut pager, KeyCode::Down);
+    assert!(matches!(pager.key(enter), Control::Open(1, _)));
+    pager.read(0, &first.text());
+    assert!(!frame(&pager, 80, 24).join("\n").contains("record"));
+    pager.read(1, "record 2");
+    assert!(frame(&pager, 80, 24)[1].contains("record 2"));
 }
 
 /// The text of a detail is drawn as given, with a character a terminal acts on

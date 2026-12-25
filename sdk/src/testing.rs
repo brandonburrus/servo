@@ -17,7 +17,8 @@ use crate::warning::Warning;
 use crate::{
     AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalBy, CommandGlob, PathGlob,
     PermissionAnswer, PermissionDecision, PermissionEntry, PermissionId, PermissionItem,
-    PermissionKind, PermissionMode, PermissionModeSource, PermissionReport, PermissionVerdict,
+    PermissionKind, PermissionMode, PermissionModeSource, PermissionPattern, PermissionReport,
+    PermissionVerdict,
 };
 use crate::{
     AssistantBlock, BlobRef, ChildHandle, CommittedPayload, ContentPart, Event, FinishReason,
@@ -31,6 +32,7 @@ use crate::{
     Spawned, StreamItem, TurnOutcome,
 };
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream, StreamExt};
 use tokio::sync::{Notify, broadcast};
 
@@ -151,6 +153,32 @@ impl Permissions {
             .map_or(Ok(()), |message| Err(Error::Other(message)))
     }
 
+    /// Refuse an answer that the question named `id` cannot take.
+    fn check(&self, id: &PermissionId, answer: &PermissionAnswer) -> Result<()> {
+        self.refused()?;
+        let Some(asked) = self.pending.iter().find(|asked| asked.id == *id) else {
+            return Err(Error::Invalid(format!("no permission {id} is pending")));
+        };
+        let refuse = |why: &str| Err(Error::Invalid(format!("permission {id} {why}")));
+        let (PermissionAnswer::Session(patterns) | PermissionAnswer::Always(patterns)) = answer
+        else {
+            return Ok(());
+        };
+        if !asked.memorable || patterns.is_empty() {
+            return refuse("can only be refused or allowed once");
+        }
+        if matches!(answer, PermissionAnswer::Always(_)) && !asked.always {
+            return refuse("would not be settled by an allow entry");
+        }
+        for pattern in patterns {
+            match pattern.kind {
+                PermissionKind::Command => CommandGlob::parse(&pattern.pattern).map(|_| ())?,
+                PermissionKind::File => PathGlob::parse(&pattern.pattern).map(|_| ())?,
+            }
+        }
+        Ok(())
+    }
+
     /// Take `answer` to the question named `id`, and give back what the log then
     /// holds.
     fn resolve(
@@ -158,11 +186,7 @@ impl Permissions {
         id: &PermissionId,
         answer: PermissionAnswer,
     ) -> Result<Vec<CommittedPayload>> {
-        self.refused()?;
-        let Some(asked) = self.pending.iter().find(|asked| asked.id == *id) else {
-            return Err(Error::Invalid(format!("no permission {id} is pending")));
-        };
-        let refuse = |why: &str| Err(Error::Invalid(format!("permission {id} {why}")));
+        self.check(id, &answer)?;
         let (decision, reason, patterns) = match &answer {
             PermissionAnswer::Deny { reason } => {
                 (PermissionDecision::Deny, reason.clone(), &[][..])
@@ -173,23 +197,6 @@ impl Permissions {
             }
             PermissionAnswer::Always(patterns) => (PermissionDecision::Always, None, &patterns[..]),
         };
-        if matches!(
-            decision,
-            PermissionDecision::Session | PermissionDecision::Always
-        ) {
-            if !asked.memorable || patterns.is_empty() {
-                return refuse("can only be refused or allowed once");
-            }
-            if decision == PermissionDecision::Always && !asked.always {
-                return refuse("would not be settled by an allow entry");
-            }
-            for pattern in patterns {
-                match pattern.kind {
-                    PermissionKind::Command => CommandGlob::parse(&pattern.pattern).map(|_| ())?,
-                    PermissionKind::File => PathGlob::parse(&pattern.pattern).map(|_| ())?,
-                }
-            }
-        }
         let mut recorded = vec![CommittedPayload::PermissionResolved {
             permission_id: id.clone(),
             answer: decision,
@@ -1195,6 +1202,23 @@ impl SessionDriver for FakeSession {
             self.commit(payload);
         }
         Ok(())
+    }
+
+    /// Answers once `write` is done. A real session has settled the question by then: what
+    /// is resolved here says how the write went.
+    async fn resolve_permission_always(
+        &self,
+        permission_id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        let always = PermissionAnswer::Always(patterns.clone());
+        Self::lock(&self.permissions).check(permission_id, &always)?;
+        let answer = match write.await {
+            Ok(()) => always,
+            Err(_) => PermissionAnswer::Session(patterns),
+        };
+        self.resolve_permission(permission_id, answer).await
     }
 
     async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {

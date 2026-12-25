@@ -10,11 +10,11 @@ use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::{ModelChoice, Providers, ReasoningProfile};
 use servo_agent_sdk::{
     Attachment, CommittedPayload, Delivery, EventStream, HistoryPage, Input, ModelInfo,
-    SessionDriver as _, mention_block,
+    PermissionAnswer, PermissionMode, SessionDriver as _, mention_block,
 };
 
 /// A remote session on `host`, and the host's end of its connection.
-async fn joined(host: &Host) -> (Arc<RemoteSession>, JoinHandle<Left>) {
+pub(super) async fn joined(host: &Host) -> (Arc<RemoteSession>, JoinHandle<Left>) {
     let (stream, left) = host.accept();
     let hello = Hello::new(ClientKind::Surface, "1.2.3");
     let connected = Client::over(stream, hello).await.expect("it is greeted");
@@ -23,7 +23,7 @@ async fn joined(host: &Host) -> (Arc<RemoteSession>, JoinHandle<Left>) {
 }
 
 /// Wait until `wanted` holds, looking again whenever anything may have happened.
-async fn eventually(what: &str, wanted: impl Fn() -> bool) {
+pub(super) async fn eventually(what: &str, wanted: impl Fn() -> bool) {
     soon(what, async {
         while !wanted() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -167,7 +167,7 @@ async fn a_host_that_is_lost_while_it_is_joined_is_an_error() {
 }
 
 /// Everything a stream gives up to the end of its `turns`th turn.
-async fn read(events: &mut EventStream, turns: usize) -> Vec<Event> {
+pub(super) async fn read(events: &mut EventStream, turns: usize) -> Vec<Event> {
     let mut seen = Vec::new();
     let mut over = 0;
     while over < turns {
@@ -913,6 +913,13 @@ async fn whatever_waits_for_a_host_that_is_lost_ends_with_an_error() {
         Some("reload"), s => s.reload();
         Some("answer"), s => s.resolve_approval(&ApprovalId::new("a"), ApprovalDecision::Deny);
         Some("answer"), s => s.resolve_question(&QuestionId::new("q"), QuestionReply::Declined);
+        Some("answer"), s => s.resolve_permission(&"p".into(), PermissionAnswer::Once);
+        Some("answer"), s => s.resolve_permission_always(
+            &"p".into(),
+            Vec::new(),
+            std::future::ready(Ok(())).boxed(),
+        );
+        Some("set"), s => s.set_permission_mode(PermissionMode::All);
         Some("data"), s => s.system_prompt();
         Some("history"), s => s.history(9, 1);
         Some("history"), s => s.snapshot();

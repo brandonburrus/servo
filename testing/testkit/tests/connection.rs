@@ -64,6 +64,14 @@ use tokio::task::JoinHandle;
 
 #[path = "connection/remote.rs"]
 mod remote;
+#[path = "connection/remote_agents.rs"]
+mod remote_agents;
+#[path = "connection/remote_commands.rs"]
+mod remote_commands;
+#[path = "connection/remote_permissions.rs"]
+mod remote_permissions;
+#[path = "connection/scripted.rs"]
+mod scripted;
 
 /// How long to wait for what should happen at once.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -294,7 +302,8 @@ impl BackgroundProcesses for Jobs {
 /// What a host knows about the one session it opened.
 struct Owner {
     closer: Closer,
-    commands: Vec<Arc<SlashCommandEntry>>,
+    /// A session that loads its plugins again can have others.
+    commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
 }
@@ -336,7 +345,7 @@ impl SessionSurfaces for Owner {
     }
 
     fn slash_commands(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<SlashCommandEntry>>> {
-        Some(self.commands.clone())
+        Some(self.commands.lock().unwrap().clone())
     }
 
     fn prompt_adornments(
@@ -362,6 +371,7 @@ struct Host {
     jobs: Arc<Jobs>,
     /// What it was called, one after the other.
     names: Arc<Mutex<Vec<String>>>,
+    owner: Arc<Owner>,
 }
 
 #[derive(Default)]
@@ -445,12 +455,12 @@ impl Host {
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
         let owner = Arc::new(Owner {
             closer: started.closer,
-            commands: contributed.commands,
+            commands: Mutex::new(contributed.commands),
             adornments: contributed.adornments,
             statuses: contributed.statuses,
         });
         let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>)
-            .with_surfaces(owner as Arc<dyn SessionSurfaces>);
+            .with_surfaces(Arc::clone(&owner) as Arc<dyn SessionSurfaces>);
         if let Some(config) = contributed.config {
             frontend = frontend.with_config(config);
         }
@@ -463,6 +473,7 @@ impl Host {
             blobs,
             jobs,
             names,
+            owner,
         }
     }
 

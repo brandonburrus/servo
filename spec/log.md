@@ -40,6 +40,11 @@
 - `FrontendServices` gains `done()`, with which a command from any plugin says that it did its work, so the
   [lines held behind it](tech/surfaces.md#held-lines) go out. Every built-in command whose only sign of success is a
   notice calls it, such as `/branch`, `/worktree rm`, `/jobs kill`, and `/mcp add`, and so does `/undo`.
+- A terminal whose session runs in a [process of its own](tech/detached-sessions.md#what-crosses-the-connection) asks that
+  process for the session's agents, permissions, slash commands, status line, and prompt decorations. The answer to
+  [`slash.run`](tech/protocols.md#session-connection) says whether the command did its work (`done`), and `state.activity` has
+  what [counts as running](tech/detached-sessions.md#what-counts-as-running) (`standing`). The text of a page's row is
+  [read beside the loop](DESIGN.md#page).
 - The reason a plugin's hook gives for a stop is [redacted](tech/plugin-system.md) before it is logged or shown, like the
   rest of the log. So are its hint, the error of a fault, and what a plugin says with `warn`, `notice`, and `progress`.
 

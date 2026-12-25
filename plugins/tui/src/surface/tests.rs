@@ -1,9 +1,12 @@
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use futures::FutureExt as _;
+
 use super::*;
+use crate::frontend::panicked;
 use crate::history::History;
-use servo_agent_sdk::{SessionSurfaces, Sessions, SlashCommand, SlashCommandOptions};
+use servo_agent_sdk::{PageRow, SessionSurfaces, Sessions, SlashCommand, SlashCommandOptions};
 
 struct Status(Option<&'static str>);
 
@@ -852,4 +855,18 @@ async fn a_command_that_asks_something_gives_the_draft_back() {
     )
     .await;
     assert_eq!(written(&shared), "draf|t", "after the keybindings screen");
+}
+
+/// The code behind a row is the command's, so the command fails and not the surface.
+#[tokio::test]
+async fn a_row_that_cannot_be_read_fails_the_command_that_shows_it() {
+    let shared = writing("draft");
+    let row = PageRow::new(["one"]).with_detail_lazy(|| panic!("no such record"));
+    let page = shared.page(Page::table("Title", ["Row"], vec![row]));
+    let shown = answered(&shared, &[KeyCode::Enter], page);
+    let failed = std::panic::AssertUnwindSafe(shown).catch_unwind().await;
+    let panic = failed.expect_err("the command does not go on");
+    assert_eq!(panicked(&*panic), "no such record");
+    assert!(shared.app().shown().is_none());
+    assert_eq!(written(&shared), "draf|t");
 }

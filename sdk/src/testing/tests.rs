@@ -1,5 +1,7 @@
+use futures::FutureExt as _;
+
 use super::*;
-use crate::{EventPayload, PermissionPattern};
+use crate::EventPayload;
 
 fn test_fold(events: Vec<Event>) -> SessionSnapshot {
     use crate::{SessionInfo, TurnRecord};
@@ -1242,6 +1244,37 @@ async fn an_answer_for_always_becomes_an_allow_entry() {
             None
         )]
     );
+}
+
+#[tokio::test]
+async fn an_answer_for_always_is_written_once_the_question_is_its_own() {
+    let globs = || vec![PermissionPattern::command("git push")];
+    for (fails, given) in [
+        (false, PermissionAnswer::Always(globs())),
+        (true, PermissionAnswer::Session(globs())),
+    ] {
+        let session = Arc::new(FakeSession::new(test_fold));
+        session.commit(asked("perm_1", vec![push(by_mode())]));
+        let waiting = Arc::clone(&session);
+        let write = async move {
+            assert!(waiting.resolved_permissions().is_empty());
+            if fails {
+                return Err(Error::Other("the disk is full".into()));
+            }
+            Ok(())
+        };
+        session
+            .resolve_permission_always(&"perm_1".into(), globs(), write.boxed())
+            .await
+            .unwrap();
+        assert_eq!(session.resolved_permissions(), [("perm_1".into(), given)]);
+
+        let nothing = async { panic!("there is no question to write for") };
+        session
+            .resolve_permission_always(&"perm_1".into(), globs(), nothing.boxed())
+            .await
+            .unwrap_err();
+    }
 }
 
 /// The same refusals a real session gives, so a surface that answers wrongly

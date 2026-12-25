@@ -57,7 +57,7 @@ Two words are used the same way everywhere below:
 `SessionRef::standing()` answers both, and whether the session is **used**: whether it has recorded
 anything the owner did, which includes starting an agent. A choice of reasoning effort alone does not
 count, because the record of it does not say whether the owner made it. A slash command runs in the
-surface, where the session does not see it, so the surface has to add that to empty.
+surface or its host, where the session does not see it, so whoever asks has to add that to empty.
 
 ## Leaving and coming back
 
@@ -271,7 +271,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 
 | Used by a surface today | Runs in | On the connection |
 |---|---|---|
-| ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. *Later* (`F136`): `standing`, whether the session is [finished or empty](#what-counts-as-running) |
+| ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. `standing` in it says whether the session is [finished or empty](#what-counts-as-running) |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
 | Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. *Later* (`F136`): `from` and `front` in a `send`, and `limits` for an [automation](automations.md#where-a-run-goes) |
@@ -282,7 +282,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
 | Answering a question or a permission | Host | `answer`, with the scope, globs, or reason of a [permission answer](permissions.md#asking-the-owner) |
 | Opening, watching, messaging, and stopping an agent | Host | `open`, `history`, `send`, and `interrupt` with an `agent` |
-| Slash commands, finishing their arguments, and stopping one at work | Host | `slash.run`, `complete`, `slash.cancel`. *Later* (`F136`): that a command did its work, for the [lines held behind it](surfaces.md#held-lines) |
+| Slash commands, finishing their arguments, and stopping one at work | Host | `slash.run`, whose answer says that a command did its work, for the [lines held behind it](surfaces.md#held-lines), `complete`, and `slash.cancel` |
 | What a slash command shows | Client draws | `ui.print`, `ui.progress`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.switch`, and `ui.submit`, with which a skill sends its turn. *Later*, when a command needs it: `ui.edit` |
 | A page row whose detail is made when it is opened | Host | `page.detail` |
 | Closing an aside, which ends its work | Host | `aside.close` |
@@ -388,7 +388,9 @@ session's lock.
    client gives up. The time until the host runs is not part of that, and has 60 seconds of its own:
    macOS looks at a program that it has not run before, which took 0.6 seconds for a new copy of a
    release build and up to 2 on a busy machine.
-2. The host takes the session's lock itself, binds its socket, publishes its file, and says ready.
+2. The host takes the session's lock itself, goes to the session's folder, binds its socket, publishes
+   its file, and says ready. A terminal stays in the folder it was started in, and goes to its session's
+   when a command such as `/worktree rm` has removed that one.
 3. "Locked" means that another host is starting, is ending, or is not a host at all. The client keeps
    looking at the file and the lock for up to 10 seconds: it attaches when a file appears, and starts
    again when the lock is free. In trials all 35 pairs of clients that opened one session together

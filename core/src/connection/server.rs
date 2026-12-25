@@ -993,7 +993,7 @@ impl Served {
             match ran {
                 Ok(Ok(())) => {
                     services.send_submitted();
-                    Ok(())
+                    Ok(services.ended())
                 }
                 Ok(Err(error)) => Err(error),
                 Err(_) => Err(Error::Other(format!("/{} panicked", command.name()))),
@@ -1007,7 +1007,7 @@ impl Served {
         });
         self.go_on(Box::pin(async move {
             let answer = match task.await {
-                Ok(Ok(())) => Ok(SlashEnded::new(SlashOutcome::Done)),
+                Ok(Ok(ended)) => Ok(ended),
                 Ok(Err(error)) => Err(RpcError::failed(&error)),
                 Err(_) => Ok(SlashEnded::new(SlashOutcome::Cancelled)),
             };
