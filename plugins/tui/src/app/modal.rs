@@ -38,6 +38,9 @@ pub(crate) enum Shown {
     },
     Keybinds {
         editor: Box<Editor>,
+        /// A queued line opened it, under whatever the person is writing by now. It takes
+        /// their keys from the first arrow on.
+        typing: bool,
         heard: oneshot::Sender<()>,
     },
 }
@@ -178,24 +181,39 @@ impl App {
             // Both keys take the row: a list is chosen from with either the hand on the
             // arrows or the hand on the letters, and space is what a list reader already
             // expects to take one.
-            Shown::List { .. } => {
-                if let Some(action) = keymap.picker(key) {
-                    self.list_key(action);
-                }
-            }
+            Shown::List { .. } => match keymap.picker(key) {
+                // The rest of a line that was being written, or an Enter too many.
+                Some(KeyAction::PickerChoose) if !up.standing.settled() => {}
+                Some(action) => self.list_key(action),
+                None => {}
+            },
             Shown::Ask { .. } => self.ask_key(keymap, key),
             Shown::Page { pager, .. } => {
                 if pager.key(*key) != Control::Stay {
                     self.close_read();
                 }
             }
-            Shown::Keybinds { editor, .. } => match editor.key(key) {
-                Outcome::Close => self.close_read(),
-                // The screen that moved a key has already written the file, and what is in
-                // force from the next keypress on is what it now says.
-                Outcome::Changed(keymap) => self.keymap = keymap,
-                Outcome::Stay => {}
-            },
+            Shown::Keybinds { editor, typing, .. } => {
+                let settled = up.standing.settled();
+                match keymap.startup(key) {
+                    None if *typing => return self.write_beneath(key),
+                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
+                        *typing = false;
+                    }
+                    Some(KeyAction::PickerCancel) => {}
+                    Some(_) if *typing => return,
+                    // From an Enter on, the next key is one that is bound.
+                    Some(KeyAction::ApprovalChoose) if !settled => return,
+                    _ => {}
+                }
+                match editor.key(key) {
+                    Outcome::Close => self.close_read(),
+                    // The screen that moved a key has already written the file, and what is
+                    // in force from the next keypress on is what it now says.
+                    Outcome::Changed(keymap) => self.keymap = keymap,
+                    Outcome::Stay => {}
+                }
+            }
         }
     }
 
@@ -239,6 +257,9 @@ impl App {
                 self.close_modal();
             }
             action if submits(action, key) => {
+                if !self.modal.as_ref().is_some_and(|up| up.standing.settled()) {
+                    return;
+                }
                 let answer = self.take_answer();
                 if let Some(Shown::Ask { heard, .. }) = self.close_modal() {
                     let _ = heard.send(answer);
@@ -258,6 +279,7 @@ impl App {
         match self.modal.as_mut().map(|up| &mut up.shown) {
             Some(Shown::Ask { .. }) => self.input.paste(text),
             Some(Shown::List { picker, .. }) if picker.typing => self.input.paste(text),
+            Some(Shown::Keybinds { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Keybinds { editor, .. }) => editor.type_filter(text),
             Some(Shown::List { .. } | Shown::Page { .. }) | None => {}
         }

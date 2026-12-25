@@ -395,6 +395,35 @@ impl Surface {
         }
     }
 
+    /// Take the row a list has marked, which comes to `wanted`.
+    ///
+    /// A list takes no `Enter` until it has stood for half a second, like the
+    /// approval box. A press that came early did nothing, and the next is far enough behind it
+    /// not to answer what the first one brought up.
+    fn take_the_row(&mut self, wanted: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.screen.text().contains(wanted) {
+            assert!(
+                Instant::now() < deadline,
+                "taking a row never came to `{wanted}`; it showed:\n{}",
+                self.screen.text()
+            );
+            std::thread::sleep(Duration::from_millis(600));
+            self.type_at("\r");
+            let pressed = Instant::now();
+            while pressed.elapsed() < Duration::from_secs(2) && !self.screen.text().contains(wanted)
+            {
+                match self.seen.recv_timeout(Duration::from_millis(20)) {
+                    Ok(chunk) => self.take(&chunk),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        panic!("the surface exited before `{wanted}`")
+                    }
+                }
+            }
+        }
+    }
+
     /// Press `key` until `choice` is the one marked in the question that is up.
     ///
     /// A question ignores an arrow until the surface has it on screen with nothing left
@@ -1871,8 +1900,7 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
         surface.screen.text()
     );
 
-    surface.type_at("\r");
-    surface.wait_for("Press the new key for New line, replacing Shift+Enter");
+    surface.take_the_row("Press the new key for New line, replacing Shift+Enter");
     // Alt+J reaches a terminal that cannot report modifiers as an escape and a J.
     surface.type_at("\u{1b}j");
     surface.wait_for(&format!("New line is now {}+J", alt()));
@@ -1920,8 +1948,7 @@ fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
 
     surface.type_at("/keybinds cursor left\r");
     surface.wait_for("Search cursor left");
-    surface.type_at("\r");
-    surface.wait_for("Press the new key for Cursor left");
+    surface.take_the_row("Press the new key for Cursor left");
     // Ctrl+B pages the transcript up until something else takes it.
     surface.type_at("\u{2}");
     surface.wait_for("Ctrl+B already runs Page up");
@@ -3236,8 +3263,7 @@ fn the_wheel_moves_a_page_and_a_picker() {
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
     surface.type_at(NOTCH_DOWN);
-    surface.type_at("\r");
-    surface.wait_for("The theme is now light");
+    surface.take_the_row("The theme is now light");
     let config = std::fs::read_to_string(scratch.path().join(".servo/config.json"))
         .expect("the theme was saved");
     assert!(config.contains("\"light\""), "{config}");
@@ -3976,9 +4002,13 @@ fn sent_early(scratch: &Path, mock: &Mock, lines: &[&str]) -> Surface {
     let mut surface = Surface::start_in(&project, &home, &[], mock);
     let pipe = lookup.asked();
     surface.wait_for(SETTLED);
-    for line in lines {
+    for (ahead, line) in lines.iter().enumerate() {
         surface.type_at(&format!("{line}\r"));
-        surface.wait_for(line);
+        // The dock shows two lines and counts the rest.
+        match ahead {
+            0 | 1 => surface.wait_for(&format!("\u{25c6} {line}")),
+            _ => surface.wait_for(&format!("+ {} more", ahead - 1)),
+        }
     }
     lookup.settle_as(pipe, &trusted);
     surface
@@ -7421,8 +7451,8 @@ fn a_theme_taken_from_the_list_is_the_one_the_next_start_opens_in() {
     surface.wait_until_ready();
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
-    surface.type_at("j\r");
-    surface.wait_for("The theme is now light");
+    surface.type_at("j");
+    surface.take_the_row("The theme is now light");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     drop(surface);
@@ -7477,10 +7507,10 @@ fn a_user_theme_file_is_selected_by_its_stem_and_listed_beside_the_built_ins() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Answer the question `/undo` puts once a restore point is picked, by taking
-/// the row below the one that keeps the files.
+/// Take the restore point `/undo` has marked, and answer the question it puts then by
+/// taking the row below the one that keeps the files.
 fn confirm_restore(surface: &mut Surface) {
-    surface.wait_for("before this change?");
+    surface.take_the_row("before this change?");
     surface.type_at("\u{1b}[B");
     surface.press_until_gone("\r", "before this change?");
 }
@@ -7523,8 +7553,7 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
     // and asks, in a list that starts on keeping the files as they are.
     surface.type_at("/undo\r");
     surface.wait_for("Wait for the build");
-    surface.type_at("\r");
-    surface.wait_for("before this change?");
+    surface.take_the_row("before this change?");
     surface.press_until_gone("\r", "before this change?");
     surface.wait_for("Nothing was changed");
     assert_eq!(
@@ -7534,7 +7563,6 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
     );
     surface.type_at("/undo\r");
     surface.wait_for("Wait for the build");
-    surface.type_at("\r");
     confirm_restore(&mut surface);
     surface.wait_for("Restored");
     surface.wait_for("new.txt");
@@ -7626,7 +7654,6 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     surface.wait_for("Make another file");
     surface.wait_for("Changes since the last checkpoint");
     surface.wait_for("Edit the readme");
-    surface.type_at("\r");
     confirm_restore(&mut surface);
     surface.wait_for("Removed");
     surface.wait_for(SETTLED);
@@ -7641,7 +7668,7 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     // ignored file is not part of any of it.
     surface.type_at("/undo\r");
     surface.wait_for("/undo to before");
-    surface.type_at("\u{1b}[B\u{1b}[B\u{1b}[B\r");
+    surface.type_at("\u{1b}[B\u{1b}[B\u{1b}[B");
     confirm_restore(&mut surface);
     // The first undo's report is still on the screen, so wait for words only this
     // one's can hold.
@@ -7666,7 +7693,6 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     // The newest row is that undo: taking it back puts the edits back.
     surface.type_at("/undo\r");
     surface.wait_for("/undo to before");
-    surface.type_at("\r");
     confirm_restore(&mut surface);
     surface.wait_for("Re-created");
     surface.wait_for(SETTLED);
