@@ -233,3 +233,34 @@ fn a_line_that_is_taken_back_leaves_the_transcript() {
         assert_eq!(said(&app), [line, line]);
     }
 }
+
+/// The answers come in any order, and a command that sent several turns is one line.
+#[test]
+fn lines_that_come_back_together_are_in_the_order_they_were_sent() {
+    let mut app = app();
+    let review = "/review";
+    let sent = [
+        app.sent(&"one".into()),
+        app.sent_by_command(review, &"the review skill".into()),
+        app.sent_by_command(review, &"and the notes".into()),
+        app.sent(&"two".into()),
+    ];
+    let answered = sent.iter().rev();
+    let returned = answered.filter_map(|ticket| app.queue.taken_back(*ticket));
+    let returned: Vec<_> = returned.collect();
+    app.come_back_together(returned, "you asked to stop");
+    assert_eq!(app.input.text(), "one\ntwo");
+    assert_eq!(app.queue.queued(), [""; 0]);
+    // It does not run again because of what is ahead of it.
+    let notes = app.blocks.iter().filter_map(|block| match block {
+        Block::Note { text, .. } => Some(text.as_str()),
+        _ => None,
+    });
+    assert_eq!(
+        notes.collect::<Vec<_>>(),
+        [
+            "2 messages were not sent because you asked to stop; they are back in the prompt",
+            "1 command was not run because you asked to stop; it is in input history",
+        ]
+    );
+}

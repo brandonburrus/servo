@@ -258,6 +258,8 @@ async fn attend(
         files: Asking::default(),
         leaving: None,
         pressed: None,
+        refused: None,
+        stopped: false,
         enter_again: false,
         dirty: true,
         arrived: false,
@@ -306,6 +308,11 @@ struct Attended<'a> {
     leaving: Option<Asked>,
     /// The key that was pressed for a message that waits, until it is done.
     pressed: Option<queue::Pressed>,
+    /// Lines that the session did not take, until they are given back.
+    refused: Option<refused::Refused>,
+    /// The person stopped the session while it had lines from here that it had not taken,
+    /// which is why it takes none of them.
+    stopped: bool,
     /// Whether the message that is open can be sent now, as `Enter` asked for before.
     enter_again: bool,
     dirty: bool,
@@ -593,6 +600,7 @@ impl Attended<'_> {
         // Ahead of the release, which waits for the answer a box was floated for.
         self.reply.follow(&self.shared);
         self.follow_queue();
+        self.follow_refused();
         if std::mem::take(&mut self.enter_again) {
             let action = self.shared.app().submit_edit(false);
             self.act(action).await?;
@@ -724,15 +732,15 @@ impl Attended<'_> {
             }
             Came::Sent { ticket, taken } => {
                 if let Err(error) = sent(&self.shared, ticket, taken) {
-                    failed(
-                        &self.shared,
-                        &error,
-                        "check the session is still running, then send it again",
-                    );
+                    self.refuse(ticket, &error, SEND_AGAIN);
                 }
             }
             Came::Steered { ticket, taken } => {
-                steered(&self.shared, self.session, &mut self.monitor, ticket, taken);
+                let monitor = &mut self.monitor;
+                let steered = steered(&self.shared, self.session, monitor, ticket, taken);
+                if let Err(error) = steered {
+                    self.refuse(ticket, &error, STEER_AGAIN);
+                }
             }
             Came::Queue(answer) => self.decided(answer, shown),
             Came::Done {
@@ -816,6 +824,7 @@ impl Attended<'_> {
                 self.send_placed(Outgoing::Skills { input, steer });
             }
             Action::Interrupt => {
+                self.stopped = self.shared.app().queue.is_owed_an_answer();
                 self.call(Kind::Ask, |session| async move {
                     Came::Done {
                         done: session.interrupt().await,
@@ -957,6 +966,7 @@ impl Attended<'_> {
         self.shared.give_back().await;
         self.shared.app().hang_up();
         self.shared.app().keep_edit();
+        self.keep_refused();
         let mut unclosed_before = Vec::new();
         let refused = self.see_command_out(&mut again, &mut unclosed_before).await;
         // The session went with a command that failed, and nobody asked to leave.
@@ -1258,24 +1268,25 @@ impl Monitor {
         }
     }
 
-    /// Hand `input` to the turn that is running in `session`, and go on.
+    /// Hand `input` to the turn that is running in `session`, and go on. A refusal already in
+    /// hand is returned.
     fn steer(
         &mut self,
         shared: &Shared,
         session: &Arc<dyn SessionHandle>,
         ticket: Ticket,
         input: servo_agent_sdk::Input,
-    ) {
+    ) -> Result<()> {
         let steered_at_once = self.calls.make(session, Kind::Ask, |session| async move {
             let taken = session.steer(input).await;
             Came::Steered { ticket, taken }
         });
-        if let Some(Landed {
-            came: Came::Steered { ticket, taken },
-            ..
-        }) = steered_at_once
-        {
-            steered(shared, session, self, ticket, taken);
+        match steered_at_once {
+            Some(Landed {
+                came: Came::Steered { ticket, taken },
+                ..
+            }) => steered(shared, session, self, ticket, taken),
+            _ => Ok(()),
         }
     }
 
@@ -1418,27 +1429,21 @@ pub(crate) fn pressed(shared: &Shared, key: KeyEvent) -> Action {
     shared.app().key(key)
 }
 
-/// Take in whether the prompt of `ticket` started its turn. One that did not is not waiting
-/// for it any more.
+/// Take in that the prompt of `ticket` has a turn, or say why it has none.
 fn sent(shared: &Shared, ticket: Ticket, taken: Result<TurnId>) -> Result<()> {
-    let mut app = shared.app();
-    match taken {
-        Ok(turn) => {
-            app.answered(ticket, &Delivery::Queued(turn));
-            Ok(())
-        }
-        Err(error) => {
-            app.queue.taken_back(ticket);
-            Err(error)
-        }
-    }
+    let turn = taken?;
+    shared.app().answered(ticket, &Delivery::Queued(turn));
+    Ok(())
 }
+
+/// What to do about a prompt the session did not take.
+const SEND_AGAIN: &str = "check the session is still running, then send it again";
 
 /// What to do about a steer the session did not take.
 const STEER_AGAIN: &str =
     "retry the steer once the turn is running, or send the message after it finishes";
 
-/// Take in where a line steered into the running turn went.
+/// Take in where a line steered into the running turn went, or say why it went nowhere.
 ///
 /// It is booked after the answer, which says which dock the line waits in: a turn that had
 /// already decided its last reply cannot take it.
@@ -1448,17 +1453,11 @@ fn steered(
     monitor: &mut Monitor,
     ticket: Ticket,
     taken: Result<Delivery>,
-) {
-    match taken {
-        Ok(delivery) => {
-            shared.app().delivered(ticket, &delivery);
-            monitor.watch(Arc::clone(session));
-        }
-        Err(error) => {
-            let hint = crate::error_hint::hint(&error, STEER_AGAIN);
-            shared.app().refused(ticket, error.to_string(), hint);
-        }
-    }
+) -> Result<()> {
+    let delivery = taken?;
+    shared.app().delivered(ticket, &delivery);
+    monitor.watch(Arc::clone(session));
+    Ok(())
 }
 
 /// Report a session or provider failure with the hint for its cause.
@@ -1753,6 +1752,7 @@ pub(crate) mod command;
 mod permission;
 mod placing;
 pub(crate) mod queue;
+mod refused;
 
 #[cfg(test)]
 mod slow;

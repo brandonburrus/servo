@@ -257,6 +257,8 @@ impl Attended<'_> {
                 };
                 app.queue.taken_back(ticket);
                 match error {
+                    // It waits where it did, and the dock says so.
+                    Refusal::Stays(_) if self.stopped => {}
                     Refusal::Gone => {
                         app.recall(&found.typed().text);
                         app.gone();

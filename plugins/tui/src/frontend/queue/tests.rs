@@ -8,9 +8,13 @@ use servo_agent_sdk::{
 };
 
 use crate::agents::fake::FakeTree;
+use crate::app::permission::tests::app;
 use crate::app::{Block, NoteKind};
+use crate::frontend::tests::{Taking, attended};
+use crate::held::Line;
 use crate::opening::tests::Desk;
 use crate::queue::fake::FakeQueue;
+use crate::surface::Signals;
 
 /// A command that sends a turn of its own, as a skill does.
 struct Reviews;
@@ -33,6 +37,15 @@ impl SlashCommand for Reviews {
     ) -> Result<()> {
         services.submit("the review skill".to_owned())
     }
+}
+
+/// Give the surface that command.
+fn reviews(desk: &Desk) {
+    let command = Arc::new(SlashCommandEntry::new(
+        Arc::new(Reviews),
+        SlashCommandOptions::new().yielding().with_kind("Skill"),
+    ));
+    desk.shared.replace_slash_commands(vec![command]);
 }
 
 /// A surface over a session that says what waits in it, with `left` never sent when it was
@@ -809,11 +822,7 @@ async fn a_message_that_is_taken_too_late_is_kept_to_recall() {
 #[tokio::test(start_paused = true)]
 async fn a_message_changed_to_a_skill_sends_it_to_the_same_place() {
     let (desk, session) = busy(&["one", "two"]).await;
-    let command = Arc::new(SlashCommandEntry::new(
-        Arc::new(Reviews),
-        SlashCommandOptions::new().yielding().with_kind("Skill"),
-    ));
-    desk.shared.replace_slash_commands(vec![command]);
+    reviews(&desk);
     edits_first(&desk);
     desk.draft_is("one").await;
     erases(&desk, "one");
@@ -862,4 +871,262 @@ async fn a_message_that_is_open_when_the_surface_is_ended_is_kept_to_recall() {
         Some("one more")
     );
     assert_eq!(app.input.text(), "a draft");
+}
+
+/// What the session says to every message that waits for the provider's key once it is
+/// interrupted.
+fn interrupted() -> Error {
+    Error::Other("the message was not sent: the session was interrupted".to_owned())
+}
+
+/// A surface whose session holds `calls`, which is how it waits for the provider's key.
+async fn waiting_for_the_key(calls: &[&str]) -> (Desk, Arc<FakeTree>) {
+    let (desk, session) = over(Vec::new()).await;
+    for call in calls {
+        session.sits_on(call);
+    }
+    (desk, session)
+}
+
+/// Wait until the session was asked for each of `calls`, which it does not answer yet.
+async fn hears(desk: &Desk, session: &FakeTree, calls: &[&str]) {
+    let heard = |call: &&str| session.heard().contains(&(*call).to_owned());
+    desk.until("the calls", |desk| {
+        calls.iter().all(heard) && !desk.shared.app().running
+    })
+    .await;
+}
+
+async fn stops(desk: &Desk, session: &FakeTree) {
+    escapes(desk);
+    desk.until("an interrupt", |_| {
+        session.heard().contains(&"interrupt".to_owned())
+    })
+    .await;
+}
+
+/// The first starts the turn, the second is for the turn, and the third waits behind it.
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_gives_back_every_line_in_the_order_it_was_typed() {
+    let calls = ["one", "steer two", "three"];
+    let (desk, session) = waiting_for_the_key(&calls).await;
+    desk.sends("one");
+    // What is typed while the session is still being placed is held.
+    hears(&desk, &session, &["one"]).await;
+    desk.sends("two");
+    queues(&desk, "three");
+    hears(&desk, &session, &calls).await;
+    stops(&desk, &session).await;
+    for call in ["three", "steer two", "one"] {
+        session.answers(call, Err(interrupted()));
+    }
+    desk.draft_is("one\ntwo\nthree").await;
+    desk.until("at rest", |desk| !desk.shared.app().status.busy())
+        .await;
+    settles(&desk).await;
+    assert_eq!(
+        said(&desk),
+        ["3 messages were not sent because you asked to stop; they are back in the prompt"]
+    );
+    assert_eq!(desk.host.took(), [""; 0]);
+    assert!(desk.shared.app().queue.queued().is_empty());
+}
+
+/// Nobody here asked for it, so the reason is said, and once.
+#[tokio::test(start_paused = true)]
+async fn lines_that_are_refused_come_back_with_the_reason() {
+    let (desk, session) = waiting_for_the_key(&["one", "steer two"]).await;
+    desk.sends("one");
+    hears(&desk, &session, &["one"]).await;
+    desk.sends("two");
+    hears(&desk, &session, &["one", "steer two"]).await;
+    desk.writes("a draft");
+    desk.draft_is("a draft").await;
+    for call in ["steer two", "one"] {
+        session.answers(call, Err(Error::Other("no key was found".to_owned())));
+    }
+    desk.draft_is("one\ntwo\na draft").await;
+    settles(&desk).await;
+    assert_eq!(
+        said(&desk),
+        [
+            "no key was found",
+            "2 messages were not sent because of the error above; they are back in the prompt",
+        ]
+    );
+}
+
+/// The one that is not answered for does not keep the others.
+#[tokio::test(start_paused = true)]
+async fn a_line_that_was_refused_waits_only_a_moment_for_the_others() {
+    let (desk, session) = waiting_for_the_key(&["one", "steer two", "steer three"]).await;
+    desk.sends("one");
+    hears(&desk, &session, &["one"]).await;
+    desk.sends("two");
+    desk.sends("three");
+    hears(&desk, &session, &["one", "steer two", "steer three"]).await;
+    session.answers("steer three", Ok(()));
+    session.answers("steer two", Err(Error::Other("no more room".to_owned())));
+    desk.draft_is("two").await;
+    assert_eq!(
+        said(&desk),
+        [
+            "no more room",
+            "1 message was not sent because of the error above; it is back in the prompt",
+        ]
+    );
+    session.answers("one", Ok(()));
+    settles(&desk).await;
+    desk.draft_is("two").await;
+    assert_eq!(said(&desk).len(), 2);
+    assert!(desk.host.took().contains(&"one".to_owned()));
+}
+
+/// The line that ran the command comes back and not the words it sent, and a line that names
+/// a skill does not stand in the transcript as if it had been sent.
+#[tokio::test(start_paused = true)]
+async fn a_refused_line_comes_back_as_it_was_typed() {
+    let (desk, session) = waiting_for_the_key(&["the review skill"]).await;
+    reviews(&desk);
+    desk.sends("/review it ");
+    hears(&desk, &session, &["the review skill"]).await;
+    stops(&desk, &session).await;
+    session.answers("the review skill", Err(interrupted()));
+    desk.draft_is("/review it ").await;
+    assert_eq!(
+        said(&desk),
+        ["1 command was not run because you asked to stop; it is back in the prompt"]
+    );
+    let went_well = |block: &Block| matches!(block, Block::User { ran: true, .. });
+    assert!(!desk.shared.app().blocks.iter().any(went_well));
+
+    let line = "follow /review here";
+    let (desk, session) = waiting_for_the_key(&[line]).await;
+    reviews(&desk);
+    desk.sends(line);
+    hears(&desk, &session, &[line]).await;
+    stops(&desk, &session).await;
+    session.answers(line, Err(interrupted()));
+    desk.draft_is(line).await;
+    let app = desk.shared.app();
+    let echoed = |block: &Block| matches!(block, Block::User { .. });
+    assert!(!app.blocks.iter().any(echoed));
+}
+
+/// Its place in the dock is its own word for it.
+#[tokio::test(start_paused = true)]
+async fn an_unsent_message_that_is_interrupted_is_not_sent_again() {
+    let (desk, session) = over(vec!["left over".into()]).await;
+    session.sits_on("send queue_1");
+    edits_first(&desk);
+    desk.draft_is("left over").await;
+    enters(&desk);
+    desk.until("the call", |_| asked(&session) == ["send queue_1"])
+        .await;
+    unsent(&desk, &[]).await;
+    stops(&desk, &session).await;
+    session.answers("send queue_1", Err(interrupted()));
+    unsent(&desk, &["left over"]).await;
+    desk.until("at rest", |desk| !desk.shared.app().status.busy())
+        .await;
+    settles(&desk).await;
+    assert_eq!(said(&desk), [""; 0]);
+    desk.draft_is("").await;
+}
+
+/// The prompt has no way to hold a file, and one that is gone without a word is taken for sent.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_is_refused_after_all_says_that_its_files_are_gone() {
+    let files = vec![Attachment::new("plan.pdf", vec![1])];
+    let (desk, session) = over(vec![Input::new("read this").with_attachments(files)]).await;
+    session.sits_on("read this now");
+    desk.writes("a draft");
+    edits_first(&desk);
+    desk.draft_is("read this").await;
+    desk.sends(" now");
+    hears(&desk, &session, &["read this now"]).await;
+    stops(&desk, &session).await;
+    session.answers("read this now", Err(interrupted()));
+    desk.draft_is("read this now\na draft").await;
+    desk.shows("The files that went with a message did not come back with it")
+        .await;
+}
+
+/// What a refused line leaves behind it is no other line's reason.
+#[tokio::test(start_paused = true)]
+async fn lines_that_wait_behind_a_refused_one_come_back_with_it() {
+    let (desk, session) = waiting_for_the_key(&["one"]).await;
+    // As they are when both were typed before the session was open.
+    for line in ["one", "held"] {
+        let line = Line::plain(line.to_owned());
+        desk.shared.app().waiting.push(line);
+    }
+    hears(&desk, &session, &["one"]).await;
+    stops(&desk, &session).await;
+    session.answers("one", Err(interrupted()));
+    desk.draft_is("one\nheld").await;
+    settles(&desk).await;
+    assert_eq!(
+        said(&desk),
+        ["2 messages were not sent because you asked to stop; they are back in the prompt"]
+    );
+}
+
+/// Quitting does not wait for the others, and the line is in the history for the next time.
+#[tokio::test(start_paused = true)]
+async fn a_refused_line_is_not_lost_when_the_surface_ends() {
+    let (desk, session) = waiting_for_the_key(&["one", "steer two"]).await;
+    let shared = Arc::clone(&desk.shared);
+    desk.sends("one");
+    hears(&desk, &session, &["one"]).await;
+    desk.sends("two");
+    hears(&desk, &session, &["one", "steer two"]).await;
+    session.answers("steer two", Err(Error::Other("no more room".to_owned())));
+    crate::opening::tests::a_millisecond().await;
+    assert!(desk.shared.app().input.is_empty(), "it waits for the other");
+    desk.signals.raise();
+    desk.ends().await.ok();
+    let recalls = shared.app().history.entries().to_vec();
+    assert_eq!(recalls, ["one", "two"]);
+}
+
+/// A person who stopped one message has not stopped the next.
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_that_came_too_late_explains_nothing_after_it() {
+    let (desk, session) = waiting_for_the_key(&["one", "two"]).await;
+    desk.sends("one");
+    hears(&desk, &session, &["one"]).await;
+    stops(&desk, &session).await;
+    session.answers("one", Ok(()));
+    desk.until("at rest", |desk| !desk.shared.app().status.busy())
+        .await;
+    desk.sends("two");
+    hears(&desk, &session, &["two"]).await;
+    session.answers("two", Err(Error::Other("no key was found".to_owned())));
+    desk.draft_is("two").await;
+    assert_eq!(
+        said(&desk),
+        [
+            "no key was found",
+            "1 message was not sent because of the error above; it is back in the prompt",
+        ]
+    );
+}
+
+/// The answers that are still owed are not heard once another session is up.
+#[tokio::test(start_paused = true)]
+async fn a_refused_line_goes_along_to_another_session() {
+    let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+    let mut attended = attended(&mut session, Signals::none());
+    let shared = Arc::clone(&attended.shared);
+    let refused = {
+        let mut app = shared.app();
+        app.sent(&"one".into());
+        app.sent(&"two".into())
+    };
+    attended.refuse(refused, &Error::Other("no more room".to_owned()), "again");
+    assert!(shared.app().input.is_empty(), "it waits for the other");
+    let stream = Box::pin(futures::stream::pending());
+    attended.shows(Taking::named("next"), app(), stream);
+    assert_eq!(shared.app().input.text(), "two");
 }

@@ -1,6 +1,6 @@
 use servo_agent_sdk::{Delivery, QueueId, QueuedInput, TurnId, UnsentInput};
 
-use super::Queue;
+use super::{Queue, Ticket};
 use crate::held::Line;
 
 fn line(text: &str) -> Line {
@@ -18,6 +18,10 @@ fn waits(id: &str, reads: &str, text: &str) -> QueuedInput {
 
 fn steers(id: &str, reads: &str, text: &str) -> QueuedInput {
     waits(id, reads, text).with_steering(true)
+}
+
+fn given_back(here: &mut Queue, ticket: Ticket) -> Option<Line> {
+    here.taken_back(ticket).map(|returned| returned.line)
 }
 
 /// A queue as the session lists it, with nothing sent from here.
@@ -157,9 +161,9 @@ fn a_line_still_waits_when_the_turn_that_began_was_not_its_own() {
 fn a_line_the_session_did_not_take_is_given_back_as_it_was_typed() {
     let mut here = listing(vec![waits("queue_1", "t2", "theirs")]);
     let sent = here.sent(line("mine"), "mine", false);
-    assert_eq!(here.taken_back(sent), Some(line("mine")));
+    assert_eq!(given_back(&mut here, sent), Some(line("mine")));
     assert_eq!(here.queued(), ["theirs"]);
-    assert_eq!(here.taken_back(sent), None, "it is given back once");
+    assert_eq!(given_back(&mut here, sent), None, "it is given back once");
 }
 
 /// Steered lines are listed for the turn that runs, whichever terminal they are from.
@@ -258,7 +262,7 @@ fn a_line_that_was_given_up_shows_again_only_when_the_session_still_has_it() {
 
     let sent = here.sent(line("mine"), "mine", false);
     here.give_up();
-    assert_eq!(here.taken_back(sent), Some(line("mine")));
+    assert_eq!(given_back(&mut here, sent), Some(line("mine")));
 
     // What the session lists is its own to give up.
     let mut there = listing(vec![waits("queue_1", "t2", "theirs")]);

@@ -2359,6 +2359,7 @@ impl App {
     fn enqueue(&mut self, line: Line, input: &servo_agent_sdk::Input) -> Ticket {
         self.put_startup_warnings_away();
         let ticket = self.queue.sent(line, &input.text, input.front);
+        self.queue.carries(ticket, input.attachments.len());
         self.awaits_a_turn();
         ticket
     }
@@ -2488,7 +2489,11 @@ impl App {
         // As it was typed, with what was pasted into it still marked, where `line` is
         // only the words made of it.
         let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
-        self.not_taken(Some(typed), problem, hint);
+        self.push_block(Block::Failure {
+            problem: problem.into(),
+            hint: hint.into(),
+        });
+        self.give_back_because(Some(typed), ERROR_ABOVE);
     }
 
     /// Give back `line`, which the person took back before it was sent, with what waits
@@ -2496,31 +2501,6 @@ impl App {
     pub(crate) fn taken_back(&mut self, line: String, why: &str) {
         let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
         self.give_back_because(Some(typed), why);
-    }
-
-    /// [`App::unsent`], for the line of `ticket`, which was handed to the running turn and
-    /// which the session says it did not take. Others can have been read since.
-    pub(crate) fn refused(
-        &mut self,
-        ticket: Ticket,
-        problem: impl Into<String>,
-        hint: impl Into<String>,
-    ) {
-        let line = self.queue.taken_back(ticket);
-        self.not_taken(line, problem, hint);
-    }
-
-    fn not_taken(
-        &mut self,
-        line: Option<Line>,
-        problem: impl Into<String>,
-        hint: impl Into<String>,
-    ) {
-        self.push_block(Block::Failure {
-            problem: problem.into(),
-            hint: hint.into(),
-        });
-        self.give_back_because(line, ERROR_ABOVE);
     }
 
     /// Give back every line that waits, which would otherwise be sent ahead of the one they
@@ -2537,7 +2517,7 @@ impl App {
     }
 
     /// [`App::give_back`], for a reason that is not how the work ahead ended.
-    pub(crate) fn give_back_because(&mut self, failed: Option<Line>, why: &str) {
+    pub(crate) fn give_back_because(&mut self, failed: impl IntoIterator<Item = Line>, why: &str) {
         self.take_back(failed, Some(why));
     }
 
@@ -2551,9 +2531,8 @@ impl App {
         });
     }
 
-    /// Give back what will not be sent: `failed`, when a line did not go, and every line
-    /// waiting behind it.
-    fn take_back(&mut self, failed: Option<Line>, why: Option<&str>) {
+    /// Give back what will not be sent: what `failed` to go, and every line waiting behind it.
+    fn take_back(&mut self, failed: impl IntoIterator<Item = Line>, why: Option<&str>) {
         self.at_the_draft(|app| {
             let back = app.waiting.take_back(failed, app.input.is_empty());
             app.come_back(back, why);

@@ -19,9 +19,22 @@ use servo_agent_sdk::{Delivery, QueueId, QueuedInput, TurnId, UnsentInput, displ
 use crate::app::{accepted, skill_turns};
 use crate::held::Line;
 
-/// Names a line that was sent from here, for the answer to it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Names a line that was sent from here, for the answer to it. The one that was sent first is
+/// the least of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Ticket(u64);
+
+/// A line that the session did not take.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Returned {
+    pub(crate) ticket: Ticket,
+    /// As it was typed.
+    pub(crate) line: Line,
+    /// What the session was sent for it.
+    pub(crate) says: String,
+    /// How many files went with it, which are nowhere any more.
+    pub(crate) files: usize,
+}
 
 /// An end of what waits, as the keys go through it: what was never sent is before what is
 /// queued, and what steers a turn is not in it.
@@ -118,6 +131,7 @@ struct Sent {
     line: Line,
     /// What the session was sent for it, which for a command is not what was typed.
     says: String,
+    files: usize,
     steering: bool,
     front: bool,
     /// The message it is, when that was never sent until now.
@@ -219,6 +233,13 @@ impl Queue {
         self.sends(line, says.to_owned(), false, front)
     }
 
+    /// `files` of them go with the line of `ticket`.
+    pub(crate) fn carries(&mut self, ticket: Ticket, files: usize) {
+        if let Some(sent) = self.sent.iter_mut().find(|sent| sent.ticket == ticket) {
+            sent.files = files;
+        }
+    }
+
     /// The unsent message `id`, which is shown as `line`, is on its way to the session.
     pub(crate) fn sent_after_all(&mut self, id: QueueId, line: Line, says: &str) -> Ticket {
         let ticket = self.sends(line, says.to_owned(), false, false);
@@ -241,6 +262,7 @@ impl Queue {
             ticket,
             line,
             says,
+            files: 0,
             steering,
             front,
             unsent: None,
@@ -284,9 +306,20 @@ impl Queue {
     }
 
     /// Take back the line of `ticket`, which the session did not take.
-    pub(crate) fn taken_back(&mut self, ticket: Ticket) -> Option<Line> {
+    pub(crate) fn taken_back(&mut self, ticket: Ticket) -> Option<Returned> {
         let at = self.sent.iter().position(|sent| sent.ticket == ticket)?;
-        Some(self.sent.remove(at).line)
+        let sent = self.sent.remove(at);
+        Some(Returned {
+            ticket,
+            line: sent.line,
+            says: sent.says,
+            files: sent.files,
+        })
+    }
+
+    /// Whether the session has not said yet what becomes of a line from here.
+    pub(crate) fn is_owed_an_answer(&self) -> bool {
+        self.sent.iter().any(|sent| sent.turn.is_none())
     }
 
     /// `turn` began, so the message that opened it does not wait any more. It is the oldest

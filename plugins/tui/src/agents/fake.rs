@@ -447,16 +447,24 @@ impl SessionDriver for FakeTree {
         if let Some(why) = &*lock(&self.refuses) {
             return Err(Error::Invalid(why.clone()));
         }
+        let runs = *self.turn.borrow();
         let held = lock(&self.slow).iter().any(|(call, _)| *call == input.text);
         if held {
-            self.hears(input.text.clone()).await?;
+            let was_said = lock(&self.queue).is_some();
+            // It is no more at rest than one that has begun.
+            self.turn.send_replace(runs || was_said);
+            let taken = self.hears(input.text.clone()).await;
+            if taken.is_err() && was_said && !runs {
+                self.turn.send_replace(false);
+            }
+            taken?;
         }
         let names = input.expand.iter();
         lock(&self.named).extend(names.map(|name| input.text[name.clone()].to_owned()));
         let files = input.attachments.iter();
         lock(&self.files).extend(files.map(|file| file.name().to_owned()));
         lock(&self.took).push(input.text.clone());
-        if *self.turn.borrow() && lock(&self.queue).is_some() {
+        if runs && lock(&self.queue).is_some() {
             let turn = self.next_turn();
             self.queues(|queue| queue.waits(input, turn.clone()));
             return Ok(turn);

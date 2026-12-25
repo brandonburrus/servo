@@ -9486,7 +9486,8 @@ fn a_refused_steer_comes_back_as_it_was_typed_whatever_was_read_since() {
     pressed(&mut app, KeyCode::Enter);
     app.handing("use tabs");
 
-    app.refused(refused, "no more room", "try again");
+    let refused = app.queue.taken_back(refused).into_iter().collect();
+    app.come_back_together(refused, ERROR_ABOVE);
 
     assert_eq!(app.input.text(), "!ls prints nothing");
     assert!(!app.input.typed_at(0), "a paste is still a paste");

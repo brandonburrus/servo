@@ -2,7 +2,8 @@
 
 use servo_agent_sdk::{QueueId, QueuedInput, SessionHandle, UnsentInput, WatchFrom, Withdrawal};
 
-use super::{Block, Conversation, Status, accepted};
+use super::{App, Block, Conversation, Status, accepted};
+use crate::queue::Returned;
 
 impl Conversation {
     /// Show what waits in `session`, which its log does not say. One that cannot be watched
@@ -37,6 +38,21 @@ impl Conversation {
         }
     }
 
+    /// What the transcript says of a line that was sent as `returned` and that the session did
+    /// not take. The command that sent it did run, and has nothing to show for it.
+    fn take_back_the_echo(&mut self, returned: &Returned) {
+        self.take_off_the_echo(&returned.says);
+        let typed = &returned.line;
+        if typed.is_command() {
+            let echo = |block: &Block| match block {
+                Block::User { text, .. } => *text == typed.draft.text,
+                _ => false,
+            };
+            let at = self.blocks.iter().rposition(echo);
+            self.unmark(at);
+        }
+    }
+
     /// Take the line off the transcript that `said` was sent as, if it is there. One that
     /// names skills went up as it was sent, and goes up again when it is.
     fn take_off_the_echo(&mut self, said: &str) {
@@ -51,6 +67,27 @@ impl Conversation {
         };
         if let Some(at) = self.blocks.iter().rposition(echo) {
             self.remove_block(at);
+        }
+    }
+}
+
+impl App {
+    /// Give back the lines that the session did not take, in the order they were sent, with
+    /// what was held behind them, and say `why` once for all of them.
+    pub(crate) fn come_back_together(&mut self, mut returned: Vec<Returned>, why: &str) {
+        returned.sort_by_key(|returned| returned.ticket);
+        // A command can send several turns, and is one line.
+        returned.dedup_by(|next, line| line.line.is_command() && next.line == line.line);
+        for returned in &returned {
+            self.take_back_the_echo(returned);
+        }
+        let had_files = returned.iter().any(|returned| returned.files > 0);
+        self.give_back_because(returned.into_iter().map(|returned| returned.line), why);
+        if had_files {
+            self.warning(
+                "The files that went with a message did not come back with it",
+                "name them in the message with @ to send them again",
+            );
         }
     }
 }

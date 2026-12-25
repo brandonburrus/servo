@@ -3355,17 +3355,13 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
     surface.wait_for("Steering Messages");
 
     surface.type_at("\u{3}");
-    surface.wait_for("was not sent because of the error above; it is back in the prompt");
+    surface.wait_for("2 messages were not sent because you asked to stop");
     surface.wait_until_gone("Queued Messages");
     let shown = surface.screen.text();
-    assert_eq!(
-        shown.matches("the message was not sent").count(),
-        2,
-        "{shown}"
-    );
-    assert!(shown.contains("\u{2502} steered words"), "{shown}");
-    surface.type_at("\u{1b}[A");
-    surface.wait_for("\u{2502} queued words");
+    assert_eq!(shown.matches("not sent").count(), 1, "{shown}");
+    let row = |line: &str| shown.lines().position(|row| row.contains(line));
+    let queued = row("\u{2502} queued words").expect("it is back in the prompt");
+    assert_eq!(row("\u{2502} steered words"), Some(queued + 1), "{shown}");
     let log = session_log(scratch.path());
     assert!(!log.contains("words"), "{log}");
 
@@ -3373,9 +3369,10 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
     surface.type_at("\r");
     surface.wait_for("answered");
     surface.wait_until_idle();
-    let log = session_log(scratch.path());
-    assert!(log.contains("queued words"), "{log}");
-    assert!(!log.contains("steered words"), "{log}");
+    assert_eq!(
+        last_message(&mock.requests()[0]).1,
+        "queued words\nsteered words"
+    );
     assert_eq!(mock.received(), 1);
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);

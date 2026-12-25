@@ -1395,9 +1395,12 @@ async fn what_waits_behind_a_prompt_the_session_would_not_take_comes_back() {
     desk.until("given back", |desk| desk.waiting() == 0).await;
     settled().await;
     assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+    desk.draft_is("fix it").await;
+    assert!(desk.recall().contains(&"!make".to_owned()));
+    let why = "of the error above";
     assert_eq!(
         desk.notices(),
-        ["1 command was not run because of the error above; it is back in the prompt"],
+        [unsent(why), unrun(why)],
         "no turn failed, for there was none"
     );
 }

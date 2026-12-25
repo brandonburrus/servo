@@ -147,6 +147,8 @@ async fn attended<'a>(
         files: Asking::default(),
         leaving: None,
         pressed: None,
+        refused: None,
+        stopped: false,
         enter_again: false,
         dirty: false,
         arrived: false,

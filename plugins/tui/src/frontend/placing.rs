@@ -17,7 +17,8 @@ use servo_agent_sdk::{
 
 use super::command::{Job, Ran};
 use super::{
-    Attended, apply_presentation, asked, beside, drain, ended_as, failed, install_surfaces,
+    Attended, SEND_AGAIN, STEER_AGAIN, apply_presentation, asked, beside, drain, ended_as,
+    install_surfaces,
 };
 use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
@@ -272,7 +273,14 @@ impl Attended<'_> {
     }
 
     /// Put `app` up for `next`, and close the session it takes the place of.
-    fn shows(&mut self, next: Arc<dyn SessionHandle>, mut app: App, stream: EventStream) {
+    pub(super) fn shows(
+        &mut self,
+        next: Arc<dyn SessionHandle>,
+        mut app: App,
+        stream: EventStream,
+    ) {
+        // What the session on screen says of the others is not heard any more.
+        self.give_back_refused();
         // The theme is the person's and the process's, not the workspace's: a `/theme`
         // typed in this session is still in force in the one that replaces it.
         app.palette = self.shared.app().palette.clone();
@@ -302,6 +310,7 @@ impl Attended<'_> {
         // What the other session was asked is no answer of this one.
         self.files = Asking::default();
         self.pressed = None;
+        self.stopped = false;
         self.monitor.put_away();
         // Closed once the replacement is up, so nothing running is lost to a switch that
         // served nothing, and the way it ended: a `/new` typed after a turn failed is not
@@ -339,8 +348,12 @@ impl Attended<'_> {
             }
             Outgoing::Skills { input, steer: true } => {
                 let ticket = self.shared.app().handing(&input.text);
-                self.monitor
+                let steered = self
+                    .monitor
                     .steer(&self.shared, self.session, ticket, input);
+                if let Err(error) = steered {
+                    self.refuse(ticket, &error, STEER_AGAIN);
+                }
             }
             Outgoing::Skills { input, .. } => {
                 let ticket = self.shared.app().sent_by_command(&input.text, &input);
@@ -357,11 +370,7 @@ impl Attended<'_> {
                 true
             }
             Err(error) => {
-                failed(
-                    &self.shared,
-                    &error,
-                    "check the session is still running, then send it again",
-                );
+                self.refuse(ticket, &error, SEND_AGAIN);
                 false
             }
         }
