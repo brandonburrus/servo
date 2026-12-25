@@ -102,6 +102,7 @@ mod tests {
             items,
             unreadable: unreadable.map(str::to_owned),
             rerun: false,
+            agent: None,
         }
     }
 

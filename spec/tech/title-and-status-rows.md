@@ -80,11 +80,11 @@ A change to one goes back to the owner before it is built.
 | `sandbox` | The executor's ID, such as `macos`, or `No sandbox` | `Dim`, and `Warn` for `No sandbox` | The session cannot report its posture |
 | `jobs` | Running background jobs, `1 job` or `3 jobs` | `Dim` | None is running |
 | `permission_mode` | The permission mode, as the row draws it today ([permissions](permissions.md#modes)) | `Dim` | The mode is `all` |
+| `agents_waiting` | How many agents wait for an answer, `1 agent needs permission` or `2 agents need permission`, as the row draws it today ([permissions](permissions.md#questions-from-agents)) | `Warn` | None waits |
 | `mode` | `NORMAL` or `INSERT` ([vim editing](vim-editing.md), `S300`) | `Dim` | Vim editing is off |
 
-`cost` and `lines` arrive with [visibility](visibility.md#the-title-row) (`S552`), and `agents_waiting` with
-[questions from agents](permissions.md) (`S516`). Those specs add them to the default lists. Until then
-each is refused with a hint naming the ID. `context` is read when a reply
+`cost` and `lines` arrive with [visibility](visibility.md#the-title-row) (`S552`), which adds them to the
+default lists. Until then each is refused with a hint naming the ID. `context` is read when a reply
 ends.
 
 **Every string a component draws is made safe first** (`display_safe`), a title, a branch, and a

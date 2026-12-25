@@ -75,7 +75,7 @@ fn a_project_is_asked_about_before_its_session_has_a_host() {
     let mut terminal = in_project(&home, &mock, &project);
     terminal.wait_for("Trust this project");
     assert!(home.hosts().is_empty());
-    assert!(!home.servo().join("run").exists());
+    assert!(home.never_had_a_host());
 
     terminal.press_until("\u{1b}[B", "\u{203a} Trust");
     terminal.type_at("\r");
@@ -204,5 +204,5 @@ fn a_command_of_the_agent_cannot_start_a_host() {
         let said = String::from_utf8_lossy(&refused.stderr);
         assert!(said.contains("from a bash tool call"), "{said}");
     }
-    assert!(!home.servo().join("run").exists());
+    assert!(home.never_had_a_host());
 }

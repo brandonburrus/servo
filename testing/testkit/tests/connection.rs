@@ -4,6 +4,17 @@
 //! stream, so these tests hold the client's end and assert only on that. The session
 //! behind the host's end is a real one with a scripted model.
 
+#[path = "connection/agent_questions.rs"]
+mod agent_questions;
+#[path = "connection/agents.rs"]
+mod agents;
+#[path = "connection/commands.rs"]
+mod commands;
+#[path = "connection/permissions.rs"]
+mod permissions;
+#[path = "connection/surroundings.rs"]
+mod surroundings;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,15 +23,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_core::connection::{
     Client, Connected, FromHost, HostSaid, Left, Server, socket_path,
 };
 use servo_agent_core::{
     Children, Closer, DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor,
-    Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell,
-    ShellSettings, StoredLog, render,
+    Permissions, PermissionsConfig, Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT,
+    Session, SessionSettings, Shell, ShellSettings, StoredLog, render,
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
@@ -29,19 +40,19 @@ use servo_agent_sdk::protocol::connection::{
     TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, AskResult, BackgroundProcesses, BackgroundStatus,
-    BackgroundUnverified, BackgroundWake, BackgroundWakeListener, BoxStream, ChildSpec, CreateOpts,
-    EndReason, Error, Event, EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices,
-    ListFilter, Listing, ModelDelta, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page,
-    PageRow, PickItem, PickResult, Presentation, PromptAdornment, PromptAdornmentEnv,
-    PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply,
-    QueueId, QueuedInput, ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture,
-    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId,
-    SessionOps, SessionRef, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned,
-    StatusContribution, StreamItem, SwitchTo, Switched, TextDelta, TransientPayload, TurnReason,
-    Warning, WatchFrom, WireRequest,
+    ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult, BackgroundProcesses,
+    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, BoxStream,
+    ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, Event, EventPayload, ForkOpts, Forked,
+    FrontendHost, FrontendServices, ListFilter, Listing, ModelDelta, ModelRequest, Moment,
+    NewSession, NoticeKind, Opened, Page, PageRow, PickItem, PickResult, Presentation,
+    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv,
+    Provider, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningInfo, RegisteredHook,
+    Result, ResumeOpts, Role, SandboxPosture, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionHandle, SessionId, SessionOps, SessionRef, SessionSurfaces, Sessions,
+    SlashCommand, SlashCommandEntry, Spawned, StatusContribution, StreamItem, SwitchTo, Switched,
+    TextDelta, TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
 };
-use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply};
+use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply, tool_call_reply};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
 };
@@ -61,6 +72,8 @@ struct Model {
     asked: Mutex<Vec<UnboundedSender<Result<ModelDelta>>>>,
     seen: Mutex<Vec<ModelRequest>>,
     called: tokio::sync::Notify,
+    /// Held by a test for as long as nobody has unlocked the model's key.
+    key: tokio::sync::Mutex<()>,
 }
 
 impl Model {
@@ -82,6 +95,16 @@ impl Model {
     async fn say(&self, n: usize, text: &str) {
         let reply = self.reply(n).await;
         for delta in text_reply(text) {
+            reply.unbounded_send(Ok(delta)).expect("the reply is read");
+        }
+        self.end(n);
+    }
+
+    /// Answer the `n`th request with a call that runs `command`.
+    async fn run(&self, n: usize, command: &str) {
+        let reply = self.reply(n).await;
+        let arguments = serde_json::json!({"command": command, "description": "Do it"});
+        for delta in tool_call_reply(&format!("call_{n}"), "bash", &arguments.to_string()) {
             reply.unbounded_send(Ok(delta)).expect("the reply is read");
         }
         self.end(n);
@@ -117,6 +140,11 @@ impl Provider for Model {
 
     fn encoder_version(&self) -> u32 {
         1
+    }
+
+    async fn prepare(&self) -> Result<()> {
+        drop(self.key.lock().await);
+        Ok(())
     }
 
     async fn send(
@@ -321,6 +349,7 @@ impl SessionSurfaces for Owner {
 
 /// A session, and the host's end of any number of connections to it.
 struct Host {
+    cwd: PathBuf,
     server: Server,
     model: Arc<Model>,
     sink: Arc<RecordingSink>,
@@ -341,6 +370,9 @@ struct Contributed {
     commands: Vec<Arc<SlashCommandEntry>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
+    /// What decides the commands, for a session whose owner is asked.
+    permissions: Option<PermissionsConfig>,
+    config: Option<Arc<dyn ConfigAdmin>>,
 }
 
 impl Host {
@@ -394,13 +426,17 @@ impl Host {
         let jobs = Arc::new(Jobs::default());
         let names = Arc::<Mutex<Vec<String>>>::default();
         let hosted = Arc::new(Hosted {
-            cwd,
+            cwd: cwd.clone(),
             jobs: Arc::clone(&jobs),
             names: Arc::clone(&names),
             efforts: efforts.iter().map(ToString::to_string).collect(),
             log: Arc::clone(&sink),
         });
         session.share_context(&servo_agent_core::SharedContext::default());
+        if let Some(permissions) = &contributed.permissions {
+            session.set_permissions(Arc::new(Permissions::new(permissions)));
+            session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));
+        }
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
         let owner = Arc::new(Owner {
             closer: started.closer,
@@ -408,9 +444,13 @@ impl Host {
             adornments: contributed.adornments,
             statuses: contributed.statuses,
         });
-        let frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>)
+        let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>)
             .with_surfaces(owner as Arc<dyn SessionSurfaces>);
+        if let Some(config) = contributed.config {
+            frontend = frontend.with_config(config);
+        }
         Self {
+            cwd,
             server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
             model,
             sink,
@@ -550,13 +590,18 @@ async fn soon<T>(what: &str, work: impl Future<Output = T>) -> T {
 
 fn tempdir() -> PathBuf {
     static NAMED: AtomicU32 = AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "servo-connection-{}-{}",
-        std::process::id(),
-        NAMED.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&path).expect("a temporary directory");
-    path
+    loop {
+        let path = std::env::temp_dir().join(format!(
+            "servo-connection-{}-{}",
+            std::process::id(),
+            NAMED.fetch_add(1, Ordering::Relaxed)
+        ));
+        // An earlier process can have had this number, and its files are still there.
+        match std::fs::create_dir(&path) {
+            Ok(()) => return path,
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{path:?}"),
+        }
+    }
 }
 
 fn settings(cwd: &Path) -> SessionSettings {
@@ -1071,6 +1116,60 @@ async fn a_message_from_a_client_is_in_the_log_before_its_turn_starts() {
         ]
     );
     assert_eq!(events.iter().find_map(queue), None);
+}
+
+/// The keychain can stand at its prompt for minutes. The session answers everything else
+/// meanwhile, and an interrupt reaches every message that was sent before it.
+#[tokio::test]
+async fn messages_that_wait_for_the_key_hold_up_nothing_and_are_given_back() {
+    let host = Host::start();
+    let mut surface = host.join().await;
+    surface.open().await;
+    let client = surface.client.clone();
+    let file = client.call(Attach::new("a.png", STANDARD.encode(PNG)));
+    let file = file.await.expect("a picture").attachment_id;
+    let locked = host.model.key.lock().await;
+    let look = SendInput::new("look at this").with_attachments(vec![file]);
+    let first = {
+        let (client, look) = (client.clone(), look.clone());
+        tokio::spawn(async move { client.call(look).await.map(drop) })
+    };
+    surface
+        .until(|state| Surface::phase(state) == Some(Phase::Working))
+        .await;
+    let second = {
+        let client = client.clone();
+        tokio::spawn(async move { client.call(SteerInput::new("fix it")).await.map(drop) })
+    };
+    let asked = async {
+        let page = client.call(History::new(1)).await.expect("it is read");
+        assert!(page.events.is_empty(), "nothing is written down yet");
+        let gone = TakeQueued::new(QueueId::new("queue_9"));
+        invalid(client.call(gone).await, "no longer waiting");
+        let stale = Answer::Question {
+            question_id: QuestionId::new("q_9"),
+            reply: QuestionReply::Declined,
+        };
+        invalid(client.call(stale).await, "no question q_9 is pending");
+        invalid(client.call(RunShell::new("true")).await, "busy");
+        client.call(Interrupt::default()).await.expect("it stops");
+    };
+    soon("the session answers", asked).await;
+    for sent in [first, second] {
+        let given_back = soon("the message is given back", sent).await.unwrap();
+        let why = given_back.expect_err("it is not sent").to_string();
+        assert!(why.contains("not sent"), "{why}");
+    }
+    surface
+        .until(|state| Surface::phase(state) == Some(Phase::Idle))
+        .await;
+    assert!(host.logged().is_empty());
+
+    drop(locked);
+    client.call(look).await.expect("the file is still there");
+    host.model.say(0, "nice").await;
+    surface.turn().await;
+    assert_eq!(host.model.seen.lock().unwrap().len(), 1);
 }
 
 /// Keeping a file takes a moment, which does not let the next message past it.
@@ -1613,6 +1712,19 @@ async fn nothing_is_served_before_the_greeting() {
     let refused = raw.call(4, "hello", again).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     assert!(host.logged().is_empty());
+}
+
+/// Whoever finds a host can stop it, whatever version of Servo is asking.
+#[tokio::test]
+async fn a_host_can_be_stopped_before_the_greeting() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    let refused = raw.call(1, "stop", serde_json::json!({"agent": "1"})).await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    assert!(!host.session.activity().ended);
+    let stopped = raw.call(2, "stop", serde_json::json!({"why": "new"})).await;
+    assert!(stopped["result"].is_object(), "{stopped}");
+    assert!(host.session.activity().ended);
 }
 
 #[tokio::test]
@@ -2293,7 +2405,10 @@ async fn what_plugins_draw_is_told_when_it_changes() {
         ..Contributed::default()
     });
     let mut surface = host.join().await;
-    surface.until(|state| state.prompt.is_some()).await;
+    // The agents are the last to be told.
+    surface
+        .until(|state| state.prompt.is_some() && state.agents.is_some())
+        .await;
     let commands = surface.state.commands.clone().expect("told once");
     assert_eq!(commands[0].doc.name, "do");
     assert_eq!(commands[0].doc.aliases, ["act"]);

@@ -52,9 +52,14 @@ impl Home {
         names
     }
 
+    /// Make the folder of the host files as a host does.
+    fn make_folder(&self) {
+        crate::store::create_dir_private(&self.folder()).expect("folder");
+    }
+
     /// A file named `name` with `content` in it, locked as a running host's is.
     fn held(&self, name: &str, content: &str) -> Flock<File> {
-        fs::create_dir_all(self.folder()).expect("folder");
+        self.make_folder();
         let mut file = File::create(self.folder().join(name)).expect("create");
         file.write_all(content.as_bytes()).expect("write");
         Flock::lock(file, FlockArg::LockExclusiveNonblock).expect("lock")
@@ -298,7 +303,8 @@ fn a_host_file_that_may_not_be_opened_is_not_taken_for_none() {
 #[test]
 fn a_file_nobody_holds_is_no_host_whatever_it_says() {
     let home = Home::new();
-    fs::create_dir_all(home.path("01JC")).expect("a folder in place of one");
+    home.make_folder();
+    fs::create_dir(home.path("01JC")).expect("a folder in place of one");
     assert_eq!(home.find("01JC"), None);
     drop(home.held("01JA.json", "{\"schema\":1"));
     drop(home.held("01JB.json", r#"{"schema":7,"session":7}"#));
@@ -344,9 +350,68 @@ fn a_link_in_place_of_the_folder_is_refused() {
     assert_eq!(fs::read_dir(&elsewhere).expect("list").count(), 1);
 }
 
+/// What `find` and `list` say of a folder that `why` is wrong with.
+fn assert_looks_refused(home: &Home, why: &str) {
+    let found = home.files.find(&SessionId::from("01JF"));
+    let listed = home.files.list();
+
+    for refused in [found.map(|_| ()), listed.map(|_| ())] {
+        let error = refused.expect_err(why);
+        assert!(
+            matches!(&error, HostError::Io { path, .. } if *path == home.folder()),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains(why), "{error}");
+    }
+}
+
+/// Somebody else could have put the files there that a look finds.
+#[test]
+fn a_folder_that_others_can_reach_is_not_looked_into() {
+    let home = Home::new();
+    let _file = home.files.publish(&record("01JF")).expect("published");
+
+    for mode in [0o770, 0o707, 0o755, 0o701] {
+        fs::set_permissions(home.folder(), fs::Permissions::from_mode(mode)).expect("open it");
+        assert_looks_refused(&home, &format!("{mode:o}"));
+    }
+
+    // The next host closes it again.
+    let _other = home.files.publish(&record("01JG")).expect("published");
+    assert_eq!(home.find("01JF"), Some(record("01JF")));
+    assert_eq!(home.files.list().expect("listed").hosts.len(), 2);
+}
+
+#[test]
+fn a_link_or_a_file_in_place_of_the_folder_is_not_looked_into() {
+    let home = Home::new();
+    let _file = home.files.publish(&record("01JF")).expect("published");
+    let elsewhere = home.dir.path().join("elsewhere");
+    fs::rename(home.folder(), &elsewhere).expect("move");
+
+    symlink(&elsewhere, home.folder()).expect("link");
+    assert_looks_refused(&home, "not a directory");
+
+    fs::remove_file(home.folder()).expect("remove");
+    fs::write(home.folder(), "").expect("a file in its place");
+    assert_looks_refused(&home, "not a directory");
+}
+
 /// How long a race is run: long enough for thousands of looks, and a bound that does not
 /// depend on how busy the machine is.
 const RACE: Duration = Duration::from_millis(1500);
+
+/// Do `round` over and over once every thread of the race is at `start`, and say how often.
+fn race(start: &Barrier, mut round: impl FnMut()) -> u32 {
+    start.wait();
+    let end = Instant::now() + RACE;
+    let mut rounds = 0;
+    while Instant::now() < end {
+        round();
+        rounds += 1;
+    }
+    rounds
+}
 
 #[test]
 fn no_look_during_an_update_misses_the_host_or_sees_half_of_it() {
@@ -409,6 +474,55 @@ fn a_list_has_every_running_host_by_session_and_no_other() {
     assert!(list.unreadable.is_empty(), "{:?}", list.unreadable);
 }
 
+/// The folder is read while its files are replaced, made, and removed.
+#[test]
+fn no_list_misses_a_host_that_runs_throughout_or_has_it_twice() {
+    const READERS: usize = 3;
+    // What crashed hosts leave can be more than the system reads of a folder in one go.
+    for dead in [0, 500] {
+        let home = Home::new();
+        let running = [0, 1, 2, 3].map(|number| record(&format!("01J{number}")));
+        let mut files = running
+            .each_ref()
+            .map(|host| home.files.publish(host).expect("published"));
+        for number in 0..dead {
+            fs::write(home.path(&format!("01K{number}")), "").expect("write");
+        }
+        let visitor = record("01JV");
+        let start = Barrier::new(running.len() + 1 + READERS);
+        let list = || {
+            let list = home.files.list().expect("listed");
+            assert!(list.unreadable.is_empty(), "{:?}", list.unreadable);
+            let (visits, others): (Vec<_>, Vec<_>) =
+                list.hosts.into_iter().partition(|host| *host == visitor);
+            assert_eq!(others, running);
+            assert!(visits.len() <= 1, "{visits:?}");
+        };
+
+        let rounds = thread::scope(|scope| {
+            let mut threads = Vec::new();
+            for (file, host) in files.iter_mut().zip(&running) {
+                let update = || file.update(host).expect("updated");
+                threads.push(scope.spawn(|| race(&start, update)));
+            }
+            threads.push(scope.spawn(|| {
+                race(&start, || {
+                    let file = home.files.publish(&visitor).expect("published");
+                    file.remove().expect("removed");
+                })
+            }));
+            for _ in 0..READERS {
+                threads.push(scope.spawn(|| race(&start, list)));
+            }
+            let rounds = threads.into_iter().map(thread::ScopedJoinHandle::join);
+            rounds.collect::<Result<Vec<u32>, _>>()
+        });
+
+        let rounds = rounds.expect("every list had every host");
+        assert!(rounds.iter().all(|rounds| *rounds > 0), "{rounds:?}");
+    }
+}
+
 #[test]
 fn a_list_of_a_home_without_hosts_is_empty() {
     let home = Home::new();
@@ -455,20 +569,6 @@ fn a_list_takes_only_what_is_named_as_a_host_file_for_one() {
 
     assert!(list.hosts.is_empty(), "{:?}", list.hosts);
     assert!(list.unreadable.is_empty(), "{:?}", list.unreadable);
-}
-
-#[test]
-fn a_list_of_a_folder_that_is_none_is_an_error() {
-    let home = Home::new();
-    fs::create_dir(home.dir.path().join("run")).expect("create");
-    fs::write(home.folder(), "").expect("a file in its place");
-
-    let refused = home.files.list();
-
-    assert!(
-        matches!(&refused, Err(HostError::Io { path, .. }) if *path == home.folder()),
-        "{refused:?}"
-    );
 }
 
 #[test]
@@ -566,6 +666,25 @@ fn hosts_that_start_together_do_not_disturb_each_other() {
 
     assert!(starts > 0);
     assert!(home.names().is_empty(), "{:?}", home.names());
+}
+
+/// A host file can be written by any program of the same user, and the owner reads the error.
+#[test]
+fn an_error_does_not_draw_what_a_host_file_says_for_its_session() {
+    let home = Home::new();
+    let session = format!("01JF\u{1b}[2J\n\u{202e}{}", "n".repeat(5000));
+    let forged = String::from_utf8(record(&session).encode().expect("encodes")).expect("text");
+    let _held = home.held("01JC.json", &forged);
+
+    let error = home
+        .files
+        .find(&SessionId::from("01JC"))
+        .expect_err("another session's");
+
+    let said = error.to_string();
+    assert!(said.contains("and session 01JF nn"), "{said}");
+    assert!(!said.contains(['\u{1b}', '\n', '\u{202e}']), "{said:?}");
+    assert!(said.chars().count() < 1000, "{said}");
 }
 
 #[test]

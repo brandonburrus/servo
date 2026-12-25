@@ -235,6 +235,12 @@ A message that has to wait is in the log from the moment its sender is told that
 ([`message.queued`](protocols.md#event-schema)), and what becomes of it is there too. `core/src/queue.rs` keeps the
 list and writes the records.
 
+- **The provider's key is known before the record is written.** Redaction keeps a key out of the log only when
+  it knows the key, so the message first waits for [`Provider::prepare`](providers.md), as a turn does. The
+  session goes on with everything else meanwhile, and messages that wait together keep their order.
+  An interrupt gives them back: each sender gets an error, and nothing is in the log. When the key is missing
+  or refused, they are recorded, and their turns fail with the reason without asking for it again. A message
+  sent after that asks again.
 - **What still waited when a session ended is unsent.** Reading the log finds each `message.queued`
   that no `user.message` and no `message.withdrawn` names. `resume` lists them apart from the queue, in
   the order they would have been read, and starts none. They are in `Moment.unsent` and in

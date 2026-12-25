@@ -13,12 +13,15 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker, ready};
 
 use async_trait::async_trait;
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent, CallId,
     ChildHandle, ChildSpec, Delivery, EndReason, Error, EventStream, HistoryPage, Input, ModelInfo,
-    QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver,
+    Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver,
     SessionError, SessionHandle, SessionOps, SessionRef, Spawned, Standing, TurnOutcome,
     WakeTrigger, WatchFrom, Watched, Withdrawal,
 };
@@ -27,7 +30,9 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
-use servo_agent_sdk::{PermissionAnswer, PermissionId, PermissionMode, PermissionReport};
+use servo_agent_sdk::{
+    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
+};
 
 use crate::agents::{Doorbell, Stop};
 use crate::aside::AsideSeed;
@@ -41,7 +46,7 @@ use crate::session::Approvals;
 use crate::session::{
     BlobStore, Ids, LastReply, Session, SessionSettings, check_attachments, keep_attachments,
 };
-use crate::steer::{Accepted, NotTaken, Steering};
+use crate::steer::{Accepted, NotTaken, Steering, handed_over};
 
 /// What a frontend asks the task that owns the session.
 enum Call {
@@ -556,6 +561,11 @@ impl SessionRef for Driven {
             .with_busy(!ended && (state.busy > 0 || state.ended))
             .with_ended(ended)
             .with_turn_ms(self.fanout.as_ref().and_then(|fanout| fanout.turn_ms()))
+            .with_turn_started_at_ms(
+                self.fanout
+                    .as_ref()
+                    .and_then(|fanout| fanout.turn_started_at_ms()),
+            )
             .with_last(state.last.clone())
     }
 
@@ -620,6 +630,7 @@ impl Driven {
             return Err(gone(&"the session"));
         }
         counted.hand_over();
+        handed_over();
         match answer.await {
             Ok(answered) => answered,
             Err(_) => {
@@ -764,6 +775,7 @@ impl SessionDriver for Driven {
             self.idle.finish(None);
             return Err(gone(&"the session"));
         }
+        handed_over();
         match answer.await {
             Ok(answered) => answered,
             Err(_) => {
@@ -842,6 +854,27 @@ impl SessionDriver for Driven {
     ) -> Result<()> {
         reached_itself(&self.hosted.id())?;
         self.approvals.resolve_permission(permission_id, answer)
+    }
+
+    async fn resolve_permission_always(
+        &self,
+        permission_id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        reached_itself(&self.hosted.id())?;
+        let (written, entries) = oneshot::channel();
+        self.approvals
+            .resolve_permission_always(permission_id, patterns, entries)?;
+        // In a task of its own: the answer counts from here on, whether or not anyone
+        // waits for it. The turn is told by `written` going away of a write that failed.
+        let writing = tokio::spawn(async move {
+            if write.await.is_ok() {
+                let _ = written.send(());
+            }
+        });
+        let _ = writing.await;
+        Ok(())
     }
 
     async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {
@@ -1060,6 +1093,47 @@ struct Queue {
     turns: Arc<Mutex<VecDeque<Pending>>>,
     steering: Steering,
     board: Board,
+    /// What is in no list yet, because it cannot be written down yet.
+    unrecorded: Arc<Mutex<Unrecorded>>,
+    /// Where the session's provider is published, as it is now.
+    seed: AsideSeed,
+}
+
+/// Messages that wait for the key of the session's provider before they are written down,
+/// in the order they were sent.
+///
+/// Redaction keeps a key out of the log only once it knows the key, and nobody can take a
+/// word back out of the log. A keychain can stand at a prompt for minutes, so the messages
+/// wait here while the session goes on with everything else.
+#[derive(Default)]
+struct Unrecorded {
+    calls: VecDeque<Call>,
+    /// The key that was asked for last, and the provider it is for.
+    key: Option<(Arc<dyn Provider>, Key)>,
+}
+
+enum Key {
+    Asked(BoxFuture<'static, Result<()>>),
+    /// Redaction knows it, or nobody can read it, and then there is nothing to wait for.
+    Answered(Result<()>),
+}
+
+impl Unrecorded {
+    /// Wait for the key of `provider`, asking for it unless that is what was asked for last.
+    fn poll_key(&mut self, provider: Arc<dyn Provider>, cx: &mut Context<'_>) -> Poll<()> {
+        let key = self.key.take();
+        let key = key.filter(|(asked, _)| Arc::ptr_eq(asked, &provider));
+        let (_, key) = self.key.insert(key.unwrap_or_else(|| {
+            let asked = Arc::clone(&provider);
+            let answer = async move { asked.prepare().await };
+            (provider, Key::Asked(answer.boxed()))
+        }));
+        if let Key::Asked(answer) = key {
+            let answer = ready!(answer.poll_unpin(cx));
+            *key = Key::Answered(answer);
+        }
+        Poll::Ready(())
+    }
 }
 
 impl Queue {
@@ -1073,10 +1147,11 @@ impl Queue {
         );
         board.restore(std::mem::take(session.left()));
         let seed = session.aside_seed();
+        let checked = seed.clone();
         let steering =
             session
                 .steering()
-                .checking(Arc::new(move |input: &Input| match seed.get() {
+                .checking(Arc::new(move |input: &Input| match checked.get() {
                     Some(seed) => check_attachments(&seed.settings, &input.attachments).map(drop),
                     None => Ok(()),
                 }));
@@ -1085,11 +1160,90 @@ impl Queue {
             turns: Arc::default(),
             steering,
             board,
+            unrecorded: Arc::default(),
+            seed,
         }
     }
 
     fn is_empty(&self) -> bool {
         self.turns().is_empty()
+    }
+
+    /// Hand `call` back, unless it is a message that would be written down before redaction
+    /// knows the key of the session's provider: it then waits for that, behind every other
+    /// that does. One that neither `waits` for its turn nor came over a connection is not
+    /// written down before its turn, which reads the key first.
+    fn once_keyed(&self, mut call: Call, waits: bool) -> Option<Call> {
+        let (Call::Send { message, .. } | Call::Steer { message, .. }) = &mut call else {
+            return Some(call);
+        };
+        let mut unrecorded = self.unrecorded();
+        let first = unrecorded.calls.is_empty();
+        if message.waited_for_key || (first && !waits && !message.remote) {
+            return Some(call);
+        }
+        message.waited_for_key = true;
+        if first {
+            // A refusal was for those who waited for it. Whoever comes later asks again.
+            unrecorded.key = None;
+            let known = self.seed.provider().is_none_or(|provider| {
+                let once = &mut Context::from_waker(Waker::noop());
+                unrecorded.poll_key(provider, once).is_ready()
+            });
+            if known {
+                return Some(call);
+            }
+        }
+        unrecorded.calls.push_back(call);
+        None
+    }
+
+    /// The oldest message that waited for the key, when there is nothing more to wait for.
+    async fn keyed(&self) -> Call {
+        std::future::poll_fn(|cx| {
+            let mut unrecorded = self.unrecorded();
+            if unrecorded.calls.is_empty() {
+                return Poll::Pending;
+            }
+            if let Some(provider) = self.seed.provider() {
+                ready!(unrecorded.poll_key(provider, cx));
+            }
+            let call = unrecorded.calls.pop_front();
+            call.map_or(Poll::Pending, Poll::Ready)
+        })
+        .await
+    }
+
+    /// Why nobody could read the key that `message` waited for, unless the owner has given
+    /// it since or the session asks another provider now.
+    fn refusal(&self, message: &Accepted) -> Option<Error> {
+        let provider = self.seed.provider()?;
+        let unrecorded = self.unrecorded();
+        match &unrecorded.key {
+            Some((asked, Key::Answered(Err(refused))))
+                if message.waited_for_key && Arc::ptr_eq(asked, &provider) =>
+            {
+                Some(refused.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Give what waits for the key back to its senders, who were interrupted. Nothing says
+    /// that any of it was sent.
+    fn give_back(&self, idle: &Idle) {
+        let calls = {
+            let mut unrecorded = self.unrecorded();
+            if unrecorded.calls.is_empty() {
+                return;
+            }
+            unrecorded.key = None;
+            std::mem::take(&mut unrecorded.calls)
+        };
+        for call in calls {
+            let why = "the message was not sent: the session was interrupted while it waited for the provider's key";
+            refuse(call, Error::Other(why.to_owned()), idle);
+        }
     }
 
     /// Write a person's `message` down if it `waits` or its sender counts on it, and
@@ -1198,7 +1352,14 @@ impl Queue {
     fn abandon(&self) -> usize {
         let dropped = std::mem::take(&mut *self.turns());
         self.board.clear();
+        *self.unrecorded() = Unrecorded::default();
         dropped.len()
+    }
+
+    fn unrecorded(&self) -> MutexGuard<'_, Unrecorded> {
+        self.unrecorded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn turns(&self) -> MutexGuard<'_, VecDeque<Pending>> {
@@ -1707,6 +1868,18 @@ struct Mailbox<'a> {
     calls: &'a mut mpsc::UnboundedReceiver<Call>,
 }
 
+impl Mailbox<'_> {
+    /// The next call to answer. What waited for the provider's key is older than what
+    /// comes in, so it goes first.
+    async fn recv(&mut self, queue: &Queue) -> Option<Call> {
+        tokio::select! {
+            biased;
+            call = queue.keyed() => Some(call),
+            call = self.calls.recv() => call,
+        }
+    }
+}
+
 /// Run the turns until one of them ends the session, and report why it ended.
 ///
 /// Every way out of the turn loop is this value: the teardown belongs to
@@ -1747,7 +1920,7 @@ async fn turns(
                         failure: None,
                     };
                 }
-                call = mailbox.calls.recv() => call,
+                call = mailbox.recv(queue) => call,
                 () = tokio::time::sleep(RECHECK), if look_again => continue,
             };
             let Some(call) = call else {
@@ -1890,6 +2063,7 @@ async fn run(
         });
     }
     let sent = message.sent;
+    let refused = queue.refusal(&message);
     attention.turn_starts(sent, session.agents());
     let cancel = CancellationToken::new();
     let cancel_source = session.cancel_source();
@@ -1906,7 +2080,11 @@ async fn run(
     let outcome = {
         let sending = async {
             match source {
-                TurnSource::User => session.send_accepted(turn.clone(), message, &cancel).await,
+                TurnSource::User => {
+                    session
+                        .send_accepted(turn.clone(), message, refused, &cancel)
+                        .await
+                }
                 TurnSource::Developer { trigger } => {
                     session
                         .send_developer_as(turn.clone(), &message.input.text, trigger, &cancel)
@@ -1953,7 +2131,7 @@ async fn run(
                     interrupted = true;
                     cancel.cancel();
                 }
-                call = mailbox.calls.recv() => match call {
+                call = mailbox.recv(queue) => match call {
                     Some(call) => {
                         // While this turn runs, only what needs nothing from the
                         // session is answered: the rest waits its end, because a
@@ -2137,11 +2315,12 @@ fn serve_while_running(
     queue: &Queue,
     idle: &Idle,
 ) -> Option<Call> {
-    match admitted(call, queue, idle)? {
+    match admitted(call, true, queue, idle)? {
         Call::Interrupt { reply } => {
             // Interrupting an idle turn is not an error, and this one is running.
             cancel_source.store(1, std::sync::atomic::Ordering::Relaxed);
             cancel.cancel();
+            queue.give_back(idle);
             let _ = reply.send(Ok(()));
             None
         }
@@ -2212,27 +2391,34 @@ fn serve_while_running(
     }
 }
 
-/// Hand back `call`, unless it is a message with a file the session's model does not
-/// take, which is refused: the files were checked before the call was sent, while the
-/// session was free to change model.
-fn admitted(call: Call, queue: &Queue, idle: &Idle) -> Option<Call> {
+/// Hand back `call`, unless it is a message that has to wait for the provider's key, as
+/// [`Queue::once_keyed`] says, or one with a file the session's model does not take, which
+/// is refused: the files were checked before the call was sent, while the session was free
+/// to change model.
+fn admitted(call: Call, waits: bool, queue: &Queue, idle: &Idle) -> Option<Call> {
     let checked = match &call {
         Call::Send { message, .. } | Call::Steer { message, .. } => {
             queue.steering.admit(&message.input)
         }
-        Call::Ask { .. } => Ok(()),
-        _ => return Some(call),
+        _ => Ok(()),
     };
-    let Err(error) = checked else {
-        return Some(call);
-    };
+    match checked {
+        Ok(()) => queue.once_keyed(call, waits),
+        Err(error) => {
+            refuse(call, error, idle);
+            None
+        }
+    }
+}
+
+/// Tell the sender of a message why the session did not take it. It is no longer counted.
+fn refuse(call: Call, why: Error, idle: &Idle) {
     idle.finish(None);
     match call {
-        Call::Send { reply, .. } => drop(reply.send(Err(error))),
-        Call::Steer { reply, .. } => drop(reply.send(Err(error))),
+        Call::Send { reply, .. } => drop(reply.send(Err(why))),
+        Call::Steer { reply, .. } => drop(reply.send(Err(why))),
         _ => {}
     }
-    None
 }
 
 /// Why a command for a person is refused: something else holds the session.
@@ -2289,13 +2475,14 @@ async fn serve_idle(
     queue: &Queue,
     idle: &Idle,
 ) -> Served {
-    let Some(call) = admitted(call, queue, idle) else {
+    let Some(call) = admitted(call, !queue.is_empty(), queue, idle) else {
         return Served::Continue;
     };
     match call {
         Call::Shell { command, reply } => {
-            // A turn that is queued has been promised the session next.
-            if !queue.is_empty() {
+            // A turn that is queued has been promised the session next, and so has a message
+            // that waits for the provider's key.
+            if !queue.is_empty() || !queue.unrecorded().calls.is_empty() {
                 let _ = reply.send(Err(busy()));
                 return Served::Continue;
             }
@@ -2374,7 +2561,7 @@ async fn hold<T>(
         }
         tokio::select! {
             done = &mut running => break done,
-            call = mailbox.calls.recv() => match call {
+            call = mailbox.recv(queue) => match call {
                 // The same few calls a turn answers while it runs: an interrupt
                 // stops it, a send queues behind it, and the rest is refused or
                 // waits for it to end.
@@ -2467,6 +2654,7 @@ async fn serve(call: Call, session: &mut Session, ids: &Ids, queue: &Queue, idle
         // Nothing is running, so nothing is cancelled: a frontend's cancel button
         // lands here without knowing what the session was doing.
         Call::Interrupt { reply } => {
+            queue.give_back(idle);
             let _ = reply.send(Ok(()));
             Served::Continue
         }

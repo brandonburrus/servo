@@ -67,6 +67,15 @@ impl Home {
         hosts.remove(0)
     }
 
+    /// Whether no host has got as far as leaving anything here, not even one that has ended.
+    fn never_had_a_host(&self) -> bool {
+        match std::fs::read_dir(self.servo().join("run")) {
+            // The locks of the copies that `has_run` made.
+            Ok(mut run) => run.all(|entry| entry.expect("an entry").file_name() == "programs"),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+
     /// Ask every host that runs here to end, and wait until it has.
     fn stop_all(&self) {
         for host in self.hosts() {

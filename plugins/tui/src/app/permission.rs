@@ -12,30 +12,34 @@
 //!    not written, so it comes before what a command that does run wants to know.
 //! 4. An owner question from `ask-user`.
 //!
+//! What an agent asks interrupts nobody. It is held, and the status row says so, until
+//! the prompt field is empty with nothing in front of it, or the person takes it up with
+//! a key ([`KeyAction::AnswerAgent`]). Then it joins the third kind, one at a time.
+//!
 //! Whatever is behind keeps what was typed into it, and has to stand on its own when it
 //! comes forward: the `Enter` that closed the box in front must not answer it too. A
 //! question takes nothing typed before it was on screen, apart from what refuses it
 //! ([`Standing`]).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{
-    ApprovalBy, CallId, PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision,
-    PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionPattern,
-    PermissionReport, ToolCallDelta,
+    ApprovalBy, AskingAgent, CallId, PermissionAccess, PermissionAnswer, PermissionCause,
+    PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
+    PermissionPattern, PermissionReport, ToolCallDelta, is_hidden,
 };
 
 use super::{
-    Action, App, Conversation, PATH_CELLS, Standing, cut, holds_through_approval, shorten,
+    Action, App, Conversation, Front, PATH_CELLS, Standing, cut, holds_through_approval, shorten,
 };
 use crate::input::Input;
 use crate::keymap::{KeyAction, Keymap};
 use crate::view::permission::Row;
 use glob::Field;
-use spell::hidden;
 
 /// One question, waiting in the prompt slot.
 pub(crate) struct Ask {
@@ -48,6 +52,8 @@ pub(crate) struct Ask {
     pub(crate) unreadable: Option<String>,
     /// The line already ran once, and allowing it runs the whole of it again.
     pub(crate) rerun: bool,
+    /// The agent that asks, when it is not this session.
+    pub(crate) agent: Option<AskingAgent>,
     /// The folder the call asked to run in, as the model wrote it, when it is not
     /// the session's own. The same line does something else in another project.
     pub(crate) dir: Option<String>,
@@ -122,6 +128,7 @@ impl Ask {
             items,
             unreadable,
             rerun,
+            agent: None,
             dir: None,
             answers,
             pick: 0,
@@ -133,6 +140,16 @@ impl Ask {
             read: Cell::default(),
             laid: RefCell::default(),
         }
+    }
+
+    /// The same question, asked by `agent`.
+    pub(super) fn asked_by(mut self, agent: Option<AskingAgent>) -> Self {
+        self.dir = agent
+            .as_ref()
+            .and_then(|agent| agent.dir.as_deref())
+            .map(|dir| shorten(Path::new(dir)));
+        self.agent = agent;
+        self
     }
 
     pub(crate) fn read(&self) -> Read {
@@ -365,7 +382,7 @@ fn type_line(input: &mut Input, text: &str) {
             space if space.is_whitespace() => ' ',
             other => other,
         })
-        .filter(|character| !hidden(*character))
+        .filter(|character| !is_hidden(*character))
         .collect();
     input.insert(&line);
 }
@@ -391,6 +408,8 @@ pub(crate) struct Asked {
     /// `tool.vetoed` that says it.
     vetoed: bool,
     rerun: bool,
+    /// The agent that asked, as its owner calls it.
+    agent: Option<String>,
 }
 
 impl Asked {
@@ -416,7 +435,11 @@ impl Asked {
             _ => "refused this",
         };
         let why = reason.map_or_else(String::new, |reason| format!(" ({reason})"));
-        Some(format!("{who} {did}: {}{why}", self.line))
+        let whose = self
+            .agent
+            .as_ref()
+            .map_or_else(String::new, |agent| format!(" for agent {agent}"));
+        Some(format!("{who} {did}{whose}: {}{why}", self.line))
     }
 }
 
@@ -490,10 +513,25 @@ impl Conversation {
                 line: cut(row, PATH_CELLS),
                 vetoed,
                 rerun: ask.rerun,
+                agent: ask.agent.as_ref().map(|agent| agent.id.clone()),
             },
         );
-        self.permissions.push_back(ask);
+        if ask.agent.is_some() {
+            self.agent_asks.push_back(ask);
+        } else {
+            self.permissions.push_back(ask);
+        }
         true
+    }
+
+    /// How many agents wait for an answer.
+    pub(crate) fn agents_asking(&self) -> usize {
+        let asking = self.permissions.iter().chain(&self.agent_asks);
+        asking
+            .filter_map(|ask| ask.agent.as_ref())
+            .map(|agent| agent.id.as_str())
+            .collect::<HashSet<_>>()
+            .len()
     }
 
     /// The folder a call names for itself, spelled out.
@@ -552,12 +590,15 @@ impl Conversation {
 
     fn drop_permissions(&mut self, gone: impl Fn(&Ask) -> bool) -> bool {
         let front = self.permissions.front().is_some_and(&gone);
-        let before = self.permissions.len();
+        let waiting = |app: &Self| app.permissions.len() + app.agent_asks.len();
+        let before = waiting(self);
         self.permissions.retain(|ask| !gone(ask));
+        self.agent_asks.retain(|ask| !gone(ask));
+        self.taking_agents &= !self.agent_asks.is_empty();
         if front {
             self.stand_permission();
         }
-        self.permissions.len() != before
+        waiting(self) != before
     }
 
     /// Start the wait of the question that is on screen from now on.
@@ -569,6 +610,29 @@ impl Conversation {
 }
 
 impl App {
+    /// Bring the oldest question of an agent forward, when the person is free for it:
+    /// nothing is in front of the prompt field, and nothing is in the field unless they
+    /// asked for the question.
+    pub(crate) fn bring_agents_forward(&mut self) {
+        if self.front() != Front::Prompt || !(self.taking_agents || self.input.text().is_empty()) {
+            return;
+        }
+        if let Some(ask) = self.agent_asks.pop_front() {
+            self.permissions.push_back(ask);
+            self.stand_permission();
+        }
+        self.taking_agents &= !self.agent_asks.is_empty();
+    }
+
+    /// Take up what agents ask now, over whatever is in the prompt field.
+    ///
+    /// The box is there from this key on, so an `Enter` right behind it cannot send
+    /// the line it was pressed over.
+    pub(super) fn take_agents(&mut self) {
+        self.taking_agents = !self.agent_asks.is_empty();
+        self.bring_agents_forward();
+    }
+
     /// A key while a permission question is on screen.
     pub(super) fn permission_key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
         let Some(ask) = self.conversation.permissions.front_mut() else {
@@ -675,9 +739,14 @@ impl App {
 
     /// Stop the turn, which refuses the question with it. With nothing running, as
     /// when a job asks, there is only the question to stop: the prompt in the field
-    /// is not on screen to be thrown away, and leaving is not what was meant.
+    /// is not on screen to be thrown away, and leaving is not what was meant. Nor is an
+    /// agent's question a reason to stop the turn of the session above it.
     fn interrupt_permission(&mut self) -> Action {
-        if self.status.busy() {
+        let agents = self
+            .permissions
+            .front()
+            .is_some_and(|ask| ask.agent.is_some());
+        if self.status.busy() && !agents {
             self.interrupt()
         } else {
             self.answer_permission(PermissionAnswer::deny(None))

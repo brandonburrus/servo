@@ -1,7 +1,7 @@
 use std::io::Write as _;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::sync::Barrier;
+use std::os::unix::fs::symlink;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Barrier, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -51,20 +51,25 @@ impl Home {
             .prepare_by(&self.program, VERSION, copy_file, later)
     }
 
+    fn locks(&self) -> PathBuf {
+        self.dir.path().join("home/run/programs")
+    }
+
+    /// The file of the lock on the copy named `name`.
+    fn lock(&self, name: &str) -> PathBuf {
+        self.locks().join(format!("{name}.lock"))
+    }
+
     /// The names of everything in the folder of the copies, sorted.
     fn names(&self) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(self.folder())
-            .expect("list")
-            .map(|entry| {
-                entry
-                    .expect("entry")
-                    .file_name()
-                    .into_string()
-                    .expect("text")
-            })
-            .collect();
-        names.sort();
-        names
+        listed(&self.folder())
+    }
+
+    /// Remove what nobody uses, after which neither a copy nor a lock is left.
+    fn remove_everything(&self) {
+        self.copies.remove_unused().expect("removed");
+        assert_eq!(listed(&self.folder()), Vec::<String>::new());
+        assert_eq!(listed(&self.locks()), Vec::<String>::new());
     }
 
     /// A folder named `name` among the copies, with a program in it.
@@ -74,6 +79,19 @@ impl Home {
         install(&folder.join("servo"), "planted");
         folder
     }
+}
+
+/// The names of everything in the folder at `path`, sorted.
+fn listed(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(path)
+        .expect("list")
+        .map(|entry| {
+            let name = entry.expect("entry").file_name();
+            name.into_string().expect("text")
+        })
+        .collect();
+    names.sort();
+    names
 }
 
 fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
@@ -99,6 +117,12 @@ fn install(path: &Path, content: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("set the mode");
 }
 
+/// Put a program in the place of the one at `path`, which may not be written to.
+fn replace(path: &Path, content: &str) {
+    fs::remove_file(path).expect("remove");
+    install(path, content);
+}
+
 fn mode(path: &Path) -> u32 {
     let there = fs::symlink_metadata(path).expect("it is there");
     there.permissions().mode() & 0o777
@@ -122,13 +146,16 @@ fn a_copy_is_the_program_under_its_own_name_in_a_folder_for_its_version() {
     let copy = home.prepare();
 
     assert_eq!(content(&copy), "first build");
-    assert_eq!(mode(copy.path()), 0o755);
+    assert_eq!(mode(copy.path()), 0o500);
     let name = name(&copy);
     assert_eq!(copy.path(), home.folder().join(&name).join("servo"));
     let key = name.strip_prefix("0.13.0-").expect("the version first");
     assert!(key.len() == 16 && key.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    assert_eq!(home.names(), [name]);
+    assert_eq!(home.names(), [name.as_str()]);
     assert_eq!(mode(&home.folder()), 0o700);
+    assert_eq!(listed(&home.locks()), [format!("{name}.lock")]);
+    assert_eq!(mode(&home.locks()), 0o700);
+    assert_eq!(mode(&home.lock(&name)), 0o600);
 }
 
 #[test]
@@ -529,23 +556,55 @@ fn copies_nobody_holds_are_removed_and_the_others_kept() {
     home.copies.remove_unused().expect("removed");
 
     assert_eq!(home.names(), [name(&used)]);
+    assert_eq!(listed(&home.locks()), [format!("{}.lock", name(&used))]);
     assert_eq!(content(&used), "the second build");
     drop(used);
+    home.remove_everything();
+}
+
+/// Take the lock on what is at `path` through a descriptor that can only read it, as a
+/// sandboxed command can.
+fn locked(path: &Path) -> Flock<File> {
+    let file = File::open(path).expect("open");
+    Flock::lock(file, FlockArg::LockExclusiveNonblock).expect("lock")
+}
+
+#[test]
+fn a_command_that_locks_what_it_can_read_keeps_no_program_from_starting() {
+    let home = Home::new();
+    let program = home.prepare().path().to_path_buf();
+    let folder = program.parent().expect("a folder");
+    let _locks = [&home.folder(), folder, &program].map(locked);
+    let (tell, told) = mpsc::channel();
+
+    thread::spawn(move || tell.send(content(&home.prepare())));
+
+    // Not for as long as the locks are there, which would be for good.
+    let started = told.recv_timeout(Duration::from_secs(20));
+    assert_eq!(started.as_deref(), Ok("first build"));
+}
+
+#[test]
+fn a_command_that_locks_what_it_can_read_keeps_no_copy_from_being_removed() {
+    let home = Home::new();
+    let program = home.prepare().path().to_path_buf();
+    let folder = program.parent().expect("a folder");
+    let _locks = [&home.folder(), folder, &program].map(locked);
+
     home.copies.remove_unused().expect("removed");
-    assert!(home.names().is_empty());
+
+    assert!(home.names().is_empty(), "{:?}", home.names());
 }
 
 /// A command can outlive the process that started it, and would keep the copy forever.
 #[test]
 fn no_program_that_a_process_starts_gets_hold_of_its_copy() {
     let home = Home::new();
-    let folder = open_folder(home.dir.path()).expect("open").expect("there");
-    assert!(closes_on_exec(&folder), "from the moment it is opened");
 
     let made = home.prepare();
     let found = home.prepare();
 
-    assert!(closes_on_exec(&made._lock), "of the folder it was made in");
+    assert!(closes_on_exec(&made._lock));
     assert!(closes_on_exec(&found._lock));
 }
 
@@ -555,7 +614,7 @@ fn a_home_without_copies_has_nothing_to_remove() {
 
     home.copies.remove_unused().expect("nothing to do");
 
-    assert!(!home.folder().exists());
+    assert!(!home.dir.path().join("home").exists());
 }
 
 #[test]
@@ -612,12 +671,17 @@ fn a_copy_that_cannot_be_removed_does_not_keep_the_others() {
 
     let refused = home.copies.remove_unused().expect_err("one is left");
 
+    let left = home.names();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(temp_target(&left[0]), Some("0.11.0-0123456789abcdef"));
+    let aside = home.folder().join(&left[0]);
     assert!(
-        matches!(&refused, ProgramError::Io { path, .. } if *path == stuck),
+        matches!(&refused, ProgramError::Io { path, .. } if *path == aside),
         "{refused:?}"
     );
-    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).expect("open it");
-    assert_eq!(home.names(), ["0.11.0-0123456789abcdef"]);
+    // It is tried again every time.
+    fs::set_permissions(&aside, fs::Permissions::from_mode(0o700)).expect("open it");
+    home.remove_everything();
 }
 
 #[test]
@@ -649,8 +713,25 @@ fn a_name_that_a_crashed_process_with_the_same_number_used_is_passed_over() {
     let copy = home.prepare();
 
     assert_eq!(content(&copy), "first build");
-    home.copies.remove_unused().expect("removed");
-    assert_eq!(home.names(), [first]);
+    assert_eq!(name(&copy), first);
+}
+
+/// It is moved aside before it is removed, under a name that can be in use as well.
+#[test]
+fn a_damaged_copy_is_replaced_past_the_names_that_a_crashed_process_used() {
+    let home = Home::new();
+    let copy = home.prepare();
+    let first = name(&copy);
+    replace(copy.path(), "first");
+    drop(copy);
+    for serial in 0..8 {
+        home.planted(&format!(".{first}.{}.{serial}.tmp", std::process::id()));
+    }
+
+    let copy = home.prepare();
+
+    assert_eq!(content(&copy), "first build");
+    assert_eq!(name(&copy), first);
 }
 
 #[test]
@@ -683,15 +764,36 @@ fn a_link_in_place_of_a_copy_or_of_their_folder_is_not_used() {
     assert!(moved.join("0.12.0-0123456789abcdef").exists());
 }
 
+#[test]
+fn a_link_in_place_of_the_folder_of_the_locks_is_not_used() {
+    let home = Home::new();
+    let copy = name(&home.prepare());
+    let elsewhere = home.dir.path().join("elsewhere");
+    fs::rename(home.locks(), &elsewhere).expect("move");
+    symlink(&elsewhere, home.locks()).expect("link");
+
+    // A lock there would keep out nobody who looks for it elsewhere.
+    let refused = [home.try_prepare().map(|_| ()), home.copies.remove_unused()];
+
+    for refused in refused {
+        assert!(
+            matches!(&refused, Err(ProgramError::Io { path, .. }) if *path == home.locks()),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(home.names(), [copy.as_str()]);
+    assert_eq!(listed(&elsewhere), [format!("{copy}.lock")]);
+}
+
 /// What can happen to a copy: a power cut can also leave one that is short or empty.
 const DAMAGES: [fn(&Path); 4] = [
     |program| {
         fs::remove_file(program).expect("remove");
         fs::write(program.with_file_name("stray"), "").expect("write");
     },
-    |program| install(program, "first"),
-    |program| install(program, ""),
-    |program| install(program, "first build, and more"),
+    |program| replace(program, "first"),
+    |program| replace(program, ""),
+    |program| replace(program, "first build, and more"),
 ];
 
 #[test]
@@ -710,7 +812,8 @@ fn a_copy_that_is_not_the_whole_program_is_made_again() {
         assert_eq!(
             refused.to_string(),
             format!(
-                "{}: this copy is incomplete, and another process uses it",
+                "{}: this copy is incomplete, and another process uses it; end that process \
+                 and try again",
                 copy.path().display()
             )
         );
@@ -759,8 +862,9 @@ fn starters_that_come_together_share_one_copy() {
 #[test]
 fn a_starter_never_gets_a_copy_that_is_being_removed() {
     const STARTERS: usize = 3;
+    const REMOVERS: usize = 2;
     let home = Home::new();
-    let start = Barrier::new(STARTERS + 1);
+    let start = Barrier::new(STARTERS + REMOVERS);
     let starting = AtomicU32::new(STARTERS as u32);
 
     let starts: u32 = thread::scope(|scope| {
@@ -787,9 +891,13 @@ fn a_starter_never_gets_a_copy_that_is_being_removed() {
                 })
             })
             .collect();
-        start.wait();
-        while starting.load(Ordering::Relaxed) > 0 {
-            home.copies.remove_unused().expect("removed");
+        for _ in 0..REMOVERS {
+            scope.spawn(|| {
+                start.wait();
+                while starting.load(Ordering::Relaxed) > 0 {
+                    home.copies.remove_unused().expect("removed");
+                }
+            });
         }
         starters
             .into_iter()
@@ -798,22 +906,126 @@ fn a_starter_never_gets_a_copy_that_is_being_removed() {
     });
 
     assert!(starts > 0);
-    home.copies.remove_unused().expect("removed");
-    assert!(home.names().is_empty(), "{:?}", home.names());
+    home.remove_everything();
 }
 
-/// A leftover is told from a copy at work by the lock on it, as a copy is.
+/// One lock stands for a copy and for all that has a temporary name of it, so nobody can
+/// tell a leftover from a copy that is just being made for as long as another one is used.
 #[test]
-fn a_leftover_that_is_held_stays() {
+fn what_a_crash_left_beside_a_copy_in_use_goes_with_that_copy() {
     let home = Home::new();
-    let leftover = home.planted(".0.12.0-0123456789abcdef.77.1.tmp");
-    let folder = File::open(&leftover).expect("open");
-    let held = Flock::lock(folder, FlockArg::LockSharedNonblock).expect("lock");
+    let copy = home.prepare();
+    let leftover = home.planted(&format!(".{}.77.1.tmp", name(&copy)));
+    let other = home.planted(".0.12.0-0123456789abcdef.77.1.tmp");
 
     home.copies.remove_unused().expect("removed");
-    assert!(leftover.exists());
+    assert!(leftover.exists() && !other.exists());
 
-    drop(held);
-    home.copies.remove_unused().expect("removed");
-    assert!(!leftover.exists());
+    drop(copy);
+    home.remove_everything();
+}
+
+/// What can be there when a process ended between two steps of a start or of a removal: a
+/// lock, a copy, and the content of a folder with a temporary name of it.
+const LEFT_BY_A_CRASH: [(bool, bool, Option<&str>); 8] = [
+    // A start: after the lock, the folder, half of the program, and the rename.
+    (true, false, None),
+    (true, false, Some("")),
+    (true, false, Some("first")),
+    (true, true, None),
+    // A removal: while the program and the folder go. After that it is the lock alone.
+    (true, false, Some("first build")),
+    // A damaged copy that was made again, by one start after another crashed.
+    (true, true, Some("first")),
+    // Somebody removed the runtime folder besides.
+    (false, true, None),
+    (false, false, Some("first")),
+];
+
+#[test]
+fn whatever_step_a_process_ends_at_the_next_one_can_start_and_can_clear_up() {
+    for (has_lock, has_copy, leftover) in LEFT_BY_A_CRASH {
+        for starts_first in [true, false] {
+            let home = Home::new();
+            let copy = name(&home.prepare());
+            if !has_copy {
+                home.remove_everything();
+            }
+            if has_lock {
+                fs::write(home.lock(&copy), "").expect("write");
+            } else {
+                fs::remove_dir_all(home.dir.path().join("home/run")).expect("remove");
+            }
+            if let Some(content) = leftover {
+                let folder = home.folder().join(format!(".{copy}.77.1.tmp"));
+                fs::create_dir(&folder).expect("create");
+                if !content.is_empty() {
+                    install(&folder.join("servo"), content);
+                }
+            }
+
+            if starts_first {
+                assert_eq!(content(&home.prepare()), "first build");
+            }
+            home.remove_everything();
+            assert_eq!(content(&home.prepare()), "first build");
+        }
+    }
+}
+
+/// A process opens the lock's file and locks it in two steps, and a removal can come
+/// between the two.
+#[test]
+fn a_lock_whose_file_a_removal_took_away_keeps_nobody_out_and_counts_for_nothing() {
+    let home = Home::new();
+    let path = home.lock(&name(&home.prepare()));
+    let [first, second] = [0, 1].map(|_| File::open(&path).expect("open"));
+    let try_lock = |file| lock_at(file, &path, FlockArg::LockSharedNonblock).expect("a look");
+
+    home.remove_everything();
+    assert!(try_lock(first).is_none(), "there is none");
+
+    let _copy = home.prepare();
+    assert!(try_lock(second).is_none(), "there is another one");
+}
+
+#[test]
+fn a_start_waits_for_a_removal_that_is_not_done() {
+    let home = Home::new();
+    let path = home.lock(&name(&home.prepare()));
+    let removing = locked(&path);
+
+    let copy = thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(300));
+            drop(removing);
+        });
+        home.prepare()
+    });
+
+    assert_eq!(content(&copy), "first build");
+}
+
+#[test]
+fn a_start_does_not_wait_without_end_for_a_process_that_was_stopped_in_a_removal() {
+    let home = Home::new();
+    let path = home.lock(&name(&home.prepare()));
+    let _stopped = locked(&path);
+    let started = Instant::now();
+
+    let refused = home.try_prepare().expect_err("given up");
+
+    let waited = started.elapsed();
+    assert!(waited >= PATIENCE && waited < PATIENCE * 5, "{waited:?}");
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "{}: another process does not let go of this lock; end that process and try again",
+            path.display()
+        )
+    );
+    // Nor does it keep other copies, or this one from being looked at.
+    home.planted("0.12.0-0123456789abcdef");
+    home.copies.remove_unused().expect("the others are removed");
+    assert_eq!(home.names().len(), 1);
 }

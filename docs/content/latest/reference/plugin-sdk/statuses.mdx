@@ -63,12 +63,13 @@ A session that a person has open asks every status about once a second. When one
 starts to answer, the session broadcasts
 [`session.attention`](/reference/servo-events/) with the fixed line of that
 `OwnerNeed`, such as `Needs you: keychain`. It says nothing more about that status
-until `needs_owner()` has returned `None` and answers again.
+until `needs_owner()` has returned `None` and answers again. The terminal draws
+nothing for this event, so also say what you wait for in `status()`.
 
 Answer only once the wait has lasted a couple of seconds, so an ordinary read
 announces nothing. The `secrets` plugin answers `OwnerNeed::Keychain` after a
 keychain operation has blocked for two seconds. A headless run has nobody to tell
-and never asks.
+and never asks. A status that panics here is not asked again until `/reload`.
 
 ## How frontends receive statuses
 

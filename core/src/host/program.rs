@@ -1,29 +1,46 @@
 //! The private copies of the program that hosts run from.
 //!
 //! A host goes on while Servo is updated, and its commands are links to the program, so it
-//! runs from a copy that no update touches. Each copy is in a folder of its own, and the
-//! lock on that folder says whether a process uses it. A folder is filled and locked under
-//! another name first, and emptied under another name last, so that nobody finds one that is
-//! half made or half removed.
+//! runs from a copy that no update touches. Each copy is in a folder of its own, which is
+//! filled under another name first, and emptied under another name last, so that nobody
+//! finds one that is half made or half removed.
+//!
+//! What says that a process uses a copy is the lock on a file that stands for it, in the
+//! runtime folder. It is not on the copy itself: a sandboxed command can read that, as its
+//! own commands are links to it, and what can be read can be locked, for as long as the
+//! command likes. That one lock also covers whatever has a temporary name of the copy:
+//!
+//! - Whoever uses a copy or makes it holds the lock with others. Of two that make the same
+//!   one, the first to give its folder the name has made it.
+//! - Whoever removes it holds the lock alone, so nobody uses it, and what has a temporary
+//!   name was left by a process that crashed.
+//! - The lock's file is removed last, and by the one that holds it alone. A process that
+//!   opened it before finds that it is no longer the one at its path, and opens it again.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, DirEntry, File, OpenOptions};
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nix::fcntl::{Flock, FlockArg, OFlag};
+use nix::fcntl::{Flock, FlockArg};
+use servo_agent_sdk::RUN_DIR;
 
 use super::{lock_at, temp_beside, temp_target};
+use crate::durable;
 use crate::hash::sha256_hex;
 use crate::store::{create_new_dir_private, ensure_private_dir};
 
-/// The copies, below Servo's home.
+/// The copies, below Servo's home, and their locks, below its runtime folder.
 const PROGRAMS_DIR: &str = "programs";
+
+/// What follows the name of a copy in the name of its lock.
+const LOCK_SUFFIX: &str = ".lock";
 
 /// The hex digits that tell two builds of one version apart.
 const KEY_CHARS: usize = 16;
@@ -33,13 +50,19 @@ const KEY_CHARS: usize = 16;
 /// come. The longest that `cp` was seen to stop on a busy machine is 55 ms.
 const QUIET: Duration = Duration::from_millis(200);
 
-/// How long a program that goes on changing is waited for.
+/// How long a program that goes on changing is waited for, and a lock that another process
+/// holds alone. That one is removing a single file, so it is done long before, or stuck.
 const PATIENCE: Duration = Duration::from_secs(2);
 
 /// How often a damaged copy that cannot be removed is looked at again.
 const MOST_LOOKS: u32 = 10;
 
-/// How long after the last look. Others that start hold it only for as long as a look takes.
+/// The mode of a copy, which nothing writes to once it is made. Its size alone says that it
+/// is whole, so a change by mistake would go unseen.
+const COPY_MODE: u32 = 0o500;
+
+/// How long after the last look, at that or at a lock. Others that start hold it only for as
+/// long as a look takes.
 const NEXT_LOOK: Duration = Duration::from_millis(10);
 
 /// Why there is no copy to run, or why one is still there.
@@ -89,6 +112,7 @@ impl std::error::Error for ProgramError {
 #[derive(Clone, Debug)]
 pub struct ProgramCopies {
     dir: PathBuf,
+    locks: PathBuf,
 }
 
 /// A copy of the program that this process uses, and that stays for as long as this lives.
@@ -111,12 +135,11 @@ impl ProgramCopy {
 
 /// How an attempt to make a copy ended.
 enum Made {
-    /// It is in place, and held.
-    Whole(Flock<File>),
+    /// It is in place.
+    Whole,
     /// The program changed in the middle.
     Changed,
-    /// Another process made the same copy first, or took this one for a leftover before it
-    /// was locked.
+    /// Another process made the same copy first.
     Beaten,
 }
 
@@ -125,6 +148,7 @@ impl ProgramCopies {
     pub fn new(servo_home: &Path) -> Self {
         Self {
             dir: servo_home.join(PROGRAMS_DIR),
+            locks: servo_home.join(RUN_DIR).join(PROGRAMS_DIR),
         }
     }
 
@@ -135,7 +159,8 @@ impl ProgramCopies {
     ///
     /// A program that changed a moment ago may be one that an update is still writing. So
     /// when there is no copy of it yet, this waits until it has not changed for 200 ms, and
-    /// gives up after about 2 seconds.
+    /// gives up after about 2 seconds. It waits as long for a process that is just removing
+    /// the copy.
     ///
     /// An update in whose middle the program's time stamps stand still for more than 200 ms,
     /// as in a download straight to the program, is not told from one that is done: this then
@@ -159,24 +184,29 @@ impl ProgramCopies {
             return Err(ProgramError::InvalidVersion(version.to_owned()));
         }
         let failed = |error| ProgramError::io(program, error);
-        ensure_private_dir(&self.dir).map_err(|error| ProgramError::io(&self.dir, error))?;
+        for dir in [&self.dir, &self.locks] {
+            ensure_private_dir(dir).map_err(|error| ProgramError::io(dir, error))?;
+        }
         let deadline = Instant::now() + PATIENCE;
         let mut looks = 0;
         loop {
             // Resolved each time, since an update can also change where a link leads.
             let source = fs::canonicalize(program).map_err(failed)?;
-            if let Some((folder, path)) = self.own(&source) {
-                if let Some(lock) = hold(&folder)? {
+            if let Some((name, path)) = self.own(&source) {
+                let lock = self.hold(&name)?;
+                if path.try_exists().map_err(failed)? {
                     return Ok(ProgramCopy { path, _lock: lock });
                 }
                 // It was removed a moment ago, as nobody held it yet.
                 continue;
             }
             let identity = Identity::of(&source).map_err(failed)?;
-            let name = source.file_name().unwrap_or_default();
-            let folder = self.dir.join(format!("{version}-{}", identity.key(name)));
-            let path = folder.join(name);
-            if let Some(lock) = hold(&folder)? {
+            let program_name = source.file_name().unwrap_or_default();
+            let name = format!("{version}-{}", identity.key(program_name));
+            let folder = self.dir.join(&name);
+            let path = folder.join(program_name);
+            let lock = self.hold(&name)?;
+            if is_folder(&folder).map_err(|error| ProgramError::io(&folder, error))? {
                 let is_whole = fs::symlink_metadata(&path)
                     .is_ok_and(|there| there.is_file() && there.size() == identity.size);
                 if is_whole {
@@ -184,25 +214,28 @@ impl ProgramCopies {
                 }
                 // Somebody took the program out of its folder, or a power cut left it short.
                 drop(lock);
-                if !discard(&folder)? {
+                if !self.discard(&name, &[])? {
                     // Another process that starts looks at it as well, or has just removed it.
                     if looks == MOST_LOOKS {
-                        let used = "this copy is incomplete, and another process uses it";
+                        let used = "this copy is incomplete, and another process uses it; end \
+                                    that process and try again";
                         return Err(ProgramError::io(&path, io::Error::other(used)));
                     }
                     looks += 1;
                     thread::sleep(NEXT_LOOK);
-                    continue;
                 }
+                continue;
             }
             let wait = identity.wait(now());
             if wait.is_zero() {
-                match make(&source, identity, &folder, &mut copy)? {
-                    Made::Whole(lock) => return Ok(ProgramCopy { path, _lock: lock }),
+                let made = make(&source, identity, &folder, &mut copy);
+                match made.map_err(|error| ProgramError::io(&folder, error))? {
+                    Made::Whole => return Ok(ProgramCopy { path, _lock: lock }),
                     Made::Beaten => continue,
                     Made::Changed => {}
                 }
             }
+            drop(lock);
             if Instant::now() >= deadline {
                 return Err(ProgramError::Changing(program.to_path_buf()));
             }
@@ -212,46 +245,107 @@ impl ProgramCopies {
 
     /// Remove every copy that no process holds, and what was left of one that was never
     /// finished. One that cannot be removed does not keep the others.
+    ///
+    /// What a crash left beside a copy that is in use goes with that copy.
     pub fn remove_unused(&self) -> Result<(), ProgramError> {
-        let failed = |error| ProgramError::io(&self.dir, error);
-        match fs::symlink_metadata(&self.dir) {
-            Ok(there) if there.is_dir() => {}
-            // What a link leads to was not made here.
-            Ok(_) => return Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(failed(error)),
+        // What a link leads to was not made here.
+        if fs::symlink_metadata(&self.dir).is_ok_and(|there| !there.is_dir()) {
+            return Ok(());
+        }
+        // The name of every copy, and what has a temporary name of it.
+        let mut found: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        for entry in entries(&self.dir)? {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let target = temp_target(name);
+            let copy = target.unwrap_or(name);
+            if is_copy_name(copy) && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                let leftovers = found.entry(copy.to_owned()).or_default();
+                leftovers.extend(target.map(|_| entry.path()));
+            }
+        }
+        // A process that ends between two steps can leave a lock and nothing else.
+        for entry in entries(&self.locks)? {
+            let name = entry.file_name();
+            let copy = name
+                .to_str()
+                .and_then(|name| name.strip_suffix(LOCK_SUFFIX));
+            if let Some(copy) = copy.filter(|copy| is_copy_name(copy)) {
+                found.entry(copy.to_owned()).or_default();
+            }
+        }
+        if !found.is_empty() {
+            let failed = |error| ProgramError::io(&self.locks, error);
+            ensure_private_dir(&self.locks).map_err(failed)?;
         }
         let mut result = Ok(());
-        for entry in fs::read_dir(&self.dir).map_err(failed)? {
-            let entry = entry.map_err(failed)?;
-            let is_ours = entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| is_copy_name(temp_target(name).unwrap_or(name)));
-            if is_ours
-                && entry.file_type().is_ok_and(|kind| kind.is_dir())
-                && let Err(error) = discard(&entry.path())
-            {
+        for (name, leftovers) in found {
+            if let Err(error) = self.discard(&name, &leftovers) {
                 result = Err(error);
             }
         }
         result
     }
 
-    /// The folder and the program of the copy that `source` is, if it is one of these.
-    fn own(&self, source: &Path) -> Option<(PathBuf, PathBuf)> {
+    /// The name and the program of the copy that `source` is, if it is one of these.
+    fn own(&self, source: &Path) -> Option<(String, PathBuf)> {
         let dir = fs::canonicalize(&self.dir).ok()?;
         let mut parts = source.strip_prefix(dir).ok()?.components();
-        let (Some(Component::Normal(folder)), Some(Component::Normal(name)), None) =
+        let (Some(Component::Normal(folder)), Some(Component::Normal(program)), None) =
             (parts.next(), parts.next(), parts.next())
         else {
             return None;
         };
-        is_copy_name(folder.to_str()?).then(|| {
-            let folder = self.dir.join(folder);
-            let path = folder.join(name);
-            (folder, path)
-        })
+        let name = folder.to_str().filter(|name| is_copy_name(name))?;
+        Some((name.to_owned(), self.dir.join(name).join(program)))
+    }
+
+    /// Keep the copy `name` from being removed, and what is on its way to being it, whether
+    /// or not there is one.
+    ///
+    /// A process that is just removing it is waited for, but not for longer than
+    /// [`PATIENCE`]: it can be stopped in the middle, and that must not stop every start.
+    fn hold(&self, name: &str) -> Result<Flock<File>, ProgramError> {
+        let path = self.lock_path(name);
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Some(lock) = lock(&path, FlockArg::LockSharedNonblock)? {
+                return Ok(lock);
+            }
+            if Instant::now() >= deadline {
+                let held = "another process does not let go of this lock; end that process and \
+                            try again";
+                return Err(ProgramError::io(&path, io::Error::other(held)));
+            }
+            thread::sleep(NEXT_LOOK);
+        }
+    }
+
+    /// Remove the copy `name`, and `leftovers`, which have temporary names of it, and say
+    /// so, unless a process holds them.
+    fn discard(&self, name: &str, leftovers: &[PathBuf]) -> Result<bool, ProgramError> {
+        let path = self.lock_path(name);
+        let Some(_lock) = lock(&path, FlockArg::LockExclusiveNonblock)? else {
+            return Ok(false);
+        };
+        let folder = self.dir.join(name);
+        let failed = |error| ProgramError::io(&folder, error);
+        if is_folder(&folder).unwrap_or(false) {
+            // This process can end in the middle, and half a copy must not have its name.
+            let aside = at_new_temp(&folder, |temp| fs::rename(&folder, temp));
+            remove_folder(&aside.map_err(failed)?)?;
+        }
+        for leftover in leftovers {
+            remove_folder(leftover)?;
+        }
+        // Last, as from now on another process can lock the next file of this name.
+        fs::remove_file(&path).map_err(|error| ProgramError::io(&path, error))?;
+        Ok(true)
+    }
+
+    /// The file whose lock says whether the copy `name` is in use.
+    fn lock_path(&self, name: &str) -> PathBuf {
+        self.locks.join(format!("{name}{LOCK_SUFFIX}"))
     }
 }
 
@@ -313,43 +407,47 @@ impl Identity {
     }
 }
 
-/// Copy `source` to the folder `folder`, which appears whole and held or not at all.
+/// Copy `source` to the folder `folder`, which appears whole or not at all. To be called
+/// while the copy is held, or the temporary folder would be taken for a leftover.
 fn make(
     source: &Path,
     identity: Identity,
     folder: &Path,
     copy: &mut impl FnMut(&Path, &Path) -> io::Result<()>,
-) -> Result<Made, ProgramError> {
-    let temp = temp_beside(folder);
-    match create_new_dir_private(&temp) {
-        Ok(()) => {}
-        // One that a process with the same number left when it crashed.
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(Made::Beaten),
-        Err(error) => return Err(ProgramError::io(&temp, error)),
-    }
-    let Some(lock) = hold(&temp)? else {
-        return Ok(Made::Beaten);
-    };
+) -> io::Result<Made> {
+    let temp = at_new_temp(folder, create_new_dir_private)?;
     let missed = match fill(source, identity, &temp, copy) {
         Ok(true) => match fs::rename(&temp, folder) {
-            Ok(()) => return Ok(Made::Whole(lock)),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists
-                ) =>
-            {
-                Ok(Made::Beaten)
-            }
+            Ok(()) => return Ok(Made::Whole),
+            Err(error) if is_taken(&error) => Ok(Made::Beaten),
             Err(error) => Err(error),
         },
         Ok(false) => Ok(Made::Changed),
         Err(error) => Err(error),
     };
     let _ = fs::remove_dir_all(&temp);
-    // Only now, or a process that clears leftovers would be removing it as well.
-    drop(lock);
-    missed.map_err(|error| ProgramError::io(folder, error))
+    missed
+}
+
+/// Do `place` with a temporary name beside `path` that is free, and give that name.
+fn at_new_temp(path: &Path, place: impl Fn(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
+    loop {
+        let temp = temp_beside(path);
+        match place(&temp) {
+            Ok(()) => return Ok(temp),
+            // By what a process with the same number left when it crashed.
+            Err(error) if is_taken(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Whether `error` says that there is something already where a folder was to go.
+fn is_taken(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists
+    )
 }
 
 /// Copy `source` into the folder `temp`, and say whether it is still the program that
@@ -362,61 +460,52 @@ fn fill(
 ) -> io::Result<bool> {
     let target = temp.join(source.file_name().unwrap_or_default());
     copy(source, &target)?;
+    let target = File::open(&target)?;
+    target.set_permissions(fs::Permissions::from_mode(COPY_MODE))?;
     if Identity::of(source).ok() != Some(identity) {
         return Ok(false);
     }
     // Before the folder gets its name, or a power cut could leave an empty program under
     // it. Not `File::sync_all`, which on macOS also empties the drive's own cache: that
     // takes several times as long as the copy, and a clone shares what is on the drive.
-    nix::unistd::fsync(File::open(&target)?)?;
+    nix::unistd::fsync(target)?;
     Ok(true)
 }
 
-/// Hold the folder at `path`, so that nobody removes it, or `None` when there is none.
-fn hold(path: &Path) -> Result<Option<Flock<File>>, ProgramError> {
-    // Waited for, since a process that has it to itself is just removing it.
-    open_folder(path)
-        .and_then(|folder| match folder {
-            Some(folder) => lock_at(folder, path, FlockArg::LockShared),
-            None => Ok(None),
-        })
+/// The lock on the file at `path`, which is made when there is none, or `None` when it has to
+/// be tried again.
+fn lock(path: &Path, how: FlockArg) -> Result<Option<Flock<File>>, ProgramError> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true);
+    durable::open_private(path, &mut options)
+        .and_then(|file| lock_at(file, path, how))
         .map_err(|error| ProgramError::io(path, error))
 }
 
-/// Remove the folder at `path` and say so, unless a process holds it.
-fn discard(path: &Path) -> Result<bool, ProgramError> {
-    let discard = || {
-        let Some(folder) = open_folder(path)? else {
-            return Ok(false);
-        };
-        let Some(_lock) = lock_at(folder, path, FlockArg::LockExclusiveNonblock)? else {
-            return Ok(false);
-        };
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if temp_target(&name).is_some() {
-            fs::remove_dir_all(path)?;
-        } else {
-            // This process can end in the middle, and half a copy must not have its name.
-            let temp = temp_beside(path);
-            fs::rename(path, &temp)?;
-            fs::remove_dir_all(&temp)?;
-        }
-        Ok(true)
-    };
-    discard().map_err(|error| ProgramError::io(path, error))
+/// Whether there is a folder at `path`. Anything else that is there is an error, a link to a
+/// folder as well.
+fn is_folder(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(there) if there.is_dir() => Ok(true),
+        Ok(_) => Err(io::ErrorKind::NotADirectory.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
-/// The folder at `path`, or `None` when nothing is there. Anything else is an error, a link
-/// to a folder as well.
-fn open_folder(path: &Path) -> io::Result<Option<File>> {
-    let opened = OpenOptions::new()
-        .read(true)
-        .custom_flags((OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW).bits())
-        .open(path);
-    match opened {
-        Ok(folder) => Ok(Some(folder)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+/// Everything in the folder at `dir`, and nothing when there is none.
+fn entries(dir: &Path) -> Result<Vec<DirEntry>, ProgramError> {
+    match fs::read_dir(dir).and_then(Iterator::collect) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        listed => listed.map_err(|error| ProgramError::io(dir, error)),
+    }
+}
+
+/// Remove the folder at `path`, which another process may have done already.
+fn remove_folder(path: &Path) -> Result<(), ProgramError> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(ProgramError::io(path, error)),
+        _ => Ok(()),
     }
 }
 

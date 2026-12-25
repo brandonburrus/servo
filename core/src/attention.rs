@@ -5,6 +5,7 @@
 //! a notification, and `servo run` asks the same rule whether its work is over.
 
 use std::collections::HashSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -118,6 +119,9 @@ impl Attention {
         }
         if unread.is_none() {
             work.read = Some(work.since);
+        } else if ended == Ended::Well {
+            // It can have waited behind a command of the owner's, and nothing was done for it.
+            work.since = Moment::now();
         }
         work.over = (ended == Ended::Well).then(Moment::now);
     }
@@ -156,7 +160,13 @@ impl Attention {
         let statuses = self.statuses().clone();
         let mut waiting = HashSet::new();
         for status in statuses {
-            if let Some(need) = status.needs_owner() {
+            let asked = catch_unwind(AssertUnwindSafe(|| status.needs_owner()));
+            let Ok(need) = asked else {
+                // Not asked again before a reload, or it would panic every second.
+                self.statuses().retain(|kept| !Arc::ptr_eq(kept, &status));
+                continue;
+            };
+            if let Some(need) = need {
                 if !before.contains(status.id()) {
                     self.needs_you(need);
                 }

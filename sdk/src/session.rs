@@ -28,9 +28,10 @@ use crate::protocol::{
 use async_trait::async_trait;
 
 use crate::warning::Warning;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
-use crate::{PermissionAnswer, PermissionReport, Result};
+use crate::{PermissionAnswer, PermissionPattern, PermissionReport, Result};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -214,6 +215,9 @@ pub struct Activity {
     pub ended: bool,
     /// How long the current turn has been running, when one is.
     pub turn_ms: Option<u64>,
+    /// When the current turn started, in milliseconds since the Unix epoch, for a reader
+    /// on another clock than this one.
+    pub turn_started_at_ms: Option<u64>,
     /// The turn that ended last, when one has. Shared, because its text can be long and
     /// this is read often.
     pub last: Option<Arc<TurnOutcome>>,
@@ -224,6 +228,7 @@ impl Activity {
         with_busy => busy: bool,
         with_ended => ended: bool,
         with_turn_ms => turn_ms: Option<u64>,
+        with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_last => last: Option<Arc<TurnOutcome>>,
     );
 }
@@ -514,9 +519,10 @@ pub trait SessionDriver: SessionOps {
     /// A send that opens the next turn returns once its `turn.started` is in the
     /// log, so a surface that records something after awaiting it lands inside the
     /// turn. A turn already running is not cancelled: a send then queues behind it
-    /// and returns at once, which is what makes a frontend's send button safe to
-    /// press twice. The answer arrives
-    /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
+    /// and returns once the message is in the log, which is what makes a frontend's
+    /// send button safe to press twice. That can wait for the provider's key, as a
+    /// turn does, and is an error when the session is interrupted first. The answer
+    /// arrives as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
     ///
     /// Attached files are checked and kept before this answers, so a file the session
@@ -597,6 +603,23 @@ pub trait SessionDriver: SessionOps {
         &self,
         permission_id: &PermissionId,
         _answer: PermissionAnswer,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve permission {permission_id}"
+        )))
+    }
+    /// Answer it with [`PermissionAnswer::Always`], and add the entries for `patterns` to
+    /// the owner's config with `write` only once the question is this answer's.
+    ///
+    /// For a host that writes on behalf of someone else: writing first would leave an entry
+    /// behind for a question that a hook, an interrupt, or another surface settled in the
+    /// meantime. Answers when `write` is done. One that fails says so itself, and the
+    /// answer then holds for this session. It goes on when the returned future is dropped.
+    async fn resolve_permission_always(
+        &self,
+        permission_id: &PermissionId,
+        _patterns: Vec<PermissionPattern>,
+        _write: BoxFuture<'static, Result<()>>,
     ) -> Result<()> {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot resolve permission {permission_id}"

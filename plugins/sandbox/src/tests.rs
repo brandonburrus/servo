@@ -1701,6 +1701,73 @@ async fn a_worktree_under_the_servo_home_opens_nothing_else_there() {
     assert!(!other.join("planted").exists() && own.join(".git").is_file());
 }
 
+/// Takes the lock on the file or folder that its argument names, for itself alone.
+#[cfg(target_os = "macos")]
+const LOCK: &str = r#"/usr/bin/perl -e '
+    use Fcntl qw(:DEFAULT :flock);
+    sysopen(my $file, $ARGV[0], O_RDONLY) or die "not opened: $!\n";
+    flock($file, LOCK_EX | LOCK_NB) or die "not locked: $!\n";
+'"#;
+
+/// A command that Servo hosts is a link to a copy of the program below `programs/`, so
+/// commands can read that folder, and what can be read can be locked. The locks that say
+/// which copies are in use are therefore below `run/`.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_runs_a_copy_of_the_program_and_can_neither_lock_nor_change_it() {
+    let root = home_scratch("servo-programs");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let (work, servo_home) = (base.join("work"), base.join("home/.servo"));
+    let copy = servo_home.join("programs/0.13.0-0123456789abcdef");
+    let locks = servo_home.join("run/programs");
+    for folder in [&work, &copy, &locks] {
+        std::fs::create_dir_all(folder).expect("dir");
+    }
+    let lock = locks.join("0.13.0-0123456789abcdef.lock");
+    std::fs::write(&lock, "").expect("write");
+    // Its owner may write to it, which a real copy does not allow, so that only the sandbox
+    // can be what refuses that below.
+    let program = copy.join("servo");
+    std::fs::copy(std::env::current_exe().expect("this test"), &program).expect("copy");
+    std::os::unix::fs::symlink(&program, work.join("job")).expect("link");
+    std::fs::write(work.join("own"), "").expect("write");
+    let before = std::fs::metadata(&program).expect("copied");
+    let executor = executor_in(&base, &work);
+    let (program_at, copy_at, lock_at) = (program.display(), copy.display(), lock.display());
+
+    for command in [
+        format!("{program_at} --list > listed && test -s listed"),
+        "./job --list > listed && test -s listed".to_owned(),
+        // What shows that a lock is refused below for where it is.
+        format!("{LOCK} own"),
+    ] {
+        let (ok, output) = shell(&executor, &work, &command).await;
+        assert!(ok, "{command}: {output}");
+    }
+    for command in [
+        format!("{LOCK} {lock_at}"),
+        format!("cat {lock_at}"),
+        format!("ln {lock_at} hard"),
+        format!("rm -f {lock_at}"),
+        format!("echo x >> {program_at}"),
+        format!("touch {program_at}"),
+        format!("ln {program_at} hard"),
+        format!("ln -s {program_at} soft && echo x >> soft"),
+        format!("rm -f {program_at}"),
+        format!("echo x > {copy_at}/planted"),
+        format!("mv {copy_at} taken"),
+    ] {
+        let (ok, output) = shell(&executor, &work, &command).await;
+        assert!(!ok, "{command}: {output}");
+        assert!(!work.join("hard").exists(), "{command}");
+    }
+
+    assert!(lock.exists() && !copy.join("planted").exists());
+    let after = std::fs::metadata(&program).expect("still there");
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.permissions(), before.permissions());
+}
+
 /// A session's own commands cannot move its workspace, but one rooted above it
 /// can, and leave a link there for a resumed session to follow.
 #[cfg(target_os = "macos")]

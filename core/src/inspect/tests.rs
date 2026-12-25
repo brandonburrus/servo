@@ -196,6 +196,7 @@ fn a_permission_belongs_to_the_message_that_made_the_call() {
         items: Vec::new(),
         unreadable: None,
         rerun: false,
+        agent: None,
     };
     let answered = |id: &str| CommittedPayload::PermissionResolved {
         permission_id: PermissionId::from(id),

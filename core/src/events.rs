@@ -715,6 +715,8 @@ struct Record {
     live: live::Live,
     /// The slot the list of waiting messages was last broadcast in.
     queue_told: u64,
+    /// What last wanted the owner's attention, and the slot it was broadcast in.
+    attention_told: Option<(u64, Arc<Event>)>,
     title: Title,
     /// Whether the owner did any of it.
     used: bool,
@@ -921,6 +923,7 @@ impl Fanout {
                 transcript,
                 live: live::Live::default(),
                 queue_told: 0,
+                attention_told: None,
                 title,
                 used,
             }),
@@ -1043,6 +1046,13 @@ impl Fanout {
     pub fn turn_ms(&self) -> Option<u64> {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record.live.turn_ms()
+    }
+
+    /// When the current turn started, in milliseconds since the Unix epoch.
+    #[must_use]
+    pub fn turn_started_at_ms(&self) -> Option<u64> {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.live.turn_started_at_ms()
     }
 
     /// What a listing calls the session, once something has given it a title.
@@ -1285,11 +1295,14 @@ impl EventSink for Fanout {
         record.sent += 1;
         let at = record.sent;
         record.live.apply(&shared);
-        if matches!(
-            shared.payload,
-            EventPayload::Transient(TransientPayload::QueueChanged { .. })
-        ) {
-            record.queue_told = at;
+        match &shared.payload {
+            EventPayload::Transient(TransientPayload::QueueChanged { .. }) => {
+                record.queue_told = at;
+            }
+            EventPayload::Transient(TransientPayload::Attention { .. }) => {
+                record.attention_told = Some((at, Arc::clone(&shared)));
+            }
+            _ => {}
         }
         if shared.seq().is_some() {
             record.transcript.apply(&shared.payload);
@@ -1382,23 +1395,27 @@ impl Watching {
         let first = self.seen;
         let last = first.saturating_add(dropped);
         self.seen = last;
-        let (replayed, queue) = {
+        let (replayed, again) = {
             let record = self
                 .fanout
                 .record
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             // Broadcast only, but not a piece of anything later: a reader that missed
-            // the last list would go on showing the one before it.
-            let lost_queue = first < record.queue_told && record.queue_told <= last;
-            (
-                record.committed_between(first, last),
-                lost_queue.then(|| record.live.queue()),
-            )
+            // the last list would go on showing the one before it, and one that missed
+            // the last call for the owner would never pass it on.
+            let lost = |at: u64| first < at && at <= last;
+            let queue = lost(record.queue_told).then(|| {
+                let (queue, unsent) = record.live.queue();
+                Event::transient(TransientPayload::QueueChanged { queue, unsent })
+            });
+            let attention = record.attention_told.as_ref();
+            let attention = attention.filter(|(at, _)| lost(*at));
+            let attention = attention.map(|(_, event)| Event::clone(event));
+            let again: Vec<Event> = queue.into_iter().chain(attention).collect();
+            (record.committed_between(first, last), again)
         };
-        let count = u64::try_from(replayed.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(u64::from(queue.is_some()));
+        let count = u64::try_from(replayed.len() + again.len()).unwrap_or(u64::MAX);
         for event in replayed {
             if let Some(seq) = event.seq() {
                 // A subscriber that started from a cursor already has these: the
@@ -1419,12 +1436,9 @@ impl Watching {
                 dropped: dropped - count,
             });
         }
-        if let Some((queue, unsent)) = queue {
+        for event in again {
             self.pending.push_back(StreamItem::Event {
-                event: Box::new(Event::transient(TransientPayload::QueueChanged {
-                    queue,
-                    unsent,
-                })),
+                event: Box::new(event),
                 queued_at_unix_us: None,
             });
         }

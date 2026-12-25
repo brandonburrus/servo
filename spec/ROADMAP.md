@@ -85,7 +85,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M5 | Turn control and recovery | delivered | none |
 | M6 | Budgets and diagnostics | delivered | none |
 | M7 | Subagents | delivered | none |
-| M8 | Permissions | open | `F38` |
+| M8 | Permissions | delivered | none |
 | M9 | Detached sessions | open | `F136`, `F139`, `F154` |
 | M10 | Agent visibility | open | `F125` |
 | M11 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
@@ -108,7 +108,6 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
-| [F38](roadmap/open/e04-execution.md) | Command permissions | P1 | M8 | `F36`, `F37` |
 | [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38`, `F91` |
 | [F139](roadmap/open/e03-tui.md) | Sessions screen | P1 | M9 | `F136` |
 | [F154](roadmap/open/e03-tui.md) | Notifications | P1 | M9 | `F54` |
@@ -190,7 +189,7 @@ Each count links to the file that holds those features:
 | E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [25](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [10](roadmap/open/e02-cli.md) | [14](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [10](roadmap/open/e03-tui.md) | [17](roadmap/delivered/e03-tui.md) |
-| E4 | Execution Engine | [9](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
+| E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [7](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |

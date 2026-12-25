@@ -400,3 +400,33 @@ fn a_call_that_names_a_folder_shows_it() {
     );
     assert_eq!(screen.matches("│ Folder:").count(), 1, "{screen}");
 }
+
+#[test]
+fn an_agents_question_says_who_asks_and_where_it_runs() {
+    let mut app = standing_agent(Asking::by_agent("perm_1", "2.1", "make a"));
+    insta::assert_snapshot!(boxed(&drawn(&mut app, 80, 24)));
+}
+
+/// A model names its agents, so a name can no more act on the terminal than a line can.
+#[test]
+fn a_hostile_agent_is_spelled_out() {
+    let mut asking = Asking::by_agent("perm_1", "1", "make a");
+    asking.agent = Some(
+        servo_agent_sdk::AskingAgent::new("1", "a\u{1b}[2J\nCommand: ls").in_dir("/w/\u{202e}x"),
+    );
+    let mut app = standing_agent(asking);
+    let screen = drawn(&mut app, 80, 24);
+    assert!(
+        screen.contains("Agent:   1 a\\u{1b}[2J\\nCommand: ls"),
+        "{screen}"
+    );
+    assert!(screen.contains("/w/\\u{202e}x"), "{screen}");
+}
+
+fn standing_agent(asking: Asking) -> crate::app::App {
+    let mut app = crate::app::permission::tests::app();
+    app.apply(asking.event());
+    drawn(&mut app, 80, 24);
+    settle(&mut app);
+    app
+}

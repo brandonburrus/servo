@@ -1495,6 +1495,53 @@ fn the_newest_event_that_says_something_is_found() {
     assert!(fanout.newest(said).is_some_and(|said| said.contains("two")));
 }
 
+/// Nothing else says it later, and the owner is most likely away when a reader falls behind.
+#[tokio::test]
+async fn a_reader_that_lost_what_wants_the_owner_is_told_the_last_of_it() {
+    let fanout = fanout(2);
+    let emitter = emitter_over(&fanout);
+    let wants = |line: &str| TransientPayload::Attention {
+        kind: servo_agent_sdk::AttentionKind::NeedsYou,
+        line: line.to_owned(),
+        work_ms: None,
+        agents: None,
+    };
+    let told = |mut events: EventStream| {
+        let mut told = Vec::new();
+        while let Some(Some(item)) = futures::FutureExt::now_or_never(events.next()) {
+            if let StreamItem::Event { event, .. } = item
+                && let EventPayload::Transient(TransientPayload::Attention { line, .. }) =
+                    event.payload
+            {
+                told.push(line);
+            }
+        }
+        told
+    };
+    let behind = fanout.subscribe(None);
+    emitter.transient(wants("Needs you: question"));
+    emitter.transient(wants("Needs you: permission"));
+    for _ in 0..3 {
+        emitter.transient(transient_payload());
+    }
+    assert_eq!(told(behind), ["Needs you: permission"]);
+
+    // What was said before a reader came is not news to it, however far it falls behind.
+    let later = fanout.subscribe(None);
+    for _ in 0..3 {
+        emitter.transient(transient_payload());
+    }
+    assert_eq!(told(later), [""; 0]);
+
+    // One that is still in the buffer arrives in its place, and only there.
+    let behind = fanout.subscribe(None);
+    for _ in 0..3 {
+        emitter.transient(transient_payload());
+    }
+    emitter.transient(wants("Needs you: approval"));
+    assert_eq!(told(behind), ["Needs you: approval"]);
+}
+
 /// Commit one turn for each of `turns`, of a message of `size` bytes and an end.
 fn commit_long_turns(emitter: &Emitter, turns: std::ops::RangeInclusive<u32>, size: usize) {
     for turn in turns {

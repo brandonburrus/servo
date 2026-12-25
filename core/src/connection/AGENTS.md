@@ -13,10 +13,13 @@ session in a host (`cli/src/host.rs`).
   two lanes and is written by one `write_to`. `server.rs` has `Server` (one session, any
   number of clients), `Served` (one client's loop), and `Listener`. `link.rs` is one
   client as a running slash command reaches it, `services.rs` the `FrontendServices` over
-  it, and `state.rs` what surrounds the conversation. `client.rs` is a surface's end, and
-  `remote.rs` a session over it that a surface holds as it would one of its own process.
+  it, and `state.rs` what surrounds the conversation. `agents.rs` reaches the session's
+  agents, and `permission.rs` checks and gives an answer to a permission question.
+  `client.rs` is a surface's end, and `remote.rs` a session over it that a surface holds as
+  it would one of its own process.
 - The session's side is not here. `Fanout::watch` (`core/src/events.rs`, `events/live.rs`)
-  makes the moment `open` answers with, and `core/src/queue.rs` keeps the queue's list.
+  makes the moment `open` answers with, for an agent too (`AgentHandle::watch` in
+  `core/src/agents.rs`), and `core/src/queue.rs` keeps the queue's list.
 
 ## Gotchas
 
@@ -24,6 +27,11 @@ session in a host (`cli/src/host.rs`).
   The table gives both ends its name and answer type, and the schema snapshot
   (`task schema:check`) covers it. If its answer has to keep its place among the events,
   add it to `keeps_place` too.
+- **A call about an agent is the session's method with `agent` beside it** (`ForAgent`),
+  one row in the table's `agents` section and one arm in `Served::about`. `Served::call`
+  looks for `agent` before anything else, for `hello` and `stop` too, and refuses it for a
+  method without such an arm: a field that is not known is otherwise ignored, and the
+  session would be messaged or stopped instead.
 - **`hello` and `stop` never change.** Two versions that agree on nothing else still
   use them.
 - **Calls are polled once in arrival order, then concurrently.** That first poll is what
@@ -53,5 +61,15 @@ session in a host (`cli/src/host.rs`).
   may answer from a reply alone when the events or `state` tell the same.
 - **A session method that `RemoteSession` lacks falls back to the SDK's default**, which
   says "none" or refuses without a word. Add it there when a surface starts to use it.
+- **The config is written after the session has taken an "always"**, never before
+  (`resolve_permission_always`). Whether a question can still be answered, and whether the
+  globs fit it, is decided at the session's desk (`core/src/session/owner.rs`) in one hold
+  of its lock. An entry written ahead of that stays behind when a hook, an interrupt, or
+  another client was first, and cannot be taken back: it may be the owner's own.
+- **Text goes through `state::redacted` on its way out**, not where it is read: what is
+  compared with the last `state` is as it was read. A new text in `state` that a person, a
+  model, or a plugin wrote has to be added there.
+- **Nothing says that an agent below an agent changed**, so the list is read again every
+  500 ms, once for all clients, and after each call that changed one (`Shared::listed`).
 - **What cannot be written as JSON is a path that is not UTF-8.** `encode_*` returns an
   error for one rather than panicking.

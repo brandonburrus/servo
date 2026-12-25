@@ -262,6 +262,7 @@ impl Desk {
             items: vec![command("git push origin main", "git push", manual()).at(0, 20)],
             unreadable: None,
             rerun: false,
+            agent: None,
         });
         self.shows("git push origin main").await;
         settle(&mut self.shared.app());
