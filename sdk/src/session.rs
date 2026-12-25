@@ -212,7 +212,8 @@ pub struct Activity {
     /// Whether a turn or a person's command is running, a turn is queued, or the
     /// session is ending.
     pub busy: bool,
-    /// Whether the session has ended: its hooks have run and its log is closed.
+    /// Whether the session has ended: its hooks have run and its log is closed. One that
+    /// this surface left, and that goes on, has not.
     pub ended: bool,
     /// How long the current turn has been running, when one is.
     pub turn_ms: Option<u64>,
@@ -222,6 +223,9 @@ pub struct Activity {
     /// The turn that ended last, when one has. Shared, because its text can be long and
     /// this is read often.
     pub last: Option<Arc<TurnOutcome>>,
+    /// How many surfaces show the session, this one included, when it goes on without them
+    /// in a process of its own. `None` for one that ends with the process of its surface.
+    pub surfaces: Option<usize>,
 }
 
 impl Activity {
@@ -231,6 +235,7 @@ impl Activity {
         with_turn_ms => turn_ms: Option<u64>,
         with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_last => last: Option<Arc<TurnOutcome>>,
+        with_surfaces => surfaces: Option<usize>,
     );
 }
 

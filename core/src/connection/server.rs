@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -28,12 +27,13 @@ use servo_agent_sdk::{
     Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::UnixListener;
-use tokio::sync::{OwnedMutexGuard, Semaphore};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{OwnedMutexGuard, Semaphore, mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet, unconstrained};
 use tokio::time::Instant;
 
 use super::agents::{self, About, Followed, Listed};
+use super::attendance::{Attendance, Counted, Door, Left, Register, Screen, Shut};
 use super::completing::complete;
 use super::link::Link;
 use super::permission;
@@ -88,38 +88,7 @@ pub(super) struct Shared {
     pub(super) listed: Listed,
     pub(super) place: placing::Place,
     attached: OnceLock<AttachedEnv>,
-    /// How many clients are a person's screen.
-    screens: Arc<AtomicUsize>,
-    /// How many slash commands are running, whether or not their client is still there.
-    commands: Arc<AtomicUsize>,
-}
-
-/// One of the things a host counts, for as long as this is held.
-struct Counted(Arc<AtomicUsize>);
-
-impl Counted {
-    fn among(count: &Arc<AtomicUsize>) -> Self {
-        count.fetch_add(1, Ordering::Relaxed);
-        Self(Arc::clone(count))
-    }
-}
-
-impl Drop for Counted {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-/// How a client went.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Left {
-    /// It said it was leaving.
-    Deliberately,
-    /// The connection ended without a word, as when a terminal is lost.
-    Lost,
-    /// The session ended, and the client was told.
-    Ended,
+    pub(super) register: Register,
 }
 
 impl std::fmt::Debug for Server {
@@ -152,16 +121,15 @@ impl Server {
                 listed: Listed::default(),
                 place: placing::Place::default(),
                 attached: OnceLock::new(),
-                screens: Arc::default(),
-                commands: Arc::default(),
+                register: Register::default(),
             }),
         }
     }
 
-    /// How many clients are a person's screen now.
+    /// Who is connected now, and whenever that changes.
     #[must_use]
-    pub fn surfaces(&self) -> usize {
-        self.shared.screens.load(Ordering::Relaxed)
+    pub fn attendance(&self) -> watch::Receiver<Attendance> {
+        self.shared.register.follow()
     }
 
     /// Have `placing` settle where the session goes on when a client asks before its first
@@ -186,11 +154,18 @@ impl Server {
     where
         S: AsyncRead + AsyncWrite + Send,
     {
+        self.serve(stream, self.shared.register.arrives()).await
+    }
+
+    async fn serve<S>(&self, stream: S, arriving: Counted) -> Left
+    where
+        S: AsyncRead + AsyncWrite + Send,
+    {
         let (read, write) = tokio::io::split(stream);
         let (read, write) = (Box::pin(read), Box::pin(write));
         let out = Outbound::new();
         let writing = out.write_to(write);
-        let client = Served::new(Arc::clone(&self.shared), out.clone());
+        let client = Served::new(Arc::clone(&self.shared), out.clone(), arriving);
         let serving = client.serve(Reader::new(read, MESSAGE_MOST));
         futures::pin_mut!(serving, writing);
         tokio::select! {
@@ -222,10 +197,13 @@ impl Server {
                 path.display()
             ))
         })?;
+        let (door, asked) = Door::new();
         Ok(Listener {
             server: self.clone(),
             listener,
             path: path.to_owned(),
+            door,
+            asked,
         })
     }
 }
@@ -237,11 +215,21 @@ pub fn socket_path() -> PathBuf {
 }
 
 /// A socket clients in other processes connect to. Dropping it takes the socket away.
-#[derive(Debug)]
 pub struct Listener {
     server: Server,
     listener: UnixListener,
     path: PathBuf,
+    door: Door,
+    asked: mpsc::UnboundedReceiver<Shut>,
+}
+
+impl std::fmt::Debug for Listener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Listener")
+            .field("server", &self.server)
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Drop for Listener {
@@ -263,15 +251,21 @@ impl Listener {
         self.server.clone()
     }
 
+    /// What shuts it before the session ends.
+    #[must_use]
+    pub fn door(&self) -> Door {
+        self.door.clone()
+    }
+
     /// Serve every client that connects, until the session has ended and each of them
     /// has been told.
-    pub async fn serve(self) {
+    pub async fn serve(mut self) {
+        let shared = Arc::clone(&self.server.shared);
         let room = Arc::new(Semaphore::new(CLIENTS_MOST));
         let mut clients = JoinSet::new();
         let mut look = tokio::time::interval(STATE_EVERY);
-        let shared = Arc::clone(&self.server.shared);
         let mut moved = None;
-        loop {
+        let shut = loop {
             tokio::select! {
                 accepted = self.listener.accept() => {
                     let Ok((stream, _)) = accepted else {
@@ -279,23 +273,22 @@ impl Listener {
                         tokio::time::sleep(Duration::from_millis(10)).await;
                         continue;
                     };
-                    // The folder already keeps others out. This is what is left if its
-                    // mode is changed under a running host.
-                    if !socket::same_user(&stream).unwrap_or(false) {
-                        continue;
+                    self.take_in(stream, &room, &mut clients);
+                }
+                Some(Shut { decide, told }) = self.asked.recv() => {
+                    // Whoever has connected already is there, whether or not they were
+                    // taken in.
+                    while let Some(Ok((stream, _))) = self.listener.accept().now_or_never() {
+                        self.take_in(stream, &room, &mut clients);
                     }
-                    let Ok(seat) = Arc::clone(&room).try_acquire_owned() else {
-                        continue;
-                    };
-                    let server = self.server.clone();
-                    clients.spawn(async move {
-                        server.attach(stream).await;
-                        drop(seat);
-                    });
+                    if !shared.register.now().anybody() && decide.await {
+                        break Some(told);
+                    }
+                    let _ = told.send(false);
                 }
                 _ = look.tick() => {
                     if shared.session.activity().ended {
-                        break;
+                        break None;
                     }
                     let Some(left) = shared.moved_to() else {
                         continue;
@@ -303,26 +296,58 @@ impl Listener {
                     // Its clients are given the time to go to the other session, and those
                     // that run a command as long as that takes.
                     let since: Instant = *moved.get_or_insert_with(Instant::now);
-                    let commands = shared.commands.load(Ordering::Relaxed);
+                    let commands = shared.register.now().commands;
                     let waited = since.elapsed() >= PATIENCE && commands == 0;
                     if clients.is_empty() || waited || left.session.activity().ended {
                         let session = Arc::clone(&shared.session);
                         let sessions = shared.frontend.sessions();
                         // It did nothing, so there is nothing it could fail to keep.
                         let _ = sessions.close(session, EndReason::Completed).await;
-                        break;
+                        break None;
                     }
                 }
                 Some(_) = clients.join_next(), if !clients.is_empty() => {}
             }
-        }
-        // Whoever comes now would wait at a socket nobody answers any more.
+        };
+        // First, so that whoever connects from here on is turned away at once, and not
+        // left without an answer until the last client is gone.
         drop(self);
+        shared.place.stop();
+        if let Some(told) = shut {
+            let _ = told.send(true);
+        }
+        while !shared.session.activity().ended {
+            tokio::select! {
+                _ = look.tick() => {}
+                Some(_) = clients.join_next(), if !clients.is_empty() => {}
+            }
+        }
         let gone = async { while clients.join_next().await.is_some() {} };
         tokio::select! {
             () = gone => {}
             () = shared.outlasted(PATIENCE * 2) => {}
         }
+        // What is being made for a move is taken away again, or becomes the session to go on
+        // with. The process must not end before that.
+        drop(shared.ready().await);
+    }
+
+    fn take_in(&self, stream: UnixStream, room: &Arc<Semaphore>, clients: &mut JoinSet<()>) {
+        // The folder already keeps others out. This is what is left if its mode is
+        // changed under a running host.
+        if !socket::same_user(&stream).unwrap_or(false) {
+            return;
+        }
+        let Ok(seat) = Arc::clone(room).try_acquire_owned() else {
+            return;
+        };
+        let server = self.server.clone();
+        // Counted here, since its task may be a while in starting.
+        let arriving = server.shared.register.arrives();
+        clients.spawn(async move {
+            server.serve(stream, arriving).await;
+            drop(seat);
+        });
     }
 }
 
@@ -399,8 +424,10 @@ struct Served {
     turnstile: Arc<tokio::sync::Mutex<()>>,
     agents_turnstiles: agents::Turnstiles,
     greeting: Greeting,
+    /// Held by a client that has not said what it is.
+    arriving: Option<Counted>,
     /// Held by a client that is a person's screen.
-    screen: Option<Counted>,
+    screen: Option<Screen>,
     /// What the session's commands have of its environment, when it is a surface.
     lends: Option<Presence>,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
@@ -447,7 +474,7 @@ impl Drop for Served {
 }
 
 impl Served {
-    fn new(shared: Arc<Shared>, out: Outbound) -> Self {
+    fn new(shared: Arc<Shared>, out: Outbound, arriving: Counted) -> Self {
         Self {
             link: Arc::new(Link::new(out.clone(), shared.session.id())),
             shared,
@@ -456,6 +483,7 @@ impl Served {
             turnstile: Arc::default(),
             agents_turnstiles: agents::Turnstiles::default(),
             greeting: Greeting::Awaited,
+            arriving: Some(arriving),
             screen: None,
             lends: None,
             calls: FuturesUnordered::new(),
@@ -473,7 +501,12 @@ impl Served {
 
     async fn serve<R: AsyncRead + Unpin>(mut self, mut reader: Reader<R>) -> Left {
         match self.serve_until_stopped(&mut reader).await {
-            Stopped::Left(left) => left,
+            Stopped::Left(left) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.left = left;
+                }
+                left
+            }
             Stopped::Unreadable(error) => {
                 let code = match error {
                     WireError::NotJson(_) => PARSE_ERROR,
@@ -651,7 +684,7 @@ impl Served {
                     phase => phase,
                 };
             }
-            state.with_surfaces(Some(self.shared.screens.load(Ordering::Relaxed)))
+            state.with_surfaces(Some(self.shared.register.now().surfaces))
         });
         // After the state is read, so that it is never ahead of the events before it.
         let at = unix_us();
@@ -1054,10 +1087,12 @@ impl Served {
             Greeting::Mismatched
         };
         if greeting == Greeting::Given && hello.client == ClientKind::Surface {
-            self.screen = Some(Counted::among(&self.shared.screens));
+            self.screen = Some(self.shared.register.shows_surface());
             self.lends = (self.shared.attached.get().zip(hello.env.clone()))
                 .map(|(attached, env)| attached.attach(env));
         }
+        // After that, so that it is counted as one or the other all the time.
+        self.arriving = None;
         let shared = Arc::clone(&self.shared);
         self.go_on(Box::pin(async move {
             let session = &shared.session;
@@ -1074,7 +1109,7 @@ impl Served {
                 .with_queued(queued)
                 .with_jobs(jobs)
                 .with_agents(agents.running + agents.queued)
-                .with_slash(shared.commands.load(Ordering::Relaxed));
+                .with_slash(shared.register.now().commands);
             let welcome = Welcome::new(session.id(), shared.version.clone(), running);
             Done {
                 then: Then::Greeted(greeting),
@@ -1160,7 +1195,7 @@ impl Served {
         let turnstile = Arc::clone(&self.turnstile);
         let cancellable = Arc::new(Mutex::new(true));
         let may_cancel = Arc::clone(&cancellable);
-        let running = Counted::among(&shared.commands);
+        let running = shared.register.runs_command();
         let task = tokio::spawn(async move {
             let _running = running;
             let Turn { ready, line: order } = shared.turn(turnstile).await;
@@ -1173,7 +1208,7 @@ impl Served {
             *locked(&may_cancel) = command.cancellable();
             // One that was cancelled up to now is not started.
             tokio::task::yield_now().await;
-            let _there = (!Arc::ptr_eq(&shared, &host)).then(|| Counted::among(&host.commands));
+            let _there = (!Arc::ptr_eq(&shared, &host)).then(|| host.register.runs_command());
             let services = Services::new(link, shared, ready);
             let session = Arc::clone(&host.session);
             let ran = AssertUnwindSafe(command.run(&line.args, &services, session))

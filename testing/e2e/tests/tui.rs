@@ -3505,11 +3505,10 @@ fn a_turn_blocked_on_the_keychain_can_be_stopped() {
     surface.type_at("/qu");
     surface.wait_for("/qu");
     // Keys are answered in order, so the turn has been told to stop once what was
-    // typed after the Ctrl-C is on screen.
+    // typed after the Ctrl-C is in the field. The menu has had the word all along.
     surface.type_at("\u{3}it");
-    surface.wait_for("/quit");
-
     surface.wait_for("\u{2502} hello");
+    surface.wait_for("\u{2502} /quit");
     let shown = surface.screen.text();
     let row = |line: &str| shown.lines().position(|row| row.contains(line));
     assert_eq!(

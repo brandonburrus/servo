@@ -10,6 +10,7 @@ mod moving;
 mod open;
 mod run;
 mod start;
+mod staying;
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -17,17 +18,21 @@ use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
-use servo_agent_core::connection::{Listener, Server, socket_path};
+use servo_agent_core::connection::{Attendance, Listener, Server, socket_path};
 use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, ProgramCopies};
 use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
+use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Input, OpenOptions, Opened, SessionHandle, Sessions as _,
     SlashCommandEntry,
 };
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::args::{Access, Fail, Resume};
 use crate::assemble::{self, OpenError, StartPermissions};
@@ -41,6 +46,7 @@ pub(crate) use open::{CHECK_IT, Hosts};
 pub(crate) use run::Run;
 use start::{Answer, Ready};
 pub(crate) use start::{Asked, Start};
+use staying::{Patience, Staying};
 
 /// The name a host is started under.
 const NAME: &str = "servo-host";
@@ -56,6 +62,14 @@ static HOSTS: AtomicBool = AtomicBool::new(false);
 /// Open the sessions of a terminal in hosts from here on.
 pub(crate) fn use_hosts() {
     HOSTS.store(true, Ordering::Relaxed);
+}
+
+/// How long an empty session that no surface shows stays, where that is not the usual time.
+static EMPTY_STAYS: OnceLock<Duration> = OnceLock::new();
+
+/// End an empty session after `empty` when this process is its host.
+pub(crate) fn end_empty_after(empty: Duration) {
+    let _ = EMPTY_STAYS.set(empty);
 }
 
 /// Whether the terminals of this build open their sessions in hosts.
@@ -143,10 +157,21 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         return Ok(Some(Answer::Locked));
     };
     let session = Arc::clone(&opened.session);
+    // From here on there is something to end in order: a file, a socket, what the session runs.
+    let stop = CancellationToken::new();
+    if let Some(mut signals) = SignalWatcher::install() {
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            if signals.recv().await.is_some() {
+                stop.cancel();
+            }
+        });
+    }
     let host = Arc::new(Host {
         home,
         program: program.path().to_path_buf(),
         manager,
+        stop,
     });
     let mut serving = match host.announce(opened, task).await {
         Ok(serving) => serving,
@@ -221,12 +246,35 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input
     Ok(Some((Arc::new(manager), opened.into(), task)))
 }
 
+/// What sees to it that `session` ends when nobody needs it, unless it is ending already.
+fn staying(
+    manager: &Arc<Manager>,
+    session: Arc<dyn SessionHandle>,
+    listener: &Listener,
+    attendance: watch::Receiver<Attendance>,
+    patience: Patience,
+) -> Option<Staying> {
+    let config = Arc::clone(manager);
+    Some(Staying {
+        closer: manager.closer(&session)?,
+        session,
+        sessions: Arc::clone(manager) as _,
+        attendance,
+        door: listener.door(),
+        on_disconnect: Arc::new(move || config.on_disconnect()),
+        patience,
+    })
+}
+
 /// What every session of this process is served with.
 struct Host {
     home: PathBuf,
     /// The copy of the program that this process keeps.
     program: PathBuf,
     manager: Arc<Manager>,
+    /// Cancelled by a signal to stop. For a moment there can be two sessions, and it is for
+    /// both.
+    stop: CancellationToken,
 }
 
 /// A session that clients can find, and nobody answers yet.
@@ -354,13 +402,43 @@ impl Host {
             let _ = std::env::set_current_dir(folder);
         }
         self.manager.log_panics(session.id());
-        let server = listener.server();
-        tokio::spawn(keep::keep(file, record, Arc::clone(&session), move || {
-            server.surfaces()
-        }));
+        let attendance = listener.server().attendance();
+        let (counted, closing) = (attendance.clone(), Arc::clone(&self.manager));
+        let surfaces = move || counted.borrow().surfaces;
+        let of = Arc::clone(&session);
+        let closing = move || closing.is_closing(&of);
+        tokio::spawn(keep::keep(
+            file,
+            record,
+            Arc::clone(&session),
+            surfaces,
+            closing,
+        ));
+        let mut patience = Patience::default();
+        if let Some(empty) = EMPTY_STAYS.get() {
+            patience.empty = *empty;
+        }
+        let staying = staying(
+            &self.manager,
+            Arc::clone(&session),
+            &listener,
+            attendance,
+            patience,
+        );
+        let stop = self.stop.clone();
+        // Both are over only once the session is: its clients are told of the end before it
+        // is done with it.
+        let served = tokio::spawn(async move {
+            match staying {
+                Some(staying) => {
+                    tokio::join!(listener.serve(), staying.keep(stop));
+                }
+                None => listener.serve().await,
+            }
+        });
         Serving {
             session,
-            served: tokio::spawn(listener.serve()),
+            served,
             next,
         }
     }

@@ -18,6 +18,7 @@ struct Told {
     title: Option<String>,
     agents: usize,
     surfaces: usize,
+    closing: bool,
     waiting: Vec<Event>,
     /// Where it was asked to be watched from.
     asked: Vec<WatchFrom>,
@@ -165,10 +166,10 @@ async fn looks() {
     tokio::time::sleep(LOOK * 2 + LOOK / 2).await;
 }
 
-/// What the host counts beside its session.
-fn surfaces(session: &Arc<Still>) -> impl Fn() -> usize + use<> {
+/// What the host knows beside its session.
+fn beside<T>(session: &Arc<Still>, read: fn(&Told) -> T) -> impl Fn() -> T + use<T> {
     let session = Arc::clone(session);
-    move || session.told(|told| told.surfaces)
+    move || session.told(read)
 }
 
 #[tokio::test]
@@ -181,7 +182,8 @@ async fn the_file_says_what_the_session_does_now() {
         Arc::clone(&file),
         record(),
         session.clone(),
-        surfaces(&session),
+        beside(&session, |told| told.surfaces),
+        beside(&session, |told| told.closing),
     ));
 
     // Nothing changed, so it says since when it was so before.
@@ -226,6 +228,12 @@ async fn the_file_says_what_the_session_does_now() {
             .all(|from| *from == WatchFrom::After(7))
     }));
 
+    // A session that is being ended says that it has only once its hooks have run.
+    session.set(|told| told.closing = true);
+    looks().await;
+    assert_eq!(read(home.path()).state, HostState::Ending);
+    assert!(!keeping.is_finished());
+
     session.set(|told| told.ended = true);
     tokio::time::timeout(LOOK * 40, keeping)
         .await
@@ -246,7 +254,8 @@ async fn a_file_that_was_removed_is_not_written_again() {
         Arc::clone(&file),
         record(),
         session.clone(),
-        surfaces(&session),
+        beside(&session, |told| told.surfaces),
+        beside(&session, |told| told.closing),
     ));
     let taken = file.lock().expect("one at a time").take();
     taken.expect("it is there").remove().expect("it goes");

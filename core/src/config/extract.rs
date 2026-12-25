@@ -25,10 +25,11 @@ use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
-    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
-    SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OnDisconnect, OtlpConfig,
+    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities,
+    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam,
+    ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
+    TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -1492,9 +1493,24 @@ fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, C
     let Some(session) = merged.get("session") else {
         return Ok(SessionConfig::default());
     };
+    let path = key("session.on_disconnect");
+    let on_disconnect = match string_field(session, "on_disconnect", origins, &path)?.as_deref() {
+        None | Some("detach") => OnDisconnect::Detach,
+        Some("finish_turn") => OnDisconnect::FinishTurn,
+        Some("stop") => OnDisconnect::Stop,
+        Some(other) => {
+            return Err(located(
+                origins,
+                &path,
+                format!("session.on_disconnect is {other}, which it cannot be"),
+                "set session.on_disconnect to detach, finish_turn, or stop",
+            ));
+        }
+    };
     Ok(SessionConfig {
         auto_title: bool_field(session, "auto_title", origins, &key("session.auto_title"))?
             .unwrap_or(SessionConfig::default().auto_title),
+        on_disconnect,
     })
 }
 
