@@ -30,6 +30,19 @@ Keychain-backed secret store, redactor, and redaction hooks.
 Base sandbox plugin: the `macos` executor, Seatbelt profile generation, loopback
 egress broker, and denial audit.
   </Block>
+  <Block title="servo-agent-plugin-context" mono>
+Model-managed context: the `context` command, the `core.edits` policy, and the
+tool-result meter.
+  </Block>
+  <Block title="servo-agent-plugin-compaction" mono>
+Context compaction: `/compact` and optional automatic summarizing.
+  </Block>
+  <Block title="servo-agent-plugin-agents" mono>
+Agents: the `agent` command, `/agents`, and agent definition files.
+  </Block>
+  <Block title="servo-agent-plugin-btw" mono>
+Side questions: `/btw`, answered from the conversation and recorded nowhere.
+  </Block>
   <Block title="servo-agent-plugin-context-files" mono>
 Repository context files: `AGENTS.md` and relatives in the prompt, Cursor and
 Copilot rule files, and nested files attached to command output.
@@ -85,9 +98,9 @@ else is FSL-1.1-MIT. The fixture plugin, testkit, and E2E crates stay
 `servo-agent-core` depends on `servo-agent-sdk` for the shared types and plugin
 contract. A plugin depends only on `servo-agent-sdk`; the workspace rule check
 fails a plugin that reaches into core or another crate. The CLI links core, the
-secrets, sandbox, context-files, skills, mcp, worktree, budgeting, btw,
-checkpoints, jobs, and hooks plugins, and the TUI frontend, plus any plugin its
-caller adds, which is why it is the composition root.
+secrets, context, compaction, worktree, checkpoints, jobs, agents, btw, sandbox,
+context-files, skills, mcp, budgeting, and hooks plugins, and the TUI frontend,
+plus any plugin its caller adds, which is why it is the composition root.
 
 Two compile checks hold the separation:
 
@@ -107,7 +120,7 @@ OTLP trace export; `servo run` and the session commands remain.
 
 Plugins are compiled into the binary, and the composition root lists them in
 load order: `core`, `secrets`, `context`, `compaction`, `worktree`,
-`checkpoints`, `jobs`, `btw`, `tui` when its feature is on, `sandbox`,
+`checkpoints`, `jobs`, `agents`, `btw`, `tui` when its feature is on, `sandbox`,
 `context_files`, `skills`, `mcp`, `budgeting`, then `hooks`. Registration
 happens in that order. An error registering one plugin stops startup naming that
 plugin and its settings key.
@@ -148,8 +161,8 @@ A factory for one `sandbox.mode` executor id, selected per session.
 A factory for one `providers.*.api` encoding dialect, selected by config.
   </Block>
   <Block title="Context policy" icon="book-open">
-A transcript view selected internally by the host, by plugin priority; no config
-key.
+A transcript view. The host selects the one no other policy wraps; there is no
+config key.
   </Block>
   <Block title="Live status" icon="activity">
 A cheap in-process label a frontend polls while drawing, such as a keychain

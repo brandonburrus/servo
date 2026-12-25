@@ -115,22 +115,26 @@ more.
 
 A `.servo.json` may adjust presentation such as model, budgets, and verbosity,
 lower bash limits, narrow the sandbox, restrict commands and files, and tighten
-budgets. It may not set security-owned keys such as providers, telemetry,
-logging, trust, `permissions.approval`, `bash.env_strip`, or the host-owned plugin `disabled` and `hook_timeout_s`. A
-project that sets one of those stops startup with an error naming the file and
-key.
+budgets. It may not set security-owned keys such as provider endpoints and keys,
+telemetry, logging, trust, `permissions.approval`, `bash.env_strip`, or the
+host-owned plugin `disabled` and `hook_timeout_s`. A project that sets one of
+those stops startup with an error naming the file and key.
 
 Some project features require a trust decision before they take effect:
 
 - Project settings for plugins and built-in features such as `mcp.servers` and
   `hooks.handlers`.
 - Project skills, which are instructions the model is told to follow.
+- Project [custom agents](/docs/customize/agents/), which are instructions an
+  agent follows.
 - Project MCP servers, which are programs that run on your machine.
 - Project hooks, which run commands or HTTP requests on your machine.
+- Extra request fields under `providers.<name>.extra_body`, which go to your
+  model provider.
 
-Each of those can run with your rights, outside the sandbox, so read a project's
-`.servo.json` before granting trust. Trusting a project never unlocks the
-user-only keys above, and it never turns off the sandbox.
+Several of those can run code with your rights, outside the sandbox, so read a
+project's `.servo.json` before granting trust. Trusting a project never unlocks
+the user-only keys above, and it never turns off the sandbox.
 
 MCP servers need one more step. Trust alone does not start a project's server:
 you approve each one with `servo mcp approve <name>`, for that exact
@@ -195,8 +199,8 @@ can still read the environment of your other programs, Servo included.
   is safe to offer one.
 - A project can narrow the sandbox, restrict commands, and tighten budgets but
   cannot weaken them or set security-owned keys.
-- Project skills, MCP servers, hooks, and plugin settings wait for a trust
-  grant tied to the files' contents; context files load without one.
+- Project skills, custom agents, MCP servers, hooks, and plugin settings wait
+  for a trust grant tied to the files' contents; context files load without one.
 - MCP servers, hosted plugin commands, and approved reruns run outside the
   sandbox.
 

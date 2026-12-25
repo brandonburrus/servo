@@ -68,8 +68,9 @@ An entry names a command, and anything may follow it. `git push` covers
   `PATH` would find, or when the entry spells out the path.
 - A word that is known only when the line runs counts against the command.
   `git $ACTION` could be a push, so `"git push": "ask"` asks about it.
-- Servo's own commands match too, such as `mcp-github` or `job start`, even when a
-  script calls them. `job start -- npm install` is also checked as `npm install`.
+- Servo's own commands match too, such as `mcp-github`, even when a script calls
+  them. A command started as a [background job](/docs/use/background-jobs/) is
+  checked as well, so `"npm install": "ask"` still asks.
 
 One refused command refuses the whole line, and nothing on the line runs.
 
@@ -135,9 +136,10 @@ These also ask:
 still asks in a repository that has submodules or whose configuration names a
 program `git` would run.
 
-Servo's own commands that stay inside the session, such as `context` and
-`job list`, run too. So does an MCP tool that its server marks as read-only.
-Starting a job or an agent asks, and so does sending an agent a message.
+Servo's own actions that stay inside the session run too, such as the model
+editing its context or reading a job's log. So does an MCP tool that its server
+marks as read-only. Starting a job or an agent asks, and so does sending an
+agent a message.
 
 An `ask` or `deny` entry still applies to a listed command. Set
 `permissions.read_only_commands` to `false` to turn the list off.
@@ -436,7 +438,7 @@ posture:
     | Containment | macOS seatbelt: workspace, scratch, and linked history writes only |
     | Network | `off` |
     | Writable | `/Users/you/projects/todo-api`, `/Users/you/.servo/sessions/01J.../tmp` |
-    | Protected | `/Users/you/.ssh`, `/Users/you/.gnupg`, `/Users/you/Library/Keychains`, `/Users/you/.servo/config.json`, `/Users/you/.servo/keybinds.json`, `/Users/you/.servo/trust.json`, `/Users/you/.servo/run`, `/Users/you/.servo/sessions`, `/Users/you/.servo/deleted`, `/Users/you/.servo/history`, `/Users/you/.servo/logs` |
+    | Protected | `/Users/you/.ssh`, `/Users/you/.gnupg`, `/Users/you/Library/Keychains`, `/Users/you/.servo/config.json`, `/Users/you/.servo/keybinds.json`, `/Users/you/.servo/secrets.json`, `/Users/you/.servo/credentials.json`, `/Users/you/.servo/trust.json`, `/Users/you/.servo/sessions`, `/Users/you/.servo/deleted`, `/Users/you/.servo/history`, `/Users/you/.servo/logs`, `/Users/you/.servo/run` |
     | Hosted commands outside containment | yes |
 
   </TuiOutput>
@@ -594,8 +596,7 @@ Set `sandbox.network` in user configuration:
     "mode": "macos",
     "network": {
       "mode": "allowlist",
-      "allow": ["api.github.com", "*.npmjs.org:443"],
-      "deny": ["telemetry.example.com"]
+      "allow": ["api.github.com:443", "*.npmjs.org:443"]
     }
   }
 }
@@ -610,6 +611,11 @@ Set `sandbox.network` in user configuration:
 Rules take `host`, `host:port`, or `[ipv6]:port`. A leading `*.` matches strict
 subdomains, and port `0` is rejected. Deny rules always win over allow rules. A
 non-empty `network.deny` with `mode: "open"` is a configuration error.
+
+An HTTPS allow rule needs an explicit port, such as `api.github.com:443`. Be
+careful with `network.deny`: a rule there that names a host, not an IP address,
+makes Servo refuse every HTTPS connection, because it cannot check the hostname
+inside the encrypted tunnel.
 
 In `allowlist` mode, each command gets a fresh proxy credential through
 `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and their lowercase forms. Direct
