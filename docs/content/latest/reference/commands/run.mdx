@@ -54,7 +54,7 @@ servo run -d --name "Update dependencies" "update the dependencies and fix what 
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
 | `--permissions all\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
-| `--on-ask refuse\|fail` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. |
+| `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` is for `--detach`, where you can come and answer. |
 | `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
 | `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
@@ -411,8 +411,16 @@ you have unlocked it. A key that the provider rejects shows in `servo session wa
 
 The other flags apply until the run is over: the `--max-*` limits, `--output-schema`,
 `--approve`, and `--on-ask`. If the process of the run is killed and you open the session
-again, they still apply. After the run it is an ordinary session, with the limits of your
-config. `--quiet` and `--bash-verbosity` change only what `-d` itself prints.
+again, they still apply.
+
+A command that needs your permission, or a question from the model, waits for you: open the
+session with `servo session resume <id>` to answer. How long it waits is
+[`session.on_ask_detached`](/reference/configuration/config-json/#session). For this run,
+`--on-ask wait` waits as long as it takes, and `refuse` and `fail` never wait. Without `-d`,
+`--on-ask wait` exits `2`, because nobody could answer.
+
+After the run it is an ordinary session, with the limits of your config. `--quiet` and
+`--bash-verbosity` change only what `-d` itself prints.
 
 The run ends when nothing it started is at work any more, or at the first turn that fails or
 is stopped. Agents still working after such a turn go on, within the limits of the run. At

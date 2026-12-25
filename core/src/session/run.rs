@@ -168,10 +168,7 @@ impl Session {
             .terms
             .max_time_ms
             .map(|most| Instant::now() + Duration::from_millis(most.saturating_sub(gone)));
-        // Whoever opened the session again is there to be asked, unless the run said that
-        // nobody is.
-        self.approvals
-            .leave_unattended(begins || run.terms.on_ask.is_some());
+        self.approvals.hold_to(&run.terms);
         if run.terms.on_ask == Some(OnAsk::Fail) {
             self.permissions.end_run_on_ask();
         }
@@ -306,7 +303,7 @@ impl Session {
             result,
         });
         self.permissions.release_run();
-        self.approvals.leave_unattended(false);
+        self.approvals.hold_to(&RunTerms::default());
         if let Some(released) = released {
             self.approvals.set_report(released());
         }

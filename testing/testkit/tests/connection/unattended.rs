@@ -9,6 +9,8 @@ use super::permissions::asking;
 use super::*;
 
 const NOBODY: &str = "nobody is there to answer";
+/// The same for the model, which is told what the command needed.
+const NOBODY_GIVES: &str = "and nobody is there to give it";
 
 impl Host {
     /// Have a question wait for a terminal as `wanted`.
@@ -66,9 +68,10 @@ async fn a_question_does_not_outlast_the_last_terminal_when_the_user_wants_that(
     let told = format!("{:?}", host.model.seen.lock().unwrap()[2].messages);
     for name in ["open", "later"] {
         assert!(!host.made(name));
-        let said = format!("the owner refused `touch {name}`: {NOBODY}");
+        let said = format!("`touch {name}` needs the owner's permission");
         assert!(told.contains(&said), "{told}");
     }
+    assert_eq!(told.matches(NOBODY_GIVES).count(), 2, "{told}");
 
     let mut back = host.join().await;
     back.open().await;
@@ -103,5 +106,5 @@ async fn what_an_agent_asks_waits_as_long_as_what_the_session_asks() {
     assert!(alone.elapsed() > time / 2, "{:?}", alone.elapsed());
     assert_eq!(answers(&tree.top.committed()), [refused()]);
     let told = format!("{:?}", agent.model.seen.lock().unwrap()[1].messages);
-    assert!(told.contains(NOBODY), "{told}");
+    assert!(told.contains(NOBODY_GIVES), "{told}");
 }

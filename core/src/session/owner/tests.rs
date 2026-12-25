@@ -1,9 +1,9 @@
 use std::sync::Mutex as StdMutex;
 
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, CallId, Event, PermissionAccess, PermissionAnswer,
+    ApprovalDecision, ApprovalId, CallId, Event, OnAsk, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionId, PermissionItem, PermissionMode, PermissionPattern,
-    PermissionVerdict, QuestionId, QuestionReply,
+    PermissionVerdict, QuestionId, QuestionReply, RunTerms,
 };
 use tokio::sync::oneshot;
 
@@ -70,13 +70,17 @@ fn a_question_during_a_run_is_refused_and_does_not_wait() {
             None,
         )
     };
-    requests.leave_unattended(true);
-    let refused = ask("q_1").err().expect("refused").to_string();
-    assert!(refused.contains("nobody is there to answer"), "{refused}");
-    assert_eq!(requests.pending_questions(), 0);
-    requests.leave_unattended(false);
-    let _asked = ask("q_1").expect("asked");
-    assert_eq!(requests.pending_questions(), 1);
+    for run in [OnAsk::Refuse, OnAsk::Fail] {
+        requests.hold_to(&RunTerms::default().with_on_ask(Some(run)));
+        let refused = ask("q_1").err().expect("refused").to_string();
+        assert!(refused.contains("nobody is there to answer"), "{refused}");
+        assert_eq!(requests.pending_questions(), 0);
+    }
+    for run in [Some(OnAsk::Wait), None] {
+        requests.hold_to(&RunTerms::default().with_on_ask(run));
+        let _asked = ask("q_1").expect("asked");
+        assert_eq!(requests.pending_questions(), 1);
+    }
 }
 
 #[test]

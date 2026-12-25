@@ -34,13 +34,13 @@ fn a_question_is_refused_once_nobody_has_been_there_for_the_time_the_user_set() 
     terminal.signal("KILL");
     terminal.wait_for_exit();
     eventually("it went on", || home.host().state == HostState::Idle);
-    let why = "the owner refused `touch never`: nobody is there to answer";
+    let why = "and nobody is there to give it. Nothing on the line ran";
     let told = mock.requests()[1].to_string();
     assert!(told.contains(why), "{told}");
 
     let id = home.host().session.to_string();
     let mut back = Terminal::open(home.path(), &mock, &["session", "resume", &id]);
-    back.wait_for("the owner refused touch never: nobody is there to answer");
+    back.wait_for("needs the owner's permission");
     back.wait_for("I went on without you.");
     back.wait_until_idle();
     assert!(!home.path().join("never").exists());
@@ -68,5 +68,42 @@ fn a_question_waits_for_whoever_comes_back() {
     back.wait_until_idle();
     assert!(home.path().join("once").exists());
     drop(back);
+    home.stop_all();
+}
+
+/// Whoever starts a run can say what becomes of its questions, and it goes before the config.
+#[test]
+fn a_detached_run_asks_whoever_comes_as_long_as_it_was_told_to() {
+    let home = Home::new();
+    let config = r#"{"session": {"on_ask_detached": "refuse"}}"#;
+    std::fs::write(home.servo().join("config.json"), config).expect("a config");
+    let replies = vec![
+        calls("touch never"),
+        says("I went on without you."),
+        calls("touch once"),
+        says("It is done."),
+    ];
+    let mock = Mock::start(replies);
+    let run = |on_ask: &[&str]| {
+        let args = [&["run", "-d", "--permissions", "manual"], on_ask, &["go"]].concat();
+        let id = printed(&home.servo_at(home.path(), &mock, &args));
+        id.trim_end().to_owned()
+    };
+    let answer = |id: &str| printed(&home.servo_at(home.path(), &mock, &["session", "wait", id]));
+
+    let refused = run(&[]);
+    assert_eq!(answer(&refused), "I went on without you.\n");
+    home.stop_all();
+
+    let waits = run(&["--on-ask", "wait"]);
+    eventually("it asks", || needs_you(&home));
+    let mut terminal = Terminal::open(home.path(), &mock, &["session", "resume", &waits]);
+    terminal.wait_for("Command: touch once");
+    terminal.press_until(DOWN, "\u{203a} Once");
+    terminal.press_until_gone("\r", "Run this command?");
+    terminal.wait_for("It is done.");
+    assert_eq!(answer(&waits), "It is done.\n");
+    assert!(home.path().join("once").exists() && !home.path().join("never").exists());
+    drop(terminal);
     home.stop_all();
 }

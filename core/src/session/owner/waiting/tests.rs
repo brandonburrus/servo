@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalPolicy, ApprovalReport, CallId, PermissionAnswer, QuestionReply,
-    Result as SdkResult,
+    Result as SdkResult, RunTerms,
 };
 use tokio::task::JoinHandle;
 
@@ -356,4 +356,21 @@ fn an_answer_that_comes_as_the_time_is_up_counts_or_is_too_late() {
         *(if taken { &mut counted } else { &mut late }) += 1;
     }
     println!("{counted} counted and {late} came too late");
+}
+
+/// What a run says goes before the config, until the run is over.
+#[tokio::test(start_paused = true)]
+async fn a_run_can_have_a_question_wait_that_the_config_refuses() {
+    for kind in KINDS {
+        let desk = Desk::new(OnAskDetached::Refuse);
+        desk.requests
+            .hold_to(&RunTerms::default().with_on_ask(Some(OnAsk::Wait)));
+        let asked = kind.asks(&desk);
+        waits(&asked, 30 * 24 * 60 * MINUTE, "nobody is there").await;
+        kind.answer(&desk).expect("it is still open");
+        assert_eq!(asked.await.expect("it ends").0, Became::Answered);
+
+        desk.requests.hold_to(&RunTerms::default());
+        assert_eq!(ended(kind.asks(&desk)).await, (Became::Refused, 0));
+    }
 }

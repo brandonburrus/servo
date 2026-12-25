@@ -918,6 +918,17 @@ fn on_ask_ends_the_run_only_when_it_is_told_to_fail() {
 }
 
 #[test]
+fn a_question_can_only_wait_for_somebody_who_can_come() {
+    let args = ["run", "-d", "--on-ask", "wait", "x"];
+    let Command::Run(run) = parse_args(&args).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(run.on_ask, Some(OnAsk::Wait));
+    let fail = parse_args(&["run", "--on-ask", "wait", "x"]).unwrap_err();
+    assert_eq!(fail.to_string(), "--on-ask wait needs --detach");
+}
+
+#[test]
 fn approve_takes_a_policy_and_nothing_else() {
     let Command::Run(args) = parse_args(&["run", "--approve", "always", "x"]).unwrap() else {
         panic!("a run");

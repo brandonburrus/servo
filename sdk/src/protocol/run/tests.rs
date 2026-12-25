@@ -101,6 +101,7 @@ fn the_end_of_a_run_says_how_it_went() {
 
 #[test]
 fn only_the_spellings_of_the_flag_are_a_choice() {
+    assert_eq!(OnAsk::parse("wait"), Some(OnAsk::Wait));
     assert_eq!(OnAsk::parse("refuse"), Some(OnAsk::Refuse));
     assert_eq!(OnAsk::parse("fail"), Some(OnAsk::Fail));
     assert_eq!(OnAsk::parse("Fail"), None);

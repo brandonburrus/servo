@@ -1389,8 +1389,9 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                 let value = parser.value()?.into_string().ok();
                 let on_ask = value.as_deref().and_then(OnAsk::parse).ok_or_else(|| {
                     Fail::new(
-                        "--on-ask takes refuse or fail",
-                        "refuse lets the model go on without the command, and fail ends the run",
+                        "--on-ask takes refuse, fail, or wait",
+                        "refuse lets the model go on without the command, fail ends the run, and \
+                         wait keeps a run with --detach waiting for you",
                     )
                 })?;
                 args.on_ask = Some(on_ask);
@@ -1464,6 +1465,12 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         return Err(Fail::new(
             "--no-session cannot be used with --detach",
             "the session is where the answer is read later; drop one of the two",
+        ));
+    }
+    if args.on_ask == Some(OnAsk::Wait) && !args.detach {
+        return Err(Fail::new(
+            "--on-ask wait needs --detach",
+            "nobody could ever answer here; add --detach, or use --on-ask refuse",
         ));
     }
     if args.no_session && args.name.is_some() {
@@ -2838,7 +2845,10 @@ Options:
                         session that started it is still stored)
   -d, --detach          Print the ID of the session and return once the run has
                         begun. It goes on by itself: `servo session wait` waits
-                        for its answer, and `servo session stop` ends it
+                        for its answer, and `servo session stop` ends it. What
+                        it asks waits for you for as long as
+                        session.on_ask_detached says, and with `--on-ask wait`
+                        for as long as it takes
       --name <name>     Call the session this in place of a generated title. With
                         --resume it renames the session
       --no-session      Delete the session and those of its agents when the run

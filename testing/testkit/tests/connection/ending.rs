@@ -220,7 +220,7 @@ async fn the_last_turn_is_refused_what_it_asks() {
     assert!(!host.made("waiting") && !host.made("later"));
     let told = format!("{:?}", host.model.seen.lock().unwrap()[2].messages);
     assert_eq!(
-        told.matches("nobody is there to answer").count(),
+        told.matches("nobody is there to give it").count(),
         2,
         "{told}"
     );

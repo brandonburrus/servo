@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use serde_json::json;
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ConfiguredHook, Event, EventPayload, HookOutcome,
-    RegisteredHook, Result as PluginResult, SessionCtx, SessionId,
+    ApprovalPolicy, ApprovalReport, ConfiguredHook, Event, EventPayload, HookOutcome, OnAsk,
+    RegisteredHook, Result as PluginResult, RunTerms, SessionCtx, SessionId,
 };
 
 use super::*;
@@ -230,7 +230,8 @@ fn fixed(plugin: &str, point: HookPoint, outcome: HookOutcome) -> RegisteredHook
 #[tokio::test]
 async fn during_a_run_a_form_is_declined_though_there_is_an_owner() {
     let harness = harness(true, Vec::new());
-    harness.requests.leave_unattended(true);
+    let terms = RunTerms::default().with_on_ask(Some(OnAsk::Refuse));
+    harness.requests.hold_to(&terms);
     let form = form_request(json!({
         "type": "object",
         "properties": { "name": { "type": "string" } }

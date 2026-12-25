@@ -3210,6 +3210,11 @@
       "description": "What becomes of a question when nobody is there to answer it.",
       "oneOf": [
         {
+          "description": "It waits for somebody to come and answer it.",
+          "type": "string",
+          "const": "wait"
+        },
+        {
           "description": "It is refused, and the model goes on without what it asked for.",
           "type": "string",
           "const": "refuse"

@@ -376,7 +376,9 @@ async fn a_run_is_answered_by_its_policy() {
         let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
         let mut session = session(&executor, &keeps, GUARDED, true, policy);
         session
-            .hold_to(crate::HeldRun::new(RunTerms::default()))
+            .hold_to(crate::HeldRun::new(
+                RunTerms::default().with_approve(Some(policy)),
+            ))
             .expect("held");
         run(&mut session).await;
         assert_eq!(keeps.resolutions(), vec![(decision, ApprovalBy::Policy)]);

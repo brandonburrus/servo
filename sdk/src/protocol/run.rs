@@ -11,6 +11,8 @@ use super::{ApprovalPolicy, SpendLimits};
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum OnAsk {
+    /// It waits for somebody to come and answer it.
+    Wait,
     /// It is refused, and the model goes on without what it asked for.
     Refuse,
     /// It ends the run.
@@ -22,6 +24,7 @@ impl OnAsk {
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
+            "wait" => Some(Self::Wait),
             "refuse" => Some(Self::Refuse),
             "fail" => Some(Self::Fail),
             _ => None,

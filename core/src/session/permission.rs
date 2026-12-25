@@ -321,7 +321,12 @@ impl Gate {
             ),
         };
         desk.owner.forget_permission(&permission_id);
-        let unattended = matches!(answered, Answered::Unattended);
+        let by = match &answered {
+            // What the owner wants done when they are not there, and not a no of theirs. So a
+            // job may ask again, because somebody can be there by then.
+            Answered::Unattended => ApprovalBy::Policy,
+            _ => by,
+        };
         let answer = match answered {
             Answered::With(answer) => {
                 let reason = match &answer {
@@ -333,8 +338,6 @@ impl Gate {
             }
             Answered::Unattended => {
                 let answer = PermissionAnswer::deny(Some(Nobody::WHY.to_owned()));
-                // What the owner wants done when they are not there, and not a no of theirs.
-                let by = ApprovalBy::Policy;
                 desk.record(&permission_id, &answer, by, Some(Nobody::WHY));
                 answer
             }
@@ -360,12 +363,7 @@ impl Gate {
         }
         match answer {
             PermissionAnswer::Deny { reason, .. } => {
-                let refusal = self.refused(&asked, by, reason.as_deref());
-                Settled::Refused(Refusal {
-                    // A job may ask again, because somebody can be there by then.
-                    by_owner: refusal.by_owner && !unattended,
-                    ..refusal
-                })
+                Settled::Refused(self.refused(&asked, by, reason.as_deref()))
             }
             _ if !kept => Settled::Cancelled,
             _ => Settled::Runs(Permitted {
@@ -542,10 +540,12 @@ impl Gate {
                     .first()
                     .map(|item| format!(" ({})", because(&item.cause)))
                     .unwrap_or_default();
-                format!(
-                    "{what} needs the owner's permission{cause}, and nobody can give it in this \
-                     session"
-                )
+                // Somebody could have come for one that waited, which has a reason.
+                let nobody = match reason {
+                    Some(_) => "nobody is there to give it",
+                    None => "nobody can give it in this session",
+                };
+                format!("{what} needs the owner's permission{cause}, and {nobody}")
             }
         };
         Refusal {

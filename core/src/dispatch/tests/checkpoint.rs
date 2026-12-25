@@ -474,7 +474,8 @@ async fn a_job_is_asked_for_again_when_nobody_was_there() {
     let refused = ran.expect("nobody is waited for");
     assert_eq!(
         refused.expect_err("refused"),
-        "the owner refused `tool act`: nobody is there to answer. Nothing on the line ran"
+        "`tool act` needs the owner's permission (permission mode manual), and nobody is there \
+         to give it. Nothing on the line ran"
     );
 
     there.send_modify(|now| now.surfaces = 1);

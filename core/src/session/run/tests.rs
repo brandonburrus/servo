@@ -126,7 +126,7 @@ fn asks_the_owner(top: &Top) -> bool {
 async fn a_run_is_over_when_its_session_is_first_finished() {
     let top = running(RunTerms::default()).await;
     assert!(!top.session.standing().finished, "it has yet to begin");
-    assert!(!asks_the_owner(&top));
+    assert!(asks_the_owner(&top), "they can come and answer");
 
     say(&top, "one").await;
 
@@ -336,8 +336,7 @@ async fn a_crash_keeps_the_terms_and_what_was_spent() {
     assert_eq!(turns(&top).pop().expect("a turn").1, TurnReason::Completed);
 }
 
-/// Somebody opened it, so they are asked, unless the run said otherwise. As long as nobody
-/// goes on with the run it stays open.
+/// As long as nobody goes on with the run it stays open.
 #[tokio::test]
 async fn a_run_nobody_went_on_with_stays_open() {
     let top = running(RunTerms::default()).await;

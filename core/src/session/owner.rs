@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
-    OwnerNeed, PermissionAnswer, PermissionId, PermissionItem, PermissionPattern, QuestionId,
-    QuestionOutcome, QuestionReply, Result, display_safe,
+    OnAsk, OwnerNeed, PermissionAnswer, PermissionId, PermissionItem, PermissionPattern,
+    QuestionId, QuestionOutcome, QuestionReply, Result, RunTerms, display_safe,
 };
 use tokio::sync::oneshot;
 
@@ -112,12 +112,19 @@ pub(crate) struct Given {
     pub(crate) entries: Option<oneshot::Receiver<()>>,
 }
 
+/// What the run at work says of questions, which goes before the user's config.
+#[derive(Clone, Copy, Debug, Default)]
+struct RunSays {
+    on_ask: Option<OnAsk>,
+    /// Whether it has answered already what a command wants past the sandbox.
+    approves: bool,
+}
+
 /// The requests a session is waiting on, shared with the handle that answers
 /// them and with the dispatcher that creates per-call question hosts.
 pub(crate) struct OwnerRequests {
     report: Mutex<ApprovalReport>,
-    /// Whether a run goes on without its owner, who could be asked otherwise.
-    unattended: AtomicBool,
+    run: Mutex<RunSays>,
     approvals: Mutex<HashMap<ApprovalId, PendingApproval>>,
     permissions: Mutex<HashMap<PermissionId, PendingPermission>>,
     questions: Mutex<HashMap<QuestionId, PendingQuestion>>,
@@ -162,7 +169,7 @@ impl OwnerRequests {
     pub(crate) fn new(report: ApprovalReport) -> Self {
         Self {
             report: Mutex::new(report),
-            unattended: AtomicBool::new(false),
+            run: Mutex::default(),
             approvals: Mutex::default(),
             permissions: Mutex::default(),
             questions: Mutex::default(),
@@ -208,14 +215,32 @@ impl OwnerRequests {
         *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
     }
 
-    /// Say whether questions are answered as if nobody were there.
-    pub(crate) fn leave_unattended(&self, unattended: bool) {
-        self.unattended.store(unattended, Ordering::SeqCst);
+    /// Have what `terms` say of questions go before the user's config. Terms that say
+    /// nothing give that its say back.
+    pub(crate) fn hold_to(&self, terms: &RunTerms) {
+        *self.run.lock().unwrap_or_else(PoisonError::into_inner) = RunSays {
+            on_ask: terms.on_ask,
+            approves: terms.approve.is_some(),
+        };
     }
 
-    /// Whether somebody answers a question that is asked now.
+    fn run_says(&self) -> RunSays {
+        *self.run.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the run at work has no question wait for anybody.
+    fn never_waits(&self) -> bool {
+        !matches!(self.run_says().on_ask, None | Some(OnAsk::Wait))
+    }
+
+    /// Whether a command that wants past the sandbox waits for somebody to allow it.
+    pub(crate) fn asks_about_sandbox(&self) -> bool {
+        self.asks_now() && !self.run_says().approves
+    }
+
+    /// Whether a question that is asked now waits for somebody to answer it.
     pub(crate) fn asks_now(&self) -> bool {
-        self.report().asks && !self.unattended.load(Ordering::SeqCst)
+        self.report().asks && !self.never_waits()
     }
 
     /// Have the owner told through `attention` that something waits for them.
@@ -417,7 +442,7 @@ impl OwnerRequests {
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(oneshot::Receiver<Answer<QuestionReply>>, QuestionAttempt)> {
-        if self.unattended.load(Ordering::SeqCst) {
+        if self.never_waits() {
             return Err(Error::Invalid(
                 "nobody is there to answer a question during this run".to_owned(),
             ));

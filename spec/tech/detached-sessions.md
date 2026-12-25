@@ -274,8 +274,8 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
   the log until the next turn after it is over. Its time goes on meanwhile.
 - **What is said when such a session is opened again** stands in for what the run has of the same kind: a
   limit, a schema, `--approve`, or `--on-ask`.
-- **Questions follow `session.on_ask_detached`**, because the owner can attach. `--on-ask` gains
-  the value `wait` and overrides it. With `refuse` or `fail`, no question waits, sandbox reruns
+- **Questions follow `session.on_ask_detached`**, because the owner can attach. `--on-ask`
+  overrides it, and has the value `wait` for that. With `refuse` or `fail`, no question waits, sandbox reruns
   included. `--approve` answers those first, as today.
 
 ## Waiting from a script

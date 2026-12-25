@@ -401,9 +401,8 @@ async fn a_run_told_to_ends_at_the_first_question_nobody_answers() {
 
 /// The owner of the session can be asked as soon as the run is over.
 #[tokio::test]
-async fn a_run_asks_nobody_until_it_is_over() {
+async fn a_run_that_waits_for_nobody_asks_nobody_until_it_is_over() {
     for (on_ask, ends) in [
-        (None, TurnReason::Completed),
         (Some(OnAsk::Refuse), TurnReason::Completed),
         (Some(OnAsk::Fail), TurnReason::Stopped),
     ] {

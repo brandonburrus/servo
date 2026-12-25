@@ -4,7 +4,7 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{ApprovalId, OwnerNeed, PermissionId, QuestionId};
+use servo_agent_sdk::{ApprovalId, OnAsk, OwnerNeed, PermissionId, QuestionId};
 use tokio::sync::oneshot::error::RecvError;
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
@@ -104,6 +104,9 @@ impl OwnerRequests {
     /// How long a question may wait while nobody is there, if there is an end to that. This
     /// decides it for every kind of question, once each time the last terminal goes.
     async fn patience(&self, watched: &Watched) -> Option<Duration> {
+        if self.run_says().on_ask == Some(OnAsk::Wait) {
+            return None;
+        }
         let wanted = Arc::clone(&watched.on_ask_detached);
         let wanted = tokio::task::spawn_blocking(move || wanted()).await;
         match wanted.unwrap_or_default() {
