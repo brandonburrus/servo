@@ -65,6 +65,9 @@ const STAGED_MOST: usize = 128 * 1024 * 1024;
 const STATE_EVERY: Duration = Duration::from_millis(100);
 /// How long a client has to say hello, and to take what it is still owed at the end.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How long a slash command may go on after its session has ended, which one that removes a
+/// large folder does. One that hangs must not keep the process for good.
+const COMMAND_PATIENCE: Duration = Duration::from_secs(5 * 60);
 /// How many clients one host serves at once.
 const CLIENTS_MOST: usize = 64;
 /// How many calls of one client may wait for their answers.
@@ -322,6 +325,11 @@ impl Listener {
                 Some(_) = clients.join_next(), if !clients.is_empty() => {}
             }
         }
+        // The process ends after this, and would leave what a command does half done. Its
+        // client may be gone already.
+        let mut commands = shared.register.follow();
+        let _ = tokio::time::timeout(COMMAND_PATIENCE, commands.wait_for(|now| now.commands == 0))
+            .await;
         let gone = async { while clients.join_next().await.is_some() {} };
         tokio::select! {
             () = gone => {}
@@ -580,13 +588,23 @@ impl Served {
 
     /// The session has ended: answer what is still being asked, and say so.
     ///
-    /// Whatever is slow about that shares one deadline. All clients together are waited for
-    /// only so long, and one that has not been told by then takes its host for lost.
+    /// Whatever is slow about that shares one deadline, once a command that the client runs is
+    /// over. All clients together are waited for only so long, and one that has not been told by
+    /// then takes its host for lost.
     async fn ended(&mut self) -> Left {
-        let by = tokio::time::Instant::now() + PATIENCE;
         self.closing = true;
         // A command that waits for the person would hold up its own ending.
         self.link.close();
+        // One that ends the session has the rest of its work to do, and to report.
+        let _ = tokio::time::timeout(COMMAND_PATIENCE, async {
+            while self.slash.is_some()
+                && let Some(done) = self.calls.next().await
+            {
+                let _ = self.finish(done);
+            }
+        })
+        .await;
+        let by = tokio::time::Instant::now() + PATIENCE;
         let shared = Arc::clone(&self.shared);
         let answered = async {
             while let Some(done) = self.calls.next().await {

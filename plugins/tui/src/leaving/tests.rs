@@ -171,3 +171,43 @@ fn counting_again_says_whether_the_words_changed() {
     assert!(leaving.recount(Going { agents: 1, ..TURN }));
     assert_eq!(leaving.question.question, "Still running: 1 turn, 1 agent");
 }
+
+fn left(going: Going, title: Option<&str>, resting: bool, named: bool) -> Option<String> {
+    going.left(&SessionId::new("ses_1"), title, resting, named)
+}
+
+#[test]
+fn a_session_that_is_left_is_said_to_go_on_with_what_it_does() {
+    let going = Going {
+        turns: 1,
+        commands: 1,
+        agents: 2,
+        jobs: 1,
+    };
+    assert_eq!(
+        left(going, Some("Rate limiter"), false, false).as_deref(),
+        Some(
+            "Rate limiter goes on: 1 turn, 1 command, 2 agents, 1 job. /resume ses_1 goes back \
+             to it."
+        )
+    );
+    // The command has said the rest.
+    assert_eq!(
+        left(going, None, false, true).as_deref(),
+        Some("The previous session goes on: 1 turn, 1 command, 2 agents, 1 job.")
+    );
+}
+
+#[test]
+fn a_session_left_with_nothing_to_count_is_not_said_to_rest() {
+    let nothing = Going::default();
+    assert_eq!(
+        left(nothing, Some("Rate limiter"), false, true).as_deref(),
+        Some("Rate limiter is not done yet.")
+    );
+    assert_eq!(
+        left(nothing, Some("Rate limiter"), true, false).as_deref(),
+        Some("The previous session is ses_1; /resume ses_1 opens it again.")
+    );
+    assert_eq!(left(nothing, Some("Rate limiter"), true, true), None);
+}

@@ -198,7 +198,9 @@ impl Sessions for Hosted {
     async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
         let remote = self.remote(&session)?;
         if reason == EndReason::Completed {
-            return within(LETS_GO, &remote, "answer", remote.leave()).await;
+            let left = within(LETS_GO, &remote, "answer", remote.leave()).await;
+            self.leave_removed_folder();
+            return left;
         }
         let manager = Arc::clone(&self.manager);
         let wanted = tokio::task::spawn_blocking(move || manager.on_disconnect()).await;

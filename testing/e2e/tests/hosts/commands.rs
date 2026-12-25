@@ -8,6 +8,7 @@ use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::ToolCall;
 
+use super::switching::both;
 use super::terminal::Terminal;
 use super::*;
 
@@ -27,7 +28,7 @@ fn runs_command(command: &str) -> Reply {
 /// A command in the host opens another session, which gets a host of its own, and reports
 /// after that.
 #[test]
-fn a_fork_has_a_host_of_its_own_and_ends_that_of_the_session_it_was_made_from() {
+fn a_fork_has_a_host_of_its_own_beside_that_of_the_session_it_was_made_from() {
     let home = Home::new();
     let mock = Mock::start(vec![
         says("The first answer."),
@@ -46,9 +47,8 @@ fn a_fork_has_a_host_of_its_own_and_ends_that_of_the_session_it_was_made_from() 
 
     terminal.type_at("/fork 1\r");
     terminal.wait_for("at turn 1 into");
-    eventually("the first host ended", || !runs(source.pid));
-    let fork = home.host();
-    assert_ne!(fork.session, source.session);
+    let (from, fork) = both(&home, &source);
+    assert_eq!(from.pid, source.pid, "nothing ended it");
     terminal.type_at("say it another way\r");
     terminal.wait_for("The answer of the fork.");
     terminal.wait_until_idle();
@@ -57,6 +57,9 @@ fn a_fork_has_a_host_of_its_own_and_ends_that_of_the_session_it_was_made_from() 
     assert!(!asked.contains("The second answer."), "{asked}");
     terminal.type_at("/quit\r");
     assert_eq!(terminal.wait_for_exit(), 0, "{}", terminal.last_words());
+    eventually("the fork ended", || !runs(fork.pid));
+    assert_eq!(home.host().pid, source.pid);
+    home.stop_all();
     eventually("nothing is left", || home.nothing_runs());
 }
 
@@ -171,12 +174,12 @@ fn what_a_plugin_draws_around_the_prompt_is_the_hosts_and_there_once() {
 
     // Another session is another process, and so is what it draws.
     terminal.type_at("/new\r");
-    eventually("the first host ended", || !runs(host.pid));
-    let next = home.host();
+    let (_, next) = both(&home, &host);
     terminal.wait_for(&format!("status of {}", next.pid));
     terminal.wait_for(&format!("drawn by {}", next.pid));
     let shown = terminal.text();
     assert_eq!(shown.matches("drawn by").count(), 1, "{shown}");
     terminal.type_at("/quit\r");
     assert_eq!(terminal.wait_for_exit(), 0, "{}", terminal.last_words());
+    home.stop_all();
 }

@@ -73,6 +73,14 @@ servo session stop <id>... | --all
   seconds. A line that still waits in the terminal is kept in its input history, and the way out says so.
   A session that runs in the terminal's own process says that it cannot be left running, and `/help` and
   completion leave the command out there.
+- **Another session in the same terminal**, which `/new`, `/resume`, `/fork`, and `/worktree new` open, leaves the
+  one on screen as `/detach` does, without a question and also during a turn. The new one says in a line what
+  was left: `Rate limiter goes on: 1 turn, 1 job. /resume <id> goes back to it.`, or `Rate limiter is not done
+  yet.` when there is nothing to count. One at rest is `The previous session is <id>; /resume <id> opens it
+  again.` The way back is left out when the command said it. One that was never
+  [used](#what-counts-as-running) ends and is not named.
+- **`/worktree rm`** of the worktree the session works in is the one switch that ends the session. It
+  removes the folder and says so in the session it opened.
 - **`servo session resume`**, or `servo -r` for short, joins a session that is running and opens one that is
   saved, so nobody has to know which state it is in. Without an ID it takes the running session of this
   [checkout](starting-sessions.md#which-session-is-taken-without-an-id), asks when there are several, and falls
@@ -156,6 +164,9 @@ client never comes, because its start was killed, ends after a minute.
 Ending is safe against a client that arrives at that moment: the host stops accepting, looks once more
 for a connection or a queued message, and only then marks its file `ending` and goes. A client that is
 turned away waits for it to be gone and starts a new host.
+
+A slash command can go on after it ended its session, as `/worktree rm` does while it removes a large folder. The
+host waits for it and passes on what it reports, for 5 minutes at most, so one that hangs does not keep it.
 
 `SIGTERM`, `SIGHUP`, and `SIGINT` end a host as `servo session stop` does, and so does a shutdown of the system.
 

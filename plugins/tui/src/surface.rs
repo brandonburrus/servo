@@ -613,13 +613,14 @@ impl Shared {
         self.warned.swap(false, Ordering::AcqRel)
     }
 
-    /// Close a session a command opened that will never be shown.
+    /// Put away a session a command opened that will never be shown. What it does may be
+    /// older than its opening, so it goes on where it can.
     pub(crate) async fn discard(&self, session: Arc<dyn SessionHandle>) {
-        let closed = self
-            .host
-            .sessions()
-            .close(session, EndReason::Completed)
-            .await;
+        let sessions = self.host.sessions();
+        let closed = match session.activity().surfaces {
+            Some(_) => sessions.leave(session, EndReason::Completed).await,
+            None => sessions.close(session, EndReason::Completed).await,
+        };
         if let Err(error) = closed {
             let hint = crate::error_hint::hint(
                 &error,

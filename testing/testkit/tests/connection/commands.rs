@@ -104,3 +104,74 @@ async fn a_command_whose_client_left_goes_on_and_is_counted_until_it_ends() {
     late.until(|told| Surface::phase(told) == Some(Phase::Working))
         .await;
 }
+
+/// As long as it takes git to remove a folder with much in it.
+const LONG: Duration = Duration::from_secs(60);
+
+/// A command that ends its session, as `/worktree rm` does, takes `long`, and says so.
+fn removing(long: Duration) -> Doing {
+    Doing::new(move |services, session| {
+        Box::pin(async move {
+            services
+                .sessions()
+                .close(session, EndReason::Completed)
+                .await?;
+            tokio::time::sleep(long).await;
+            services.notice(NoticeKind::Feedback, "Removed");
+            Ok(())
+        })
+    })
+}
+
+/// A host whose session `command` ends, and that serves its socket to the end.
+async fn listening(command: Doing) -> (Host, Surface, JoinHandle<()>) {
+    let host = Host::doing(command);
+    let (_, socket) = socket_in_home();
+    let listener = host.server.listen(&socket).expect("it listens");
+    let surface = host.join().await;
+    surface.open().await;
+    (host, surface, tokio::spawn(listener.serve()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_reports_however_long_it_works_after_its_session_ended() {
+    let (_host, mut surface, serving) = listening(removing(LONG)).await;
+    let ended = surface.run();
+    let said = loop {
+        let said = tokio::time::timeout(LONG * 2, surface.from_host.next()).await;
+        match said.expect("it is told in time") {
+            Some(HostSaid::Print(print)) => break print,
+            Some(_) => {}
+            None => panic!("the host went before it was done"),
+        }
+    };
+    assert_eq!(said.text, "Removed");
+    assert_eq!(ended.await.unwrap(), Ok(SlashOutcome::Done));
+    assert_eq!(surface.left.await.unwrap(), Left::Ended);
+    serving.await.expect("the host is done then");
+}
+
+/// Its process ends with the host, and what it was about would be left half done.
+#[tokio::test(start_paused = true)]
+async fn a_host_waits_for_a_command_whose_client_left() {
+    let (host, surface, serving) = listening(removing(LONG)).await;
+    let _ended = surface.run();
+    let mut told = host.server.attendance();
+    drop(told.wait_for(|now| now.commands == 1).await);
+    drop(surface);
+    tokio::time::sleep(LONG / 2).await;
+    assert!(host.session.activity().ended);
+    assert!(!serving.is_finished(), "the command is still at work");
+    serving.await.expect("it is over then");
+    assert_eq!(host.server.attendance().borrow().commands, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_that_hangs_does_not_keep_the_host() {
+    let (_host, surface, serving) = listening(removing(LONG * 60)).await;
+    let ended = surface.run();
+    let done = tokio::time::timeout(LONG * 10, serving).await;
+    done.expect("it gives up").expect("it does not fail");
+    assert_eq!(surface.left.await.unwrap(), Left::Ended);
+    assert!(ended.await.unwrap().is_err(), "nobody can say how it went");
+}

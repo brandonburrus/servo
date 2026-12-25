@@ -341,7 +341,11 @@ impl RemoteSession {
             return Ok(());
         }
         self.slash.leaves();
-        self.client.call(Leave::default()).await?;
+        let left = self.client.call(Leave::default()).await;
+        if left.is_err() && self.client.is_lost() {
+            return Ok(());
+        }
+        left?;
         let _ = self.goes_on.set(true);
         Ok(())
     }

@@ -32,7 +32,7 @@ impl SlashCommand for Fork {
          - With a number, on that turn, counting from 1\n\
          - A change made after that turn and before the next message comes along, such as a model switch or a compaction\n\
          - This session is unchanged, and `/resume` with its id returns to it\n\
-         - Refused while a turn is running"
+         - Refused while a turn is running that the switch would end"
     }
 
     async fn run(
@@ -53,9 +53,10 @@ impl SlashCommand for Fork {
                 }
             },
         };
-        // Switching to the fork closes this session, and closing it mid-turn
-        // would interrupt the turn; the person decides that with Esc.
-        if running(&*session).await {
+        // Switching to the fork closes a session that cannot go on by itself, and closing it
+        // mid-turn would interrupt the turn; the person decides that with Esc.
+        let ends = session.activity().surfaces.is_none();
+        if ends && running(&*session).await {
             services.notice(
                 NoticeKind::Feedback,
                 "This session is running a turn; interrupt it with Esc, then fork",

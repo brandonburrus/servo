@@ -2735,6 +2735,20 @@ async fn a_second_switch_closes_the_session_the_first_one_opened() {
     assert!(shared.take_switch().is_some());
 }
 
+/// It may have been at work before the command opened it, and nobody asked to end it.
+#[tokio::test]
+async fn a_session_nobody_will_see_goes_on_where_it_can() {
+    let manager = Arc::new(Where::default());
+    let session = crate::agents::fake::FakeTree::of([]);
+    session.in_its_own_process(2, false);
+    surface(&manager, None).discard(session).await;
+
+    let left = manager.left.lock().expect("the record is not poisoned");
+    assert_eq!(*left, [EndReason::Completed]);
+    let closed = manager.closed.lock().expect("the record is not poisoned");
+    assert!(closed.is_empty(), "{closed:?}");
+}
+
 /// A manager that creates a worktree off the async thread cannot be stopped
 /// half way, so a cancel key is not taken while a session is being opened.
 #[tokio::test]

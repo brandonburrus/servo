@@ -34,6 +34,9 @@ gotcha there unless it spans files.
 - **The session can end before the surface does.** A command closes it before it shows
   the next, so a stream that is over (`Attended::over`) ends the loop only when no
   command runs, and is never polled again.
+- **A switch closes a session that ends with this process and leaves any other.** What
+  is said of one that is left is counted before the switch (`left_behind` in
+  `frontend/placing.rs`), so a command says nothing of it: it cannot know.
 - **A session can also go on somewhere else**, when another terminal sent its first message.
   So a stream that is over is asked about once, with the call that places a session
   (`Attended::follows`): it says where to go, that there is nowhere to go, or fails, and that

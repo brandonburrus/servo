@@ -239,6 +239,11 @@ impl FakeTree {
         *lock(&self.hosted) = Some((surfaces, standing));
     }
 
+    /// The same for one that was opened, and that nothing was done in.
+    pub(crate) fn in_its_own_process_unused(&self) {
+        *lock(&self.hosted) = Some((1, Standing::default().with_empty(true)));
+    }
+
     pub(crate) fn of(agents: impl IntoIterator<Item = AgentInfo>) -> Arc<Self> {
         let tree = Self {
             agents: Mutex::default(),

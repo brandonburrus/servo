@@ -860,7 +860,7 @@ impl SlashCommand for New {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        // Asked before the switch, because the session is closed by it. One that
+        // Asked before the switch, because the session is put away by it. One that
         // committed nothing has no log to come back to, and is not named: a session
         // that only ran commands for the person committed those.
         let watched = session.watch(WatchFrom::Newest(1)).await;
@@ -873,7 +873,10 @@ impl SlashCommand for New {
         services
             .switch_to(SwitchTo::New(NewSession::default().with_cwd(dir)))
             .await?;
-        if let Some(id) = previous {
+        // One that goes on without this surface is named with what goes on in it, and that is
+        // looked up when it is left.
+        let stays = session.activity().surfaces.is_some();
+        if let Some(id) = previous.filter(|_| !stays) {
             services.notice(
                 NoticeKind::Feedback,
                 &format!("The previous session is {id}; /resume {id} opens it again."),

@@ -18,6 +18,7 @@ mod resuming;
 mod sending;
 mod stopping;
 mod surviving;
+mod switching;
 mod terminal;
 mod waiting;
 

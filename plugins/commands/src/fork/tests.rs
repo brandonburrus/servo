@@ -36,6 +36,21 @@ async fn a_fork_is_made_opened_and_shown() {
     );
 }
 
+/// Its turn goes on without the surface, which only looks at the copy.
+#[tokio::test]
+async fn a_session_in_a_process_of_its_own_is_forked_during_a_turn() {
+    let manager = Arc::new(Manager::opening(&[]));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+    command
+        .run("", &surface, Fake::in_a_later_turn(true))
+        .await
+        .expect("a fork is not an error");
+    assert_eq!(manager.forked(), vec![ForkOpts::new("fake")]);
+    assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+}
+
 /// A turn named on the line is the turn the fork ends on, and a turn that
 /// did not simply complete is said to have ended the way it did.
 #[tokio::test]
@@ -68,14 +83,20 @@ async fn a_fork_that_cannot_be_made_here_says_why() {
     let commands = builtins();
     let command = named(&commands, "fork").expect("`/fork` is a command");
     let usage = "/fork takes a turn counted from 1, or nothing for the latest finished turn";
-    let cases: [(&str, Arc<Fake>, &str); 4] = [
+    let first_turn = Arc::into_inner(Fake::mid_turn()).expect("nobody else has it");
+    let first_turn = Arc::new(Fake {
+        surfaces: Some(1),
+        ..first_turn
+    });
+    let cases: [(&str, Arc<Fake>, &str); 5] = [
         ("two", Fake::worked(), usage),
         ("0", Fake::worked(), usage),
         (
             "",
-            Fake::mid_turn(),
+            Fake::in_a_later_turn(false),
             "This session is running a turn; interrupt it with Esc, then fork",
         ),
+        ("", first_turn, "This session has no finished turn to fork"),
         (
             "",
             Fake::ready(),

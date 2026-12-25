@@ -57,7 +57,7 @@ each surface does is in `spec/tech/surfaces.md`.
   host that has ended is not an answer: look again, and join or start the next one.
 - **A host stands in its session's folder, a terminal where it was started.** So what a
   command in a host does to its process's folder says nothing about the terminal's, which
-  `Hosted::close` moves out of one that is gone.
+  `Hosted::close` and `Hosted::leave` move out of one that is gone.
 - **A host can have two sessions for a moment** (`src/host/moving.rs`), when the first message
   gets a worktree. The new one is published before anybody hears of it, and the main loop
   goes on with `Serving::next` only once the first is closed. All that a session is served
