@@ -9,6 +9,16 @@ struct Below {
     unsaved: Option<SessionId>,
 }
 
+/// The folder of the session `events` record: where the last move put it, else
+/// where it was made.
+pub(crate) fn folder_of(events: &[Event]) -> Option<String> {
+    events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::SessionMoved { to, .. } => Some(to.clone()),
+        EventPayload::SessionCreated { cwd, .. } => Some(cwd.clone()),
+        _ => None,
+    })
+}
+
 impl SessionStore {
     /// Copy `source` up to the end of a finished turn into a new session.
     ///
@@ -274,6 +284,12 @@ impl SessionStore {
             rewritten.push(changed);
             copied.push(event);
         }
+        // A fork works in the folder its source has now, also one made at a turn
+        // from before a move, and records it so that its model is told.
+        let moved = match (folder_of(kept), folder_of(&read.events)) {
+            (Some(then), Some(now)) if then != now => Some((then, now)),
+            _ => None,
+        };
         // A fork is a session of its own: a question still pending in the source
         // cannot be answered in the child, so close it as cancelled there.
         let raw_count = copied.len();
@@ -284,6 +300,18 @@ impl SessionStore {
             .find_map(Event::ts)
             .map(str::to_owned)
             .unwrap_or_default();
+        if let Some((then, now)) = moved {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::SessionMoved {
+                    from: then,
+                    to: now,
+                },
+            ));
+            rewritten.push(true);
+        }
         for question_id in pending_questions {
             seq += 1;
             copied.push(Event::committed(

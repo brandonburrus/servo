@@ -103,8 +103,23 @@ fails. Where no sandbox can, such as on Linux, Servo refuses to start the agent.
 To start it anyway, set `agents.allow_unenforced_read_only` to `true` in your own
 config. The agent is then asked not to write, and nothing stops it if it does.
 
-A read-only agent can use a tool from an [MCP server](/docs/customize/mcp/) only when
-the server marks that tool as read-only. It cannot have a worktree.
+A read-only agent cannot have a worktree. It can use a tool from an
+[MCP server](/docs/customize/mcp/) when the server marks that tool as read-only. Many
+servers mark nothing. If you know that a tool only reads, name the server and the tool
+in your own config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "mcp-github search_issues": "allow"
+    }
+  }
+}
+```
+
+An entry for the whole server, such as `"mcp-github"`, does not do this. A tool that the
+server marks as changing things stays closed to read-only agents.
 
 ## Reuse a setup
 
@@ -129,6 +144,16 @@ You can also cap a single agent. This one stops once it has spent two dollars:
 <Prompt>
   /agents start --max-cost 2 Look for unused code in src/
 </Prompt>
+
+To give agents a default cap, set `agents.limits`. It takes `requests`,
+`tokens`, and `cost` in US dollars, and applies wherever an agent has no limit
+of that kind:
+
+```jsonc title="~/.servo/config.json"
+{
+  "agents": { "limits": { "cost": 2 } }
+}
+```
 
 Two settings control how many agents there can be:
 

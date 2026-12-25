@@ -126,8 +126,8 @@ A `-c` override on the command line is the nearest layer of all, in user scope w
 the source `-c`: it wins whole for a name it defines, so it must give a complete
 server entry rather than one field of an existing one.
 
-The plugin reads each layer through `PluginConfig::layers()` rather than the
-merged settings, because core merges objects key by key and a merge would build a
+The plugin reads each layer through `PluginConfig::extension::<Vec<SettingsLayer>>()`
+rather than the merged settings, because core merges objects key by key and a merge would build a
 server neither file wrote.
 
 ## The `mcp-<server>` command
@@ -163,10 +163,13 @@ access to its project ([read-only agents](subagents.md#read-only-agents)) the to
 tags decide. Before a call Servo asks the server for its tools again, because a server
 need not say that a tag changed, and calls the tool on the connection that listed it. If that
 one has closed since, nothing is called. The tool runs only when it is tagged
-`readOnlyHint: true` and not `destructiveHint: true`. Any other is refused with exit code
-2, naming the tool and the tag that refused it, or that it has no `readOnlyHint`. The
+`readOnlyHint: true` and not `destructiveHint: true`, or when it has no `readOnlyHint` and an `allow`
+entry of the owner [spells it out](permissions.md#how-a-command-is-decided). Any other is refused with
+exit code 2, naming the tool and the tag that refused it, or the entry that would open it. A tool whose name an
+entry cannot spell out, such as one with a space or a `*`, is refused without that hint. The
 listing and `<tool> --help` still work: the listing asks for the tools again too, and puts
-`[refused]` before the description of each tool that cannot be called.
+`[refused]` before the description of each tool that cannot be called. A tool whose only entry names
+arguments (`mcp-github search_issues --query *`) keeps the mark, since only a call shows whether the entry covers it.
 
 **Tool help.** The tool's title (when set), its full description, and the
 generated property flags with their types and which are required. The input JSON
@@ -200,10 +203,16 @@ it does not repeat the flags.
 
 `structuredContent` prints as pretty JSON, but only when no `text` block was
 printed: servers are asked to mirror structured results as text, and printing
-both would spend the context twice. Servo does not answer MCP input requests or
-poll asynchronous task results. A call whose response requires input fails with
-exit code 1 and names the kinds requested (`sampling`, `elicitation`, `roots`,
-or opaque state); a task response fails with the task id and status. Neither is
+both would spend the context twice. A call whose response requires only
+elicitation is answered: each request goes through
+[MCP elicitation](plugin-system.md#hooks), to a hook, the owner, or the no-owner
+policy, and the call is sent again with the answers and the server's state, for at
+most ten rounds. The time the owner takes does not count against the call's
+timeout. Servo does not answer sampling or roots requests, or poll asynchronous
+task results. A call whose response requires any other input, or still requires
+input after the last round, fails with exit code 1 and names the kinds requested
+(`sampling`, `elicitation`, `roots`, or opaque state); a task response fails with
+the task id and status. Neither is
 retried automatically, and a task may still be running on the server. Any
 response variant other than a completed result, input-required, or task fails as
 unrecognized without repeating the call.
@@ -303,9 +312,10 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
 - **Reconnect.** A connection that is found closed before a request (the process
   exited or the stream ended while idle) is dropped and made again. A start that
   fails in a way worth retrying (a remote server that is not answering yet) is tried
-  again up to three times, after 0.5, 1, and 2 seconds, then fails the request; the
-  next request starts a fresh cycle, so a server that recovers is picked up without a
-  reload. A tool call that has no result after the server's `timeout_s` (120 seconds
+  again up to three times, after 0.5, 1, and 2 seconds, within 75 seconds for the
+  whole attempt, then fails the request. The failure is remembered for 5 seconds, so
+  callers queued behind it fail at once; a request after that starts a fresh cycle,
+  so a server that recovers is picked up without a reload. A tool call that has no result after the server's `timeout_s` (120 seconds
   unless set) or a tool listing after 60 seconds drops the connecting generation and fails with a reconnect hint. A
   request that is in flight when the connection closes or times out is not repeated,
   because a tool call may already have taken effect: it exits 1 and says to run the
@@ -423,6 +433,15 @@ servo mcp approve <name>
 - **`rm`** (aliases `remove`, `delete`) removes the entry from the given scope
   (default `user`); in project scope, from the nearest project file that defines
   it. A name the scope does not define is refused, naming where it is defined.
+- **`enable <name>`** and **`disable <name>`** turn one server off and on. `disable` writes
+  `mcp.servers.<name>.disabled = true` in the given scope (default `user`), and `enable` removes the key. A name that scope
+  does not define exits `2`, naming the file that does. A disabled server registers no command, is not started, probed, or logged in,
+  and still shadows a farther definition of its name. Its login is kept, and so is its approval, since the key is not part of the
+  definition that is approved. `ls` shows it as `disabled`, and `tools` on it exits `1`. It applies to the next session or after `/reload`.
+  In project scope the edit changes the project's content, as `add` and `rm` do, so the project has to be trusted again before
+  anything of it counts, the next `enable` included. The output says so and names `servo trust grant`. When a nearer
+  file's definition of the name is the one in effect, the output says which file that is. `disabled` is a boolean that every kind of
+  server takes, and an older Servo refuses it as an unknown key. `/mcp` has no form of the two.
 - **`login`** runs the OAuth flow for an `http` or `sse` server; it is refused for
   a stdio server.
 - **`approve <name>`** records an exact-definition approval for one project
@@ -447,7 +466,7 @@ since the session started cannot be changed again until then, because `/mcp` rea
 the definitions the session registered with.
 
 **Agent access.** Under `SERVO_BASH`, `servo mcp add`, `rm`, `login`, and
-`approve` (and their help) are refused with exit 2 and omitted from help: adding
+`approve` (and their help), and the planned `enable` and `disable`, are refused with exit 2 and omitted from help: adding
 or approving a server is host code execution outside the sandbox, and login is
 interactive. `servo mcp ls` and `tools` stay available.
 
@@ -481,16 +500,24 @@ person starts from a shell does. The boundary is configuration:
   renames it in can place a `.servo.json` inside it. The `.git` protections share
   the limit. Treat the write protection as defense in depth, not as the boundary.
 
+## Panels of a server
+
+Planned (`F165`): a server can bring pages for its tools ([MCP
+Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)). Today
+the client says nothing about them in its handshake, and reads neither resources nor `_meta`, which this
+needs. How they are shown, and how a call from one is decided, is in
+[canvases](canvases.md#from-an-mcp-server).
+
 ## SDK seams
 
 The plugin uses four additive `servo-agent-sdk` contributions, documented in
 the [plugin system](plugin-system.md):
 
 - `Command::help`, for help computed when asked.
-- `PluginConfig::layers()` (with `ConfigScope` and `SettingsLayer`), each file's
-  own settings with its scope and path.
-- `Registry::secrets()` (a `SecretsHandle`), the build's secret store, readable once
-  registration is over.
+- `PluginConfig::extension::<Vec<SettingsLayer>>()` (with `ConfigScope`), each
+  file's own settings with its scope and path.
+- `HostContext::secrets()` (a `SecretsHandle`), the build's secret store, readable
+  once registration is over.
 - `PluginAdmin::edit_plugin_setting` (with `SettingEdit`), so `/mcp add` and
   `/mcp rm` write config through the host's JSONC writer, which core also exposes as
   `servo_agent_core::edit_plugin_setting` for the CLI.

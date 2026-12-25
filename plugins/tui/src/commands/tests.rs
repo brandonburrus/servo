@@ -622,7 +622,7 @@ impl SessionSurfaces for Manager {}
 
 /// One stored session, as the list sees it.
 /// A session of the directory the tests run in, which `/resume` reads as its own.
-fn meta(id: &str, title: Option<&str>) -> SessionMeta {
+pub(crate) fn meta(id: &str, title: Option<&str>) -> SessionMeta {
     let cwd = std::env::current_dir().expect("the tests run in a directory");
     SessionMeta::new(
         SessionId::new(id),
@@ -4436,14 +4436,14 @@ async fn plugin_refuses_bad_usage_and_an_unknown_plugin() {
 /// A manager over the themes a test lists: it loads a built-in by name, loads a
 /// user theme that has no error as the dark theme with a recognisable accent,
 /// and remembers every config write it is asked to make.
-struct ThemeManager {
+pub(crate) struct ThemeManager {
     list: ThemeList,
     refusal: Option<String>,
     writes: Mutex<Vec<(String, String)>>,
 }
 
 impl ThemeManager {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             list: ThemeList::default().with_entries(
                 Theme::BUILTIN
@@ -5031,4 +5031,69 @@ fn a_help_flag_inside_the_arguments_is_left_to_the_command() {
     assert_eq!(help_path(&docs, "btw", "--helpful"), None);
     assert_eq!(help_path(&docs, "btw", ""), None);
     assert_eq!(help_path(&docs, "nonesuch", "--help"), None);
+}
+
+/// Run the built-in `name` and say whether it was seen to do its work, which is what
+/// lines waiting behind it go on.
+async fn did_its_work(name: &str, args: &str, surface: &Said, session: Arc<Fake>) -> bool {
+    let commands = builtins();
+    let command = named(&commands, name).expect("a built-in");
+    let (ran, seen) = crate::seen::watch(command.run(args, surface, session)).await;
+    ran.expect("none of these is an error");
+    seen.did_its_work()
+}
+
+/// The built-ins whose success is only a word about it say that they did it.
+#[tokio::test]
+async fn a_builtin_that_answers_with_a_word_says_it_did_its_work() {
+    let config = || Said::config(Arc::new(ConfigManager::new()));
+    let unchanged = Said::config(Arc::new(ConfigManager {
+        change: written(ConfigApply::NextSession).with_changed(false),
+        ..ConfigManager::new()
+    }));
+    let renaming = Said::over(Arc::new(Manager::opening(&[])));
+    let levels = || Fake::effort(None, &["low", "medium"]);
+    for (name, args, surface, session) in [
+        ("model", "", Said::new(), Fake::ready()),
+        ("model", "gpt-5", Said::new(), Fake::ready()),
+        ("effort", "", Said::new(), levels()),
+        ("effort", "medium", Said::new(), levels()),
+        ("rename", "parser", renaming, Fake::ready()),
+        ("reload", "", Said::new(), Fake::ready()),
+        ("config", "get model.default", config(), Fake::ready()),
+        (
+            "config",
+            "unset tui.bash_verbosity",
+            unchanged,
+            Fake::ready(),
+        ),
+        ("sandbox", "", Said::new(), Fake::ready()),
+        ("permissions", "", Said::new(), Fake::ready()),
+    ] {
+        assert!(
+            did_its_work(name, args, &surface, session).await,
+            "/{name} {args}: {:?}",
+            surface.said()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_builtin_that_refuses_does_not_say_it_did_its_work() {
+    let levels = || Fake::effort(None, &["low", "medium"]);
+    for (name, args, session) in [
+        ("model", "gpt-5", Fake::mid_turn()),
+        ("effort", "enormous", levels()),
+        ("rename", "", Fake::ready()),
+        ("fork", "zero", Fake::ready()),
+        ("fork", "", Fake::mid_turn()),
+        ("permissions", "revoke", Fake::ready()),
+    ] {
+        let surface = Said::new();
+        assert!(
+            !did_its_work(name, args, &surface, session).await,
+            "/{name} {args}: {:?}",
+            surface.said()
+        );
+    }
 }

@@ -24,6 +24,8 @@ sessions/<ulid>/
   unsaved                # only with `servo run --no-session`: the run's first session id
   blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
   outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
+  outputs/agent-<n>.txt  # an agent's answer too long to show whole
+  tmp/                   # private scratch directory, TMPDIR for bash commands
   run/<pid>-<n>.guard    # process group of a command still running
   jobs/<id>.log          # merged stdout and stderr of a background job
   jobs/run/<id>.guard    # process group of a background job still running
@@ -35,7 +37,7 @@ sessions/<ulid>/
 change. It is derived from the log and rebuilt when lost. The title is the
 latest `session.renamed`, or the first line of the first message when the
 session was never named. A session is dated by the `ts` of its last event, not
-by the cache; a rename is not counted as an event for this. Session directories
+by the cache; a rename and a move are not counted as events for this. Session directories
 are mode `0700` and files `0600`. Each session directory is created exclusively,
 so an id collision is refused rather than adopted. `$SERVO_HOME` belongs on a
 local filesystem with reliable `flock`; network mounts cannot enforce
@@ -137,19 +139,22 @@ intact record from an edited one.
 
   Replay covers the built-in `chat_completions`, `messages`, `responses`,
   `generate_content`, and `interactions` encoders, so a request a plugin's provider encoded is refused. Replay keeps a frozen encoder
-  for each historical version (`1` through `6` for `chat_completions`, `1` for each of
+  for each historical version (`1` through `7` for `chat_completions`, `1` for each of
   the others), so an older request reproduces
   the bytes its version wrote; a version it does not support is refused rather
-  than re-encoded with current rules. In `chat_completions`,
-  version `4` writes the canonical effort
+  than re-encoded with current rules.
+
+  In `chat_completions`, version `4` writes the canonical effort
   overriding `params` and `extra_body` for that key and removes a configured
   `reasoning_effort` when none is asked for. Version `5` refuses a request with
   `n` above 1, and version `6` writes a tool result's text parts as one
-  flattened string, ignoring its error flag. A request written in a non-default
-  dialect (the `developer` system role, another reasoning echo shape, strict
-  tools, or Google's newer form of a structured answer) records it as `dialect`, and the request knobs of a model's
-  `request` object are in `params`, so the replay needs neither your config nor
-  the models.dev cache.
+  flattened string, ignoring its error flag. Version `7` sends what agents
+  answered in the `user` role.
+
+  A request written in a non-default dialect (the `developer` system role,
+  another reasoning echo shape, strict tool schemas, or Google's newer form of a
+  structured answer) records it as `dialect`, and the request knobs of a model's `request` object are in `params`, so the
+  replay needs neither your config nor the models.dev cache.
 
 - `model.response` carries `reply_sha256`, the SHA-256 of the canonical parsed
   reply: the ordered assistant blocks (with any provider metadata), finish

@@ -94,7 +94,9 @@ See [/undo](/reference/slash-commands/undo/) for the list, report, and refusals.
 - A fork starts with no checkpoints from its source. A resumed session keeps its
   own.
 - A session Servo starts to help another session does not keep its own
-  checkpoints. The parent call holds what the helper changed.
+  checkpoints. The parent call holds what the helper changed. An
+  [agent](/docs/use/agents/) goes on after that call, so what it changes in your
+  checkout is part of the next restore point your session records.
 
 The [checkpoints plugin reference](/reference/built-in-plugins/checkpoints/)
 covers timeouts, sandbox behavior, and storage details.

@@ -75,8 +75,9 @@ abandoned, no `context.edit` is recorded, and the line becomes
 `Compaction cancelled; nothing was changed.` The next turn still sends every
 message, and a later `/compact` works.
 
-Other keys typed while it runs are ignored, so they neither cancel it nor end up
-in the prompt.
+You can go on typing while it runs. A line you send waits under
+`Queued Messages` until the compaction is done, and comes back unsent if you
+cancel it. See [Lines that wait](/reference/built-in-plugins/tui/#lines-that-wait).
 
 ## When it fails
 

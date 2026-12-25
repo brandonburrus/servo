@@ -15,20 +15,77 @@ through the interactive terminal session surface.
 | Option | Meaning |
 |---|---|
 | `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
-| `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. It is about that session only: `/new` goes back to `permissions.mode`. Before a command it is a usage error; for a headless run, write it after `run`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
+| `--cwd <dir>` | Run as if Servo had been started in `<dir>`. See [Run in another folder](#run-in-another-folder). |
+| `-r`, `--resume [<session>]` | With no command, open a stored session in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, the latest session you started in this checkout. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
+| `-p`, `--prompt <text>` | With no command, open the terminal and send `<text>` as if you had typed it there. See [Open with a first message](#open-with-a-first-message). |
+| `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
+| `-m`, `--model <model>` | With no command, work on this model instead of the default one, or the stored one with `-r`. |
+| `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model does not declare exits `2`. |
+| `--worktree[=<name>]` | With no command, open the session in a new git worktree. The same [naming and refusals](/reference/commands/run/#worktrees) as on `servo run`, and refused with `-r`. |
+| `--no-worktree` | With no command, work in this directory even when `worktree.auto` is on. |
 | `-h`, `--help` | Print the root help, or the help for the command it follows. |
 | `-V`, `--version` | Print the package version and the target triple (`SERVO_TARGET`, set by the build script and compiled in). |
+
+`--permissions`, `-m`, `--effort`, `--worktree`, and `--no-worktree` are about the
+session that opens, and `/new` goes back to the config. Before a command they are
+a usage error, exit `2`; for a headless run, write them after `run`.
+
+## Open with a first message
+
+```sh
+servo -p "fix the failing test"
+servo -r -p "now run the whole suite"
+servo -p "/model openai/gpt-5"
+```
+
+The terminal opens and takes the text as a line typed in the prompt field: a
+[slash command](/reference/slash-commands/) or a `!` command runs, and `@` files and
+skills are read. If the project needs your trust, Servo asks that first. If you
+decline and go on without its config, the text is put back in the prompt field,
+unsent.
+
+It combines with every other option that opens the terminal, `-r` included. Empty
+text, a second `--prompt`, or a command after it exits `2`. For a run without the
+terminal, use [`servo run`](/reference/commands/run/).
+
+## Run in another folder
+
+```sh
+servo --cwd ../api                      # an interactive session there
+servo --cwd ../api -r                   # the latest session there
+servo --cwd ../api session ls
+servo run --cwd ../api "run the tests"
+```
+
+`--cwd <dir>` goes before any command, and `servo run` also takes it after. The
+configuration layers, trust, skills, sandbox, worktrees, and session lookup are
+those of `<dir>`, as after `cd <dir>`. Every other path stays relative to the
+folder you are in: those given to `--attach` and `--output-schema`, and a
+`SERVO_HOME` or `SERVO_CONFIG` that is a relative path.
+
+It exits `2` when:
+
+- `<dir>` does not exist, is not a folder, or cannot be entered;
+- it is given twice, before and after `run` included;
+- the command names a session to resume, by id or title, because a session runs
+  in its own folder.
+
+From a `bash` call in a session it is refused with exit `2`, before a command and
+after `run`: config, trust, and the sandbox follow the folder, and only you choose
+those.
 
 ## Commands
 
 | Command | Action |
 |---|---|
 | [`servo run`](/reference/commands/run/) | Run one task headlessly and exit |
-| [`servo session`](/reference/commands/session/) | List, resume, fork, rename, or inspect stored sessions |
+| [`servo session`](/reference/commands/session/) | List, resume, fork, move, rename, or inspect stored sessions |
 | [`servo skill`](/reference/commands/skill/) | List the skills a session here could load, or print one |
 | [`servo mcp`](/reference/commands/mcp/) | List, add, or remove MCP servers, see their tools, or log in to one |
 | [`servo usage`](/reference/commands/usage/) | Report the turns, requests, tokens, and cost that stored sessions used |
 | [`servo plugin`](/reference/commands/plugin/) | List the plugins this build installs, or enable or disable one |
+| [`servo permissions`](/reference/commands/permissions/) | Say what would decide a command here, without running it |
+| [`servo worktree`](/reference/commands/worktree/) | List this repository's worktrees, or remove one Servo created |
 | [`servo sandbox`](/reference/commands/sandbox/) | Show how commands would be confined in this directory |
 | [`servo trust`](/reference/commands/trust/) | Show, grant, or revoke trust in a project directory |
 | [`servo secret`](/reference/commands/secret/) | Store, list, show, and remove secrets from the OS keychain |
@@ -43,8 +100,10 @@ Wherever a command lists, `list` works as well as `ls`: `servo session list`,
 `servo skill list`, `servo mcp list`, `servo plugin list`, `servo secret list`,
 and `servo config list`. `servo secret rm` and `servo mcp rm` also answer to
 `remove` and `delete`. Each command's help names its aliases, and
-`servo help <command> <alias>` opens the page of the spelling it stands for. The
-slash commands that list take `list` too.
+`servo help <command> <alias>` opens the page of the spelling it stands for.
+
+The slash commands that list take `list` too. `/jobs` does not take `ls`: use
+`/jobs list`, or `/jobs` on its own.
 
 ## Related
 

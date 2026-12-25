@@ -41,7 +41,7 @@ nix = { workspace = true, features = ["fs"] }
 servo-agent-sdk = { workspace = true, features = ["host", "testing"] }
 insta.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true

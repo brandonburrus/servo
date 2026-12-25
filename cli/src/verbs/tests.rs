@@ -361,6 +361,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::SessionResume,
         HelpTopic::SessionFork,
         HelpTopic::SessionRename,
+        HelpTopic::SessionMove,
         HelpTopic::SessionInspect,
         HelpTopic::SessionInspectRequest,
         HelpTopic::SessionInspectResponse,
@@ -373,6 +374,12 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::TrustStatus,
         HelpTopic::TrustGrant,
         HelpTopic::TrustRevoke,
+        HelpTopic::TrustLs,
+        HelpTopic::Worktree,
+        HelpTopic::WorktreeLs,
+        HelpTopic::WorktreeRm,
+        HelpTopic::Permissions,
+        HelpTopic::PermissionsCheck,
         HelpTopic::Plugin,
         HelpTopic::PluginLs,
         HelpTopic::PluginEnable,
@@ -387,6 +394,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::McpRm,
         HelpTopic::McpLogin,
         HelpTopic::McpApprove,
+        HelpTopic::McpEnable,
+        HelpTopic::McpDisable,
         HelpTopic::Skill,
         HelpTopic::SkillLs,
         HelpTopic::SkillLoad,
@@ -410,6 +419,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::SessionResume => "session resume",
             HelpTopic::SessionFork => "session fork",
             HelpTopic::SessionRename => "session rename",
+            HelpTopic::SessionMove => "session move",
             HelpTopic::SessionInspect => "session inspect",
             HelpTopic::SessionInspectRequest => "session inspect request",
             HelpTopic::SessionInspectResponse => "session inspect response",
@@ -422,6 +432,12 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::TrustStatus => "trust status",
             HelpTopic::TrustGrant => "trust grant",
             HelpTopic::TrustRevoke => "trust revoke",
+            HelpTopic::TrustLs => "trust ls",
+            HelpTopic::Worktree => "worktree",
+            HelpTopic::WorktreeLs => "worktree ls",
+            HelpTopic::WorktreeRm => "worktree rm",
+            HelpTopic::Permissions => "permissions",
+            HelpTopic::PermissionsCheck => "permissions check",
             HelpTopic::Plugin => "plugin",
             HelpTopic::PluginLs => "plugin ls",
             HelpTopic::PluginEnable => "plugin enable",
@@ -436,6 +452,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::McpRm => "mcp rm",
             HelpTopic::McpLogin => "mcp login",
             HelpTopic::McpApprove => "mcp approve",
+            HelpTopic::McpEnable => "mcp enable",
+            HelpTopic::McpDisable => "mcp disable",
             HelpTopic::Skill => "skill",
             HelpTopic::SkillLs => "skill ls",
             HelpTopic::SkillLoad => "skill load",
@@ -478,6 +496,7 @@ fn every_help_topic_has_one_verb_access_decision() {
 fn asked_for(topic: HelpTopic) -> args::Invocation {
     args::Invocation {
         overrides: Vec::new(),
+        cwd: None,
         command: Command::Help(topic),
         verb: &BARE,
     }
@@ -525,6 +544,8 @@ fn an_agent_bash_call_is_refused_before_parsing_a_denied_verb_path() {
         &["secret", "bogus"][..],
         &["help", "secret"][..],
         &["trust", "status"][..],
+        &["trust", "ls"][..],
+        &["trust", "revoke", "/elsewhere"][..],
         &["config", "set", "sandbox.mode", "none"][..],
         &["plugin", "enable", "secrets"][..],
         &["help", "plugin", "enable"][..],
@@ -532,6 +553,13 @@ fn an_agent_bash_call_is_refused_before_parsing_a_denied_verb_path() {
         &["mcp", "approve", "x", "--help"][..],
         &["-c", "x=y", "secret", "bogus"][..],
         &["-cx=y", "secret", "bogus"][..],
+        &["--cwd", "sub", "secret", "bogus"][..],
+        &["--cwd=sub", "-c", "x=y", "trust", "grant"][..],
+        // Refused whatever follows, which an entry about `servo run` would miss.
+        &["--cwd", "sub", "run", "task"][..],
+        &["-c", "x=y", "--cwd=sub", "session", "ls"][..],
+        &["--cwd", "sub", "--help"][..],
+        &["--cwd"][..],
         &["--", "secret", "bogus"][..],
         &["--", "help", "session", "resume"][..],
         &["help", "--", "session", "resume"][..],
@@ -564,6 +592,7 @@ fn the_before_parse_gate_leaves_allowed_and_possible_commands_to_the_parser() {
         &["--version"][..],
         &["session", "fork", "resume"][..],
         &["run", "secret"][..],
+        &["run", "--cwd", "sub", "task"][..],
         &["-c", "x=y", "run", "task"][..],
         &["-c"][..],
     ] {
@@ -587,7 +616,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["session", "bogus"][..],
             "session bogus is not a sub-command (the sub-commands are ls, resume, \
-             fork, rename, and inspect)",
+             fork, move, rename, and inspect)",
         ),
         (
             &["secret", "bogus"][..],
@@ -597,7 +626,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["mcp", "bogus"][..],
             "mcp bogus is not a sub-command (the sub-commands are ls, tools, add, \
-             rm, login, and approve)",
+             rm, login, approve, enable, and disable)",
         ),
         (
             &["sandbox", "bogus"][..],
@@ -610,7 +639,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["trust", "bogus"][..],
             "trust bogus is not a sub-command (the sub-commands are status, grant, \
-             and revoke)",
+             revoke, and ls)",
         ),
         (
             &["plugin", "bogus"][..],
@@ -660,8 +689,8 @@ fn an_agent_refusal_names_the_verbs_it_covers() {
     );
     assert_eq!(
         Denial::McpAdmin.fail().message(),
-        "servo mcp add, rm, login, and approve are not available from a bash tool \
-         call (ask a person to change MCP servers; servo mcp ls and servo mcp tools show \
+        "servo mcp add, rm, login, approve, enable, and disable are not available from a \
+         bash tool call (ask a person to change MCP servers; servo mcp ls and servo mcp tools show \
          what is configured)"
     );
 }
@@ -767,6 +796,11 @@ const LINES: &[&str] = &[
     "trust status",
     "trust grant",
     "trust revoke",
+    "trust ls",
+    "worktree ls",
+    "worktree rm quiet-otter",
+    "permissions check ls",
+    "session move 01ABC /elsewhere",
     "plugin ls",
     "plugin enable a",
     "plugin disable a",
@@ -777,6 +811,8 @@ const LINES: &[&str] = &[
     "mcp rm a",
     "mcp login a",
     "mcp approve a",
+    "mcp enable github",
+    "mcp disable github",
     "skill ls",
     "skill load a",
     "usage",
@@ -799,6 +835,7 @@ const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
     ("secret", "secret ls"),
     ("secret --json", "secret ls"),
     ("trust", "trust status"),
+    ("worktree", "worktree ls"),
     ("plugin", "plugin ls"),
     ("sandbox --json", "sandbox status"),
     ("mcp", "mcp ls"),
@@ -935,7 +972,7 @@ fn only_a_verb_that_declares_one_gets_an_async_runtime() {
 fn the_override_refusal_names_every_command_that_writes_the_user_config() {
     assert_eq!(
         overrides_refused().message(),
-        "-c does not apply to servo config, servo mcp add|rm, or servo plugin \
+        "-c does not apply to servo config, servo mcp add|rm|enable|disable, or servo plugin \
          enable|disable (-c changes one run; these read and write the user config file)"
     );
 }

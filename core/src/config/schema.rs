@@ -850,7 +850,7 @@ const TRUST: Node = Node::Object(&[entry(
         "What bare `servo` does after you decline the startup trust question in the TUI \
          for an untrusted project workspace (a repository or a directory with project \
          config): exit without starting, or start with every layer of the untrusted \
-         project's config skipped and a visible notice naming its keys. Headless runs \
+         project's config skipped and a warning that names its keys. Headless runs \
          always refuse with the grant hint, and a child session inherits its parent \
          surface's policy.",
     ),
@@ -1041,7 +1041,7 @@ const ROOTS: &[Entry] = &[
         "experimental",
         UserOnly,
         Restart,
-        doc(Unset, "Reserved."),
+        doc(Unset, "Any object. Servo reads nothing in it."),
         Node::OpenObject(&[]),
     ),
     entry(
@@ -1498,7 +1498,7 @@ fn walk_root(
     Ok(())
 }
 
-/// Refuse host-owned external plugin fields until the subprocess host exists.
+/// Refuse host-owned external plugin fields, which nothing reads.
 ///
 /// The plugin host never reads `command` or `args` today, so accepting them
 /// would silently run the in-process plugin with that id instead of the program
@@ -1516,8 +1516,8 @@ fn reject_subprocess_fields(
             return Err(ConfigError::file(
                 source,
                 format!("sets {plugin}.{field}, which this build does not read"),
-                "command and args are host-owned external plugin fields planned for \
-                 F53 / S142; remove the field until the subprocess host exists",
+                "remove the field; Servo runs only the plugins built into it, not an external \
+                 program",
             ));
         }
     }
@@ -1679,8 +1679,7 @@ fn unknown_key(parent: &str, key: &str, allowed: &[&str], source: &std::path::Pa
     )
 }
 
-/// A hint for a key that exists in the spec or a planned slice but not in this
-/// build, so the message says what to do instead of only that it is unknown.
+/// A hint for a key that has another home or a new name, so the message says what to do instead of only that it is unknown.
 fn removed_hint(path: &str) -> Option<&'static str> {
     let segments: Vec<&str> = path.split('.').collect();
     let first = *segments.first().unwrap_or(&path);
@@ -1689,11 +1688,11 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         return match last {
             "keybinds" => Some(
                 "keybinds live in their own file at ~/.servo/keybinds.json \
-                 ($SERVO_HOME/keybinds.json when set), not in config.json (F93 / S299 / S412)",
+                 ($SERVO_HOME/keybinds.json when set), not in config.json",
             ),
             "commands" => Some("renamed to tui.bash_verbosity; remove the old tui.commands key"),
             "components" => Some(
-                "configurable components are planned: use tui.components.titleline and \
+                "components are set in tui.components.titleline and \
                  tui.components.statusline, each with left, center, and right segment \
                  arrays; the old title_left/status_left keys are gone",
             ),
@@ -1706,27 +1705,26 @@ fn removed_hint(path: &str) -> Option<&'static str> {
     }
     match first {
         "plugin" | "plugins" => Some(
-            "move each entry to a top-level plugin key (jobs, mcp, hello, ...); there is \
-             no plugin or plugins wrapper and no external marker — external entries use \
-             command and args directly (F53 / S142)",
+            "move each entry to a top-level plugin key (jobs, mcp, skills, ...); there is \
+             no plugin or plugins wrapper",
         ),
         "prompt" => Some(
             "renamed to budgets.system_prompt_warn_limit (default 10000); remove the old \
              prompt block",
         ),
-        "log" => Some("logging replaced log; the old log root was removed from the spec"),
-        "context_policy" | "ui" => Some("this key was removed from the spec; delete it"),
+        "log" => Some("logging replaced log; remove the old log block"),
+        "context_policy" | "ui" => Some("this key was removed; delete it"),
         "executor" => Some(
             "the executor is selected through sandbox.mode (for example \"macos\" or \"none\"); \
              there is no separate executor root",
         ),
         "keybinds" => Some(
             "keybinds live in their own file at ~/.servo/keybinds.json ($SERVO_HOME/keybinds.json \
-             when set), not in config.json (F93 / S299 / S412)",
+             when set), not in config.json",
         ),
         "reasoning" => Some(
             "default reasoning effort is per model at \
-             providers.<name>.models.<id>.default_reasoning_effort (F87 / S277 / S278 / S301); \
+             providers.<name>.models.<id>.default_reasoning_effort; \
              remove the top-level reasoning root",
         ),
         "permissions" if last == "rules" && segments.len() == 2 => Some(
@@ -1735,13 +1733,11 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         ),
         "session" => Some(
             "session.auto_title is the only session setting this build reads; \
-             session.storage_limit is planned for S443 as a size string with SI/IEC units \
-             such as \"32GiB\", \"10MB\", or \"100KiB\", and bare byte numbers are rejected; \
              worktree settings are worktree.root and worktree.auto",
         ),
         "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
             "roles is not a capability: model roles are chosen with model.default, \
-             model.summarizer, and model.decision (ADR-0011), not declared per endpoint",
+             model.summarizer, and model.decision, not declared per endpoint",
         ),
         "providers" if segments.contains(&"capabilities") => Some(
             "capabilities reads reasoning.efforts, reasoning.echo, parts, system_role, \
@@ -1749,8 +1745,8 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              probed for a capability",
         ),
         "providers" if last == "credential" => Some(
-            "credential references are planned for F13 / S362; use api_key_env or \
-             api_key_secret for now",
+            "the key is read from a variable or the keychain; use api_key_env or \
+             api_key_secret instead",
         ),
         "providers" if matches!(last, "read_per_mtok" | "write_per_mtok") => Some(
             "cache rates are set inside a caching block, as caching.read_per_mtok and \
@@ -1770,10 +1766,10 @@ fn removed_hint(path: &str) -> Option<&'static str> {
             )
         }
         "providers" if segments.contains(&"models") => Some(
-            "a model profile reads default_reasoning_effort (F87), context_window (F10), \
-             capabilities, pricing (F12), caching.mode (F102), caching.ttl, the cache rates \
-             caching.read_per_mtok and caching.write_per_mtok (F118), and request \
-             (F112: tool_choice, parallel_tool_calls, response_format, strict_tools, \
+            "a model profile reads default_reasoning_effort, context_window, \
+             capabilities, pricing, caching.mode, caching.ttl, the cache rates \
+             caching.read_per_mtok and caching.write_per_mtok, and request \
+             (tool_choice, parallel_tool_calls, response_format, strict_tools, \
              max_completion_tokens, seed)",
         ),
         _ if last == "pricing" => Some(

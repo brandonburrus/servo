@@ -38,8 +38,25 @@ has that shape and leaves it `None` otherwise.
 or `type` is `context_length_exceeded`, and that sets the over-limit signal.
 They decide the `quota` and `context_length` values of `error_kind`.
 `retry_after_ms` is the endpoint's own wait, whether it wrote `retry-after-ms`,
-`Retry-After` in seconds, or `Retry-After` as a date; a hint over the 60s retry
-ceiling is cut to 60s and the request is retried.
+`Retry-After` in seconds, or `Retry-After` as a date. A hint over the 60s retry
+ceiling is cut to 60s and the request is retried, unless the hint is longer than
+60s for each attempt left. Then the request fails without another attempt, even
+though `is_retryable()` is still true.
+
+`kind()` returns the error's `ErrorCode`: `Connect`, `Timeout`,
+`ProviderStatus`, `ProviderRefused`, `Stream`, `Decode`, `Process`, `Invalid`,
+`Reentrant`, `Locked`, `Secret`, `Plugin`, or `Other`. `envelope()` returns an
+`ErrorEnvelope` of `code`, `message`, `hint`, `retryable`, and `status`, which is
+safe to log.
+
+Narrower types convert into `Error`, so `?` works from them:
+
+| Type | Shape | Becomes |
+|---|---|---|
+| `ProviderError` | `Connect`, `Timeout`, `Status`, `Stream`, `Decode`, `Refused { code, message }` | The variant of the same name. `Refused` becomes a `400` `Status`. |
+| `SecretError` | `new(problem, hint)` | `Error::Secret` |
+| `SessionError` | `Reentrant`, `Locked`, `Refused` | `Reentrant`, `Locked`, `Invalid` |
+| `PluginError` | `new(plugin, message)`, then `with_point` | `Error::Plugin` |
 
 Errors returned from a command become `-32003` and exit `1` at the shim. In a
 hook, an error, panic, timeout, or invalid answer discards the hook's changes to

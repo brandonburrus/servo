@@ -16,7 +16,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins later](0002-compile-time-plugins-then-jsonrpc.md) | Accepted | 2026-12-08 |
 | 0003 | [Fixed agent loop with hooks and a drivable session API](0003-fixed-loop-drivable-sessions.md) | Accepted, amended by 0030, 0044, 0046 | 2026-12-08 |
 | 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Superseded by 0089, amended by 0063 | 2026-12-08 |
-| 0005 | [One process per session, no daemon](0005-process-per-session.md) | Accepted, amended by 0062 | 2026-12-08 |
+| 0005 | [One process per session, no daemon](0005-process-per-session.md) | Accepted, amended by 0062, 0082 | 2026-12-08 |
 | 0006 | [FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol](0006-licensing.md) | Superseded by 0010 | 2026-12-08 |
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Accepted, amended by 0018 | 2026-12-08 |
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Accepted, amended by 0027, 0036 | 2026-12-09 |
@@ -25,10 +25,10 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Accepted, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0041, 0043, 0054, 0061, 0063 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
 | 0013 | [Publish the secrets plugin](0013-publish-the-secrets-plugin.md) | Accepted, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029, 0032, 0034, 0038, 0040, 0042 | 2026-12-16 |
-| 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Accepted, amended by 0016, 0024, 0029, 0042 | 2026-12-17 |
-| 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Accepted, amended by 0025, 0034, 0078, 0079, 0080 | 2026-12-14 |
+| 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Accepted, amended by 0016, 0024, 0029, 0042, 0081 | 2026-12-17 |
+| 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Accepted, amended by 0018, 0025, 0034, 0056, 0078, 0079, 0080, 0087 | 2026-12-14 |
 | 0016 | [Publish the sandbox plugin](0016-publish-the-sandbox-plugin.md) | Accepted, amended by 0020, 0024, 0026, 0029, 0042 | 2026-12-17 |
-| 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Accepted, amends 0011, amended by 0028, 0040, 0043, 0072 | 2026-12-17 |
+| 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Accepted, amends 0011, amended by 0028, 0040, 0043, 0072, 0093, 0097 | 2026-12-17 |
 | 0018 | [The executor detects denials, and the core tool path asks and reruns](0018-sandbox-escalation-in-the-tool-path.md) | Accepted, amends 0007, 0015, amended by 0030, 0054 | 2026-12-17 |
 | 0019 | [Model-managed context is committed edits applied by an SDK policy, selected by manifest priority](0019-model-managed-context-by-edits-and-priority-selection.md) | Accepted, amended by 0046, 0066 | 2026-12-17 |
 | 0020 | [Publish the context and compaction plugins](0020-publish-the-context-and-compaction-plugins.md) | Accepted, amends 0013, amended by 0026, 0028, 0029, 0042, 0046 | 2026-12-17 |
@@ -38,8 +38,8 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0024 | [Publish the skills plugin, and give plugins the workspace](0024-publish-the-skills-plugin.md) | Accepted, amends 0013, 0014, 0016, amended by 0026, 0029, 0034, 0042, 0046 | 2026-12-17 |
 | 0025 | [MCP through rmcp, with host-run servers and configuration as the trust boundary](0025-mcp-client.md) | Accepted, amends 0011, 0015 | 2026-12-17 |
 | 0026 | [Publish the MCP plugin](0026-publish-the-mcp-plugin.md) | Accepted, amends 0013, 0016, 0020, 0022, 0024, amended by 0029, 0042 | 2026-12-17 |
-| 0027 | [Resuming a session settles the work its descendants left running](0027-settle-descendants-on-resume.md) | Accepted, amends 0008, 0009, amended by 0036 | 2026-12-18 |
-| 0028 | [Worktrees are a published plugin, placed by the session manager, inheriting the source's trust](0028-worktree-plugin.md) | Accepted, amends 0011, 0013, 0017, 0020, amended by 0029, 0042, 0043, 0059, 0072, 0073, 0079 | 2026-12-18 |
+| 0027 | [Resuming a session settles the work its descendants left running](0027-settle-descendants-on-resume.md) | Accepted, amends 0008, 0009, amended by 0036, 0092 | 2026-12-18 |
+| 0028 | [Worktrees are a published plugin, placed by the session manager, inheriting the source's trust](0028-worktree-plugin.md) | Accepted, amends 0011, 0013, 0017, 0020, amended by 0029, 0042, 0043, 0059, 0072, 0073, 0079, 0094 | 2026-12-18 |
 | 0029 | [Publish the budgeting plugin, and let it rebuild its totals from the session log](0029-publish-the-budgeting-plugin.md) | Accepted, amends 0013, 0014, 0016, 0020, 0022, 0024, 0026, 0028, amended by 0031, 0032, 0034, 0042, 0043, 0044, 0051, 0056, 0066 | 2026-12-18 |
 | 0030 | [A person's shell command is a session call with its own events, folded to a user message](0030-person-run-shell-commands.md) | Accepted, amends 0003, 0018, amended by 0074 | 2026-12-18 |
 | 0031 | [Prices come from config first and the models.dev catalog second, and the budget prices the cache](0031-price-from-config-then-catalog-and-price-the-cache.md) | Accepted, amends 0011, 0029, amended by 0046 | 2026-12-19 |
@@ -51,21 +51,21 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Accepted, builds on 0036 | 2026-12-21 |
 | 0038 | [Publish the jobs plugin](0038-publish-the-jobs-plugin.md) | Accepted, amends 0013, amended by 0040 | 2026-12-21 |
 | 0039 | [Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain](0039-lazy-keychain-and-plugin-statuses.md) | Accepted | 2026-12-21 |
-| 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Accepted, amends 0013, 0017, 0038 | 2026-12-21 |
+| 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Accepted, amends 0013, 0017, 0038, amended by 0090 | 2026-12-21 |
 | 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Accepted, amends 0011, amended by 0053 | 2026-12-18 |
 | 0042 | [The workspace manifests define the published crate set](0042-published-set-from-manifests.md) | Accepted | 2026-12-20 |
-| 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056, 0065, 0072 | 2026-12-21 |
+| 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056, 0065, 0072, 0097 | 2026-12-21 |
 | 0044 | [Hooks stage changes on a scratch copy, and gating points fail closed](0044-hook-fault-policy-and-staged-events.md) | Accepted, amends 0003, 0029, 0034, amended by 0046 | 2026-12-21 |
 | 0045 | [Triage of the unverified review leads](0045-unverified-review-leads-triage.md) | Accepted, amended by 0049 | 2026-12-21 |
 | 0046 | [Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors](0046-typed-plugin-contract-and-host-only-sdk-surface.md) | Accepted, amends 0003, 0019, 0024, 0031, 0044, amended by 0051, 0052 | 2026-12-21 |
 | 0047 | [Feature-gated SDK crate](0047-feature-gated-sdk-crate.md) | Accepted, amends 0010 | 2026-12-21 |
 | 0048 | [Canonical content blocks, opaque provider payloads, and protocol schema v3](0048-canonical-content-blocks-and-protocol-v3.md) | Accepted, amended by 0049, 0052, 0063 | 2026-12-21 |
 | 0049 | [A faulting redaction hook does not deny a tool result, and schema v4 stores the reply inline](0049-tool-after-redaction-faults-and-inline-replies.md) | Accepted, amends 0045, 0048 | 2026-12-22 |
-| 0050 | [Review findings accepted as recorded risks](0050-accepted-review-risks.md) | Accepted, amended by 0062 | 2026-12-22 |
+| 0050 | [Review findings accepted as recorded risks](0050-accepted-review-risks.md) | Accepted, amended by 0062, 0082, 0091, 0096 | 2026-12-22 |
 | 0051 | [Plugins tag a stop with a kind; CLI verbs stay built in](0051-stop-kind-and-plugin-cli-verbs.md) | Accepted, amends 0029, 0046 | 2026-12-22 |
 | 0052 | [The SDK contract is extensible, owned, serializable, and narrowed](0052-sdk-contract-shape.md) | Accepted, amends 0046, 0048 | 2026-12-22 |
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |
-| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Accepted, amends 0011, 0018, 0074, amended by 0064 | 2026-12-22 |
+| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Accepted, amends 0011, 0018, 0074, amended by 0062, 0064 | 2026-12-22 |
 | 0055 | [Voice input is a plugin that transcribes locally with Nemotron and never sends](0055-local-voice-input.md) | Proposed | 2026-12-22 |
 | 0056 | [A subagent is a background job backed by a child session, and budgets cover the whole tree](0056-subagents-are-background-jobs.md) | Accepted, amends 0015, 0029, 0036, 0043 | 2026-12-22 |
 | 0057 | [Background job logs are redacted as they are written](0057-redact-job-logs-as-written.md) | Accepted, amends 0036 | 2026-12-22 |
@@ -73,14 +73,14 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0059 | [A fork gets its own worktree, and its work comes back as uncommitted changes](0059-forks-get-a-worktree.md) | Proposed, amends 0028 | 2026-12-22 |
 | 0060 | [A named shell is saved state, not a process that stays alive](0060-named-shells-are-saved-state.md) | Proposed | 2026-12-22 |
 | 0061 | [Old extras are trimmed to stay under a storage limit, and conversations are kept](0061-storage-is-trimmed-before-sessions.md) | Proposed, amends 0011, 0034 | 2026-12-22 |
-| 0062 | [An interactive session runs in a host of its own, and no service ever owns sessions](0062-a-session-has-its-own-host.md) | Proposed, amends 0005, 0036, 0050 | 2026-12-22 |
+| 0062 | [An interactive session runs in a host of its own, and no service ever owns sessions](0062-a-session-has-its-own-host.md) | Proposed, amends 0005, 0036, 0050, 0054 | 2026-12-22 |
 | 0063 | [Four more provider APIs, with thinking sent back only while it is valid](0063-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, 0048, amended by 0064, 0089 | 2026-12-22 |
 | 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0063, amended by 0089 | 2026-12-22 |
 | 0065 | [The trust fingerprint leaves out the repository's own linked worktrees](0065-trust-walk-skips-linked-worktrees.md) | Accepted, amends 0043 | 2026-12-23 |
 | 0066 | [Compaction keeps the conversation and asks the summarizer directly](0066-compaction-keeps-the-conversation.md) | Accepted, amends 0019, 0029 | 2026-12-23 |
 | 0070 | [A mermaid diagram is drawn only when every label survives](0070-mermaid-drawn-or-shown-as-source.md) | Accepted | 2026-12-23 |
-| 0072 | [A linked worktree inherits its trusted checkout's trust](0072-linked-worktrees-inherit-trust.md) | Accepted, amends 0017, 0028, 0043 | 2026-12-23 |
-| 0073 | [A confirmed worktree removal may discard uncommitted work, including the session's own worktree](0073-confirmed-forced-worktree-removal.md) | Accepted, amends 0028 | 2026-12-23 |
+| 0072 | [A linked worktree inherits its trusted checkout's trust](0072-linked-worktrees-inherit-trust.md) | Accepted, amends 0017, 0028, 0043, amended by 0097 | 2026-12-23 |
+| 0073 | [A confirmed worktree removal may discard uncommitted work, including the session's own worktree](0073-confirmed-forced-worktree-removal.md) | Accepted, amends 0028, amended by 0094 | 2026-12-23 |
 | 0074 | [A person's command carries no agent marker, and the session learns by name a secret the CLI prints](0074-person-commands-and-learned-secrets.md) | Accepted, amends 0030, amended by 0054, 0078 | 2026-12-23 |
 | 0075 | [The manual is built into the binary from the site's own pages](0075-the-manual-is-built-in.md) | Accepted | 2026-12-23 |
 | 0076 | [The system prompt states nothing that changes by itself](0076-the-prompt-states-nothing-that-changes-by-itself.md) | Accepted | 2026-12-23 |
@@ -88,4 +88,20 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0078 | [A sandboxed command reads the arguments and environment of only its own processes](0078-a-command-reads-only-its-own-processes.md) | Accepted, amends 0015, 0074 | 2026-12-23 |
 | 0079 | [A session writes in its own worktree under the Servo home](0079-a-session-writes-in-its-own-worktree.md) | Accepted, amends 0015, 0028, amended by 0080 | 2026-12-23 |
 | 0080 | [A session directory that became a link is refused under the sandbox](0080-a-directory-that-became-a-link-is-refused.md) | Accepted, amends 0015, 0079 | 2026-12-23 |
+| 0081 | [Release binaries are built in CI and updates are checked by checksum](0081-release-binaries-built-in-ci.md) | Accepted, amends 0014, amended by 0082, 0088 | 2026-12-24 |
+| 0082 | [The Mac app is native, and every app reaches Servo through servo rpc](0082-native-mac-app-over-servo-rpc.md) | Accepted, amends 0005, 0050, 0081 | 2026-12-24 |
+| 0083 | [Automations run from a small service that holds no session](0083-automations-run-from-a-small-service.md) | Accepted | 2026-12-24 |
+| 0084 | [The web interface signs in with a key, not a cookie](0084-the-web-interface-signs-in-with-a-key.md) | Accepted | 2026-12-24 |
+| 0085 | [Pages and panels share one locked frame and one set of messages](0085-pages-and-panels-share-one-locked-frame.md) | Accepted | 2026-12-24 |
+| 0086 | [A browser the model drives asks for each site](0086-a-browser-the-model-drives-asks-for-each-site.md) | Accepted | 2026-12-24 |
+| 0087 | [A job may listen on a port that the owner allowed](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md) | Accepted, amends 0015 | 2026-12-24 |
+| 0088 | [The Linux app is Electron, and starts servo rpc instead of a server](0088-the-linux-app-is-electron-and-needs-no-server.md) | Accepted, amends 0081 | 2026-12-24 |
 | 0089 | [Provider APIs are built into core](0089-provider-apis-are-built-into-core.md) | Accepted, supersedes 0004, amends 0063, 0064 | 2026-12-23 |
+| 0090 | [A hook may answer without reading its input](0090-a-hook-may-answer-without-reading-its-input.md) | Accepted, amends 0040 | 2026-12-24 |
+| 0091 | [The macOS, Docs, Spec, and CodeQL checks are required on main](0091-more-checks-are-required-on-main.md) | Accepted, amends 0050 | 2026-12-24 |
+| 0092 | [A session is found from anywhere in its checkout](0092-a-session-is-found-from-its-checkout.md) | Accepted, amends 0027 | 2026-12-24 |
+| 0093 | [A headless run can be trusted without saving it](0093-a-run-can-be-trusted-without-saving-it.md) | Accepted, amends 0017 | 2026-12-24 |
+| 0094 | [A closed session can be given another folder](0094-a-closed-session-can-be-moved.md) | Accepted, amends 0028, 0073 | 2026-12-24 |
+| 0095 | [A link in an endpoint's error keeps only its site](0095-a-link-in-an-endpoints-error-keeps-its-site.md) | Accepted | 2026-12-24 |
+| 0096 | [A wait longer than every retry left is not retried](0096-a-wait-past-every-retry-is-not-retried.md) | Accepted, amends 0050 | 2026-12-24 |
+| 0097 | [The terminal draws before the project is trusted, and a start decides trust once](0097-draw-before-trust.md) | Accepted, amends 0017, 0043, 0072 | 2026-12-24 |

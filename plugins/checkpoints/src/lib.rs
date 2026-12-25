@@ -26,6 +26,20 @@ use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
 
 use hooks::Shared;
 pub use settings::ID;
+
+/// Name the checkout of a session that is about to be moved, so its undo history
+/// starts over in the new folder. `plugin_dir` is this plugin's directory of the
+/// session, and `folder` the one the session is in now.
+///
+/// # Errors
+///
+/// The name could not be written.
+pub fn remember_checkout(
+    plugin_dir: &std::path::Path,
+    folder: &std::path::Path,
+) -> std::io::Result<()> {
+    shadow::remember_checkout(plugin_dir, &hooks::checkout_root(folder))
+}
 use settings::Settings;
 use undo::Undo;
 

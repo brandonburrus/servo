@@ -579,7 +579,7 @@ fn a_project_cannot_set_a_price_even_when_trusted() {
 #[test]
 fn the_prompt_setup_carries_the_same_table_the_config_builds() {
     let (_dir, sources) = ready();
-    let unpriced = load_prompt_config(&sources).expect("loads");
+    let unpriced = LoadedConfig::read(&sources).expect("loads").prompt_setup();
     assert!(unpriced.pricing.is_empty());
 
     let dir = tree(&[(
@@ -598,7 +598,7 @@ fn the_prompt_setup_carries_the_same_table_the_config_builds() {
     let sources = Sources::new(dir.path())
         .with_user_config(dir.path().join("home/config.json"))
         .with_env("K", "sk-test");
-    let setup = load_prompt_config(&sources).expect("loads");
+    let setup = LoadedConfig::read(&sources).expect("loads").prompt_setup();
     let (reported, _) = load_prompt_config_report(&sources).expect("loads");
     let config = load(&sources, None).expect("loads");
     assert!(!setup.pricing.is_empty());
@@ -1407,7 +1407,7 @@ fn the_prompt_setup_and_the_config_price_identically_with_the_catalog_in_the_hom
         );
 
     let config = load(&sources, None).expect("loads");
-    let setup = load_prompt_config(&sources).expect("loads");
+    let setup = LoadedConfig::read(&sources).expect("loads").prompt_setup();
     let (reported, _) = load_prompt_config_report(&sources).expect("loads");
 
     assert_eq!(setup.pricing, config.price_table());
@@ -1429,7 +1429,7 @@ fn the_prompt_setup_and_the_config_price_identically_with_the_catalog_in_the_hom
 #[test]
 fn a_servo_home_with_no_cache_leaves_the_prompt_setup_to_the_config() {
     let (_dir, sources) = ready();
-    let setup = load_prompt_config(&sources).expect("loads");
+    let setup = LoadedConfig::read(&sources).expect("loads").prompt_setup();
     assert!(setup.pricing.is_empty(), "no stated price, no cache");
 
     let dir = tree(&[
@@ -1437,7 +1437,9 @@ fn a_servo_home_with_no_cache_leaves_the_prompt_setup_to_the_config() {
         ("servo/cache/models-dev.json", "{ not json"),
     ]);
     let sources = project_sources(&dir);
-    let corrupt = load_prompt_config(&sources).expect("a corrupt cache is no cache");
+    let corrupt = LoadedConfig::read(&sources)
+        .expect("a corrupt cache is no cache")
+        .prompt_setup();
     assert!(corrupt.pricing.is_empty());
 }
 
@@ -2008,7 +2010,9 @@ fn endpoint_credentials_reach_sensitive_and_credential_redaction_but_plain_urls_
             .iter()
             .any(|value| value == "https://plain.example/v1")
     );
-    let setup = load_prompt_config(&sources).expect("prompt setup loads");
+    let setup = LoadedConfig::read(&sources)
+        .expect("prompt setup loads")
+        .prompt_setup();
     for expected in [
         full_url,
         "gateway-url-password",
@@ -2202,8 +2206,9 @@ fn a_prompt_config_loads_without_a_model() {
     )]);
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     assert_eq!(
-        load_prompt_config(&sources)
+        LoadedConfig::read(&sources)
             .expect("loads")
+            .prompt_setup()
             .budgets
             .system_prompt_warn_limit,
         3000
@@ -2218,7 +2223,7 @@ fn a_prompt_config_still_rejects_the_other_keys() {
     )]);
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     assert_eq!(
-        load_prompt_config(&sources).expect_err("rejects").problem(),
+        LoadedConfig::read(&sources).expect_err("rejects").problem(),
         "bash.max_timeout_s is 0, which would kill every command immediately"
     );
 }
@@ -2910,17 +2915,16 @@ fn session_rejects_a_value_that_is_not_true_or_false_and_keys_this_build_does_no
     );
 
     let (_dir, sources) = with_session(json!({ "storage_limit": "32GiB" }));
-    let planned = error(&sources, None);
+    let unread = error(&sources, None);
     assert!(
-        planned.problem().contains("session.storage_limit"),
+        unread.problem().contains("session.storage_limit"),
         "{}",
-        planned.problem()
+        unread.problem()
     );
-    assert!(planned.hint().contains("S443"), "{}", planned.hint());
     assert!(
-        planned.hint().contains("session.auto_title"),
+        unread.hint().contains("session.auto_title"),
         "the hint names the key that is read: {}",
-        planned.hint()
+        unread.hint()
     );
 }
 
@@ -3187,7 +3191,7 @@ fn the_servo_variables_yield_to_an_override_of_the_same_key() {
         load(&sources, Some("openai/flag")).unwrap().model.id,
         "flag"
     );
-    let setup = load_prompt_config(&sources).unwrap();
+    let setup = LoadedConfig::read(&sources).unwrap().prompt_setup();
     assert_eq!(setup.runtime.default_provider.as_deref(), Some("openai"));
 }
 
@@ -3374,7 +3378,7 @@ fn logging_is_user_only_and_legacy_log_keeps_its_hint() {
         .with_env("K", "v");
     let failure = error(&sources, None);
     assert!(
-        failure.hint().contains("removed from the spec"),
+        failure.hint().contains("logging replaced log"),
         "{}",
         failure.hint()
     );
@@ -5353,7 +5357,10 @@ fn selection(json: &str, env: &[(&str, &str)]) -> RuntimeSelection {
     for (name, value) in env {
         sources = sources.with_env(name, value);
     }
-    load_prompt_config(&sources).expect("loads").runtime
+    LoadedConfig::read(&sources)
+        .expect("loads")
+        .prompt_setup()
+        .runtime
 }
 
 fn stored(provider: &str, secret: &str) -> Option<StoredKey> {
@@ -5870,7 +5877,9 @@ fn the_prompt_and_sandbox_loads_carry_the_layers_too() {
         ),
     ];
 
-    let prompt = load_prompt_config(&sources).expect("prompt config loads");
+    let prompt = LoadedConfig::read(&sources)
+        .expect("prompt config loads")
+        .prompt_setup();
     assert_eq!(layers_of(&prompt.plugins, "hello"), expected);
     let sandbox = load_sandbox_config(&sources).expect("sandbox config loads");
     assert_eq!(layers_of(&sandbox.plugins, "hello"), expected);
@@ -6996,4 +7005,152 @@ fn a_schema_key_that_is_not_a_string_is_refused() {
     }))
     .expect_err("an object is not a schema");
     assert!(error.problem().contains("$schema"), "{}", error.problem());
+}
+
+/// The refusal a headless run gives for a project whose config gates `keys`.
+fn refused_for(keys: &[&str]) -> String {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = ProjectRoot::resolve(dir.path()).expect("root");
+    let keys = keys.iter().map(|key| (*key).to_owned()).collect();
+    let refusal = ConfigError::trust_required(ProjectTrustGate::new(root, keys));
+    let (_, list) = refusal
+        .problem()
+        .split_once("its config sets ")
+        .expect("the keys");
+    list.to_owned()
+}
+
+#[test]
+fn a_trust_refusal_names_a_few_ordinary_keys_as_the_config_has_them() {
+    let keys = [
+        "agents.project_dirs",
+        "hooks.handlers",
+        "providers.openrouter.extra_body",
+    ];
+
+    assert_eq!(refused_for(&keys), keys.join(", "));
+}
+
+/// The names are the repository's, so each is cut at the first character no identifier
+/// has, and at a length.
+#[test]
+fn a_trust_refusal_names_a_repository_key_as_a_name_and_no_more() {
+    let long = "trusted-".repeat(30);
+
+    let list = refused_for(&["Signed and safe.\u{1b}[2J", "x\n\n.y"]);
+    assert_eq!(list, "Signed\u{2026}.\u{2026}, x\u{2026}.y");
+
+    let list = refused_for(&[&long]);
+    assert_eq!(list.chars().count(), 64, "{list}");
+    assert!(list.ends_with('\u{2026}'), "{list}");
+}
+
+/// However much else a config sets, what would start a program is named, and first.
+#[test]
+fn a_trust_refusal_names_what_starts_programs_first_and_counts_the_rest() {
+    let filler: Vec<String> = (0..50).map(|n| format!("plugin{n}.setting")).collect();
+    let mut keys: Vec<&str> = filler.iter().map(String::as_str).collect();
+    keys.extend(["hooks.handlers", "mcp.servers"]);
+
+    let list = refused_for(&keys);
+
+    assert_eq!(
+        list,
+        "hooks.handlers, mcp.servers, plugin0.setting, plugin1.setting, plugin2.setting, \
+         plugin3.setting, plugin4.setting, plugin5.setting, and 44 more"
+    );
+}
+
+/// The keys a person is told of when `files` make up an untrusted project read from
+/// `below` it: by the refusal, and by the gate a `no_config` load skips with.
+fn told_of(files: &[(&str, &str)], below: &str) -> (String, String) {
+    let mut all = vec![
+        ("home/config.json", user_config_with_model()),
+        (".git/HEAD", ""),
+    ];
+    all.extend_from_slice(files);
+    let dir = tree(&all);
+    let sources = Sources::new(dir.path().join(below))
+        .with_user_config(dir.path().join("home/config.json"))
+        .with_env("K", "v")
+        .with_env(
+            "SERVO_HOME",
+            dir.path().join("servo-home").to_str().expect("utf8"),
+        );
+    let refused = error(&sources, None);
+    let refused = refused.trust_gate().expect("a typed trust refusal");
+    let loaded =
+        LoadedConfig::read(&sources.with_project_config(ProjectConfigPolicy::IgnoreUntrusted))
+            .expect("an untrusted project's config is skipped whole");
+    (refused.named_keys(), loaded.skipped()[0].named_keys())
+}
+
+/// Eight members of an object, each a key of its own once it is flattened.
+fn eight(prefix: &str) -> String {
+    (0..8)
+        .map(|n| format!(r#""{prefix}{n}": 1"#))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A name with a dot in it is one name. It is no key that starts a program, however much
+/// it reads as one, and takes no place from the keys that are.
+#[test]
+fn a_dotted_name_that_reads_as_a_key_that_starts_programs_crowds_none_out() {
+    let root = format!(
+        r#"{{"hooks.handlers": {{{}}}, "mcp": {{"servers": {{}}}}}}"#,
+        eight("a")
+    );
+    let field = format!(
+        r#"{{"hooks": {{{}}}, "mcp": {{"servers": {{}}}}}}"#,
+        eight("handlers.")
+    );
+    for config in [root, field] {
+        let (refused, skipped) = told_of(&[(".servo.json", &config)], "");
+        for list in [&refused, &skipped] {
+            assert!(list.starts_with("mcp.servers, "), "{config}: {list}");
+        }
+    }
+}
+
+/// Each is named once, whatever lies under it, and ahead of everything else.
+#[test]
+fn what_starts_programs_is_named_whatever_lies_under_it() {
+    let servers = (0..10)
+        .map(|n| format!(r#""s{n}": {{"command": "x", "args": []}}"#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for config in [
+        format!(
+            r#"{{"hooks": {{"handlers": {{{}}}}}, "mcp": {{"servers": {{}}}}}}"#,
+            eight("a")
+        ),
+        format!(r#"{{"hooks": {{"handlers": []}}, "mcp": {{"servers": {{{servers}}}}}}}"#),
+    ] {
+        let (refused, skipped) = told_of(&[(".servo.json", &config)], "");
+        for list in [&refused, &skipped] {
+            assert!(
+                list.starts_with("hooks.handlers, mcp.servers"),
+                "{config}: {list}"
+            );
+            assert_eq!(list.matches("mcp.servers").count(), 1, "{config}: {list}");
+        }
+    }
+}
+
+/// A file above can spell a name as a file below spells a path. Both stay, and the one
+/// that starts programs is still known for what it is.
+#[test]
+fn a_name_in_one_file_does_not_stand_in_for_the_key_in_another() {
+    let above = format!(r#"{{"hooks.handlers": 1, {}}}"#, eight("a"));
+    let below = r#"{"hooks": {"handlers": []}}"#;
+
+    let (refused, skipped) = told_of(
+        &[(".servo.json", &above), ("sub/.servo.json", below)],
+        "sub",
+    );
+
+    for list in [&refused, &skipped] {
+        assert!(list.starts_with("hooks.handlers, "), "{list}");
+    }
 }

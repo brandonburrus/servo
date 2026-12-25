@@ -15,8 +15,6 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::redact::Redactions;
-
 /// How one API's replies are read.
 pub(super) trait Decoder: Default + Send + 'static {
     /// The longest one event may be.
@@ -95,7 +93,7 @@ pub(super) async fn send<D: Decoder>(
             timeouts.first_byte,
             request.send(),
         ) => match response {
-            Ok(response) => response.map_err(|error| transport(error, secrets))?,
+            Ok(response) => response.map_err(|error| transport(error, url, secrets))?,
             Err(_) => {
                 return Err(ProviderError::Timeout(format!(
                     "the endpoint sent no response headers within {}",
@@ -580,9 +578,16 @@ fn is_bidi_control(c: char) -> bool {
     )
 }
 
-/// Map a transport failure onto the kind the retry wrapper understands.
-fn transport(error: reqwest::Error, secrets: &EndpointSecrets) -> Error {
-    let text = redact_error_text(secrets, &error.to_string());
+/// Map a transport failure onto the kind the retry wrapper understands. The words
+/// are the client's and not the endpoint's, so `url`, the one the request was sent
+/// to, is named as a status failure names it.
+fn transport(error: reqwest::Error, url: &str, secrets: &EndpointSecrets) -> Error {
+    let error = error.without_url();
+    let text = format!(
+        "{} for url ({})",
+        redact_error_text(secrets, &error.to_string()),
+        secrets.scrub(&servo_agent_sdk::redacted_url(url))
+    );
     if error.is_timeout() {
         ProviderError::Timeout(text).into()
     } else if error.is_connect() {
@@ -688,10 +693,10 @@ pub(super) fn api_error_of(body: &str, secrets: &EndpointSecrets) -> Option<Box<
 }
 
 /// Remove the endpoint's credentials and shared credential patterns from text
-/// an endpoint sent back, before it reaches the transcript or a terminal.
+/// an endpoint sent back, and cut its links to their hosts, before it reaches the
+/// transcript or a terminal.
 pub(super) fn redact_error_text(secrets: &EndpointSecrets, text: &str) -> String {
-    let sanitized = Redactions::from_values(secrets.values().to_vec()).sanitize(text);
-    secrets.scrub(&sanitized)
+    secrets.scrub(&crate::redact::endpoint_text(secrets.values(), text))
 }
 
 /// Redact every error string while keeping the variant, status, and pacing.

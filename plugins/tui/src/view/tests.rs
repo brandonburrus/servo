@@ -175,7 +175,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         transcript: TranscriptVerbosity::Full,
         turn_start: 0,
         preview: None,
-        queued,
+        queued: queued.iter().map(String::as_str).collect(),
         steering: Vec::new(),
         submit_while_running: SubmitWhileRunning::default(),
         enhanced_keys: true,
@@ -202,7 +202,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         leaving: false,
         shown: None,
         approval: None,
-        startup_pick: 0,
+        startup_pick: None,
+        startup_ready: true,
         ticks: 0,
         adornment_ticks: 0,
         palette: palette(),
@@ -2940,6 +2941,7 @@ fn the_status_row_names_the_approval_over_the_box_and_answer_waiting_behind_it()
     );
     let mut view = floating(&blocks, &status, &open);
     view.startup = Some(&question);
+    view.startup_pick = Some(0);
     view.approving = true;
 
     let drawn = drawn_at(&view, 80, 24);
@@ -3189,9 +3191,14 @@ fn the_view_of_an_app_holds_the_page_the_app_has_open() {
         crate::history::History::at(None),
     );
     assert!(View::from(&app).page.is_none());
-    app.page = Some(inspected());
+    let (heard, closed) = tokio::sync::oneshot::channel();
+    app.show_modal(crate::app::modal::Shown::Page {
+        pager: inspected(),
+        heard,
+    });
     assert!(View::from(&app).page.is_some());
-    app.page = None;
+    drop(closed);
+    assert!(app.close_abandoned());
     assert!(View::from(&app).page.is_none());
 }
 
@@ -5041,11 +5048,11 @@ fn the_startup_question_replaces_the_prompt_field() {
     let question = StartupQuestion::new(
         "Project `/tmp/x` is not trusted.",
         "Trust this project?",
-        vec!["Trust".to_owned(), "Decline".to_owned()],
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
     );
     let mut view = view(&blocks, &status);
     view.startup = Some(&question);
-    view.startup_pick = 1;
+    view.startup_pick = Some(1);
     let drawn = drawn_at(&view, 80, 24);
     assert!(
         drawn.contains("Project `/tmp/x` is not trusted."),
@@ -5059,7 +5066,7 @@ fn the_startup_question_replaces_the_prompt_field() {
         !drawn.contains("Shift+Enter"),
         "the prompt's hints are gone: {drawn}"
     );
-    assert!(drawn.contains("Enter Choose"), "{drawn}");
+    assert!(drawn.contains("Enter Confirm"), "{drawn}");
     assert!(drawn.contains("Esc Decline"), "{drawn}");
 }
 
@@ -5079,6 +5086,7 @@ fn a_long_detail_gives_up_rows_before_the_question_and_choices_do() {
     let mut view = view(&blocks, &status);
     view.startup = Some(&question);
     view.approving = true;
+    view.startup_pick = Some(0);
     let drawn = drawn_at(&view, 80, 24);
     assert!(drawn.contains("Run the whole command again?"), "{drawn}");
     for choice in ["› Deny", "Allow once", "Unsandboxed"] {
@@ -5086,6 +5094,67 @@ fn a_long_detail_gives_up_rows_before_the_question_and_choices_do() {
     }
     assert!(drawn.contains("↑/↓ Move"), "{drawn}");
     assert!(drawn.contains("Esc Deny"), "{drawn}");
+}
+
+/// Rows the box gives up are said to be: nobody must take what is left for the whole.
+#[test]
+fn a_detail_that_gives_up_rows_says_so() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let question = StartupQuestion::new(
+        format!("Its config sets {}.", "word ".repeat(400)),
+        "Trust this project?",
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
+    );
+    let mut view = view(&blocks, &status);
+    view.startup = Some(&question);
+    let row_above = |drawn: &str| {
+        let rows: Vec<&str> = drawn.lines().collect();
+        let asked = rows
+            .iter()
+            .position(|row| row.contains("Trust this project?"))
+            .expect("the question");
+        rows[asked - 1].trim_matches(['│', ' ']).to_owned()
+    };
+    for height in [24, 12] {
+        let drawn = drawn_at(&view, 80, height);
+        assert!(row_above(&drawn).ends_with("word \u{2026}"), "{drawn}");
+        assert!(drawn.contains("  Decline"), "{drawn}");
+    }
+    // No row of the detail is left to say it, so the question does.
+    let drawn = drawn_at(&view, 80, 10);
+    assert!(drawn.contains("\u{2026} Trust this project?"), "{drawn}");
+    assert!(drawn.contains("  Decline"), "{drawn}");
+
+    let whole = StartupQuestion::new("Its config sets x.", "Trust this project?", Vec::new());
+    view.startup = Some(&whole);
+    assert!(!drawn_at(&view, 80, 24).contains('\u{2026}'));
+}
+
+/// The trust question says what would run a program first, and relies on this: rows are
+/// given up from the end of a detail, so what it opens with outlasts whatever follows.
+#[test]
+fn what_a_detail_opens_with_stays_when_rows_are_given_up() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let question = StartupQuestion::new(
+        format!(
+            "This config sets hooks.handlers, mcp.servers. Project {} is not trusted ({}).",
+            "/a-long-directory".repeat(8),
+            "word ".repeat(80)
+        ),
+        "Trust this project and load its config?",
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
+    );
+    let mut view = view(&blocks, &status);
+    view.startup = Some(&question);
+
+    for (width, height) in [(80, 24), (80, 16), (40, 16), (80, 12)] {
+        let drawn = drawn_at(&view, width, height);
+        for wanted in ["hooks.handlers,", "mcp.servers.", "Decline"] {
+            assert!(drawn.contains(wanted), "{width}x{height} {wanted}: {drawn}");
+        }
+    }
 }
 
 #[test]
@@ -5139,30 +5208,257 @@ fn a_short_terminal_still_shows_the_startup_question() {
     let question = StartupQuestion::new(
         "Project `/tmp/x` is not trusted.",
         "Trust this project?",
-        vec!["Trust".to_owned(), "Decline".to_owned()],
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
     );
     let mut view = view(&blocks, &status);
     view.startup = Some(&question);
     let drawn = drawn_at(&view, 64, 12);
     assert!(drawn.contains("Trust this project?"), "{drawn}");
-    assert!(drawn.contains("› Trust"), "{drawn}");
-    assert!(drawn.contains("Decline"), "{drawn}");
+    assert!(drawn.contains("  Trust"), "{drawn}");
+    assert!(drawn.contains("  Decline"), "{drawn}");
+}
+
+/// The surface with the project trust question up, and `pick` marked.
+fn trusting(pick: Option<usize>) -> App {
+    let mut app = App::new(
+        "claude-sonnet-5".to_owned(),
+        crate::history::History::at(None),
+    );
+    app.cwd = "~/src/servo".to_owned();
+    app.branch = Some("main".to_owned());
+    app.asking(StartupQuestion::new(
+        "Project /Users/ada/src/servo is not trusted.",
+        "Trust this project?",
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
+    ));
+    app.startup_pick = pick;
+    app
+}
+
+/// How the box says that an arrow comes before `Enter`.
+const HOW: &str = "Press ↑ or ↓ to choose, then Enter";
+
+/// With nothing marked `Enter` does nothing, so the box says what has to come before it
+/// and the status row does not offer it. With a choice marked the row says so instead.
+#[test]
+fn the_startup_question_says_how_to_answer_it_at_every_width() {
+    for (width, height) in [(120, 24), (80, 24), (60, 20), (50, 20), (40, 16)] {
+        let drawn = drawn_at(&View::from(&trusting(None)), width, height);
+        assert!(drawn.contains(HOW), "{width}:\n{drawn}");
+        assert!(!drawn.contains("Confirm"), "{width}:\n{drawn}");
+        let row = drawn.lines().last().expect("the status row");
+        assert!(row.ends_with("  ↑/↓ Choose  Esc Decline"), "{width}: {row}");
+
+        let marked = drawn_at(&View::from(&trusting(Some(0))), width, height);
+        assert!(!marked.contains("Press"), "{width}:\n{marked}");
+        let row = marked.lines().last().expect("the status row");
+        assert!(row.ends_with("  Esc Decline"), "{width}: {row}");
+        // The narrowest has room for one key beside the model.
+        assert_eq!(row.contains("Enter Confirm"), width > 40, "{width}: {row}");
+    }
+}
+
+/// The keys it names are the ones the person has, and the first of each as in any other
+/// hint. A key that is not bound is not named.
+#[test]
+fn the_startup_question_names_the_keys_that_were_moved() {
+    for (bindings, said) in [
+        (
+            r#"{ "approval": { "previous": ["ctrl+p", "up"], "next": "ctrl+n" } }"#,
+            "Press Ctrl+P or Ctrl+N to choose, then Enter",
+        ),
+        (
+            r#"{ "approval": { "previous": [] } }"#,
+            "Press ↓ to choose, then Enter",
+        ),
+    ] {
+        let mut app = trusting(None);
+        let (keys, warnings) = crate::keymap_file::from_text(bindings);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        app.keymap = std::sync::Arc::new(keys);
+        let drawn = drawn_at(&View::from(&app), 80, 24);
+        assert!(drawn.contains(said), "{said}:\n{drawn}");
+    }
+    let mut app = trusting(None);
+    let (keys, _) =
+        crate::keymap_file::from_text(r#"{ "approval": { "previous": [], "next": [] } }"#);
+    app.keymap = std::sync::Arc::new(keys);
+    let drawn = drawn_at(&View::from(&app), 80, 24);
+    assert!(!drawn.contains("Press"), "nothing marks a choice:\n{drawn}");
+    assert!(drawn.contains("Decline and quit"), "{drawn}");
+}
+
+/// A terminal too short for the whole box keeps what says how to answer it longer than
+/// what the question is about, and the choices longer than that.
+#[test]
+fn a_short_terminal_keeps_how_to_answer_the_startup_question() {
+    let drawn = drawn_at(&View::from(&trusting(None)), 80, 10);
+    assert!(!drawn.contains("not trusted"), "{drawn}");
+    assert!(drawn.contains(HOW), "{drawn}");
+    let drawn = drawn_at(&View::from(&trusting(None)), 80, 9);
+    assert!(drawn.contains("Decline and quit"), "{drawn}");
+}
+
+/// Until the question takes keys its choices are dim, so an arrow that does nothing is
+/// not one pressed at a list that looked ready for it.
+#[test]
+fn the_startup_choices_are_dim_until_they_can_be_marked() {
+    let mut app = trusting(None);
+    app.palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let tones = |app: &App| {
+        let frame = probe_at(&View::from(app), 80, 24);
+        ["  Trust ", "  Decline and quit"].map(|choice| {
+            let (x, y) = frame.find(choice);
+            frame.hue(x + 2, y)
+        })
+    };
+    assert_eq!(tones(&app), [hue(Role::Dim); 2]);
+    app.read_the_startup_question();
+    assert_eq!(tones(&app), [hue(Role::Prose); 2]);
+}
+
+/// What is typed under the question goes into the prompt, which the question covers, so
+/// a dim line says that it is there, and nothing moves when it comes and goes.
+#[test]
+fn a_line_typed_under_the_startup_question_is_said_to_be_kept() {
+    const KEPT: &str = "Your message is kept";
+    for (width, height) in [(80, 24), (60, 20), (40, 16)] {
+        let mut app = trusting(None);
+        app.palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+        let empty = drawn_at(&View::from(&app), width, height);
+        assert!(!empty.contains(KEPT), "{empty}");
+
+        for typed in "fix it".chars() {
+            let key = KeyEvent::from(KeyCode::Char(typed));
+            app.answer_startup(&crossterm::event::Event::Key(key));
+        }
+        let drawn = drawn_at(&View::from(&app), width, height);
+        assert_eq!(drawn.matches(KEPT).count(), 1, "{drawn}");
+        assert_eq!(
+            drawn.replace(&format!(" {KEPT}"), ""),
+            empty,
+            "nothing else moved"
+        );
+        let frame = probe_at(&View::from(&app), width, height);
+        let (x, y) = frame.find(KEPT);
+        assert_eq!(frame.hue(x, y), hue(Role::Dim));
+
+        app.input.clear();
+        app.input.insert(" \n");
+        let drawn = drawn_at(&View::from(&app), width, height);
+        assert!(!drawn.contains(KEPT), "a blank is no message:\n{drawn}");
+    }
+}
+
+/// The notices of lines that came back wrap rather than lose a word.
+#[test]
+fn what_came_back_is_said_whole_at_every_width() {
+    for (width, height) in [(80, 24), (60, 24), (40, 24)] {
+        let mut app = trusting(None);
+        app.startup = None;
+        for line in ["!cargo test --workspace --locked", "fix it", "!ls"] {
+            app.waiting.push(crate::held::Line {
+                draft: crate::input::Draft {
+                    text: line.to_owned(),
+                    pasted: Vec::new(),
+                },
+                alternate: false,
+            });
+        }
+        let _ = app.release(true);
+        app.give_back_after(crate::held::Work::Shell, crate::held::Ending::Unsaid);
+
+        let drawn = drawn_at(&View::from(&app), width, height);
+        let words = drawn.split_whitespace().collect::<Vec<_>>().join(" ");
+        for said in [
+            "1 message was not sent because !cargo test --workspace… did not report success; it \
+             is back in the prompt",
+            "1 command was not run because !cargo test --workspace… did not report success; Up \
+             brings it back from input history",
+        ] {
+            assert!(words.contains(said), "{width}:\n{drawn}");
+        }
+    }
+}
+
+/// The prompt is on screen again after the answer, and the other boxes take no typing.
+#[test]
+fn only_the_startup_question_says_that_a_line_is_kept() {
+    let mut app = trusting(Some(0));
+    app.input.insert("fix it");
+    app.startup = None;
+    let drawn = drawn_at(&View::from(&app), 80, 24);
+    assert!(!drawn.contains("is kept"), "{drawn}");
+
+    app.leaving = Some(crate::leaving::Leaving::new(
+        crate::leaving::Going::default(),
+    ));
+    let drawn = drawn_at(&View::from(&app), 80, 24);
+    assert!(!drawn.contains("is kept"), "{drawn}");
+}
+
+/// Which row is marked is said with a glyph and not only a colour, in a column the
+/// question keeps clear until then, so nothing moves under the reader's eye.
+#[test]
+fn marking_a_startup_choice_adds_its_mark_and_moves_nothing() {
+    for (width, height) in [(80, 24), (40, 16)] {
+        // Without the status row, which has other keys to say once one is marked.
+        let boxed = |pick| {
+            let drawn = drawn_at(&View::from(&trusting(pick)), width, height);
+            drawn.rsplit_once('\n').expect("a status row").0.to_owned()
+        };
+        // The row that says how to mark one is clear once one is marked.
+        let unmarked = boxed(None).replace(HOW, &" ".repeat(HOW.chars().count()));
+        assert!(!unmarked.contains('›'), "{unmarked}");
+        for (pick, choice) in [(0, "Trust"), (1, "Decline and quit")] {
+            let mark = format!("› {choice}");
+            let marked = boxed(Some(pick));
+            assert!(marked.contains(&mark), "{marked}");
+            assert_eq!(marked.replace(&mark, &format!("  {choice}")), unmarked);
+        }
+    }
 }
 
 #[test]
-fn the_startup_question_marks_the_first_choice_when_not_moved() {
-    let blocks = Vec::new();
-    let status = Status::Idle;
-    let question = StartupQuestion::new(
-        "Project `/tmp/x` is not trusted.",
+fn the_startup_question_opens_with_no_choice_marked() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(None)), 80, 24));
+}
+
+#[test]
+fn a_marked_startup_choice_carries_the_pointer() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(Some(0))), 80, 24));
+}
+
+#[test]
+fn the_startup_question_opens_with_no_choice_marked_at_forty_columns() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(None)), 40, 16));
+}
+
+#[test]
+fn the_startup_question_opens_with_no_choice_marked_at_sixty_columns() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(None)), 60, 20));
+}
+
+#[test]
+fn a_marked_startup_choice_carries_the_pointer_at_forty_columns() {
+    insta::assert_snapshot!(drawn_at(&View::from(&trusting(Some(0))), 40, 16));
+}
+
+/// What declining does is said at the end of its choice, so a narrow terminal has to show
+/// all of it.
+#[test]
+fn the_longer_way_to_decline_is_whole_at_forty_columns() {
+    let mut app = trusting(Some(1));
+    app.asking(StartupQuestion::new(
+        "Project /Users/ada/src/servo is not trusted.",
         "Trust this project?",
-        vec!["Trust".to_owned(), "Decline".to_owned()],
-    );
-    let mut view = view(&blocks, &status);
-    view.startup = Some(&question);
-    let drawn = drawn_at(&view, 80, 24);
-    assert!(drawn.contains("› Trust"), "{drawn}");
-    assert!(drawn.contains("  Decline"), "{drawn}");
+        vec![
+            "Trust".to_owned(),
+            "Decline and open without its config".to_owned(),
+        ],
+    ));
+    app.startup_pick = Some(1);
+    insta::assert_snapshot!(drawn_at(&View::from(&app), 40, 16));
 }
 
 #[test]
@@ -5810,6 +6106,80 @@ fn the_view_of_an_app_is_the_state_the_app_is_in() {
     assert_eq!(view.dirty, app.dirty);
 }
 
+/// The second attempt at a request, sent `wait` from now.
+fn retrying(of: Option<u32>, wait: Option<Duration>, reason: Option<&str>) -> Status {
+    Status::Retrying(crate::app::Retry {
+        attempt: 2,
+        of,
+        at: wait.map(|wait| std::time::Instant::now() + wait),
+        reason: reason.map(str::to_owned),
+    })
+}
+
+/// The activity row, which is the one with `Retrying` in it.
+fn retry_row(status: &Status, width: u16) -> String {
+    let mut view = view(&[], status);
+    view.turn_ms = Some(72_000);
+    let drawn = drawn_at(&view, width, 14);
+    drawn
+        .lines()
+        .find(|row| row.contains("Retrying"))
+        .unwrap_or_else(|| panic!("the retry is drawn: {drawn:?}"))
+        .trim()
+        .to_owned()
+}
+
+/// What Servo is doing and when it will do it come first; the reason follows, and
+/// is what a narrower terminal cuts and then leaves out. The clock outlasts it.
+#[test]
+fn a_retry_counts_down_and_says_why_in_the_room_there_is() {
+    // Half a second under the minute, so a slow run still rounds up to it.
+    let wait = Some(Duration::from_millis(59_900));
+    let status = retrying(Some(6), wait, Some("slow down, too many requests"));
+    let doing = "Retrying in 60s, attempt 2 of 6";
+
+    let wide = retry_row(&status, 90);
+    assert!(
+        wide.contains(&format!("{doing}: slow down, too many requests")),
+        "{wide:?}"
+    );
+    assert!(wide.ends_with("1m 12s"), "{wide:?}");
+
+    let cut = retry_row(&status, 60);
+    assert!(cut.contains(&format!("{doing}: slow down,")), "{cut:?}");
+    assert!(cut.contains('…'), "{cut:?}");
+    assert!(cut.ends_with("1m 12s"), "{cut:?}");
+
+    let bare = retry_row(&status, 50);
+    assert!(bare.contains(doing), "{bare:?}");
+    assert!(!bare.contains("slow"), "{bare:?}");
+    assert!(bare.ends_with("1m 12s"), "{bare:?}");
+}
+
+/// Once the wait is over the attempt is out, and there is nothing to count.
+#[test]
+fn a_retry_that_was_sent_or_has_no_known_time_counts_nothing() {
+    for wait in [Some(Duration::ZERO), None] {
+        let row = retry_row(&retrying(Some(6), wait, Some("HTTP 503")), 90);
+        assert!(
+            row.contains("Retrying, attempt 2 of 6: HTTP 503"),
+            "{row:?}"
+        );
+    }
+}
+
+/// A box or a plugin that takes the row over takes all of it: the reason for a
+/// retry is not said after someone else's words.
+#[test]
+fn a_reason_is_not_said_after_another_label() {
+    let status = retrying(Some(6), None, Some("slow down, too many requests"));
+    let mut view = view(&[], &status);
+    view.plugin_status = Some("Waiting for OS Keychain...");
+    let drawn = drawn_at(&view, 100, 14);
+    assert!(drawn.contains("Waiting for OS Keychain..."), "{drawn:?}");
+    assert!(!drawn.contains("slow down"), "{drawn:?}");
+}
+
 /// A retry and a stop are states of the turn, and the transcript is where the
 /// surface says which one it is in: it says them under the newest block, in the
 /// column the marks hang in, and the status row goes on naming the model and
@@ -5817,7 +6187,7 @@ fn the_view_of_an_app_is_the_state_the_app_is_in() {
 #[test]
 fn a_retry_and_a_stop_say_themselves_above_the_field() {
     for (status, said) in [
-        (Status::Retrying(2), "Retrying, attempt 2"),
+        (retrying(None, None, None), "Retrying, attempt 2"),
         (Status::Stopping, "Stopping"),
     ] {
         let view = view(&[], &status);

@@ -418,11 +418,17 @@ async fn attempts_are_counted_on_through_a_rejected_signature() {
         .events()
         .iter()
         .filter_map(|event| match event.payload {
-            EventPayload::ModelRetry { attempt, .. } => Some(attempt),
+            EventPayload::ModelRetry {
+                attempt,
+                max_attempts,
+                ..
+            } => Some((attempt, max_attempts.unwrap())),
             _ => None,
         })
         .collect();
-    assert_eq!(attempts, [1, 2, 3]);
+    // The send without thinking gets every attempt again, on top of the two spent.
+    let policy = crate::retry::RetryPolicy::default().max_attempts;
+    assert_eq!(attempts, [(1, policy), (2, policy + 2), (3, policy + 2)]);
 }
 
 /// With no thinking in the request there is nothing to leave out, so sending it

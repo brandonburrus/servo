@@ -336,7 +336,7 @@ Nothing is ever larger than one cell tall.
 - **Every word the surface writes about itself starts with a capital.** The
   readout's `Thinking`, `Working`, `Executing` and `Stopping`, the send control's
   `Steer` and `Queue`, a retry's
-  `Retrying, attempt 2`, a reply's `Thinking…` and `Thought for 1.5s`
+  `Retrying in 43s, attempt 2 of 6`, a reply's `Thinking…` and `Thought for 1.5s`
   (`Thought for 1.5s, 420 tokens` when the provider reports the reasoning
   split), a
   command's `Running` and `Stopped`, a picker's group heading, a hint's verb.
@@ -526,8 +526,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   the same call that prints the failure; nothing reads a neighbour to decide it,
   so a note that arrives for another reason cannot recolour a turn.
 - **Queued:** a turn typed while another runs docks above the field under an
-  orange `Queued Messages` heading — the two that run next behind an orange `◆`,
-  on the same band, then `+ N more`. The count is real.
+  orange `Queued Messages` heading: the two that run next behind an orange `◆`,
+  on the same band, then `+ N more`. The count is real. A line entered before it
+  can be sent is [held](tech/surfaces.md#held-lines) in the same dock, after the
+  queued turns, and looks the same.
 - **Steering:** a line steered into the running turn docks above the queue under
   a `Steering Messages` heading in the `STEER` tone — the two that are read next
   behind a `STEER` `◆`, on the same band, then `+ N more`. It leaves the dock when
@@ -998,8 +1000,36 @@ or previous line of a written answer, stopping at the ends. Anywhere above the b
 it still scrolls the transcript, which is what a person reads to answer. The
 approval box takes the wheel the same way, to scroll a command too long to show,
 and never to move the choice: a scroll nobody meant must not change what `Enter`
-grants. The startup question's two choices, and those of the question
-before leaving, move under the wheel as under the arrows, without wrapping.
+grants. Over the trust question it does nothing, for the same reason. The two
+choices of the question before leaving, which grants nothing, move under it as
+under the arrows, without wrapping.
+
+### Trust question
+
+Asked before the first session of a project that is not trusted. The box takes the prompt field's
+place, in the same rounded frame, with nothing in its edges:
+
+```
+╭──────────────────────────────────────────────╮
+│ Project /Users/ada/src/servo is not trusted. │
+│ Trust this project?                          │
+│                                              │
+│   Trust                                      │
+│   Decline and quit                           │
+╰──────────────────────────────────────────────╯
+```
+
+- **Nothing is marked when it opens.** Both choices are in `PROSE`, so neither looks like the answer
+  that is expected. A choice that an arrow marked is in `ACCENT` behind `›`.
+- **The detail is `DIM` and the question `PROSE`.** What the config sets comes first in the detail. On
+  a short terminal the detail gives up rows from its end, marked with `…`, before anything else goes.
+- **The status row teaches** `↑/↓ Choose`, `Enter Confirm`, and `Esc Decline`. While nothing is
+  marked it leaves out `Enter Confirm`, because there is nothing to confirm, and the box says
+  `Press ↑ or ↓ to choose, then Enter`.
+- **There is no caret.** What is typed goes to the prompt, which is back with it after the answer.
+
+Its words are in [configuration](tech/config.md#trust-messages), and its keys in
+[surfaces](tech/surfaces.md#trust-question).
 
 ### Permission box
 
@@ -1016,7 +1046,9 @@ the line already ran once and was stopped at a guarded file.
 - **`No` comes first and is selected.** `Once`, `This session`, and `Always` follow, each only when
   it can settle the question. Until the end of the text has been on screen, `No` is the only
   answer, and `Enter` does nothing for the first 500 ms, so a key meant for the field cannot
-  approve.
+  approve. A key typed [before the box was on screen](tech/surfaces.md#keys-typed-before-a-box)
+  does nothing but refuse, the 500 ms are counted from there, and a
+  [held line](tech/surfaces.md#held-lines) waits while the box is up.
 - **`Tab` from the answers takes a reason** for the model, on one line. `Esc` answers `No` from
   anywhere.
 - **`This session` and `Always` ask for a glob for each command.** Each starts as a suggestion and
@@ -1033,14 +1065,17 @@ the line already ran once and was stopped at a guarded file.
 
 ### Question before leaving
 
-- **It has the field's place**, in the same rounded frame, drawn and answered as the
-  startup question is: `Still running: 1 turn, 2 agents, 1 job` in `PROSE`, a blank row,
-  then `Stop     end everything and quit` and `Cancel`, the chosen row in `ACCENT`
-  behind `›`. It names only what there is, singular at one. A `!` command is `1 command`.
+- **It has the field's place**, in the same rounded frame, drawn as the
+  [trust question](#trust-question) is: `Still running: 1 turn, 2 agents, 1 job` in `PROSE`,
+  a blank row, then `Stop     end everything and quit` and `Cancel`, the chosen row in
+  `ACCENT` behind `›`. `Stop` is chosen when it opens. It names only what there is, singular
+  at one. A `!` command is `1 command`.
 - **The status row teaches** `j+k Move`, `Enter Choose`, `Esc Cancel`, from the picker's
   keys. `Esc` and `Ctrl+C` both cancel, so a second `Ctrl+C` is never a yes. Any other key
   is dropped, and so is a paste.
-- **Nothing unseen is confirmed.** `Enter` takes only a choice the last frame showed, and
+- **Nothing unseen is confirmed.** An arrow counts only when it was
+  [typed with the box on screen](tech/surfaces.md#keys-typed-before-a-box), and `Stop` can be
+  taken only once the box has been there for 500 ms. `Enter` takes only a choice the last frame showed, and
   a held Enter's repeats take nothing. Some terminals report a repeat as a new press, so
   `Stop` also wants half a second without an `Enter` before the one that takes it. A short
   terminal gives up the blank row first.
@@ -1465,15 +1500,18 @@ at the size of the band, so the two read as one kind of object.
   than as a label competing with the model. **One cell** separates the path from
   the glyph: two cells is the gap between two groups, and a path and the branch
   it is on are one answer to one question. The rest of the row's colour belongs
-  to the token counts on its right, and to the retry or stop state when there is
-  one. The counts read `820 in · 1.2k out`, and when the endpoint reported the
-  tokens the model spent thinking, `· 420 reasoning` follows the output count:
+  to the token counts on its right. A retry or a stop is on the readout, not here.
+  Before a session is open the row has the directory alone, and on a resume it is
+  blank, because only the session knows. The counts read `820 in · 1.2k out`, and
+  when the endpoint reported the tokens the model spent thinking, `· 420 reasoning`
+  follows the output count:
   they are part of the output, so the line names them beside it and never adds
   them to it. A reply that reported none, or zero, draws the two counts alone.
 - **The readout is a sticky row directly above the field.** What the surface is
   doing sits in its own fixed row above the completion list and field, at
   `ACCENT` for the spinner and `DIM` for the word: `Thinking`, `Working`,
-  `Executing`, `Stopping`, with `Retrying, attempt N` in `WARN`. The word names
+  `Executing`, `Stopping`, with `Retrying in 43s, attempt 2 of 6: <reason>` in
+  `WARN`, where the reason is the first thing a narrow row cuts. The word names
   what the model is doing rather than who is waiting: `Thinking` while it reasons,
   `Working` while it writes, `Executing` while a command it called is out, so a
   long thought and a long command are different sentences on the same row.
@@ -1497,10 +1535,12 @@ at the size of the band, so the two read as one kind of object.
   turns even on an idle surface, and the row returns to the ordinary status when
   the keychain answers.
   A wait of the surface's own takes the same row while the session is idle, so
-  nothing that takes a moment looks like nothing happening: `Running /<name>` for
+  nothing that takes a moment looks like nothing happening: `Checking project trust`
+  and then `Opening the session` when `servo` starts, `Running /<name>` for
   a command, `Preparing the session` before a first prompt is sent, and `Closing
   the previous session` after a switch, each once it has lasted 200 ms, so a
-  command that answers at once never flashes the row. A plugin's word, such as
+  command that answers at once never flashes the row, and neither does a small
+  project. A plugin's word, such as
   `Creating new worktree`, is shown over it, and a list or a page on screen hides
   it, because then the person is what the surface is waiting on.
   **The spinner is the point.** A word is a label that happens to be there; a
@@ -1527,8 +1567,8 @@ at the size of the band, so the two read as one kind of object.
   readout is already a row of air, and a second one pushed the surface's own
   answer away from the place it is typed.
 - **Status row:** the name of the model on the left at `PROSE`, followed by
-  `effort <level>` at `DIM` when a reasoning effort is in force, the keys on the
-  right. The model leads because it is the one thing on the surface the reader
+  the effort level, capitalized as in `High`, at `DIM` when one is in force, the keys
+  on the right. The model leads because it is the one thing on the surface the reader
   cannot infer, and it is never spent on a hint: the row gives up its keys from
   the front first, so the last one left is the way out of a turn that will not
   stop. The row carries no clock: the turn's duration belongs on the readout,
@@ -1564,13 +1604,15 @@ at the size of the band, so the two read as one kind of object.
 - **The model leads.** The left side starts with the model in `PROSE`, and no
   state word joins it — a status word like `ready` would be the row's loudest
   claim while saying the least, and the surface's state is said on the sticky
-  readout row above the field where the work is. An `effort <level>` segment at
-  `DIM` follows the model when a reasoning effort is in force — from a session
+  readout row above the field where the work is. The effort level at
+  `DIM`, capitalized, follows the model when a reasoning effort is in force — from a session
   override or the configured model default — and is omitted when none is. The
   model is the session's own answer rather than its log's: a session is created
   by its first message, so a session nobody has written to yet has no
   `session.created` to read a model out of, and the model it is about to run with
-  is exactly what a person opening it needs to see.
+  is exactly what a person opening it needs to see. Until a session is open the left
+  side is empty: a project or a stored session can change the model, and a wrong name
+  is worse than none.
 - **The preview is an excerpt, not a sentence.** While a reply is being written,
   the last non-empty line of it rides after the model and any effort segment at
   `DIM`, flattened to one row, clamped at forty cells, prefixed with `…` so it is never mistaken for a
@@ -1587,10 +1629,9 @@ at the size of the band, so the two read as one kind of object.
   the status row gives up the preview before the effort segment and clips the
   model only when the row cannot hold it either, and the title row loses the
   branch before the checkout.
-- **Not on a row yet:** the session id is printed on exit, and usage has no
-  progress bar because the protocol carries no context window. The six
-  `tui.components.*` keys that will make these rows configurable are not
-  available yet.
+- **Not on a row yet:** the session id is printed on exit, and how full the
+  context window is. Both become components when `tui.components` makes these
+  rows configurable ([title and status rows](tech/title-and-status-rows.md)).
 
 ### Markdown
 

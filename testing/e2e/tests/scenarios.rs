@@ -196,6 +196,11 @@ fn a_session_resume_whose_config_is_broken_still_stops_the_killed_command() {
 }
 
 #[test]
+fn a_session_resume_whose_user_config_is_broken_still_stops_the_killed_command() {
+    servo_agent_e2e::common::run("session-resume-bad-user-config");
+}
+
+#[test]
 fn a_resume_whose_task_is_empty_still_stops_the_killed_command() {
     servo_agent_e2e::common::run("resume-empty-task");
 }
@@ -508,6 +513,11 @@ fn a_thought_is_sent_back_only_the_way_it_arrived_unless_an_echo_is_declared() {
 #[test]
 fn a_spent_quota_is_not_retried_and_is_logged_as_one() {
     servo_agent_e2e::common::run("quota-not-retried");
+}
+
+#[test]
+fn a_limit_past_every_retry_fails_after_one_request() {
+    servo_agent_e2e::common::run("limit-not-retried");
 }
 
 #[test]

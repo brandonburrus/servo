@@ -207,6 +207,16 @@ impl Screen {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// Whether the surface has a session, so that a prompt goes to it at once: the row
+    /// that teaches the keys names its model too, which is blank until there is one.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        self.text().lines().any(|row| {
+            row.split_once("Shift+Enter Newline")
+                .is_some_and(|(model, _)| !model.trim().is_empty())
+        })
+    }
 }
 
 #[cfg(test)]

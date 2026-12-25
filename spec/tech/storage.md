@@ -81,8 +81,10 @@ outputs were removed.
 
 When its checkpoints and snapshots pass `session_limit`, the session drops its own oldest snapshots,
 then its oldest checkpoints, and frees their space at once. It drops only the kinds that `trim`
-lists, and never the restore point from the owner's latest message, which
-[auto permissions](auto-permissions.md#plain-project-edits) rely on.
+lists. It never drops the restore point from the owner's latest message, which
+[auto permissions](auto-permissions.md#plain-project-edits) rely on, or the snapshots that `/diff`
+compares with: the session's start, and the start and end of the latest turn
+([visibility](visibility.md)). After the session closes they go with its checkpoints.
 
 If what has to stay is too large by itself, new checkpoints and snapshots stop, and the session says
 so once, with the reason. `/undo` does not cover changes made then, so in `auto`, project edits are
@@ -123,7 +125,8 @@ says so once a day, naming the largest sessions, and goes on working.
 
 - **One lock for the whole store** covers the pass. A resume that meets it waits for the session being
   trimmed, for a moment, instead of failing.
-- **A deleted session is moved first**, to a folder beside `sessions/` where nothing lists it, and then
+- **A deleted session is moved first**, to `deleted/` beside `sessions/`, where nothing lists it, as
+  [`--no-session`](visibility.md#runs-that-are-not-saved) does already, and then
   removed. A session with agents is several folders, so all that will go is
   [written down first](session-library.md#deleting). After taking a lock, a process checks that the
   session is still where it was.

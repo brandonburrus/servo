@@ -24,12 +24,14 @@ disabled, the model is sent the whole transcript.
   reported, and a hook at `tool_after` that appends a one-line meter to a tool
   result when the window reaches each 10% step from 50%, and as a warning from 85%.
 
-The host selects the registered context policy with the highest plugin priority,
-and falls back to the `identity` view of `core` when no plugin registers one.
-With both `context` and `compaction` enabled, the host selects `compaction`.
+A context policy can wrap another one, and the host selects the outermost
+policy: the one no other registered policy wraps. Plugin priority plays no part.
+`compaction` wraps `core.edits`, so with both plugins enabled the host selects
+`compaction`. With no other policy registered, it uses the `identity` view of
+`core`.
 
 `servo plugin disable context` is allowed even while a session is using its
-policy: the next `/reload` or session start selects the highest remaining
+policy: the next `/reload` or session start selects the outermost remaining
 policy, or `identity` when none is enabled.
 
 ## The `context` command
@@ -153,7 +155,7 @@ read `[context 63%]`. From 85% the percentage is replaced by a warning that
 names the command:
 
 ```text
-[context is at 93%, use the `context` command to drop or summarize old messages; try `context --help`]
+[context is at 93%, use the context command to drop or summarize old messages; try context --help]
 ```
 
 - A step is announced once. Later results in the same step carry nothing, and a

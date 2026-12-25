@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use servo_agent_sdk::{PermissionAccess, PermissionMode, PermissionModeSource, PermissionVerdict};
 
 use crate::config::{
-    ConfigEdit, ConfigError, ConfigLayerState, Override, PermissionsConfig, ProjectConfigPolicy,
-    Sources, check_user_settings, diagnose, key_text, load, load_prompt_config, load_tui_config,
+    ConfigEdit, ConfigError, ConfigLayerState, LoadedConfig, Override, PermissionsConfig,
+    ProjectConfigPolicy, Sources, check_user_settings, diagnose, key_text, load, load_tui_config,
     load_with_report, locate_key, parse_key, parse_value, read_user_config, set_user_key_if,
     unset_user_key_if,
 };
@@ -112,17 +112,14 @@ fn a_config_that_sets_no_permission_reads_as_the_default() {
 }
 
 #[test]
-fn a_mode_where_a_model_decides_is_refused_as_not_available() {
+fn auto_is_refused_like_any_value_that_is_not_a_mode() {
     let checkout = Checkout::new(&json!({"mode": "auto"}), &[]);
 
     let error = checkout.refused();
 
     assert_eq!(error.source(), Some(checkout.user().as_str()));
     assert!(error.problem().contains("permissions.mode"), "{error}");
-    assert_eq!(
-        error.hint(),
-        "a mode where a model decides is not available in this version; use all or manual"
-    );
+    assert_eq!(error.hint(), "use all or manual");
 }
 
 #[test]
@@ -690,7 +687,7 @@ fn a_diagnosis_refuses_what_a_load_refuses_and_leaves_that_file_out() {
     for (user, project, key, _) in loosened() {
         let checkout = Checkout::new(&user, &[("", project)]);
 
-        let diagnosis = diagnose(&checkout.sources);
+        let diagnosis = diagnose(&mut checkout.sources.clone());
 
         assert_eq!(diagnosis.errors, [checkout.refused()], "{key}");
         let layer = diagnosis.layers.last().expect("the project's layer");
@@ -714,12 +711,12 @@ fn every_loader_refuses_an_unreadable_entry_alike() {
 
         assert_eq!(load_tui_config(&checkout.sources).unwrap_err(), error);
         assert_eq!(
-            load_prompt_config(&checkout.sources)
+            LoadedConfig::read(&checkout.sources)
                 .map(|_| ())
                 .unwrap_err(),
             error
         );
-        assert_eq!(diagnose(&checkout.sources).errors, [error]);
+        assert_eq!(diagnose(&mut checkout.sources.clone()).errors, [error]);
     }
 }
 
@@ -731,7 +728,9 @@ fn a_diagnosis_reports_the_permissions_a_session_would_start_with() {
     )
     .with(&["permissions.commands.ls=allow"]);
 
-    let settings = diagnose(&checkout.sources).settings.expect("settings");
+    let settings = diagnose(&mut checkout.sources.clone())
+        .settings
+        .expect("settings");
 
     assert_eq!(settings.permissions, checkout.loaded());
     assert_eq!(settings.permissions.mode, PermissionMode::Manual);
@@ -766,7 +765,9 @@ fn an_untrusted_project_still_restricts() {
     let (config, skipped) = load_with_report(&checkout.sources, None).expect("loads");
     assert_eq!(skipped[0].keys(), ["hello.mine"]);
     restricted(&config.permissions);
-    let settings = diagnose(&checkout.sources).settings.expect("settings");
+    let settings = diagnose(&mut checkout.sources.clone())
+        .settings
+        .expect("settings");
     restricted(&settings.permissions);
 }
 
@@ -794,7 +795,9 @@ fn a_project_whose_config_is_ignored_whole_restricts_nothing() {
             "permissions.read_only_commands"
         ]
     );
-    let settings = diagnose(&checkout.sources).settings.expect("settings");
+    let settings = diagnose(&mut checkout.sources.clone())
+        .settings
+        .expect("settings");
     assert_eq!(settings.permissions, PermissionsConfig::default());
 }
 

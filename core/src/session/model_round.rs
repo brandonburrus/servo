@@ -310,38 +310,47 @@ impl<'a> ModelRound<'a> {
         let attempts = AtomicU32::new(0);
         let emitter = &self.session.emitter;
 
+        let policy = &self.session.settings.retry;
+        let commit_retry = |error: &Error, max_attempts, retry_in_ms| {
+            // The same boundary `record_failure` crosses, for the same reason.
+            let redacted = self.session.redaction.redact_error(error.clone());
+            emitter.commit(CommittedPayload::ModelRetry {
+                req_id: last_req(&last),
+                // Counted across both sends, which a retry notice is not.
+                attempt: attempts.load(Ordering::Relaxed),
+                max_attempts: Some(max_attempts),
+                error_kind: error_kind(error),
+                status: error.status(),
+                retry_in_ms,
+                message: Some(redacted.to_string()),
+            });
+        };
+
         let outcome = loop {
+            // Each send gets every attempt the policy allows.
+            let max_attempts = attempts
+                .load(Ordering::Relaxed)
+                .saturating_add(policy.max_attempts);
             let attempt = || {
                 let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
                 let req_id = ReqId::from(self.session.mint("req"));
                 *last.lock().expect("the request slot is only locked here") = Some(req_id.clone());
                 self.send(&sending, n, req_id, cancel.clone(), request)
             };
-            let outcome =
-                attempt_with_retry(&self.session.settings.retry, cancel, attempt, |notice| {
-                    emitter.commit(CommittedPayload::ModelRetry {
-                        req_id: last_req(&last),
-                        // Counted across both sends, which the notice is not.
-                        attempt: attempts.load(Ordering::Relaxed),
-                        error_kind: notice.kind(),
-                        status: notice.status(),
-                        retry_in_ms: notice.retry_in_ms(),
-                    });
-                })
-                .await;
+            let outcome = attempt_with_retry(policy, cancel, attempt, |notice| {
+                commit_retry(&notice.error, max_attempts, notice.retry_in_ms());
+            })
+            .await;
             // Sent again once at most: the next request carries no thinking.
             match outcome {
                 Err(error)
                     if error.is_thinking_rejected()
                         && !sending.built.request.replay_thinking.is_empty() =>
                 {
-                    emitter.commit(CommittedPayload::ModelRetry {
-                        req_id: last_req(&last),
-                        attempt: attempts.load(Ordering::Relaxed),
-                        error_kind: error_kind(&error),
-                        status: error.status(),
-                        retry_in_ms: 0,
-                    });
+                    let max_attempts = attempts
+                        .load(Ordering::Relaxed)
+                        .saturating_add(policy.max_attempts);
+                    commit_retry(&error, max_attempts, 0);
                     let dropped = self
                         .drop_thinking(&mut sending.built, last_req(&last))
                         .await;

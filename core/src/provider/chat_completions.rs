@@ -40,8 +40,8 @@ pub(crate) use encoder::{
 /// one auth scheme and one media type, so a configured one would be a silent
 /// duplicate.
 pub(super) const OWN_HEADERS: &[&str] = &["accept", "authorization", "content-type"];
-pub(super) const OWN_HEADERS_HINT: &str = "servo sends authorization, content-type, and accept, \
-     and a different auth scheme is not supported yet";
+pub(super) const OWN_HEADERS_HINT: &str = "servo sets authorization (a bearer token), \
+     content-type, and accept itself";
 
 /// The id a deprecated `function_call` reply is given: the older shape carries
 /// none, and the loop pairs a result with its call by occurrence rather than by

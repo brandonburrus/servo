@@ -21,24 +21,31 @@ user config removes it.
 - A live status in the terminal interface, `Creating new worktree` or
   `Removing worktree`, while one is being made or removed.
 - The `worktree.root`, `worktree.auto`, and `worktree.default_prefix` settings,
-  read by [`servo run --worktree`](/reference/commands/run/#worktrees), by
-  `/worktree new`, and by automatic worktrees.
+  read by `--worktree` on `servo` and
+  [`servo run`](/reference/commands/run/#worktrees), by `/worktree new`, and by
+  automatic worktrees.
 
 ## Where a worktree goes
 
-Every worktree Servo creates sits at `<worktree.root>/<repo>/<branch>`, on a new
-branch branched from the HEAD of the directory it was created from. The branch
+A worktree made for a session, by `servo run --worktree`, `/worktree new`, or
+`worktree.auto`, sits at `<worktree.root>/<repo>/<branch>`, on a new branch from
+the HEAD of the directory it was created from. The branch
 is the name under `worktree.default_prefix` (`agents/fix-login`), or the bare
 name when the prefix is empty. `worktree.root` defaults to
 `<SERVO_HOME>/worktrees`, which is `~/.servo/worktrees` when `SERVO_HOME` is
 unset.
+
+An [agent's worktree](/reference/built-in-plugins/agents/#worktrees) follows
+other rules. It sits at `<worktree.root>/<repo>/agents/<label>` on branch
+`agents/<label>`, whatever `worktree.default_prefix` is, and it can start from a
+commit of your uncommitted changes.
 
 With the macOS sandbox on, a session can write in its own worktree there, while
 the rest of the Servo home stays read-only to it apart from its `tmp/`. A
 `worktree.root` you set elsewhere inside the Servo home is read-only to
 sandboxed commands, so put a custom root outside it.
 
-Servo marks each branch it creates with `branch.<branch>.servo` in the
+Servo marks each session branch it creates with `branch.<branch>.servo` in the
 repository's git config, holding the branch's name, so removing the worktree
 deletes only its own branches: a copy or a renamed branch is yours. A branch
 starting `servo/`, from an earlier Servo, counts too.
@@ -63,6 +70,10 @@ so it is a single path segment (no `/`), and `""` drops it.
 
 A session started in a worktree records the worktree as its working directory.
 Resuming it reopens it there, and a resume never creates a second worktree.
+
+Each git command Servo runs for a worktree is stopped after 60 seconds. The
+action then fails with `git did not finish in time`, so check the repository for a
+held git lock or a slow filesystem.
 
 ## Automatic worktrees
 
@@ -142,8 +153,10 @@ drops any grant of its own.
 With `worktree.disabled: true`:
 
 - `/worktree` and `/branch` are unknown commands.
-- `servo run --worktree` is refused with exit `2`, naming the plugin.
+- `--worktree` is refused with exit `2`, naming the plugin.
 - `worktree.auto` has no effect, so a disabled plugin never creates a checkout.
+- An agent cannot have a worktree: `agent start --worktree` and `worktree: true`
+  in a definition are refused.
 
 Worktrees created earlier stay on disk. Remove them with `git worktree remove`,
 or enable the plugin again and use `/worktree rm`.
@@ -160,7 +173,7 @@ or enable the plugin again and use `/worktree rm`.
 |---|---|---|
 | `root` | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path, or one starting with `~/`. A relative path stops startup with an error naming `worktree.root`. |
 | `auto` | `false` | Give every new top-level session its own worktree on its first prompt. |
-| `default_prefix` | `"agents"` | The segment every new branch goes under (`<prefix>/<name>`). Empty turns it off. |
+| `default_prefix` | `"agents"` | The segment a session's new branch goes under (`<prefix>/<name>`). Empty turns it off. Agent branches always go under `agents/`. |
 
 Any other key stops startup and names it. The host-owned `worktree.disabled`
 applies. A project `.servo.json` may set the entry only when the project root is

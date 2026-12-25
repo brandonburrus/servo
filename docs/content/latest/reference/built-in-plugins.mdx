@@ -55,7 +55,7 @@ model is sent the whole transcript.
 `/compact` and automatic compaction, and the session never compacts.
 
 `worktree` is optional: setting `worktree.disabled` to `true` removes
-`/worktree` and `/branch`, `servo run --worktree` is refused, and
+`/worktree` and `/branch`, `--worktree` is refused, and
 `worktree.auto` has no effect, so Servo never creates a worktree.
 
 `checkpoints` is optional: setting `checkpoints.disabled` to `true` removes
@@ -150,7 +150,7 @@ names, and definition directories.
 | [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 | [Jobs](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, job lifecycle hooks, and per-job metadata |
 | [Agents](/reference/built-in-plugins/agents/) | The `agent` command, `/agents`, and definition files, for sessions that work on a task for this one |
-| [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
+| [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
 
 ## Related

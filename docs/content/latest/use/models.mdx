@@ -44,12 +44,15 @@ unchanged. If a model's available levels are missing, declare them under
 `providers.<name>.capabilities.reasoning.efforts` or on one model. The
 [config.json reference](/reference/configuration/config-json/) lists the fields.
 
-The terminal interface remembers an effort level per provider and model.
-`servo run` accepts the same override:
+The terminal interface remembers an effort level per provider and model. To start
+at a level, or on another model, say so on the command line:
 
 ```sh
+servo -m openai/gpt-6.2-sol --effort high
 servo run --effort high "Refactor the parser."
 ```
+
+Both options also work when you reopen a session with `servo -r`.
 
 `--thinking` works as an alias.
 
@@ -171,15 +174,31 @@ A request can fail from network trouble, an HTTP error, or a stream that stops
 early. Servo retries transient failures according to `model.retry`. Each failed
 attempt is recorded in the session.
 
-Servo waits as long as the endpoint asks, reading `retry-after-ms` and
-`Retry-After` in order and cutting any wait over one minute to one minute. A
-402 or 429 response that reports `insufficient_quota` is not retried, because
-waiting does not restore credit, and is recorded as a quota failure.
+Servo makes up to 6 attempts. While it waits, the line above the prompt counts
+down to the next one and gives the endpoint's reason.
+
+The endpoint can ask for a wait of its own with `retry-after-ms` or
+`Retry-After`. Servo cuts a wait over one minute to one minute and tries again.
+Two kinds of limit are not retried:
+
+- **A wait the remaining attempts cannot cover**, which is more than 5 minutes
+  on the first failure. A subscription that has used up its monthly allowance is
+  the usual case. The turn ends at once and the error names the wait.
+- **Spent credit**, when a 402 or 429 response reports
+  `insufficient_quota`. Waiting does not restore credit, so it is recorded as a
+  quota failure.
+
+To keep working before a limit resets, switch to another provider with `/model`.
+
+A link in the endpoint's error message is shortened to the site, such as
+`https://example.com`, because the rest of it can name your account. Sign in to
+that site to find the page. Secrets you configured are removed as well.
 
 A request refused for exceeding the model's context window is recorded as a
-context-length failure. Until the next reply, `context usage` says the endpoint
-refused the last request as too long and the context meter shows that message
-in place of a percentage.
+context-length failure. Until the next reply, the context meter says the
+endpoint refused the last request as too long, in place of a percentage, and
+[`!context usage`](/docs/use/context-management/#read-the-context-meter) says
+the same.
 
 Servo does not wait forever on a silent endpoint. It allows 15 seconds to
 connect, 120 seconds for response headers, and 120 seconds between pieces of a
@@ -200,7 +219,7 @@ failed attempt stay in its history.
 
 - Use `/model` between turns; switching sends the whole conversation and costs a
   cache loss.
-- Use `/effort` or `servo run --effort` to set reasoning effort.
+- Use `/effort` or `--effort` to set reasoning effort.
 - Set `model.default` to `<provider>/<model>` in your config.
 - `servo run --attach` sends images, PDFs, and audio when the model accepts them.
 - Failed requests retry according to `model.retry`, then end the turn with an

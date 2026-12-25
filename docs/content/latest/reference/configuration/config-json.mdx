@@ -21,7 +21,7 @@ Later layers override earlier ones, key by key:
 | 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` and `permissions` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
 | 4 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
-| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|manual` on `servo run`; `--permissions` on bare `servo` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
+| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|manual` on `servo run`; the model, effort, and permission options on bare `servo` and `servo session resume` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo` for
 config, sessions, history, logs, the project trust store (`trust.json`), user
@@ -96,7 +96,7 @@ The published file describes the latest release.
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `session` | No | object | `auto_title: true` |
-| `experimental` | Yes | object | reserved |
+| `experimental` | Yes | object | none; nothing in it is read |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
 | `permissions` | `approval` is user-only; the rest may only be kept or tightened | object | `mode: "all"`, no entries, `approval.headless: "never"` |
 | `<plugin id>` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
@@ -759,12 +759,16 @@ beside `caching.mode` on a provider and under a model:
     "mode": "macos",
     "network": {
       "mode": "allowlist",
-      "allow": ["api.github.com", "*.npmjs.org:443"],
-      "deny": ["telemetry.example.com"]
+      "allow": ["api.github.com:443", "*.npmjs.org:443"]
     }
   }
 }
 ```
+
+An HTTPS allow rule needs an explicit port. A `deny` rule that names a host (not
+an IP address) makes Servo refuse every HTTPS connection, because it cannot
+check the hostname inside the encrypted tunnel. See
+[Network policy](#network-policy).
 
 The executor owns sandboxing; the tool never implements it. A different sandbox
 is a different `Executor`, and plugins register executor factories by id.
@@ -1100,9 +1104,12 @@ reached at that provider's own endpoint and key.
 
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
-| `deny_behavior` | Yes | `quit` \| `no_config` | `"quit"` | What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a visible notice naming its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy. | restart |
+| `deny_behavior` | Yes | `quit` \| `no_config` | `"quit"` | What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a warning that names its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy. | restart |
 
 {/* /config */}
+
+The notice names a long list of keys in short, as
+[the trust question does](/reference/commands/trust/#how-gated-keys-are-named).
 
 Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
 (version 2, canonical project roots paired with a content digest of the project's
@@ -1261,6 +1268,28 @@ Context files load regardless of project trust.
 }
 ```
 
+### `compaction`
+
+The [compaction plugin](/reference/built-in-plugins/compaction/)'s entry:
+whether Servo compacts on its own, and what a compaction replaces.
+
+```jsonc
+{
+  "compaction": { "auto": true, "auto_threshold_percent": 90, "strategy": "per_message" }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto` | boolean | `false` | Compact before a turn when the context is near the window. |
+| `auto_threshold_percent` | integer | `90` | How full the window may get, from 1 to 100 percent, before an automatic compaction. A plain `/compact` also uses it to decide whether `per_message` frees enough. |
+| `strategy` | `"per_message"` \| `"full_window"` | `"per_message"` | What a compaction replaces. See [Strategies](/reference/built-in-plugins/compaction/#strategies). |
+
+An unknown key, an unknown strategy, or a percentage out of range stops startup
+with an error naming it. The host-owned `compaction.hook_timeout_s` defaults to
+`120` seconds. A project `.servo.json` may set the entry only when the project
+root is trusted.
+
 ### `worktree`
 
 The [worktree plugin](/reference/built-in-plugins/worktree/)'s entry: where
@@ -1276,7 +1305,7 @@ Servo creates git worktrees, and whether new sessions get one automatically.
 |---|---|---|---|
 | `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
 | `auto` | boolean | `false` | Give every new top-level session (bare `servo`, `/new`, and `servo run` without `--resume`) its own worktree on its first prompt. Resumed and child sessions are never moved. |
-| `default_prefix` | string | `"agents"` | The leading segment of every new worktree's branch and path, `<prefix>/<name>`, whether you choose the name or Servo draws one (`<adjective>-<noun>-<3 hex characters>`); empty turns it off. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. |
+| `default_prefix` | string | `"agents"` | The leading segment of every new worktree's branch and path, `<prefix>/<name>`, whether you choose the name or Servo draws one (`<adjective>-<noun>-<3 hex characters>`); empty turns it off. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. An [agent's own worktree](/reference/built-in-plugins/agents/#worktrees) ignores it: its branch always goes under `agents/`. |
 
 Any other key is an error. With `worktree.disabled: true`,
 `servo run --worktree` is refused naming the plugin and `worktree.auto` has no
@@ -1448,7 +1477,7 @@ reasoning effort list and default. Credential values (environment variables or
 keychain secrets) are resolved only on first use, so an unset variable or locked
 keychain does not block startup.
 
-`servo run --effort` validates the requested level against the resolved model
+`--effort` validates the requested level against the resolved model
 before the session is built. `servo session inspect --system-prompt` and
 `servo plugin ls` load config with the model and key checks relaxed, so they can
 report what the build would assemble without a configured provider.
@@ -1459,7 +1488,7 @@ What Servo behaves as if you had set, with every key at its default and nothing
 else in `~/.servo/config.json`. `model.default` has no default; everything else
 below is what an empty file gives you. Every plugin and built-in defaults to
 `disabled: false` (enabled); the ones with no settings of their own (`core`,
-`secrets`, `context`, and the `sandbox` and `tui` plugin halves) are
+`secrets`, `context`, `btw`, and the `sandbox` and `tui` plugin halves) are
 left out below except where shown for the host-owned keys they still accept.
 
 ```jsonc title="~/.servo/config.json"
@@ -1478,6 +1507,7 @@ left out below except where shown for the host-owned keys they still accept.
   "sandbox": {
     // "none" on a platform other than macOS
     "mode": "macos",
+    // read_deny and env_allow default to the lists in the sandbox section above.
     "network": {
       "mode": "off",
       "allow": [],
@@ -1497,6 +1527,7 @@ left out below except where shown for the host-owned keys they still accept.
   "tui": {
     "bash_verbosity": "command",
     "transcript_verbosity": "condensed",
+    "submit_while_running": "steer",
     "disabled": false,
     "hook_timeout_s": 5
   },
@@ -1528,15 +1559,21 @@ left out below except where shown for the host-owned keys they still accept.
     "files": {},
     "read_only_commands": true,
     "approval": {
-      "headless": "never"
+      "headless": "never",
+      "roots": [],
+      "hosts": []
     }
   },
 
-  // `agents`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, and `worktree` are the
-  // default-build plugins with settings of their own; see their own sections above. `skills`
-  // also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of `agents`, are
-  // computed from the environment (home directory, `SERVO_HOME`) rather than a
-  // fixed value; see the skills plugin reference.
+  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, and
+  // `worktree` are the default-build plugins with settings of their own; see their own sections above.
+  // `skills` also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of
+  // `agents`, are computed from the environment (home directory, `SERVO_HOME`) rather than a fixed
+  // value; see the skills plugin reference.
+  "budgeting": {
+    "limits": {},
+    "predictive_stopping": true
+  },
   "hooks": {
     "handlers": []
   },

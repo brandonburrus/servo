@@ -57,3 +57,51 @@ fn leaves_quoted_prose_and_unquoted_credentials_intact() {
         "password=[redacted]"
     );
 }
+
+/// What a person is shown of an endpoint's error: where a link goes, and nothing
+/// a path or a query could carry.
+#[test]
+fn an_endpoint_error_keeps_a_links_host_and_nothing_past_it() {
+    for (said, shown) in [
+        (
+            "see https://help.test/console/wrk_01/go (now)",
+            "see https://help.test (now)",
+        ),
+        ("(https://help.test/a_(b)/c).", "(https://help.test)."),
+        (
+            "HTTPS://user:pw@help.test:8443/a?token=abc#x",
+            "HTTPS://help.test:8443",
+        ),
+        (
+            "url=http://[::1]:80/a, then http://[::1]",
+            "url=http://[::1]:80, then http://[::1]",
+        ),
+        (
+            r#"{"u":"https://help.test/a?k=v"}"#,
+            r#"{"u":"https://help.test"}"#,
+        ),
+        ("https://help.test/x?api_key=abc123def", "https://help.test"),
+        ("https://a.test/x,https://b.test/y\\z", "https://a.test"),
+        ("no link here", "no link here"),
+        ("", ""),
+    ] {
+        assert_eq!(endpoint_text(&[], said), shown, "{said}");
+    }
+}
+
+#[test]
+fn an_endpoint_error_drops_a_configured_value_before_it_cuts_a_link() {
+    let values = ["tenant-secret-1".to_owned()];
+    assert_eq!(
+        endpoint_text(&values, "at https://tenant-secret-1.help.test/a"),
+        "at https://[redacted].help.test"
+    );
+}
+
+#[test]
+fn logs_and_traces_still_hide_a_whole_link() {
+    assert_eq!(
+        Redactions::default().sanitize("see https://help.test/a"),
+        "see [redacted]"
+    );
+}

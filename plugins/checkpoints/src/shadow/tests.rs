@@ -1832,3 +1832,42 @@ fn a_row_naming_a_ref_instead_of_a_commit_id_is_refused() {
     assert!(refusal.problem.contains("nothing was changed"), "{refusal}");
     assert_eq!(read(&fx.root, "README"), "changed\n");
 }
+
+/// A history is of one checkout: opened for another, it starts over with nothing
+/// to restore, and for the same one it is kept.
+#[test]
+fn a_history_of_another_checkout_starts_over() {
+    let fx = Fixture::new();
+    write(&fx.root, "a.txt", "one\n");
+    let shadow = started(&fx, 10);
+    write(&fx.root, "a.txt", "two\n");
+    call(&shadow, "change a");
+    assert_eq!(shadow.rows().expect("rows").len(), 1);
+    drop(shadow);
+
+    let again = Shadow::open(&fx.plugin_dir, &fx.root, None)
+        .expect("opens")
+        .expect("a checkout");
+    assert_eq!(again.rows().expect("rows").len(), 1, "the same checkout");
+    drop(again);
+
+    let elsewhere = Fixture::new();
+    let moved = Shadow::open(&fx.plugin_dir, &elsewhere.root, None)
+        .expect("opens")
+        .expect("a checkout");
+    assert!(moved.rows().expect("rows").is_empty());
+}
+
+#[test]
+fn a_history_that_names_no_checkout_is_named_before_a_move_and_only_once() {
+    let fx = Fixture::new();
+    let marker = fx.plugin_dir.join(CHECKOUT_FILE);
+    remember_checkout(&fx.plugin_dir, &fx.root).expect("nothing to name");
+    assert!(!marker.exists(), "there is no history");
+
+    drop(started(&fx, 10));
+    std::fs::remove_file(&marker).expect("an older history names none");
+    remember_checkout(&fx.plugin_dir, Path::new("/gone")).expect("named");
+    remember_checkout(&fx.plugin_dir, &fx.root).expect("kept");
+    assert_eq!(std::fs::read(&marker).expect("a name"), b"/gone");
+}

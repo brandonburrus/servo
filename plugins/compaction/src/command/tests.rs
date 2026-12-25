@@ -220,27 +220,39 @@ async fn a_failure_says_so_and_that_nothing_changed() {
 }
 
 #[tokio::test]
-async fn with_nothing_to_do_or_a_hook_that_refuses_nothing_is_said_to_run() {
-    let mut refused = Fake::new(working_conversation(), answers("so far"));
-    Arc::get_mut(&mut refused).unwrap().pre_verdict = HookOutcome::Block {
+async fn with_nothing_to_do_nothing_is_said_to_run() {
+    let session = Fake::new(ContextInfo::default(), answers("x"));
+
+    let (_, surface) = typed(&command(), "", &session, Surface::default()).await;
+
+    let told = surface.told();
+    let [Told::Notice(notice)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(notice.contains("nothing to compact"), "{notice}");
+    assert!(session.asked.lock().unwrap().is_empty());
+}
+
+/// A hook's refusal is a warning and not a notice: it is the command not doing what was
+/// asked, which a surface holding lines behind it has to be able to tell.
+#[tokio::test]
+async fn a_hook_that_refuses_is_warned_about_and_nothing_is_said_to_run() {
+    let mut session = Fake::new(working_conversation(), answers("so far"));
+    Arc::get_mut(&mut session).unwrap().pre_verdict = HookOutcome::Block {
         reason: "freeze window".to_owned(),
     };
-    for (session, said) in [
-        (
-            Fake::new(ContextInfo::default(), answers("x")),
-            "nothing to compact",
-        ),
-        (refused, "blocked by a hook: freeze window"),
-    ] {
-        let (_, surface) = typed(&command(), "", &session, Surface::default()).await;
 
-        let told = surface.told();
-        let [Told::Notice(notice)] = &told[..] else {
-            panic!("{told:?}");
-        };
-        assert!(notice.contains(said), "{notice}");
-        assert!(session.asked.lock().unwrap().is_empty());
-    }
+    let (_, surface) = typed(&command(), "", &session, Surface::default()).await;
+
+    let told = surface.told();
+    let [Told::Warning(warning)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(
+        warning.contains("compaction was blocked by a hook: freeze window"),
+        "{warning}"
+    );
+    assert!(session.asked.lock().unwrap().is_empty());
 }
 
 /// The word names the strategy for this run, over whatever is configured.

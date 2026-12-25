@@ -32,9 +32,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use crate::ansi;
+use crate::app::modal::Shown;
 use crate::app::{
-    App, Approval, Attachment, AttachmentKind, Block, NoteKind, Question, Status, Summary, Tool,
-    ToolState, Unit, carried_thought, group_normal_start, group_summary_stats, plain,
+    App, Approval, Attachment, AttachmentKind, Block, Front, NoteKind, Question, Status, Summary,
+    Tool, ToolState, Unit, carried_thought, group_normal_start, group_summary_stats, plain,
     unit_expandable, units,
 };
 use crate::aside::Aside;
@@ -118,8 +119,9 @@ pub(crate) struct View<'a> {
     pub(crate) follow: bool,
     /// The last line the reply being written has streamed, for the status row.
     pub(crate) preview: Option<Cow<'a, str>>,
-    /// The turns sent that have not started, oldest first.
-    pub(crate) queued: &'a [String],
+    /// The turns sent that have not started, oldest first, and the lines after them that
+    /// could not be sent yet.
+    pub(crate) queued: Vec<&'a str>,
     /// The lines steered into the running turn that it has not committed yet,
     /// oldest first.
     pub(crate) steering: Vec<&'a str>,
@@ -185,8 +187,10 @@ pub(crate) struct View<'a> {
     /// The approval request, when the startup question is one: its whole command
     /// is drawn and scrolls before every choice is offered.
     pub(crate) approval: Option<&'a Approval>,
-    /// Which startup choice the reader is on.
-    pub(crate) startup_pick: usize,
+    /// Which choice of that question is marked, which is none until the reader marks one.
+    pub(crate) startup_pick: Option<usize>,
+    /// Whether that question takes keys yet: its choices are dim until it does.
+    pub(crate) startup_ready: bool,
     /// How many ticks the surface has counted while busy, which is where the
     /// transcript's spinner positions come from.
     pub(crate) ticks: u64,
@@ -263,19 +267,19 @@ impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
         let draft = app.input.as_draft();
         let prompt = app.input.text();
-        // The one of these on top has the field's place, in the order `App::handle`
-        // gives them the keys: an approval request, the question about leaving, which
-        // comes back once that is answered, a permission question, an owner question.
-        let leaving = app
-            .leaving
-            .as_ref()
-            .filter(|_| app.approval.is_none() && app.startup.is_none());
-        let modal = app.approval.is_some() || app.startup.is_some() || leaving.is_some();
-        let permission = app.permissions.front().filter(|_| !modal);
-        let question = app
-            .question
-            .as_ref()
-            .filter(|_| !modal && permission.is_none());
+        // The one of these in front has the field's place.
+        let front = app.front();
+        let approval = app.approval.as_ref().filter(|_| front == Front::Approval);
+        let leaving = app.leaving.as_ref().filter(|_| front == Front::Leaving);
+        let permission = app
+            .permissions
+            .front()
+            .filter(|_| front == Front::Permission);
+        let question = app.question.as_ref().filter(|_| front == Front::Question);
+        // A command's list, page or screen, which hides whatever floats over the
+        // transcript as well. An ask has the field, and the field its own list.
+        let up = app.shown();
+        let writing = matches!(up, None | Some(Shown::Ask { .. }));
         Self {
             blocks: &app.blocks,
             prompt,
@@ -290,55 +294,77 @@ impl<'a> From<&'a App> for View<'a> {
             usage: app.usage,
             status: &app.status,
             plugin_status: app.plugin_status.as_deref(),
-            activity: app.activity.as_deref(),
-            cancellable: app.cancellable,
+            // A command that waits for the person is not something to report as busy.
+            activity: app.activity.as_deref().filter(|_| up.is_none()),
+            // Said of a line only once it is slow to go: most are gone within a frame.
+            cancellable: app.cancellable || (app.placing.is_some() && app.activity.is_some()),
             scroll: app.scroll,
             window: app.window,
             follow: app.follow,
             preview: app.preview(),
-            queued: &app.queued,
-            steering: app.steering.iter().map(|line| line.text.as_str()).collect(),
+            queued: app
+                .queued
+                .iter()
+                .map(String::as_str)
+                .chain(app.placing.as_deref())
+                .chain(app.waiting.texts())
+                .collect(),
+            steering: app
+                .steering
+                .iter()
+                .map(|line| line.text.as_str())
+                .chain(app.handed.iter().map(|line| line.draft.text.as_str()))
+                .collect(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
             alternate_held: app.alternate_held(),
             keys: &app.keymap,
-            keybinds: app.keybinds.as_ref(),
+            keybinds: match up {
+                Some(Shown::Keybinds { editor, .. }) => Some(editor),
+                _ => None,
+            },
             // A question takes the keyboard from the screen, so it takes its place.
-            agents: app
-                .agents
-                .as_ref()
-                .filter(|_| !modal && permission.is_none() && question.is_none()),
+            agents: app.agents.as_ref().filter(|_| front == Front::Agents),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
             live_agents: app.live_agents,
-            force_stop: app.force_stop,
+            force_stop: app.force_stop && up.is_none(),
             commands: app.commands,
-            menu: app.list(),
-            picker: app.picker.as_ref(),
-            aside: app.aside.as_ref(),
-            page: app.page.as_ref(),
+            menu: app.list().filter(|_| writing),
+            picker: match up {
+                Some(Shown::List { picker, .. }) => Some(picker),
+                _ => None,
+            },
+            aside: app.aside.as_ref().filter(|_| up.is_none()),
+            page: match up {
+                Some(Shown::Page { pager, .. }) => Some(pager),
+                _ => None,
+            },
             startup: app
                 .startup
                 .as_ref()
-                .or_else(|| app.approval.as_ref().map(|approval| &approval.question))
+                .or_else(|| approval.map(|approval| &approval.question))
                 .or_else(|| leaving.map(|leaving| &leaving.question)),
-            startup_pick: match (&app.approval, leaving) {
-                (Some(approval), _) => approval.pick,
-                (None, Some(leaving)) => leaving.pick,
+            startup_pick: match (approval, leaving) {
+                (Some(approval), _) => Some(approval.pick),
+                (None, Some(leaving)) => Some(leaving.pick),
                 (None, None) => app.startup_pick,
             },
-            approving: app.approval.is_some(),
+            startup_ready: approval.is_some()
+                || leaving.is_some()
+                || app.startup_standing.settled(),
+            approving: approval.is_some(),
             leaving: leaving.is_some(),
             question,
             permission,
             permissions: app.permissions.len(),
             hide_timers: app.plugin_status.is_some() || question.is_some(),
-            shown: match (&app.approval, leaving) {
+            shown: match (approval, leaving) {
                 (Some(approval), _) => Some(&approval.shown),
                 (None, leaving) => leaving.map(|leaving| &leaving.shown),
             },
-            approval: app.approval.as_ref(),
+            approval,
             ticks: app.ticks,
             adornment_ticks: app.adornment_ticks,
             palette: &app.palette,
@@ -431,7 +457,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     } else {
         view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
     };
-    let dock = dock_rows(&view.steering, view.queued) as usize;
+    let dock = dock_rows(&view.steering, &view.queued) as usize;
     // A startup, permission, or owner question is the only thing to answer, so it may
     // take the room the transcript would keep: a short terminal still has to show the
     // question and its choices or the answer being typed.
@@ -457,7 +483,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let layout = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(if modal { 0 } else { TRANSCRIPT_FLOOR as u16 }),
-        Constraint::Length(dock_rows(&view.steering, view.queued)),
+        Constraint::Length(dock_rows(&view.steering, &view.queued)),
         Constraint::Length(1),
         Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
@@ -486,7 +512,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             layout[5],
             view,
             rows,
-            view.picker.is_none()
+            // Under a list that came up in the middle of a line, that is still where
+            // letters go.
+            view.picker.is_none_or(|open| open.typing)
                 && view.keybinds.is_none()
                 && view.agents.is_none()
                 && view.aside.is_none()
@@ -822,7 +850,7 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             palette.style(Role::Dim),
         )]);
     }
-    let keys: Vec<Piece> = control_hints(view)
+    let keys = control_hints(view)
         .iter()
         .map(|hint| hint_piece(palette, hint))
         .collect();
@@ -861,9 +889,9 @@ struct Hint {
 /// instead, closed with `Esc` alone — a picker holds the whole surface and is
 /// moved through with `j`/`k` and closed with `Esc`, a floated answer is closed with
 /// `Esc` and has its scroll keys on its own top edge, a page does the same and says
-/// whether `Esc` closes it or only leaves the row it opened, a startup question takes
-/// `j`/`k` to move and `Enter`/`Esc` to choose or decline, and the field — the focus
-/// nearly all of the time — takes `Shift+Enter` for a new line and `Ctrl+O` for a
+/// whether `Esc` closes it or only leaves the row it opened, a startup question takes the
+/// arrows to choose and `Enter`/`Esc` to confirm or decline, and the field, the focus
+/// nearly all of the time, takes `Shift+Enter` for a new line and `Ctrl+O` for a
 /// command's output. `Ctrl+Enter` joins them only while a turn is running, because
 /// that is the one time it changes what the next line does, and it names the one
 /// thing `Enter` does not. A verb starts with a capital, like every other word the
@@ -895,14 +923,6 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
         };
     }
-    // While such a command runs it is the only key that does anything, and it is the
-    // surface's own rather than a binding: a moved `Cancel` does not move it.
-    if view.cancellable {
-        return vec![Hint {
-            keys: vec!["Esc".to_owned()],
-            verb: "Cancel",
-        }];
-    }
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
@@ -910,29 +930,40 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         })
     };
     if view.startup.is_some() {
-        let decline = if view.leaving { "Cancel" } else { "Decline" };
-        let (previous, next, choose, leave, refuse) = if view.approving {
+        let approval = (
+            KeyAction::ApprovalPrevious,
+            KeyAction::ApprovalNext,
+            KeyAction::ApprovalChoose,
+        );
+        let ((previous, next, choose), leave, [mark, take, refuse]) = if view.approving {
             (
-                KeyAction::ApprovalPrevious,
-                KeyAction::ApprovalNext,
-                KeyAction::ApprovalChoose,
+                approval,
                 KeyAction::ApprovalDeny,
-                "Deny",
+                ["Move", "Choose", "Deny"],
+            )
+        } else if view.leaving {
+            (
+                (
+                    KeyAction::PickerPrevious,
+                    KeyAction::PickerNext,
+                    KeyAction::PickerChoose,
+                ),
+                KeyAction::PickerCancel,
+                ["Move", "Choose", "Cancel"],
             )
         } else {
             (
-                KeyAction::PickerPrevious,
-                KeyAction::PickerNext,
-                KeyAction::PickerChoose,
+                approval,
                 KeyAction::PickerCancel,
-                decline,
+                ["Choose", "Confirm", "Decline"],
             )
         };
-        // Only the question the surface asks of a person who might type a line is
-        // answered by arrows alone: `j` and `k` are text in an approval request.
+        // What grants something can come up under a line being typed, where `j` and `k`
+        // are text: only the question about leaving teaches them.
         return [
-            moving(keys, previous, next, !view.approving),
-            hint(choose, "Choose"),
+            moving(keys, previous, next, view.leaving).map(|hint| Hint { verb: mark, ..hint }),
+            // With no choice marked there is nothing for the key to take.
+            hint(choose, take).filter(|_| view.startup_pick.is_some()),
             hint(leave, refuse),
         ]
         .into_iter()
@@ -1085,10 +1116,11 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             .into_iter()
             .collect();
     }
-    if view.picker.is_some() {
+    if let Some(open) = view.picker {
+        let [previous, next, choose] = picker::keys_of(open.typing);
         return [
-            moving(keys, KeyAction::PickerPrevious, KeyAction::PickerNext, true),
-            hint(KeyAction::PickerChoose, "Choose"),
+            moving(keys, previous, next, !open.typing),
+            hint(choose, "Choose"),
             hint(KeyAction::PickerCancel, "Close"),
         ]
         .into_iter()
@@ -1117,6 +1149,11 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .into_iter()
         .flatten()
         .collect();
+    }
+    // While such a command runs the key does something else than it does at any other
+    // time. The rest of the field's keys do what they always do, and are not taught.
+    if view.cancellable {
+        return hint(KeyAction::Cancel, "Cancel").into_iter().collect();
     }
     // A line that opens with `!` is a command the next `Enter` runs rather than a
     // turn it sends, which is not what the key does anywhere else.
@@ -1646,8 +1683,14 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
 /// on — how long this has been going on — and the per-command and per-thought
 /// clocks over the transcript are the ones that say what the time went to. Prompt
 /// adornments sit before it, and the clock gives way first when the row runs out
-/// of room.
+/// of room. The reason for a retry gives way before any of them: it is cut to the
+/// room the rest leaves, and left out when that is too little to say anything.
+///
+/// Under the startup question it says that what was typed is kept, since the question
+/// stands where the prompt would show it.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let covered = view.startup.is_some() && !view.approving && !view.leaving;
+    let kept = covered && !view.prompt.trim().is_empty();
     let plugin = view.plugin_status;
     let waiting = if plugin.is_some() {
         None
@@ -1661,12 +1704,17 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let surface = view
         .activity
         .filter(|_| view.picker.is_none() && view.page.is_none() && view.keybinds.is_none());
+    let reason = view
+        .status
+        .reason()
+        .filter(|_| plugin.is_none() && waiting.is_none() && surface.is_none());
     let activity = surface
         .map(str::to_owned)
         .or_else(|| view.status.activity());
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
-    if plugin.is_none()
+    if !kept
+        && plugin.is_none()
         && waiting.is_none()
         && activity.is_none()
         && above_left.is_empty()
@@ -1677,6 +1725,12 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     }
     let palette = view.palette;
     let mut left = Vec::new();
+    if kept {
+        left.push(vec![
+            Span::raw(" "),
+            Span::styled("Your message is kept", palette.style(Role::Dim)),
+        ]);
+    }
     if plugin.is_some() || waiting.is_some() || activity.is_some() {
         let word = if let Some(label) = plugin.or(waiting) {
             label.to_owned()
@@ -1713,6 +1767,16 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             elapsed(turn),
             palette.style(Role::Dim),
         )]));
+    }
+    if let Some(reason) = reason {
+        let taken = pieces_width(&left, GAP) + GAP + right_pieces_width(&right, GAP);
+        let room = (area.width as usize).saturating_sub(taken);
+        if room >= REASON_MIN
+            && let Some(doing) = left.first_mut()
+        {
+            let said = clip(&format!(": {reason}"), room);
+            doing.push(Span::styled(said, palette.style(Role::Warn)));
+        }
     }
     draw_row_inner(frame, area, GAP, left, right);
 }
@@ -1979,6 +2043,10 @@ pub(crate) const WEDGE: u64 = 4;
 /// The cells between two pieces of a chrome row.
 const GAP: usize = 2;
 
+/// The fewest cells the reason for a retry is drawn in, its colon included: a word
+/// or two. Less than that is a fragment nobody can read a reason from.
+const REASON_MIN: usize = 14;
+
 /// The cells between a directory and the branch it is on: one, because the glyph
 /// already separates them and a second cell pushed the two apart for nothing.
 const GAP_TIGHT: usize = 1;
@@ -2011,7 +2079,7 @@ pub(crate) const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 const THOUGHT_ROWS: usize = 8;
 
 /// The rows the dock takes: nothing when no line is waiting.
-fn dock_rows<S: AsRef<str>>(steering: &[S], queued: &[String]) -> u16 {
+fn dock_rows<S: AsRef<str>>(steering: &[S], queued: &[S]) -> u16 {
     section_rows(steering) + section_rows(queued)
 }
 
@@ -2036,7 +2104,7 @@ fn section_rows<S>(lines: &[S]) -> u16 {
 /// is why the mark takes the section's tone as well: a green turn docked here would
 /// read as already sent.
 fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let mut drawn = Vec::with_capacity(dock_rows(&view.steering, view.queued) as usize);
+    let mut drawn = Vec::with_capacity(dock_rows(&view.steering, &view.queued) as usize);
     drawn.extend(dock_section(
         "Steering Messages",
         Role::Steer,
@@ -2047,7 +2115,7 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     drawn.extend(dock_section(
         "Queued Messages",
         Role::Queued,
-        view.queued,
+        &view.queued,
         area.width as usize,
         view.palette,
     ));
@@ -2281,7 +2349,7 @@ fn approval_footer(
             }
             continue;
         }
-        let selected = index == view.startup_pick;
+        let selected = view.startup_pick == Some(index);
         let text = format!("{} {choice}", if selected { "›" } else { " " });
         for part in wrap(&text, inner) {
             lines.push((part, if selected { Role::Accent } else { Role::Prose }));
@@ -2294,6 +2362,24 @@ fn approval_footer(
         detail_len,
         ends,
     }
+}
+
+/// What has to be pressed to answer a question with no choice marked, from the keys that
+/// mark one and take it.
+fn how_to_choose(keys: &Keymap) -> Option<String> {
+    let named = |action| {
+        keys.first(action).map(|key| match key {
+            key if key.is_plain(KeyCode::Up) => "\u{2191}".to_owned(),
+            key if key.is_plain(KeyCode::Down) => "\u{2193}".to_owned(),
+            key => key.caps().join("+"),
+        })
+    };
+    let take = named(KeyAction::ApprovalChoose)?;
+    let marks: Vec<String> = [KeyAction::ApprovalPrevious, KeyAction::ApprovalNext]
+        .into_iter()
+        .filter_map(named)
+        .collect();
+    (!marks.is_empty()).then(|| format!("Press {} to choose, then {take}", marks.join(" or ")))
 }
 
 /// The lines of a plain startup question, wrapped to the box's inside width.
@@ -2314,15 +2400,30 @@ fn plain_startup(
     for part in wrap(&question.question, inner) {
         lines.push((part, Role::Prose));
     }
+    // The air above the choices, which says how to mark one until one is marked. It takes
+    // the same rows either way, so marking one moves nothing.
     let air = lines.len();
-    lines.push((String::new(), Role::Dim));
+    let how = match view.leaving {
+        true => None,
+        false => how_to_choose(view.keys),
+    };
+    for part in wrap(&how.unwrap_or_default(), inner) {
+        let said = view.startup_pick.is_none().then_some(part);
+        lines.push((said.unwrap_or_default(), Role::Dim));
+    }
+    let air = air..lines.len();
     // Where each choice ends, to say afterwards how many are in view.
     let mut ends = Vec::with_capacity(question.choices.len());
     for (index, choice) in question.choices.iter().enumerate() {
-        let selected = index == view.startup_pick;
+        let selected = view.startup_pick == Some(index);
         let text = format!("{} {choice}", if selected { "›" } else { " " });
+        let tone = match (selected, view.startup_ready) {
+            (true, _) => Role::Accent,
+            (false, true) => Role::Prose,
+            (false, false) => Role::Dim,
+        };
         for part in wrap(&text, inner) {
-            lines.push((part, if selected { Role::Accent } else { Role::Prose }));
+            lines.push((part, tone));
         }
         ends.push(lines.len());
     }
@@ -2330,9 +2431,21 @@ fn plain_startup(
     // reader who cannot see the choices would be choosing blind.
     let mut over = lines.len().saturating_sub(rows).min(detail);
     lines.drain(detail - over..detail);
+    // What is left says that it is not the whole: the last row of the detail that is
+    // kept, or the question when none is.
+    if over > 0 {
+        let (row, said) = match detail - over {
+            0 => (0, format!("\u{2026} {}", lines[0].0)),
+            kept => (
+                kept - 1,
+                format!("{} \u{2026}", lines[kept - 1].0.trim_end()),
+            ),
+        };
+        lines[row].0 = clip(&said, inner);
+    }
     if lines.len() > rows {
-        lines.remove(air - over);
-        over += 1;
+        lines.drain(air.start - over..air.end - over);
+        over += air.len();
     }
     // Choices whose rows are all in view, counted from the first.
     let visible = ends.iter().take_while(|end| **end - over <= rows).count();
@@ -3059,7 +3172,7 @@ fn elapsed(ms: u64) -> String {
 ///
 /// Counted the way the terminal counts, one character at a time, so the result is
 /// never wider than the room it was given and never splits a character in half.
-fn clip(text: &str, room: usize) -> String {
+pub(crate) fn clip(text: &str, room: usize) -> String {
     if Span::raw(text).width() <= room {
         return text.to_owned();
     }

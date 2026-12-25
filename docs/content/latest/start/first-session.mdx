@@ -17,8 +17,21 @@ cd path/to/your/project
 servo
 ```
 
-Servo opens an interactive prompt showing the folder, branch, and model. Type a
-task and press `Enter`.
+The prompt opens at once and shows the folder. The branch and model follow when
+the session is ready. You can type before then: a task you send early waits, and
+Servo starts on it once the session is open.
+
+The first time you start Servo in a git repository, or in a folder with a
+`.servo.json`, it asks whether to trust the project. Press `Up` or `Down` to mark
+an answer, then `Enter`.
+
+Trusting it lets the project's own settings, skills, agents, and hooks take
+effect, and some of those run programs on your machine. Declining closes Servo,
+unless your config says otherwise. Read
+[Trust a project](/docs/customize/configuration-and-trust/#trust-a-project)
+before you trust code you did not write.
+
+Type a task and press `Enter`.
 
 A read-only task is a safe first prompt. Ask Servo where the tests live or how a
 part of the project is organized.
@@ -76,14 +89,14 @@ To undo file changes from a git checkout, run `/undo`. See
 Leave the terminal interface with `/quit` or `Ctrl+C`. Servo saves the session
 as it goes. If something is still running, Servo asks whether to stop it first.
 
-From the same project folder, reopen the most recent session:
+From any folder of the same project, reopen the most recent session:
 
 ```sh
-servo session resume
+servo -r
 ```
 
 Servo loads the conversation and continues from your next message. List your
-sessions in this directory with `servo session ls`.
+sessions in this project with `servo session ls`.
 
 ## Next
 

@@ -22,6 +22,47 @@ Queued messages wait until the turn ends, then each runs as a turn of its own.
 
 Set `tui.submit_while_running` to `"queue"` to swap the two keys.
 
+## Send before Servo is ready
+
+You can type as soon as the prompt appears, while Servo is still checking the
+project and opening the session. A line you send then waits under
+`Queued Messages` and goes out once the session is ready.
+
+Several lines go out in order, each when the work ahead of it has succeeded:
+
+- If that work fails or you stop it, the lines behind it come back unsent.
+- If a `!` shell command exits with an error, the `!` and `/` lines behind it are
+  not run and go to your input history. Your messages to the model still go out.
+- If you decline to trust the project and Servo carries on without its settings,
+  every waiting line comes back unsent.
+
+What comes back is in the prompt again, ready to edit and send. When there is more
+than one line, or you have typed something since, the `!` and `/` lines go to your
+input history instead. Press `Up` to find them.
+
+If you quit before a waiting line goes out, it is not sent. If Servo could not
+start, or quit because you declined to trust the project, the line is in your
+input history the next time.
+
+The same goes for a line you send while a slash command runs: keep typing, and it
+goes out when the command has done its work. Behind `/new` or `/resume`, it goes to
+the session that opens.
+
+## Ask a side question
+
+Use `/btw` to ask about the conversation without adding to it. It works while a
+turn runs, so you can check something without steering the work:
+
+<Prompt>
+  /btw why did you pick a map over a list?
+</Prompt>
+
+The answer appears in a box over the terminal. Scroll it with the arrow keys and
+close it with `Esc`. Neither your question nor the answer joins the
+conversation. No command is run for it, so ask about what the conversation
+already holds. Your provider still bills the request, though Servo leaves it out
+of usage and budgets.
+
 ## Interrupt or scroll
 
 Press `Esc` or `Ctrl+C` to stop a running turn.
@@ -35,12 +76,16 @@ The transcript follows the newest output while you work. Scroll up to freeze
 earlier output, and press `Ctrl+End` or scroll back to the bottom to follow
 again.
 
+Long command output, reasoning, and replies are folded. Press `Ctrl+O` to open
+or close the newest one in view.
+
 ## Use slash commands
 
 Lines that start with `/` control the terminal interface instead of reaching the
 model. Common ones include:
 
 - `/new` or `/resume` to change sessions.
+- `/btw` to ask a side question.
 - `/model` and `/effort` to change the model or reasoning effort between turns.
 - `/permissions` to see what decides a command, switch the permission mode, or take
   back an answer.
@@ -115,6 +160,8 @@ while keeping your draft, chosen options, and context.
 
 - Press `Enter` while a turn runs to steer it at the next step.
 - Press `Ctrl+Enter` to queue a message for the next turn.
+- Send a line before the session is ready and it waits its turn.
+- Type `/btw` to ask something that should stay out of the conversation.
 - Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also answers no when a command
   needs your permission or a rerun.
 - Press `Ctrl+P` to have Servo ask before commands run, and again to stop.

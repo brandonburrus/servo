@@ -16,6 +16,7 @@ pub trait Command: Send + Sync {
     fn requires_owner(&self) -> bool { false }
     fn starts(&self, argv: &[String]) -> Option<usize> { None }
     async fn effect(&self, argv: &[String]) -> CommandEffect { CommandEffect::Acts }
+    fn honors_read_only(&self) -> bool { false }
     async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
     async fn help(&self, invocation: Invocation, io: CommandIo) -> Result<Option<i32>> {
         Ok(None)
@@ -53,13 +54,23 @@ invoked the command, so what an external command starts speaks for that caller.
 `SERVO_BASH` is left off for a process of a command a person ran with `!`.
 
 `Invocation` carries `argv`, `cwd`, `env`, `stdin: Option<Vec<u8>>`,
-`session: Option<Arc<dyn SessionOps>>`, `call_id: Option<CallId>`, and
-`cancel: CancellationToken`.
+`session: Option<Arc<dyn SessionOps>>`, `call_id: Option<CallId>`,
+`read_only: bool`, and `cancel: CancellationToken`.
+
+`read_only` says that the session has no write access to its project. Such a session
+is offered only commands whose `honors_read_only()` answers `true`, and each of them
+refuses what may change something. When a command cannot tell whether a call does,
+`SessionOps::allowed_by_name(argv)` says whether an `allow` entry of the owner spells
+out the command and its first argument. `argv` starts with the command's name.
 
 `call_id` is the `bash` call the command was invoked from, while that call runs. A
 command that starts a background job passes it on in
 `BackgroundStart::with_origin` to `BackgroundProcesses::start_for`, so the job may
 touch the files the owner allowed for the call.
+
+`Invocation::pause_timeout()` holds off that call's timeout until the returned
+`TimeoutPaused` is dropped, for a command that waits on something with a pace of
+its own. It returns `None` when no call is waiting.
 
 `env` is the filtered environment. `CommandIo::stdout()` and `stderr()` are
 async writers. Return the exit code; the shim forwards it.
@@ -71,14 +82,15 @@ attached with `CommandIo::with_question_host`) and returns a
 `QuestionReply::Declined`.
 
 The request carries the question text, an optional one-line title, optional
-one-line choices, and whether choices are multi-select. Validation requires a
-non-blank question, single-line non-blank title and choices, distinct choices,
-and choices when `multiple` is set.
+one-line choices, whether choices are multi-select, and `allow_blank`. Validation
+requires a non-blank question, single-line non-blank title and choices, distinct
+choices, and choices when `multiple` is set.
 
-A free-form question accepts only `Answered(String)` with a non-blank answer; a
-choice question accepts only `AnsweredChoices` with exactly one offered choice
-for single-select or one or more distinct offered choices for multi-select, plus
-optional non-blank context. The core `ask-user` command prints those choices
+A free-form question accepts only `Answered(String)`, and the answer must be
+non-blank unless the request sets `with_allow_blank(true)`. A choice question
+accepts only `AnsweredChoices` with exactly one offered choice for single-select
+or one or more distinct offered choices for multi-select, plus optional
+non-blank context. The core `ask-user` command prints those choices
 joined by newlines and, when context is present, appends a blank line,
 `Additional context:`, and the raw context.
 
@@ -123,6 +135,7 @@ reads `argv`.
 | `CommandEffect` | Meaning in `manual` |
 |---|---|
 | `Session` | Nothing beyond the session, such as listing its jobs. It runs without a question. |
+| `Writes` | Something a read-only session may not do, which the command refuses there by itself. The owner is asked, except in a read-only session, where a yes would change nothing. It counts as `Acts` unless `honors_read_only()` answers `true`. |
 | `Acts` (default) | Something outside the session, or the command cannot say. The owner is asked. |
 
 `effect` is async and may take a moment, such as connecting to a server to read a

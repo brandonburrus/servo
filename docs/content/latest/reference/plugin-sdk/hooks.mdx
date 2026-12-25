@@ -95,24 +95,49 @@ operation boundary without ending the turn).
 A point accepts only the outcomes it allows; an unsupported outcome is a fault.
 
 `SessionCtx` gives `session()`, the handle a command in the same session gets
-when the host has one. From a hook, `spawn`, `context`, `context_text`,
-`edit_context`, and `ask_summarizer` work. The handle is `Arc<dyn SessionOps>`, which has no `ask` or
-other driving call.
+when the host has one. From a hook, `spawn`, `start_child`, `context`,
+`context_text`, `edit_context`, and `ask_summarizer` work. The handle is
+`Arc<dyn SessionOps>`, which has no `ask` or other driving call.
 
 It also gives `warn(message, hint)`, which commits a `session.warning` event whose
 `code` is the plugin's id, and `notice(kind, message)`, which commits a neutral
-`session.notice` for an outcome that needs no action (`NoticeKind::Compaction` is
-the current kind). `progress(kind, message)` says what the plugin is busy with
-now: it broadcasts a `session.progress` that is never logged, and a surface shows
-it until a notice of the same kind or a warning says how it went.
+`session.notice` for an outcome that needs no action. `NoticeKind` is
+`Compaction`, or `Feedback` for a short status. `progress(kind, message)` says
+what the plugin is busy with now: it broadcasts a `session.progress` that is
+never logged, and a surface shows it until a notice of the same kind or a warning
+says how it went.
 
-It also gives `session_id()`, `cwd()`, and `context_window()`. The
-context window belongs to the model the session asks now, and is absent when
-`providers.<name>.models.<id>.context_window` is not set.
+It also gives `session_id()`, `cwd()`, and `info()`, a `SessionView` that the
+host publishes:
 
-`model()` returns the `ModelRef` of the provider id and model id the session
-asks now, which is what a `PriceTable` is keyed by. It is absent until the host
-says, and it follows a `/model` switch.
+```rust
+#[non_exhaustive]
+pub struct SessionView {
+    pub model: Option<ModelRef>,
+    pub api: Option<String>,
+    pub context_window: Option<u64>,
+    pub last_usage: Option<Usage>,
+    pub depth: u8,
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `model` | The `provider` and `model` ids the session asks now, which is what a `PriceTable` is keyed by. It follows a `/model` switch. |
+| `api` | The provider API in use. |
+| `context_window` | That model's window in tokens. Absent when neither your config nor the models.dev catalog states one. |
+| `last_usage` | The usage the most recent reply reported, when it reported any. |
+| `depth` | How many child sessions deep this one is. The root is `0`. |
+
+Hooks can also reach these:
+
+| `SessionCtx` method | Use |
+|---|---|
+| `spending()` | The session tree's [spend account](/reference/plugin-sdk/registration/#spend-limits), or `None` when the host keeps none. |
+| `fire_hook(payload)` | Fire another hook point from inside this hook and return its `HookOutcome`. |
+| `elicit(request)` | Ask the session to resolve an MCP elicitation. It is declined when there is no owner. |
+| `rejected_for_length()` | Whether the endpoint's last answer refused the request for being longer than the model's window. |
+| `session_ending()` | In `SessionEnd`, whether the session is closing for good rather than a reload removing the plugin. |
 
 The remaining helpers are `plugin()`, `plugin_dir()`, `redact(text)`, and
 `with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
@@ -187,9 +212,9 @@ Every invocation records `hook.completed`.
 
 The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds, or the plugin's
 own `Manifest::with_hook_timeout_s(seconds)` when its hooks need longer (the
-compaction plugin declares 120, the checkpoints plugin 30, and the hooks plugin
-600); the config key overrides it. A configured handler's `timeout_s` is capped
-by the hooks plugin timeout.
+compaction plugin declares 120, the checkpoints and jobs plugins 30, and the
+hooks plugin 600); the config key overrides it. A configured handler's
+`timeout_s` is capped by the hooks plugin timeout.
 
 A `/reload` keeps what the session built up: plugin state, hooks turned off by
 fail-open faults, and plugins that already reported a fault belong to the

@@ -57,12 +57,14 @@ is still observed by the surface that started earlier.
 
 The host passes the ordered statuses to a frontend in three places:
 
-- `Frontend::install_statuses` once before `Frontend::run`. A frontend with no
-  status row can ignore it.
-- `StartupAnswer::statuses`, returned by `SessionControl::answer_startup`, when
-  they changed.
-- `SessionSurfaces::statuses` after `/reload` and when a frontend switches
-  sessions, because the plugins may differ. The frontend applies them through
+- `Frontend::install_statuses` once before `Frontend::run`, with the statuses the
+  user's own config gives. A frontend with no status row can ignore it.
+- `StartupAnswer::statuses`, when they changed. The answer comes from
+  `SessionControl::startup` in `StartupStep::Ready`, or from
+  `SessionControl::answer_startup` after a question. See
+  [Startup and presentation](/reference/plugin-sdk/frontends/#startup-and-presentation).
+- `SessionSurfaces::statuses` when a frontend opens or switches sessions and after
+  `/reload`, because the plugins may differ. The frontend applies them through
   `FrontendServices::replace_statuses`.
 
 All statuses are handed to the frontend as `Vec<Arc<dyn StatusContribution>>`,

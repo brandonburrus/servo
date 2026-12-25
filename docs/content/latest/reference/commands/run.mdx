@@ -36,6 +36,7 @@ servo run --no-session "suggest a name for this branch"
 
 | Flag | Meaning |
 |---|---|
+| `--cwd <dir>` | Run as if Servo had been started in `<dir>`. Refused from a `bash` call in a session. Paths given to `--attach` and `--output-schema` stay relative to the folder you are in. See [Run in another folder](/reference/commands/#run-in-another-folder). |
 | `--json` | Write every event to stdout as one JSON line per event. The first event names the stream's `schema_version`: `session.created` for a new or forked run, `session.resumed` for a resumed run. |
 | `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
 | `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
@@ -44,7 +45,7 @@ servo run --no-session "suggest a name for this branch"
 | `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
-| `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
+| `-r`, `--resume [<id>]` | Continue a session: the id after a space or `=`, or the latest session a person started in this [checkout](/reference/commands/session/#which-sessions-are-here), never one a plugin spawned. See [Continue a session](#continue-a-session). |
 | `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
@@ -54,7 +55,38 @@ servo run --no-session "suggest a name for this branch"
 | `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
 | `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
+| `--max-time <time>` | Stop after this long on the clock, such as `30m`. See [Limit how long a run takes](#limit-how-long-a-run-takes). |
 | `--output-schema <file\|->` | Get the answer as JSON that fits the JSON Schema in this file. `-` reads the schema from standard input. See [Get the answer as JSON](#get-the-answer-as-json). |
+
+## Continue a session
+
+```sh
+servo run -r "now run the failing test by itself"   # the latest session
+servo run -r 01K3TA "try the other approach"        # one session, by id
+servo run --resume=01K3TA "try the other approach"  # the same
+```
+
+After a space, the number of words decides. The word right after `-r` is the
+session when a task is given too. A single word is the task, sent to the latest
+session:
+
+| You type | Session | Task |
+|---|---|---|
+| `servo run -r "task"` | The latest | `task` |
+| `servo run "task" -r` | The latest | `task` |
+| `servo run -r <id> "task"` | `<id>` | `task` |
+| `servo run -r=<id> "task"` | `<id>` | `task` |
+| `servo run -r <id>` | None: exits `2` | |
+| `servo run -r -q <id> "task"` | None: exits `2` | |
+
+A single word that looks like an id exits `2` and sends nothing, because it would
+otherwise reach the latest session as a prompt. It looks like one when it starts
+with `01`, is 6 to 26 characters long, and has only the letters and digits ids
+use, in either case. To send such a word as the task, pipe it:
+`echo 01K3TA | servo run -r -`.
+
+`servo run` takes ids only. To open a session by the words of its title, use
+[`servo -r`](/reference/commands/session/#servo-session-resume-session).
 
 ## Attach files
 
@@ -129,6 +161,11 @@ them:
 - When the calling session has permissions to hand on and cannot be reached, the
   run does not start.
 
+Such a run also takes the config a person set. It is a usage error, exit `2`,
+when any of `SERVO_CONFIG`, `SERVO_HOME`, `SERVO_MODEL`, `SERVO_BASE_URL`,
+`SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, or `SERVO_THEME` is set to a non-empty
+value.
+
 Under the `macos` sandbox such a run does not start at all, because commands
 cannot reach the user config or the Servo home.
 
@@ -157,9 +194,8 @@ question.
 
 `--worktree` builds the session in a new git worktree at
 `<worktree.root>/<repo>/<branch>`, on a new branch `<prefix>/<name>` branched from
-this directory's HEAD, and runs the task there. The name rides on `=`, like
-`--resume` 's id, because the next word is the task: `--worktree=fix-login`.
-Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`).
+this directory's HEAD, and runs the task there. The name rides on `=`,
+because the next word is the task: `--worktree=fix-login`. Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`).
 The prefix is `worktree.default_prefix` (`agents` by default), and a name you
 give follows the
 [naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes).
@@ -244,6 +280,30 @@ The run exits `2` before anything is sent when:
   [known price](/reference/configuration/config-json/#pricing). An agent that uses such a
   model is stopped before its first request;
 - a flag is given twice.
+
+## Limit how long a run takes
+
+`--max-time` stops a run that takes too long, including one that hangs on a command
+or a provider that never answers.
+
+```sh
+servo run --max-time 30m "fix the flaky test"
+```
+
+Give a whole number with `s`, `m`, or `h`, at least `1s`: `90s`, `30m`, `2h`. The
+clock starts with the first turn. It counts commands, agents, and waiting.
+
+At the limit the run stops as `Ctrl+C` stops it, agents and running commands
+included. It says so on stderr and exits `4`:
+
+```text
+Error: time limit reached: 30m, the limit on this run
+Hint: resume the session with servo run -r, with a higher --max-time or without it
+```
+
+The session is kept, so you can continue it. In the log and in `--json` the last
+turn ends as `interrupted`. The exit code tells a time limit (`4`) from a `Ctrl+C`
+(`3`).
 
 ## Get the answer as JSON
 
@@ -405,7 +465,7 @@ line on stderr, which `-q` keeps and `--json` keeps off stdout.
 | `1` | A model or tool failure, or a turn stopped because a plugin hook failed. |
 | `2` | Usage or configuration problem. |
 | `3` | Interrupted (`Ctrl-C` or a termination signal). |
-| `4` | A limit stopped the turn. |
+| `4` | A limit stopped the run: a spending limit, or `--max-time`. |
 | `5` | A command needed permission, and `--on-ask fail` ended the run. |
 | `6` | The answer does not fit `--output-schema`, or there is none. |
 

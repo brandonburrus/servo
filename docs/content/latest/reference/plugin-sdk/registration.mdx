@@ -12,20 +12,25 @@ into a registry during startup.
 ```rust
 pub const API_VERSION: u32 = 3;
 
+#[non_exhaustive]
 pub enum NarrowCheck {
     Limit,
     DefaultOn,
+    UserOnly,
 }
 
 #[non_exhaustive]
 pub struct NarrowRule {
     pub key: Cow<'static, str>,
     pub check: NarrowCheck,
+    pub default: Option<u64>,
 }
 
 impl NarrowRule {
     pub const fn limit(key: &'static str) -> Self;
+    pub const fn limit_from(key: &'static str, default: u64) -> Self;
     pub const fn default_on(key: &'static str) -> Self;
+    pub const fn user_only(key: &'static str) -> Self;
 }
 
 #[non_exhaustive]
@@ -93,14 +98,17 @@ impl Plugin for Example {
 The host enforces these rules over every parsed config layer before it decides
 which plugins are enabled, including for a disabled plugin:
 
-- `Limit` marks a numeric cap. A project layer may add one where the effective
-  value is unset or not a number, or set one no greater than the effective
-  number. Raising the cap, replacing a non-empty parent object with a
-  non-object, or erasing a numeric cap with `null` or another non-number is an
-  error.
+- `Limit` marks a numeric cap. Where no number is in effect, a project layer may
+  add one; otherwise it may set one no greater than that number. Raising the
+  cap, replacing a non-empty parent object with a non-object, or erasing the cap
+  with `null`, a negative number, or a non-number is an error.
+- `limit_from` is a `Limit` whose `default` is the plugin's own cap. It counts
+  as the number in effect when no layer set one, so a project cannot raise it.
 - `DefaultOn` marks a safeguard that is on unless explicitly disabled. Unset,
   `null`, and non-boolean values count as on. A project layer may leave it on
   or set it to `true`; setting it to `false` while it is on is an error.
+- `UserOnly` marks a key that only user config may set. A project layer that
+  sets it at all is an error.
 
 User layers establish the effective base unchecked. Each project layer is
 compared against the effective value so far, so a nearer project file can only
@@ -117,8 +125,17 @@ layered scope to check.
 pub trait Plugin: Send + Sync + 'static {
     fn manifest(&self) -> Manifest;
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
+    fn config_schema(&self) -> Option<Value> {
+        None
+    }
 }
 ```
+
+`config_schema` returns the JSON Schema of the plugin's settings block, without
+the host's `disabled` and `hook_timeout_s`. Servo's published
+[config schema](/reference/configuration/config-json/) is built from it. `None`,
+the default, takes any key. With the `schema` feature, `settings_schema::<T>()`
+derives it from the type that reads the settings.
 
 Plugins register one at a time in list order, each finishing before the next
 starts. Some commands run a registration on a short-lived runtime, so `register`
@@ -130,7 +147,7 @@ must not leave behind a task or an I/O handle that a session needs later.
 | Method | Use |
 |---|---|
 | `settings()` | The raw settings object, merged across every configuration file. |
-| `layers()` | Each configuration file's own settings for the plugin, as `SettingsLayer` values, in the order the host read them: the user file first, then each project file down to the working directory, so the nearest is last. Empty when the host supplied none, which is not the same as the plugin having no settings. |
+| `extension::<T>()` | Metadata the host attached, found by its type, or `None`. `Vec<SettingsLayer>` holds each configuration file's own settings for the plugin, in the order the host read them: the user file first, then each project file down to the working directory, so the nearest is last. `None` means the host supplied no layers, which is not the same as the plugin having no settings. |
 | `parse::<T>()` | Deserialize the block into a `serde::Deserialize + Default` type. |
 | `expect_no_settings()` | Reject any leftover key. Use it when the plugin has no settings. Layers do not count as settings. |
 | `host()` | The `HostContext` the set is being built for. |
@@ -138,7 +155,8 @@ must not leave behind a task or an I/O handle that a session needs later.
 Core merges objects key by key, so two files that define the same entry under a
 plugin's block produce one entry that neither file wrote. A plugin that applies
 its own precedence, such as letting the nearest file's entry win whole or naming
-the file that won, reads `layers()` instead of `settings()`:
+the file that won, reads `extension::<Vec<SettingsLayer>>()` instead of
+`settings()`:
 
 ```rust
 pub enum ConfigScope {
@@ -157,8 +175,8 @@ pub struct SettingsLayer {
 supplied the layer, and `settings` is the plugin's block in that file without
 the keys the host reserves (`disabled`, `hook_timeout_s`, `command`, and
 `args`). Project layers appear only for a trusted project. The host attaches
-layers with `PluginConfig::with_layers(layers)`, which a test can use the same
-way.
+layers with `PluginConfig::with_extension(layers)`, which a test can use the same
+way with the `host` feature.
 
 `HostContext` says where the session is: `cwd()`, `project_root()`,
 `project_trusted()`, `home()`, and `servo_home()`. Each location is optional,
@@ -183,9 +201,10 @@ matches through `approves_inherited(plugin, entry, definition_in)`, where
 `definition_in(checkout)` is the digest the entry would have in that checkout.
 Only approvals inherited from there are compared that way.
 
-`HostContext::pricing()` returns the `PriceTable` the user's config and the
-cached models.dev catalog state, empty when neither states a price. Prices are
-user-only, so a project cannot add to it.
+With the `pricing` feature, `config.host().extension::<PriceTable>()` returns the
+`PriceTable` the user's config and the cached models.dev catalog state. It is
+empty when neither states a price, and `None` when the host attached no table.
+Prices are user-only, so a project cannot add to it.
 
 `PriceTable::get(provider, model)` returns the model's `Pricing`: the model's
 own, else the one stated for its provider, else the catalog's, and `None` when
@@ -221,8 +240,9 @@ so a plugin that keeps it sees a price change after `/reload`.
 
 ```rust
 impl Registry {
+    // `new`, `with_priority`, and `into_contributions` need the `host` feature.
     pub fn new(plugin: impl Into<String>) -> Self;
-    pub fn with_priority(self, priority: PluginPriority) -> Self;
+    pub fn with_priority(mut self, priority: crate::PluginPriority) -> Self;
     pub fn plugin_id(&self) -> &str;
     pub fn command(&mut self, command: Arc<dyn Command>);
     pub fn hook_session_start(&mut self, hook: Arc<dyn SessionStartHook>);
@@ -234,6 +254,9 @@ impl Registry {
     pub fn hook_tool_before(&mut self, hook: Arc<dyn ToolBeforeHook>);
     pub fn hook_tool_after(&mut self, hook: Arc<dyn ToolAfterHook>);
     pub fn hook_configured(&mut self, hook: Arc<dyn ConfiguredHook>);
+    pub fn in_children(&mut self, register: impl FnOnce(&mut Self));
+    pub fn limit_spending(&mut self, cap: SpendCap);
+    pub fn register(&mut self, hook: RegisteredHook);
     pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>);
     pub fn frontend(&mut self, frontend: Arc<dyn Frontend>);
     pub fn slash_command(&mut self, command: Arc<dyn SlashCommand>);
@@ -246,15 +269,11 @@ impl Registry {
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>);
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
     pub fn status(&mut self, status: Arc<dyn StatusContribution>);
-    pub fn executor(&mut self, factory: Arc<dyn ExecutorFactory>);
+    pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>);
     pub fn external_command(&mut self, spec: CommandSpec, program: PathBuf);
-    pub fn warning(
-        &mut self,
-        message: impl Into<String>,
-        hint: impl Into<String>,
-    );
+    pub fn warning(&mut self, message: impl Into<String>, hint: impl Into<String>);
     pub fn into_contributions(self) -> Contributions;
 }
 ```
@@ -288,8 +307,17 @@ A provider factory registers the `api` id that `providers.*.api` selects:
 pub trait ProviderFactory: Send + Sync {
     fn api(&self) -> &str;
     fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>>;
+    fn known_encoder_version(&self) -> Option<u32> {
+        None
+    }
+    fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
+        Ok(())
+    }
 }
 ```
+
+`known_encoder_version` and `accepts_reasoning_effort` answer without reading a
+secret or building a provider.
 
 The host resolves config and credentials into `ProviderEndpoint` (`api`,
 `base_url`, resolved `api_key`, `extra_body`, `headers`); the plugin returns its
@@ -303,20 +331,33 @@ A context policy registers an id and returns the messages for a
 ```rust
 pub trait ContextPolicy: Send + Sync {
     fn id(&self) -> &str;
+    fn wraps(&self) -> Option<&str> {
+        None
+    }
     fn view(&self, snapshot: &SessionSnapshot) -> Vec<Message>;
 }
 ```
 
 Context policies are selected by the host, not by config: there is no
-`context.policy` key. The host selects the policy of the enabled plugin with the
-highest manifest `priority`, keeps the first registration on a tie, and uses
-`identity` (which `core` registers) only when no other policy is registered.
-That is the opposite order of hooks and prompt blocks, so a policy that wraps
-another can outrank it. The loop itself is never swapped.
+`context.policy` key. The host takes the one policy that no other policy wraps,
+and uses `identity` (which `core` registers) only when no other policy is
+registered. Manifest `priority` plays no part, and the loop itself is never
+swapped.
+
+A policy that builds on another names it in `wraps`. The host asks only the
+outermost policy for messages, so that policy calls whatever view it builds on.
+Startup fails when:
+
+- two policies are outermost,
+- `wraps` names a policy that is not registered (`core.edits` and `identity`
+  always count),
+- a policy wraps itself, the wraps form a cycle, or `identity` wraps anything.
 
 The SDK ships `EditContextPolicy` (id `core.edits`), which applies the session's
-`context.edit` records to the view; a policy that compacts a transcript can wrap
-it by calling its `view`.
+`context.edit` records to the view. The `context` plugin registers it, and the
+`compaction` plugin's `compaction` policy wraps it. While `compaction` is enabled,
+a plugin policy has to name `compaction` in `wraps`; with it disabled, name
+`core.edits`. Call `EditContextPolicy.view` to keep the session's edits.
 
 An external command registers an absolute executable path with a `CommandSpec`;
 the host validates the command name, env allowlist, collisions, and that the
@@ -330,16 +371,84 @@ An executor factory registers the id that `sandbox.mode` selects:
 ```rust
 pub trait ExecutorFactory: Send + Sync {
     fn id(&self) -> &str;
-    fn availability(&self) -> Result<(), String>;
-    fn create(&self, context: &ExecutorContext) -> Result<Arc<dyn Executor>>;
+    fn availability(&self) -> crate::Result<()>;
+    fn create(&self, context: &ExecutorContext) -> crate::Result<std::sync::Arc<dyn Executor>>;
+    fn enforces_read_only(&self) -> bool {
+        false
+    }
+    fn posture(&self, context: &ExecutorContext) -> crate::Result<SandboxPosture> {
+        self.create(context).map(|executor| executor.posture())
+    }
 }
 ```
 
-`availability` reports whether this machine can run the executor, and why not
-when it cannot; `servo sandbox status` and session startup surface that reason.
-`create` receives the session's workspace, session directory, home, temp
-directory, effective network policy, and optional audit path and sink. See
+- `availability` returns an error that says why when this machine cannot run the
+  executor; `servo sandbox status` and session startup surface that reason.
+- `enforces_read_only` says that an executor built with `read_only` refuses every
+  write to the project. Without it, a read-only agent is refused unless the owner
+  allows one that is only asked not to write.
+- `posture` answers status surfaces. A factory that owns resources, such as a
+  broker, overrides it so that nothing is started for a report.
+
+`create` receives an `ExecutorContext`:
+
+```rust
+#[non_exhaustive]
+pub struct ExecutorContext {
+    pub workspace: PathBuf,
+    pub session_dir: Option<PathBuf>,
+    pub session_id: Option<SessionId>,
+    pub home: Option<PathBuf>,
+    pub servo_home: Option<PathBuf>,
+    pub user_config: Option<PathBuf>,
+    pub temp_dir: PathBuf,
+    pub read_deny: Vec<PathBuf>,
+    pub file_rules: Vec<crate::FileRule>,
+    pub policy: NetworkPolicy,
+    pub audit_path: Option<PathBuf>,
+    pub audit: Option<Arc<dyn AuditSink>>,
+    pub redactor: Option<Arc<dyn TextRedactor>>,
+    pub read_only: bool,
+}
+```
+
+`read_deny` lists paths to refuse to sandboxed reads, on top of Servo's own
+protections. `read_only` asks for no write access to the workspace, or to the
+repository history a linked worktree can otherwise write. See
 [Providers](/reference/plugin-sdk/providers/) for the executor itself.
+
+### Spend limits
+
+A plugin that keeps sessions within spend limits calls `limit_spending` with the
+`SpendCap` its config sets for this session and everything below it. An empty cap
+still says that the plugin keeps limits. Without such a plugin, the host refuses
+to start a session with limits of its own.
+
+`in_children` takes hooks that run only in sessions another session started, for
+a check a session needs because of where it sits.
+
+```rust
+#[non_exhaustive]
+pub struct SpendCap {
+    pub requests: Option<u64>,
+    pub tokens: Option<u64>,
+    /// Trillionths of a US dollar.
+    pub cost: Option<u128>,
+}
+
+#[async_trait]
+pub trait Spending: fmt::Debug + Send + Sync {
+    fn limits(&self) -> Vec<SpendLimit>;
+    async fn restore(&self) -> Result<()>;
+    fn reached(&self) -> Option<LimitReached>;
+    fn reserve(&self, next: Option<Spend>) -> Option<LimitReached>;
+}
+```
+
+A hook reaches the account through `SessionCtx::spending()`. `restore` counts what
+the limited sessions used before this process opened them, `reached` names a limit
+that is already used up, and `reserve` counts a request about to be sent or names
+the limit that leaves no room for it.
 
 ### Reading secrets after registration
 
@@ -350,22 +459,93 @@ connection opens:
 
 ```rust
 impl SecretsHandle {
-    pub fn new() -> Self;
     pub fn store(&self) -> Option<Arc<dyn SecretStore>>;
-    pub fn provide(&self, store: Option<Arc<dyn SecretStore>>);
+    pub fn waiting_for_user(&self) -> bool;
 }
 ```
 
-The host calls `provide` once, after every plugin has registered, and ignores a
-second call. `store()` returns `None` when no enabled plugin contributed a
-store, or while the set is still registering. A reload builds a fresh set and a
-fresh handle, so a plugin that registers again keeps the new one.
+The host fills the handle once, after every plugin has registered, through
+`SecretsSlot`, which exists only with the `host` feature. `store()` returns
+`None` when no enabled plugin contributed a store, or while the set is still
+registering. `waiting_for_user()` says that the store is blocked asking the user,
+such as at a keychain prompt.
+
+A reload builds a fresh set and a fresh handle, so a plugin that registers again
+keeps the new one.
 
 The host attaches the handle to the `HostContext`; a context made without one
 returns an empty handle, as a build with no secret store does.
-`SecretStore::get(name)` returns the stored value as a `SecretValue`, or `None`
-; the value prints as `<redacted>` under `Debug`, and `expose_secret()` is the
+`SecretStore::get(name)` returns the stored value as a `SecretValue`, or `None`.
+The value prints as `<redacted>` under `Debug`, and `expose_secret()` is the
 explicit read.
+
+### Secret stores and redactors
+
+A build has one secret store and one redactor. The `secrets` plugin contributes
+both, so a plugin that brings its own needs `secrets.disabled` set.
+
+```rust
+#[async_trait]
+pub trait SecretStore: Send + Sync + 'static {
+    fn id(&self) -> &str;
+    fn get(&self, name: &str) -> Result<Option<SecretValue>>;
+    fn set(&self, name: &str, value: &SecretValue) -> Result<()>;
+    fn remove(&self, name: &str) -> Result<bool>;
+    fn list(&self) -> Result<Vec<SecretEntry>>;
+    fn known_values(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn waiting_for_user(&self) -> bool {
+        false
+    }
+}
+
+pub trait Redactor: Send + Sync + 'static {
+    fn id(&self) -> &str;
+    fn redact(&self, text: &str, known: &[String]) -> Redaction;
+    fn redact_stream(&self, text: &str, known: &[String]) -> StreamRedaction {
+        let _ = (text, known);
+        StreamRedaction::default()
+    }
+    fn bounded_stream(&self, known: &[String]) -> Option<Box<dyn RedactionStream>> {
+        let _ = known;
+        None
+    }
+}
+
+pub trait RedactionStream: Send {
+    fn push(&mut self, text: &str) -> String;
+    fn finish(&mut self) -> String;
+    fn holding(&self) -> bool {
+        false
+    }
+    fn changed(&self) -> bool {
+        false
+    }
+    fn waiting_for_user(&self) -> bool {
+        false
+    }
+}
+```
+
+A store follows these rules:
+
+- Names are logical names, such as `provider/openai`, and the store maps them to
+  its backend. `list` returns names and write times without reading values.
+- `known_values` returns the values `get` and `set` have already resolved, without
+  reading the backend. Returning none loses exact-match redaction for secrets the
+  redactor does not recognize on its own.
+- `waiting_for_user` reads in-process state only; it never contacts the backend.
+
+For a redactor, `known` holds those resolved values:
+
+- `redact` replaces the secrets in a whole field and reports how many, as
+  `Redaction::new(text, count)` or `Redaction::unchanged(text)`.
+- `redact_stream` returns the prefix that is safe to show and how many input bytes
+  it covers, as `StreamRedaction::new(text, consumed)`. The default holds
+  everything until the field is finished.
+- `bounded_stream` offers a stateful stream for one field. It must not keep an
+  unbounded tail.
 
 ## Related
 

@@ -66,6 +66,22 @@ covers the agent and every agent below it.
 | `2` | The command could not be read or was refused, such as for an unknown ID. |
 | `4` | `agent run` only: a limit ended the agent. |
 
+`agent list --json` prints one JSON object per line. A value that does not apply
+is `null`.
+
+| Key | Value |
+|---|---|
+| `id`, `label`, `task` | The agent's ID, its short name, and what it was last told to do. |
+| `state`, `reason` | A [state](#ids-and-states), and why it failed, was limited, or was stopped. |
+| `definition`, `session_id`, `depth` | The definition it started from, its session, and how far below the top session it is. |
+| `model`, `effort` | Its model as `provider/model`, and the effort it was started with. |
+| `requests`, `tokens`, `cost_usd` | Counted for the agent and everything below it. `cost_usd` is `null` when a model has no known price. |
+| `limits` | An object with its own `requests`, `tokens`, and `cost_usd` limits. |
+| `started_at_ms`, `ended_at_ms` | Milliseconds since the Unix epoch. |
+| `activity` | What it is doing now. |
+| `read_only`, `enforced` | Whether it has no write access, and whether the sandbox holds it to that. |
+| `branch` | The branch of its worktree. |
+
 ## IDs and states
 
 An agent is a [job](/reference/built-in-plugins/jobs/) of the session that started
@@ -167,9 +183,14 @@ commit has that file. A directory that is ignored as a whole, such as `target/`,
 counts as build output and does not keep it. The commit the agent started from
 stays in the repository under `refs/servo/agents/`.
 
+A worktree is also kept, and the answer says why, when its changes cannot be
+committed, it is no longer on its branch, it is in the middle of a merge or a
+rebase, it holds a repository of its own, or it cannot be removed.
+
 Servo runs no repository hook for an agent, and runs the repository's filters, such
 as Git LFS, inside the sandbox. A start is refused outside a git checkout, in a
-repository with no commits, during a merge or rebase, and with `--read-only`.
+repository with no commits, during a merge or rebase, with `--read-only`, and
+when the `worktree` plugin is disabled.
 
 ## Read-only agents
 
@@ -187,8 +208,29 @@ Servo's own commands run outside the sandbox, so a read-only agent is offered on
 those that keep to the rule: `agent`, `context`, `job`, `skill`, and the
 `mcp-<server>` commands. An MCP tool is called only when its server tags it with
 `readOnlyHint: true` and not with `destructiveHint: true`. Tags are the server's
-own claim, so use a server you trust. An `allow` permission entry does not open an
-untagged tool. The network is not affected.
+own claim, so use a server you trust. The network is not affected.
+
+You can open a tool that has no `readOnlyHint` tag with an `allow` entry that spells
+out the server and the tool:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "mcp-github search_issues": "allow"
+    }
+  }
+}
+```
+
+- `"mcp-github": "allow"` and `"mcp-*": "allow"` open nothing here, and neither does an
+  answer for the session.
+- Answering `Always` to a question about the tool writes such an entry, so it opens the
+  tool to read-only agents too.
+- A tool tagged `readOnlyHint: false` or `destructiveHint: true` stays refused.
+- A `deny` or `ask` entry for the tool still applies first.
+
+A refused call exits `2` and names the tag, or the entry that would open the tool.
 
 ## Permission
 

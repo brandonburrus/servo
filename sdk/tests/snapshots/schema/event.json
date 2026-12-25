@@ -314,6 +314,28 @@
     {
       "type": "object",
       "properties": {
+        "from": {
+          "description": "The folder it had, absolute.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The folder it has now, absolute.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.moved"
+        }
+      },
+      "required": [
+        "type",
+        "from",
+        "to"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "content": {
           "type": "array",
           "items": {
@@ -630,12 +652,29 @@
       "type": "object",
       "properties": {
         "attempt": {
+          "description": "The attempt that failed, counting from 1.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
         },
         "error_kind": {
           "$ref": "#/$defs/ErrorKind"
+        },
+        "max_attempts": {
+          "description": "How many attempts the request gets, counting the first. Absent on a log\nwritten before it was recorded.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "message": {
+          "description": "Why the attempt failed, in the words `model.error` would use. Absent on a\nlog written before it was recorded.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "req_id": {
           "$ref": "#/$defs/ReqId"

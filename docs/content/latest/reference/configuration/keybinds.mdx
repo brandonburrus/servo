@@ -6,17 +6,18 @@ order: 40
 
 The terminal interface uses different keys depending on what has focus: the
 prompt, the transcript, the command completion list, a picker, a page, the
-approval question, the permission question, the owner question, the answer box,
-the force-stop question, or the list of agents. This page lists every built-in
-binding. To change one, run
+approval question, the permission question, the trust question, the owner
+question, the answer box, the force-stop question, or the list of agents. This
+page lists every built-in binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
-[Customize keybinds](#customize-keybinds).
+[Customize keybinds](#customize-keybinds). The keys of a [page](#page) are
+fixed.
 
 ## Prompt
 
 | Key | Action |
 |---|---|
-| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status row says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. |
+| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status row says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. Before the session is open, or while a slash command runs, the line [waits](/reference/built-in-plugins/tui/#lines-that-wait). |
 | `Ctrl+Enter` | Submit the prompt without accepting a selected row. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
 | `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status row names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |
@@ -30,7 +31,7 @@ binding. To change one, run
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
-| `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a cancellable slash command such as `/compact` runs, cancel it. |
+| `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
 | `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
 
 A key held with more modifiers than a binding names does what the nearest
@@ -59,7 +60,7 @@ it moves the box instead:
 - A side answer takes it while there is more of the answer to show.
 - A question, approval, or permission box takes it over its own rows. Above the
   box, the wheel still scrolls the transcript. It never changes the choice in an
-  approval or permission question.
+  approval, permission, or trust question.
 
 Servo has no click or drag actions. While it holds the mouse, most terminals still let you select
 text with `Shift` held (`Option` on some macOS terminals); `/copy` copies the
@@ -91,8 +92,12 @@ ID, open a picker.
 |---|---|
 | `Up` / `k` | Move the selection up one row. |
 | `Down` / `j` | Move the selection down one row. |
-| `Enter` / `Space` | Choose the selected row. |
+| `Enter` / `Space` | Choose the selected row. Ignored for the first half second the picker is up. |
 | `Esc` / `Ctrl+C` | Cancel without choosing. |
+
+A picker opened by a line that [waited](/reference/built-in-plugins/tui/#lines-that-wait)
+starts with nothing selected and leaves what you type to the prompt. Mark a row with
+`Up` or `Down`, then press `Enter`.
 
 `/theme` with no argument opens a picker that previews: the screen is restyled
 in the theme under the cursor as you move, and `Esc` puts the original theme
@@ -113,7 +118,10 @@ Commands that show something to read or look through, such as `/system-prompt` a
 | `Esc` | Leave an opened row and go back to the table. Otherwise close the page. |
 | `Ctrl+C` | Close the page. |
 
-Other keys do nothing while a page is up. The conversation behind it is not redrawn until you close the page, and a running turn that needs an approval waits for you there.
+Other keys do nothing while a page is up. The conversation goes on behind it, and a running turn that needs an approval waits for you there.
+
+These keys are fixed. `keybinds.json` has no context for them, and `/keybinds`
+does not list them.
 
 ## Approval question
 
@@ -161,6 +169,22 @@ and every other key does nothing. Several questions wait in order, oldest first.
 An approval question and the
 [question before leaving](#question-before-leaving) come ahead of them, and they
 come ahead of an owner question.
+
+## Trust question
+
+When you open a project that is not trusted, the
+[trust question](/reference/commands/trust/#prompts-and-denial) takes the
+prompt's place. It uses the `approval` keys. No choice is marked when it opens.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Mark the choice above or below, wrapping at the ends. With none marked, `Down` marks the first and `Up` the last. Ignored for the first half second the question is up. |
+| `Enter` | Take the marked choice. Does nothing while none is marked, and is ignored for the first half second. |
+| `Esc` / `Ctrl+C` | Decline. Works at once. |
+| Characters, paste, `Shift+Enter`, `Backspace`, `Delete`, `Ctrl+W`, <Kbd>←</Kbd> / <Kbd>→</Kbd>, `Home` / `End`, `Ctrl+A` | Edit the prompt, which is not on screen while the question is up and is back once you answer. |
+
+Letters and `Space` are text here, so they never mark or take a choice. Every
+other key, and the mouse wheel, does nothing.
 
 ## Owner question
 
@@ -307,8 +331,8 @@ Type `/keybinds` to open a screen that lists every binding. Text after the
 command starts the list narrowed to what matches, so `/keybinds scroll` opens it
 showing only the scrolling keys.
 
-The screen takes the place of the transcript and the prompt until you close it,
-and a running turn's output waits and appears when you do. A search line sits at
+The screen covers the transcript and the prompt until you close it, and a running
+turn goes on behind it. A search line sits at
 the top, followed by one row for each action listed under [Actions](#actions),
 in that order:
 
@@ -532,9 +556,6 @@ changed: naming it in the file is a warning.
 
 #### `picker`
 
-These keys also answer the project trust question Servo can ask before the first
-session opens.
-
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
 | `previous` | `up`, `k` | | Move the selection up one row. |
@@ -544,7 +565,8 @@ session opens.
 
 #### `approval`
 
-These keys answer both the approval question and the permission question.
+These keys answer the approval question, the permission question, and the
+[trust question](#trust-question). The trust question has no pages to scroll.
 
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
@@ -655,7 +677,7 @@ startup warnings, and the rest of the file still applies.
 | Warning | What happened |
 |---|---|
 | `keybinds.json: ...; using the default keys` | The file has a syntax error (the message names the line and column), is not an object, or could not be read. No entry is applied. |
-| `` `name` is not a context; ignored `` | The context is not one of the eight. |
+| `` `name` is not a context; ignored `` | The context is not one of the nine. |
 | `` `context` must be an object of actions `` | A context holds something other than an object. |
 | `` `context.action` is not an action; ignored `` | The context has no action of that name. |
 | `` `context.action` is fixed and cannot be changed `` | The action is marked Fixed. |

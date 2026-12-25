@@ -500,16 +500,21 @@ impl<'a> Observation<'a> {
             EventPayload::ModelRetry {
                 req_id,
                 attempt,
+                max_attempts: _,
                 error_kind,
                 status,
                 retry_in_ms,
+                message,
             } => new("model.retry", LogLevel::Warn)
                 .log("req_id", req_id.as_str())
                 .log("attempt", u64::from(*attempt))
                 .both("error_kind", "error.kind", error_kind.as_str())
                 .trace("servo.outcome", "retry")
                 .log("retry_in_ms", *retry_in_ms)
-                .both("status", "http.response.status_code", status.map(u64::from)),
+                .both("status", "http.response.status_code", status.map(u64::from))
+                .content(Some("message"), Some("servo.content.error_message"), || {
+                    message.as_deref().unwrap_or_default()
+                }),
             EventPayload::ThinkingDropped { req_id, through } => {
                 new("thinking.dropped", LogLevel::Warn)
                     .log("req_id", req_id.as_str())

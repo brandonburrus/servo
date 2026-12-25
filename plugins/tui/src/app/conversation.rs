@@ -47,6 +47,9 @@ pub(crate) struct Conversation {
     pub(crate) turn: Option<TurnId>,
     pub(crate) turn_start: usize,
     pub(crate) last: Option<TurnReason>,
+    /// How the event just folded ended a turn or a command of the person's, for the app
+    /// to hand to the lines that wait on it. An event replayed from the log says none.
+    pub(crate) ended: Option<(Work, Ending)>,
     pub(crate) dirty: usize,
     /// Blocks before `dirty` whose own rows changed since the last draw.
     pub(crate) touched: Vec<usize>,
@@ -67,6 +70,10 @@ pub(crate) struct Conversation {
     pub(crate) person: Option<CallId>,
     /// The notes that say a compaction is running, until each says how it went.
     pub(crate) compacting: Compacting,
+    pub(super) own: Own,
+    /// The failed request this turn has said, so the session's record of the turn
+    /// failing for that reason is not drawn as a second problem.
+    pub(crate) model_failure: Option<String>,
 }
 
 /// What the log has said about one agent.
@@ -156,6 +163,27 @@ impl Compacting {
     }
 }
 
+/// What the running command put in the transcript, by where each block stands. The session
+/// goes on beside it, so its blocks are not simply the last ones.
+#[derive(Debug, Default)]
+pub(super) struct Own {
+    /// The line that ran it, when that is shown.
+    pub(super) line: Option<usize>,
+    /// Oldest first.
+    pub(super) said: Vec<usize>,
+}
+
+impl Own {
+    /// The block at `at` is gone, so the ones after it moved up.
+    fn shift(&mut self, at: usize) {
+        self.line = shifted(self.line, at);
+        self.said = std::mem::take(&mut self.said)
+            .into_iter()
+            .filter_map(|said| shifted(Some(said), at))
+            .collect();
+    }
+}
+
 impl Conversation {
     pub(crate) fn new(model: String) -> Self {
         Self {
@@ -186,6 +214,7 @@ impl Conversation {
             turn: None,
             turn_start: 0,
             last: None,
+            ended: None,
             dirty: 0,
             touched: Vec::new(),
             reply: None,
@@ -200,6 +229,8 @@ impl Conversation {
             mention_notes: Vec::new(),
             person: None,
             compacting: Compacting::default(),
+            own: Own::default(),
+            model_failure: None,
         }
     }
 
@@ -446,6 +477,26 @@ impl Conversation {
         }
     }
 
+    /// Say here what `from`, which this goes up in place of, still says it opened with, but
+    /// for what is said here already.
+    pub(crate) fn take_startup_warnings(&mut self, from: &mut Self) {
+        let range = std::mem::take(&mut from.startup_warnings);
+        if range.is_empty() {
+            return;
+        }
+        let first = self.blocks.len();
+        for at in range.rev() {
+            let Some(Block::Warning { message, .. }) = from.blocks.get(at) else {
+                continue;
+            };
+            let said = |here: &Block| matches!(here, Block::Warning { message: said, .. } if said == message);
+            if !self.blocks.iter().any(said) {
+                self.blocks.insert(first, from.blocks.remove(at));
+            }
+        }
+        self.startup_warnings = first..self.blocks.len();
+    }
+
     /// Fold one stream item in.
     pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
         match item {
@@ -592,6 +643,7 @@ impl Conversation {
                 }
             }
             EventPayload::ModelError { message, .. } => Self::safe(message),
+            EventPayload::ModelRetry { message, .. } => Self::safe_option(message),
             EventPayload::ToolStarted {
                 description,
                 command,
@@ -777,12 +829,28 @@ impl Conversation {
                 self.compaction_cancelled(Compactor::Session);
                 self.turn_started(turn_id)
             }
-            EventPayload::ModelRetry { attempt, .. } => {
+            EventPayload::ModelRetry {
+                attempt,
+                max_attempts,
+                retry_in_ms,
+                message,
+                ..
+            } => {
                 // Each attempt starts from nothing, the way the core resets its
                 // own partial reply: what the attempt before this one streamed is
                 // not part of the answer, so it goes with the block that held it.
                 self.restart_reply();
-                self.set_status(Status::Retrying(attempt));
+                // A wait read back from a log began before this surface did, so
+                // counting it from now would be wrong.
+                let at = (!self.replaying)
+                    .then(|| Instant::now().checked_add(Duration::from_millis(retry_in_ms)))
+                    .flatten();
+                self.set_status(Status::Retrying(Retry {
+                    attempt: attempt.saturating_add(1),
+                    of: max_attempts,
+                    at,
+                    reason: message.as_deref().map(crate::error_hint::reason),
+                }));
                 true
             }
             EventPayload::Transient(TransientPayload::ModelDelta {
@@ -794,7 +862,12 @@ impl Conversation {
             EventPayload::ModelResponse {
                 thought_ms, usage, ..
             } => self.model_response(change, thought_ms, usage),
-            EventPayload::ModelError { message, .. } => {
+            EventPayload::ModelError {
+                error_kind,
+                status,
+                message,
+                ..
+            } => {
                 // The attempt stopped streaming without a response. Close the
                 // open reply and its clock before recording the failure, and
                 // withdraw calls that never started: no later event finishes them.
@@ -804,8 +877,9 @@ impl Conversation {
                 self.close_reply();
                 self.push_block(Block::Failure {
                     problem: format!("the model failed: {message}"),
-                    hint: "check the provider's credentials, model name, and connection, then retry the turn; /model switches providers".into(),
+                    hint: crate::error_hint::model_error(&error_kind, status).into(),
                 });
+                self.model_failure = Some(message);
                 true
             }
             EventPayload::ToolStarted {
@@ -911,6 +985,13 @@ impl Conversation {
             EventPayload::SteerRefused { turn_id } => {
                 self.refused_steer(&turn_id);
                 true
+            }
+            // The session's own record of a failure that `model.error` already put on
+            // the screen. A turn that failed for any other reason still says so.
+            EventPayload::Warning { code, message, .. }
+                if code == "turn.failed" && self.model_failure.as_ref() == Some(&message) =>
+            {
+                false
             }
             EventPayload::Warning {
                 code,
@@ -1156,6 +1237,7 @@ impl Conversation {
         // the first byte of anything, because that wait is the one a
         // person is sitting through.
         self.set_status(Status::Working);
+        self.model_failure = None;
         self.turn = Some(turn_id);
         self.turn_start = self.blocks.len();
         self.turn_since = Some(Instant::now());
@@ -1346,6 +1428,7 @@ impl Conversation {
     ) -> bool {
         let servo_agent_sdk::protocol::ExecOutcome {
             exit_code,
+            signal,
             timed_out,
             interrupted,
             duration_ms,
@@ -1356,6 +1439,10 @@ impl Conversation {
             binary,
             ..
         } = outcome;
+        if person && !self.replaying {
+            let ending = Ending::of_shell(exit_code, signal, timed_out, interrupted);
+            self.ended = Some((Work::Shell, ending));
+        }
         // A call that never started can still finish: malformed arguments
         // take that path, and what the executor said about them is the only
         // record of why the command did not run.
@@ -1528,6 +1615,9 @@ impl Conversation {
         // that started before this one finished is already streaming, and
         // closing its reply would split it in two.
         self.last = Some(reason);
+        if !self.replaying {
+            self.ended = Some((Work::Turn, Ending::of_turn(reason)));
+        }
         if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
             self.turn = None;
             self.turn_start = self.blocks.len();
@@ -1924,9 +2014,9 @@ impl Conversation {
     }
 
     /// Take one block out, keeping every saved block index naming its own block.
-    pub(crate) fn remove_block(&mut self, at: usize) {
+    pub(crate) fn remove_block(&mut self, at: usize) -> Block {
         let group = group_start_at(&self.blocks, self.transcript, at);
-        self.blocks.remove(at);
+        let removed = self.blocks.remove(at);
         self.reply = shifted(self.reply, at);
         self.expanded_reply = shifted(self.expanded_reply, at);
         if self.expanded_group == Some(at) {
@@ -1936,11 +2026,13 @@ impl Conversation {
         }
         self.command = shifted(self.command, at);
         self.compacting.shift(at);
+        self.own.shift(at);
         if self.turn_start > at {
             self.turn_start -= 1;
         }
         self.mark(group.min(at));
         self.refresh_frozen();
+        removed
     }
 
     /// Stop the reply that is streaming without closing its slot.
@@ -2190,11 +2282,21 @@ impl Conversation {
     /// that asked for it loses its green mark in the same call, so a failure and
     /// the turn it belongs to cannot contradict each other.
     pub(crate) fn failed(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
-        if let Some(at) = self
-            .blocks
+        let line = self.last_line();
+        self.unmark(line);
+        self.report(problem, hint);
+    }
+
+    /// Where the last line of the person's is.
+    pub(super) fn last_line(&self) -> Option<usize> {
+        self.blocks
             .iter()
             .rposition(|block| matches!(block, Block::User { .. }))
-        {
+    }
+
+    /// Take the mark of having gone well off the line at `at`.
+    pub(super) fn unmark(&mut self, at: Option<usize>) {
+        if let Some(at) = at {
             self.preserve(at);
             if let Some(Block::User { ran, .. }) = self.blocks.get_mut(at) {
                 *ran = false;
@@ -2204,7 +2306,6 @@ impl Conversation {
             // green diamond the failure just took away.
             self.mark(at);
         }
-        self.report(problem, hint);
     }
 
     /// A failure no turn of the person's is to blame for: a key that could do

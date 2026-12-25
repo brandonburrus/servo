@@ -185,15 +185,13 @@ async fn a_mode_can_be_set_while_a_turn_runs() {
 }
 
 #[tokio::test]
-async fn auto_is_not_there_yet() {
+async fn auto_is_refused_like_any_word_that_is_not_a_mode() {
     let session = plain();
     let (said, warned) = ran(&session, "auto").await;
     assert_eq!(said, "");
     assert_eq!(warned.len(), 1);
     assert!(
-        warned[0]
-            .0
-            .contains("auto is not available in this version"),
+        warned[0].0.contains("/permissions does not take auto"),
         "{warned:?}"
     );
     assert!(warned[0].1.contains("/permissions manual"), "{warned:?}");
@@ -201,6 +199,40 @@ async fn auto_is_not_there_yet() {
         session.permissions().await.expect("a report").mode,
         PermissionMode::All
     );
+}
+
+/// Whether `/permissions <args>` was seen to do its work, which is what a line held
+/// behind it goes on.
+async fn did_its_work(session: &Arc<FakeSession>, args: &str) -> bool {
+    let (_, seen) = crate::seen::watch(ran(session, args)).await;
+    seen.did_its_work()
+}
+
+#[tokio::test]
+async fn a_change_it_made_is_work_done() {
+    for args in ["manual", "all", "forget npm ci", "forget --all"] {
+        let session = Arc::new(FakeSession::new(fold).with_permissions(full()));
+        assert!(did_its_work(&session, args).await, "/permissions {args}");
+    }
+}
+
+/// A held line was typed for the change, so one that was not made sends nothing.
+#[tokio::test]
+async fn a_change_it_did_not_make_is_not_work_done() {
+    for args in ["auto", "sideways", "forget", "forget cargo build"] {
+        let session = Arc::new(FakeSession::new(fold).with_permissions(full()));
+        assert!(!did_its_work(&session, args).await, "/permissions {args}");
+    }
+    assert!(
+        !did_its_work(&plain(), "forget --all").await,
+        "nothing to forget"
+    );
+
+    let refusing = Arc::new(FakeSession::new(fold).with_permissions(full()));
+    refusing.refusing_permissions("the log cannot be written");
+    for args in ["manual", "forget --all"] {
+        assert!(!did_its_work(&refusing, args).await, "/permissions {args}");
+    }
 }
 
 #[tokio::test]

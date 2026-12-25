@@ -82,10 +82,11 @@ full contracts.
 - **Harder**: five encoders to keep current. Mocks cannot notice a provider's change, so the owner
   tries each API by hand.
 - **An edit costs more on some models**, since it drops thinking as well as the cache.
-- **Published types change**: text can carry provider data, that data names its source, stream
-  deltas name their block, and a request carries more of what an encoder needs. The
-  SDK contract pass ([ADR-0052](0052-sdk-contract-shape.md)) landed without them, so they have to ship
-  before its API version 3 is released.
+- **Published types change**: text can carry provider data, stream deltas name their block, and a
+  request carries more of what an encoder needs. Provider data does not name its source, because
+  the log already records who produced it. The first two are made, with the text and reasoning
+  variants holding structs so a later field breaks no plugin; what a request carries can be added
+  at any time ([provider APIs](../tech/provider-apis.md#contract-changes)).
 
 ## Revisit When
 

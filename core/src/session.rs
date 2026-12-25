@@ -52,7 +52,7 @@ pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;
 use permission::{Asked, Permitted, Settled};
-pub(crate) use permission::{Checkpoint, Refusal, checkout_of};
+pub(crate) use permission::{Checkpoint, Refusal, checkout_of, settle_hosted, spelled};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 use thinking::{Recipient, ThinkingMemory};
@@ -1864,6 +1864,7 @@ impl Session {
             redaction: self.redaction.clone(),
             hooks: self.hooks.clone(),
             ids: self.ids.clone(),
+            read_only: self.place.read_only,
         }
     }
 

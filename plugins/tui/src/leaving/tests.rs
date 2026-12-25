@@ -118,6 +118,9 @@ fn cancelling_does_not_wait() {
     let mut leaving = Leaving::new(TURN);
     leaving.shown.set(2);
     assert_eq!(press(&mut leaving, KeyCode::Esc), Answer::Cancel);
+    // On screen, and only just.
+    leaving.standing.drawn();
+    leaving.standing.caught_up();
     press(&mut leaving, KeyCode::Down);
     assert_eq!(press(&mut leaving, KeyCode::Enter), Answer::Cancel);
 }

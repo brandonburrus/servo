@@ -144,6 +144,8 @@ fn an_answer_for_the_session_outlives_the_process_until_it_is_forgotten() {
     surface.wait_for(ASKED);
     surface.wait_for("› No");
     surface.wait_for("Command: if true; then touch refused; fi");
+    // A mark that moved says the box takes keys; `Tab` goes to the reason from any mark.
+    surface.mark(DOWN, "Once");
     surface.type_at("\t");
     surface.type_at("not here");
     surface.wait_for("not here");
@@ -154,8 +156,7 @@ fn an_answer_for_the_session_outlives_the_process_until_it_is_forgotten() {
 
     surface.type_at("two\r");
     surface.wait_for("Command: touch once");
-    surface.type_at(DOWN);
-    surface.wait_for("› Once");
+    surface.mark(DOWN, "Once");
     surface.press_until_gone("\r", ASKED);
     surface.wait_for("second done");
     surface.wait_until_idle();
@@ -163,8 +164,7 @@ fn an_answer_for_the_session_outlives_the_process_until_it_is_forgotten() {
 
     surface.type_at("three\r");
     surface.wait_for("Command: touch kept");
-    surface.type_at(&format!("{DOWN}{DOWN}"));
-    surface.wait_for("› This session");
+    surface.mark(DOWN, "This session");
     surface.press_until_gone("\r", ASKED);
     surface.wait_for("covers touch kept");
     surface.press_until_gone("\r", "covers touch kept");
@@ -212,10 +212,12 @@ fn an_edited_answer_covers_more_until_an_entry_denies_it_and_a_fork_has_none() {
     let mut surface = world.open(&[]);
     surface.type_at("one\r");
     surface.wait_for("Command: mkdir ab");
-    surface.type_at(&format!("{DOWN}{DOWN}"));
-    surface.wait_for("› This session");
+    surface.mark(DOWN, "This session");
     surface.press_until_gone("\r", ASKED);
     surface.wait_for("covers mkdir ab");
+    // The globs are a box of their own, which takes nothing typed before it was on
+    // screen with nothing left to read.
+    surface.settle(Duration::from_millis(200));
     surface.type_at(" b");
     surface.wait_for("does not cover mkdir ab");
     surface.type_at("\u{7f}a*");
@@ -280,8 +282,7 @@ fn an_answer_and_a_mode_survive_a_killed_servo() {
     let mut surface = world.open(&["--permissions", "manual"]);
     surface.type_at("one\r");
     surface.wait_for("Command: touch kept");
-    surface.type_at(&format!("{DOWN}{DOWN}"));
-    surface.wait_for("› This session");
+    surface.mark(DOWN, "This session");
     surface.press_until_gone("\r", ASKED);
     surface.wait_for("covers touch kept");
     surface.press_until_gone("\r", "Allow for this session");
@@ -320,8 +321,7 @@ fn always_writes_an_entry_and_keeps_the_files_comments() {
 
     surface.type_at("one\r");
     surface.wait_for(ASKED);
-    surface.type_at(&format!("{DOWN}{DOWN}{DOWN}"));
-    surface.wait_for("› Always");
+    surface.mark(DOWN, "Always");
     surface.press_until_gone("\r", ASKED);
     surface.wait_for("in your config");
     surface.press_until_gone("\r", "in your config");
@@ -400,8 +400,7 @@ fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
     let mut surface = Surface::start_in(&repo, world.path(), &[], &world.mock);
-    surface.wait_for("Trust this project");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for(SETTLED);
 
     surface.type_at("/permissions manual\r");
@@ -424,8 +423,7 @@ fn a_projects_mode_is_named_beside_the_one_the_owner_chose() {
     let world = World::new("{\"sandbox\": {\"mode\": \"none\"}}", Vec::new());
     world.write(".servo.json", "{\"permissions\": {\"mode\": \"manual\"}}");
     let mut surface = Surface::start_in(world.path(), world.path(), &[], &world.mock);
-    surface.wait_for("trust");
-    surface.type_at("\r");
+    surface.trust_the_project();
     surface.wait_for("Manual permissions");
     surface.type_at("/permissions all\r");
     surface.wait_for("project: manual");
@@ -452,8 +450,7 @@ fn a_scripts_command_waits_for_the_owner_past_the_calls_timeout() {
     surface.wait_for(ASKED);
     surface.wait_for("job start -- touch made");
     std::thread::sleep(Duration::from_secs(3));
-    surface.type_at(DOWN);
-    surface.wait_for("› Once");
+    surface.mark(DOWN, "Once");
     surface.press_until_gone("\r", ASKED);
     surface.wait_for("it ran");
     world.done();
@@ -493,8 +490,7 @@ fn a_guarded_file_a_script_ran_into_is_the_owners_to_allow() {
 
     surface.type_at("two\r");
     surface.wait_for("Run this command again?");
-    surface.type_at(DOWN);
-    surface.wait_for("› Once");
+    surface.mark(DOWN, "Once");
     surface.press_until_gone("\r", "Run this command again?");
     surface.wait_for("second done");
     assert_eq!(read(), "two\n");

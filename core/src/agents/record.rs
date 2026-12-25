@@ -1,6 +1,7 @@
 //! What a session's log says about the agents it started.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use servo_agent_sdk::{
     AgentState, ChildSpawnSpec, Event, EventPayload, Message, SessionId, TurnId,
@@ -44,6 +45,19 @@ impl Recorded {
         self.state == Some(AgentState::Failed)
             && self.session.is_none()
             && self.spec.worktree.is_some()
+    }
+}
+
+/// Read `path`, when it is `from` or below it, as the same place under `to`.
+fn follow(path: &mut String, from: &str, to: &str) {
+    if let Ok(below) = Path::new(path.as_str()).strip_prefix(from) {
+        let there = Path::new(to).join(below);
+        // `join` leaves a separator behind when there is nothing to add.
+        *path = if below.as_os_str().is_empty() {
+            to.to_owned()
+        } else {
+            there.display().to_string()
+        };
     }
 }
 
@@ -112,6 +126,18 @@ pub(crate) fn recorded(events: &[Event]) -> BTreeMap<u64, Recorded> {
                     }
                     agent.state = Some(*state);
                     agent.ended_at_ms = at;
+                }
+            }
+            // What was recorded about where an agent works is read through the
+            // parent's later moves.
+            EventPayload::SessionMoved { from, to } => {
+                for agent in agents.values_mut() {
+                    if let Some(cwd) = agent.spec.cwd.as_mut() {
+                        follow(cwd, from, to);
+                    }
+                    if let Some(worktree) = agent.spec.worktree.as_mut() {
+                        follow(&mut worktree.source, from, to);
+                    }
                 }
             }
             EventPayload::AgentReport { agents: told, .. } => {

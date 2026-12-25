@@ -1654,6 +1654,14 @@ fn a_full_queue_drops_records_instead_of_waiting() {
         handle.observe(&session(), &warning("queued"));
     }
     drop(stall);
+    // `flush` gives up after `FLUSH_TIMEOUT`, as an exiting process has to, and a
+    // busy machine can take longer than that over a full queue.
+    let sink = &log.inner.sink;
+    drop(
+        sink.drained
+            .wait_while(lock(&sink.queued), |queued| *queued > 0)
+            .expect("the queue drains"),
+    );
 
     let written = lines(&log).len();
     // One more than the queue holds when the writer had already taken a line.

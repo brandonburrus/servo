@@ -95,8 +95,9 @@ pub use tool::{
     ToolDefinition, ToolKind, bash_tool_description, bash_tool_schema, resolve_dir,
 };
 pub use transcript::{
-    Change, MESSAGE_IDS_HASH_SEED, Transcript, TranscriptEntry, hash_message_id, message_ids_hash,
-    neutralised, result_header, safe_string, shell_message_text, tool_result_text,
+    Change, FOLDER_MOVED_NOTE, MESSAGE_IDS_HASH_SEED, Transcript, TranscriptEntry, hash_message_id,
+    message_ids_hash, neutralised, result_header, safe_string, shell_message_text,
+    tool_result_text,
 };
 
 /// Generates an opaque string id with a distinguishable type, so a tool call id

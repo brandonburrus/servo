@@ -3423,8 +3423,9 @@ fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_ses
         .expect("write");
         let mut sources = crate::config::Sources::new(dir.path());
         sources.user_config = Some(user);
-        crate::config::load_prompt_config(&sources)
+        crate::config::LoadedConfig::read(&sources)
             .expect("a prompt setup")
+            .prompt_setup()
             .runtime
     };
 

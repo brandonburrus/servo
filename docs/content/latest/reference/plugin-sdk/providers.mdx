@@ -16,10 +16,19 @@ shapes the messages sent to the model and is selected internally by the host.
 pub trait ProviderFactory: Send + Sync {
     fn api(&self) -> &str;
     fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>>;
+    fn known_encoder_version(&self) -> Option<u32> {
+        None
+    }
+    fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
+        Ok(())
+    }
 }
 
 pub trait ContextPolicy: Send + Sync {
     fn id(&self) -> &str;
+    fn wraps(&self) -> Option<&str> {
+        None
+    }
     fn view(&self, snapshot: &SessionSnapshot) -> Vec<Message>;
 }
 
@@ -28,11 +37,20 @@ pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
     fn encode(&self, req: &ModelRequest) -> Result<WireRequest>;
     fn encoder_version(&self) -> u32;
-    fn accepts_reasoning_effort(&self, effort: &ReasoningEffort) -> Result<()> {
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(self.encoder_version())
+    }
+    fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
         Ok(())
     }
-    async fn send(&self, wire: WireRequest, cancel: CancellationToken)
-        -> Result<BoxStream<'static, Result<ModelDelta>>>;
+    async fn prepare(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn send(
+        &self,
+        wire: WireRequest,
+        cancel: CancellationToken,
+    ) -> Result<BoxStream<'static, Result<ModelDelta>>>;
 }
 
 pub trait Executor: Send + Sync {
@@ -56,6 +74,7 @@ pub trait ExecChild: Send {
     fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>>;
     fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin>;
     fn signal_group(&self, sig: Signal) -> Result<()>;
+    fn process_id(&self) -> Option<u32> { None }
     fn signal_handle(&self) -> Option<Arc<dyn ProcessSignal>> { None }
     fn guard(&self, path: &Path) -> Result<()> { Ok(()) }
     async fn wait(&mut self) -> Result<ExitStatus>;
@@ -67,6 +86,10 @@ pub trait ExecChild: Send {
 identical bytes so stored `body_sha256` hashes re-verify. Bump `encoder_version`
 in the same change that alters encoding. `send` ends after a
 `ModelDelta::Finish`; cancelling the token stops it promptly.
+
+`prepare` resolves what the provider needs before it encodes or sends, such as a
+key held by a secret store. The host awaits it before a turn's first request, off
+the session task, so an interrupt still gets through while a store is locked.
 
 `ModelRequest.messages` holds attachments as references: a user message's
 `ContentPart::Image`, `ContentPart::Document`, or `ContentPart::Audio` names a blob in the session's
@@ -116,6 +139,23 @@ block when it is of the same kind.
 signature, which stays with its block as `TextBlock::opaque` or
 `ReasoningBlock::opaque` and comes back on the next request.
 
+A tool call arrives as `ModelDelta::ToolCall`, in one piece or several:
+
+```rust
+ToolCall {
+    index: u32,
+    id: Option<CallId>,
+    name: Option<String>,
+    arguments: Option<String>,
+    opaque: Option<ProviderOpaque>,
+},
+```
+
+`index` says which call a piece belongs to. Send `id` and `name` when you have
+them; each `arguments` fragment is appended to what came before. A piece with a
+new `id` under an index already in use starts another call. `opaque` carries
+provider data for the call.
+
 A provider reports what served a reply with one `ModelDelta::Served(ServedBy)` before
 `Finish`, carrying the `model`, `system_fingerprint`, and `service_tier` the
 endpoint named, each optional. A `ReasoningDelta` can carry the `details` a
@@ -143,6 +183,10 @@ executor can do asynchronous setup off the caller's thread; its default does
 nothing. `guard` records a running child's process group so a later resume can
 stop it; its default writes nothing, matching `reap` 's default for an executor
 whose children cannot outlive the harness.
+
+`process_id` is the number of the process that was started. The host uses it to
+check that a Servo command's caller descends from the call it claims, so an
+executor that wraps another forwards it. `None` leaves that check out.
 
 `ExecChild::signal_handle` hands out a cloneable handle for signalling a child's
 process group after ownership of `wait` moves to another task. A `ProcessSignal`
@@ -181,9 +225,10 @@ base URL credentials it was handed replaced by `[redacted]`; very short values
 are left as written.
 
 Context policies are plugin contributions too: `core` registers
-`IdentityContextPolicy` under `identity`. The host selects the highest-priority
-registered policy and uses `identity` only when no other is registered; there is
-no config key for choosing one and the agent loop stays fixed.
+`IdentityContextPolicy` under `identity`. The host selects the one policy that no
+other policy wraps, uses `identity` only when no other is registered, and refuses
+to start when two are outermost. There is no config key for choosing one; see
+[Registration](/reference/plugin-sdk/registration/#registry) for `wraps`.
 
 Executors are plugin contributions: a plugin registers an `ExecutorFactory`
 under an id, and the core refuses duplicate ids. `core` registers

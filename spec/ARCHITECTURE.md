@@ -70,7 +70,8 @@ flowchart LR
   U[Owner] -->|keys| TUI[servo TUI<br/>plugin]
   U -->|servo run| RUN[headless runner]
   H[Harbor / scripts] -->|servo run --json| RUN
-  DESK[Desktop app, planned] -->|session connection| SERVE[session host, planned]
+  DESK[Mac app, later web and Linux, planned] -->|stdin and stdout| RPC[servo rpc, planned]
+  RPC -->|session connection| SERVE[session host, planned]
   TUI --> CORE
   RUN --> CORE
   SERVE --> CORE
@@ -84,7 +85,7 @@ flowchart LR
   CORE --> FS[(~/.servo/sessions)]
 ```
 
-- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned desktop app.
+- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned [Mac app](tech/mac-app.md) and [web interface](tech/web.md) through [`servo rpc`](tech/rpc.md).
 - **Downstream:** the model endpoint, the local shell, the filesystem, and an optional OTLP collector.
 - **Trust boundaries:**
   - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. A refused command can run once more, with more access or unsandboxed, only on an approval ([executors](tech/executors.md#escalation-on-denial)). Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
@@ -103,7 +104,7 @@ flowchart LR
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | yes | Background jobs: the `job` command, `/jobs`, `SessionStart`/`SessionEnd` bookkeeping, and per-job metadata under `plugins/jobs/`; core owns the supervised process, guard, and log ([F33](ROADMAP.md), [ADR-0036](adr/0036-session-owned-background-jobs.md)) | sdk |
 | `plugins/agents` | `servo-agent-plugin-agents` | FSL | yes | Subagents: the `agent` command, `/agents` as text, agent definition files, and their prompt block; core runs, queues, and records the agents ([F54](ROADMAP.md), [subagents](tech/subagents.md), [ADR-0056](adr/0056-subagents-are-background-jobs.md)) | sdk |
 | `plugins/sandbox` | `servo-agent-plugin-sandbox` | FSL | yes | Base sandbox plugin; `macos` executor (`sandbox-exec` profile, loopback egress broker, denial audit, denial detection, grants) | sdk |
-| `plugins/context` | `servo-agent-plugin-context` | FSL | yes | `context` command, the `core.edits` policy registration, and the usage and meter hooks ([ADR-0019](adr/0019-model-managed-context-by-edits-and-priority-selection.md)) | sdk |
+| `plugins/context` | `servo-agent-plugin-context` | FSL | yes | `context` command, the `core.edits` policy registration, and the meter hooks ([ADR-0019](adr/0019-model-managed-context-by-edits-and-priority-selection.md)) | sdk |
 | `plugins/compaction` | `servo-agent-plugin-compaction` | FSL | yes | `/compact`, the `compaction` policy that wraps `core.edits`, and optional automatic compaction ([F11, F140](ROADMAP.md)) | sdk |
 | `plugins/context-files` | `servo-agent-plugin-context-files` | FSL | yes | Repository context files (`AGENTS.md` and friends), nested-file attachment, and Cursor and Copilot rule files | sdk |
 | `plugins/skills` | `servo-agent-plugin-skills` | FSL | yes | Agent skills: finds `SKILL.md` directories per the Agent Skills specification, lists them in the prompt, and adds the `skill` command and one slash command per skill | sdk |
@@ -111,9 +112,10 @@ flowchart LR
 | `plugins/budgeting` | `servo-agent-plugin-budgeting` | FSL | yes | Session budgets: turns, requests, tokens, and cost limits that stop a session, cost priced from config or the cached models.dev catalog with cache rates, totals for the session and everything below it rebuilt from their logs ([ADR-0029](adr/0029-publish-the-budgeting-plugin.md)) | sdk |
 | `plugins/btw` | `servo-agent-plugin-btw` | FSL | yes | `/btw`: a question asked of an ephemeral in-memory fork of the session and shown in an aside that leaves no trace ([F55](ROADMAP.md), [ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md)) | sdk |
 | `plugins/checkpoints` | `servo-agent-plugin-checkpoints` | FSL | yes | Restore points for the session's git checkout: a shadow repository in the session's plugin state directory written by `ToolBefore`/`ToolAfter` hooks, and `/undo`, with the `checkpoints.max_history` setting ([F52](ROADMAP.md), [ADR-0034](adr/0034-checkpoints-plugin.md)) | sdk |
+| `plugins/worktree` | `servo-agent-plugin-worktree` | FSL | yes | `/worktree` and `/branch`, and the library the CLI calls to create a session's worktree and read branches ([F101](ROADMAP.md), [ADR-0028](adr/0028-worktree-plugin.md)) | sdk |
 | `plugins/hooks` | `servo-agent-plugin-hooks` | FSL | yes | User-configured command and HTTP handlers across 18 lifecycle events with block vetoes, permission decisions, and MCP elicitation ([F51](ROADMAP.md), [ADR-0040](adr/0040-user-hooks-and-mcp-elicitation.md)) | sdk |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
-| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. Default features are `tui` (terminal frontend) and `otlp` (OTLP export in core) | core, sdk, plugin-agents, plugin-btw, plugin-checkpoints, plugin-budgeting, plugin-compaction, plugin-context, plugin-context-files, plugin-hooks, plugin-mcp, plugin-secrets, plugin-sandbox, plugin-skills, plugin-worktree, tui (optional) |
+| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. Default features are `tui` (terminal frontend) and `otlp` (OTLP export in core) | core, sdk, plugin-agents, plugin-btw, plugin-checkpoints, plugin-budgeting, plugin-compaction, plugin-context, plugin-context-files, plugin-hooks, plugin-jobs, plugin-mcp, plugin-secrets, plugin-sandbox, plugin-skills, plugin-worktree, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, session and manager fakes, recording sinks, and reply builders | core, sdk |
 | `testing/e2e` | `servo-agent-e2e` | FSL | no | Shared scenario drivers and mock Chat Completions, Messages, Responses, Generate Content, and Interactions server (axum, SSE) in its library, real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
@@ -179,6 +181,6 @@ session connection has a loopback suite in one process and an end-to-end one acr
 
 ## Technical open questions
 
-- **Canvas and extension interfaces:** deferred to their design. They depend on how the plugin interfaces hold up.
+- **Canvas interfaces:** designed and not built ([canvases](tech/canvases.md), [browser canvas](tech/browser.md)). The contract for a plugin's own panel is tried on built-in plugins before external ones get it.
 - **Linux sandbox backend** (Landlock + seccomp vs bubblewrap): decide based on kernel support on the owner's machines.
 - **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins prove too slow or hard to distribute.

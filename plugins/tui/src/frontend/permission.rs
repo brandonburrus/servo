@@ -1,31 +1,19 @@
 //! Permission answers and the mode, between the surface and the session.
 
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::FutureExt;
 use servo_agent_sdk::{
     ConfigAdmin, Error, EventPayload, FrontendServices, PermissionAnswer, PermissionId,
-    PermissionPattern, Result, SessionHandle, StreamItem, Warning,
+    PermissionMode, PermissionPattern, PermissionReport, Result, SessionHandle, StreamItem,
+    Warning,
 };
-use tokio::task::{JoinError, JoinSet};
 
 use super::{Attended, panicked};
-use crate::surface::Shared;
-
-/// "Always" answers on their way to the config file, each with what to tell the
-/// person once it is settled.
-pub(super) type Saving = JoinSet<Vec<Warning>>;
-
-/// Keep the status row's permission mode in step with the session.
-///
-/// The session is asked rather than the log: a mode set before the first turn is in
-/// no log yet, and an event names the mode without the one the project asks for.
-pub(super) async fn refresh(shared: &Shared, session: &dyn SessionHandle) {
-    if let Ok(report) = session.permissions().await {
-        shared.app().permitted(&report);
-    }
-}
+use crate::app::App;
+use crate::calls::{Came, Kind};
+use crate::held::Position;
 
 /// Whether folding `item` can change what the status row says about the mode.
 pub(super) fn touches_mode(item: &StreamItem) -> bool {
@@ -42,24 +30,31 @@ pub(super) fn touches_mode(item: &StreamItem) -> bool {
     )
 }
 
-/// Move the session to the mode after the one it is on.
-pub(super) async fn cycle(shared: &Shared, session: &dyn SessionHandle) {
-    let changed = match session.permissions().await {
-        Ok(report) => session.set_permission_mode(report.mode.next()).await,
-        Err(error) => Err(error),
-    };
-    if let Err(error) = changed {
-        let hint = crate::error_hint::hint(
-            &error,
-            "/permissions shows the mode in force; set permissions.mode in your config to choose \
-             one for new sessions",
-        );
-        shared.app().report(
-            format!("the permission mode could not be changed: {error}"),
-            hint,
-        );
+/// Move `session` to the mode after the one it is on, and answer with that.
+async fn cycle(session: &dyn SessionHandle) -> Result<PermissionMode> {
+    let next = session.permissions().await?.mode.next();
+    session.set_permission_mode(next).await?;
+    Ok(next)
+}
+
+/// The mode the person moved a session to while the one that takes its place was on the
+/// way, once the session has taken it.
+#[derive(Clone, Default)]
+pub(super) struct Chosen(Arc<Mutex<Option<PermissionMode>>>);
+
+impl Chosen {
+    fn is(&self, mode: PermissionMode) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(mode);
     }
-    refresh(shared, session).await;
+
+    /// Put `next` in that mode too.
+    pub(super) async fn carry(&self, next: &dyn SessionHandle) -> Result<()> {
+        let mode = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match mode {
+            Some(mode) => next.set_permission_mode(mode).await,
+            None => Ok(()),
+        }
+    }
 }
 
 /// Give the session `answer`.
@@ -161,27 +156,104 @@ fn unwritten(patterns: &[PermissionPattern], added: usize, error: &Error) -> War
     )
 }
 
+/// Say that the session is not in the mode that was asked for.
+pub(super) fn mode_refused(app: &mut App, error: &Error) {
+    let hint = crate::error_hint::hint(
+        error,
+        "/permissions shows the mode in force; set permissions.mode in your config to choose \
+         one for new sessions",
+    );
+    app.report(
+        format!("the permission mode could not be changed: {error}"),
+        hint,
+    );
+}
+
 impl Attended<'_> {
-    /// Send an answer on. "Always" goes by way of the config file, on a task of its
-    /// own: the write is synced to disk, and the loop has frames to draw meanwhile.
-    pub(super) async fn answer_permission(&mut self, id: PermissionId, answer: PermissionAnswer) {
-        if let PermissionAnswer::Always(patterns) = answer {
-            let session = Arc::clone(self.session);
-            self.saving
-                .spawn(always(session, self.shared.config(), id, patterns));
-        } else if let Err(error) = resolve(&**self.session, &id, answer).await {
-            let hint = crate::error_hint::hint(&error, NOT_PENDING);
-            self.shared.app().report(error.to_string(), hint);
+    /// Keep the status row's permission mode in step with the session.
+    ///
+    /// The session is asked rather than the log: a mode set before the first turn is in
+    /// no log yet, and an event names the mode without the one the project asks for.
+    pub(super) fn refresh_permissions(&mut self) {
+        self.ask_for_mode(Kind::Refresh);
+    }
+
+    /// Move the session to the mode after the one it is on.
+    pub(super) fn next_mode(&mut self) {
+        // What is at work can put another session up, which has to be in the mode that
+        // the person last saw.
+        self.chosen = self
+            .running
+            .is_some()
+            .then(|| self.chosen.take().unwrap_or_default());
+        self.ask_for_mode(Kind::Mode);
+    }
+
+    /// Ask for the mode, after moving on from it when that is what `kind` asks for.
+    ///
+    /// One at a time, in the order they were asked for: a press moves on from the mode the
+    /// press before it chose, and the row ends on the last answer.
+    fn ask_for_mode(&mut self, kind: Kind) {
+        let since = self.shared.app().waiting.position();
+        let modes = Arc::clone(&self.monitor.modes);
+        let chosen = self.chosen.clone();
+        self.call(kind, |session| async move {
+            let _turn = modes.lock().await;
+            let changed = match kind {
+                Kind::Mode => cycle(&*session).await.map(|mode| {
+                    if let Some(chosen) = chosen {
+                        chosen.is(mode);
+                    }
+                }),
+                _ => Ok(()),
+            };
+            Came::Mode {
+                changed,
+                report: session.permissions().await.ok(),
+                since,
+            }
+        });
+    }
+
+    /// Show the mode the session is in, and say why it is not the one asked for. A line
+    /// sent since the key was meant for that mode, so it does not go in the old one.
+    pub(super) fn mode_settled(
+        &mut self,
+        changed: Result<()>,
+        report: Option<PermissionReport>,
+        since: Position,
+    ) {
+        let mut app = self.shared.app();
+        if let Some(report) = report {
+            app.permitted(&report);
+        }
+        if let Err(error) = changed {
+            mode_refused(&mut app, &error);
+            app.give_back_since(since, crate::app::ERROR_ABOVE);
         }
     }
 
-    /// Say what a settled "always" answer had to say. One that was cut off, which
-    /// only leaving does, has nobody to say it to.
-    pub(super) fn saved(&mut self, saved: std::result::Result<Vec<Warning>, JoinError>) {
-        for warning in saved.unwrap_or_default() {
-            self.shared.warn(&warning);
+    /// Send an answer on. "Always" goes by way of the config file, on a task of its
+    /// own: the write is synced to disk, and the loop has frames to draw meanwhile.
+    pub(super) fn answer_permission(&mut self, id: PermissionId, answer: PermissionAnswer) {
+        if let PermissionAnswer::Always(patterns) = answer {
+            let config = self.shared.config();
+            self.call(Kind::Ask, |session| {
+                let saving = tokio::spawn(always(session, config, id, patterns));
+                async move { Came::Saved(saving.await.unwrap_or_default()) }
+            });
+        } else {
+            self.call(Kind::Ask, |session| async move {
+                Came::Permitted(resolve(&*session, &id, answer).await)
+            });
         }
-        self.dirty = true;
+    }
+
+    pub(super) fn permitted(&self, taken: Result<()>) {
+        if let Err(error) = taken {
+            let hint = crate::error_hint::hint(&error, NOT_PENDING);
+            self.shared.app().report(error.to_string(), hint);
+        }
     }
 }
 

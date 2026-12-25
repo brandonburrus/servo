@@ -812,6 +812,7 @@ pub struct GuardedFile {
 
 /// How a load treats trust-gated project config for an untrusted root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProjectConfigPolicy {
     /// Refuse with a typed trust error.
     #[default]
@@ -820,6 +821,16 @@ pub enum ProjectConfigPolicy {
     SkipUntrusted,
     /// Skip every project layer for an untrusted root and report its keys.
     IgnoreUntrusted,
+    /// Read only what the person configured: their config file, the environment, and `-c`.
+    ///
+    /// For what has to be ready before the project's trust is known, such as a surface's
+    /// first frame. No file of the project is opened and its trust is not decided, so it
+    /// is never walked and need not exist.
+    ///
+    /// Nothing is reported as skipped, because the read did not look. That does not say
+    /// there is nothing to trust: read again under another policy to learn that, or to
+    /// act on the project at all.
+    UserOnly,
 }
 
 /// The merged, validated, resolved configuration.
@@ -1353,6 +1364,8 @@ pub struct Sources {
     /// The `-c key=value` overrides, applied above the environment and below the
     /// dedicated flags, in the order given.
     pub overrides: Vec<Override>,
+    /// The trust review one operation shares (see [`Sources::review`]).
+    pub(super) held: Option<Arc<Held>>,
 }
 
 /// One `-c key=value` from the command line: a value for this invocation only.
@@ -1407,6 +1420,7 @@ impl Sources {
             env: BTreeMap::new(),
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            held: None,
         }
     }
 
@@ -1428,6 +1442,7 @@ impl Sources {
             env,
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            held: None,
         })
     }
 
@@ -1470,6 +1485,98 @@ impl Sources {
         self.overrides.extend_from_slice(items);
         self
     }
+
+    /// The project files a read of these looks at, in merge order.
+    pub(super) fn project_files(&self) -> Vec<PathBuf> {
+        match self.project_config {
+            ProjectConfigPolicy::UserOnly => Vec::new(),
+            ProjectConfigPolicy::RequireTrust
+            | ProjectConfigPolicy::SkipUntrusted
+            | ProjectConfigPolicy::IgnoreUntrusted => files::project_files(&self.cwd),
+        }
+    }
+
+    /// What the trust store says of the project `cwd` is in: the review these sources
+    /// hold, or else one made now.
+    ///
+    /// [`LoadedConfig::read_reviewed`] and [`diagnose()`] leave one held, so everything
+    /// decided from the sources after it comes from one walk of the project. Keep such
+    /// sources for a single start, reload, or command: a later decision has to see the
+    /// project as it then is. A review that failed is held as the failure it is, and
+    /// refuses each time it is asked for.
+    ///
+    /// [`LoadedConfig::read`] of sources that hold one trusts the project as it was before
+    /// that read. Where what it says will be acted on, use [`LoadedConfig::read_reviewed`].
+    ///
+    /// `cwd` and `env` can be changed after a review was held, so a held one answers only
+    /// for the root and the store it was made from. Under
+    /// [`ProjectConfigPolicy::UserOnly`] this refuses, held or not.
+    pub fn review(&self) -> Result<Arc<TrustReview>, TrustError> {
+        self.current()?.outcome.clone()
+    }
+
+    /// Hold a [`review`](Self::review) from here on. Only what reads the config may, once
+    /// it has read the files: a review held before that would answer for a file written
+    /// after it, so holding one is not public.
+    pub(super) fn hold_review(&mut self) {
+        // A directory that is gone has no project to hold anything about.
+        self.held = self.current().ok();
+    }
+
+    fn current(&self) -> Result<Arc<Held>, TrustError> {
+        // Plugins are registered on what this answers, so a review would let a trusted
+        // project's own content in beside a config that left the project out.
+        if self.project_config == ProjectConfigPolicy::UserOnly {
+            return Err(TrustError::new(
+                "the project's trust was not checked, because only the user's config was read",
+                "this is a bug in servo",
+            ));
+        }
+        let root = ProjectRoot::resolve(&self.cwd)?;
+        let store = TrustStore::for_env(&self.env);
+        let path = store_path(&store);
+        if let Some(held) = &self.held
+            && held.root == root
+            && held.store == path
+        {
+            return Ok(Arc::clone(held));
+        }
+        Ok(Arc::new(match ProjectContent::of(root.clone()) {
+            Ok(content) => Held::of(store, content),
+            Err(error) => Held {
+                root,
+                store: path,
+                outcome: Err(error),
+            },
+        }))
+    }
+}
+
+/// How a review came out, with what it is an answer about.
+#[derive(Debug)]
+pub(super) struct Held {
+    root: ProjectRoot,
+    /// `None` when the environment names no home, which fails every review.
+    store: Option<PathBuf>,
+    outcome: Result<Arc<TrustReview>, TrustError>,
+}
+
+impl Held {
+    fn of(store: Result<TrustStore, TrustError>, content: ProjectContent) -> Self {
+        let root = content.root().clone();
+        Self {
+            store: store_path(&store),
+            outcome: store
+                .and_then(|store| store.review(content))
+                .map(Arc::new)
+                .map_err(|error| error.of_project(root.clone())),
+            root,
+        }
+    }
+}
+
+fn store_path(store: &Result<TrustStore, TrustError>) -> Option<PathBuf> {
+    store.as_ref().ok().map(|store| store.path().to_path_buf())
 }
 
 /// A provider in use whose key is read from the secret store.

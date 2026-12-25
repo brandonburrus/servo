@@ -26,8 +26,8 @@ blocks; they do not replace it or run a loop of their own.
    records the request fingerprint before encoding.
 3. **The provider encodes and sends.** The provider turns the canonical request
    into deterministic wire bytes and streams a reply. `model.delta` events
-   arrive while it streams; `model.response` records the decoded reply and a
-   content-addressed blob of it.
+   arrive while it streams; `model.response` records the decoded reply and
+   `reply_sha256`, a hash of it.
 4. **Tool calls run.** Each `bash` call is checked by `ToolBefore` hooks, then
    held against the owner's
    [permission entries and mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs),
@@ -42,12 +42,15 @@ blocks; they do not replace it or run a loop of their own.
    request.
 5. **The loop repeats or closes.** A reply with no tool calls is the answer,
    unless input was steered into the turn while the model was writing it: then
-   the turn continues and the model answers that input too. A reply ending with
-   an unenumerated finish reason such as `content_filter` commits a
-   `finish_reason` warning naming it, answers any announced calls as interrupted
-   without running them, and closes the turn. A stream that sends `[DONE]`
-   without a finish reason is broken, not a stop: it fails without a retry. The
-   turn closes with `turn.finished` and one of four reasons: `completed`,
+   the turn continues and the model answers that input too.
+
+   A reply that ends in a refusal, at the endpoint's content filter, or for a
+   reason Servo does not know commits a `refusal`, `content_filter`, or
+   `finish_reason` warning. Its calls, if it has any, still run. A stream that
+   sends `[DONE]` without a finish reason is broken, not a stop: it fails without
+   a retry.
+
+   The turn closes with `turn.finished` and one of four reasons: `completed`,
    `interrupted`, `error`, or `stopped`.
 
 </Steps>
@@ -79,17 +82,21 @@ spreading features across a tool list the model must learn.
 A command contributed by a plugin has a name, a one-line summary for the prompt
 index, and full `--help` text. At session start, Servo installs one symlink per
 command in `<session>/bin/` pointing at the `servo` binary, then prepends that
-directory to the session's `PATH`. `argv[0]`'s basename selects the command only
-when `SERVO_SOCKET` is set and `argv[0]` resolves into that first `PATH`
-directory, so a renamed or symlinked install elsewhere still runs the normal CLI.
+directory to the session's `PATH`.
+
+`argv[0]`'s basename selects the command only when `SERVO_SOCKET` is set and
+`argv[0]` is an executable in the session's own `bin/`, the `PATH` entry spelled
+`<SERVO_SESSION_ID>/bin`, wherever it sits on `PATH`. A renamed or symlinked
+install elsewhere still runs the normal CLI.
+
 The shim forwards the invocation to the running Servo process over a local Unix
 socket. The plugin implementation runs inside the host process.
 
 More details follow:
 
 - The model can run a command with flags or `--help` like any other CLI program.
-  `-h` and `--help` are answered from the command's spec and never reach the
-  plugin.
+  A lone `-h` or `--help` prints the help in the command's spec, unless the
+  command computes its own with `Command::help`.
 - Command output belongs to the turn. It is captured, shown in the transcript
   according to the surface's verbosity, and recorded in the session.
 - A command that declares `requires_owner` is offered only on a surface with a

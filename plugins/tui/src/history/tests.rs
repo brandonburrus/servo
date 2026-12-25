@@ -1,23 +1,16 @@
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use super::*;
 
 /// A directory of its own for one test.
 ///
-/// The runner hands its worker threads out again, and a recycled process id
-/// can find a directory an earlier run left: a test that left a file behind
-/// would be read by whatever runs next. A count per process is what tells
-/// them apart, and a name it still finds is cleared before it is used.
+/// It is made here, under a name nothing else holds. A name built from the
+/// process id can already belong to whatever an earlier run left in the
+/// temporary directory, and a leftover file cannot be cleared as a directory.
 fn temporary() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let name = format!(
-        "servo-agent-tui-history-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    );
-    let path = std::env::temp_dir().join(name);
-    let _ = fs::remove_dir_all(&path);
-    path
+    tempfile::Builder::new()
+        .prefix("servo-agent-tui-history-")
+        .tempdir()
+        .expect("a temporary directory")
+        .keep()
 }
 
 #[test]
@@ -65,6 +58,49 @@ fn a_flush_keeps_a_walk_on_the_prompt_it_had_recalled() {
 /// A walk that is given up on is given up on whole: the draft it was started
 /// from is the text that just got thrown away, so putting it back is putting
 /// back what the user discarded.
+/// What is sent while a prompt is recalled is often not what the person sent: a line that
+/// waited goes, or one is put here to be recalled. The draft is still theirs to walk back to.
+#[test]
+fn a_prompt_kept_during_a_walk_leaves_the_walk_where_it_was() {
+    let mut history = History::at(None);
+    history.push("one").expect("kept");
+    history.push("two").expect("kept");
+    assert_eq!(history.previous("half").as_deref(), Some("two"));
+
+    history.push("three").expect("kept");
+
+    assert_eq!(history.next().as_deref(), Some("three"));
+    assert_eq!(history.next().as_deref(), Some("half"));
+}
+
+/// Kept again, the recalled prompt is the newest, and nothing lies between it and the draft.
+#[test]
+fn a_recalled_prompt_kept_again_leads_straight_to_the_draft() {
+    let mut history = History::at(None);
+    history.push("one").expect("kept");
+    history.push("two").expect("kept");
+    assert_eq!(history.previous("half").as_deref(), Some("two"));
+    assert_eq!(history.previous("half").as_deref(), Some("one"));
+
+    history.push("one").expect("kept");
+
+    assert_eq!(history.next().as_deref(), Some("half"));
+}
+
+/// A surface can be replaced while the person is walking, by a line that waited.
+#[test]
+fn a_walk_carries_over_to_the_history_that_replaces_this_one() {
+    let path = temporary().join("history");
+    let mut history = History::at(Some(path));
+    history.push("one").expect("kept");
+    history.push("two").expect("kept");
+    assert_eq!(history.previous("half").as_deref(), Some("two"));
+
+    let mut carried = history.carried();
+
+    assert_eq!(carried.next().as_deref(), Some("half"));
+}
+
 #[test]
 fn a_walk_that_is_given_up_forgets_the_prompt_it_started_from() {
     let mut history = History::at(None);
@@ -182,6 +218,29 @@ fn a_flush_stores_what_a_locked_send_left_owed() {
         ["owed"],
         "a flush with nothing owed writes nothing"
     );
+}
+
+/// Nothing is sent after these, so they are counted only when the file has them.
+#[test]
+fn lines_kept_unsent_are_counted_as_the_file_has_them() {
+    let path = temporary().join("history");
+    fs::create_dir_all(path.parent().expect("a directory")).expect("the directory is made");
+    let lines = ["first", "", "second", "first"].map(str::to_owned);
+    let mut history = History::at(Some(path.clone()));
+    let elsewhere = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"))
+        .expect("the lock file opens");
+    elsewhere.lock().expect("the other session takes the lock");
+    assert_eq!(history.keep(&lines), 0, "another session has the file");
+    assert!(read(&path).expect("the history reads").is_empty());
+
+    elsewhere.unlock().expect("the other session lets go");
+    assert_eq!(history.keep(&lines), 2, "a line sent twice is kept once");
+    assert_eq!(read(&path).expect("the history reads"), ["second", "first"]);
+    assert_eq!(History::at(None).keep(&lines), 0, "there is no file");
 }
 
 /// A switch replaces the app, so a prompt typed into the session being left

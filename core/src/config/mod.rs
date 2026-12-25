@@ -35,12 +35,14 @@ mod theme;
 mod types;
 mod write;
 
+pub(crate) use error::path_name;
 pub(crate) use extract::PLUGIN_LAYERS_KEY;
 pub(crate) use schema::{CORE_ROOTS, is_reserved_root};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
@@ -51,7 +53,9 @@ use servo_agent_sdk::{
     SystemRole, TranscriptVerbosity, redacted_url,
 };
 
-use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
+use crate::trust::{
+    ProjectContent, ProjectRoot, ProjectTrust, TrustError, TrustReview, TrustStore,
+};
 pub use files::ConfigEdit;
 use files::Origins;
 use servo_agent_sdk::{ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport};
@@ -90,4 +94,10 @@ pub use types::*;
 mod capability_tests;
 
 #[cfg(test)]
+mod review_tests;
+
+#[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod user_only_tests;

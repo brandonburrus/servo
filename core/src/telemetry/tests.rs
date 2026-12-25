@@ -1071,9 +1071,11 @@ async fn model_retry_finishes_the_failed_attempt_span() {
         trace.observe(&EventPayload::ModelRetry {
             req_id: ReqId::from("req-1"),
             attempt: 1,
+            max_attempts: None,
             error_kind: ErrorKind::new(ErrorKind::HTTP_STATUS),
             status: Some(503),
             retry_in_ms: 20,
+            message: None,
         });
         trace.observe(&model_request("req-2"));
         trace.observe(&model_response("req-2", "done", "thought"));

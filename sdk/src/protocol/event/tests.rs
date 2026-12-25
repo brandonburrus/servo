@@ -363,14 +363,41 @@ fn optional_fields_are_omitted() {
     let payload = EventPayload::ModelRetry {
         req_id: ReqId::from("req_1"),
         attempt: 1,
+        max_attempts: None,
         error_kind: ErrorKind::new(ErrorKind::CONNECT),
         status: None,
         retry_in_ms: 1000,
+        message: None,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert!(json.get("status").is_none());
+    assert!(json.get("max_attempts").is_none());
+    assert!(json.get("message").is_none());
     assert_eq!(json["type"], "model.retry");
     assert_eq!(json["error_kind"], "connect");
+}
+
+/// A log written before a retry said its reason or its limit still reads.
+#[test]
+fn a_retry_with_no_reason_or_limit_reads() {
+    let old = serde_json::json!({
+        "type": "model.retry",
+        "req_id": "req_3",
+        "attempt": 1,
+        "error_kind": "http_status",
+        "status": 429,
+        "retry_in_ms": 60000,
+    });
+    let payload: CommittedPayload = serde_json::from_value(old.clone()).unwrap();
+    assert!(matches!(
+        &payload,
+        CommittedPayload::ModelRetry {
+            max_attempts: None,
+            message: None,
+            ..
+        }
+    ));
+    assert_eq!(serde_json::to_value(&payload).unwrap(), old);
 }
 
 /// Reasoning is its own field rather than more `text`: a surface that draws

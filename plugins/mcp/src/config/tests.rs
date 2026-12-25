@@ -474,12 +474,14 @@ fn the_nearest_file_wins_whole_and_the_loser_is_reported() {
                 scope: ConfigScope::User,
                 file: "/home/me/.servo/config.json".into(),
                 by: "/repo/.servo.json".into(),
+                disabled: false,
             },
             Shadowed {
                 name: "github".into(),
                 scope: ConfigScope::Project,
                 file: "/repo/.servo.json".into(),
                 by: "/repo/pkg/.servo.json".into(),
+                disabled: false,
             },
         ]
     );
@@ -893,4 +895,18 @@ fn an_approval_inherited_from_the_main_checkout_covers_relative_paths() {
             .with_approval(given.given_in("/main")),
     );
     assert!(!untrusted.servers["local"].approved);
+}
+
+#[test]
+fn an_entry_can_be_turned_off_without_changing_what_was_approved() {
+    let parse = |entry: Value| parse_server("github", &entry, "config.json");
+    let on = parse(json!({ "command": "gh-mcp" })).expect("parses");
+    let off = parse(json!({ "command": "gh-mcp", "disabled": true })).expect("parses");
+    let remote = parse(json!({ "type": "http", "url": "https://example.com", "disabled": false }))
+        .expect("parses");
+
+    assert!(!on.disabled && off.disabled && !remote.disabled);
+    assert_eq!(on.definition_sha256(), off.definition_sha256());
+    let fail = parse(json!({ "command": "gh-mcp", "disabled": "yes" })).expect_err("refused");
+    assert!(fail.problem().contains("must be true or false"), "{fail:?}");
 }

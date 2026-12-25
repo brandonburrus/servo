@@ -126,7 +126,7 @@ pub(super) const ENV_OVERRIDES: &[&str] = &[
 
 /// Validate `settings` as the whole user file at `source`, on its own.
 ///
-/// It is checked as `load_prompt_config` checks a config, without resolving a
+/// It is checked as [`LoadedConfig::read`] checks a config, without resolving a
 /// model or reading a key, and without the project files: a broken `.servo.json`
 /// must not stop the person from fixing their own file. What it returns is what
 /// the plugins are then checked against.
@@ -251,7 +251,7 @@ pub fn edit_plugin_setting(
         }
         ConfigScope::Project => {
             let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
-            let trust = ProjectTrust::resolve(&sources.cwd, &store).map_err(trust_error)?;
+            let trust = ProjectTrust::from(&*sources.review().map_err(trust_error)?);
             if !trust.is_trusted() {
                 return Err(ConfigError::global(
                     format!(

@@ -21,7 +21,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S548** — Keep a session's answers and mode in its log, so a resume has them, list them, and forget them on request.
   - [x] **S549** — Refuse what needs an answer in a headless run and list it at the end, or end the run with `--on-ask fail`, and give a nested `servo run` no more than its parent has.
   - [ ] **S516** — Send a child's question to the surface that owns its top session, labelled, queued, and held until the owner is not typing (after `F54`).
-  - [ ] **S590** — Let the owner allow an MCP tool that carries no tag for read-only agents, by naming it in `permissions.commands` (after `F54`).
+  - [x] **S590** — Let the owner allow an MCP tool that carries no tag for read-only agents, by naming it in `permissions.commands` (after `F54`).
   - [x] **S517** — Let a project add `ask` and `deny` entries or a stricter mode, and refuse anything looser there.
   - [x] **S518** — Check a Servo command again when it is invoked, so a script cannot reach one that the parsed line did not show.
   - [x] **S550** — Let a `permission_request` hook deny or allow a command that would be asked about, never one a rule denies.
@@ -32,13 +32,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S444** — Record named-shell latency against the documented target.
 - [ ] **F134 — Interactive programs (deferred)**
   - [ ] **S565** — Let the model type into a running program, such as a debugger, a database prompt, or `ssh`, once it is decided what a permission means for typed text.
-- [ ] **F39 — Linux containment** (M18) (P5) (after `F31`, `S129`)
+- [ ] **F39 — Linux containment** (M21) (P5) (after `F31`, `S129`)
   - [ ] **S109** — Select a supported Linux backend based on kernel support and implement the approved workspace policy.
   - [ ] **S110** — Verify policy, interrupt, and resume on supported Linux systems.
-- [ ] **F40 — Container execution** (M18) (P5) (after `F31`, `S129`)
+- [ ] **F40 — Container execution** (M21) (P5) (after `F31`, `S129`)
   - [ ] **S111** — Keep the loop on the host and run bash in a container through the executor contract.
   - [ ] **S112** — Verify workspace/socket boundaries, bounded cancellation, and orphan handling per backend.
-- [ ] **F41 — Native Windows runtime** (M18) (P5)
+- [ ] **F41 — Native Windows runtime** (M21) (P5)
   - [ ] **S113** — Define platform equivalents for process control, locks, and hosted command transport.
   - [ ] **S114** — Verify fresh sessions, interrupt, and resume without relying on Unix-only primitives.
 - [ ] **F124 — Model-decided permissions** (M11) (P2) (after `F38`) ([ADR-0064](../../adr/0064-auto-refuses-first.md), [spec](../../tech/auto-permissions.md))
@@ -47,5 +47,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S561** — Run plain project edits without a review when the sandbox is on and checkpoints confirm they can undo them, keeping the restore point from the owner's latest message.
   - [ ] **S562** — Choose the reviewer with `model.permissions`, then `model.decision`, then `model.default`, from the owner's config only, and take a policy in plain words that a project can only tighten.
   - [ ] **S520** — Let a decision model such as Jev fill `model.permissions` or `model.decision` through the built-in `systemone` API, with a cutoff for each model.
+- [ ] **F166 — Local servers in the sandbox** (M17) (P2) ([ADR-0087](../../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md), [spec](../../tech/executors.md#listening-on-this-computer))
+  - [ ] **S750** — Let a job listen on the ports that it names and the owner allows, and end it when others could reach it.
+  - [ ] **S751** — Let commands connect to the local ports that the owner lists in config, and never to Servo's own.
 - [ ] **F129 — Security hardening** (M13) (P2) (after `F38`, `F54`, `F9`)
   - [ ] **S534** — Review the permission check, subagents, and providers as attack surfaces, and fix or record every finding.

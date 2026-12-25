@@ -20,7 +20,7 @@ use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
-use crate::protocol::{NoticeKind, PickItem, SessionId};
+use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::theme::{Role, Theme};
@@ -128,9 +128,19 @@ pub struct FrontendStart {
     pub resume: Option<ResumeTarget>,
     /// The model to start on, in the `provider/model` form config uses.
     pub model: Option<String>,
+    /// The reasoning effort to start at, when the command line named one.
+    pub effort: Option<ReasoningEffort>,
+    /// Whether a new session gets a worktree of its own. A resume keeps the
+    /// directory the session was started in.
+    pub worktree: WorktreeChoice,
     /// A task to send as the session's first turn.
     pub task: Option<String>,
-    /// How the surface presents the workspace's session.
+    /// A line to submit as if the person had typed it, once the session is open: a
+    /// surface with commands of its own runs one that names a command.
+    pub prompt: Option<String>,
+    /// How the surface presents a session, as the person set it. A project can set some
+    /// of it too, which comes with the answer to
+    /// [`SessionControl::startup`](crate::SessionControl::startup).
     pub presentation: Presentation,
     /// The colours a surface draws in. User-only, so it is the same in every
     /// workspace and is read once, when the process starts.
@@ -141,7 +151,10 @@ impl FrontendStart {
     with_fields!(
         with_resume => resume: Option<ResumeTarget>,
         with_model => model: Option<String>,
+        with_effort => effort: Option<ReasoningEffort>,
+        with_worktree => worktree: WorktreeChoice,
         with_task => task: Option<String>,
+        with_prompt => prompt: Option<String>,
         with_presentation => presentation: Presentation,
         with_theme => theme: Theme,
     );
@@ -484,7 +497,7 @@ impl FrontendHost {
         }
     }
 
-    /// Add the lifecycle hooks a startup question and worktree placement need.
+    /// Add the lifecycle hooks startup and worktree placement need.
     #[must_use]
     pub fn with_control(mut self, control: Arc<dyn SessionControl>) -> Self {
         self.control = Some(control);
@@ -565,7 +578,9 @@ pub trait Frontend: Send + Sync + 'static {
     /// Take the slash commands the build registered.
     ///
     /// Called once, before [`run`](Frontend::run), with every command the enabled
-    /// plugins contributed. Registration stays the one place a command is
+    /// plugins contributed under the person's own config, so a surface has a menu while
+    /// it waits for [`SessionControl::startup`](crate::SessionControl::startup), whose
+    /// answer replaces them. Registration stays the one place a command is
     /// declared, so uniqueness and `/help` read the same list whichever surface is
     /// showing it. A surface that never runs `/name` lines can ignore this, which
     /// is why it has a body here.
@@ -884,14 +899,17 @@ pub trait SlashCommand: Send + Sync + 'static {
 
     /// Whether a person may cancel the command with Esc or Ctrl-C while it runs.
     ///
-    /// A frontend awaits a command, so one that waits on something slow (a child
-    /// session, a request) would otherwise hold the surface until it is done. A
-    /// command that answers `true` is dropped when the person cancels, mid-`await`:
+    /// One command runs at a time, so what the person sends waits until one that is slow
+    /// (a child session, a request) is done, and so does leaving. A command that answers `true` is dropped when the person cancels, mid-`await`:
     /// it must commit nothing until it has finished, so that being dropped leaves
     /// things as they were, and it must not read keys of its own (`ask` and `pick`
     /// are for commands that wait on the person). The frontend says the command was
-    /// cancelled and that nothing changed. Defaults to `false`: the command runs to
-    /// the end, as every command did before this existed.
+    /// cancelled, and that nothing changed unless the command had already printed
+    /// something or opened a session. Defaults to `false`: the command runs to the end.
+    ///
+    /// A command that answers `true` says that its work failed with
+    /// [`warn`](FrontendServices::warn), so it must not warn when it did what was asked:
+    /// a frontend that holds lines sent behind the command gives them back unsent.
     fn cancellable(&self) -> bool {
         false
     }

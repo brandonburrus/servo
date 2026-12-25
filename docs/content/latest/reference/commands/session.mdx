@@ -1,6 +1,6 @@
 ---
 title: servo session
-description: "List, resume, fork, rename, and inspect stored sessions with servo session."
+description: "List, resume, fork, move, rename, and inspect stored sessions with servo session."
 order: 11
 ---
 
@@ -11,15 +11,16 @@ turn, or inspect what Servo recorded.
 ## Synopsis
 
 ```text
-servo session [ls|resume|fork|rename|inspect]
+servo session [ls|resume|fork|move|rename|inspect]
 ```
 
 Without a subcommand it lists sessions, newest first.
 
 ## `servo session ls [--all] [--json]`
 
-Aliases: `list`. By default only sessions started in the current directory,
-including the ones a plugin spawned. `--all` includes every directory.
+Aliases: `list`. By default only sessions started
+[here](#which-sessions-are-here), including the ones a plugin spawned. `--all`
+includes every directory.
 
 A session whose log cannot be read, or whose `session.created` names a schema
 newer than this build reads, is skipped with a warning on stderr and the
@@ -54,17 +55,84 @@ The table marks a fork with `(forked)` after its title, because a fork starts
 with its source's first message. `--json` has `forked_from` for where it came
 from.
 
-## `servo session resume [id]`
+## Which sessions are here
 
-Resumes a session in the terminal, keeping its transcript. Without an id, the
-most recent session a person started in this directory; a session a plugin
-spawned (one with a `parent_id`) is never chosen, and resumes by its id while
-the session that started it is still stored. The terminal surface and
-configuration layers come from the session's stored working directory, not the
-current one.
+`servo session ls` without `--all`, and a resume without an id, cover the git
+checkout you are in: sessions started in its root or in any folder below it.
+
+- Another worktree of the repository is another checkout. So is a repository or
+  submodule inside this one.
+- Outside a git repository, only sessions started in exactly this directory count.
+- A session whose directory no longer exists is in no checkout.
+  `servo session ls --all` still lists it.
+
+## `servo session resume [<session>]`
+
+Resumes a session in the terminal, keeping its transcript. `servo --resume` and
+`servo -r` are the same operation:
+
+```sh
+servo -r                 # the latest session
+servo -r 01K3TA          # by id, or enough of one to name a single session
+servo -r "login test"    # by words from its title
+```
+
+Without `<session>`, it opens the most recent session a person started
+[here](#which-sessions-are-here). A session a plugin spawned (one with a `parent_id`) is never chosen,
+and resumes by its id while the session that started it is still stored.
+
+Words are matched against the titles of this repository's sessions, its
+worktrees included, or of this directory's sessions outside a repository. The
+match ignores case and is the one `/resume` makes: the exact title first, then a
+title that holds the words in that order, then one that holds each of them, then
+one with words they abbreviate. An id is looked up among every stored session.
+Every command that takes a session id takes the start of one too, in upper or lower
+case.
+
+Words that match several titles equally well open nothing. The command lists the
+sessions and exits 2:
+
+```text
+$ servo -r fix
+Error: "fix" matches the titles of 2 sessions
+  LAST-ACTIVITY     DIR                     TITLE                   ID
+  2026-12-20 10:33  /Users/you/shop         Fix the sandbox policy  01K3TA...
+  2026-12-18 09:12  /Users/you/shop-config  Fix the config schema   01K2QM...
+Hint: resume one by its id, or type more of its title
+```
+
+The terminal surface and configuration layers come from the session's stored
+working directory, not the current one. That holds for a session started in
+another folder of the checkout: it still runs in its own folder.
 
 A session started in a worktree resumes in that worktree, and a resume never
-creates another one.
+creates another one: `--worktree` exits 2.
+
+A session whose working directory no longer exists, or is no longer a directory,
+does not resume. The command names the path and exits 2 before it sends a
+request, and the session stays stored:
+
+```text
+$ servo -r parser
+Error: this session runs in /home/ada/api, which no longer exists
+Hint: put the folder back at that path, or run servo session move 01K3TA... <dir>
+```
+
+If the project now lives somewhere else,
+[move the session](#servo-session-move-id-dir) to it.
+
+These options change how the session continues, through `servo -r` as well:
+
+| Option | Meaning |
+|---|---|
+| `-m`, `--model <model>` | Continue on this model instead of the stored one. |
+| `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
+| `--permissions <mode>` | Continue in permission mode `all` or `manual`, which is saved with the session. |
+| `-p`, `--prompt <text>` | Send `<text>` once the session is open, [as if typed there](/reference/commands/#open-with-a-first-message). |
+
+```sh
+servo -r "login test" -m openai/gpt-6.2-sol --effort high
+```
 
 ## `servo session fork <id> [--at <turn>]`
 
@@ -96,6 +164,61 @@ turn the session does not have (naming how many it has), a turn that has not
 finished, a session another session started, a session missing a file its log
 cites, and a session from before saved outputs were named through `$SESSION`,
 which can be resumed but not forked.
+
+## `servo session move <id> <dir>`
+
+Gives a stored session another folder. Use it after you rename or move a
+project, or to carry a session over to a new clone:
+
+```text
+$ servo session move 01J8 ~/code/api
+Moved 01J8Q2... from /home/ada/api to /home/ada/code/api.
+```
+
+- `<id>` is a session id, or enough of one to name a single session. A title is
+  not accepted.
+- `<dir>` is any folder that exists. It does not have to hold the same
+  repository. Links are resolved, so the stored path may differ from the one you
+  typed.
+
+No file is moved or copied. The next time you resume the session it runs in the
+new folder, with that folder's config, trust, and sandbox. A folder you have not
+[trusted](/reference/commands/trust/) is treated like any other.
+
+The model is told with your next message that the folder changed, and the
+[instruction files](/reference/built-in-plugins/context-files/) it had seen are
+shown to it again when it reaches them.
+
+Two things do not carry over, because they were about the old folder's files:
+
+- What you allowed for the session. Its permission mode stays.
+- Restore points. [`/undo`](/reference/built-in-plugins/checkpoints/) starts
+  over in the new folder.
+
+### Agents move with it
+
+Each of the session's agents that worked in the old folder, or in a folder below
+it, moves to the same place under the new one. An agent whose folder is not
+there stays where it was, and the command names it:
+
+```text
+Moved 01J8Q2... from /home/ada/api to /home/ada/code/api.
+Agent session 01J9B7... stays in /home/ada/api/tools: there is no /home/ada/code/api/tools.
+```
+
+An agent that has its own worktree goes on from its branch. In a new clone that
+does not have the branch, continuing that agent fails and names the branch.
+
+### When it is refused
+
+The command exits 2 and changes nothing when another process has the session or
+one of its agents open, when the id is an agent's own session, when `<dir>` is
+missing or is not a folder, or when a command that Servo left running after a
+crash cannot be stopped. A command the model runs cannot move a session.
+
+A fork works in the folder its source is in now, also when you fork at a turn
+from before the move. Moving is not activity, so it does not change which session
+`servo -r` opens.
 
 ## `servo session rename <id> <name>`
 

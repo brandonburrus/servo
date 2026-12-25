@@ -214,6 +214,16 @@ impl Editor {
         }
     }
 
+    /// Whether `key` starts to bind the row under the cursor, or resets it. The screen
+    /// takes Enter with whatever is held beside it.
+    pub(crate) fn changes_a_row(key: &KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Enter => true,
+            KeyCode::Char('r') => key.modifiers.contains(KeyModifiers::CONTROL),
+            _ => false,
+        }
+    }
+
     fn browse(&mut self, event: &KeyEvent) -> Outcome {
         let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
         let alt = event.modifiers.contains(KeyModifiers::ALT);
