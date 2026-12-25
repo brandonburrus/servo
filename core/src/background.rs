@@ -25,6 +25,7 @@ use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::agents::AgentTable;
+use crate::attached_env::Lent;
 use crate::clock::now_ms;
 use crate::plugins::RedactionBoundary;
 use crate::shell::{DRAIN, take_text};
@@ -53,6 +54,7 @@ pub struct BackgroundReconciliation {
 struct BackgroundConfig {
     executor: Arc<dyn Executor>,
     env: Vec<(String, String)>,
+    lent: Lent,
     grace: Duration,
 }
 
@@ -200,6 +202,7 @@ impl Background {
             config: RwLock::new(BackgroundConfig {
                 executor,
                 env,
+                lent: Lent::default(),
                 grace,
             }),
             redaction: RwLock::default(),
@@ -286,6 +289,11 @@ impl Background {
         config.grace = grace;
     }
 
+    /// Have the jobs that start from now on take what `lent` gives them.
+    pub(crate) fn lend(&self, lent: Lent) {
+        self.config.write().unwrap_or_else(|e| e.into_inner()).lent = lent;
+    }
+
     /// Redact the logs of jobs started from here on through `boundary`.
     pub(crate) fn set_redaction(&self, boundary: RedactionBoundary) {
         *self.redaction.write().unwrap_or_else(|e| e.into_inner()) = boundary;
@@ -307,11 +315,13 @@ impl Background {
         }
         let mut config = self.config.write().unwrap_or_else(|e| e.into_inner());
         config.env.retain(|(name, _)| !names.contains(name));
+        config.lent.withhold(names);
     }
 
     fn config(&self) -> (Arc<dyn Executor>, Vec<(String, String)>, Duration) {
         let config = self.config.read().unwrap_or_else(|e| e.into_inner());
-        (config.executor.clone(), config.env.clone(), config.grace)
+        let env = config.lent.over(config.env.clone());
+        (config.executor.clone(), env, config.grace)
     }
 
     fn log_path(&self, id: &str) -> PathBuf {

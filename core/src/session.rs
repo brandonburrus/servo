@@ -788,6 +788,9 @@ pub struct Session {
     redaction: RedactionBoundary,
     /// Where the names in a message are looked up.
     names: names::Lookup,
+    /// The name the owner gave the session this one takes the place of, which goes into the
+    /// log with the first record.
+    called: Option<String>,
     /// The record that names this session, and the latch that says it is written.
     ///
     /// Shared with the handle a command spawns children through, because a child
@@ -936,10 +939,12 @@ impl Session {
         settings: SessionSettings,
         prompt: Prompt,
         provider: Arc<dyn Provider>,
-        shell: Shell,
+        mut shell: Shell,
         emitter: Emitter,
         written: bool,
     ) -> Self {
+        let place = Place::default();
+        shell.lent_by(place.tree.attached_env());
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], written);
         Self {
@@ -954,6 +959,7 @@ impl Session {
                 root: PathBuf::from(&settings.cwd),
                 protected: shell.posture().protected_paths,
             }),
+            called: None,
             settings,
             prompt,
             prompt_sha256,
@@ -970,7 +976,7 @@ impl Session {
             reasoning: ReasoningMemory::new(),
             ids: Ids::new(),
             turn: TurnState::new(),
-            place: Place::default(),
+            place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_usage: None,
@@ -1203,6 +1209,7 @@ impl Session {
             place.tree.clone(),
             self.settings.session_id.clone(),
         )));
+        self.shell.lent_by(place.tree.attached_env());
         self.place = place;
     }
 
@@ -1770,11 +1777,20 @@ impl Session {
     /// What the first commit writes: `session.created` for the model in use,
     /// then, when levels were chosen on other models before the first message,
     /// the switches that replay them and the return to this one. `session.created`
-    /// holds one level, so a resume would otherwise forget the rest.
+    /// holds one level, so a resume would otherwise forget the rest. The name comes
+    /// last, for a session that had one before it had a log.
     fn identity_records(&self) -> Vec<CommittedPayload> {
         let current = (self.settings.provider.clone(), self.settings.model.clone());
         let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
         records.extend(self.reasoning.records(&self.settings, &current));
+        records.extend(
+            self.called
+                .clone()
+                .map(|title| CommittedPayload::SessionRenamed {
+                    title,
+                    generated: false,
+                }),
+        );
         records
     }
 
@@ -1998,6 +2014,18 @@ impl Session {
         self.names.set_first(first);
     }
 
+    /// Call this session what its owner called the one it takes the place of. It is said of
+    /// the session from here on, and recorded once there is a log to record it in.
+    pub fn set_name(&mut self, title: String) {
+        self.called = Some(title);
+        self.identity.seal(self.identity_records());
+    }
+
+    /// The name that is to be recorded with the first record.
+    pub(crate) fn called(&self) -> Option<&str> {
+        self.called.as_deref()
+    }
+
     /// Where names are looked up, shared with the handles that take messages.
     pub(crate) fn lookup(&self) -> names::Lookup {
         self.names.clone()
@@ -2152,6 +2180,7 @@ impl Session {
         // Adopt the surviving background service only once nothing fallible is
         // left: a failed reload must leave the old shell's service untouched.
         refresh.shell.adopt_background(self.shell.background());
+        refresh.shell.lent_by(self.place.tree.attached_env());
         self.shell = refresh.shell;
         self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);

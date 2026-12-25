@@ -290,7 +290,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
 | Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. *Later* (`F136`): `from` in a `send`, and `limits` for an [automation](automations.md#where-a-run-goes) |
-| Settling the worktree of a new session before its first message | Host | *later* (`F136`): `place` |
+| Settling the worktree of a new session before its first message | Host | `place`, and `ui.switch` for every client that did not ask: [where a session goes on](protocols.md#where-a-session-goes-on) |
 | `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload | Host | `interrupt`, `shell`, `set`, `reload` |
@@ -428,11 +428,22 @@ them and the trust store itself, so a file that changed in between is not truste
 project when one is gone or a new one is in a place where a start opens files. For a session that the
 same terminal opens later, the host makes the walk.
 
-A session that gets a worktree with its first prompt is moved inside its host, before anything is
-recorded. Its model, effort, permission mode, limits, name, and queue move with it, its lock and file
-are taken for the new ID before the old ones are let go, and clients are told the new folder and ID.
-What that prompt names is read [in the folder it was typed in](sessions.md#names-in-a-message).
-A message from another surface waits until that is done.
+A session that gets a worktree with its first prompt is moved inside its host. The host opens another
+session in the worktree, gives it a socket and a host file of its own, and only then says
+[where the session goes on](protocols.md#where-a-session-goes-on). So a client that knows the new ID can
+always go there, and moving is a switch like any other for it.
+
+- **Model, effort, permission mode, limits, name, and queue go along.** What the prompt names is read
+  [in the folder it was typed in](sessions.md#names-in-a-message). A message from another surface waits
+  until it is settled.
+- **The first session ends once its clients have left**, without a log, a file, or a lock. Until then the
+  host has two sessions and two files, for as long as that takes. It then goes on for the new one, from
+  the same copy of the program.
+- **What fails is undone.** The worktree is taken away, the first session is as it was, and the next
+  message asks again. So it is when the terminal that sent the message is gone before it is settled.
+- **A host that is killed in the middle loses no message**: the message is in the new session's log, or
+  the terminal kept it in its history. A worktree that was made by then stays, and `servo worktree` lists
+  and removes it, as after a crash of a session without a host.
 
 ### Versions and updates
 
@@ -472,8 +483,18 @@ running, so any client can at least say what a host is and end it.
 
 A host keeps the environment it was started with. A few variables go stale when the owner comes back
 from elsewhere, so an attaching surface sends them: `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `DISPLAY`,
-`WAYLAND_DISPLAY`, and `XAUTHORITY`. Commands started later get them from the surface that attached
-last and is still there, and otherwise from the host's own environment. `PATH` and the rest stay.
+`WAYLAND_DISPLAY`, and `XAUTHORITY` ([`hello.env`](protocols.md#session-connection)). Commands started
+later get them from the surface that attached last and is still there, and otherwise from the host's
+own environment: `!` commands, those of the model and of agents, and background jobs. `PATH` and the
+rest stay.
+
+- **One the last surface does not have is unset**, so that a command never reaches for the SSH agent
+  or the screen of somebody else. A surface that sent no `env` at all is passed over.
+- **`sandbox.env_allow` still decides** whether commands get any of the five, wherever the value is
+  from. The default list has none of them.
+- **It is each session's own.** The clients of a session that moved greet the new one, and the order
+  in which they do so counts there.
+- Hooks and MCP servers keep the host's own environment.
 
 ## Security
 
@@ -495,7 +516,8 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
   without it, and everything when there is no sandbox. They run as the owner and could already write
   to the session's log ([permissions](permissions.md#security)). A project can define them only once
   it is trusted.
-- The environment a client sends is not logged.
+- The environment a client sends is not logged, and no error or debug output shows a value of it. The
+  host takes the five names it knows and no other, each with at most 4,096 bytes.
 
 ## Platform notes
 
@@ -513,7 +535,7 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 | Failure | What happens |
 |---|---|
 | The host cannot start | The client shows its error. Nothing is left behind |
-| The host crashes | Each client says so and offers to open the session again, which recovers as after any crash. The next host clears its sockets |
+| The host crashes | Each client says so and how to open the session again, which recovers as after any crash. What was typed and not sent is in the prompt history. The next host clears its sockets |
 | The program goes on changing while a host starts | The start is refused after about 2 seconds, and says to try again when the update is done |
 | A process that removes a copy of the program is stopped in the middle | A start that needs that copy is refused after about 2 seconds. It names the lock's file and says to end that process |
 | A copy of the program is incomplete | The next start makes it again. While another process uses it, the start is refused and says to end that process |
@@ -556,7 +578,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F65` an
 | Alone | Each kind of question waits and is answered later; each value of `on_ask_detached`, with a question open before leaving, one that comes later, and attaching before the time is up; set in a project; a notification for each event; none when attached; a line in another terminal |
 | `run --detach` | The ID and exit codes; a missing key and a rejected one; each `--on-ask` value with a sandbox rerun; limits before and after the run ends, and after a crash in it; a turn that fails while an agent works; an armed `job wake`; `wait` during, after, and once the host has ended; its timeout; `--progress` from the start and from the middle; a job that never ends; `--name` with each kind of run, one that is too long, with `--resume`, and with `--no-session` |
 | `send` | To a working, idle, waiting, and saved session; `--steer`; `@` and `/` are plain text; `--from` excuses nothing in `auto`; a crash right after it; standard input |
-| Hosts | Two clients open one saved session; a client arrives as a host starts, and as one ends slowly; a reader that opened the file just before an update; a crash; one that hangs; a session held by `servo run`; a first prompt that makes a worktree, after the mode was changed |
+| Hosts | Two clients open one saved session; a client arrives as a host starts, and as one ends slowly; a reader that opened the file just before an update; a crash; one that hangs; a session held by `servo run`; a first prompt that makes a worktree, after a name and a mode were chosen, while a second terminal sends; the terminal killed while the worktree is made; the host killed at any moment of that |
 | Updates | The program is replaced, by a rename and by an overwrite, while a host runs, and its commands and agents still work; an unused copy is removed; an older host; an older client |
 | Refused | Each command from a `bash` call; a connection from the sandbox in each network mode; another user |
 | The table | Every row, with every built-in slash command; a client that leaves in the middle of a list; a file of 32 MiB sent while a turn is interrupted; a message of 3 MB in the conversation |

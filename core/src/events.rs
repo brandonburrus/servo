@@ -1062,6 +1062,15 @@ impl Fanout {
         record.title.text.clone()
     }
 
+    /// Call the session `title` before its log says so.
+    pub(crate) fn call(&self, title: &str) {
+        let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.title.apply(&EventPayload::SessionRenamed {
+            title: title.to_owned(),
+            generated: false,
+        });
+    }
+
     /// Whether the session has recorded something its owner did.
     pub(crate) fn used(&self) -> bool {
         self.record

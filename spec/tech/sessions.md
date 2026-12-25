@@ -80,7 +80,7 @@ How later features map onto the API (validation of "zero loop changes"):
 | Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook ask the summarizer through the session's handle and commit a `context.edit` for each summary; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
 | Desktop | A client of the [session connection](protocols.md#session-connection), which maps JSON-RPC over a private Unix socket to `SessionHandle` |
-| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionControl::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
+| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionControl::before_first_send` build a session in a new worktree before its first prompt, and the old one is discarded. The model, the effort, the permission mode, and the name its owner gave it go along, and so does every message that waits, which the new session reads before any other. One that is sent meanwhile waits for the move too, and stays with the old session if that fails. A session that has done something (a turn, a `!` command, an agent) is not moved. One that was moved leaves no log, not even of the hook that was asked. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
 
 ## Filesystem layout
 

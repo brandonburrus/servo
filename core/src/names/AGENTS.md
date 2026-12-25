@@ -29,6 +29,8 @@ The contract is `spec/tech/sessions.md#names-in-a-message`.
   in the redacted text and drops one that is gone.
 - **The first message of a session that moved is read elsewhere** (`FirstNames`): in the
   folder it was typed in, with that session's skills and protected paths. Whatever the
-  session is sent first uses that up.
+  session is sent first uses that up. A client of a host says of each message in which
+  session it was typed (`Lookup::typed_in`), since others send to the new session too, and
+  one of theirs can be first.
 - **`complete` never waits for a scan.** It answers from what is there and says with
   `reading` that more may come. A changed folder or changed protected paths drop the index.

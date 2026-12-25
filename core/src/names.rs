@@ -18,7 +18,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{Completions, Error, Result, SlashCommandEntry, Warning, mention_block};
+use servo_agent_sdk::{
+    Completions, Error, Result, SessionId, SlashCommandEntry, Warning, mention_block,
+};
 
 mod files;
 pub(crate) mod index;
@@ -52,7 +54,9 @@ pub(crate) struct Folder {
 /// its first message, and the person who typed that saw the files of the checkout.
 #[derive(Clone, Debug)]
 pub struct FirstNames {
-    /// The directory that session works in.
+    /// That session.
+    pub session: SessionId,
+    /// The directory it works in.
     pub folder: PathBuf,
     /// What its sandbox keeps from commands.
     pub protected: Vec<PathBuf>,
@@ -83,8 +87,8 @@ pub(crate) struct Lookup {
     pub(crate) skills: Skills,
     /// Where the session works.
     folder: Arc<Mutex<Folder>>,
-    /// Where the first thing the session is sent was typed, until that has come.
-    first: Arc<Mutex<Option<Elsewhere>>>,
+    /// The session this one took the place of, and where what was typed in it is read.
+    first: Arc<Mutex<Option<(SessionId, Elsewhere)>>>,
     /// What is in `folder`, once somebody asks.
     files: Workspace,
 }
@@ -125,27 +129,50 @@ impl Lookup {
             },
             skills: self.skills.among(first.commands),
         };
-        *self.first() = Some(elsewhere);
+        *self.first() = Some((first.session, elsewhere));
     }
 
-    /// Refuse a message that says `text` unless each range of `expand` holds a name in it.
-    pub(crate) fn check(&self, text: &str, expand: &[Range<usize>]) -> Result<()> {
-        let first = self.first().clone();
-        let skills = first.as_ref().map_or(&self.skills, |first| &first.skills);
-        check(text, expand, skills)
+    /// Refuse a message that says `text`, and was typed `elsewhere` if not where the
+    /// session works, unless each range of `expand` holds a name in it.
+    pub(crate) fn check(
+        &self,
+        text: &str,
+        expand: &[Range<usize>],
+        elsewhere: Option<&Elsewhere>,
+    ) -> Result<()> {
+        check(
+            text,
+            expand,
+            elsewhere.map_or(&self.skills, |it| &it.skills),
+        )
     }
 
-    /// The session is sent something now, and what comes after it was typed where the
-    /// session works. Answers with where this was typed, if that is elsewhere.
+    /// The session is sent something now by whoever moved it, and what they send after it
+    /// was typed where the session works. Answers with where this was typed, if that is
+    /// elsewhere.
     pub(crate) fn sent(&self) -> Option<Elsewhere> {
-        self.first().take()
+        self.first().take().map(|(_, elsewhere)| elsewhere)
+    }
+
+    /// Where a message was typed that was [`sent`](Self::sent) before anything else.
+    pub(crate) fn typed_before(&self) -> Option<Elsewhere> {
+        self.first()
+            .as_ref()
+            .map(|(_, elsewhere)| elsewhere.clone())
+    }
+
+    /// Where what was typed in `session` is read, if this one took its place.
+    pub(crate) fn typed_in(&self, session: &SessionId) -> Option<Elsewhere> {
+        let first = self.first();
+        let (_, elsewhere) = first.as_ref().filter(|(before, _)| before == session)?;
+        Some(elsewhere.clone())
     }
 
     fn folder(&self) -> MutexGuard<'_, Folder> {
         self.folder.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn first(&self) -> MutexGuard<'_, Option<Elsewhere>> {
+    fn first(&self) -> MutexGuard<'_, Option<(SessionId, Elsewhere)>> {
         self.first.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

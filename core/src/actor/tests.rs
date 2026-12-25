@@ -344,6 +344,7 @@ fn a_shell_command_asked_for_during_a_turn_is_refused_at_once() {
     let held = serve_while_running(
         Call::Shell {
             command: "ls".to_owned(),
+            first: false,
             reply,
         },
         &CancellationToken::new(),
@@ -440,6 +441,7 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
     let (second_reply, mut second) = oneshot::channel();
     deferred.push_back(Call::Shell {
         command: "echo second".to_owned(),
+        first: false,
         reply: second_reply,
     });
     let mut mailbox = Mailbox {
@@ -447,11 +449,12 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
         calls: &mut inbox,
     };
     let (first_reply, mut first) = oneshot::channel();
-    let idle = Idle::default();
+    let idle = Arc::new(Idle::default());
 
     let served = super::serve_idle(
         Call::Shell {
             command: "echo first".to_owned(),
+            first: false,
             reply: first_reply,
         },
         &mut session,
@@ -572,6 +575,7 @@ async fn a_closer_does_not_keep_a_session_whose_handles_went_alive() {
     let closer = Closer {
         calls: calls.downgrade(),
         idle: Arc::default(),
+        attached: crate::AttachedEnv::default(),
     };
     drop(calls);
     assert!(

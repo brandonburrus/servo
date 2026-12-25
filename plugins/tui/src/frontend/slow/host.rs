@@ -10,15 +10,16 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses, BackgroundStatus,
-    BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId, ChildHandle, ChildSpec,
-    CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry,
-    CreateOpts, Delivery, EndReason, Error, Event, EventStream, ForkOpts, Forked, HistoryPage,
-    Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode,
-    PermissionPattern, PermissionReport, Placed, Presentation, QuestionId, QuestionReply, QueueId,
-    Result, ResumeOpts, SessionControl, SessionDriver, SessionHandle, SessionId, SessionOps,
-    SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned,
-    StatusContribution, ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+    Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses,
+    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
+    ChildHandle, ChildSpec, CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply,
+    ConfigChange, ConfigEntry, CreateOpts, Delivery, EndReason, Error, Event, EventStream,
+    ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer,
+    PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed, Presentation,
+    QuestionId, QuestionReply, QueueId, Result, ResumeOpts, SessionControl, SessionDriver,
+    SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
+    SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
+    TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -210,6 +211,7 @@ impl SlowHost {
             did: Arc::clone(&self.did),
             mode: Mutex::default(),
             shown: AtomicBool::default(),
+            ended: Mutex::default(),
         });
         opened.push(Arc::clone(&session));
         Opened::new(session)
@@ -355,9 +357,16 @@ pub(super) struct SlowSession {
     pub(super) mode: Mutex<PermissionMode>,
     /// Whether the surface has asked for it to be put on screen.
     shown: AtomicBool,
+    ended: Mutex<bool>,
 }
 
 impl SlowSession {
+    /// Say no more, as a session does whose host is gone.
+    pub(super) fn ends(&self) {
+        *lock(&self.ended) = true;
+        self.tree.falls_silent();
+    }
+
     fn does(&self, what: impl Into<String>) {
         lock(&self.did).push(what.into());
     }
@@ -371,6 +380,10 @@ impl SessionRef for SlowSession {
 
     fn depth(&self) -> u8 {
         0
+    }
+
+    fn activity(&self) -> Activity {
+        Activity::default().with_ended(*lock(&self.ended))
     }
 
     /// One that does not exist: a workspace is what a surface reads settings for.

@@ -20,10 +20,10 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent, CallId,
-    ChildHandle, ChildSpec, Delivery, EndReason, Error, EventStream, HistoryPage, Input, ModelInfo,
-    Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver,
-    SessionError, SessionHandle, SessionOps, SessionRef, Spawned, Standing, TurnOutcome,
-    WakeTrigger, WatchFrom, Watched, Withdrawal,
+    ChildHandle, ChildSpec, ContentPart, Delivery, EndReason, Error, EventStream, HistoryPage,
+    Input, ModelInfo, Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd,
+    Result, SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned, Standing,
+    TurnOutcome, WakeTrigger, WatchFrom, Watched, Withdrawal,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -36,6 +36,7 @@ use servo_agent_sdk::{
 
 use crate::agents::{Doorbell, Stop};
 use crate::aside::AsideSeed;
+use crate::attached_env::AttachedEnv;
 use crate::attention::{Attention, Busy, Ended, Watch};
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
@@ -47,7 +48,11 @@ use crate::session::Approvals;
 use crate::session::{
     BlobStore, Ids, LastReply, Session, SessionSettings, check_attachments, keep_attachments,
 };
-use crate::steer::{Accepted, NotTaken, Steering, handed_over};
+use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
+
+mod held;
+
+pub use held::Held;
 
 /// What a frontend asks the task that owns the session.
 enum Call {
@@ -89,7 +94,13 @@ enum Call {
     /// A command for the person, run outside any turn and named once it started.
     Shell {
         command: String,
+        /// It was held back, so what waits now came after it.
+        first: bool,
         reply: oneshot::Sender<Result<CallId>>,
+    },
+    /// Hold back what the session is sent from here on, unless it has begun.
+    Hold {
+        reply: oneshot::Sender<Option<Held>>,
     },
     /// End the session, and stop driving it.
     End {
@@ -97,6 +108,23 @@ enum Call {
         answer: Option<AnswerResult>,
         reply: oneshot::Sender<Result<()>>,
     },
+}
+
+impl Call {
+    /// Whether it is a message that a person or a program sent.
+    fn is_message(&self) -> bool {
+        matches!(self, Self::Send { .. } | Self::Steer { .. })
+    }
+
+    /// Whether the session counts as busy from the moment it was sent.
+    fn is_counted(&self) -> bool {
+        self.is_message() || matches!(self, Self::Ask { .. })
+    }
+
+    /// Whether it gives the session work, which begins it.
+    fn begins(&self) -> bool {
+        self.is_counted() || matches!(self, Self::Shell { .. })
+    }
 }
 
 /// The way the manager ends a session it opened.
@@ -112,6 +140,7 @@ enum Call {
 pub struct Closer {
     calls: mpsc::WeakUnboundedSender<Call>,
     idle: Arc<Idle>,
+    attached: AttachedEnv,
 }
 
 impl fmt::Debug for Closer {
@@ -126,6 +155,13 @@ impl fmt::Debug for Closer {
 }
 
 impl Closer {
+    /// What the session's commands have of the surfaces that are attached to it, for the
+    /// [`Server`](crate::connection::Server) that they connect to.
+    #[must_use]
+    pub fn attached_env(&self) -> AttachedEnv {
+        self.attached.clone()
+    }
+
     /// End the session with `reason` and wait for its `session.end` hooks.
     pub async fn close(&self, reason: EndReason) -> Result<()> {
         self.close_with(reason, None).await
@@ -390,6 +426,9 @@ pub(crate) fn launch(
     let permissions = session.permissions();
     let aside = session.aside_seed();
     let names = session.lookup();
+    if let (Some(fanout), Some(title)) = (&fanout, session.called()) {
+        fanout.call(title);
+    }
     let published = session.shared_context().unwrap_or_default();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
@@ -416,6 +455,7 @@ pub(crate) fn launch(
     // command, which runs on the invocation runtime: the driver of that child is
     // the session, so it is supervised where the parent's close and the watcher
     // that answers ctrl-c are polled rather than beside them.
+    let attached = session.place().tree.attached_env();
     let driver = children.spawn_driver(drive(
         session,
         ids,
@@ -431,6 +471,7 @@ pub(crate) fn launch(
     let closer = Closer {
         calls: calls.downgrade(),
         idle: Arc::clone(&idle),
+        attached,
     };
     let driver_handle = Arc::new(Driven {
         approvals,
@@ -599,27 +640,22 @@ impl Driven {
     /// transcript.
     async fn accept(&self, mut input: Input) -> Result<Accepted> {
         input.expand.sort_unstable_by_key(|range| range.start);
-        self.names.check(&input.text, &input.expand)?;
+        // What comes over a connection says itself where it was typed. In this process it
+        // is the first thing the session is sent that was typed before it was there.
+        let from = typed_in();
+        let elsewhere = match &from {
+            Some(from) => from.as_ref().and_then(|from| self.names.typed_in(from)),
+            None => self.names.typed_before(),
+        };
+        let names = &input.expand;
+        self.names.check(&input.text, names, elsewhere.as_ref())?;
         let mut message = Accepted::from_owner(input);
-        let attachments = &message.input.attachments;
-        if !attachments.is_empty() {
-            let (settings, blobs) = self.keeps()?;
-            message.files = keep_attachments(&settings, blobs, attachments.clone())
-                .await?
-                .into_iter()
-                .map(|(part, ..)| part)
-                .collect();
-        }
-        message.elsewhere = self.names.sent();
+        message.files = kept_files(&self.aside, &self.hosted.id(), &message.input).await?;
+        message.elsewhere = match from {
+            Some(_) => elsewhere,
+            None => self.names.sent(),
+        };
         Ok(message)
-    }
-
-    /// The model a message's files are checked against, and where they are stored.
-    fn keeps(&self) -> Result<(SessionSettings, Option<Arc<dyn BlobStore>>)> {
-        let gone = || gone(&self.hosted.id());
-        let seed = self.aside.get().ok_or_else(gone)?;
-        let blobs = seed.blobs.map(|store| store.upgrade().ok_or_else(gone));
-        Ok((seed.settings, blobs.transpose()?))
     }
 
     /// Queue `input`, which is the unsent message `unsent` if that names one.
@@ -652,7 +688,7 @@ impl Driven {
     /// The unsent message `id` as it was queued, with its files read back.
     async fn unsent(&self, id: &QueueId) -> Result<Input> {
         let message = self.queue.board.unsent(id).ok_or_else(|| not_waiting(id))?;
-        let (_, blobs) = self.keeps()?;
+        let (_, blobs) = keeps(&self.aside, &self.hosted.id())?;
         message.reread(blobs).await
     }
 
@@ -1032,24 +1068,51 @@ impl SessionDriver for Driven {
         if command.trim().is_empty() {
             return Err(Error::Invalid("there is no command to run".to_owned()));
         }
-        self.names.sent();
+        if typed_in().is_none() {
+            self.names.sent();
+        }
         let (reply, answer) = oneshot::channel();
         if self
             .calls
             .send(Call::Shell {
                 command: command.to_owned(),
+                first: false,
                 reply,
             })
             .is_err()
         {
             return Err(gone(&"the session"));
         }
+        handed_over();
         answer.await.map_err(|_| gone(&"the session"))?
     }
 
     // From the events already committed and what the session published, not from
     // the mailbox: the session belongs to the turn that is running, and a copy is
     // owed to a person who asked while it ran.
+}
+
+/// The model a message's files are checked against, and where they are stored, for the
+/// session `id` that publishes `seed`.
+fn keeps(
+    seed: &AsideSeed,
+    id: &SessionId,
+) -> Result<(SessionSettings, Option<Arc<dyn BlobStore>>)> {
+    let seed = seed.get().ok_or_else(|| gone(id))?;
+    let blobs = seed
+        .blobs
+        .map(|store| store.upgrade().ok_or_else(|| gone(id)));
+    Ok((seed.settings, blobs.transpose()?))
+}
+
+/// Check the files of `input` and store them in that session.
+async fn kept_files(seed: &AsideSeed, id: &SessionId, input: &Input) -> Result<Vec<ContentPart>> {
+    if input.attachments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (settings, blobs) = keeps(seed, id)?;
+    let kept = keep_attachments(&settings, blobs, input.attachments.clone()).await?;
+    Ok(kept.into_iter().map(|(part, ..)| part).collect())
 }
 
 /// Refuse a call that would wait for the turn the caller is running.
@@ -1114,7 +1177,7 @@ struct Queue {
 }
 
 /// Messages that wait for the key of the session's provider before they are written down,
-/// in the order they were sent.
+/// in the order they were sent, and what is [`Held`] back with them.
 ///
 /// Redaction keeps a key out of the log only once it knows the key, and nobody can take a
 /// word back out of the log. A keychain can stand at a prompt for minutes, so the messages
@@ -1124,6 +1187,10 @@ struct Unrecorded {
     calls: VecDeque<Call>,
     /// The key that was asked for last, and the provider it is for.
     key: Option<(Arc<dyn Provider>, Key)>,
+    /// Whether everything the session is sent waits here, whatever it waits for.
+    held: bool,
+    /// Wakes the session's task once that is over.
+    waker: Option<Waker>,
 }
 
 enum Key {
@@ -1188,6 +1255,16 @@ impl Queue {
     /// that does. One that neither `waits` for its turn nor came over a connection is not
     /// written down before its turn, which reads the key first.
     fn once_keyed(&self, mut call: Call, waits: bool) -> Option<Call> {
+        {
+            let mut unrecorded = self.unrecorded();
+            if unrecorded.held && call.begins() {
+                if let Call::Shell { first, .. } = &mut call {
+                    *first = true;
+                }
+                unrecorded.calls.push_back(call);
+                return None;
+            }
+        }
         let (Call::Send { message, .. } | Call::Steer { message, .. }) = &mut call else {
             return Some(call);
         };
@@ -1216,13 +1293,22 @@ impl Queue {
     async fn keyed(&self) -> Call {
         std::future::poll_fn(|cx| {
             let mut unrecorded = self.unrecorded();
-            if unrecorded.calls.is_empty() {
+            if unrecorded.held {
+                unrecorded.waker = Some(cx.waker().clone());
                 return Poll::Pending;
             }
-            if let Some(provider) = self.seed.provider() {
+            let Some(oldest) = unrecorded.calls.front() else {
+                return Poll::Pending;
+            };
+            if oldest.is_message()
+                && let Some(provider) = self.seed.provider()
+            {
                 ready!(unrecorded.poll_key(provider, cx));
             }
-            let call = unrecorded.calls.pop_front();
+            let mut call = unrecorded.calls.pop_front();
+            if let Some(Call::Send { message, .. } | Call::Steer { message, .. }) = &mut call {
+                message.waited_for_key = true;
+            }
             call.map_or(Poll::Pending, Poll::Ready)
         })
         .await
@@ -1246,16 +1332,20 @@ impl Queue {
     /// Give what waits for the key back to its senders, who were interrupted. Nothing says
     /// that any of it was sent.
     fn give_back(&self, idle: &Idle) {
-        let calls = {
+        let (calls, held) = {
             let mut unrecorded = self.unrecorded();
             if unrecorded.calls.is_empty() {
                 return;
             }
             unrecorded.key = None;
-            std::mem::take(&mut unrecorded.calls)
+            (std::mem::take(&mut unrecorded.calls), unrecorded.held)
+        };
+        let why = if held {
+            "it was not sent: the session was interrupted while it was settled where it works"
+        } else {
+            "the message was not sent: the session was interrupted while it waited for the provider's key"
         };
         for call in calls {
-            let why = "the message was not sent: the session was interrupted while it waited for the provider's key";
             refuse(call, Error::Other(why.to_owned()), idle);
         }
     }
@@ -1906,7 +1996,7 @@ async fn turns(
     ids: &Ids,
     mailbox: &mut Mailbox<'_>,
     queue: &Queue,
-    idle: &Idle,
+    idle: &Arc<Idle>,
     watch: &Watch,
     interrupt: Option<&CancellationToken>,
 ) -> Closing {
@@ -2060,7 +2150,7 @@ async fn run(
     ids: &Ids,
     mailbox: &mut Mailbox<'_>,
     queue: &Queue,
-    idle: &Idle,
+    idle: &Arc<Idle>,
     attention: &Attention,
     interrupt: Option<&CancellationToken>,
 ) -> Ran {
@@ -2403,6 +2493,10 @@ fn serve_while_running(
             let _ = reply.send(Err(busy()));
             None
         }
+        Call::Hold { reply } => {
+            let _ = reply.send(None);
+            None
+        }
     }
 }
 
@@ -2426,14 +2520,17 @@ fn admitted(call: Call, waits: bool, queue: &Queue, idle: &Idle) -> Option<Call>
     }
 }
 
-/// Tell the sender of a message why the session did not take it. It is no longer counted.
+/// Tell who sent `call` why the session did not take it. A turn is no longer counted.
 fn refuse(call: Call, why: Error, idle: &Idle) {
-    idle.finish(None);
     match call {
         Call::Send { reply, .. } => drop(reply.send(Err(why))),
         Call::Steer { reply, .. } => drop(reply.send(Err(why))),
+        Call::Ask { reply, .. } => drop(reply.send(Err(why))),
+        // It is counted once it runs.
+        Call::Shell { reply, .. } => return drop(reply.send(Err(why))),
         _ => {}
     }
+    idle.finish(None);
 }
 
 /// Why a command for a person is refused: something else holds the session.
@@ -2488,16 +2585,20 @@ async fn serve_idle(
     ids: &Ids,
     mailbox: &mut Mailbox<'_>,
     queue: &Queue,
-    idle: &Idle,
+    idle: &Arc<Idle>,
 ) -> Served {
     let Some(call) = admitted(call, !queue.is_empty(), queue, idle) else {
         return Served::Continue;
     };
     match call {
-        Call::Shell { command, reply } => {
+        Call::Shell {
+            command,
+            first,
+            reply,
+        } => {
             // A turn that is queued has been promised the session next, and so has a message
             // that waits for the provider's key.
-            if !queue.is_empty() || !queue.unrecorded().calls.is_empty() {
+            if !queue.is_empty() || !(first || queue.unrecorded().calls.is_empty()) {
                 let _ = reply.send(Err(busy()));
                 return Served::Continue;
             }
@@ -2611,7 +2712,7 @@ async fn finish_idle(
     session: &mut Session,
     ids: &Ids,
     queue: &Queue,
-    idle: &Idle,
+    idle: &Arc<Idle>,
     left: bool,
     unlogged: bool,
 ) -> Served {
@@ -2647,7 +2748,13 @@ async fn finish_idle(
 }
 
 /// Answer a call with the session idle, which is the only time it can be driven.
-async fn serve(call: Call, session: &mut Session, ids: &Ids, queue: &Queue, idle: &Idle) -> Served {
+async fn serve(
+    call: Call,
+    session: &mut Session,
+    ids: &Ids,
+    queue: &Queue,
+    idle: &Arc<Idle>,
+) -> Served {
     match call {
         Call::Send { message, reply } => {
             if queue.is_empty() {
@@ -2701,6 +2808,15 @@ async fn serve(call: Call, session: &mut Session, ids: &Ids, queue: &Queue, idle
         // this for one; refused rather than dropped should that change.
         Call::Shell { reply, .. } => {
             let _ = reply.send(Err(busy()));
+            Served::Continue
+        }
+        Call::Hold { reply } => {
+            let begun = !queue.is_empty()
+                || !session.entries().is_empty()
+                || session.agents().live() > 0
+                || session.agents().has_unread();
+            // Dropped when nobody waits for it any more, which lets go of it.
+            let _ = reply.send((!begun).then(|| Held::back(session, queue, idle)));
             Served::Continue
         }
         // The end itself is run by `end`, which owns the child-first order and is

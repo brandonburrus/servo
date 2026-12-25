@@ -8,10 +8,10 @@ use async_trait::async_trait;
 use servo_agent_core::StoreError;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Presentation,
-    PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget, SessionControl,
-    SessionHandle, SessionId, SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry,
-    StartupAnswer, StartupStep, StatusContribution, Warning,
+    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
+    Presentation, PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget,
+    SessionControl, SessionHandle, SessionId, SessionRef as _, SessionSurfaces, Sessions,
+    SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution, Warning,
 };
 
 use super::open::{Hosts, Reached};
@@ -77,12 +77,16 @@ impl Hosted {
         } = reached?;
         self.has_opened.store(true, Ordering::Relaxed);
         notes.extend(running::others(&others, &session.id()));
-        let mut open = self.open();
-        open.retain(|session| session.strong_count() > 0);
-        open.push(Arc::downgrade(&session));
+        self.remember(&session);
         Ok(Opened::new(session)
             .with_warnings(warnings)
             .with_notes(notes))
+    }
+
+    fn remember(&self, session: &Arc<RemoteSession>) {
+        let mut open = self.open();
+        open.retain(|session| session.strong_count() > 0);
+        open.push(Arc::downgrade(session));
     }
 
     fn open(&self) -> MutexGuard<'_, Vec<Weak<RemoteSession>>> {
@@ -94,7 +98,8 @@ impl Hosted {
         let open = self.open();
         open.iter()
             .filter_map(Weak::upgrade)
-            .any(|session| session.id() == *id && !session.activity().ended)
+            .filter(|session| session.id() == *id && !session.is_moved())
+            .any(|session| !session.activity().ended)
     }
 
     /// Go to the folder of a session that is open here if a command in a host removed the one
@@ -165,7 +170,12 @@ impl Sessions for Hosted {
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
-        let closed = self.remote(&session)?.stop().await;
+        let session = self.remote(&session)?;
+        // Its host ends that one by itself, and would end what it goes on as.
+        if session.is_moved() {
+            return session.leave().await;
+        }
+        let closed = session.stop().await;
         self.leave_removed_folder();
         closed
     }
@@ -205,6 +215,24 @@ impl SessionControl for Hosted {
 
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
         self.manager.answer_startup(accept).await
+    }
+
+    /// Ask the host, which moves the session if it is to have a worktree, and join the one
+    /// that took its place.
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
+        let settled = self.remote(session)?.place().await?;
+        let Some(moved) = settled.moved else {
+            return Ok(Placed::Kept { note: settled.note });
+        };
+        let next = self.hosts.join_as_is(&moved.session_id).await?;
+        next.was_typed_in(session.id());
+        self.remember(&next);
+        // The host may be gone by the time that it is asked why.
+        let note = settled
+            .note
+            .unwrap_or_else(|| format!("this session goes on as {}", moved.session_id));
+        let opened = Opened::new(next).with_warnings(moved.warnings);
+        Ok(Placed::Moved { opened, note })
     }
 
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {

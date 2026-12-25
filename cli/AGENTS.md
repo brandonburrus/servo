@@ -49,6 +49,13 @@ each surface does is in `spec/tech/surfaces.md`.
 - **A host stands in its session's folder, a terminal where it was started.** So what a
   command in a host does to its process's folder says nothing about the terminal's, which
   `Hosted::close` moves out of one that is gone.
+- **A host can have two sessions for a moment** (`src/host/moving.rs`), when the first message
+  gets a worktree. The new one is published before anybody hears of it, and the main loop
+  goes on with `Serving::next` only once the first is closed. All that a session is served
+  with (socket, file, `Mover`) is its own, so closing the first takes nothing of the second.
+- **Where the first message goes is asked over the connection** (`Hosted::before_first_send`),
+  also by a terminal whose session went away without a word. `Hosted::close` leaves a session
+  that was moved, and never stops it: its host goes on.
 - **The first host is handed the terminal's walk** (`Manager::startup_walk`, `after_walk`).
   It says where trust files were and is good for that one start, so nothing may keep it:
   a later open or reload in a host walks the project itself.

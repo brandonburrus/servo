@@ -2786,6 +2786,7 @@ pub(super) fn attended_on<'a>(
         signals: Arc::new(signals),
         stream: Box::pin(futures::stream::pending()),
         over: false,
+        followed: false,
         fell: None,
         chosen: None,
         monitor: Monitor::default(),
