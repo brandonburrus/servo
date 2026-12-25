@@ -26,6 +26,7 @@ use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionM
 use crate::agent::RunSandbox;
 use crate::app;
 use crate::args::Fail;
+use crate::assemble::held::RunApproval;
 use crate::logging::LoggingCell;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
@@ -300,7 +301,7 @@ impl ChildSessions {
             approval: Some(self.unattended()),
             parent_redaction: Some(request.parent_redaction.clone()),
             asks: false,
-            approve: None,
+            approve: RunApproval::default(),
             socket: crate::plan::Socket::StartOn(self.children.runtime()),
             emitter: emitter.clone(),
             host,

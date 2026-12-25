@@ -226,6 +226,18 @@ fn fixed(plugin: &str, point: HookPoint, outcome: HookOutcome) -> RegisteredHook
 }
 
 #[tokio::test]
+async fn during_a_run_a_form_is_declined_though_there_is_an_owner() {
+    let harness = harness(true, Vec::new());
+    harness.requests.leave_unattended(true);
+    let form = form_request(json!({
+        "type": "object",
+        "properties": { "name": { "type": "string" } }
+    }));
+    let outcome = harness.service.handle(&harness.chain, form).await;
+    assert_eq!(outcome.reason.as_deref(), Some("no_owner"));
+}
+
+#[tokio::test]
 async fn with_no_owner_a_form_is_declined_by_policy_without_asking() {
     let harness = harness(false, Vec::new());
     let outcome = harness

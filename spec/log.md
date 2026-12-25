@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- [`servo run --detach`](tech/detached-sessions.md#servo-run---detach) leaves a run to a process of its own, and `--name` names
+  the session of any run. The log has the run from `run.started` to `run.ended`, so a crash keeps its terms and `wait` needs
+  nothing else. This is the first command that ships and starts such a process. `--on-ask wait` is still to come.
 - A message whose own turn is stopped while it waits for the provider's key, or that a hook refuses, returns to the
   [prompt](tech/surfaces.md#messages-that-wait) with the ones behind it. The files of an edited message return with
   its words. The words of one that is on its way to the prompt when the terminal quits go to the input history.

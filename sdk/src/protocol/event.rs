@@ -13,7 +13,8 @@ use crate::protocol::{
     ContentPart, Dialect, Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation,
     PermissionAccess, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
     PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueueId, QueuedInput,
-    ReasoningEffort, ReasoningField, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, id_type,
+    ReasoningEffort, ReasoningField, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal,
+    id_type,
 };
 
 id_type! {
@@ -1776,6 +1777,26 @@ event_payload! {
     RunResult("run.result") {
         @serde(flatten)
         result: AnswerResult,
+    },
+    /// A run began that goes on whether or not anybody watches it. The session is held
+    /// to its terms until the `run.ended` that follows, also when it is opened again
+    /// after its process died.
+    RunStarted("run.started") {
+        @serde(flatten)
+        terms: RunTerms,
+    },
+    /// That run is over, which can be before its session is.
+    RunEnded("run.ended") {
+        /// Its last turn. Absent when it had none.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        turn_id: Option<TurnId>,
+        reason: TurnReason,
+        /// What stopped it, when something did.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        stopped_by: Option<StoppedBy>,
+        /// Whether its answer fits the schema it was given.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        result: Option<AnswerResult>,
     },
     /// A plugin-authored record, namespaced by the plugin that wrote it. The
     /// data is opaque to the core and must carry metadata only.

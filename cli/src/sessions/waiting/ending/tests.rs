@@ -265,3 +265,77 @@ fn an_ending_is_one_object_as_json() {
         json!({"session_id": "01AB", "reason": "timeout", "exit_code": 124, "answer": null})
     );
 }
+
+fn run_starts() -> Value {
+    json!({"type": "run.started", "limits": {"requests": 2}})
+}
+
+fn run_ends(reason: &str, more: &Value) -> Value {
+    let mut ended = json!({"type": "run.ended", "turn_id": "turn_1", "reason": reason});
+    let more = more.as_object().expect("an object").clone();
+    ended.as_object_mut().expect("an object").extend(more);
+    ended
+}
+
+/// The records of a run whose one turn answered `text`, and that ended as `ended` says.
+fn run(text: &str, ended: Value) -> Vec<Value> {
+    [vec![run_starts()], turn("turn_1", text), vec![ended]].concat()
+}
+
+#[test]
+fn a_run_tells_itself_how_it_ended() {
+    let result = json!({"result": {"valid": true, "value": 1}});
+    let done = run("1", run_ends("completed", &result));
+    for ending in [finished(&done), left(&done)] {
+        assert_eq!(code(&ending), ("completed", 0));
+        assert_eq!(ending.answer.as_deref(), Some("1"));
+        assert_eq!(ending.result, Some(AnswerResult::fits(json!(1))));
+    }
+    let result = json!({"result": {"valid": false, "errors": [], "answer": "1"}});
+    let misfit = left(&run("1", run_ends("completed", &result)));
+    assert_eq!(code(&misfit), ("completed", MISFIT));
+
+    // Its turn was over, and its time was up while an agent still worked.
+    let stopped_by = json!({"stopped_by": {"plugin": "core.run", "kind": "limit",
+        "reason": "time limit reached: 5s, the limit on this run"}});
+    let late = left(&run("So far.", run_ends("stopped", &stopped_by)));
+    assert_eq!(code(&late), ("stopped", 4));
+    assert!(
+        late.lines[0].contains("time limit reached"),
+        "{:?}",
+        late.lines
+    );
+}
+
+#[test]
+fn a_run_that_ended_is_known_however_its_session_did() {
+    let agent = json!({"type": "agent.queued", "id": "a1", "label": "tests", "spec": {}});
+    let failed = [
+        vec![run_starts(), agent, said("go"), starts("turn_1")],
+        vec![ends("turn_1", "error"), run_ends("error", &json!({}))],
+    ];
+    let failed = log(&failed.concat());
+    for waited in [Waited::Ended, Waited::Lost] {
+        let ending = of(&id(), &failed, &waited);
+        assert_eq!(ending.failure.as_deref(), Some("the turn failed"));
+        assert_eq!(code(&ending), ("error", 1));
+    }
+}
+
+#[test]
+fn a_run_without_an_end_was_cut_off() {
+    let open = [vec![run_starts()], turn("turn_1", "I wait for a job.")].concat();
+    let ending = left(&open);
+    assert_eq!(code(&ending), ("error", 1));
+    assert!(ending.lines[0].contains("ended before it was finished"));
+}
+
+#[test]
+fn what_came_after_a_run_is_what_counts() {
+    let stopped = run("Not yet.", run_ends("interrupted", &json!({})));
+    assert_eq!(code(&left(&stopped)), ("interrupted", 3));
+    let more = [stopped, turn("turn_2", "Now it is.")].concat();
+    let ending = left(&more);
+    assert_eq!(code(&ending), ("completed", 0));
+    assert_eq!(ending.answer.as_deref(), Some("Now it is."));
+}

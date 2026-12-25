@@ -71,6 +71,7 @@ impl Hosted {
             walk: self.manager.startup_walk(),
             permissions: self.manager.start_permissions().mode,
             effort,
+            run: None,
         };
         // Set once one has opened, so that a first one that is refused does not count.
         let first = !self.has_opened.load(Ordering::Relaxed);

@@ -21,7 +21,7 @@ use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, SessionSurfaces as _, Warning};
-use servo_agent_sdk::{StopKind, StoppedBy};
+use servo_agent_sdk::{ReasoningEffort, SpendLimits, StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
@@ -37,6 +37,8 @@ use crate::style;
 use crate::table::printable_json;
 use crate::verbs::{Load, Owner, Verb};
 use crate::waits::Waits;
+
+mod detached;
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -57,6 +59,9 @@ pub(crate) async fn run(
     overrides: Vec<ConfigOverride>,
     unsaved: &mut Option<SessionId>,
 ) -> Result<u8, Fail> {
+    if args.detach {
+        return detached::run(args, access, verb, overrides).await;
+    }
     let RunArgs {
         task,
         json,
@@ -64,12 +69,12 @@ pub(crate) async fn run(
         quiet,
         commands,
         agent,
-        mut model,
-        mut effort,
+        model,
+        effort,
         resume,
         approve,
         permissions,
-        end_on_ask,
+        on_ask,
         worktree,
         attach,
         from,
@@ -77,11 +82,13 @@ pub(crate) async fn run(
         limits,
         max_time,
         no_session,
+        name,
+        detach: _,
     } = args;
     // Before the store is touched: a run that may not start leaves nothing behind.
     let permissions = StartPermissions {
         mode: permissions,
-        end_on_ask,
+        on_ask,
         nested: access == Access::AgentBash,
         parent: caller_permissions(access, permissions, |name| std::env::var_os(name))?,
     };
@@ -123,30 +130,21 @@ pub(crate) async fn run(
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
     let policy = verb.needs.policy()?;
-    let mut worktree = worktree;
-    let run_as = match &agent {
-        Some(name) => {
-            let mut spec = definition(name, model.take(), policy, &overrides)?;
-            // A resumed session keeps the directory it was started in.
-            spec.worktree &= !resuming;
-            worktree = defined_worktree(&spec, worktree, access)?;
-            model = spec.model.take();
-            effort = effort.or(spec.effort.take());
-            // A flag stands in for the definition's limit of the same kind, as it does
-            // for an agent. The others stay.
-            for (flag, defined) in [
-                (limits.requests, &mut spec.limits.requests),
-                (limits.tokens, &mut spec.limits.tokens),
-                (limits.cost_micros, &mut spec.limits.cost_micros),
-            ] {
-                if flag.is_some() {
-                    *defined = None;
-                }
-            }
-            Some(spec)
-        }
-        None => None,
+    let mut chosen = Chosen {
+        model,
+        effort,
+        worktree,
+        limits,
     };
+    let run_as = agent
+        .map(|name| chosen.following(&name, resuming, policy, &overrides, access))
+        .transpose()?;
+    let Chosen {
+        model,
+        effort,
+        worktree,
+        ..
+    } = chosen;
 
     // What the session says waits in the relay until there is a writer, which
     // its own config styles.
@@ -168,6 +166,7 @@ pub(crate) async fn run(
     let manager = Manager::new(policy, overrides)
         .placing_at_once()
         .running_as(run_as)
+        .naming(name)
         .permitting(permissions);
     let opened = if resuming {
         // A resumed session keeps its workspace, and its model unless `-m` asks
@@ -277,7 +276,7 @@ pub(crate) async fn run(
     let result = match &schema {
         Some(schema) if finished.code == 0 => {
             let reply = manager.last_reply(&session);
-            let result = checked(schema, &reply, &sink);
+            let result = checked(schema, &reply, sink.cut_short());
             for line in misfit_lines(&result, json) {
                 eprintln!("{line}");
             }
@@ -438,6 +437,45 @@ fn worktree_choice(choice: WorktreeChoice, access: Access) -> WorktreeChoice {
     match choice {
         WorktreeChoice::Auto if access == Access::AgentBash => WorktreeChoice::Off,
         choice => choice,
+    }
+}
+
+/// What the command line chose, which an agent definition fills in where that says nothing.
+struct Chosen {
+    model: Option<String>,
+    effort: Option<ReasoningEffort>,
+    worktree: WorktreeChoice,
+    limits: SpendLimits,
+}
+
+impl Chosen {
+    /// The definition `name` without what was chosen over it.
+    fn following(
+        &mut self,
+        name: &str,
+        resuming: bool,
+        policy: ProjectConfigPolicy,
+        overrides: &[ConfigOverride],
+        access: Access,
+    ) -> Result<ChildSpec, Fail> {
+        let mut spec = definition(name, self.model.take(), policy, overrides)?;
+        // A resumed session keeps the directory it was started in.
+        spec.worktree &= !resuming;
+        self.worktree = defined_worktree(&spec, std::mem::take(&mut self.worktree), access)?;
+        self.model = spec.model.take();
+        self.effort = self.effort.take().or(spec.effort.take());
+        // A flag stands in for the definition's limit of the same kind, as it does for an
+        // agent. The others stay.
+        for (flag, defined) in [
+            (self.limits.requests, &mut spec.limits.requests),
+            (self.limits.tokens, &mut spec.limits.tokens),
+            (self.limits.cost_micros, &mut spec.limits.cost_micros),
+        ] {
+            if flag.is_some() {
+                *defined = None;
+            }
+        }
+        Ok(spec)
     }
 }
 
@@ -1096,11 +1134,15 @@ pub(crate) const MISFIT: u8 = 6;
 /// Check the run's answer. A reply that was refused or cut off is no answer, whatever its
 /// text happens to parse as, and neither is one that had a secret: what is left of it is
 /// not what the model answered.
-fn checked(schema: &AnswerSchema, reply: &LastReply, sink: &StreamSink) -> AnswerResult {
+pub(crate) fn checked(
+    schema: &AnswerSchema,
+    reply: &LastReply,
+    cut_short: Option<&str>,
+) -> AnswerResult {
     let secret = reply
         .redacted
         .then_some("it has a secret, which Servo does not print");
-    let checked = match sink.cut_short().or(secret) {
+    let checked = match cut_short.or(secret) {
         Some(why) => Err(vec![AnswerError::new("", why)]),
         None => schema.check(&reply.text),
     };

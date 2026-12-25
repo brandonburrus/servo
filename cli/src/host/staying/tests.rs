@@ -31,7 +31,7 @@ struct Hosting {
 impl Hosting {
     async fn of(session: Asked, patience: Patience) -> Self {
         let opened = crate::host::open(asked(session)).await.expect("it opens");
-        let (manager, opened) = opened.expect("it is free");
+        let (manager, opened, _) = opened.expect("it is free");
         let session = opened.session;
         let id = session.id();
         let server = Server::new(

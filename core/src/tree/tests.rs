@@ -3,6 +3,7 @@ use std::time::Duration;
 use futures::FutureExt as _;
 use servo_agent_sdk::{ModelRef, Pricing, Usage};
 
+use super::accounts::Spent;
 use super::*;
 
 fn session(name: &str) -> SessionId {
@@ -183,10 +184,7 @@ fn what_a_session_used_counts_for_every_one_above_it() {
 fn what_a_log_held_is_added_once_and_beside_what_was_counted_live() {
     let (tree, top, agent, _) = line();
     ask(&tree, &agent, bill("m", 1, 0));
-    let stored = History {
-        requests: 9,
-        bills: vec![bill("m", 3, 1)],
-    };
+    let stored = stored(9, vec![bill("m", 3, 1)]);
     tree.restore(&agent, stored.clone());
     tree.restore(&agent, stored);
 
@@ -479,7 +477,10 @@ fn a_session_a_log_names_is_unread_until_it_is_restored() {
 const DOLLAR: u128 = 1_000_000_000_000;
 
 fn stored(requests: u64, bills: Vec<Bill>) -> History {
-    History { requests, bills }
+    History {
+        before: Spent { requests, bills },
+        ..History::default()
+    }
 }
 
 /// What the top session and an old agent had used is in their logs, and the agent's is

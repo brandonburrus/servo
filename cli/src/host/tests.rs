@@ -112,6 +112,7 @@ pub(super) fn asked(session: Asked) -> Start {
         walk: ProjectWalk::default(),
         permissions: None,
         effort: None,
+        run: None,
     }
 }
 
@@ -335,7 +336,7 @@ fn a_panic_in_a_host_goes_to_the_diagnostic_log() {
         "host::tests::a_panic_in_a_host_goes_to_the_diagnostic_log",
         |root| async move {
             let start = asked(new_in(root.join("project")));
-            let (manager, opened) = open(start).await.expect("it opens").expect("it is free");
+            let (manager, opened, _) = open(start).await.expect("it opens").expect("it is free");
             manager.log_panics(opened.session.id());
             tokio::spawn(async { panic!("hunter2") }).await.unwrap_err();
             manager
@@ -382,7 +383,8 @@ fn a_host_does_not_walk_what_was_walked_for_it() {
                     ..asked(session)
                 };
                 let before = checkouts.walked();
-                let (manager, opened) = open(start).await.expect("it opens").expect("it is free");
+                let (manager, opened, _) =
+                    open(start).await.expect("it opens").expect("it is free");
                 assert_eq!(checkouts.walked(), before, "{}", cwd.display());
                 let surfaces = crate::served_by(&manager);
                 let commands = surfaces

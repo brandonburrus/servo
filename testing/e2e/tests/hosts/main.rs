@@ -3,6 +3,7 @@
 #![cfg(unix)]
 
 mod commands;
+mod detaching;
 mod ending;
 mod environment;
 mod keychain;

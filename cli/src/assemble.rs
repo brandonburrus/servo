@@ -16,19 +16,19 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     ChildHost, Children, Config, ConfigOverride, CurrentSession, Descendant, DiscardEvents,
-    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, Inherited, KeySource, LockedDir,
+    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
     SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
-    turn_left_open,
+    chosen_title, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ChildSpec, Error, PermissionMode, ReasoningEffort, SessionId,
-    SpendLimits, Warning,
+    ApprovalPolicy, ApprovalReport, ChildSpec, Error, OnAsk, PermissionMode, ReasoningEffort,
+    RunTerms, SessionId, SpendLimits, Warning,
 };
 use servo_agent_sdk::{
-    PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
+    PromptAdornment, Provider, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
     StatusContribution,
 };
 
@@ -42,6 +42,10 @@ use crate::manager::NO_SESSION;
 use crate::plan::SharedPermissions;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
+use crate::waits::Waits;
+use held::{RunApproval, Said};
+
+pub(crate) mod held;
 
 /// The store, and the session's lock with every command a killed servo left
 /// running already settled.
@@ -651,6 +655,11 @@ pub(crate) struct Request {
     /// What the command line, and the session that started this process, say about
     /// permission.
     pub(crate) permissions: StartPermissions,
+    /// The run that begins with this session and that it is held to, whose terms are among
+    /// the above as well.
+    pub(crate) run: Option<RunTerms>,
+    /// What its owner calls the session.
+    pub(crate) name: Option<String>,
 }
 
 /// What was said about permission before a session was opened, over its config.
@@ -658,8 +667,8 @@ pub(crate) struct Request {
 pub(crate) struct StartPermissions {
     /// `--permissions`.
     pub(crate) mode: Option<PermissionMode>,
-    /// `--on-ask fail`.
-    pub(crate) end_on_ask: bool,
+    /// `--on-ask`.
+    pub(crate) on_ask: Option<OnAsk>,
     /// Whether a command of another session started this run, which may then
     /// loosen nothing, whether or not that session has permissions to hand on.
     pub(crate) nested: bool,
@@ -683,7 +692,7 @@ impl StartPermissions {
             }
             None => Permissions::new(config),
         };
-        if self.end_on_ask {
+        if self.on_ask == Some(OnAsk::Fail) {
             permissions.end_run_on_ask();
         }
         Ok(Arc::new(permissions))
@@ -840,7 +849,27 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         policy,
         run_as,
         permissions: start,
+        run,
+        name,
     } = request;
+    let begins = run.is_some();
+    let mut said = Said {
+        limits,
+        output_schema,
+        approve,
+        on_ask: start.on_ask,
+    };
+    let run = match run {
+        Some(terms) => Some(HeldRun::new(terms)),
+        None if resuming => said.over(&log.events),
+        None => None,
+    };
+    let Said {
+        limits,
+        output_schema,
+        approve,
+        ..
+    } = said;
     let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
@@ -912,7 +941,20 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
         place.tree.join(&open.meta().id, None, given.into());
     }
-    place.tree.limit_run(&open.meta().id, limits.into());
+    match &run {
+        Some(run) if !run.terms().limits.is_empty() => {
+            if prepared.plugins.spend_cap().is_none() {
+                warnings.push(Warning::new(
+                    "the budgeting plugin is disabled, so the limits of the run in this session \
+                     do not hold",
+                    "servo plugin enable budgeting turns it on for the next start",
+                ));
+            }
+            run.limit(&place.tree, &open.meta().id);
+        }
+        _ => place.tree.limit_run(&open.meta().id, limits.into()),
+    }
+    let approve: RunApproval = Arc::new(Mutex::new(approve));
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
@@ -967,7 +1009,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         approval: Some(approval),
         parent_redaction: None,
         asks,
-        approve,
+        approve: approve.clone(),
         socket: crate::plan::Socket::Start,
         emitter: emitter.clone(),
         host: Arc::clone(&host),
@@ -992,7 +1034,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     );
     let installed = Arc::clone(&plan.installed);
     let shadowed = plan.shadowed.clone();
-    let session = if resuming {
+    if begins {
+        ready(&*plan.provider, &installed).await?;
+    }
+    let mut session = if resuming {
         plan.resume(
             &log,
             ResumeFindings {
@@ -1019,6 +1064,21 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         })?;
     }
     fanout.restore_history(log.events);
+    if let Some(name) = name {
+        // Redacted first: half a secret would not be known as one.
+        let title = chosen_title(&prepared.redaction.redact_text(&name))
+            .map_err(|refusal| Fail::new(refusal.to_string(), "pass another --name"))?;
+        session.set_name(title);
+    }
+    if let Some(run) = run {
+        let run = held::wired(run, asks, &approve, &installed, &headless);
+        session.hold_to(run).map_err(|error| {
+            Fail::new(
+                error.to_string(),
+                "check that the session directory is writable and has free space",
+            )
+        })?;
+    }
     // A failure leaves the cache as it was, and what it lacks unknown. The turn never
     // waits for it; a run that ends first does (see `settle_refresh`).
     let refresh = models_dev_refresh(&prepared, std::time::SystemTime::now()).map(|(url, path)| {
@@ -1067,6 +1127,20 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     })
 }
 
+/// Have the provider ready before anything is recorded of a run that nobody will see fail:
+/// its key can be missing, or behind a keychain that its owner has to unlock.
+async fn ready(provider: &dyn Provider, installed: &Mutex<Installed>) -> Result<(), Fail> {
+    let statuses = installed
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .statuses
+        .clone();
+    let _waits = Waits::say(statuses);
+    let prepared = provider.prepare().await;
+    // As a run whose first turn fails by it exits.
+    prepared.map_err(|error| Fail::read(error.message(), "servo doctor checks the key").exiting(1))
+}
+
 /// Re-reads config and plugin registrations for one live session.
 pub(crate) struct CliRefresher {
     pub(crate) installed: Arc<Mutex<Installed>>,
@@ -1083,7 +1157,7 @@ pub(crate) struct CliRefresher {
     /// What the run was started with, which a reload keeps: whether a person is
     /// asked, and the flag that outranks the config.
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     /// Read by the children this run starts.
     pub(crate) headless: HeadlessPolicy,
     pub(crate) permissions: SharedPermissions,
@@ -1131,7 +1205,10 @@ impl SessionRefresher for CliRefresher {
             handle,
             existing: settings.dispatcher.clone(),
             asks: self.asks,
-            approve: self.approve,
+            approve: *self
+                .approve
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()),
             headless: &self.headless,
             permissions: &self.permissions,
             read_only: self.read_only,

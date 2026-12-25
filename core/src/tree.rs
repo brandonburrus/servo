@@ -199,7 +199,19 @@ impl Tree {
     /// What their logs say they had used before does not count toward it, so it is a
     /// limit on one run and not on the session.
     pub fn limit_run(&self, session: &SessionId, cap: SpendCap) {
-        self.state().accounts.limit_run(session, cap);
+        self.state().accounts.limit_run(session, cap, None);
+    }
+
+    /// [`limit_run`](Self::limit_run) for a run that began at `since`, in milliseconds
+    /// since the Unix epoch, and was cut off. What the logs say was used since then counts
+    /// toward `cap` too, so it has to be set before any log is counted.
+    pub(crate) fn limit_run_since(&self, session: &SessionId, cap: SpendCap, since: u64) {
+        self.state().accounts.limit_run(session, cap, Some(since));
+    }
+
+    /// When the run began that `session` is part of, if another process began it.
+    pub(crate) fn run_since(&self, session: &SessionId) -> Option<u64> {
+        self.state().accounts.run_since(session)
     }
 
     /// Add what `session`'s log says it had used before this process opened it, once.

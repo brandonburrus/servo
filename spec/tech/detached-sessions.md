@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Detached sessions
 
-**Status**: Approved by the owner on 2026-12-22. The [connection](#the-connection) is built (`F65`), and only test builds open one yet · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [connection](#the-connection) is built (`F65`), and terminals open one only in test builds yet · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F65`, `F136`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0005](../adr/0005-process-per-session.md)
 
 A session should keep working when its terminal goes away, and be reachable from any surface. This
@@ -234,7 +234,8 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
 ```
 
 - **It prints the session's ID and exits `0`** once the task is in the log. A bad flag or config, a
-  missing key, or a locked keychain fails before that, with today's exit codes. A key that the
+  missing key, or a locked keychain fails before that, with today's exit codes. While the keychain waits
+  for its owner, so does the command, and an interrupt then ends the host too. A key that the
   provider rejects is only known later, and shows in `wait`. `--json` prints an object with the ID.
 - **It takes the other flags of `servo run`**: a model, limits, `--agent`, `--worktree`,
   `--permissions`, `--attach`, `--output-schema`, and `--resume`. `--no-session` is refused, since
@@ -244,10 +245,19 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
   session, and with `--no-session` it is refused.
 - **The run ends** at the first turn that fails or is stopped by a limit or a hook fault, or when
   the session is first finished. Its outcome is recorded then. Agents that still work after a
-  failure go on, since the owner may come back to them.
-- **Limits, the schema, and `--on-ask` hold until the run ends**, and are in the log, so a session
-  that is opened again after a crash still has them. After that it is an ordinary session, with
-  the limits of its config.
+  failure go on, since the owner may come back to them. When the time of `--max-time` is up, they are
+  stopped too, since nothing else would hold them to it.
+- **Limits, the schema, `--approve`, and `--on-ask` hold until the run ends**, and are in the log, so a
+  session that is opened again after a crash still has them. After that it is an ordinary session, with
+  the limits of its config. What it started before a failure is still held to the spend limits, until
+  nothing of that is at work or the owner sends something. The limits of an `--agent` definition count as
+  the run's.
+- **The log has both ends of it**: `run.started` with the terms and `run.ended` with the outcome and the
+  checked answer ([events](protocols.md#event-schema)). The end is written before the session counts as
+  finished. A host that is stopped ends the run as interrupted. A run that a crash cut short stays open in
+  the log until the next turn after it is over. Its time goes on meanwhile.
+- **What is said when such a session is opened again** stands in for what the run has of the same kind: a
+  limit, a schema, `--approve`, or `--on-ask`.
 - **Questions follow `session.on_ask_detached`**, because the owner can attach. `--on-ask` gains
   the value `wait` and overrides it. With `refuse` or `fail`, no question waits, sandbox reruns
   included. `--approve` answers those first, as today.
@@ -277,7 +287,8 @@ whose answer was not read. `wait` then says so and exits `1`, also when it was c
 crashed. A stop is no crash: it interrupts the turn, and `wait` exits `3`. A session that was opened
 again has settled what was left before, so only what came after counts. An armed `job wake` is not in the
 log: when a host crashed with nothing else left to do, a later `wait` takes the session for finished.
-For a detached run, `wait` will prefer the end that the run records itself.
+For a detached run, `wait` takes the end that the run records itself, and one with no such end was cut
+off.
 
 ## Sending from a script
 

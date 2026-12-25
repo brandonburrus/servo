@@ -10,7 +10,7 @@ use super::*;
 
 /// Have another servo at the keychain that holds the key of `mock`, until the lock that this
 /// gives back is let go of.
-fn keychain_of_another(home: &Home, mock: &Mock) -> File {
+pub(super) fn keychain_of_another(home: &Home, mock: &Mock) -> File {
     let provider = serde_json::json!({"api": "chat_completions", "base_url": mock.base_url()});
     let config = serde_json::json!({"providers": {"mock": provider}});
     std::fs::write(home.servo().join("config.json"), config.to_string()).expect("a config");

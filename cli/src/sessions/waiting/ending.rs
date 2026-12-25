@@ -6,10 +6,11 @@
 use std::collections::BTreeSet;
 
 use serde::Serialize;
+use servo_agent_core::HeldRun;
 use servo_agent_core::connection::Waited;
 use servo_agent_sdk::protocol::AnswerResult;
 use servo_agent_sdk::{
-    AssistantBlock, Event, EventPayload, QueueId, SessionId, TurnId, TurnReason,
+    AssistantBlock, Event, EventPayload, QueueId, SessionId, StoppedBy, TurnId, TurnReason,
 };
 
 use crate::run::{MISFIT, exit_code, stop_lines};
@@ -88,26 +89,41 @@ impl Ending {
 /// What `session` came to by its `log`, once a wait for it came to `waited`. One without a
 /// host has `Ended`.
 ///
-/// A run that records its own end is to be asked for that first, and by nobody but this.
+/// A run that records its own end is asked for that first: only the run knows what a turn
+/// after which it went on was to it, or that its time was up.
 pub(super) fn of(session: &SessionId, log: &[Event], waited: &Waited) -> Ending {
-    let log = match waited {
+    let through = match waited {
         Waited::Finished(Some(turn)) => through(log, turn),
-        Waited::Finished(None) => log,
-        Waited::Ended if !cut_off(log) => log,
-        Waited::Ended | Waited::Lost => return Ending::cut_off(session),
+        _ => log,
     };
-    let last = log.iter().enumerate().rev();
-    let last = last.map(|(at, event)| (at, &event.payload));
-    let ended = last.filter_map(|(at, payload)| match payload {
-        EventPayload::TurnFinished {
-            reason, stopped_by, ..
-        } => Some((at, *reason, stopped_by.as_ref())),
-        _ => None,
-    });
-    let Some((at, reason, stopped_by)) = { ended }.next() else {
+    if let Some((before, reason, stopped_by, result)) = run_over(through) {
+        return earned(last_turn(before).0, reason, stopped_by, result);
+    }
+    let gone = matches!(waited, Waited::Ended if cut_off(log)) || *waited == Waited::Lost;
+    if gone {
+        return Ending::cut_off(session);
+    }
+    let (turn, after) = last_turn(through);
+    let Some(EventPayload::TurnFinished {
+        reason, stopped_by, ..
+    }) = after.first().map(|event| &event.payload)
+    else {
         return Ending::without_answer("completed", 0);
     };
-    let (turn, after) = log.split_at(at);
+    let result = after.iter().find_map(|event| match &event.payload {
+        EventPayload::RunResult { result } => Some(result),
+        _ => None,
+    });
+    earned(turn, *reason, stopped_by.as_ref(), result)
+}
+
+/// How a session ends whose last events before the end of a turn are `turn`.
+fn earned(
+    turn: &[Event],
+    reason: TurnReason,
+    stopped_by: Option<&StoppedBy>,
+    result: Option<&AnswerResult>,
+) -> Ending {
     let turn = turn
         .iter()
         .rev()
@@ -119,11 +135,7 @@ pub(super) fn of(session: &SessionId, log: &[Event], waited: &Waited) -> Ending 
             ..Ending::without_answer("error", 1)
         };
     }
-    let result = after.iter().find_map(|event| match &event.payload {
-        EventPayload::RunResult { result } => Some(result.clone()),
-        _ => None,
-    });
-    let misfit = result.as_ref().is_some_and(|result| !result.valid);
+    let misfit = result.is_some_and(|result| !result.valid);
     Ending {
         reason: match reason {
             TurnReason::Completed => "completed",
@@ -136,9 +148,44 @@ pub(super) fn of(session: &SessionId, log: &[Event], waited: &Waited) -> Ending 
             code => code,
         },
         answer: said(turn).filter(|answer| !answer.is_empty()),
-        result,
+        result: result.cloned(),
         failure: None,
         lines: stop_lines(reason, stopped_by, true),
+    }
+}
+
+/// `log` up to the end of its last turn, and from there on.
+fn last_turn(log: &[Event]) -> (&[Event], &[Event]) {
+    let ends = |event: &Event| matches!(event.payload, EventPayload::TurnFinished { .. });
+    log.split_at(log.iter().rposition(ends).unwrap_or(log.len()))
+}
+
+/// How a run came out: what came before its end, why it ended, and its checked answer.
+type RunOver<'a> = (
+    &'a [Event],
+    TurnReason,
+    Option<&'a StoppedBy>,
+    Option<&'a AnswerResult>,
+);
+
+/// The run that recorded its end in `log`, unless the session went on after it.
+fn run_over(log: &[Event]) -> Option<RunOver<'_>> {
+    let (at, last) = log.iter().enumerate().rev().find(|(_, event)| {
+        matches!(
+            event.payload,
+            EventPayload::RunStarted { .. }
+                | EventPayload::RunEnded { .. }
+                | EventPayload::TurnStarted { .. }
+        )
+    })?;
+    match &last.payload {
+        EventPayload::RunEnded {
+            reason,
+            stopped_by,
+            result,
+            ..
+        } => Some((&log[..at], *reason, stopped_by.as_ref(), result.as_ref())),
+        _ => None,
     }
 }
 
@@ -174,8 +221,8 @@ fn said<'a>(mut turn: impl Iterator<Item = &'a Event>) -> Option<String> {
     })?
 }
 
-/// Whether the log of a session that no host has leaves something undone: a turn, a message
-/// that waited, or an agent. The next host to open it settles that, and records that it did.
+/// Whether the log of a session that no host has leaves something undone: a run, a turn, a
+/// message that waited, or an agent. The next host to open it settles that, and records that it did.
 fn cut_off(log: &[Event]) -> bool {
     let mut turn = false;
     let mut queued: BTreeSet<&QueueId> = BTreeSet::new();
@@ -217,7 +264,8 @@ fn cut_off(log: &[Event]) -> bool {
             _ => {}
         }
     }
-    turn || !queued.is_empty() || !agents.is_empty()
+    // The run says itself when it is over, also of what no other record tells, such as a wake.
+    turn || !queued.is_empty() || !agents.is_empty() || HeldRun::left_open(log).is_some()
 }
 
 #[cfg(test)]

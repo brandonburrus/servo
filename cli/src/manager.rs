@@ -21,9 +21,9 @@ use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
     HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode,
     PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
-    Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep,
-    StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, RunTerms,
+    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer,
+    StartupStep, StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -73,6 +73,10 @@ pub(crate) struct Manager {
     at_once: bool,
     /// The definition the session it opens follows.
     run_as: Option<Arc<ChildSpec>>,
+    /// The run that begins with the session it opens.
+    run: Option<RunTerms>,
+    /// What the session it opens is to be called.
+    name: Option<String>,
 }
 
 /// What every clone of a [`Manager`] shares.
@@ -317,6 +321,8 @@ impl Manager {
         Self {
             at_once: false,
             run_as: None,
+            run: None,
+            name: None,
             inner: Arc::new(Inner {
                 closed: Mutex::new(Vec::new()),
                 open: Mutex::new(BTreeMap::new()),
@@ -574,6 +580,18 @@ impl Manager {
         self
     }
 
+    /// The same manager, beginning a run with the session it opens, and holding that to it.
+    pub(crate) fn beginning(mut self, run: Option<RunTerms>) -> Self {
+        self.run = run;
+        self
+    }
+
+    /// The same manager, calling the session it opens `name`.
+    pub(crate) fn naming(mut self, name: Option<String>) -> Self {
+        self.name = name;
+        self
+    }
+
     /// The command line's `-c`.
     pub(crate) fn overrides(&self) -> &[ConfigOverride] {
         &self.inner.overrides
@@ -640,6 +658,8 @@ impl Manager {
             policy: self.policy(),
             run_as: self.run_as.clone(),
             permissions: self.start_permissions(),
+            run: self.run.clone(),
+            name: self.name.clone(),
         })
         .await
         .map_err(Unopened::Failed)?;

@@ -11,7 +11,7 @@ use servo_agent_sdk::{
     Event, EventPayload, ExecChild, Executor, ExecutorInfo, ExitStatus, FinishReason, Grant,
     ModelDelta, ModelRequest, NetworkGrant, PromptEnv, Signal, SpawnSpec, Usage, WireRequest,
 };
-use servo_agent_sdk::{CallId, Provider, TurnReason};
+use servo_agent_sdk::{CallId, Provider, RunTerms, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use super::Approvals;
@@ -362,6 +362,23 @@ async fn the_always_policy_reruns_once_with_the_narrow_grant() {
         "[sandbox denied: file-write-create /opt/out/a. This is the result of running the \
              whole command a second time with write access to /opt/out.]\nthrough\n"
     );
+}
+
+/// The owner of the session could be asked, and a run asks its policy.
+#[tokio::test]
+async fn a_run_is_answered_by_its_policy() {
+    for (policy, decision) in [
+        (ApprovalPolicy::Never, ApprovalDecision::Deny),
+        (ApprovalPolicy::Always, ApprovalDecision::AllowOnce),
+    ] {
+        let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+        let mut session = session(&executor, &keeps, GUARDED, true, policy);
+        session
+            .hold_to(crate::HeldRun::new(RunTerms::default()))
+            .expect("held");
+        run(&mut session).await;
+        assert_eq!(keeps.resolutions(), vec![(decision, ApprovalBy::Policy)]);
+    }
 }
 
 #[tokio::test]

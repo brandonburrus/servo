@@ -17,6 +17,7 @@ fn start() -> Start {
         walk: ProjectWalk::default(),
         permissions: Some(PermissionMode::Manual),
         effort: Some(ReasoningEffort::parse("high").expect("a level")),
+        run: None,
     }
 }
 
@@ -107,10 +108,10 @@ async fn a_host_can_find_the_session_taken_or_fail_in_its_own_words() {
     let locked = launch(host(r#"echo running; echo '"locked"'"#), &start(), SOON).await;
     assert!(matches!(locked, Ok(Launched::Locked)), "{locked:?}");
 
-    let failed =
-        r#"echo running; echo '{"failed":{"problem":"no such model","hint":"name another"}}'"#;
+    let failed = r#"echo running; echo '{"failed":{"problem":"no such model","hint":"name another","code":1}}'"#;
     let failed = launch(host(failed), &start(), SOON).await.unwrap_err();
     assert_eq!(failed.message(), "no such model (name another)");
+    assert_eq!(failed.code(), 1);
 }
 
 /// It has nothing left to do but to end, and is not cut off at that.
@@ -118,7 +119,7 @@ async fn a_host_can_find_the_session_taken_or_fail_in_its_own_words() {
 async fn a_host_that_has_said_why_there_is_no_session_ends_by_itself() {
     for last_words in [
         r#""locked""#,
-        r#"{"failed":{"problem":"no such model","hint":"name another"}}"#,
+        r#"{"failed":{"problem":"no such model","hint":"name another","code":2}}"#,
     ] {
         let dir = tempfile::tempdir().expect("a folder");
         let ended = dir.path().join("ended");

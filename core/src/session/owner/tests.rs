@@ -60,6 +60,26 @@ fn an_approval_id_cannot_resolve_a_question() {
 }
 
 #[test]
+fn a_question_during_a_run_is_refused_and_does_not_wait() {
+    let requests = std::sync::Arc::new(OwnerRequests::default());
+    let ask = |id: &str| {
+        requests.begin_question(
+            QuestionId::from(id),
+            CallId::from("call_1"),
+            Emitter::new(std::sync::Arc::new(DiscardEvents)),
+            None,
+        )
+    };
+    requests.leave_unattended(true);
+    let refused = ask("q_1").err().expect("refused").to_string();
+    assert!(refused.contains("nobody is there to answer"), "{refused}");
+    assert_eq!(requests.pending_questions(), 0);
+    requests.leave_unattended(false);
+    let _asked = ask("q_1").expect("asked");
+    assert_eq!(requests.pending_questions(), 1);
+}
+
+#[test]
 fn an_answer_resolves_once_and_an_unknown_one_is_refused() {
     let requests = std::sync::Arc::new(OwnerRequests::default());
     let recorded = Recorded::default();

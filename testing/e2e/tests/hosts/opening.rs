@@ -43,21 +43,31 @@ fn two_terminals_that_open_a_session_at_once_show_the_same_one() {
         terminal.wait_for("The second answer.");
         terminal.wait_until_idle();
     }
-    // One of them ends it for both.
+    // The last of them ends it.
     other.type_at("/quit\r");
     assert_eq!(other.wait_for_exit(), 0, "{}", other.last_words());
-    eventually("the host ended", || !runs(host.pid));
+    eventually("one still shows it", || home.host().surfaces == 1);
+    one.wait_until_ready();
+    one.type_at("/quit\r");
     assert_eq!(one.wait_for_exit(), 0, "{}", one.last_words());
+    eventually("the host ended", || !runs(host.pid));
     eventually("nothing is left", || home.nothing_runs());
 }
 
-/// Whoever is first ends the session for the other, which is leaving as well.
+/// Each may take the other for still there, so that nobody ends the session. Then it goes
+/// like any other that is left with nothing to do.
 #[test]
 fn two_terminals_that_leave_a_session_at_once_both_end_well() {
     let home = Home::new();
     let mock = Mock::start(vec![says("The first answer.")]);
     let id = saved(&home, &mock);
-    let open = || Terminal::open(home.path(), &mock, &["session", "resume", &id]);
+    let program = harness::binary("servo-fixture");
+    let open = || {
+        let args = ["session", "resume", &id];
+        Terminal::of(&program, home.path(), &mock, &args, |command| {
+            command.env("FIXTURE_EMPTY_STAYS_MS", "1000");
+        })
+    };
     let mut terminals = [open(), open()];
     for terminal in &mut terminals {
         terminal.wait_until_ready();
@@ -119,9 +129,13 @@ fn two_terminals_show_the_same_messages_waiting() {
     one.wait_until_idle();
     other.wait_until_idle();
     other.type_at("/quit\r");
-    other.wait_for_exit();
+    assert_eq!(other.wait_for_exit(), 0, "{}", other.last_words());
+    eventually("one still shows it", || home.host().surfaces == 1);
+    one.wait_until_ready();
+    one.type_at("/quit\r");
+    // Its last turn was stopped.
+    assert_eq!(one.wait_for_exit(), 3, "{}", one.last_words());
     eventually("the host ended", || !runs(host.pid));
-    drop(one);
     eventually("nothing is left", || home.nothing_runs());
 }
 

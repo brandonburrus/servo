@@ -41,6 +41,7 @@ mod permission;
 mod person_shell;
 mod phase;
 mod reasoning;
+mod run;
 mod turn_state;
 
 pub(crate) use escalation::Approvals;
@@ -54,6 +55,8 @@ use permission::{Asked, Permitted, Settled, Subject};
 pub(crate) use permission::{Checkpoint, Desk, Refusal, checkout_of, settle_hosted, spelled};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+pub(crate) use run::RunAtWork;
+pub use run::{AnswerCheck, HeldRun};
 pub use turn_state::LastReply;
 use turn_state::TurnState;
 
@@ -823,6 +826,11 @@ pub struct Session {
     ids: Ids,
     /// Turn-scoped state and the steering inbox.
     turn: TurnState,
+    /// The run it is held to, while that goes on.
+    run: Option<run::Run>,
+    run_at_work: RunAtWork,
+    /// Whether the spend limits of a run that is over still hold.
+    run_limits: bool,
     /// Where it sits in its tree, with the agents it started and its mail.
     place: Place,
     /// The host-selected context policy shaping the messages each round sends.
@@ -987,6 +995,9 @@ impl Session {
             reasoning: ReasoningMemory::new(),
             ids: Ids::new(),
             turn: TurnState::new(),
+            run: None,
+            run_at_work: RunAtWork::default(),
+            run_limits: false,
             place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
@@ -2025,9 +2036,18 @@ impl Session {
         self.names.set_first(first);
     }
 
-    /// Call this session what its owner called the one it takes the place of. It is said of
-    /// the session from here on, and recorded once there is a log to record it in.
+    /// Call this session what its owner calls it, or the one it takes the place of, and have
+    /// no model make a title. It is said of the session from here on, and recorded once there
+    /// is a log to record it in.
     pub fn set_name(&mut self, title: String) {
+        self.auto_title = false;
+        if self.identity.written() {
+            self.emitter.commit(CommittedPayload::SessionRenamed {
+                title,
+                generated: false,
+            });
+            return;
+        }
         self.called = Some(title);
         self.identity.seal(self.identity_records());
     }

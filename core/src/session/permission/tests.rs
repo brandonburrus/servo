@@ -7,9 +7,9 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalPolicy, ApprovalReport, CallId, CommandGlob, Event, EventPayload,
-    FinishReason, ModelDelta, ModelRequest, PermissionAnswer, PermissionDecision, PermissionId,
-    PermissionItem, PermissionMode, PermissionPattern, PermissionVerdict, PromptEnv, Provider,
-    StopKind, TextDelta, TurnReason, Usage, WireRequest,
+    FinishReason, ModelDelta, ModelRequest, OnAsk, PermissionAnswer, PermissionDecision,
+    PermissionId, PermissionItem, PermissionMode, PermissionPattern, PermissionVerdict, PromptEnv,
+    Provider, RunTerms, StopKind, TextDelta, TurnReason, Usage, WireRequest,
 };
 use servo_agent_sdk::{
     ApprovalDecision, Capabilities, Denial, ExecChild, Executor, ExecutorInfo, ExitStatus,
@@ -22,7 +22,7 @@ use crate::attention::tests::Heard;
 use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
 use crate::permissions::Permissions;
 use crate::{
-    Emitter, EventSink, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
+    Emitter, EventSink, HeldRun, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, Shell, ShellSettings, Turn,
 };
 
@@ -397,6 +397,34 @@ async fn a_run_told_to_ends_at_the_first_question_nobody_answers() {
         stopped.kind.as_ref().map(StopKind::as_str),
         Some(StopKind::PERMISSION)
     );
+}
+
+/// The owner of the session can be asked as soon as the run is over.
+#[tokio::test]
+async fn a_run_asks_nobody_until_it_is_over() {
+    for (on_ask, ends) in [
+        (None, TurnReason::Completed),
+        (Some(OnAsk::Refuse), TurnReason::Completed),
+        (Some(OnAsk::Fail), TurnReason::Stopped),
+    ] {
+        let log = Log::default();
+        let manual = config(PermissionMode::Manual, &[]);
+        let mut session = session(&["sleep 0", "sleep 0"], &manual, true, &log);
+        let terms = RunTerms::default().with_on_ask(on_ask);
+        session.hold_to(HeldRun::new(terms)).expect("held");
+
+        let turn = run(&mut session).await;
+        assert_eq!(turn.reason, ends, "{on_ask:?}");
+        let refused = (PermissionDecision::Deny, ApprovalBy::Policy, None);
+        assert_eq!(log.answers().first(), Some(&refused));
+
+        let failed = session.run_turn_over(turn.reason, turn.stopped_by.as_ref(), false);
+        assert_eq!(failed, on_ask == Some(OnAsk::Fail), "{on_ask:?}");
+        session.run_is_quiet();
+        assert!(!session.permissions().ends_run());
+        assert!(session.permissions().unanswered().is_none());
+        assert!(session.approvals().asks_now());
+    }
 }
 
 #[tokio::test]

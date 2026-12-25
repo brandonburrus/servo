@@ -10,6 +10,7 @@ mod moving;
 mod news;
 mod notify;
 mod open;
+mod run;
 mod start;
 mod staying;
 
@@ -29,7 +30,8 @@ use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, Program
 use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, OpenOptions, Opened, SessionHandle, Sessions as _, SlashCommandEntry,
+    CreateOpts, EndReason, Input, OpenOptions, Opened, SessionHandle, Sessions as _,
+    SlashCommandEntry,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -45,7 +47,9 @@ use keep::Kept;
 use moving::{Mover, Next};
 use notify::{Notify, Program};
 pub(crate) use open::{CHECK_IT, Hosts};
-use start::{Answer, Asked, Ready, Start};
+pub(crate) use run::Run;
+use start::{Answer, Ready};
+pub(crate) use start::{Asked, Start};
 use staying::{Patience, Staying};
 
 /// The name a host is started under.
@@ -112,10 +116,7 @@ pub(crate) fn run() -> ExitCode {
     let answer = match serve() {
         Ok(None) => return ExitCode::SUCCESS,
         Ok(Some(answer)) => answer,
-        Err(fail) => Answer::Failed {
-            problem: fail.to_string(),
-            hint: fail.hint().to_owned(),
-        },
+        Err(fail) => Answer::from(&fail),
     };
     // Whoever started it may have given up on it, and then nobody reads this.
     let _ = answer_with(&answer);
@@ -156,7 +157,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         )
         .await?
     };
-    let Some((manager, opened)) = open(start).await? else {
+    let Some((manager, opened, task)) = open(start).await? else {
         return Ok(Some(Answer::Locked));
     };
     let session = Arc::clone(&opened.session);
@@ -176,7 +177,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         manager,
         stop,
     });
-    let mut serving = match host.announce(opened).await {
+    let mut serving = match host.announce(opened, task).await {
         Ok(serving) => serving,
         Err(fail) => {
             // It has no client that could end it.
@@ -206,9 +207,10 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     }
 }
 
-/// Open the session `start` asks for, or `None` when another process has it.
-async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened)>, Fail> {
-    let manager = Manager::new(start.project, start.overrides)
+/// Open the session `start` asks for, with the task it has for it, or `None` when another
+/// process has it.
+async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input>)>, Fail> {
+    let mut manager = Manager::new(start.project, start.overrides)
         .permitting(StartPermissions {
             mode: start.permissions,
             ..StartPermissions::default()
@@ -216,6 +218,12 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened)>, Fail> {
         .after_walk(start.walk);
     let mut as_asked = OpenOptions::interactive();
     as_asked.effort = start.effort;
+    let mut task = None;
+    if let Some(run) = &start.run {
+        manager = run.opened_by(manager);
+        as_asked = run.options(as_asked)?;
+        task = Some(run.input(&as_asked));
+    }
     let opened = match start.session {
         Asked::New {
             cwd,
@@ -241,7 +249,7 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened)>, Fail> {
         }
     };
     let opened = opened.map_err(Unopened::into_fail)?;
-    Ok(Some((Arc::new(manager), opened.into())))
+    Ok(Some((Arc::new(manager), opened.into(), task)))
 }
 
 /// What sees to it that `session` ends when nobody needs it, unless it is ending already.
@@ -301,9 +309,13 @@ impl Published {
 }
 
 impl Host {
-    /// Let clients find the session that was `opened`, tell whoever started this process
-    /// that they can, and serve it.
-    async fn announce(self: &Arc<Self>, opened: Opened) -> Result<Serving, Fail> {
+    /// Let clients find the session that was `opened`, serve it, and tell whoever started
+    /// this process that it has begun: with its `task`, when it has one.
+    async fn announce(
+        self: &Arc<Self>,
+        opened: Opened,
+        task: Option<Input>,
+    ) -> Result<Serving, Fail> {
         let published = self.publish(&opened.session).await?;
         let ready = Answer::Ready(Ready {
             session: opened.session.id(),
@@ -311,18 +323,22 @@ impl Host {
             warnings: opened.warnings,
             notes: opened.notes,
         });
+        let unanswered = |error| failure("the session's process could not answer", &error);
         let nowhere = File::options().read(true).write(true).open("/dev/null");
-        nowhere
-            .and_then(|nowhere| {
-                // Whoever started it closes its ends once it has the answer, and a write to
-                // one of those would fail.
-                dup2_stdin(&nowhere)?;
-                dup2_stderr(&nowhere)?;
-                answer_with(&ready)?;
-                Ok(dup2_stdout(&nowhere)?)
-            })
-            .map_err(|error| failure("the session's process could not answer", &error))?;
-        Ok(self.serve(published))
+        let nowhere = nowhere.map_err(unanswered)?;
+        // Whoever started it closes its ends once it has the answer, and a write to one of
+        // those would fail.
+        dup2_stdin(&nowhere)
+            .and_then(|()| dup2_stderr(&nowhere))
+            .map_err(|error| unanswered(error.into()))?;
+        // Before the task, whose commands run where this process is.
+        let serving = self.serve(published);
+        if let Some(task) = task {
+            run::begin(&*serving.session, task).await?;
+        }
+        answer_with(&ready).map_err(unanswered)?;
+        dup2_stdout(&nowhere).map_err(|error| unanswered(error.into()))?;
+        Ok(serving)
     }
 
     /// Open a socket for `session`, and say in a file where that is.

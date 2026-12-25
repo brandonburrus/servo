@@ -335,6 +335,13 @@ impl AgentTable {
         }
     }
 
+    /// Ask every agent that works or waits to stop, for a session that goes on.
+    pub(crate) fn ask_all_to_stop(&self, why: Stop) {
+        for agent in self.all() {
+            agent.ask_to_stop(why);
+        }
+    }
+
     fn all(&self) -> Vec<Arc<Agent>> {
         self.agents().values().cloned().collect()
     }

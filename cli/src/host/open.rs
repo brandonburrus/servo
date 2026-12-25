@@ -61,6 +61,14 @@ pub(crate) struct Reached {
     pub(crate) notes: Vec<String>,
 }
 
+/// A run that goes on in its host, with what there is to say of how its session was opened.
+#[derive(Debug)]
+pub(crate) struct Begun {
+    pub(crate) session: SessionId,
+    pub(crate) warnings: Vec<Warning>,
+    pub(crate) notes: Vec<String>,
+}
+
 impl Hosts {
     pub(super) fn new(home: PathBuf, program: PathBuf) -> Self {
         Self {
@@ -92,6 +100,7 @@ impl Hosts {
             walk: ProjectWalk::default(),
             permissions: None,
             effort: None,
+            run: None,
         };
         self.open(&start, true).await
     }
@@ -177,28 +186,30 @@ impl Hosts {
         }
     }
 
+    /// Start a host for the run that `start` has, and leave it to itself once it has the
+    /// task. There is none when another process has the session.
+    ///
+    /// The start can wait for its owner at the keychain, so it has as long as it takes.
+    pub(crate) async fn begin(&self, start: &Start) -> std::result::Result<Option<Begun>, Fail> {
+        match self.start(start, Duration::MAX).await? {
+            Launched::Locked => Ok(None),
+            Launched::Ready(starting, ready) => {
+                starting.let_go();
+                Ok(Some(Begun {
+                    session: ready.session,
+                    warnings: ready.warnings,
+                    notes: ready.notes,
+                }))
+            }
+        }
+    }
+
     /// Start a host and connect to it.
     ///
     /// The inner error is nothing when another process has the session, and otherwise of a
     /// host that ended as soon as it had started.
     async fn launch(&self, start: &Start) -> Result<std::result::Result<Reached, Option<Error>>> {
-        let copy = self.copy.get_or_try_init(|| async {
-            let (copies, program) = (ProgramCopies::new(&self.home), self.program.clone());
-            blocking(
-                "the program of the session's process could not be prepared",
-                move || copies.prepare(&program, SERVO_VERSION),
-            )
-            .await
-        });
-        let mut host = Command::new(copy.await.map_err(failed)?.path());
-        host.arg0(NAME);
-        // It moves to the folder of its session, and these must not move with it.
-        for (name, path) in servo_paths::relative(|name| std::env::var_os(name)) {
-            let path =
-                std::path::absolute(path).map_err(|error| Error::Other(error.to_string()))?;
-            host.env(name, path);
-        }
-        match launch(host, start, PATIENCE).await.map_err(failed)? {
+        match self.start(start, PATIENCE).await.map_err(failed)? {
             Launched::Locked => Ok(Err(None)),
             Launched::Ready(starting, ready) => {
                 let pid = starting.pid();
@@ -215,6 +226,27 @@ impl Hosts {
                 }))
             }
         }
+    }
+
+    /// Start a host, and wait up to `limit` for what it answers.
+    async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
+        let copy = self.copy.get_or_try_init(|| async {
+            let (copies, program) = (ProgramCopies::new(&self.home), self.program.clone());
+            blocking(
+                "the program of the session's process could not be prepared",
+                move || copies.prepare(&program, SERVO_VERSION),
+            )
+            .await
+        });
+        let mut host = Command::new(copy.await?.path());
+        host.arg0(NAME);
+        // It moves to the folder of its session, and these must not move with it.
+        for (name, path) in servo_paths::relative(|name| std::env::var_os(name)) {
+            let path = std::path::absolute(path)
+                .map_err(|error| Fail::new(error.to_string(), super::start::HINT))?;
+            host.env(name, path);
+        }
+        launch(host, start, limit).await
     }
 
     /// Join the session of `host`, and tell it what `start` has for a session that runs.

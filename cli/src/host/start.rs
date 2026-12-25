@@ -10,28 +10,31 @@ use servo_agent_sdk::{PermissionMode, ReasoningEffort, SessionId, Warning, Workt
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 
+use super::run::Run;
 use crate::args::Fail;
 
 /// What a host is started with, on its standard input. It asks for nothing after this.
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) struct Start {
-    pub(super) session: Asked,
+pub(crate) struct Start {
+    pub(crate) session: Asked,
     /// The command line's `-c`.
-    pub(super) overrides: Vec<ConfigOverride>,
+    pub(crate) overrides: Vec<ConfigOverride>,
     /// What came of asking whether the project is trusted.
-    pub(super) project: ProjectConfigPolicy,
+    pub(crate) project: ProjectConfigPolicy,
     /// What was found in the project for that, so that the host does not walk it again.
-    pub(super) walk: ProjectWalk,
+    pub(crate) walk: ProjectWalk,
     /// `--permissions`.
-    pub(super) permissions: Option<PermissionMode>,
+    pub(crate) permissions: Option<PermissionMode>,
     /// `--effort`.
-    pub(super) effort: Option<ReasoningEffort>,
+    pub(crate) effort: Option<ReasoningEffort>,
+    /// What the session is opened to do, when nobody goes to it.
+    pub(crate) run: Option<Run>,
 }
 
 /// The session a host is to open.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Asked {
+pub(crate) enum Asked {
     Stored {
         id: SessionId,
         model: Option<String>,
@@ -54,7 +57,19 @@ pub(super) enum Answer {
     Failed {
         problem: String,
         hint: String,
+        /// What the command that it was started for exits with.
+        code: u8,
     },
+}
+
+impl From<&Fail> for Answer {
+    fn from(fail: &Fail) -> Self {
+        Self::Failed {
+            problem: fail.to_string(),
+            hint: fail.hint().to_owned(),
+            code: fail.code(),
+        }
+    }
 }
 
 /// Where a host that is ready is found.
@@ -114,11 +129,16 @@ pub(super) async fn launch(
     start: &Start,
     limit: Duration,
 ) -> Result<Launched, Fail> {
+    let start_run = start.run.is_some();
     let start = serde_json::to_vec(start)
         .map_err(|error| cannot(format!("the session's process cannot be told: {error}")))?;
     host.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        // A run says itself what it waits for, such as the keychain.
+        .stderr(match start_run {
+            true => Stdio::inherit(),
+            false => Stdio::piped(),
+        });
     let mut child = host.spawn().map_err(|error| {
         let program = host.as_std().get_program().display();
         cannot(format!(
@@ -159,9 +179,13 @@ pub(super) async fn launch(
             starting.let_go();
             Ok(Launched::Locked)
         }
-        Ok(Answer::Failed { problem, hint }) => {
+        Ok(Answer::Failed {
+            problem,
+            hint,
+            code,
+        }) => {
             starting.let_go();
-            Err(Fail::new(problem, hint))
+            Err(Fail::new(problem, hint).exiting(code))
         }
         Err(error) => Err(cannot(format!(
             "what the session's process answered could not be understood: {error}"
