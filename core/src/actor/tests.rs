@@ -20,7 +20,7 @@ use super::{
 };
 use crate::aside::AsideSeed;
 use crate::attention::Watch;
-use crate::events::{DiscardEvents, Emitter};
+use crate::events::DiscardEvents;
 use crate::session::Ids;
 use crate::steer::{Accepted, Steering};
 
@@ -1178,7 +1178,6 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
 #[test]
 fn a_message_can_be_taken_back_while_it_moves() {
     let ids = Ids::new();
-    let emitter = Emitter::new(Arc::new(DiscardEvents));
     let turn = servo_agent_sdk::TurnId::from("turn_1");
     for _ in 0..2_000 {
         let queue = Queue::default();
@@ -1190,7 +1189,7 @@ fn a_message_can_be_taken_back_while_it_moves() {
         let taken = std::thread::scope(|threads| {
             let taking =
                 threads.spawn(|| queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken, &idle));
-            queue.requeue_unread(&turn, &ids, &emitter, &idle);
+            queue.requeue_unread(&ids, &idle);
             taking.join().expect("it does not panic")
         });
         assert_eq!(taken, Some(Input::new("mine")));
@@ -1289,6 +1288,8 @@ mod through_a_driver {
         Emitter, EventSink, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell,
         ShellSettings,
     };
+
+    mod queue_order;
 
     /// What one attempt does.
     enum Reply {

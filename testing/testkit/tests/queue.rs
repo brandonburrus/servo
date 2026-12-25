@@ -13,16 +13,17 @@ use servo_agent_core::{
     ShellSettings, StoredLog, render,
 };
 use servo_agent_sdk::{
-    Attachment, BoxStream, ContentPart, EndReason, Error, Event, EventPayload, Input, ModelDelta,
-    ModelRequest, PromptEnv, Provider, QueueId, RegisteredHook, Result, SessionCtx, SessionHandle,
-    Standing, TurnReason, TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer,
-    UserMessageHook, UserMessageInput, WatchFrom, WireRequest,
+    Attachment, BoxStream, ConfiguredHook, ContentPart, Delivery, EndReason, Error, Event,
+    EventPayload, HookOutcome, HookPayload, HookPoint, Input, ModelDelta, ModelRequest, PromptEnv,
+    Provider, QueueId, RegisteredHook, Result, SessionCtx, SessionHandle, Standing, TurnReason,
+    TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
+    UserMessageInput, WatchFrom, WireRequest,
 };
 use servo_agent_testkit::{
     DyingSink, FakeSession, MemoryBlobs, RecordingSink, Script, ScriptedProvider,
 };
 use servo_agent_testkit::{text_reply, tool_call_reply};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really a picture";
@@ -473,6 +474,38 @@ async fn a_session_that_ends_while_the_key_is_fetched_leaves_the_message() {
     assert_eq!(log, ["- read: one", "queue_1 queued: two"]);
 }
 
+/// The hooks of a session that starts run before its first turn has read anything.
+#[tokio::test]
+async fn a_message_interrupted_while_the_session_starts_says_so() {
+    for ends in [false, true] {
+        let log = stopped_with_three(&Disk::default()).await;
+        let before = messages(&log).len();
+        let starts = Holding::at(HookPoint::SessionStart);
+        let disk = Disk {
+            hooks: vec![starts.hook()],
+            ..Disk::default()
+        };
+        let open = disk.open(log, [says("done")]);
+        let session = Arc::clone(&open.session);
+        tokio::spawn(async move { session.send_unsent(&QueueId::new("queue_2")).await });
+        starts.reached().await;
+        let log = if ends {
+            let after_it = async {
+                tokio::task::yield_now().await;
+                starts.let_go();
+            };
+            tokio::join!(open.stop(), after_it).0
+        } else {
+            open.session.interrupt().await.expect("a turn is running");
+            starts.let_go();
+            open.idle().await;
+            open.stop().await
+        };
+        let said: &[&str] = if ends { &[] } else { &["queue_2 interrupted"] };
+        assert_eq!(messages(&log)[before..], *said);
+    }
+}
+
 /// Never answers about a message that says `slow`, or about the turn that opens with it.
 #[derive(Default)]
 struct Slow {
@@ -642,6 +675,60 @@ async fn an_unsent_message_is_taken_back_dropped_or_sent_once() {
     assert_eq!(open.lists().await, (vec![], vec![]));
 }
 
+/// Two people, or one who is quick, decide about one message at the same moment, and both
+/// find it there. The first to be heard has it.
+#[tokio::test]
+async fn an_unsent_message_that_is_sent_twice_at_once_is_sent_once() {
+    let disk = Disk::default();
+    let log = stopped_with_three(&disk).await;
+    let before = messages(&log).len();
+    let id = QueueId::new("queue_2");
+    for running in [false, true] {
+        let gate = Arc::new(Notify::new());
+        let replies = [held(&gate), says("done"), says("three"), says("three")];
+        let open = disk.open(log.clone(), replies.into_iter().skip(usize::from(!running)));
+        if running {
+            open.send("go").await;
+        }
+        let (first, second) =
+            tokio::join!(open.session.send_unsent(&id), open.session.send_unsent(&id));
+        let sent = first.expect("it is unsent");
+        let refused = second.expect_err("it was sent").to_string();
+        assert!(refused.contains("no longer waiting"), "{refused}");
+        gate.notify_one();
+        let last = tokio::time::timeout(PATIENCE, open.session.wait_idle()).await;
+        assert_eq!(last.expect("it ends").expect("a turn ran").turn_id, sent);
+        let log = messages(&open.stop().await);
+        let read = log[before..]
+            .iter()
+            .filter(|line| line.contains("read: three"));
+        assert_eq!(read.count(), 1, "{log:?}");
+    }
+}
+
+/// One with a file is read back first, so either of them can be the first to be heard.
+#[tokio::test]
+async fn an_unsent_message_that_is_sent_and_taken_back_at_once_goes_one_way() {
+    let disk = Disk::default();
+    let log = stopped_with_three(&disk).await;
+    let before = messages(&log).len();
+    for id in ["queue_1", "queue_2"].map(QueueId::new) {
+        let open = disk.open(log.clone(), [says("done")]);
+        let both = tokio::join!(open.session.send_unsent(&id), open.session.take_queued(&id));
+        let (went, refused) = match both {
+            (Ok(_), Err(refused)) => ("read", refused.to_string()),
+            (Err(refused), Ok(_)) => ("taken", refused.to_string()),
+            both => panic!("one of them has it: {both:?}"),
+        };
+        assert!(refused.contains("no longer waiting"), "{refused}");
+        let idle = tokio::time::timeout(PATIENCE, open.session.wait_idle()).await;
+        let _ = idle.expect("nothing is left to wait for");
+        let log = messages(&open.stop().await);
+        assert_eq!(log.len(), before + 1, "{log:?}");
+        assert!(log[before].starts_with(&format!("{id} {went}")), "{log:?}");
+    }
+}
+
 /// It waits like any other, at the place it has now and under the name it had.
 #[tokio::test]
 async fn an_unsent_message_sent_while_a_turn_runs_waits_for_it() {
@@ -771,6 +858,239 @@ async fn a_message_sent_to_the_front_is_read_before_the_others() {
             "queue_1 read: two",
         ]
     );
+}
+
+/// Holds what is asked of the hooks at one point until the test lets go of it, and then
+/// says no, which stops nothing where a hook only watches.
+struct Holding {
+    point: HookPoint,
+    reached: Notify,
+    held: Semaphore,
+}
+
+impl Holding {
+    fn at(point: HookPoint) -> Arc<Self> {
+        Arc::new(Self {
+            point,
+            reached: Notify::new(),
+            held: Semaphore::new(0),
+        })
+    }
+
+    fn hook(self: &Arc<Self>) -> RegisteredHook {
+        RegisteredHook::configured("slow", Arc::clone(self) as Arc<dyn ConfiguredHook>)
+    }
+
+    async fn reached(&self) {
+        let reached = tokio::time::timeout(PATIENCE, self.reached.notified());
+        reached.await.expect("the hook is asked");
+    }
+
+    fn let_go(&self) {
+        self.held.close();
+    }
+}
+
+#[async_trait]
+impl ConfiguredHook for Holding {
+    fn point(&self) -> HookPoint {
+        self.point
+    }
+
+    fn handler_id(&self) -> String {
+        "command#0".to_owned()
+    }
+
+    fn timeout(&self) -> Duration {
+        PATIENCE
+    }
+
+    async fn call(&self, _: HookPayload, _: &SessionCtx) -> Result<HookOutcome> {
+        self.reached.notify_one();
+        let _ = self.held.acquire().await;
+        Ok(HookOutcome::Stop {
+            reason: "not that".to_owned(),
+        })
+    }
+}
+
+/// A turn that is over reads nothing more, also while its `turn_end` hooks run. What is
+/// sent then is behind what the turn left unread, for the owner as after a crash.
+#[tokio::test]
+async fn what_is_steered_as_a_turn_ends_waits_behind_what_it_left_unread() {
+    let at_end = Holding::at(HookPoint::TurnEnd);
+    let disk = Disk {
+        hooks: vec![at_end.hook()],
+        ..Disk::default()
+    };
+    let replies = ["a", "b", "two", "c"].map(says);
+    let script = [held(&Arc::default())].into_iter().chain(replies);
+    let open = disk.open(Vec::new(), script);
+    open.send("one").await;
+    open.asked(1).await;
+    open.send("two").await;
+    open.steer("a").await;
+    open.steer("b").await;
+    open.session.interrupt().await.expect("a turn is running");
+    at_end.reached().await;
+    let late = open.session.steer("c".into()).await.expect("it is taken");
+    let order = ["queue_2: a", "queue_3: b", "queue_1: two", "queue_4: c"];
+    assert_eq!(open.lists().await.0, order);
+    assert_eq!(disk.open(open.log(), []).lists().await.1, order);
+
+    // Whoever waits is not told of a moment in between.
+    let session = Arc::clone(&open.session);
+    let idle = tokio::spawn(async move { session.wait_idle().await });
+    tokio::task::yield_now().await;
+    at_end.let_go();
+    let last = tokio::time::timeout(PATIENCE, idle).await;
+    let last = last.expect("it ends").expect("it ran").expect("a turn ran");
+    assert_eq!(late, Delivery::Queued(last.turn_id));
+    let read = messages(&open.stop().await);
+    assert_eq!(
+        read[read.len() - 4..],
+        [
+            "queue_2 read: a",
+            "queue_3 read: b",
+            "queue_1 read: two",
+            "queue_4 read: c",
+        ]
+    );
+}
+
+/// The owner takes back what is first, and gives it back to the front it came from.
+#[tokio::test]
+async fn a_message_edited_as_a_turn_ends_is_first_again() {
+    let at_end = Holding::at(HookPoint::TurnEnd);
+    let disk = Disk {
+        hooks: vec![at_end.hook()],
+        ..Disk::default()
+    };
+    let replies = ["a", "b", "two"].map(says);
+    let script = [held(&Arc::default())].into_iter().chain(replies);
+    let open = disk.open(Vec::new(), script);
+    open.send("one").await;
+    open.asked(1).await;
+    open.send("two").await;
+    open.steer("a").await;
+    open.steer("b").await;
+    open.session.interrupt().await.expect("a turn is running");
+    at_end.reached().await;
+    let first = open.session.take_queued(&QueueId::new("queue_2")).await;
+    assert_eq!(first.expect("it still waits"), Input::new("a"));
+    open.send(Input::new("a, edited").with_front(true)).await;
+    let order = ["queue_4: a, edited", "queue_3: b", "queue_1: two"];
+    assert_eq!(open.lists().await.0, order);
+    assert_eq!(disk.open(open.log(), []).lists().await.1, order);
+    at_end.let_go();
+    open.idle().await;
+    let read = messages(&open.stop().await);
+    assert_eq!(
+        read[read.len() - 3..],
+        [
+            "queue_4 read: a, edited",
+            "queue_3 read: b",
+            "queue_1 read: two"
+        ]
+    );
+}
+
+/// How the first turn ends, in each case with a message steered into it that it did not
+/// read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ending {
+    Interrupted,
+    InterruptedBeforeItsMessage,
+    Refused,
+    Failed,
+}
+
+#[tokio::test]
+async fn however_a_turn_ends_what_waits_has_one_order() {
+    for ending in [
+        Ending::Interrupted,
+        Ending::InterruptedBeforeItsMessage,
+        Ending::Refused,
+        Ending::Failed,
+    ] {
+        let at_end = Holding::at(HookPoint::TurnEnd);
+        let reads = Holding::at(HookPoint::UserMessage);
+        let mut hooks = vec![at_end.hook()];
+        if ending == Ending::Refused {
+            hooks.push(reads.hook());
+        }
+        let disk = Disk {
+            hooks,
+            ..Disk::default()
+        };
+        // A reply that breaks off, and nothing after it.
+        let gate = Arc::new(Notify::new());
+        let open = disk.open(Vec::new(), [Script::Gated(Vec::new(), Arc::clone(&gate))]);
+        if ending == Ending::InterruptedBeforeItsMessage {
+            open.model.next_key(Key::NeverArrives);
+        }
+        let session = Arc::clone(&open.session);
+        tokio::spawn(async move { session.send("one".into()).await });
+        match ending {
+            Ending::InterruptedBeforeItsMessage => open.model.asked_for_key.notified().await,
+            Ending::Refused => reads.reached().await,
+            Ending::Interrupted | Ending::Failed => open.asked(1).await,
+        }
+        open.steer("a").await;
+        match ending {
+            Ending::Interrupted | Ending::InterruptedBeforeItsMessage => {
+                open.session.interrupt().await.expect("a turn is running");
+            }
+            Ending::Refused => reads.let_go(),
+            Ending::Failed => gate.notify_one(),
+        }
+        at_end.reached().await;
+        open.steer("b").await;
+        open.send(Input::new("first").with_front(true)).await;
+        let order = ["queue_3: first", "queue_1: a", "queue_2: b"];
+        assert_eq!(open.lists().await.0, order, "{ending:?}");
+        let killed = disk.open(open.log(), []);
+        assert_eq!(killed.lists().await.1, order, "{ending:?}");
+    }
+}
+
+/// A turn that is over still has what it left unread, so that can be taken back, dropped,
+/// or left for whoever opens the session next.
+#[tokio::test]
+async fn what_a_turn_left_unread_is_in_reach_while_the_turn_ends() {
+    let at_end = Holding::at(HookPoint::TurnEnd);
+    let disk = Disk {
+        hooks: vec![at_end.hook()],
+        ..Disk::default()
+    };
+    let open = disk.open(Vec::new(), [held(&Arc::default())]);
+    open.send("one").await;
+    open.asked(1).await;
+    for text in ["a", "b", "c"] {
+        open.steer(text).await;
+    }
+    open.session.interrupt().await.expect("a turn is running");
+    at_end.reached().await;
+    let taken = open.session.take_queued(&QueueId::new("queue_1")).await;
+    assert_eq!(taken.expect("it still waits"), Input::new("a"));
+    let dropped = open.session.drop_queued(&QueueId::new("queue_2")).await;
+    dropped.expect("it still waits");
+    assert_eq!(open.lists().await.0, ["queue_3: c"]);
+
+    let session = Arc::clone(&open.session);
+    let idle = tokio::spawn(async move { session.wait_idle().await });
+    let ((), log) = tokio::join!(
+        async {
+            tokio::task::yield_now().await;
+            at_end.let_go();
+        },
+        open.stop()
+    );
+    let idle = tokio::time::timeout(PATIENCE, idle).await;
+    let told = idle.expect("it ends").expect("it ran");
+    told.expect_err("the session is over");
+    assert_eq!(messages(&log)[4..], ["queue_1 taken", "queue_2 dropped"]);
+    assert_eq!(disk.open(log, []).lists().await.1, ["queue_3: c"]);
 }
 
 /// With nothing to go ahead of, it is a message like any other.

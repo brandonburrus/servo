@@ -2891,6 +2891,8 @@ impl Session {
         stopped_by: Option<StoppedBy>,
     ) {
         self.turn.open = None;
+        // First, so what the log has as steered after this record was not for this turn.
+        self.turn.steering.shut();
         self.emitter.commit(CommittedPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,
@@ -3298,9 +3300,13 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.turn.begin();
-        // A turn cancelled before it starts still records its input, as it did
-        // before preparation existed, and asks nothing of the provider.
+        // A turn cancelled before it starts asks nothing of the provider, so nobody knows
+        // the key that a person's message may have in it. What the harness says is recorded
+        // all the same, because nobody would say it again.
         let preparation = if cancel.is_cancelled() {
+            if matches!(origin, TurnOrigin::User { .. }) {
+                return Ok(self.finish_unread(&turn_id, &origin).await);
+            }
             None
         } else if let Some(refused) = origin.refused() {
             Some(Err(refused))

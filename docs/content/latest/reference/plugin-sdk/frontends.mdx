@@ -564,7 +564,8 @@ handle that cannot say answers `true`, as one with no hooks of its own does.
 returns its `TurnId`. `steer` delivers input to the turn that is running instead
 of queueing it behind that turn, and returns `Delivery::Steered(turn)` when it
 did, or `Delivery::Queued(turn)` when it became a turn of its own because the
-session was idle or the running turn had already decided its last reply.
+session was idle, or the running turn had already decided its last reply or was
+over.
 
 A steered input is committed as a `user.message` with `steered: true` between
 rounds, so the model reads it on its next request without the turn restarting; a
