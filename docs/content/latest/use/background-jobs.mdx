@@ -90,11 +90,12 @@ Press `Esc` while the model is not working. Servo asks before it stops anything:
 
 ## Know when jobs stop
 
-Jobs belong to your session and stop when it ends. If you quit while one is running,
-Servo asks first. Resuming the session later does not start its jobs again, so ask the
-model to start the ones you still need. A fork of the session starts without any.
+Jobs belong to your session. They go on when you [leave it running](/docs/use/detach/)
+with `/detach` or close the terminal, and a job that is still going keeps the session
+going. If you quit, Servo asks whether to leave the session or stop everything.
 
-To keep a server up after you leave Servo, run it in a terminal of your own.
+When the session ends, its jobs stop. Opening it again does not start them again, so ask
+the model to start the ones you still need. A fork of the session starts without any.
 
 ## If it does not work
 
@@ -112,7 +113,7 @@ To keep a server up after you leave Servo, run it in a terminal of your own.
 - Say in the same prompt what should happen when the job ends.
 - Use `/jobs` to list jobs, read what they printed, or stop one.
 - On macOS, a server needs `sandbox.network.mode` set to `open` before it can use a port.
-- Jobs stop when your session ends.
+- Jobs go on while the session runs, with or without a terminal, and stop when it ends.
 
 ## Next
 
