@@ -54,14 +54,41 @@ The table marks a fork with `(forked)` after its title, because a fork starts
 with its source's first message. `--json` has `forked_from` for where it came
 from.
 
-## `servo session resume [id]`
+## `servo session resume [<session>]`
 
-Resumes a session in the terminal, keeping its transcript. Without an id, the
-most recent session a person started in this directory; a session a plugin
-spawned (one with a `parent_id`) is never chosen, and resumes by its id while
-the session that started it is still stored. The terminal surface and
-configuration layers come from the session's stored working directory, not the
-current one.
+Resumes a session in the terminal, keeping its transcript. `servo --resume` and
+`servo -r` are the same operation:
+
+```sh
+servo -r                 # the latest session
+servo -r 01K3TA          # by id, or enough of one to name a single session
+servo -r "login test"    # by words from its title
+```
+
+Without `<session>`, it opens the most recent session a person started in this
+directory. A session a plugin spawned (one with a `parent_id`) is never chosen,
+and resumes by its id while the session that started it is still stored.
+
+Words are matched against the titles of this repository's sessions, its
+worktrees included, or of this directory's sessions outside a repository. The
+match ignores case and is the one `/resume` makes: the exact title first, then a
+title that holds the words in that order, then one that holds each of them, then
+one with words they abbreviate. An id is looked up among every stored session.
+
+Words that match several titles equally well open nothing. The command lists the
+sessions and exits 2:
+
+```text
+$ servo -r fix
+Error: "fix" matches the titles of 2 sessions
+  LAST-ACTIVITY     TITLE                   ID
+  2026-12-20 10:33  Fix the sandbox policy  01K3TA...
+  2026-12-18 09:12  Fix the config schema   01K2QM...
+Hint: resume one by its id, or type more of its title
+```
+
+The terminal surface and configuration layers come from the session's stored
+working directory, not the current one.
 
 A session started in a worktree resumes in that worktree, and a resume never
 creates another one.

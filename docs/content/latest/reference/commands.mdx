@@ -15,6 +15,7 @@ through the interactive terminal session surface.
 | Option | Meaning |
 |---|---|
 | `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
+| `-r`, `--resume [<session>]` | With no command, open a stored session in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, the latest session you started in this directory. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
 | `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. It is about that session only: `/new` goes back to `permissions.mode`. Before a command it is a usage error; for a headless run, write it after `run`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
 | `-h`, `--help` | Print the root help, or the help for the command it follows. |
 | `-V`, `--version` | Print the package version and the target triple (`SERVO_TARGET`, set by the build script and compiled in). |

@@ -314,7 +314,7 @@ pub(crate) static BARE: Verb = Verb {
     aliases: &[],
     topic: HelpTopic::Root,
     access: denied(Denial::Interactive),
-    parse: |_| Ok(Command::Tui { permissions: None }),
+    parse: |_| Ok(Command::Tui(args::TerminalArgs::default())),
     help: args::ROOT_HELP,
     needs: SURFACE,
     plugin: None,

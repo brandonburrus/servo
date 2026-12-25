@@ -15,14 +15,18 @@ Leave a session with `/quit` or `Ctrl+C`. From the same project folder, reopen
 the most recent session you started:
 
 ```sh
-servo session resume
+servo -r
 ```
 
-Use an ID to resume a specific session:
+To reopen another one, add its ID or a few words from its title:
 
 ```sh
-servo session resume <id>
+servo -r <id>
+servo -r "login test"
 ```
+
+If several titles match, Servo lists those sessions with their IDs so you can
+pick one. `servo session resume` does the same as `servo -r`.
 
 A resumed session opens in its stored working directory. That may differ from
 the folder where you ran the command, and the stored path may no longer exist
@@ -36,11 +40,11 @@ the next turn.
 `servo run` resumes without opening the terminal interface:
 
 ```sh
-servo run --resume "Now run the failing test by itself."
-servo run --resume=<id> "Try the other approach."
+servo run -r "Now run the failing test by itself."
+servo run -r <id> "Try the other approach."
 ```
 
-Without an ID, `--resume` picks the latest session you started in the working
+Without an ID, `-r` picks the latest session you started in the working
 directory. Sessions Servo creates on its own are not picked without an ID, and
 `servo session ls` still lists them.
 
@@ -139,8 +143,9 @@ and output field.
 
 ## Recap
 
-- `servo session resume` reopens the latest session; pass an ID to choose one.
-- `servo run --resume` continues a session without the terminal interface.
+- `servo -r` reopens the latest session; add an ID or words from a title to
+  choose one.
+- `servo run -r` continues a session without the terminal interface.
 - `servo run --no-session` keeps nothing to resume.
 - `servo session fork <id> --at <turn>` branches from an earlier finished turn.
 - `/model` and `/effort` change the model for the conversation that follows.

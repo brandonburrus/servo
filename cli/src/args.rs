@@ -49,10 +49,7 @@ impl Line<'_> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Bare `servo`: the terminal frontend.
-    Tui {
-        /// `--permissions`, for the session it starts.
-        permissions: Option<PermissionMode>,
-    },
+    Tui(TerminalArgs),
     Run(RunArgs),
     Session(SessionArgs),
     Secret(SecretArgs),
@@ -225,9 +222,8 @@ pub(crate) enum SessionArgs {
         all: bool,
         json: bool,
     },
-    Resume {
-        id: Option<String>,
-    },
+    /// Bring a stored session back in the terminal, as `servo --resume` does.
+    Resume(TerminalArgs),
     /// Copy a session up to a finished turn into a new one.
     Fork {
         id: String,
@@ -243,6 +239,28 @@ pub(crate) enum SessionArgs {
         name: String,
     },
     Inspect(InspectArgs),
+}
+
+/// What a command line says about the session the terminal opens.
+///
+/// Bare `servo` and `servo session resume` both fill it, so the two spellings of a
+/// resume are one operation.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TerminalArgs {
+    /// The stored session to bring back, in place of starting one.
+    pub resume: Option<Reopen>,
+    /// `--permissions`: what happens to a command no entry decides.
+    pub permissions: Option<PermissionMode>,
+}
+
+/// Which stored session the terminal brings back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Reopen {
+    /// None was named: the latest one a person started here.
+    Latest,
+    /// An id, enough of one to name it, or words from a title, which
+    /// [`crate::sessions::find`] reads.
+    Named(String),
 }
 
 /// `servo docs`: the manual built into this binary.
@@ -423,8 +441,8 @@ pub(crate) struct RunArgs {
     pub model: Option<String>,
     /// `--effort/--thinking`: the reasoning level this run asks for.
     pub effort: Option<ReasoningEffort>,
-    /// `--resume[=<id>]`: continue a stored session, or the latest one a person
-    /// started in this directory when no id is attached.
+    /// `--resume [<id>]`: continue a stored session, or the latest one a person
+    /// started in this directory when no id is given.
     pub resume: Option<Resume>,
     /// `--approve`: how this run answers a request to rerun a refused command,
     /// over `permissions.approval.headless`.
@@ -565,13 +583,25 @@ pub(crate) fn parse_invocation(
 ) -> Result<Invocation, Fail> {
     let mut parser = lexopt::Parser::from_args(args);
     let mut overrides = Vec::new();
-    let mut permissions = None;
+    let mut terminal = TerminalArgs::default();
+    // The first option that is about the session bare `servo` opens, as `run`
+    // takes it: no command may follow one.
+    let mut about_session = None;
     let (command, verb) = loop {
         let Some(arg) = parser.next()? else {
-            break (Command::Tui { permissions }, &verbs::BARE);
+            break (Command::Tui(terminal), &verbs::BARE);
         };
         match arg {
-            Long("permissions") => permissions = Some(permission_mode(&mut parser)?),
+            Short('r') | Long("resume") => {
+                if terminal.resume.is_some() {
+                    return Err(one_session());
+                }
+                terminal.resume = Some(reopen(&mut parser)?);
+            }
+            Long("permissions") => {
+                terminal.permissions = Some(permission_mode(&mut parser)?);
+                about_session.get_or_insert(("--permissions", "--permissions manual"));
+            }
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
@@ -585,17 +615,21 @@ pub(crate) fn parse_invocation(
             // Answered before anything can resolve config or start a runtime: a
             // script probing an install must not need one to exist.
             Short('V') | Long("version") => break (Command::Version, &verbs::BARE),
-            Value(name) if permissions.is_some() => {
-                return Err(Fail::new(
-                    format!(
-                        "--permissions before {} is about no session",
-                        name.to_string_lossy()
-                    ),
-                    "write it after run, as servo run --permissions manual <task>, or with no \
-                     command",
-                ));
+            Value(_) if terminal.resume.is_some() => return Err(one_session()),
+            Value(name) => {
+                if let Some((option, example)) = about_session {
+                    return Err(Fail::new(
+                        format!(
+                            "{option} before {} is about no session",
+                            name.to_string_lossy()
+                        ),
+                        format!(
+                            "write it after run, as servo run {example} <task>, or with no command"
+                        ),
+                    ));
+                }
+                break command(&mut parser, name)?;
             }
-            Value(name) => break command(&mut parser, name)?,
             other => return Err(other.unexpected().into()),
         }
     };
@@ -604,6 +638,44 @@ pub(crate) fn parse_invocation(
         command,
         verb,
     })
+}
+
+/// The session after bare `servo`'s `-r`: attached to it, or the word that follows.
+/// No command can follow `-r` there, so the word is not ambiguous.
+fn reopen(parser: &mut lexopt::Parser) -> Result<Reopen, Fail> {
+    let named = match parser.optional_value() {
+        Some(attached) => Some(attached),
+        None => parser
+            .raw_args()?
+            .next_if(|word| !word.to_string_lossy().starts_with('-')),
+    };
+    named.map_or(Ok(Reopen::Latest), named_session)
+}
+
+/// The words a person gave for a stored session.
+fn named_session(words: OsString) -> Result<Reopen, Fail> {
+    let words = words.into_string().map_err(|_| {
+        Fail::new(
+            "a session id or title has to be text",
+            "see servo session ls",
+        )
+    })?;
+    // An empty value is a variable that was not set, which is not a request for
+    // the latest session.
+    if words.trim().is_empty() {
+        return Err(Fail::new(
+            "the session to resume is empty",
+            "give its id or words from its title, or nothing at all for the latest one",
+        ));
+    }
+    Ok(Reopen::Named(words))
+}
+
+fn one_session() -> Fail {
+    Fail::new(
+        "--resume opens one session in the terminal, and takes nothing after it",
+        "quote the words of a title; servo run -r <id> <task> sends one a task",
+    )
 }
 
 /// The command `name` names, with the rest of its arguments.
@@ -760,6 +832,9 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         limits: SpendLimits::default(),
         no_session: false,
     };
+    // The word right after a bare `-r`: the session when a task is given too, and
+    // otherwise the task.
+    let mut after_resume = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
@@ -895,9 +970,12 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             }
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
             Short('r') | Long("resume") => {
-                // The session id rides on the flag (`--resume=<id>`, `-r=<id>`)
-                // because a bare `--resume` means "the latest one here", and a
-                // free value would be mistaken for the task.
+                if args.resume.is_some() {
+                    return Err(Fail::new(
+                        "a run continues one session",
+                        "pass --resume only once",
+                    ));
+                }
                 args.resume = Some(match parser.optional_value() {
                     Some(value) => Resume::Id(value.into_string().map_err(|_| {
                         Fail::new(
@@ -905,14 +983,19 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                             "it comes from servo session ls",
                         )
                     })?),
-                    None => Resume::Latest,
+                    None => {
+                        after_resume = parser
+                            .raw_args()?
+                            .next_if(|word| !word.to_string_lossy().starts_with('-'));
+                        Resume::Latest
+                    }
                 });
             }
             Long("worktree") => {
                 if args.worktree == WorktreeChoice::Off {
                     return Err(worktree_conflict());
                 }
-                // On `=` like `--resume`'s id: the word after the flag is the task.
+                // On `=` only: the word after the flag is the task.
                 let name = match parser.optional_value() {
                     Some(value) => Some(value.into_string().map_err(|_| {
                         Fail::new(
@@ -930,23 +1013,24 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                 }
                 args.worktree = WorktreeChoice::Off;
             }
-            Value(value) => {
-                if args.task != Task::Missing {
-                    return Err(Fail::new(
-                        "run takes one task",
-                        "quote a task with spaces, or pass - to read it from stdin",
-                    ));
-                }
-                let value = value.into_string().map_err(|_| {
-                    Fail::new("the task has to be text", "pass - to read it from stdin")
-                })?;
-                args.task = if value == "-" {
-                    Task::Stdin
-                } else {
-                    Task::Text(value)
-                };
-            }
+            Value(value) => set_task(&mut args.task, value)?,
             other => return Err(other.unexpected().into()),
+        }
+    }
+    if let Some(word) = after_resume {
+        match (looks_like_id(&word), &args.task) {
+            (Some(id), Task::Missing) => {
+                return Err(Fail::new(
+                    format!("{id} looks like a session id, and there is no task for the session"),
+                    format!(
+                        "write the task after it, as servo run -r {id} <task>; if it is the task, \
+                         pipe it to servo run -r -"
+                    ),
+                ));
+            }
+            (Some(id), _) => args.resume = Some(Resume::Id(id)),
+            // Not an id, so it is the task, and the only one there may be.
+            (None, _) => set_task(&mut args.task, word)?,
         }
     }
     if args.resume.is_some() && matches!(args.worktree, WorktreeChoice::New(_)) {
@@ -968,6 +1052,38 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         ));
     }
     Ok(Command::Run(args))
+}
+
+/// Take `value` as the task of a run that has none yet.
+fn set_task(task: &mut Task, value: OsString) -> Result<(), Fail> {
+    if *task != Task::Missing {
+        return Err(Fail::new(
+            "run takes one task",
+            "quote a task with spaces, or pass - to read it from stdin",
+        ));
+    }
+    let value = value
+        .into_string()
+        .map_err(|_| Fail::new("the task has to be text", "pass - to read it from stdin"))?;
+    *task = match value.as_str() {
+        "-" => Task::Stdin,
+        _ => Task::Text(value),
+    };
+    Ok(())
+}
+
+/// `word` when it has the shape of a session id or the start of one.
+///
+/// An id is a ULID, whose first digit stays `0` until the year 3084. Two characters
+/// are the fewest a person would copy, and one digit alone could be an answer.
+fn looks_like_id(word: &OsString) -> Option<String> {
+    let word = word.to_str()?;
+    let base32 = |byte: u8| {
+        byte.is_ascii_alphanumeric()
+            && !matches!(byte.to_ascii_uppercase(), b'I' | b'L' | b'O' | b'U')
+    };
+    ((2..=26).contains(&word.len()) && word.starts_with('0') && word.bytes().all(base32))
+        .then(|| word.to_owned())
 }
 
 /// The mode `--permissions` names.
@@ -1008,25 +1124,26 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
 
 pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
-    let mut id = None;
+    let mut resume = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionResume)),
             Value(value) => {
-                if id.is_some() {
+                if resume.is_some() {
                     return Err(Fail::new(
-                        "session resume takes one session id",
-                        "the id is what servo session ls prints",
+                        "session resume takes one session",
+                        "give the id servo session ls prints, or quote the words of a title",
                     ));
                 }
-                id = Some(value.into_string().map_err(|_| {
-                    Fail::new("a session id has to be text", "see servo session ls")
-                })?);
+                resume = Some(named_session(value)?);
             }
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Session(SessionArgs::Resume { id }))
+    Ok(Command::Session(SessionArgs::Resume(TerminalArgs {
+        resume: Some(resume.unwrap_or(Reopen::Latest)),
+        ..TerminalArgs::default()
+    })))
 }
 
 /// `servo session fork <id> [--at <turn>]`.
@@ -1710,7 +1827,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
             // The index stays a list of what this caller can actually invoke.
             let text = hide_denied_commands(text, topic);
             match topic {
-                HelpTopic::Root => without_options(&text, &["-c"])
+                HelpTopic::Root => without_options(&text, &["-c", "-r", "--permissions"])
                     .replace("List, enable, or disable plugins", "List plugins")
                     .replace(
                         "List, add, or remove MCP servers, or log in to one",
@@ -1827,6 +1944,10 @@ Commands:
 
 Options:
   -c <key>=<value>       Set a config key for this run only; repeatable
+  -r, --resume [<session>]
+                         With no command: open a stored session in the terminal,
+                         by its id or words from its title, or the latest one a
+                         person started in this directory
       --permissions <mode>
                          With no command: start the session in permission mode
                          `all` or `manual`
@@ -1920,10 +2041,10 @@ Options:
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
       --effort LEVEL, --thinking LEVEL
                         Ask for a reasoning effort level the model supports
-  -r, --resume[=<id>]   Continue a session: the id after `=`, or the latest one
-                        started in this directory by a person, not a child
-                        session (a child resumes by its id while the session
-                        that started it is still stored)
+  -r, --resume [<id>]   Continue a session: the id after a space or `=`, or the
+                        latest one started in this directory by a person, not a
+                        child session (a child resumes by its id while the
+                        session that started it is still stored)
       --no-session      Delete the session and those of its agents when the run
                         ends, so that it is never listed or resumed
       --worktree[=<name>]
@@ -1957,7 +2078,7 @@ Work with stored sessions. Without a command, list them.
 
 Sub-commands:
   ls [options]       List sessions, newest first (alias: list)
-  resume [id]        Resume a session in the terminal, keeping its transcript
+  resume [session]   Resume a session in the terminal, keeping its transcript
   fork <id> [--at <turn>]
                      Copy a session up to a finished turn into a new one
   rename <id> <name>
@@ -1977,11 +2098,19 @@ Options:
 ";
 
 pub(crate) const SESSION_RESUME_HELP: &str = "\
-Usage: servo session resume [id]
+Usage: servo session resume [<session>]
 
-Resume a session in the terminal, keeping its transcript. Without an id, the
-most recent session a person started in this directory; a child session resumes
-by its id while the session that started it is still stored.
+Resume a session in the terminal, keeping its transcript. `servo --resume` is the
+same operation.
+
+Arguments:
+  <session>    A session id, or enough of one to name it, as `servo session ls`
+               prints it; or words from the title of a session in this repository,
+               its worktrees included. Without it, the latest session a person
+               started in this directory
+
+Words that name several sessions list them and exit 2; a child session resumes by
+its id while the session that started it is still stored.
 ";
 
 pub(crate) const SESSION_FORK_HELP: &str = "\

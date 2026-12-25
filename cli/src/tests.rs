@@ -466,6 +466,64 @@ fn a_stored_session_is_listed_renamed_and_forked() {
     );
 }
 
+/// The project of `home`, as a session records it.
+fn project(home: &ThrowawayHome) -> String {
+    let project = std::fs::canonicalize(home.path("project")).expect("project");
+    project.to_str().expect("utf8").to_owned()
+}
+
+/// Both spellings of a resume in the terminal find the session the same way, and
+/// say the same when no one session answers.
+#[test]
+fn words_that_name_no_one_session_are_refused_before_the_terminal_opens() {
+    let home = ThrowawayHome::new();
+    for id in ["01AAA1", "01AAA2"] {
+        store_session(&home, id, &project(&home));
+    }
+    store_session(&home, "01BBB3", "/somewhere/else");
+
+    for resume in [&["-r"][..], &["session", "resume"][..]] {
+        let named = |words: &'static str| home.servo(&[resume, &[words]].concat()).exits(2);
+
+        let several = named("the shed").stderr;
+        assert!(
+            several.contains("Error: \"the shed\" matches the titles of 2 sessions"),
+            "{several}"
+        );
+        assert!(several.contains("tidy the shed  01AAA1"), "{several}");
+        assert!(several.contains("tidy the shed  01AAA2"), "{several}");
+        assert!(!several.contains("01BBB3"), "another folder's: {several}");
+        assert!(several.contains("Hint: resume one by its id"), "{several}");
+
+        let none = named("kubernetes").stderr;
+        assert!(
+            none.contains("no session in this repository has a title that matches \"kubernetes\""),
+            "{none}"
+        );
+        assert!(none.contains("servo session ls --all"), "{none}");
+
+        let prefix = named("01AAA").stderr;
+        assert!(prefix.contains("names more than one session"), "{prefix}");
+        let unknown = named("01ZZZ9").stderr;
+        assert!(unknown.contains("no session 01ZZZ9"), "{unknown}");
+    }
+}
+
+/// The session a person cannot find may be the one that could not be read.
+#[test]
+fn a_session_that_could_not_be_searched_is_named_with_the_refusal() {
+    let home = ThrowawayHome::new();
+    store_session(&home, "01AAA1", &project(&home));
+    home.write(
+        "home/.servo/sessions/01DEAD/events.jsonl",
+        "not a record\nnot a record\n",
+    );
+
+    let none = home.servo(&["-r", "kubernetes"]).exits(2);
+
+    assert!(none.stderr.contains("skipped 01DEAD"), "{}", none.stderr);
+}
+
 #[test]
 fn an_unreadable_session_is_a_warning_and_the_listing_goes_on() {
     let home = ThrowawayHome::new();

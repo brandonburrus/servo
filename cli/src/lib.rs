@@ -51,7 +51,10 @@ use servo_agent_sdk::{
     SessionSurfaces, Sessions, WorktreeAdmin,
 };
 
-use args::{Access, Command, Fail, InspectArgs, PluginArgs, RunArgs, SandboxArgs, SessionArgs};
+use args::{
+    Access, Command, Fail, InspectArgs, PluginArgs, Reopen, RunArgs, SandboxArgs, SessionArgs,
+    TerminalArgs,
+};
 use verbs::{Needs, Verb};
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
@@ -132,16 +135,15 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Tui { permissions } => surface(
+        Command::Tui(terminal) => surface(
             "tui",
-            started(None),
+            terminal,
             Fail::new(
                 "the terminal frontend is not in this build",
                 "use servo run <task> for a headless run",
             ),
             needs,
             overrides,
-            permissions,
         ),
         Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
             Ok(code) => ExitCode::from(code),
@@ -157,16 +159,15 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Session(SessionArgs::Resume { id }) => surface(
+        Command::Session(SessionArgs::Resume(terminal)) => surface(
             "tui",
-            started(Some(ResumeTarget::from_arg(id.as_deref()))),
+            terminal,
             Fail::new(
                 "session resume needs the terminal frontend",
                 "use servo run --resume to continue a session headlessly",
             ),
             needs,
             overrides,
-            None,
         ),
         Command::Secret(secret_args) => match secrets::run(secret_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
@@ -265,8 +266,13 @@ fn run_task(
 /// [`surface`] reads that once the session has said which workspace it runs in:
 /// a resume of another project's session reads that project's setting, so the
 /// reading cannot happen before the workspace is known.
-fn started(resume: Option<ResumeTarget>) -> FrontendStart {
-    FrontendStart::default().with_resume(resume)
+fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
+    let resume = match &terminal.resume {
+        None => None,
+        Some(Reopen::Latest) => Some(ResumeTarget::Latest),
+        Some(Reopen::Named(words)) => Some(ResumeTarget::Id(sessions::find(words)?.to_string())),
+    };
+    Ok(FrontendStart::default().with_resume(resume))
 }
 
 /// One plugin command, run the way a shim would run it.
@@ -363,13 +369,16 @@ fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
 /// terminal frontend starts it with no change here.
 fn surface(
     id: &str,
-    mut start: FrontendStart,
+    terminal: TerminalArgs,
     absent: Fail,
     needs: Needs,
     overrides: Vec<ConfigOverride>,
-    permissions: Option<servo_agent_sdk::PermissionMode>,
 ) -> ExitCode {
     unsaved::sweep();
+    let mut start = match started(&terminal) {
+        Ok(start) => start,
+        Err(fail) => return usage(fail),
+    };
     // A resume settles what a killed servo left running before anything that can
     // fail: a config that will not load must not end the command with those
     // processes still writing to the workspace. The resume itself is what commits
@@ -470,7 +479,7 @@ fn surface(
         overrides,
     )
     .permitting(assemble::StartPermissions {
-        mode: permissions,
+        mode: terminal.permissions,
         ..assemble::StartPermissions::default()
     });
     // The first session opened takes this rather than loading it all again.

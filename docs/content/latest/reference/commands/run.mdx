@@ -44,7 +44,7 @@ servo run --no-session "suggest a name for this branch"
 | `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
-| `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
+| `-r`, `--resume [<id>]` | Continue a session: the id after a space or `=`, or the latest session a person started in this directory, never one a plugin spawned. See [Continue a session](#continue-a-session). |
 | `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
@@ -55,6 +55,25 @@ servo run --no-session "suggest a name for this branch"
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
 | `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
 | `--output-schema <file\|->` | Get the answer as JSON that fits the JSON Schema in this file. `-` reads the schema from standard input. See [Get the answer as JSON](#get-the-answer-as-json). |
+
+## Continue a session
+
+```sh
+servo run -r "now run the failing test by itself"   # the latest session
+servo run -r 01K3TA "try the other approach"        # one session, by id
+servo run --resume=01K3TA "try the other approach"  # the same
+```
+
+After a space, a word is the session only when a task is given too and the word
+has the shape of an id: 2 to 26 letters and digits that start with `0`, as every
+id does. Any other word is the task, sent to the latest session.
+
+An id with no task exits `2` and sends nothing, because it would otherwise reach
+the latest session as a prompt. To send such a word as the task, pipe it:
+`echo 01K3TA | servo run -r -`.
+
+`servo run` takes ids only. To open a session by the words of its title, use
+[`servo -r`](/reference/commands/session/#servo-session-resume-session).
 
 ## Attach files
 
@@ -154,9 +173,8 @@ question.
 
 `--worktree` builds the session in a new git worktree at
 `<worktree.root>/<repo>/<branch>`, on a new branch `<prefix>/<name>` branched from
-this directory's HEAD, and runs the task there. The name rides on `=`, like
-`--resume` 's id, because the next word is the task: `--worktree=fix-login`.
-Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`).
+this directory's HEAD, and runs the task there. The name rides on `=`,
+because the next word is the task: `--worktree=fix-login`. Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`).
 The prefix is `worktree.default_prefix` (`agents` by default), and a name you
 give follows the
 [naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes).

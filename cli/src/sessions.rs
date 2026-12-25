@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
 use servo_agent_plugin_worktree::git;
+use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
-    METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionMeta, SessionStatus, TurnReason,
-    Warning,
+    METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionId, SessionMeta, SessionStatus,
+    TurnReason, Warning,
 };
 
 use crate::args::Fail;
@@ -160,6 +161,79 @@ pub(crate) fn skipped_warning(skipped: &Skipped) -> Warning {
     Warning::new(skipped_message(skipped), hint(&skipped.error))
 }
 
+/// How many sessions a refusal lists before it only counts the rest.
+const CANDIDATES: usize = 10;
+
+/// The stored session `words` name: an id, enough of one to name it, or words from
+/// a title.
+///
+/// Every command that opens a session a person named reads it here, with the match
+/// `/resume` makes and among the sessions `/resume` offers: those of this
+/// repository, its worktrees included, or of this directory outside one. An id is
+/// looked for in the whole store, because it can only mean one session.
+pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
+    let (store, cwd) = store()?;
+    let checkouts = resume::checkouts(Path::new(&cwd));
+    let mut listed = store
+        .list(checkouts.is_empty().then_some(cwd.as_str()))
+        .map_err(fail)?;
+    if !checkouts.is_empty() {
+        listed
+            .entries
+            .retain(|meta| resume::checkout_of(Path::new(&meta.cwd), &checkouts).is_some());
+    }
+    let refusal = match resume::named(&listed.entries, words.trim()) {
+        Named::Id(id) => return store.resolve(id).map_err(fail),
+        Named::Several(matched) => several(words, &matched),
+        Named::Nothing => {
+            let place = match checkouts.is_empty() {
+                true => "directory",
+                false => "repository",
+            };
+            Fail::new(
+                format!("no session in this {place} has a title that matches {words:?}"),
+                "servo session ls --all shows every session; resume one by its id",
+            )
+        }
+    };
+    // The one the person means may be one that could not be read.
+    for skipped in &listed.skipped {
+        warn_skipped(skipped);
+    }
+    Err(refusal)
+}
+
+/// The refusal for words that several titles answer, which lists them so the next
+/// command can name one.
+fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
+    let headers = ["LAST-ACTIVITY", "TITLE", "ID"].map(str::to_owned).to_vec();
+    let rows = matched
+        .iter()
+        .take(CANDIDATES)
+        .map(|meta| {
+            let title = meta.title.clone().unwrap_or_default();
+            vec![stamp(&meta.updated_at), title, meta.id.to_string()]
+        })
+        .collect();
+    let mut problem = format!("{words:?} matches the titles of {} sessions", matched.len());
+    for line in crate::table::render(headers, rows).lines() {
+        problem.push_str("\n  ");
+        problem.push_str(line);
+    }
+    if matched.len() > CANDIDATES {
+        problem.push_str(&format!("\n  and {} more", matched.len() - CANDIDATES));
+    }
+    Fail::new(problem, "resume one by its id, or type more of its title")
+}
+
+/// Say on stderr that a listing left a session out.
+fn warn_skipped(skipped: &Skipped) {
+    eprintln!(
+        "{}",
+        crate::style::stderr(format_args!("warning: {}", skipped_message(skipped)))
+    );
+}
+
 /// Print the stored sessions, newest first.
 ///
 /// A session that cannot be read is one warning on stderr, not a failed
@@ -169,10 +243,7 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     let filter = (!all).then_some(cwd.as_str());
     let listed = store.list(filter).map_err(fail)?;
     for skipped in &listed.skipped {
-        eprintln!(
-            "{}",
-            crate::style::stderr(format_args!("warning: {}", skipped_message(skipped)))
-        );
+        warn_skipped(skipped);
     }
     let rows = rows(&listed.entries);
     let mut out = Out::stdout();

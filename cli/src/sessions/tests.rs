@@ -66,6 +66,25 @@ fn a_resume_with_only_children_is_pointed_at_their_ids() {
     assert_eq!(super::hint(&empty), "start one without --resume");
 }
 
+/// A word that many titles hold would push the hint off the screen.
+#[test]
+fn a_refusal_lists_ten_candidates_and_counts_the_rest() {
+    let titled: Vec<SessionMeta> = (0..12)
+        .map(|n| {
+            let id = format!("01A{n:02}");
+            meta(&id, Some("fix it"), "2026-01-01T00:00:00.000Z")
+        })
+        .collect();
+
+    let all = several("fix", &titled.iter().collect::<Vec<_>>()).to_string();
+    assert!(all.starts_with("\"fix\" matches the titles of 12 sessions\n"));
+    assert!(all.contains("01A09") && !all.contains("01A10"), "{all}");
+    assert!(all.ends_with("\n  and 2 more"), "{all}");
+
+    let ten = several("fix", &titled.iter().take(10).collect::<Vec<_>>()).to_string();
+    assert!(ten.ends_with("01A09"), "{ten}");
+}
+
 #[test]
 fn a_relative_home_resolves_against_the_current_directory() {
     let cwd = std::env::current_dir().expect("cwd");
