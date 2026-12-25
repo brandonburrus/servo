@@ -5,7 +5,10 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::config::{ModelCatalog, load, load_prompt_config, load_sandbox_config, load_tui_config};
+use crate::config::{
+    ModelCatalog, ProjectConfigPolicy, load, load_prompt_config_report, load_sandbox_config,
+    load_tui_config,
+};
 
 fn write_config(dir: &Path, value: &Value) {
     fs::write(dir.join("config.json"), value.to_string()).expect("write the config");
@@ -54,7 +57,7 @@ fn every_view_says_what_its_own_loader_says() {
     assert_eq!(config.bash, alone.bash);
     assert_eq!(
         loaded.prompt_setup(),
-        load_prompt_config(&sources).expect("loads")
+        load_prompt_config_report(&sources).expect("loads").0
     );
     assert_eq!(
         loaded.sandbox_setup().sandbox,
@@ -111,6 +114,39 @@ fn the_catalog_is_read_once_and_a_new_read_sees_a_refreshed_one() {
     );
     let again = LoadedConfig::read(&sources).expect("reads");
     assert_eq!(window_of(&again.config(None).expect("a model")), Some(2000));
+}
+
+/// Whether this process has parsed the catalogue under `home`. It is remembered by file,
+/// so tests that share a process do not answer for each other.
+fn catalog_parsed(home: &Path) -> bool {
+    PARSED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains_key(&ModelCatalog::cache_path(home))
+}
+
+/// The first frame is drawn from these views, and parsing the real catalogue would take
+/// a good part of the time it has.
+#[test]
+fn a_surface_is_set_up_without_parsing_the_catalog() {
+    let full: [fn(&LoadedConfig); 2] = [
+        |loaded| drop(loaded.prompt_setup()),
+        |loaded| drop(loaded.config(None).expect("a model")),
+    ];
+    for load in full {
+        let (dir, sources) = workspace(&user_config("first"));
+        cache_window(dir.path(), 1000);
+        let sources = sources.with_project_config(ProjectConfigPolicy::UserOnly);
+        let loaded = LoadedConfig::read(&sources).expect("reads");
+
+        let surface = (loaded.tui(), loaded.sandbox_setup().plugins);
+
+        assert!(!catalog_parsed(dir.path()));
+        load(&loaded);
+        assert!(catalog_parsed(dir.path()));
+        let setup = loaded.prompt_setup();
+        assert_eq!(surface, (setup.tui, setup.plugins));
+    }
 }
 
 /// The cache file sizing `openai/first` at 1000, parsed by one read, with what it

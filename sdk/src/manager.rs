@@ -511,6 +511,17 @@ impl Presentation {
     );
 }
 
+/// What [`SessionControl::startup`] came to.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum StartupStep {
+    /// The person has to be asked this first. Give what they chose to
+    /// [`SessionControl::answer_startup`], and open no session before it has answered.
+    Ask(StartupQuestion),
+    /// There is nothing to ask: go on as this says.
+    Ready(StartupAnswer),
+}
+
 /// A question the manager needs a frontend to ask before it can open a session.
 ///
 /// The frontend owns how it asks: the manager supplies the words and the
@@ -523,7 +534,10 @@ pub struct StartupQuestion {
     pub detail: String,
     /// The question the choices answer.
     pub question: String,
-    /// The choices, in order; the first is what the surface picks to start with.
+    /// The choices, in order. The first accepts, and taking any other declines.
+    ///
+    /// Open with none marked: the question can come up while the person is typing, and
+    /// a marked choice would take the `Enter` meant for their line.
     pub choices: Vec<String>,
 }
 
@@ -543,7 +557,8 @@ impl StartupQuestion {
     }
 }
 
-/// What the manager says after the startup question is answered.
+/// What the manager says once it knows the project: after the startup question is
+/// answered, or at once when there was none to ask.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct StartupAnswer {
@@ -718,11 +733,33 @@ pub trait Sessions: Send + Sync + 'static {
 /// itself is on [`Sessions`].
 #[async_trait]
 pub trait SessionControl: Send + Sync + 'static {
-    /// The question the frontend must ask before opening a session, if any.
-    fn startup_question(&self) -> Option<StartupQuestion> {
-        None
+    /// Settle everything about the project a session needs, and say whether the person
+    /// has to be asked something first.
+    ///
+    /// A frontend is started from the person's own config alone, so that it can be on
+    /// screen before the project has been looked at. It calls this once it is up, once,
+    /// and before it opens a session or asks anything else of the host. The answer
+    /// carries what the project changes: how to present a session, and the commands,
+    /// adornments and statuses to use in place of the installed ones.
+    ///
+    /// It can take seconds in a large project. Keep drawing and reading keys beside it. A
+    /// call that is dropped gives up its answer. When the frontend returns with one still
+    /// running, the host does not wait for the project to be settled, but it does finish
+    /// cleaning up after earlier runs, which is where a call starts.
+    ///
+    /// Return the error of a failed one from [`Frontend::run`](crate::Frontend::run):
+    /// the host then says what is wrong, and how to fix it, where the terminal is the
+    /// person's again. A second call is refused whatever became of the first, so it can
+    /// neither ask nor grant anything twice.
+    ///
+    /// A frontend that never calls it can open sessions. The config of an untrusted
+    /// project is left out of them, as it is while a question waits for its answer, and
+    /// until then the host answers for the directory the process was started in, even
+    /// when the session to bring back is stored elsewhere.
+    async fn startup(&self) -> Result<StartupStep> {
+        Ok(StartupStep::Ready(StartupAnswer::proceed()))
     }
-    /// Record the answer to [`SessionControl::startup_question`] and reload
+    /// Record the answer to the question [`SessionControl::startup`] asked and reload
     /// whatever the decision changes.
     async fn answer_startup(&self, _accept: bool) -> Result<StartupAnswer> {
         Ok(StartupAnswer::proceed())

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_core::{ConfigOverride, SandboxConfig, SandboxSetup, Sources, load_sandbox_config};
+use servo_agent_core::{ConfigOverride, LoadedConfig, SandboxConfig, SandboxSetup, Sources};
 use servo_agent_sdk::{PriceTable, SandboxPosture};
 
 use crate::args::Fail;
@@ -38,12 +38,13 @@ pub(crate) fn status(
 fn report_for(verb: &Verb, sources: &Sources) -> Result<Report, Fail> {
     // The source stays in the line: a problem in a file, `$SERVO_*`, or `-c`
     // has to say which, or the reader cannot find what to fix.
-    let setup: SandboxSetup = load_sandbox_config(sources).map_err(crate::app::fail_from)?;
+    let loaded = LoadedConfig::read(sources).map_err(crate::app::fail_from)?;
+    let setup = loaded.sandbox_setup();
     // No prices: a posture report costs nothing, and this read resolves no model.
     let set = plugins::register(
         &setup.plugins,
         &PriceTable::default(),
-        sources,
+        loaded.sources(),
         verb.needs.plugin_set()?,
     )
     .map_err(|error| Fail::new(error.problem().to_owned(), error.hint().to_owned()))?;

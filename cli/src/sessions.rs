@@ -188,6 +188,10 @@ pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
         Named::Id(id) => return store.resolve(id).map_err(fail),
         Named::Several(matched) => several(words, &matched),
         _ => {
+            // A whole id is one however it is spelled, and may be another project's.
+            if let Ok(id) = store.resolve(words.trim()) {
+                return Ok(id);
+            }
             let place = match checkouts.is_empty() {
                 true => "directory",
                 false => "repository",

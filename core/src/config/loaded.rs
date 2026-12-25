@@ -103,7 +103,25 @@ impl fmt::Debug for LoadedConfig {
 impl LoadedConfig {
     /// Read and validate every layer `sources` names, without resolving a model.
     pub fn read(sources: &Sources) -> Result<Self, ConfigError> {
-        Self::from_layers(sources.clone(), read_layers(sources)?)
+        let mut sources = sources.clone();
+        let layers = read_layers(&mut sources)?;
+        Self::from_layers(sources, layers)
+    }
+
+    /// [`read`](Self::read), leaving `sources` and the config holding the trust review
+    /// (see [`Sources::review`]) when the read had no need of one too, and when it was
+    /// refused for want of trust.
+    ///
+    /// The project is walked after its files are read, so a file written while they were
+    /// being read is not taken for the one that is trusted. A review `sources` held before
+    /// is let go of for the same reason. Under
+    /// [`ProjectConfigPolicy::UserOnly`](super::ProjectConfigPolicy::UserOnly) no file of
+    /// the project is read, nothing is walked, and no review is held.
+    pub fn read_reviewed(sources: &mut Sources) -> Result<Self, ConfigError> {
+        sources.held = None;
+        let layers = read_layers(sources)?;
+        sources.hold_review();
+        Self::from_layers(sources.clone(), layers)
     }
 
     pub(super) fn from_layers(sources: Sources, layers: Layers) -> Result<Self, ConfigError> {
@@ -121,13 +139,16 @@ impl LoadedConfig {
         })
     }
 
-    /// Where this was read from.
+    /// Where this was read from, holding the trust review the read made, if it had to
+    /// make one. Registering plugins from these walks the project no second time.
     #[must_use]
     pub fn sources(&self) -> &Sources {
         &self.sources
     }
 
-    /// The trust-gated project config this read left out.
+    /// The trust-gated project config this read left out. Empty under
+    /// [`ProjectConfigPolicy::UserOnly`](super::ProjectConfigPolicy::UserOnly), which
+    /// looked for none.
     #[must_use]
     pub fn skipped(&self) -> &[ProjectTrustGate] {
         &self.layers.skipped
@@ -283,6 +304,10 @@ impl LoadedConfig {
     }
 
     /// Everything that needs no model or credential.
+    ///
+    /// `servo session inspect --system-prompt` has to answer on a machine that has not been
+    /// pointed at an endpoint yet: the prompt is the same whichever model serves it, and
+    /// asking for its size should not cost an API key.
     #[must_use]
     pub fn prompt_setup(&self) -> PromptSetup {
         let env = &self.sources.env;

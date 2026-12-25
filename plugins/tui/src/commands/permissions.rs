@@ -13,6 +13,7 @@ use servo_agent_sdk::{
 };
 
 use super::{cell, first_word};
+use crate::seen;
 
 /// Every form the command takes, for whoever typed another.
 const FORMS: &str = "use /permissions to see them, /permissions all or /permissions manual to set the \
@@ -82,7 +83,10 @@ impl SlashCommand for Permissions {
         };
         // Nothing changed when this warns, and the session goes on as it was.
         match done {
-            Ok(said) => services.notice(NoticeKind::Feedback, &said),
+            Ok(said) => {
+                seen::done();
+                services.notice(NoticeKind::Feedback, &said);
+            }
             Err(warning) => services.warn(&warning),
         }
         Ok(())
@@ -171,6 +175,8 @@ async fn show(services: &dyn FrontendServices, session: &dyn SessionHandle) -> R
         ));
     }
     if sections.is_empty() {
+        // An answer to what was asked, as each readout is.
+        seen::done();
         services.notice(
             NoticeKind::Feedback,
             "This session has no permissions to report.",

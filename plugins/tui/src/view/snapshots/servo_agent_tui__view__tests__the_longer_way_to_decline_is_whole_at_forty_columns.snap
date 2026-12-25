@@ -1,0 +1,20 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: "drawn_at(&View::from(&app), 40, 16)"
+---
+~/src/servo ⤷ main
+
+
+
+
+
+╭──────────────────────────────────────╮
+│ Project /Users/ada/src/servo is not  │
+│ trusted.                             │
+│ Trust this project?                  │
+│                                      │
+│   Trust                              │
+│ › Decline and open without its config│
+╰──────────────────────────────────────╯
+
+claude-sonnet-5              Esc Decline

@@ -40,7 +40,9 @@ servo -p "/model openai/gpt-5"
 
 The terminal opens and takes the text as a line typed in the prompt field: a
 [slash command](/reference/slash-commands/) or a `!` command runs, and `@` files and
-skills are read. If the project needs your trust, Servo asks that first.
+skills are read. If the project needs your trust, Servo asks that first. If you
+decline and go on without its config, the text is put back in the prompt field,
+unsent.
 
 It combines with every other option that opens the terminal, `-r` included. Empty
 text, a second `--prompt`, or a command after it exits `2`. For a run without the

@@ -24,6 +24,7 @@ use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::keymap::{Key, KeyAction};
 use crate::list;
+use crate::seen;
 use crate::view::{MARK, plain_feedback};
 use permissions::Permissions;
 
@@ -702,12 +703,14 @@ fn explained_at(docs: &[CommandDoc], name: &str, width: Option<usize>) -> String
         .collect();
     let wanted = words.join(" ");
     let Some(first) = words.first() else {
+        seen::refused();
         return format!("There is no command named /{wanted}; /help lists the ones this build has");
     };
     let Some(top) = docs
         .iter()
         .find(|doc| doc.name == *first || doc.aliases.contains(first))
     else {
+        seen::refused();
         return format!("There is no command named /{wanted}; /help lists the ones this build has");
     };
     let mut chain: Vec<&CommandDoc> = vec![top];
@@ -720,6 +723,7 @@ fn explained_at(docs: &[CommandDoc], name: &str, width: Option<usize>) -> String
         else {
             let parent_path = canonical_path(&chain);
             let shown = format!("{parent_path} {}", words[at..].join(" "));
+            seen::refused();
             return format!(
                 "There is no subcommand named {shown}; /help {parent_path} lists the ones it has"
             );
@@ -891,7 +895,9 @@ impl SlashCommand for Copy {
             1 => " One control character was left out.".to_owned(),
             count => format!(" {count} control characters were left out."),
         };
-        match clipboard::copy(&text).await.map_err(Error::Other)? {
+        let copied = clipboard::copy(&text).await.map_err(Error::Other)?;
+        seen::done();
+        match copied {
             Copied::Tool(program) => {
                 services.notice(
                     NoticeKind::Feedback,
@@ -1168,10 +1174,13 @@ impl SlashCommand for Rename {
         // A name is a record in the log, not a turn, so it is not held back for
         // the running one: a person names a session while it works.
         match session.rename(name).await {
-            Ok(()) => services.notice(
-                NoticeKind::Feedback,
-                &format!("The session is now named {name}"),
-            ),
+            Ok(()) => {
+                seen::done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("The session is now named {name}"),
+                );
+            }
             Err(error) => services.notice(
                 NoticeKind::Feedback,
                 &format!("The session could not be renamed: {error}"),
@@ -1209,6 +1218,7 @@ impl SlashCommand for Sandbox {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let Some(posture) = session.sandbox() else {
+            seen::done();
             services.notice(
                 NoticeKind::Feedback,
                 "This session has no sandbox posture to report.",
@@ -1292,6 +1302,7 @@ impl SlashCommand for Inspect {
     ) -> Result<()> {
         let inspection = session.inspect().await?;
         if inspection.messages.is_empty() {
+            seen::done();
             services.notice(NoticeKind::Feedback, "This session has no messages yet");
             return Ok(());
         }
@@ -1813,6 +1824,7 @@ impl SlashCommand for Model {
             // state every surface opens in — still reports the model it would ask.
             "" => {
                 let model = session.model();
+                seen::done();
                 services.notice(
                     NoticeKind::Feedback,
                     &match model.is_empty() {
@@ -1830,10 +1842,13 @@ impl SlashCommand for Model {
         // such as the log refusing `model.changed`, so the error is quoted rather
         // than read as a verdict on what was typed.
         match session.set_model(&wanted).await {
-            Ok(info) => services.notice(
-                NoticeKind::Feedback,
-                &format!("The model is now {}", info.model),
-            ),
+            Ok(info) => {
+                seen::done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("The model is now {}", info.model),
+                );
+            }
             Err(error) => {
                 services.notice(
                     NoticeKind::Feedback,
@@ -1883,6 +1898,7 @@ impl SlashCommand for Effort {
         let info = session.reasoning();
         let level = args.trim();
         if level.is_empty() {
+            seen::done();
             services.notice(NoticeKind::Feedback, &reasoning_readout(&info));
             return Ok(());
         }
@@ -1893,13 +1909,16 @@ impl SlashCommand for Effort {
             return Ok(());
         }
         match session.set_reasoning(Some(level)).await {
-            Ok(info) => services.notice(
-                NoticeKind::Feedback,
-                &match info.effort.as_deref() {
-                    Some(effort) => format!("The reasoning effort is now {effort}"),
-                    None => "No reasoning effort is set".to_owned(),
-                },
-            ),
+            Ok(info) => {
+                seen::done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    &match info.effort.as_deref() {
+                        Some(effort) => format!("The reasoning effort is now {effort}"),
+                        None => "No reasoning effort is set".to_owned(),
+                    },
+                );
+            }
             Err(error) => {
                 services.notice(
                     NoticeKind::Feedback,
@@ -2101,6 +2120,7 @@ impl SlashCommand for Reload {
                 if let Some(surfaces) = services.surfaces() {
                     crate::frontend::install_surfaces(services, surfaces.as_ref(), &session);
                 }
+                seen::done();
                 services.notice(
                     NoticeKind::Feedback,
                     "Reloaded config, plugins, and the system prompt",
@@ -2425,14 +2445,13 @@ impl SlashCommand for Config {
             ("get", key, "") if !key.is_empty() => {
                 // A string reads as the text it is; anything else as the JSON
                 // `set` would take back.
-                services.notice(
-                    NoticeKind::Feedback,
-                    &match config.config_get(key).await? {
-                        Some(serde_json::Value::String(text)) => format!("{key} is set to {text}"),
-                        Some(value) => format!("{key} is set to {value}"),
-                        None => format!("The user config does not set {key}"),
-                    },
-                );
+                let said = match config.config_get(key).await? {
+                    Some(serde_json::Value::String(text)) => format!("{key} is set to {text}"),
+                    Some(value) => format!("{key} is set to {value}"),
+                    None => format!("The user config does not set {key}"),
+                };
+                seen::done();
+                services.notice(NoticeKind::Feedback, &said);
             }
             ("set", key, value) if !value.is_empty() => {
                 // For this session, so `<plugin>.disabled` is refused for what
@@ -2481,6 +2500,7 @@ fn report_change(
     unchanged: &str,
 ) {
     let said = change_markdown(change, verb, unchanged);
+    seen::done();
     match change.changed {
         true => services.print(&said),
         false => services.notice(NoticeKind::Feedback, &said),
@@ -2695,6 +2715,7 @@ async fn adopt(
     services
         .set_theme(theme)
         .map_err(|error| format!("The theme could not be applied: {error}"))?;
+    seen::done();
     let mut said = format!("The theme is now {name}");
     if let Some(by) = &list.overridden_by {
         let _ = write!(
@@ -2769,6 +2790,15 @@ impl SlashCommand for Quit {
     }
 }
 
+/// Whether `line` is the command that leaves, under any of its names. One that has
+/// arguments is not: `/quit help` asks for its page.
+pub(crate) fn leaves(line: &str) -> bool {
+    line.trim_end().strip_prefix('/').is_some_and(|name| {
+        let name = name.to_lowercase();
+        Quit.name() == name || Quit.aliases().contains(&&*name)
+    })
+}
+
 /// What a session or a listing wanted said before it is shown, as the warnings
 /// they are. They are bare text, so printing them as Markdown would show them in
 /// the plain voice of a command's output instead of the surface's own.
@@ -2781,4 +2811,4 @@ fn say_warnings(services: &dyn FrontendServices, warnings: &[servo_agent_sdk::Wa
 mod permissions;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

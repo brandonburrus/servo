@@ -11,8 +11,8 @@ use std::io::{self, Write};
 
 use serde_json::{Value, json};
 use servo_agent_core::{
-    ConfigOverride, ProjectContent, ProjectTrustGate, Sources, TrustError, TrustStore,
-    edit_plugin_setting, load_prompt_config_report, plugin_config,
+    ConfigOverride, LoadedConfig, ProjectContent, ProjectTrustGate, Sources, TrustError,
+    TrustStore, edit_plugin_setting, plugin_config,
 };
 use servo_agent_plugin_mcp::{
     self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ToolInfo, add_edit, escape_json,
@@ -67,8 +67,9 @@ struct Loaded {
 /// listing still answers there and says what it left out; a write to that project is
 /// refused by core when it is asked for.
 fn load(verb: &Verb, sources: &Sources) -> Result<Loaded, Fail> {
-    let sources = sources.clone().with_project_config(verb.needs.policy()?);
-    let (setup, skipped) = load_prompt_config_report(&sources).map_err(app::fail_from)?;
+    let mut sources = sources.clone().with_project_config(verb.needs.policy()?);
+    let read = LoadedConfig::read_reviewed(&mut sources).map_err(app::fail_from)?;
+    let setup = read.prompt_setup();
     let host = app::host_context(&sources);
     let resolved =
         resolve(&plugin_config(&setup.plugins, "mcp", &host)).map_err(|error| fail(&error))?;
@@ -87,7 +88,7 @@ fn load(verb: &Verb, sources: &Sources) -> Result<Loaded, Fail> {
         sources,
         resolved,
         secrets,
-        skipped,
+        skipped: read.skipped().to_vec(),
     })
 }
 
@@ -310,6 +311,8 @@ fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail>
             "user-scoped servers are always approved; servo mcp approve is only for project servers",
         ));
     }
+    // Walked again, not taken from the review the servers were loaded under: an approval
+    // is kept, so a definition that changed while it was being read must not get one.
     let content = ProjectContent::resolve(&loaded.sources.cwd).map_err(trust_fail)?;
     let store = TrustStore::for_env(&loaded.sources.env).map_err(trust_fail)?;
     if !store.status(&content).map_err(trust_fail)? {

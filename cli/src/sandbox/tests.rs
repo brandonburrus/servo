@@ -1,4 +1,5 @@
 use super::*;
+use servo_agent_core::load_sandbox_config;
 use std::fs;
 
 fn setup(entry: &str) -> (tempfile::TempDir, Sources) {
@@ -304,4 +305,14 @@ fn macos_with_open_network_starts_no_broker() {
             .is_none()
     );
     assert!(report.json()["egress_broker"].is_null());
+}
+
+#[test]
+fn a_report_walks_the_project_once() {
+    let checkouts = crate::checkouts::Checkouts::trusted();
+    let sources = checkouts.sources(&checkouts.main());
+
+    let (walks, _) = checkouts.walks(|| report(&sources));
+
+    assert_eq!(walks, (1, 0));
 }

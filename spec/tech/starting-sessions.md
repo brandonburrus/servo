@@ -179,7 +179,8 @@ These carry the choices to a frontend, and all of them add to what is there:
 
 - **It is as if the owner had typed it in the prompt field and pressed `Enter`.** So `/name` runs a slash command, `!command` runs a
   command, and `@` files and skills work. A command that opens a picker opens it.
-- It is sent once the terminal is ready and the trust question is answered. Leaving at that question sends nothing.
+- It is sent once the terminal is ready and the trust question is answered. Leaving at that question sends nothing, and going on without the
+  project's config puts the text back in the prompt, unsent: it was written for the project with that config.
 - `worktree.auto` acts when it would for a typed line: before a message or a `!` command, and not before a slash command, so
   `servo -p /help` makes no worktree. `--worktree` makes its own at the start, as always.
 - It goes with every option above. With `-r` it is the next message of that session.

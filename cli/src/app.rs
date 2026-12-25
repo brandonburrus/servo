@@ -16,9 +16,8 @@ use crate::verbs::{Load, Needs, Owner, Verb};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
-    ProjectConfigPolicy, ProjectContent, Prompt, PromptSetup, RedactionBoundary, Shell,
-    ShellSettings, Sources, TrustStore, TuiConfig, load_prompt_config, load_tui_config, render,
-    render_with_blocks,
+    ProjectConfigPolicy, Prompt, PromptSetup, RedactionBoundary, Shell, ShellSettings, Sources,
+    TuiConfig, load_tui_config, render, render_with_blocks,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
@@ -197,32 +196,30 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     {
         host = host.with_servo_home(servo_home);
     }
-    if let Ok(content) = ProjectContent::resolve(&sources.cwd) {
-        let approvals = TrustStore::for_env(&sources.env).and_then(|store| {
-            if !store.status(&content)? {
-                return Ok(None);
+    match sources.review() {
+        Ok(review) => {
+            let root = review.content().root();
+            host = host.with_project(root.as_path(), review.is_trusted());
+            if review.is_trusted() {
+                host = host.with_approvals(review.approvals().iter().map(|approval| {
+                    let given = ProjectApproval::new(
+                        approval.plugin(),
+                        approval.entry(),
+                        approval.definition_sha256().clone(),
+                    );
+                    if approval.root() == root {
+                        given
+                    } else {
+                        given.given_in(approval.root().as_path())
+                    }
+                }));
             }
-            Ok(Some(store.approvals(&content)?))
-        });
-        match approvals {
-            Ok(Some(approvals)) => {
-                host = host
-                    .with_project(content.root().as_path(), true)
-                    .with_approvals(approvals.into_iter().map(|approval| {
-                        let given = ProjectApproval::new(
-                            approval.plugin(),
-                            approval.entry(),
-                            approval.definition_sha256().clone(),
-                        );
-                        if approval.root() == content.root() {
-                            given
-                        } else {
-                            given.given_in(approval.root().as_path())
-                        }
-                    }));
-            }
-            Ok(None) | Err(_) => {
-                host = host.with_project(content.root().as_path(), false);
+        }
+        // A project that could be read is still named when the store could not be, so a
+        // plugin can say what it left out there.
+        Err(error) => {
+            if let Some(root) = error.project() {
+                host = host.with_project(root.as_path(), false);
             }
         }
     }
@@ -312,12 +309,13 @@ async fn render_prompt_from(
     sources: Sources,
     builtins: Vec<Arc<dyn servo_agent_sdk::Plugin>>,
 ) -> Result<Rendered, Fail> {
-    let setup = load_prompt_config(&sources).map_err(fail_from)?;
+    let loaded = LoadedConfig::read(&sources).map_err(fail_from)?;
+    let setup = loaded.prompt_setup();
     let plugins = plugins::register_from(
         &builtins,
         &setup.plugins,
         &setup.pricing,
-        &sources,
+        loaded.sources(),
         Load::Full,
     )
     .map_err(fail_plugin)?;
@@ -355,14 +353,7 @@ pub(crate) fn sources_for(needs: Needs, overrides: &[ConfigOverride]) -> Result<
 /// A verb's config and the plugins registered from it, as its needs say, refusing
 /// a verb that cannot answer because its plugin is off.
 pub(crate) fn load(verb: &Verb, sources: &Sources) -> Result<(PromptSetup, PluginSet), Fail> {
-    let setup = load_prompt_config(sources).map_err(fail_from)?;
-    let set = plugins::register(
-        &setup.plugins,
-        &setup.pricing,
-        sources,
-        verb.needs.plugin_set()?,
-    )
-    .map_err(fail_plugin)?;
+    let (_, setup, set) = load_from(sources, verb.needs.plugin_set()?)?;
     require_plugin(&set, verb.plugin)?;
     Ok((setup, set))
 }
@@ -393,27 +384,30 @@ pub(crate) fn enable_hint(plugin: &str) -> String {
 
 /// [`load`] for the surface, which has a workspace and an answered trust question
 /// in place of a verb.
+///
+/// The sources come back holding the trust review the plugins were registered on, for
+/// what the same command goes on to decide. They go with the command.
 pub(crate) fn load_at(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
     load: Load,
     overrides: &[ConfigOverride],
 ) -> Result<(Sources, PromptSetup, PluginSet), Fail> {
-    let (sources, setup) = load_prompt_at_policy(cwd, policy, overrides)?;
+    load_from(&sources_at(cwd, policy, overrides)?, load)
+}
+
+/// [`load_at`] from sources that are already named.
+pub(crate) fn load_from(
+    sources: &Sources,
+    load: Load,
+) -> Result<(Sources, PromptSetup, PluginSet), Fail> {
+    let mut sources = sources.clone();
+    let setup = LoadedConfig::read_reviewed(&mut sources)
+        .map_err(fail_from)?
+        .prompt_setup();
     let set =
         plugins::register(&setup.plugins, &setup.pricing, &sources, load).map_err(fail_plugin)?;
     Ok((sources, setup, set))
-}
-
-/// The validated non-model config for a workspace and trust policy.
-pub(crate) fn load_prompt_at_policy(
-    cwd: Option<&Path>,
-    policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
-) -> Result<(Sources, PromptSetup), Fail> {
-    let sources = sources_at(cwd, policy, overrides)?;
-    let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    Ok((sources, setup))
 }
 
 /// The terminal settings a surface starts on, read once from a session's own

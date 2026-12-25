@@ -3,6 +3,12 @@ use std::fs;
 use serde_json::json;
 
 use super::*;
+use crate::trust::{ProjectTrust, TrustStore};
+
+/// The diagnosis alone. What it leaves in the sources is `review_tests`' to check.
+fn diagnose(sources: &Sources) -> ConfigDiagnosis {
+    super::diagnose(&mut sources.clone())
+}
 
 fn sources(dir: &Path) -> Sources {
     Sources::new(dir)
@@ -334,6 +340,25 @@ fn an_untrusted_root_can_be_told_to_ignore_every_project_key() {
     assert_eq!(diagnosis.skipped.len(), 1);
     let settings = diagnosis.settings.expect("settings");
     assert!(!settings.plugins.contains_key("hello"));
+}
+
+#[test]
+fn a_diagnosis_of_the_users_own_config_names_no_project_layer() {
+    for project in [
+        "{ not json",
+        r#"{"hello": {"mine": 1}, "model": {"default": "main/small"}}"#,
+    ] {
+        let (_dir, mut sources) = checkout(TWO_PROVIDERS, Some(project));
+        sources.project_config = ProjectConfigPolicy::UserOnly;
+
+        let diagnosis = diagnose(&sources);
+
+        let scopes: Vec<_> = diagnosis.layers.iter().map(|layer| layer.scope).collect();
+        assert_eq!(scopes, [ConfigScope::User]);
+        assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
+        assert!(diagnosis.skipped.is_empty(), "{:?}", diagnosis.skipped);
+        assert_eq!(diagnosis.model.expect("a model").id, "big");
+    }
 }
 
 #[test]

@@ -416,8 +416,9 @@ fn candidate(
     sources: &Sources,
     enabled: Option<&str>,
 ) -> std::result::Result<PluginSet, PluginError> {
-    let mut settings = crate::config::load_prompt_config(sources)
+    let mut settings = crate::config::LoadedConfig::read(sources)
         .expect("the config reads")
+        .prompt_setup()
         .plugins;
     if let Some(entry) = enabled.and_then(|id| settings.get_mut(id)) {
         entry.remove("disabled");

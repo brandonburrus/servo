@@ -114,7 +114,7 @@ impl Drop for Running {
 /// when a test is done with it.
 pub struct Terminal {
     servo: Box<dyn portable_pty::Child + Send + Sync>,
-    keys: Box<dyn Write + Send>,
+    keys: Arc<Mutex<Box<dyn Write + Send>>>,
     screen: Arc<Mutex<Screen>>,
     /// The terminal goes away with this.
     _master: Box<dyn portable_pty::MasterPty + Send>,
@@ -149,6 +149,8 @@ impl Terminal {
         let mut written = pair.master.try_clone_reader().expect("a reader");
         let screen = Arc::new(Mutex::new(Screen::new(cols.into(), rows.into())));
         let shown = Arc::clone(&screen);
+        let keys = Arc::new(Mutex::new(pair.master.take_writer().expect("a keyboard")));
+        let answering = Arc::clone(&keys);
         std::thread::spawn(move || {
             let (mut buffer, mut held) = ([0; 4096], Vec::new());
             while let Ok(read @ 1..) = written.read(&mut buffer) {
@@ -159,12 +161,18 @@ impl Terminal {
                     _ => held.len(),
                 };
                 let text: Vec<u8> = held.drain(..whole).collect();
-                locked(&shown).feed(&String::from_utf8_lossy(&text));
+                let text = String::from_utf8_lossy(&text);
+                // Every terminal says what it is when it is asked, and Servo reads no key
+                // until it has.
+                if text.contains("\u{1b}[?u") {
+                    let _ = locked(&answering).write_all(b"\x1b[?62c");
+                }
+                locked(&shown).feed(&text);
             }
         });
         Self {
             servo,
-            keys: pair.master.take_writer().expect("a keyboard"),
+            keys,
             screen,
             _master: pair.master,
         }
@@ -182,8 +190,12 @@ impl Terminal {
     ///
     /// If it never does. The message says what it shows.
     pub fn wait_for(&self, wanted: &str) {
+        self.wait_until(wanted, |screen| screen.text().contains(wanted));
+    }
+
+    fn wait_until(&self, wanted: &str, shown: impl Fn(&Screen) -> bool) {
         let give_up = Instant::now() + Duration::from_secs(20);
-        while !self.text().contains(wanted) {
+        while !shown(&locked(&self.screen)) {
             assert!(
                 Instant::now() < give_up,
                 "the screen never showed {wanted:?}:\n{}",
@@ -199,9 +211,22 @@ impl Terminal {
     ///
     /// If the terminal is gone.
     pub fn enter(&mut self, line: &str) {
-        self.keys
-            .write_all(format!("{line}\r").as_bytes())
-            .and_then(|()| self.keys.flush())
+        let mut keys = locked(&self.keys);
+        keys.write_all(format!("{line}\r").as_bytes())
+            .and_then(|()| keys.flush())
+            .expect("the terminal takes keys");
+    }
+
+    /// Send `keys` as they are, with no Enter after them.
+    ///
+    /// # Panics
+    ///
+    /// If the terminal is gone.
+    pub fn press(&mut self, keys: &str) {
+        let mut keyboard = locked(&self.keys);
+        keyboard
+            .write_all(keys.as_bytes())
+            .and_then(|()| keyboard.flush())
             .expect("the terminal takes keys");
     }
 
@@ -249,8 +274,8 @@ impl Drop for Terminal {
     }
 }
 
-fn locked(screen: &Mutex<Screen>) -> MutexGuard<'_, Screen> {
-    screen.lock().unwrap_or_else(PoisonError::into_inner)
+fn locked<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A home of its own and a project beside it. The home is the user's and Servo's both.
@@ -416,7 +441,7 @@ impl Workspace {
         Running(command.spawn().expect("servo starts"))
     }
 
-    /// `servo <args>` in a terminal, once it is ready for a person to type.
+    /// `servo <args>` in a terminal, once it has a session.
     ///
     /// # Panics
     ///
@@ -426,7 +451,7 @@ impl Workspace {
         let mut command = self.command(mock);
         command.args(args);
         let terminal = Terminal::start(&command);
-        terminal.wait_for("Shift+Enter Newline");
+        terminal.wait_until("a session", Screen::is_ready);
         terminal
     }
 

@@ -5,7 +5,9 @@ use servo_agent_sdk::{
     PermissionVerdict, QuestionId, StreamItem, ToolCallDelta, TransientPayload, TurnId, TurnReason,
 };
 
+use crate::app::permission::Stage;
 use crate::app::{Action, App, Block, SETTLE, WHEEL};
+use crate::held::Ahead;
 use crate::history::History;
 use crate::leaving::{Going, Leaving};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
@@ -28,9 +30,17 @@ pub(crate) fn press(app: &mut App, code: KeyCode) -> Action {
     app.key(KeyEvent::new(code, KeyModifiers::NONE))
 }
 
-/// The screen, drawn as the loop draws it: what the draw measured goes back to
-/// the app.
+/// The screen, drawn as the loop draws it, with nothing left for the reader to read
+/// after: a key pressed from here on was typed at what it shows.
 pub(crate) fn drawn(app: &mut App, width: u16, height: u16) -> String {
+    let screen = shown(app, width, height);
+    app.caught_up();
+    screen
+}
+
+/// The screen, drawn while keys may still be waiting to be read: what the draw
+/// measured goes back to the app.
+fn shown(app: &mut App, width: u16, height: u16) -> String {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -122,7 +132,7 @@ pub(crate) fn standing(asking: Asking) -> App {
 }
 
 pub(crate) fn settle(app: &mut App) {
-    app.permissions.front_mut().expect("a box").opened -= SETTLE;
+    app.permissions.front_mut().expect("a box").standing.stand();
 }
 
 fn resolve(id: &str, answer: PermissionAnswer) -> Action {
@@ -515,6 +525,7 @@ fn an_approval_comes_first_then_a_permission_then_an_owner_question() {
         multiple: false,
         allow_blank: false,
     }));
+    drawn(&mut app, 80, 24);
     type_in(&mut app, "servo");
     app.apply(Asking::push().event());
     drawn(&mut app, 80, 24);
@@ -706,7 +717,8 @@ fn a_question_from_a_job_closes_the_force_stop_pop_up() {
     app.set_background_jobs(1);
     press(&mut app, KeyCode::Esc);
     drawn(&mut app, 80, 24);
-    assert!(app.force_stop && app.force_stop_shown);
+    assert!(app.force_stop);
+    app.read_the_box();
     app.apply(
         Asking {
             call_id: None,
@@ -1036,6 +1048,7 @@ fn a_file_is_remembered_by_its_path_and_how_it_is_used() {
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);
+        drawn(&mut app, 200, 24);
         for _ in 0..path.chars().count() {
             press(&mut app, KeyCode::Backspace);
         }
@@ -1438,7 +1451,7 @@ fn a_guarded_rerun_does_not_offer_to_leave_the_sandbox() {
     assert!(screen.contains("Allow once: write /opt/out"), "{screen}");
     assert!(screen.contains("A deny rule covers"), "{screen}");
 
-    app.approval.as_mut().expect("a box").opened -= SETTLE;
+    app.approval.as_mut().expect("a box").standing.stand();
     press(&mut app, KeyCode::Up);
     assert_eq!(
         press(&mut app, KeyCode::Enter),
@@ -1467,10 +1480,99 @@ fn a_guarded_rerun_with_no_grant_leaves_only_deny() {
     app.apply(refused_by_the_sandbox(true, None));
     let screen = drawn(&mut app, 80, 24);
     assert!(screen.contains("› Deny"), "{screen}");
-    app.approval.as_mut().expect("a box").opened -= SETTLE;
+    app.approval.as_mut().expect("a box").standing.stand();
     press(&mut app, KeyCode::Down);
     assert_eq!(
         press(&mut app, KeyCode::Enter),
         Action::Resolve(ApprovalId::from("apr_1"), ApprovalDecision::Deny)
     );
+}
+
+fn marked(app: &App) -> (usize, Stage) {
+    let ask = app.permissions.front().expect("a question");
+    (ask.pick, ask.stage)
+}
+
+/// Keys are not read as they are typed, so one read before the reader has caught up with
+/// the box on screen was typed at what was there before, however long the box has been.
+#[test]
+fn a_key_typed_before_the_question_was_on_screen_marks_and_takes_nothing() {
+    let mut app = app();
+    app.apply(Asking::push().event());
+    press(&mut app, KeyCode::Down);
+    shown(&mut app, 80, 24);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Tab);
+    std::thread::sleep(SETTLE);
+    assert_eq!(press(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(marked(&app), (0, Stage::Answering));
+
+    app.caught_up();
+    press(&mut app, KeyCode::Down);
+    assert_eq!(marked(&app), (1, Stage::Answering));
+    settle(&mut app);
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        resolve("perm_1", PermissionAnswer::Once)
+    );
+}
+
+/// The globs are a box of their own: what was typed ahead of it neither changes one nor
+/// remembers it.
+#[test]
+fn the_globs_take_no_key_typed_before_they_were_on_screen() {
+    let mut app = standing(Asking::push());
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(press(&mut app, KeyCode::Enter), Action::None);
+    let glob = |app: &App| {
+        let ask = app.permissions.front().expect("a question");
+        ask.fields[0].input.text().to_owned()
+    };
+    let suggested = glob(&app);
+
+    press(&mut app, KeyCode::Char('*'));
+    app.paste("*");
+    std::thread::sleep(SETTLE);
+    assert_eq!(press(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(glob(&app), suggested);
+
+    drawn(&mut app, 80, 24);
+    press(&mut app, KeyCode::Char('*'));
+    assert_eq!(glob(&app), format!("{suggested}*"));
+}
+
+#[test]
+fn a_question_another_box_covered_takes_no_key_until_it_is_back_on_screen() {
+    let mut app = standing(Asking::push());
+    app.apply(refused_by_the_sandbox(false, None));
+    drawn(&mut app, 80, 24);
+    press(&mut app, KeyCode::Esc);
+
+    press(&mut app, KeyCode::Down);
+    assert_eq!(marked(&app), (0, Stage::Answering));
+    drawn(&mut app, 80, 24);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(marked(&app), (1, Stage::Answering));
+}
+
+/// A job can ask while lines are still waiting to be sent. Nothing goes past a box: a
+/// command among them could put a list of its own over the question, or leave the
+/// session that asks.
+#[test]
+fn a_held_line_waits_while_a_question_is_up() {
+    for line in ["/new", "!ls", "fix it"] {
+        let mut app = app();
+        app.waiting.bar(Ahead::Answer(None));
+        app.input.insert(line);
+        assert_eq!(press(&mut app, KeyCode::Enter), Action::None);
+        app.waiting.unbar();
+        app.apply(Asking::push().event());
+
+        assert_eq!(app.release(true), None, "{line}");
+        assert!(app.input.is_empty(), "{line} is not given back");
+
+        press(&mut app, KeyCode::Esc);
+        assert!(app.release(true).is_some(), "{line}");
+    }
 }

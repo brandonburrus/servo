@@ -12,7 +12,7 @@ use servo_agent_plugin_skills::{Audience, PLUGIN_ID, skill_command};
 use servo_agent_sdk::{CommandIo, Invocation};
 use tokio::io::AsyncWrite;
 
-use crate::app::{host_context, sources_for};
+use crate::app::{host_context, load_from, require_plugin, sources_for};
 use crate::args::{Access, Fail, SkillArgs};
 use crate::verbs::Verb;
 
@@ -34,7 +34,8 @@ pub(crate) fn run(
     overrides: &[ConfigOverride],
 ) -> Result<u8, Fail> {
     let sources = sources_for(verb.needs, overrides)?;
-    let (setup, _) = crate::app::load(verb, &sources)?;
+    let (sources, setup, set) = load_from(&sources, verb.needs.plugin_set()?)?;
+    require_plugin(&set, verb.plugin)?;
 
     let host = host_context(&sources);
     let config = plugin_config(&setup.plugins, PLUGIN_ID, &host);

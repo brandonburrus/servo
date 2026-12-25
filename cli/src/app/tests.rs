@@ -8,7 +8,8 @@ use servo_agent_sdk::{
 };
 
 use super::*;
-use servo_agent_core::resolve_key;
+use crate::checkouts::{Checkouts, has_project_skill};
+use servo_agent_core::{ProjectContent, TrustStore, resolve_key};
 
 fn prepare_from(
     sources: Sources,
@@ -373,7 +374,7 @@ fn every_plugin_set_a_session_or_an_administration_path_builds_is_handed_the_pri
     plugins::install("servo", vec![Arc::new(PriceSpy(Arc::clone(&seen)))]);
     let dir = tree(&[("home/config.json", PRICED_CONFIG)]);
     let sources = sources_in(dir.path(), ".");
-    let setup = load_prompt_config(&sources).expect("loads");
+    let setup = LoadedConfig::read(&sources).expect("loads").prompt_setup();
 
     prepare_from(sources.clone(), Some("openai/gpt-5"), None).expect("a session start");
     plugins::register(&setup.plugins, &setup.pricing, &sources, Load::Listing).expect("a listing");
@@ -1661,4 +1662,149 @@ fn a_config_that_broke_since_startup_fails_a_later_open() {
     let error = prepare_opening(None, None, &sources).expect_err("read again");
 
     assert!(error.message().contains("config"), "{}", error.message());
+}
+
+#[test]
+fn preparing_a_session_walks_each_checkout_once() {
+    let checkouts = Checkouts::trusted();
+    for (cwd, expected) in checkouts.each() {
+        let sources = checkouts.sources(&cwd);
+        let (walks, prepared) =
+            checkouts.walks(|| prepare_opening(None, None, &sources).expect("prepares"));
+
+        assert!(has_project_skill(&prepared.plugins), "{}", cwd.display());
+        assert_eq!(walks, expected, "{}", cwd.display());
+    }
+}
+
+/// Each reload prepares the session again from sources of its own, so none decides on what
+/// an earlier one found.
+#[test]
+fn a_reload_decides_on_the_project_as_it_then_is() {
+    let checkouts = Checkouts::trusted();
+    let sources = checkouts.sources(&checkouts.main());
+    prepare_opening(None, None, &sources).expect("a trusted project");
+
+    checkouts.edit_skill();
+
+    let refused = prepare_opening(None, None, &sources).expect_err("the project changed");
+    assert!(
+        refused.message().contains("not trusted"),
+        "{}",
+        refused.message()
+    );
+}
+
+#[test]
+fn a_plugin_listing_and_what_is_asked_after_it_walk_each_checkout_once() {
+    let checkouts = Checkouts::trusted();
+    for (cwd, expected) in checkouts.each() {
+        let sources = checkouts.sources(&cwd);
+        let (walks, host) = checkouts.walks(|| {
+            let (sources, _, plugins) = load_from(&sources, Load::Listing).expect("lists");
+            assert!(has_project_skill(&plugins), "{}", cwd.display());
+            host_context(&sources)
+        });
+
+        assert!(host.project_trusted(), "{}", cwd.display());
+        assert_eq!(walks, expected, "{}", cwd.display());
+    }
+}
+
+/// A surface is found before the project's trust is known, so the plugins that may have it
+/// are registered on nothing the project holds, trusted or not.
+#[test]
+fn plugins_registered_from_the_users_config_alone_walk_no_checkout() {
+    let checkouts = Checkouts::trusted();
+    for (cwd, _) in checkouts.each() {
+        let sources = checkouts
+            .sources(&cwd)
+            .with_project_config(ProjectConfigPolicy::UserOnly);
+        let (walks, plugins) = checkouts.walks(|| {
+            let loaded = LoadedConfig::read(&sources).expect("the user's config");
+            let settings = loaded.sandbox_setup().plugins;
+            plugins::register(
+                &settings,
+                &PriceTable::new(),
+                loaded.sources(),
+                Load::Listing,
+            )
+            .expect("the plugins register")
+        });
+
+        assert!(!has_project_skill(&plugins), "{}", cwd.display());
+        assert_eq!(walks, (0, 0), "{}", cwd.display());
+    }
+}
+
+#[test]
+fn a_verb_walks_the_project_once() {
+    let checkouts = Checkouts::trusted();
+    let sources = checkouts.sources(&checkouts.main());
+
+    let (walks, _) = checkouts.walks(|| load(verb_of(&["skill"]), &sources).expect("loads"));
+
+    assert_eq!(walks, (1, 0));
+}
+
+#[tokio::test]
+async fn an_inspected_prompt_walks_the_project_once() {
+    let checkouts = Checkouts::trusted();
+    let sources = checkouts.sources(&checkouts.main());
+    let before = checkouts.walked();
+
+    render_prompt_from(sources, plugins::builtins())
+        .await
+        .expect("the prompt renders");
+
+    assert_eq!(checkouts.walked().0 - before.0, 1);
+}
+
+/// A plugin that is told of an untrusted project says what it left out there, so a store
+/// that cannot be read still names the project, and one that cannot be read itself does not.
+#[test]
+fn trust_that_cannot_be_decided_is_no_trust() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let checkouts = Checkouts::trusted();
+    let sources = checkouts.sources(&checkouts.main());
+    let root = checkouts.main().canonicalize().expect("canonical");
+    let config = checkouts.main().join(".servo.json");
+    let mode = |mode| fs::set_permissions(&config, fs::Permissions::from_mode(mode)).expect("mode");
+
+    mode(0o000);
+    let (unreadable_walks, unreadable) = checkouts.walks(|| host_context(&sources));
+    mode(0o644);
+    fs::write(checkouts.store().path(), "{nope").expect("a damaged store");
+    let (damaged_walks, damaged) = checkouts.walks(|| host_context(&sources));
+
+    assert!(!unreadable.project_trusted());
+    assert_eq!(unreadable.project_root(), None);
+    assert_eq!(unreadable_walks, (1, 0));
+    assert!(!damaged.project_trusted());
+    assert_eq!(damaged.project_root(), Some(root.as_path()));
+    assert_eq!(damaged_walks, (1, 0));
+}
+
+/// A home directory too large to walk is a common place to start in, so failing there is
+/// not paid for twice.
+#[test]
+fn a_directory_that_cannot_be_walked_is_tried_once() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let checkouts = Checkouts::untrusted();
+    let plain = checkouts.main().parent().expect("a parent").join("plain");
+    fs::create_dir_all(plain.join("closed")).expect("directories");
+    let mode = |mode| {
+        fs::set_permissions(plain.join("closed"), fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    mode(0o000);
+
+    let (sources, _, _) =
+        load_from(&checkouts.sources(&plain), Load::Listing).expect("lists without a project");
+    let host = host_context(&sources);
+    mode(0o755);
+
+    assert_eq!(host.project_root(), None);
+    assert_eq!(servo_agent_core::project_walks(&plain), 1);
 }

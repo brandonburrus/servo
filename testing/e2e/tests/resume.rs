@@ -4,6 +4,7 @@
 #![cfg(unix)]
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use servo_agent_e2e::common::agents::{Terminal, Workspace, says};
@@ -312,12 +313,20 @@ fn a_first_message_waits_for_the_trust_question() {
     };
 
     let mut declined = ask();
-    declined.enter("\x1b[B");
+    declined.press("\x1b");
     declined.wait_to_end();
     assert!(mock.requests().is_empty(), "nothing was sent");
     assert!(work.logs().is_empty(), "and no session started");
 
     let mut trusted = ask();
+    // Nothing is marked at first, and a key sent before the question has stood a moment is
+    // ignored, so the arrow is pressed until the mark is up.
+    let give_up = Instant::now() + Duration::from_secs(20);
+    while !trusted.text().contains("\u{203a} Trust") {
+        assert!(Instant::now() < give_up, "{}", trusted.text());
+        trusted.press("\x1b[B");
+        std::thread::sleep(Duration::from_millis(700));
+    }
     trusted.enter("");
     trusted.wait_for("The parser is fixed.");
 }

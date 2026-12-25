@@ -86,9 +86,9 @@ pub use config::{
     RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
     TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
     diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
-    load_permissions_config, load_prompt_config, load_prompt_config_report, load_sandbox_config,
-    load_theme, load_tui_config, load_with, load_with_report, project_config_files,
-    refresh_models_dev, set_plugin_disabled,
+    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_theme,
+    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
+    set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
@@ -149,7 +149,9 @@ pub use telemetry::{
 };
 pub use title::NameRefusal;
 pub use tree::{Seat, Tree, Used};
+#[cfg(any(test, feature = "testing"))]
+pub use trust::project_walks;
 pub use trust::{
     ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, Standing, TRUST_FILE,
-    TRUST_VERSION, TrustError, TrustStore,
+    TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };

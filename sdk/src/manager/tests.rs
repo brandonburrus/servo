@@ -86,6 +86,23 @@ async fn a_manager_without_holders_knows_no_holder() {
     assert_eq!(manager.holder(&id).await.expect("holder"), None);
 }
 
+/// A frontend waits for this before it opens a session, so a manager with nothing to
+/// settle must let it go on.
+#[tokio::test]
+async fn a_manager_with_nothing_to_settle_is_ready_and_changes_nothing() {
+    let step = Bare.startup().await.expect("a step");
+
+    let StartupStep::Ready(answer) = step else {
+        panic!("it asked: {step:?}");
+    };
+    assert!(answer.proceed);
+    assert!(answer.warnings.is_empty());
+    assert!(answer.commands.is_none());
+    assert!(answer.prompt_adornments.is_none());
+    assert!(answer.statuses.is_none());
+    assert!(answer.presentation.is_none());
+}
+
 #[test]
 fn a_list_filter_starts_with_everything() {
     let filter = ListFilter::all();

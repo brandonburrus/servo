@@ -148,6 +148,7 @@ impl Manager {
 
     pub(super) fn keep_refresh(&self, refresh: JoinHandle<()>) {
         let mut refreshes = self
+            .inner
             .refreshes
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -159,6 +160,7 @@ impl Manager {
     pub(crate) async fn settle_refreshes(&self) {
         let refreshes = std::mem::take(
             &mut *self
+                .inner
                 .refreshes
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),

@@ -1,0 +1,337 @@
+//! What a command puts in front of the surface and waits for the person at: a list, an
+//! ask, a page, or the keybindings screen.
+//!
+//! The command runs beside the loop and reads no key. The loop gives a key to what is up,
+//! here, and the command hears what that came to through the channel it left. A channel
+//! that is dropped says that nobody answered, which is what a command hears as well when it
+//! asks after the surface was left.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+use tokio::sync::{mpsc, oneshot};
+
+use super::{App, Standing, WHEEL, notch};
+use crate::history::Walk;
+use crate::input::{Draft, Input};
+use crate::keybinds::{Editor, Outcome};
+use crate::keymap::{KeyAction, Keymap};
+use crate::pager::{Control, Pager};
+use crate::picker::Picker;
+
+pub(crate) struct Modal {
+    pub(crate) shown: Shown,
+    pub(super) standing: Standing,
+}
+
+pub(crate) enum Shown {
+    List {
+        picker: Picker,
+        heard: mpsc::UnboundedSender<Row>,
+    },
+    /// The field takes the answer, and what was being written there waits in `aside`.
+    Ask {
+        aside: Box<Aside>,
+        heard: oneshot::Sender<String>,
+    },
+    Page {
+        pager: Pager,
+        heard: oneshot::Sender<()>,
+    },
+    Keybinds {
+        editor: Box<Editor>,
+        /// A queued line opened it, under whatever the person is writing by now. It takes
+        /// their keys from the first arrow on.
+        typing: bool,
+        heard: oneshot::Sender<()>,
+    },
+}
+
+/// What the keys came to in a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Row {
+    /// It is marked now, which takes nothing.
+    Marked(usize),
+    Taken(usize),
+}
+
+/// The line the person is writing, and where they are in the history with it.
+#[derive(Default)]
+pub(crate) struct Aside {
+    input: Input,
+    walk: Walk,
+    unsent: Option<Draft>,
+}
+
+impl Shown {
+    /// Whether nothing waits for it any more, the command that put it up being gone.
+    fn abandoned(&self) -> bool {
+        match self {
+            Self::List { heard, .. } => heard.is_closed(),
+            Self::Ask { heard, .. } => heard.is_closed(),
+            Self::Page { heard, .. } | Self::Keybinds { heard, .. } => heard.is_closed(),
+        }
+    }
+}
+
+impl App {
+    /// Put `shown` up, in place of what was. With nobody there to answer it is dropped.
+    pub(crate) fn show_modal(&mut self, mut shown: Shown) {
+        if self.unattended {
+            return;
+        }
+        self.close_modal();
+        if let Shown::Ask { aside, .. } = &mut shown {
+            self.trade_field(aside);
+        }
+        self.modal = Some(Modal {
+            shown,
+            standing: Standing::default(),
+        });
+    }
+
+    /// Take down what is up, giving the field back to the line it was taken from.
+    fn close_modal(&mut self) -> Option<Shown> {
+        let mut shown = self.modal.take()?.shown;
+        if let Shown::Ask { aside, .. } = &mut shown {
+            self.trade_field(aside);
+        }
+        self.stand_leaving();
+        self.stand_permission();
+        Some(shown)
+    }
+
+    /// Take down what a command that is gone had up. Says whether there was anything.
+    pub(crate) fn close_abandoned(&mut self) -> bool {
+        let abandoned = self.modal.as_ref().is_some_and(|up| up.shown.abandoned());
+        if abandoned {
+            self.close_modal();
+        }
+        abandoned
+    }
+
+    /// Nobody is at the surface from now on, so nothing that is asked here is answered.
+    pub(crate) fn hang_up(&mut self) {
+        self.unattended = true;
+        self.close_modal();
+    }
+
+    /// The list, page or screen a command has up, for the view.
+    pub(crate) fn shown(&self) -> Option<&Shown> {
+        self.modal.as_ref().map(|up| &up.shown)
+    }
+
+    /// Whether a key read now was typed with the modal on screen, when one is up.
+    pub(super) fn modal_seen(&self) -> Option<bool> {
+        self.modal.as_ref().map(|up| up.standing.seen())
+    }
+
+    /// Do `act` as if no modal were up: for what was typed before it was there, and for
+    /// what comes back to a line that an ask took the field from.
+    pub(super) fn beneath_modal<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
+        let mut up = self.modal.take();
+        let mut aside = up.as_mut().and_then(|up| match &mut up.shown {
+            Shown::Ask { aside, .. } => Some(aside),
+            _ => None,
+        });
+        if let Some(aside) = &mut aside {
+            self.trade_field(aside);
+        }
+        let out = act(self);
+        if let Some(aside) = aside {
+            self.trade_field(aside);
+        }
+        self.modal = up;
+        out
+    }
+
+    fn trade_field(&mut self, aside: &mut Aside) {
+        std::mem::swap(&mut self.input, &mut aside.input);
+        std::mem::swap(&mut self.unsent, &mut aside.unsent);
+        let walk = std::mem::take(&mut aside.walk);
+        aside.walk = self.history.walk_on(walk);
+    }
+
+    /// The terminal has another height, which is what a list and the keybindings screen
+    /// scroll by.
+    pub(crate) fn resize_modal(&mut self, height: u16) {
+        match self.modal.as_mut().map(|up| &mut up.shown) {
+            Some(Shown::List { picker, .. }) => picker.resize(height),
+            Some(Shown::Keybinds { editor, .. }) => editor.resize(height),
+            Some(Shown::Ask { .. } | Shown::Page { .. }) | None => {}
+        }
+    }
+
+    pub(super) fn modal_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
+        let Some(up) = &mut self.modal else {
+            return;
+        };
+        match &mut up.shown {
+            Shown::List { picker, .. } if picker.typing => {
+                let settled = up.standing.settled();
+                match keymap.startup(key) {
+                    None => self.write_beneath(key),
+                    Some(KeyAction::PickerCancel) => self.list_key(KeyAction::PickerCancel),
+                    // It came up in the middle of a line, whose Enter must take nothing.
+                    Some(_) if !settled => {}
+                    Some(KeyAction::ApprovalNext) => self.list_key(KeyAction::PickerNext),
+                    Some(KeyAction::ApprovalPrevious) => self.list_key(KeyAction::PickerPrevious),
+                    Some(KeyAction::ApprovalChoose) => self.list_key(KeyAction::PickerChoose),
+                    Some(_) => {}
+                }
+            }
+            // Both keys take the row: a list is chosen from with either the hand on the
+            // arrows or the hand on the letters, and space is what a list reader already
+            // expects to take one.
+            Shown::List { .. } => match keymap.picker(key) {
+                // The rest of a line that was being written, or an Enter too many.
+                Some(KeyAction::PickerChoose) if !up.standing.settled() => {}
+                Some(action) => self.list_key(action),
+                None => {}
+            },
+            Shown::Ask { .. } => self.ask_key(keymap, key),
+            Shown::Page { pager, .. } => {
+                if pager.key(*key) != Control::Stay {
+                    self.close_read();
+                }
+            }
+            Shown::Keybinds { editor, typing, .. } => {
+                let settled = up.standing.settled();
+                match keymap.startup(key) {
+                    None if *typing => return self.write_beneath(key),
+                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
+                        *typing = false;
+                    }
+                    Some(KeyAction::PickerCancel) => {}
+                    Some(_) if *typing => return,
+                    _ => {}
+                }
+                if !settled && Editor::changes_a_row(key) {
+                    return;
+                }
+                match editor.key(key) {
+                    Outcome::Close => self.close_read(),
+                    // The screen that moved a key has already written the file, and what is
+                    // in force from the next keypress on is what it now says.
+                    Outcome::Changed(keymap) => self.keymap = keymap,
+                    Outcome::Stay => {}
+                }
+            }
+        }
+    }
+
+    fn list_key(&mut self, action: KeyAction) {
+        let Some(Shown::List { picker, heard }) = self.modal.as_mut().map(|up| &mut up.shown)
+        else {
+            return;
+        };
+        match action {
+            KeyAction::PickerCancel => {
+                self.close_modal();
+            }
+            KeyAction::PickerChoose => {
+                if let Some(row) = picker.picked() {
+                    let _ = heard.send(Row::Taken(row));
+                    self.close_modal();
+                }
+            }
+            KeyAction::PickerNext | KeyAction::PickerPrevious => {
+                picker.step(action == KeyAction::PickerNext);
+                if let Some(row) = picker.picked() {
+                    let _ = heard.send(Row::Marked(row));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Close what is read rather than answered, and say that the person did.
+    fn close_read(&mut self) {
+        if let Some(Shown::Page { heard, .. } | Shown::Keybinds { heard, .. }) = self.close_modal()
+        {
+            let _ = heard.send(());
+        }
+    }
+
+    fn ask_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
+        match keymap.focus(key) {
+            Some(KeyAction::Cancel | KeyAction::Interrupt) => {
+                self.drop_answer();
+                self.close_modal();
+            }
+            action if submits(action, key) => {
+                if !self.modal.as_ref().is_some_and(|up| up.standing.settled()) {
+                    return;
+                }
+                let answer = self.take_answer();
+                if let Some(Shown::Ask { heard, .. }) = self.close_modal() {
+                    let _ = heard.send(answer);
+                }
+            }
+            // Alt+Enter is not an answer, and the field would send it as a prompt.
+            Some(KeyAction::SubmitAlternate) => {}
+            // Every other key edits the answer the way it would edit a turn being typed:
+            // the field is one field.
+            _ => {
+                self.route(keymap, key);
+            }
+        }
+    }
+
+    pub(super) fn modal_paste(&mut self, text: &str) {
+        match self.modal.as_mut().map(|up| &mut up.shown) {
+            Some(Shown::Ask { .. }) => self.input.paste(text),
+            Some(Shown::List { picker, .. }) if picker.typing => self.input.paste(text),
+            Some(Shown::Keybinds { typing: true, .. }) => self.input.paste(text),
+            Some(Shown::Keybinds { editor, .. }) => editor.type_filter(text),
+            Some(Shown::List { .. } | Shown::Page { .. }) | None => {}
+        }
+    }
+
+    /// Give a notch to what is up, or `None` when it is the transcript's.
+    pub(super) fn modal_wheel(&mut self, event: &MouseEvent) -> Option<bool> {
+        let down = notch(event)?;
+        match self.modal.as_mut().map(|up| &mut up.shown)? {
+            Shown::Ask { .. } => None,
+            Shown::List { picker, .. } => {
+                // Under a line being written it takes the arrows and nothing else.
+                let moves = !picker.typing && picker.has_row(down);
+                if moves {
+                    self.list_key(match down {
+                        true => KeyAction::PickerNext,
+                        false => KeyAction::PickerPrevious,
+                    });
+                }
+                Some(moves)
+            }
+            Shown::Page { pager, .. } => {
+                pager.wheel(down, WHEEL);
+                Some(true)
+            }
+            Shown::Keybinds { editor, .. } => {
+                editor.wheel(down);
+                Some(true)
+            }
+        }
+    }
+}
+
+/// Whether a key, which the keymap resolved to `action`, submits an answer.
+///
+/// The key that sends a prompt sends an answer, and so does the alternate submit:
+/// a modified Enter is how a prompt that takes more than a line says one, and the
+/// prompt a turn is typed in inserts a newline on shift-enter, so the answer gets
+/// the same key and only a plain (or ctrl-) Enter ends it. An alt-enter is neither:
+/// it is not a newline in the prompt, and an ask lets it do nothing. The
+/// exception is that one chord, not every key with Alt in it: an alternate submit
+/// moved to `Alt+S` sends the answer.
+pub(crate) fn submits(action: Option<KeyAction>, key: &KeyEvent) -> bool {
+    match action {
+        Some(KeyAction::Submit) => true,
+        Some(KeyAction::SubmitAlternate) => {
+            !(key.code == KeyCode::Enter && key.modifiers.contains(KeyModifiers::ALT))
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;
