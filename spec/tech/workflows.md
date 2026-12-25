@@ -298,11 +298,14 @@ Before its first step a run needs a prepared folder: a copy of the workflow in
 - **`setup` runs when a workflow is first started**, not when Servo starts. It works in a new folder that only its own
   sandbox can write, and Servo moves that into the cache once `setup` succeeded and the workflow's files are still what the
   digest says. What it builds is therefore never written to the project, where it would change what was trusted.
+- **`servo workflow setup <name>` does it ahead of time**, so the first start does not wait for a build. It has the sandbox and rules that a session
+  would have. What they would ask about is asked in the terminal, and refused without one.
 - **It has 30 minutes.** When it fails, no step runs, the run has failed, and the coordinator gets the end of its output.
 - **It has no more network than any command.** One that downloads packages is refused by the sandbox, and the owner is asked
   as for any [refused command](executors.md#escalation-on-denial).
 - **Commands cannot change a prepared folder**, because the sandbox closes Servo's home to writes.
 - **A workflow that `uses` another** has it prepared too, from its own files.
+- **Two that prepare the same folder at once** do it once: the second waits for the first.
 - **Servo reads and copies the files of a workflow through the session's sandbox**, so a folder can bring in nothing that the
   session's own commands could not read.
 
@@ -312,7 +315,7 @@ Before its first step a run needs a prepared folder: a copy of the workflow in
 |---|---|
 | `workflow check`, and first at every start and change | Settings, types, and names; that each `{{...}}` and condition names something that can exist by then; that each script, link, agent, skill, and sub-workflow is there; that no workflow leads back to itself; the depth. At a start, the inputs too |
 | When a step is to start | That its inputs have the right types |
-| When a step hands back results, and when `next` answers | Each value against its type |
+| When a step runs `workflow finish`, and when `next` answers | Each value against its type |
 
 Every error names the file, the line, and the step, and all of them are printed at once.
 
@@ -363,7 +366,7 @@ workflow start  <name | folder> [input=value]...
 workflow show   [<step>] [--json]     the steps and their state, or one step in full
 workflow change                       apply what was edited in the run's folder
 workflow redo   <step>                run a failed step again
-workflow output <step> name=value...  give a failed step's results by hand
+workflow finish <step> name=value...  give a failed step's results by hand
 workflow skip   <step>                go on without a step
 workflow resume                       go on after a restart or a limit
 workflow stop
@@ -404,27 +407,42 @@ hint: a session runs one workflow at a time; stop it with `workflow stop`, or st
 
 ### For a step
 
-A step with `outputs` has one verb:
+A step with `outputs` hands them back with one command, which ends its part:
 
 ```
-workflow output serious=1 findings="search.rs:40 builds SQL from input" findings="no test for it"
-workflow output report=- < report.md
+workflow finish serious=1 findings="search.rs:40 builds SQL from input" findings="no test for it"
+workflow finish report=- < report.md
 ```
 
-- **A value is checked at once.** One of the wrong type is refused with the reason, and the agent can correct it in the same
-  turn. A list is given by repeating its name, and `-` reads one value from standard input.
-- **Later calls replace a value, until the step has finished.** After that the command is refused, whatever is sent to the agent.
-- **A step that ends without all of them** is told once what is missing. If it ends again without them, it has failed.
+**It is told so at the top of its system prompt**, above everything else, Servo's own base prompt included:
+
+```
+You are the step Security of the workflow build-feature. When your work is done, run
+
+  workflow finish serious=<number> findings=<text> findings=<text>...
+
+with your results. Only they reach the other steps. If the command is refused, correct what it names and run it again. Your step
+has failed if you end your turn without a call that succeeded.
+```
+
+- **One call gives every result**, and is taken whole or not at all. A list is given by repeating its name, and `-` reads one value
+  from standard input.
+- **The agent hears at once what is wrong**: each result that is missing, unknown, or of the wrong type, and a file that is not
+  there, in one answer with exit code `2`. It corrects that and calls again in the same turn, as often as it needs.
+- **Servo never sends it back to try again.** Its turn is its chance. When the turn ends and its last call was refused, or there
+  was none, the step has failed and the [coordinator decides](#when-a-step-fails).
+- **The step has finished when the turn ends** after a call that succeeded. Until then a later call replaces the results. After that
+  the command is refused, whatever is sent to the agent.
 - **It always has the command**, also when its definition names the commands it may use and leaves this one out.
 
-What it is told, after its definition and before its task:
+```
+$ workflow finish serious=two findings="no test for it"
+error: serious has to be a number, not "two"
+hint: nothing was handed back; run it again with every result
+```
 
-```
-You are the step Security of the workflow build-feature. Before you finish, hand back these results with
-`workflow output name=value`. Only they reach the other steps.
-- serious (number)
-- findings (list): one `findings=...` for each entry
-```
+The block is the same for each time that a step is started, so those share the provider's prompt cache. Two different steps do not share
+it, because their prompts differ from the first line.
 
 A step without `outputs`, and every other agent, does not have the command. A helper that a step starts is an ordinary agent.
 
@@ -445,15 +463,18 @@ prints it for a model that is about to write one.
 
 ## When a step fails
 
-A step fails when its agent fails, is stopped, or reaches a limit; when a command exits with anything but `0` and nothing reads its `passed`; when
-results are missing; when a loop runs out; or when a `next` script goes wrong.
+A step fails when its agent fails, is stopped, or reaches a limit; when its turn ends without a `workflow finish` that succeeded; when a command exits with anything but `0` and nothing reads its `passed`; when
+a loop runs out; or when a `next` script goes wrong.
 
 - **What needs the step waits, and the rest goes on.** In a [dynamic group](#dynamic-groups) nothing waits, because the script decides.
 - **The coordinator is told**, in the two parts that an [agent's result](subagents.md#results) has: what Servo knows, then the words
-  of the step or its output as data. Failures that are ready together arrive together.
-- **It can repair the run in four ways**: `redo`, `output`, `skip`, or `stop`. It can also change the workflow first, or continue the
-  step's own session with `agent send`, which finishes the step if the results are then all there.
-- **An `ask` step takes no `output`**, so the coordinator does not answer for the owner.
+  of the step or its output as data. For a step that did not hand back its results, Servo says what its last `workflow finish` was refused for,
+  or that there was none. Failures that are ready together arrive together.
+- **It can look into what went wrong**: `workflow show <step>` prints the inputs, the task, and what a command or script printed, and `agent
+  transcript` everything that the agent did.
+- **It can repair the run in four ways**: `redo`, `finish` with the results given by hand, `skip`, or `stop`. It can also change the workflow first, or
+  continue the step's own session with `agent send`, and the step has finished if a `workflow finish` then succeeds.
+- **An `ask` step cannot be finished by hand**, so the coordinator does not answer for the owner.
 - **With nobody there**, as in `servo run`, a run that cannot go on ends as failed once the coordinator's turn ends without a repair.
   With an owner, it waits.
 
@@ -509,6 +530,7 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 | `servo workflow [ls] [--json]` | The workflows a session here could start: `NAME`, `SCOPE`, `INPUTS`, and `PATH`, then those shadowed by another, broken, or held back until the project is trusted |
 | `servo workflow show <name> [--json]` | Its steps as an outline, with inputs, what it uses, and its limits |
 | `servo workflow check <name\|folder> [--json]` | The check, which runs nothing. Exits `1` with every error when there are any |
+| `servo workflow setup <name>` | [Prepare](#preparing) the workflow and those it `uses` ahead of the first start, printing what `setup` prints. When it is prepared, that is said and nothing runs. Exits `1` when it fails. Refused under `SERVO_BASH`, and in a project that is not trusted |
 | `servo workflow add <name> [--global]` | Make the folder with a small example, and open it in `$VISUAL` or `$EDITOR`. Refused under `SERVO_BASH` |
 | `servo run --workflow <name> [--input name=value]...` | A headless session that starts the workflow, waits for it, and ends with the coordinator's answer |
 
@@ -580,7 +602,7 @@ Names and signatures go to the owner before they are built.
 |---|---|
 | A job that a plugin runs | A kind `workflow` beside commands and agents, with an ID, a stop at the session's end, and an end that is delivered as an agent's is. It keeps a headless run going. A plugin has nothing that outlives a command today |
 | An agent that answers to a plugin | Every ending goes to the run and none to the parent, recorded so that it holds after a restart. Today `awaited` covers only the first ending |
-| A link from an agent to the run it is a step of | Each child has plugin instances of its own, so a step's `workflow output` has no way to the run today |
+| A link from an agent to the run it is a step of | Each child has plugin instances of its own, so a step's `workflow finish` has no way to the run today |
 | Files and images in a child's task | A task is only text today, and the folder that a file goes to does not exist before the child starts |
 | Background commands | Standard input, standard output apart from standard error, and no socket or token, for `BackgroundProcesses` |
 | Copying a file or folder through a session's sandbox | For workflows, results, and `save`. The CLI has it for agents' worktrees |
@@ -631,7 +653,8 @@ End-to-end tests with a scripted model are the acceptance test for `F58`.
 | One at a time | A second start refused while running, blocked, limited, and interrupted; allowed after each end; two workflows in one |
 | Repairs | Each of the four, a change that has a mistake, a change during a loop, an `ask` step |
 | Levels | A sub-workflow, a used one with its own, a fourth level; a circle of one, two, and three workflows, one that a change would make, and `servo run --workflow` from a step and a command |
-| Preparing | A first start, a second, a changed script, a new Servo, a `setup` that fails or needs the network |
+| Preparing | A first start, a second, a changed script, a new Servo, a `setup` that fails or needs the network; `servo workflow setup` before a start, twice, without a terminal, and beside a session that prepares the same |
+| Finishing | Every result at once; one missing, unknown, and wrong; corrected in the same turn; a turn that ends after a refused call and after none; a second call that replaces, and one that is refused after a good one |
 | Trust | Each kind of file changed, a workflow of an untrusted project, a saved one |
 | Recovery | Killed with steps running, waiting, and undelivered; resumed; the prepared folder gone |
 | Worktrees | A group's, over rounds and for each entry; a read-only first step; nothing changed; a restart in the middle |

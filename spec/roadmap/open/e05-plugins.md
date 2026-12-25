@@ -35,11 +35,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F58 — Dynamic workflows** (M20) (P3) (after `F5`, `F6`, `F36`, `F54`, `F38`) ([ADR-0098](../../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [spec](../../tech/workflows.md))
   - [ ] **S802** — Read a workflow folder and check all of it, with `workflow list|check|guide`, `servo workflow ls|show|check|add`, the prompt block, and trust that covers every file in it.
   - [ ] **S156** — Run agent and command steps in order, together, for each entry, and only if a condition holds, one run at a time in a session, with every start and end in the log.
-  - [ ] **S803** — Hand typed results on with `workflow output`, checked when they are given, and insert them as data in a task and as one argument in a command.
+  - [ ] **S803** — Hand typed results on with `workflow finish`, checked when the agent runs it, and insert them as data in a task and as one argument in a command.
   - [ ] **S804** — Repeat a group until a condition holds, and ask the owner with a step.
   - [ ] **S805** — Grow a group from what a `next` command answers, with the `servo_workflow` helper for Python.
   - [ ] **S806** — Run sub-workflows, and agents, skills, and workflows from outside the folder, to the depth of three.
-  - [ ] **S807** — Prepare a workflow with `setup` once for each content and Servo version.
+  - [ ] **S807** — Prepare a workflow with `setup` once for each content and Servo version, at the first start or ahead of it with `servo workflow setup`.
   - [ ] **S157** — Tell the coordinator what failed, and let it redo, give, or skip a step, change what has not started, save, and stop, without widening session permissions.
   - [ ] **S808** — Go on after a restart with `workflow resume`, with finished steps kept.
   - [ ] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, and print the graph as JSON.
