@@ -3,6 +3,8 @@
 
 #[path = "queue/names.rs"]
 mod names;
+#[path = "queue/skills.rs"]
+mod skills;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -19,8 +21,8 @@ use servo_agent_core::{
 use servo_agent_sdk::{
     Attachment, BoxStream, ContentPart, EndReason, Error, Event, EventPayload, Input, ModelDelta,
     ModelRequest, PromptEnv, Provider, QueueId, RegisteredHook, Result, SessionCtx, SessionHandle,
-    Standing, TurnReason, TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer,
-    UserMessageHook, UserMessageInput, WatchFrom, WireRequest,
+    SlashCommandEntry, Standing, TurnReason, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    UserMessageAnswer, UserMessageHook, UserMessageInput, WatchFrom, WireRequest,
 };
 use servo_agent_testkit::{
     DyingSink, FakeSession, MemoryBlobs, RecordingSink, Script, ScriptedProvider,
@@ -133,6 +135,7 @@ struct Disk {
     /// What the session's sandbox keeps from commands.
     protected: Vec<PathBuf>,
     redaction: RedactionBoundary,
+    commands: Vec<Arc<SlashCommandEntry>>,
 }
 
 impl Disk {
@@ -190,6 +193,7 @@ impl Disk {
             Session::resume(settings, prompt, provider, shell, emitter, &stored, found)
         };
         session.set_redaction(self.redaction.clone());
+        session.set_slash_commands(self.commands.clone());
         let hosted = Arc::new(FakeSession::new(servo_agent_core::fold));
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
         Opened {

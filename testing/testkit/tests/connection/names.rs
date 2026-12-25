@@ -1,7 +1,7 @@
 //! The names a person typed in a message, read by the host for a client that only says
 //! where they are.
 
-use servo_agent_sdk::mention_block;
+use servo_agent_sdk::{SlashCommandOptions, mention_block};
 
 use super::*;
 
@@ -17,7 +17,9 @@ fn said(events: &[Event]) -> Vec<String> {
             servo_agent_sdk::ContentPart::Text { text } => Some(text.clone()),
             _ => None,
         }),
-        EventPayload::Warning { code, message, .. } if code == "mention_unread" => {
+        EventPayload::Warning { code, message, .. }
+            if ["mention_unread", "skill_not_loaded"].contains(&code.as_str()) =>
+        {
             Some(format!("warned: {message}"))
         }
         _ => None,
@@ -39,6 +41,74 @@ async fn the_host_reads_the_files_a_client_names() {
     let gone =
         "warned: @gone.txt was sent as typed: there is no such file in this workspace".to_owned();
     assert_eq!(said(&surface.turn().await), [read, gone]);
+}
+
+/// `/review`, which has `<review>` for the model, or which is broken.
+struct Review {
+    broken: bool,
+}
+
+#[async_trait]
+impl SlashCommand for Review {
+    fn name(&self) -> &str {
+        "review"
+    }
+
+    fn summary(&self) -> &str {
+        "Reviews"
+    }
+
+    async fn run(
+        &self,
+        _: &str,
+        services: &dyn FrontendServices,
+        _: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        match self.broken {
+            true => Err(Error::Invalid("the file is gone".to_owned())),
+            false => services.submit("<review>".to_owned()),
+        }
+    }
+}
+
+fn reviewing(broken: bool) -> Host {
+    let options = SlashCommandOptions::default().with_kind("Skill");
+    let review = SlashCommandEntry::new(Arc::new(Review { broken }), options);
+    Host::with(Contributed {
+        commands: vec![Arc::new(review)],
+        ..Contributed::default()
+    })
+}
+
+#[tokio::test]
+async fn the_host_loads_the_skills_a_client_names() {
+    let host = reviewing(false);
+    let mut surface = host.join().await;
+    surface.open().await;
+    let sent = SendInput::new("do a /review").with_expand(one(5..12));
+    surface.client.call(sent).await.expect("it is taken");
+    host.model.say(0, "done").await;
+    assert_eq!(
+        said(&surface.turn().await),
+        ["<review>\n\nARGUMENTS: do a /review"]
+    );
+}
+
+/// The client that sent it is told at once of a skill there is not, and by the events of
+/// one that has nothing to say.
+#[tokio::test]
+async fn a_client_hears_of_a_skill_that_cannot_be_loaded() {
+    let host = reviewing(true);
+    let mut surface = host.join().await;
+    surface.open().await;
+    let sent = SendInput::new("do a /revue").with_expand(one(5..11));
+    let refused = surface.client.call(sent).await.expect_err("it is no skill");
+    assert_eq!(refused.message(), "there is no /revue skill");
+    let sent = SendInput::new("do a /review").with_expand(one(5..12));
+    surface.client.call(sent).await.expect("it is taken");
+    let warned = "warned: the message was not sent, because /review could not be loaded: \
+                  the file is gone";
+    assert_eq!(said(&surface.turn().await), [warned]);
 }
 
 /// A script marks no names, so its text is only text.

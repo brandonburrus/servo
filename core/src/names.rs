@@ -1,15 +1,18 @@
 //! The names a person typed in a message, read for the model.
 //!
 //! What sends a message says where in its text the person typed a name
-//! ([`Input::expand`](servo_agent_sdk::Input::expand)): `@` and the path of a file. The
-//! session reads those when the turn that carries the message starts, and the text that
-//! is recorded is the message as typed with each file it named after it, so everything
-//! downstream (the log, the redaction pass, the title, a resume) sees one ordinary
-//! message. Nothing here looks for a name: a message that a program wrote, and text that
-//! was pasted, name nothing whatever they hold, and nothing a model writes is read.
+//! ([`Input::expand`](servo_agent_sdk::Input::expand)): `@` and the path of a file, or
+//! `/` and a skill. The session reads those when the turn that carries the message
+//! starts, and the text that is recorded is the message as typed with each file it named
+//! after it, or what its skills have for the model with the message as their arguments,
+//! so everything downstream (the log, the redaction pass, the title, a resume) sees one
+//! ordinary message. Nothing here looks for a name: a message that a program wrote, and
+//! text that was pasted, name nothing whatever they hold, and nothing a model writes is
+//! read.
 //!
 //! A file that cannot be read does not stop the message. It is sent as the words it was,
-//! and the reason is told beside it.
+//! and the reason is told beside it. A skill that cannot be loaded does stop it: the
+//! message asks for what the skill says, and would ask for something else without it.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -17,8 +20,10 @@ use std::path::{Path, PathBuf};
 use servo_agent_sdk::{Error, Result, Warning, mention_block};
 
 mod files;
+mod skills;
 
 use files::Refused;
+pub(crate) use skills::Skills;
 
 /// The most all the files of one message may be, in bytes, so that one naming many
 /// files cannot add up to what no single file is allowed to.
@@ -57,6 +62,18 @@ impl Read {
     }
 }
 
+/// The skill a name calls for, if it is `/` and a word.
+fn skill(written: &str) -> Option<&str> {
+    let word = written.strip_prefix('/')?;
+    (!word.is_empty() && !word.contains(char::is_whitespace)).then_some(word)
+}
+
+/// The skills `expand` names in `text`, in the order they come in it.
+pub(crate) fn skills<'a>(text: &'a str, expand: &[Range<usize>]) -> Vec<&'a str> {
+    let written = expand.iter().filter_map(|range| text.get(range.clone()));
+    written.filter_map(skill).collect()
+}
+
 /// A name of a file as it was typed, with the paths it may mean, most likely first: as
 /// written, and with the punctuation a sentence puts after a word taken off it.
 struct Name<'a> {
@@ -90,13 +107,18 @@ impl<'a> Name<'a> {
     }
 }
 
+/// Whether `range` holds a name in `text`, of a file or of a skill.
+fn holds_name(text: &str, range: &Range<usize>) -> bool {
+    Name::at(text, range).is_some() || text.get(range.clone()).and_then(skill).is_some()
+}
+
 /// Refuse `expand` unless each of its ranges holds a name in `text`, in the order they
-/// come in it. What sent it may be another process, so nothing about it is taken for
-/// granted.
-pub(crate) fn check(text: &str, expand: &[Range<usize>]) -> Result<()> {
+/// come in it, and each skill it names is one of `known`. What sent it may be another
+/// process, so nothing about it is taken for granted.
+pub(crate) fn check(text: &str, expand: &[Range<usize>], known: &Skills) -> Result<()> {
     let mut end = 0;
     for range in expand {
-        if Name::at(text, range).is_none() {
+        if !holds_name(text, range) {
             return Err(Error::Invalid(format!(
                 "bytes {} to {} of the message hold no name to read",
                 range.start, range.end
@@ -110,14 +132,20 @@ pub(crate) fn check(text: &str, expand: &[Range<usize>]) -> Result<()> {
         }
         end = range.end;
     }
-    Ok(())
+    match skills(text, expand)
+        .into_iter()
+        .find(|name| known.find(name).is_none())
+    {
+        Some(name) => Err(Error::Invalid(format!("there is no /{name} skill"))),
+        None => Ok(()),
+    }
 }
 
-/// Those of `expand` that [`check`] would take, for a text that was read from a log.
+/// Those of `expand` that hold a name, for a text that was read from a log.
 pub(crate) fn held(text: &str, expand: Vec<Range<usize>>) -> Vec<Range<usize>> {
     let mut end = 0;
     let names = expand.into_iter().filter(|range| {
-        let kept = range.start >= end && Name::at(text, range).is_some();
+        let kept = range.start >= end && holds_name(text, range);
         if kept {
             end = range.end;
         }
@@ -149,9 +177,14 @@ pub(crate) fn moved(text: &str, changed: &str, expand: &[Range<usize>]) -> Vec<R
     found.collect()
 }
 
-/// `text` with the files `expand` names after it, and what to say about the ones that
-/// cannot be read. This waits for the disk.
-pub(crate) fn read(mut text: String, expand: &[Range<usize>], folder: &Folder) -> Read {
+/// `text` with what `skills` have for the model before it, the files `expand` names after
+/// it, and what to say about the ones that cannot be read. This waits for the disk.
+pub(crate) fn read(
+    text: String,
+    skills: &[String],
+    expand: &[Range<usize>],
+    folder: &Folder,
+) -> Read {
     let root = folder.root.canonicalize().ok();
     let protected: Vec<PathBuf> = folder
         .protected
@@ -176,6 +209,10 @@ pub(crate) fn read(mut text: String, expand: &[Range<usize>], folder: &Folder) -
             Err(why) => unread.push(&name, &why),
         }
     }
+    let mut text = match skills {
+        [] => text,
+        skills => format!("{}\n\nARGUMENTS: {}", skills.join("\n\n"), text.trim()),
+    };
     text.push_str(&blocks);
     Read {
         text,

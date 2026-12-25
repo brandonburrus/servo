@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Context, Poll, Waker, ready};
 
 use async_trait::async_trait;
@@ -380,6 +380,7 @@ pub(crate) fn launch(
     let approvals = session.approvals();
     let permissions = session.permissions();
     let aside = session.aside_seed();
+    let skills = session.skills();
     let published = session.shared_context().unwrap_or_default();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
@@ -426,6 +427,7 @@ pub(crate) fn launch(
         approvals,
         permissions,
         aside,
+        skills: skills.clone(),
         published,
         hosted,
         calls,
@@ -434,6 +436,8 @@ pub(crate) fn launch(
         idle,
         watch,
     });
+    let driven: Weak<Driven> = Arc::downgrade(&driver_handle);
+    skills.load_for(driven);
     let started = Started {
         session: driver_handle.clone(),
         closer,
@@ -470,6 +474,8 @@ struct Driven {
     /// children but cannot drive.
     hosted: Arc<dyn SessionOps>,
     /// What the session publishes for a reader that cannot ask it.
+    /// The skills a message may name.
+    skills: names::Skills,
     published: SharedContext,
     calls: mpsc::UnboundedSender<Call>,
     /// What waits to be read, for a message to be taken back from.
@@ -584,7 +590,7 @@ impl Driven {
     /// transcript.
     async fn accept(&self, mut input: Input) -> Result<Accepted> {
         input.expand.sort_unstable_by_key(|range| range.start);
-        names::check(&input.text, &input.expand)?;
+        names::check(&input.text, &input.expand, &self.skills)?;
         let mut message = Accepted::from_owner(input);
         let attachments = &message.input.attachments;
         if attachments.is_empty() {

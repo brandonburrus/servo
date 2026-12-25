@@ -103,7 +103,7 @@ pub enum Withdrawal {
     Taken,
     /// Somebody dropped it.
     Dropped,
-    /// A hook refused it.
+    /// A hook refused it, or a skill it names could not be loaded.
     Refused,
     /// Its turn was interrupted before the message was sent.
     Interrupted,

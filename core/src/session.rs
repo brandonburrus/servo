@@ -20,8 +20,8 @@ use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
     EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput,
     ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
-    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput,
-    ToolBeforeInput, TurnStartInput, UserMessageInput,
+    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, SlashCommandEntry,
+    ToolAfterInput, ToolBeforeInput, TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
@@ -321,7 +321,7 @@ pub struct SessionRefresh {
     /// A dispatcher to adopt when the session had none and now hosts commands.
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
-    pub slash_commands: Vec<Arc<servo_agent_sdk::SlashCommandEntry>>,
+    pub slash_commands: Vec<Arc<SlashCommandEntry>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -786,6 +786,8 @@ pub struct Session {
     /// The host boundary that scrubs secrets before anything is stored, shown,
     /// or sent to the model. Inert until a caller installs one.
     redaction: RedactionBoundary,
+    /// The skills a message may name. Empty until a caller installs some.
+    skills: names::Skills,
     /// The record that names this session, and the latch that says it is written.
     ///
     /// Shared with the handle a command spawns children through, because a child
@@ -948,6 +950,7 @@ impl Session {
             call_clocks: Arc::default(),
             owner_questions: false,
             redaction: RedactionBoundary::default(),
+            skills: names::Skills::default(),
             settings,
             prompt,
             prompt_sha256,
@@ -1978,6 +1981,17 @@ impl Session {
         self.publish_aside();
     }
 
+    /// Install the slash commands of the host, so that a message can name the skills among
+    /// them. A reload replaces them.
+    pub fn set_slash_commands(&mut self, commands: Vec<Arc<SlashCommandEntry>>) {
+        self.skills.replace(commands);
+    }
+
+    /// The skills a message may name, shared with the handles that take messages.
+    pub(crate) fn skills(&self) -> names::Skills {
+        self.skills.clone()
+    }
+
     /// Background job logs are redacted as they are written, so the service
     /// holds the session's boundary too.
     fn redact_job_logs(&self) {
@@ -2154,6 +2168,7 @@ impl Session {
         }
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
+        self.skills.replace(refresh.slash_commands);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
         self.identity.seal(self.identity_records());
@@ -2688,8 +2703,9 @@ impl Session {
         });
     }
 
-    /// Read what the names at `expand` hold into `text`, or nothing when the turn was
-    /// cancelled meanwhile.
+    /// Read what the names at `expand` hold into `text`, or say why the message cannot be
+    /// sent: a skill it names cannot be loaded. `None` when the turn was cancelled
+    /// meanwhile.
     ///
     /// Once the provider is prepared, because what is read is recorded, and redaction may
     /// know its key only then. Before the `user_message` hooks, because they decide about
@@ -2699,10 +2715,15 @@ impl Session {
         text: String,
         expand: Vec<Range<usize>>,
         cancel: &CancellationToken,
-    ) -> Option<names::Read> {
+    ) -> Option<Result<names::Read, Warning>> {
         if expand.is_empty() {
-            return Some(names::Read::unnamed(text));
+            return Some(Ok(names::Read::unnamed(text)));
         }
+        let named = names::skills(&text, &expand);
+        let loaded = match self.skills.load(&named, cancel).await? {
+            Ok(loaded) => loaded,
+            Err(unsent) => return Some(Err(unsent)),
+        };
         let folder = names::Folder {
             root: PathBuf::from(&self.settings.cwd),
             protected: self.shell.posture().protected_paths,
@@ -2710,23 +2731,35 @@ impl Session {
         tokio::select! {
             biased;
             () = cancel.cancelled() => None,
-            read = blocking(move || Ok(names::read(text, &expand, &folder))) => read.ok(),
+            read = blocking(move || Ok(names::read(text, &loaded, &expand, &folder))) => {
+                read.ok().map(Ok)
+            }
         }
     }
 
     /// Say what a message that was just recorded does not carry though it names it.
     fn warn_unread(&self, unread: Option<Warning>) {
-        let Some(mut unread) = unread else {
-            return;
-        };
+        if let Some(unread) = unread {
+            self.warn_of_names("mention_unread", unread);
+        }
+    }
+
+    fn warn_of_names(&self, code: &str, mut warning: Warning) {
         if let Some(pass) = self.redaction.pass() {
-            pass.text(&mut unread.message);
+            pass.text(&mut warning.message);
         }
         self.emitter.commit(CommittedPayload::Warning {
-            code: "mention_unread".to_owned(),
-            message: unread.message,
-            hint: Some(unread.hint),
+            code: code.to_owned(),
+            message: warning.message,
+            hint: Some(warning.hint),
         });
+    }
+
+    /// Take back a message that names a skill which cannot be loaded, and say so. The log
+    /// has no message of it, as when a `user_message` hook refuses one.
+    fn refuse_unloaded(&self, queue_id: Option<&QueueId>, why: Warning) {
+        self.withdraw(queue_id, Withdrawal::Refused);
+        self.warn_of_names("skill_not_loaded", why);
     }
 
     /// Ask the `session.start` hooks, once, before the first turn.
@@ -3262,10 +3295,20 @@ impl Session {
         {
             // An interrupt while it is read leaves it as it was typed, for the turn that
             // the task driving the session makes of it.
-            let Some(names::Read { mut text, warning }) =
-                self.read_names(text, expand, cancel).await
-            else {
+            let Some(read) = self.read_names(text, expand, cancel).await else {
                 break;
+            };
+            let names::Read { mut text, warning } = match read {
+                Ok(read) => read,
+                Err(unsent) => {
+                    if let Some(message) = self.turn.steering.read(queue_id.as_ref()) {
+                        self.refuse_unloaded(message.queue_id.as_ref(), unsent);
+                        self.emitter.commit(CommittedPayload::SteerRefused {
+                            turn_id: turn_id.clone(),
+                        });
+                    }
+                    continue;
+                }
             };
             let mut refused = None;
             if self.hooks.has(HookPoint::UserMessage) {
@@ -3379,6 +3422,19 @@ impl Session {
             let expand = std::mem::take(expand);
             let Some(read) = self.read_names(text, expand, cancel).await else {
                 return Ok(self.finish_unread(&turn_id, &origin).await);
+            };
+            let read = match read {
+                Ok(read) => read,
+                Err(unsent) => {
+                    self.refuse_unloaded(origin.queue_id(), unsent);
+                    self.turn_started(&turn_id);
+                    self.turn_finished(&turn_id, TurnReason::Stopped, None)
+                        .await;
+                    return Ok(Turn {
+                        reason: TurnReason::Stopped,
+                        stopped_by: None,
+                    });
+                }
             };
             (text, unread) = (read.text, read.warning);
         }

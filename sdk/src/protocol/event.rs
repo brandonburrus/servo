@@ -1292,9 +1292,10 @@ event_payload! {
         queue_id: QueueId,
         why: Withdrawal,
     },
-    /// A steered input was refused by a `user_message` hook before it was
-    /// committed. The surface drops that input from its steering dock; what was
-    /// queued behind it remains for the task that drives the session to queue.
+    /// A steered input was refused by a `user_message` hook, or for a skill it names that
+    /// could not be loaded, before it was committed. The surface drops that input from its
+    /// steering dock; what was queued behind it remains for the task that drives the
+    /// session to queue.
     SteerRefused("steer.refused") {
         turn_id: TurnId,
     },

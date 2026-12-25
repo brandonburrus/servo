@@ -3780,7 +3780,7 @@
           "const": "dropped"
         },
         {
-          "description": "A hook refused it.",
+          "description": "A hook refused it, or a skill it names could not be loaded.",
           "type": "string",
           "const": "refused"
         },

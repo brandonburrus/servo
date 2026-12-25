@@ -288,6 +288,7 @@ impl Host {
         };
         let hosted = Arc::new(FakeSession::new(fold).in_dir(&cwd));
         session.share_context(&servo_agent_core::SharedContext::default());
+        session.set_slash_commands(contributed.commands.clone());
         if let Some(permissions) = &contributed.permissions {
             session.set_permissions(Arc::new(Permissions::new(permissions)));
             session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));

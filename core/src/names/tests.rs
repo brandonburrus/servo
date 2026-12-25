@@ -30,12 +30,12 @@ fn workspace() -> tempfile::TempDir {
 /// warning and one for its hint.
 fn sent(root: &Path, protected: &[PathBuf], text: &str, names: &[&str]) -> (String, String) {
     let (text, expand) = typed(text, names);
-    check(&text, &expand).expect("they are names");
+    check(&text, &expand, &Skills::default()).expect("they are names");
     let folder = Folder {
         root: root.to_owned(),
         protected: protected.to_vec(),
     };
-    let read = read(text, &expand, &folder);
+    let read = read(text, &[], &expand, &folder);
     let said = read
         .warning
         .map(|warning| format!("{}\n{}", warning.message, warning.hint));
@@ -220,10 +220,11 @@ fn nothing_is_read_from_a_workspace_that_is_gone() {
 /// What came over a connection or was written by a program is checked here.
 #[test]
 fn a_range_that_holds_no_name_is_refused() {
-    let refused = |text: &str, expand: &[Range<usize>]| match check(text, expand) {
-        Err(Error::Invalid(why)) => why,
-        other => panic!("it is refused: {other:?}"),
-    };
+    let refused =
+        |text: &str, expand: &[Range<usize>]| match check(text, expand, &Skills::default()) {
+            Err(Error::Invalid(why)) => why,
+            other => panic!("it is refused: {other:?}"),
+        };
     let no_name = |text: &str, range: Range<usize>| {
         let said = refused(text, std::slice::from_ref(&range));
         let Range { start, end } = range;
@@ -252,8 +253,8 @@ fn a_range_that_holds_no_name_is_refused() {
         refused("see @a@b", &[4..8, 6..8]),
         "two names in the message overlap at byte 6"
     );
-    check("see @a @é", &[4..6, 7..10]).expect("these are names");
-    check("nothing", &[]).expect("a message need not name anything");
+    check("see @a @é", &[4..6, 7..10], &Skills::default()).expect("these are names");
+    check("nothing", &[], &Skills::default()).expect("a message need not name anything");
 }
 
 /// A log can be edited, and what reads a range out of it slices its text with it.

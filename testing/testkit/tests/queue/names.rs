@@ -56,10 +56,10 @@ impl Executor for Guarded {
 }
 
 /// A workspace of its own, gone with the test.
-struct Workspace(PathBuf);
+pub(super) struct Workspace(PathBuf);
 
 impl Workspace {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static MADE: AtomicU32 = AtomicU32::new(0);
         let made = MADE.fetch_add(1, Ordering::Relaxed);
         let name = format!("names-{}-{made}", std::process::id());
@@ -75,7 +75,7 @@ impl Workspace {
         std::fs::write(self.0.join(name), body).expect("a file");
     }
 
-    fn disk(&self) -> Disk {
+    pub(super) fn disk(&self) -> Disk {
         Disk {
             folder: Some(self.0.clone()),
             ..Disk::default()
@@ -103,12 +103,12 @@ fn names(text: &str) -> Vec<Range<usize>> {
     begins.map(ends).collect()
 }
 
-fn block(name: &str, body: &str) -> String {
+pub(super) fn block(name: &str, body: &str) -> String {
     servo_agent_sdk::mention_block(name, body)
 }
 
 /// What the log says the person was warned of.
-fn warnings(log: &[Event]) -> Vec<(String, String)> {
+pub(super) fn warnings(log: &[Event]) -> Vec<(String, String)> {
     let warned = log.iter().filter_map(|event| match &event.payload {
         EventPayload::Warning { code, message, .. } => Some((code.clone(), message.clone())),
         _ => None,

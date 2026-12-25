@@ -10474,6 +10474,44 @@ async fn a_reload_reports_the_names_of_the_rebuilt_slash_commands() {
     assert_eq!(report.slash_commands, ["reloaded"]);
 }
 
+/// A handle that took a message before the reload finds the skills of after it too.
+#[tokio::test]
+async fn a_reload_replaces_the_skills_a_message_may_name() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(Keeps::default())),
+    );
+    let skill = || {
+        let options = servo_agent_sdk::SlashCommandOptions::default().with_kind("Skill");
+        Arc::new(servo_agent_sdk::SlashCommandEntry::new(
+            Arc::new(Reloaded),
+            options,
+        ))
+    };
+    let cwd_path = cwd.path().to_path_buf();
+    let left = std::sync::Mutex::new(vec![Vec::new(), vec![skill()]]);
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+        fresh.slash_commands = left.lock().unwrap().pop().expect("two reloads");
+        Ok(fresh)
+    })));
+    let handles = session.skills();
+    assert!(handles.find("reloaded").is_none());
+
+    session.reload().await.expect("reloads");
+    assert!(handles.find("Reloaded").is_some());
+
+    session.reload().await.expect("reloads");
+    assert!(handles.find("reloaded").is_none(), "the skill is gone");
+}
+
 #[tokio::test]
 async fn a_reload_reports_a_command_its_shims_shadow() {
     let cwd = tempfile::tempdir().expect("temp dir");
