@@ -6,6 +6,7 @@ mod commands;
 mod ending;
 mod environment;
 mod keychain;
+mod leaving;
 mod listing;
 mod moving;
 mod opening;

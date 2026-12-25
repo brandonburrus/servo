@@ -133,6 +133,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - Each explicitly configured role resolves and validates its provider and credentials; an error names `model.<role>` and the file that supplied it. Project files may set all roles.
   - The resolved provider name and model id are recorded in `meta.json` and in each `model.request` event.
 - **Session titles.** `session.auto_title` (boolean, default `true`; user and project layers may set it) sends the first message of a session that starts from nothing to the summarizer role for a title of a few words. The request goes to `model.summarizer`, which falls back to the default model, through `Config::resolve_role`: a summarizer on the provider the default model uses is served from the same endpoint, overrides included, and one on another provider keeps its own endpoint and key, because `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe the default role. With `false` no request is made. A resumed or forked session and a child session are never titled. See [sessions](sessions.md).
+- **A lost terminal.** `session.on_disconnect` (`detach`, the default, `finish_turn`, or `stop`; user layer only) says what a session in a process of its own does [when its last terminal is lost](detached-sessions.md#when-the-terminal-is-lost). It is read at that moment, so a session that runs follows a change to it.
 - **Environment overrides.**
   - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer` and `decision` roles remain in effect.
   - `SERVO_BASE_URL` overrides the resolved provider's `base_url`; `SERVO_API_KEY_ENV` overrides its key source (`api_key_env` or `api_key_secret`).
@@ -283,6 +284,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - anything under `permissions.approval`, and anything under `permissions` that loosens it
   - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
+  - `session.on_disconnect`: what becomes of a session is the person's to say, not the project's
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and, once `F155` ships, the lists of built-in names in `tui.components`, but never an entry that names a program), because those only choose among user-defined endpoints, size warnings, or how much is drawn. A project may set the `bash` limit keys `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`, `bash.inline_output_lines`, and `bash.max_output_bytes` only to keep or lower the effective value: it may not raise what user config, defaults, or an earlier project layer set, and a raised limit is a config error naming the file and key. A non-numeric project value still fails shape validation, `bash.max_output_bytes` must be positive, and `-c` is exempt as the person's own command line.
@@ -730,7 +732,9 @@ place.
   // sent to the `model.summarizer` role (the default model when unset) for a
   // few-word title. PLANNED F135: `storage` ([storage](storage.md)) is
   // rejected with a hint until the code that reads it ships.
-  "session": { "auto_title": true },
+  // `on_disconnect` ships (user-only, default "detach"): what a session in a
+  // process of its own does when its last terminal is lost.
+  "session": { "auto_title": true, "on_disconnect": "detach" },
   "telemetry": {
     "otlp": {
       "endpoint": "http://localhost:4317",

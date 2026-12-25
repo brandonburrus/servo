@@ -68,7 +68,7 @@ mod trust;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
-pub use actor::{Closer, Held, Started, start};
+pub use actor::{Closer, Held, LastTurn, Started, start};
 pub use agents::{AgentTable, AgentWork};
 pub use attached_env::AttachedEnv;
 pub use attachment::part as attachment_part;
@@ -85,14 +85,15 @@ pub use config::{
     ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
     GuardedFile, KeySource, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
     MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
-    ModelFacts, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part,
-    PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities,
-    ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
-    ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis,
-    RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
-    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
-    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
-    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_theme,
+    ModelFacts, ModelProfile, ModelRoles, OnDisconnect, OtlpConfig, OtlpProtocol,
+    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate,
+    PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
+    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
+    RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
+    SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice, TrustConfig,
+    TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
+    edit_plugin_setting, in_repository, list_themes, load, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
     load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
     set_plugin_disabled,
 };

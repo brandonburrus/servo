@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_agent_core::StoreError;
 use servo_agent_core::connection::RemoteSession;
+use servo_agent_core::{OnDisconnect, StoreError};
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
     Presentation, PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget,
@@ -20,6 +21,12 @@ use crate::args::Resume;
 use crate::manager::{Manager, failed, workspace};
 use crate::sessions::running;
 use crate::{assemble, sessions};
+
+/// How long a host has to answer that a surface leaves.
+const LETS_GO: Duration = Duration::from_secs(5);
+
+/// How long a host has to end, as long as `servo session stop` gives it.
+const ENDS: Duration = Duration::from_secs(10);
 
 /// Opens every session in its host. Everything else is `manager`'s, which opens none.
 pub(crate) struct Hosted {
@@ -93,13 +100,13 @@ impl Hosted {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the session `id` is open here and has not ended.
+    /// Whether the session `id` is open here, and was neither left nor has ended.
     fn shows(&self, id: &SessionId) -> bool {
         let open = self.open();
         open.iter()
             .filter_map(Weak::upgrade)
             .filter(|session| session.id() == *id && !session.is_moved())
-            .any(|session| !session.activity().ended)
+            .any(|session| !session.was_let_go() && !session.activity().ended)
     }
 
     /// Go to the folder of a session that is open here if a command in a host removed the one
@@ -170,19 +177,53 @@ impl Sessions for Hosted {
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
-        let session = self.remote(&session)?;
+        let remote = self.remote(&session)?;
         // Its host ends that one by itself, and would end what it goes on as.
-        if session.is_moved() {
-            return session.leave().await;
+        if remote.is_moved() {
+            return within(LETS_GO, &remote, "answer", remote.leave()).await;
         }
-        let closed = session.stop().await;
+        let closed = within(ENDS, &remote, "end", remote.stop()).await;
         self.leave_removed_folder();
         closed
     }
 
-    async fn leave(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
-        self.remote(&session)?.leave().await
+    /// A person leaves with [`EndReason::Completed`], and the session goes on. With any other
+    /// reason the terminal is lost: the host sees that by itself, and decides as the user's
+    /// config says, which is told here without waiting for it.
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        let remote = self.remote(&session)?;
+        if reason == EndReason::Completed {
+            return within(LETS_GO, &remote, "answer", remote.leave()).await;
+        }
+        let manager = Arc::clone(&self.manager);
+        let wanted = tokio::task::spawn_blocking(move || manager.on_disconnect()).await;
+        let standing = remote.standing();
+        let others = remote.activity().surfaces.is_some_and(|all| all > 1);
+        let stays = wanted.unwrap_or_default() == OnDisconnect::Detach
+            && (standing.used || !standing.empty);
+        remote.hang_up(others || stays);
+        Ok(())
     }
+}
+
+/// Wait for what the host of `session` was asked to do, which is to `what`. A host that hangs
+/// must not hold a person up.
+async fn within(
+    limit: Duration,
+    session: &RemoteSession,
+    what: &str,
+    work: impl Future<Output = Result<()>>,
+) -> Result<()> {
+    let done = tokio::time::timeout(limit, work).await;
+    done.unwrap_or_else(|_| {
+        // What else waits for its answer would hold this process up.
+        session.hang_up(true);
+        Err(Error::Timeout(format!(
+            "session {} did not {what} within {} seconds, so it was left running",
+            session.id(),
+            limit.as_secs()
+        )))
+    })
 }
 
 /// The stored session `target` names, seen from `cwd`, and what was passed over to find it.

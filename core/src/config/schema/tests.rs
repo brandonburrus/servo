@@ -34,6 +34,7 @@ fn a_key_core_reads_is_located_in_core() {
         "telemetry.otlp.endpoint",
         "logging.level",
         "session.auto_title",
+        "session.on_disconnect",
         "trust.deny_behavior",
         "permissions.mode",
         r#"permissions.commands."git push""#,
@@ -818,7 +819,7 @@ fn a_project_file_may_not_choose_the_theme() {
 }
 
 #[test]
-fn an_unknown_session_key_points_at_auto_title_and_worktree_settings() {
+fn an_unknown_session_key_points_at_the_session_and_worktree_settings() {
     // Worktree settings live in the `worktree` plugin's entry, so the hint
     // points there.
     let unknown = user(json!({ "providers": {}, "session": { "storage_limit": "32GiB" } }))
@@ -828,7 +829,8 @@ fn an_unknown_session_key_points_at_auto_title_and_worktree_settings() {
         "sets session.storage_limit, which this build does not read"
     );
     assert!(
-        unknown.hint().contains("session.auto_title"),
+        unknown.hint().contains("session.auto_title")
+            && unknown.hint().contains("session.on_disconnect"),
         "{}",
         unknown.hint()
     );
@@ -1164,6 +1166,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("permissions.approval.hosts", json!([]), UserOnly("permissions.approval"), Reload),
         ("session", json!({}), Project, NextSession),
         ("session.auto_title", json!(true), Project, NextSession),
+        ("session.on_disconnect", json!("x"), UserOnly("session.on_disconnect"), Reload),
         ("theme", json!("x"), UserOnly("theme"), Restart),
         ("any", json!({}), Trust("any"), Reload),
         ("any.disabled", json!(true), UserOnly("any.disabled"), Reload),

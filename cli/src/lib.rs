@@ -85,6 +85,13 @@ pub fn run_hosted(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     run(program, plugins)
 }
 
+/// Have a session's process end after `empty` once the session is empty and no surface shows
+/// it, in place of the usual time. For tests, which cannot wait that long.
+#[doc(hidden)]
+pub fn end_empty_after(empty: std::time::Duration) {
+    host::end_empty_after(empty);
+}
+
 /// [`run`] over a command line the caller supplies, argv0 first.
 fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     let argv0 = args.next();

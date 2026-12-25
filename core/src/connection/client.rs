@@ -323,6 +323,14 @@ impl Client {
         self.inner.waiting().is_none()
     }
 
+    /// End the connection without a word, as a terminal that is lost does. What was asked of
+    /// the host before is still on its way, and whoever waits for an answer hears that there
+    /// will be none.
+    pub fn hang_up(&self) {
+        self.inner.out.close();
+        self.inner.waiting().take();
+    }
+
     /// Call the host and wait for its answer.
     ///
     /// The call is sent when this is first polled, and dropping it later does not take

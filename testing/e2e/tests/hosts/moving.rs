@@ -279,3 +279,23 @@ fn a_host_that_is_killed_at_any_moment_of_a_move_loses_no_message() {
     }
     assert_eq!(moving.worktrees(), 0);
 }
+
+/// One process has had both sessions, and goes on with the second when its terminal is
+/// closed. Asked to end, it ends that one, though it was started for the other.
+#[test]
+fn the_session_that_took_the_place_of_another_goes_on_alone_until_a_signal_ends_it() {
+    let moving = Moving::new();
+    let mock = Mock::start(vec![says("The answer.")]);
+    let (mut one, before) = moving.trusted(&mock);
+    one.type_at("go there\r");
+    one.wait_for("The answer.");
+    let now = moving.host_after_it();
+    assert_ne!(now.session, before.session);
+    assert_eq!(now.pid, before.pid);
+    drop(one);
+    eventually("nobody shows it", || moving.home.host().surfaces == 0);
+    signal(now.pid, "TERM");
+    eventually("it ended", || !runs(now.pid));
+    assert!(!now.socket.exists() && !before.socket.exists());
+    assert!(moving.home.hosts().is_empty());
+}

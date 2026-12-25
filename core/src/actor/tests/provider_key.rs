@@ -412,7 +412,8 @@ async fn the_first_message_a_client_steers_waits_for_the_key() {
 }
 
 /// The first message is not in the log before its turn has the key, and neither is what is
-/// sent meanwhile. All of them wait for one prompt, in the order they were sent.
+/// sent meanwhile. All of them wait for one prompt, and get their turns in the order they
+/// were sent.
 #[tokio::test]
 async fn what_is_sent_while_a_turn_waits_for_the_key_waits_with_it() {
     let open = open(STORED);
@@ -430,16 +431,17 @@ async fn what_is_sent_while_a_turn_waits_for_the_key_waits_with_it() {
     taken(fourth).await;
     open.idle().await;
     let log = open.log();
-    let read = log.iter().filter(|line| line.starts_with("read"));
+    // What steers is read in whichever turn runs by the time that it has the key.
+    let (steered, sent): (Vec<_>, Vec<_>) = log
+        .iter()
+        .filter(|line| line.starts_with("read"))
+        .partition(|line| line.ends_with("four"));
     assert_eq!(
-        read.collect::<Vec<_>>(),
-        [
-            "read: one",
-            "read: it is [key]",
-            "read: three",
-            "read: four"
-        ]
+        sent,
+        ["read: one", "read: it is [key]", "read: three"],
+        "{log:?}"
     );
+    assert_eq!(steered.len(), 1, "{log:?}");
     assert_eq!(log[0], "read: one");
     // The turn before one of the others can be over by the time that it has the key, and
     // then it does not wait. What a client sent is written down all the same.
