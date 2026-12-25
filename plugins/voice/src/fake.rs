@@ -1,6 +1,7 @@
 //! A stand-in for NVIDIA's speech program: it hears one word in every frame of samples.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::State;
@@ -22,6 +23,8 @@ pub(crate) struct Program {
     pub(crate) hangs: bool,
     /// Whether it refuses samples.
     pub(crate) refuses: bool,
+    /// How long it loads before anyone can connect.
+    pub(crate) loads: Duration,
 }
 
 impl Program {
@@ -42,7 +45,17 @@ impl Program {
         let app = Router::new()
             .route("/speech", get(open))
             .with_state(self.clone());
-        tokio::spawn(async move { axum::serve(listener, app).await });
+        let loads = self.loads;
+        if loads.is_zero() {
+            tokio::spawn(async move { axum::serve(listener, app).await });
+        } else {
+            drop(listener);
+            tokio::spawn(async move {
+                tokio::time::sleep(loads).await;
+                let listener = tokio::net::TcpListener::bind(address).await.unwrap();
+                axum::serve(listener, app).await
+            });
+        }
         Speech::at(format!("ws://{address}/speech"), language.map(Into::into))
     }
 }

@@ -87,6 +87,19 @@ symbols. A runtime passes when it meets all of these:
 | Download | At most 1 GB |
 | Words wrong, names and symbols left out | At most 10% |
 
+Measured on 2026-12-25 on an M1 Pro with 16 GB, with the English model on the GPU and the 50 prompts read
+by two of macOS's voices:
+
+| Measure | Result |
+|---|---|
+| From the end of a word to its text | p95 0.56 s |
+| Memory while running | about 1.6 GB, over the limit |
+| Download | 707 MB |
+| Words wrong, names and symbols left out | 1.9%, and 8.2% with them |
+
+It takes about 11 seconds to load. On the CPU of the same Mac, which was busy, p95 was 6.5 s, so a machine
+without an Apple GPU may not keep up. The owner's own voice and the multilingual model are not measured yet.
+
 The owner decides if it does not pass. It also checks whether the multilingual model is as good at English. If it is, one model serves every language.
 
 ## Alternatives Considered

@@ -76,7 +76,9 @@ Recording and recognition run in a process of their own, which sends the termina
 only text. That process starts NVIDIA's program, which listens on the loopback
 address behind a key made for each start.
 
-Both start with the first recording. They end after 5 minutes without a recording,
+Both start with the first recording, and loading the model takes about 10 seconds
+on an M1 Pro. What you say meanwhile is kept and recognized once it has loaded.
+The model takes about 1.6 GB of memory there. They end after 5 minutes without a recording,
 or when the terminal closes, which gives back the memory the model takes. One
 terminal can record at a time.
 
@@ -98,6 +100,8 @@ macOS records through the system's default input device. Linux records through
 ## Limits
 
 - `servo run` has no voice input.
+- Recognition runs on the GPU of a Mac with Apple silicon, and on the processor of
+  other machines, where it can fall behind what you say.
 - Over SSH, the microphone would have to be on the remote machine.
 - A build without the `voice` Cargo feature leaves the plugin out.
 

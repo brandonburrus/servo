@@ -203,6 +203,29 @@ async fn words_arrive_while_speaking_and_stopping_settles_the_last_ones() {
 }
 
 #[tokio::test]
+async fn what_is_said_and_ended_while_the_model_loads_is_recognized_once_it_has() {
+    let program = Program {
+        loads: Duration::from_millis(400),
+        ..Program::hearing(&["Add", "it", "now"])
+    };
+    let mut terminal = Terminal::with(&program, Case::default()).await;
+    terminal.start(60).await;
+    for _ in 0..3 {
+        terminal.mouth.say(vec![7; 160]).await;
+    }
+    terminal.order(&Order::Stop { recording: 1 }).await;
+    while terminal.mouth.is_on() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(program.got().is_empty(), "it still loads");
+    assert_eq!(terminal.report().await, partial("Add"));
+    assert_eq!(terminal.report().await, partial("Add it"));
+    assert_eq!(terminal.report().await, partial("Add it now"));
+    assert_eq!(terminal.report().await, settled("Add it now"));
+    assert_eq!(terminal.report().await, OVER);
+}
+
+#[tokio::test]
 async fn cancelling_drops_what_was_heard_and_turns_the_microphone_off() {
     let program = Program::hearing(&["Add"]);
     let mut terminal = Terminal::with(&program, Case::default()).await;
