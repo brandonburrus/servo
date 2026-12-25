@@ -40,7 +40,7 @@ can be turned off with `tui.disabled`.
   turns blue, and a line starting with `!` turns the prompt outline and send
   arrow orange. A large paste placeholder is purple.
 - The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
-  `/resume`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
+  `/resume`, `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
   that act on the session, such as `/model`, come from the
   [commands plugin](/reference/built-in-plugins/commands/).
 - The [permission question](/docs/use/sandbox-and-permissions/#answer-a-permission-question)
@@ -97,6 +97,25 @@ can be turned off with `tui.disabled`.
   by the `/keybinds` screen, which applies a change at once. See
   [Customize keybinds](/reference/configuration/keybinds/#customize-keybinds).
 
+## The terminal and its session
+
+The interface shows a session that runs in a process of its own. Closing the terminal, or
+[`/detach`](/reference/slash-commands/detach/), leaves that process running, and
+[`servo -r`](/reference/commands/session/#servo-session-resume-session) shows the session
+again.
+
+Several terminals can show one session. All of them can send messages, answer questions, and
+change the queue or the model, and each sees what the others did. The first answer to a
+question counts. The prompt text, the scroll position, the size, and the theme belong to each
+terminal, and a list or page that a slash command opens shows only where it was typed.
+
+When a session that no terminal shows needs you, fails, or finishes, the other open terminals
+show a line above the prompt within a few seconds:
+
+```text
+Update dependencies · Needs you: permission · servo session resume 01K3TA...
+```
+
 ## Opening a session
 
 The interface draws before the project is checked, with your theme, the prompt,
@@ -131,7 +150,7 @@ A list, a question, or a page that the command opens takes the keys until it clo
 `Enter` in one is ignored for the first half second, so a key meant for the prompt
 cannot answer it, and what you were writing is back afterwards.
 
-If you leave while a command that cannot be cancelled is at work, Servo asks first,
+If you quit while a command that cannot be cancelled is at work, Servo asks first,
 gives the terminal back, and waits for the command. After a second it says what it is
 waiting for, and `Ctrl+C` then stops the wait and exits with status 3.
 
@@ -142,9 +161,13 @@ it, two messages of each kind and a count of the rest:
 
 | Heading or label | What it holds |
 |---|---|
-| `Not sent` | Messages that still waited when the session was last closed. Servo never sends one by itself, and they do not count as work when you quit. |
+| `Not sent` | Messages that still waited when the session last ended, because it was stopped or crashed. Servo never sends one by itself, and they do not count as work when you quit. |
 | `Steering Messages` | Messages for the running turn, which reads them at its next step. |
-| `Queued Messages` | Messages that each get a turn of their own, the next one first. |
+| `Queued Messages` | Messages that each get a turn of their own, the next one first. They go out whether or not a terminal shows the session. |
+
+The list belongs to the session, so every terminal that shows it has the same one. A message
+sent with [`servo session send`](/reference/commands/session/#servo-session-send-id-message-)
+is in it too.
 
 [`Alt+Up`, `Alt+Down`, and `Ctrl+X`](/reference/configuration/keybinds/#prompt) edit
 and drop the ones that are not sent or queued. For these keys the oldest unsent
@@ -200,7 +223,8 @@ Otherwise text returns to the prompt, ahead of what you have typed since, and ea
 was not sent, why, and where it is.
 
 When Servo cannot start, or you decline to trust the project and it quits, the held
-lines are kept in the input history. When you leave on purpose they are dropped.
+lines are kept in the input history, and so they are when you leave with `/detach`. When you
+quit they are dropped.
 
 ## Settings
 

@@ -6,7 +6,8 @@ order: 10
 
 `servo run` sends one task to the model, lets the turn finish, prints the
 answer, and exits. Use it for scripts, pipelines, or any task that has no person
-watching a terminal.
+watching a terminal. With `--detach` it exits as soon as the task is started, and the
+session goes on by itself.
 
 ## Synopsis
 
@@ -31,6 +32,7 @@ servo run --max-requests 20 --max-cost 0.50 "tidy the changelog"
 servo run --output-schema severity.json "how severe is the bug in issue.txt?"
 servo run --no-session "suggest a name for this branch"
 servo run -d --name "Update dependencies" "update the dependencies and fix what breaks"
+gh issue view 7 | servo run --from acme/app#7 -
 ```
 
 ## Options
@@ -43,18 +45,19 @@ servo run -d --name "Update dependencies" "update the dependencies and fix what 
 | `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
 | `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
+| `--from <name>` | Say where the task came from when it is not your own words, such as an issue or an email: `acme/app#7`, `mail`. The model is told that it is not from you. At most 40 letters, digits, and `-_./#:`. See [Text from somewhere else](/reference/commands/session/#text-from-somewhere-else). |
+| `-d`, `--detach` | Start the task, print the session's id, and exit. See [Leave it running](#leave-it-running). |
+| `--name <title>` | Name the session, as [`servo session rename`](/reference/commands/session/#servo-session-rename-id-name) does. With `--resume` it renames the session. Refused with `--no-session`. |
 | `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume [<id>]` | Continue a session: the id after a space or `=`, or the latest session a person started in this [checkout](/reference/commands/session/#which-sessions-are-here), never one a plugin spawned. See [Continue a session](#continue-a-session). |
-| `-d`, `--detach` | Print the session's ID and return once the run has begun. See [Leave a run to itself](#leave-a-run-to-itself). |
-| `--name <name>` | Call the session this, in place of a title that a model makes. A long name is cut to 60 characters. With `--resume` it renames the session, and with `--no-session` it exits `2`. |
 | `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
 | `--permissions all\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
-| `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` is for `--detach`, where you can come and answer. |
+| `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` keeps the question for you and needs `--detach`, where it also covers the other [questions](#questions-in-a-detached-run). |
 | `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
 | `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
@@ -91,6 +94,60 @@ use, in either case. To send such a word as the task, pipe it:
 `servo run` takes ids only. To open a session by the words of its title, use
 [`servo -r`](/reference/commands/session/#servo-session-resume-session).
 
+A session that is running is refused with exit `2`, because its own process works in it:
+
+```text
+Error: session 01K3TA... is running, so servo run cannot resume it
+Hint: servo session resume 01K3TA... goes on with it in the terminal, and servo session stop 01K3TA... ends it
+```
+
+To give it another message from a script, use
+[`servo session send`](/reference/commands/session/#servo-session-send-id-message-).
+
+## Leave it running
+
+`--detach` starts the task in a process of its own and exits:
+
+```text
+$ servo run -d --name "Update dependencies" "update the dependencies and fix what breaks"
+01K3TA5V7W9XACDEFGHJKMNPQR
+```
+
+The command prints the session's id and exits `0` once the task is in the session's log.
+With `--json` it prints one object, `{"session_id":"01K3TA..."}`. A bad flag or config, a
+missing key, or a keychain that stays locked fails before that, with the
+[exit codes](#streams-and-exit-codes) of any run. A key the provider rejects shows only
+later, in [`servo session wait`](/reference/commands/session/#servo-session-wait-id).
+
+`--detach` works with the model, effort, permission, limit, schema, attachment, agent,
+worktree, and resume options. `--no-session` is refused, since nothing would be left to come
+back to. A command the model runs in a `bash` call cannot detach a run.
+
+### When a detached run ends
+
+The run ends at the first turn that fails or is stopped by a limit, or when the session first
+[has nothing left to do](/reference/commands/session/#servo-session-wait-id). Until then the
+`--max-*` limits, `--output-schema`, `--on-ask`, and `--approve` hold for everything in the
+session, messages you send to it included. They are in the log, so they still hold when the
+session is opened again after a crash.
+
+After that it is a session like any other. Agents that are still working when the run fails go
+on. With no terminal and nothing to do, the session ends after 10 minutes and is saved.
+
+### Questions in a detached run
+
+You can open the session and answer, so by default a question waits for you as
+[`session.on_ask_detached`](/reference/configuration/config-json/#session) says. `--on-ask`
+overrides that for the run:
+
+| Value | A question in the run |
+|---|---|
+| `wait` | Waits without a time limit. |
+| `refuse` | Is answered no at once, and the run goes on. |
+| `fail` | Is answered no, and a command that needed permission ends the run with the outcome of exit code `5`. |
+
+`--approve` decides first about a rerun of a command the sandbox refused.
+
 ## Attach files
 
 `--attach <path>` puts a file in front of the model along with the task. Servo
@@ -120,7 +177,8 @@ screenshot, written in a PDF, or said in a recording is sent as it is.
 ## Commands that need permission
 
 [Permission entries and the mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
-apply to a headless run, which has nobody to ask. A command that needs an answer
+apply to a headless run, which has nobody to ask unless it is
+[detached](#questions-in-a-detached-run). A command that needs an answer
 is refused before it starts, and so is every other command on its line. The
 model reads why, with the entry or mode behind it, and may go on another way.
 
@@ -171,7 +229,7 @@ cannot reach the user config or the Servo home.
 
 ## Refused commands
 
-A headless run never waits for approval. When a command fails and the sandbox
+A headless run that is not detached never waits for approval. When a command fails and the sandbox
 refused something, stderr shows `warning: sandbox denied: …` and then whether
 the command is rerun; `-q` keeps the warning and drops the second line, and
 `--json` reports both as events instead. With `never`, the command is not rerun.
@@ -185,7 +243,7 @@ configured bounds too. The log records `approval.requested` and
 tool call. See
 [Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command).
 
-A headless run has no owner, so it never asks a model question: the core
+A headless run that is not detached has no owner, so it never asks a model question: the core
 `ask-user` command and any command requiring an owner are absent from its
 prompt, shims, and dispatcher catalog. `--approve always` never answers a
 question.
@@ -305,6 +363,9 @@ The session is kept, so you can continue it. In the log and in `--json` the last
 turn ends as `interrupted`. The exit code tells a time limit (`4`) from a `Ctrl+C`
 (`3`).
 
+In a [detached run](#leave-it-running) the session says that the time limit stopped it, and
+`servo session wait` exits `4`. Send it a message to go on.
+
 ## Get the answer as JSON
 
 `--output-schema <file>` holds the answer to a [JSON Schema](https://json-schema.org),
@@ -376,7 +437,8 @@ servo run --no-session "suggest a name for this branch"
 ```
 
 While the run goes on, `servo session ls` and `servo usage` leave it out, and no other
-command can resume, fork, or inspect it. `--no-session` with `--resume` exits `2`.
+command can resume, fork, or inspect it. `--no-session` with `--resume`, `--detach`, or
+`--name` exits `2`.
 
 If the run is killed, or ended by a second Ctrl-C, its session stays on disk until you next
 start `servo` or `servo run`. Servo then stops any command it left running and deletes it. If
@@ -392,49 +454,12 @@ These are not deleted:
   branch, tag, or remote branch has it. stderr names the git ref and how to delete it;
 - [diagnostic logs](/reference/configuration/config-json/#logging) and telemetry you turned on.
 
-## Leave a run to itself
-
-`-d` starts the run in a process of its own, prints the ID of its session, and returns:
-
-```sh
-id=$(servo run -d --name "Update dependencies" "update the dependencies and fix what breaks")
-servo session wait "$id"
-```
-
-`servo session wait` blocks until the run is over, prints its answer, and exits as the run
-would have without `-d`. `servo session stop` ends the run. With `--json`, `-d` prints
-`{"session_id":"..."}`.
-
-What is wrong before the run begins fails as it does without `-d`, with the same exit code:
-a flag, your config, or a missing key. When the key is in a locked keychain, `-d` waits until
-you have unlocked it. A key that the provider rejects shows in `servo session wait`.
-
-The other flags apply until the run is over: the `--max-*` limits, `--output-schema`,
-`--approve`, and `--on-ask`. If the process of the run is killed and you open the session
-again, they still apply.
-
-A command that needs your permission, or a question from the model, waits for you: open the
-session with `servo session resume <id>` to answer. How long it waits is
-[`session.on_ask_detached`](/reference/configuration/config-json/#session). For this run,
-`--on-ask wait` waits as long as it takes, and `refuse` and `fail` never wait. Without `-d`,
-`--on-ask wait` exits `2`, because nobody could answer.
-
-After the run it is an ordinary session, with the limits of your config. `--quiet` and
-`--bash-verbosity` change only what `-d` itself prints.
-
-The run ends when nothing it started is at work any more, or at the first turn that fails or
-is stopped. Agents still working after such a turn go on, within the limits of the run. At
-`--max-time`, they are stopped.
-
-`-d` exits `2` with `--no-session`, with `--resume` when the session is running, and from the
-agent's `bash` tool.
-
 ## Agents the run starts
 
 A run whose model starts [agents](/docs/use/agents/) goes on until none of them is
 working and every answer has been read. A turn that failed, was interrupted, or
 was stopped by a limit ends the run at once: agents still working are stopped, and
-stderr names them.
+stderr names them. In a [detached run](#when-a-detached-run-ends) they go on.
 
 ## Resuming a killed run
 
@@ -462,11 +487,15 @@ stream's `schema_version` (currently `7`). `model.error` and `command.reaped` al
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 
+While the OS keychain waits to be unlocked, stderr says so once, also with `--quiet`:
+`servo: Waiting for OS Keychain...`.
+
 A termination signal (`SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT` on Unix, or
 Ctrl-C elsewhere) stops the running turn, cancels its running command, closes
 the session so `session.end` hooks run, and exits `3`. A second signal exits `3`
 at once. This covers `timeout`, CI cancellation, and `docker stop` the same way
-as Ctrl-C.
+as Ctrl-C. Closing the terminal ends the run too, unless it is
+[detached](#leave-it-running).
 
 A turn a limit stopped exits `4`, whichever plugin set the limit, and
 `servo run` says why on stderr whatever `--quiet` or `--json` asks for: an
@@ -534,6 +563,7 @@ means nobody could be asked:
 
 ## Related
 
+- [Scripted Runs](/docs/use/scripting/)
 - [servo command](/reference/commands/)
 - [Sandboxing](/docs/use/sandbox-and-permissions/)
 - [servo session](/reference/commands/session/)

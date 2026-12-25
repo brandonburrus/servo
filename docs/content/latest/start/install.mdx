@@ -71,6 +71,10 @@ Install again with `--force` to replace the binary with the latest release:
 cargo install servo-agent --force
 ```
 
+Sessions that are running go on with the version they were started with. If the new version
+cannot open one, it says so and tells you how to
+[end it and open it again](/docs/use/detach/#if-it-does-not-work).
+
 ## If the build fails
 
 A compile error during install usually means your Rust toolchain is older than

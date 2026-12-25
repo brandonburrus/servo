@@ -298,7 +298,11 @@ withdraws its question.
 
 ## Runs with nobody to answer
 
-`servo run` cannot ask, so a command that needs an answer is refused. The model
+A session that no terminal shows [keeps its question](/docs/use/detach/#do-not-wait-for-an-answer)
+until you come back, and so does a run you started with
+[`--detach`](/docs/use/scripting/#start-a-run-and-leave-it).
+
+`servo run` without `--detach` cannot ask, so a command that needs an answer is refused. The model
 is told that nobody can give permission and goes on without it. When the run
 ends, stderr lists what it went without:
 
@@ -556,8 +560,8 @@ script, a variable, or an alias.
 
 ### Reruns in a headless run
 
-`servo run` never waits for an answer. `permissions.approval.headless` decides
-whether a refused command is rerun:
+`servo run` without `--detach` never waits for an answer. `permissions.approval.headless`
+decides whether a refused command is rerun:
 
 | Policy | Effect |
 |---|---|

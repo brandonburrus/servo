@@ -65,6 +65,13 @@ An `http` handler POSTs the same JSON to an `https` URL or a loopback `http`
 URL. It sends only the headers you list, which can be literal values or names of
 stored secrets. It does not use a proxy or follow redirects.
 
+A `user_message` event says in `source` where the message came from. `user` is a
+message that opens a turn, and `steered` is one sent into a running turn. `outside` is
+text that was passed on with
+[`--from`](/docs/use/scripting/#send-a-message-to-a-session), such as an issue, and
+`name` holds the name given there. A handler can hold such text to a stricter rule than
+your own words.
+
 Set `matcher` to a regular expression when the handler should see only some
 subjects. `timeout_s` accepts 1 through 600 seconds and defaults to 30. The
 user-only `hooks.hook_timeout_s` caps every handler, and the smaller limit wins.
@@ -86,8 +93,8 @@ on the `kind` in the event:
   offer, never without the sandbox.
 
 A command that a `deny` entry refuses never reaches a hook, so a hook cannot
-allow it. In `servo run`, where nobody can be asked, your hook can answer
-instead:
+allow it. In `servo run`, where nobody can be asked, or in a session that no
+terminal shows, your hook can answer instead:
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -138,9 +145,9 @@ environment, not provider keys or your ambient variables. An HTTP handler sends
 only the headers you configure.
 
 When an MCP server asks for a form or a URL confirmation, `mcp_elicitation`
-handlers see the request first and may decline it. If no handler declines and
-someone is attached, Servo asks you. If no one can answer, Servo declines. It
-never accepts a request on its own, and accepted answers are not logged.
+handlers see the request first and may decline it. If no handler declines, Servo
+asks you. In `servo run`, where nobody can answer, Servo declines. It never accepts a
+request on its own, and accepted answers are not logged.
 
 ## Recap
 
