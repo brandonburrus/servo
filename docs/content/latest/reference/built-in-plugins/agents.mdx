@@ -18,7 +18,8 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
 
 - The model-facing `agent` command: `start`, `run`, `list`, `send`, `wake`, `stop`,
   and `transcript`. Its help, and its line in the model's command index, say to
-  prefer `agent wake` over `sleep`.
+  prefer `agent wake` over `sleep`, and `start` over `run` unless the answer is
+  piped into another command.
 - The person-facing [`/agents`](/reference/slash-commands/agents/) slash command.
 - A prompt block, `agents.definitions`, that lists each definition's name and
   description, cut to 60 words. It is left out when there are no definitions or

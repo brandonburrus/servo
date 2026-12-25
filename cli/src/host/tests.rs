@@ -151,12 +151,25 @@ pub(crate) async fn eventually(what: &str, so: impl Fn() -> bool) {
 
 /// Whether the process `pid` is running, and not only waiting to be cleared away.
 pub(crate) fn runs(pid: u32) -> bool {
+    let state = state(pid);
+    !state.is_empty() && !state.starts_with('Z')
+}
+
+/// Make the process `pid` hang, and wait until it does. The signal is only on its way when
+/// `kill` returns, and until it lands another thread of the process can still answer.
+pub(crate) async fn hang(pid: u32) {
+    let process = nix::unistd::Pid::from_raw(pid.cast_signed());
+    nix::sys::signal::kill(process, nix::sys::signal::SIGSTOP).expect("it is ours");
+    eventually("the process hangs", || state(pid).starts_with('T')).await;
+}
+
+/// What `ps` says of the process `pid`, which is nothing once it is gone.
+fn state(pid: u32) -> String {
     let listed = std::process::Command::new("/bin/ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
         .output()
         .expect("ps runs");
-    let state = String::from_utf8_lossy(&listed.stdout);
-    !state.trim().is_empty() && !state.trim().starts_with('Z')
+    String::from_utf8_lossy(&listed.stdout).trim().to_owned()
 }
 
 #[test]

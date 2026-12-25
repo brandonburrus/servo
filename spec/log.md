@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+- The owner kept `agent run`, and the [`agent` command's](tech/subagents.md#the-agent-command) summary and help now prefer
+  `start` over it for most uses. `run` is for piping the answer into another command.
 - The dark `dark` TUI theme moved to a `#17151c` page, `#231f29` band, and `#2f293a`
   selected fill, and the docs dark surfaces moved with it ([TUI design](DESIGN.md#themes)).
 - `--allow` and `--deny` of a [detached run](tech/detached-sessions.md#servo-run---detach) end with the run, and a run with one
