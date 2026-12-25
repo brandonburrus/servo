@@ -157,6 +157,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         model: "claude-sonnet-5",
         effort: None,
         mode: None,
+        agents_asking: 0,
+        agents_held: false,
         cwd: "~/src/servo",
         branch: Some("agents/tui-visual-design"),
         usage: Some(Usage::new(1_240, 340, None, None)),

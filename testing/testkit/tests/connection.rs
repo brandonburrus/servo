@@ -4,6 +4,17 @@
 //! stream, so these tests hold the client's end and assert only on that. The session
 //! behind the host's end is a real one with a scripted model.
 
+#[path = "connection/agent_questions.rs"]
+mod agent_questions;
+#[path = "connection/agents.rs"]
+mod agents;
+#[path = "connection/commands.rs"]
+mod commands;
+#[path = "connection/permissions.rs"]
+mod permissions;
+#[path = "connection/surroundings.rs"]
+mod surroundings;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,15 +23,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_core::connection::{
     Client, Connected, FromHost, HostSaid, Left, Server, socket_path,
 };
 use servo_agent_core::{
     Children, Closer, DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor,
-    Prompt, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell, ShellSettings,
-    fold, render,
+    Permissions, PermissionsConfig, Prompt, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
+    SessionSettings, Shell, ShellSettings, fold, render,
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
@@ -29,17 +40,17 @@ use servo_agent_sdk::protocol::connection::{
     TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, AskResult, BoxStream, CreateOpts, EndReason, Error, Event,
-    EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing,
-    ModelDelta, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PageRow, PickItem,
-    PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply, QueueId, QueuedInput,
-    RegisteredHook, Result, ResumeOpts, Role, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry,
-    StatusContribution, StreamItem, SwitchTo, Switched, TextDelta, TransientPayload, TurnReason,
-    Warning, WatchFrom, WireRequest,
+    ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult, BoxStream,
+    ConfigAdmin, CreateOpts, EndReason, Error, Event, EventPayload, ForkOpts, Forked, FrontendHost,
+    FrontendServices, ListFilter, Listing, ModelDelta, ModelRequest, Moment, NewSession,
+    NoticeKind, Opened, Page, PageRow, PickItem, PickResult, Presentation, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv, Provider, QuestionId,
+    QuestionReply, QueueId, QueuedInput, RegisteredHook, Result, ResumeOpts, Role, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionSurfaces, Sessions,
+    SlashCommand, SlashCommandEntry, StatusContribution, StreamItem, SwitchTo, Switched, TextDelta,
+    TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
 };
-use servo_agent_testkit::{FakeSession, MemoryBlobs, RecordingSink, text_reply};
+use servo_agent_testkit::{FakeSession, MemoryBlobs, RecordingSink, text_reply, tool_call_reply};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
 };
@@ -77,6 +88,16 @@ impl Model {
     async fn say(&self, n: usize, text: &str) {
         let reply = self.reply(n).await;
         for delta in text_reply(text) {
+            reply.unbounded_send(Ok(delta)).expect("the reply is read");
+        }
+        self.end(n);
+    }
+
+    /// Answer the `n`th request with a call that runs `command`.
+    async fn run(&self, n: usize, command: &str) {
+        let reply = self.reply(n).await;
+        let arguments = serde_json::json!({"command": command, "description": "Do it"});
+        for delta in tool_call_reply(&format!("call_{n}"), "bash", &arguments.to_string()) {
             reply.unbounded_send(Ok(delta)).expect("the reply is read");
         }
         self.end(n);
@@ -188,6 +209,7 @@ impl SessionSurfaces for Owner {
 
 /// A session, and the host's end of any number of connections to it.
 struct Host {
+    cwd: PathBuf,
     server: Server,
     model: Arc<Model>,
     sink: Arc<RecordingSink>,
@@ -201,6 +223,9 @@ struct Contributed {
     commands: Vec<Arc<SlashCommandEntry>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
+    /// What decides the commands, for a session whose owner is asked.
+    permissions: Option<PermissionsConfig>,
+    config: Option<Arc<dyn ConfigAdmin>>,
 }
 
 impl Host {
@@ -246,6 +271,10 @@ impl Host {
         let mut session = session;
         let hosted = Arc::new(FakeSession::new(fold).in_dir(&cwd));
         session.share_context(&servo_agent_core::SharedContext::default());
+        if let Some(permissions) = &contributed.permissions {
+            session.set_permissions(Arc::new(Permissions::new(permissions)));
+            session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));
+        }
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
         let owner = Arc::new(Owner {
             closer: started.closer,
@@ -253,9 +282,13 @@ impl Host {
             adornments: contributed.adornments,
             statuses: contributed.statuses,
         });
-        let frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>)
+        let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>)
             .with_surfaces(owner as Arc<dyn SessionSurfaces>);
+        if let Some(config) = contributed.config {
+            frontend = frontend.with_config(config);
+        }
         Self {
+            cwd,
             server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
             model,
             sink,
@@ -392,13 +425,18 @@ async fn soon<T>(what: &str, work: impl Future<Output = T>) -> T {
 
 fn tempdir() -> PathBuf {
     static NAMED: AtomicU32 = AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "servo-connection-{}-{}",
-        std::process::id(),
-        NAMED.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&path).expect("a temporary directory");
-    path
+    loop {
+        let path = std::env::temp_dir().join(format!(
+            "servo-connection-{}-{}",
+            std::process::id(),
+            NAMED.fetch_add(1, Ordering::Relaxed)
+        ));
+        // An earlier process can have had this number, and its files are still there.
+        match std::fs::create_dir(&path) {
+            Ok(()) => return path,
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{path:?}"),
+        }
+    }
 }
 
 fn settings(cwd: &Path) -> SessionSettings {
@@ -1343,6 +1381,19 @@ async fn nothing_is_served_before_the_greeting() {
     assert!(host.logged().is_empty());
 }
 
+/// Whoever finds a host can stop it, whatever version of Servo is asking.
+#[tokio::test]
+async fn a_host_can_be_stopped_before_the_greeting() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    let refused = raw.call(1, "stop", serde_json::json!({"agent": "1"})).await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    assert!(!host.session.activity().ended);
+    let stopped = raw.call(2, "stop", serde_json::json!({"why": "new"})).await;
+    assert!(stopped["result"].is_object(), "{stopped}");
+    assert!(host.session.activity().ended);
+}
+
 #[tokio::test]
 async fn a_call_that_makes_no_sense_is_refused_and_the_connection_goes_on() {
     let host = Host::start();
@@ -2021,7 +2072,10 @@ async fn what_plugins_draw_is_told_when_it_changes() {
         ..Contributed::default()
     });
     let mut surface = host.join().await;
-    surface.until(|state| state.prompt.is_some()).await;
+    // The agents are the last to be told.
+    surface
+        .until(|state| state.prompt.is_some() && state.agents.is_some())
+        .await;
     let commands = surface.state.commands.clone().expect("told once");
     assert_eq!(commands[0].doc.name, "do");
     assert_eq!(commands[0].doc.aliases, ["act"]);

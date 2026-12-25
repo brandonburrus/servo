@@ -1,6 +1,7 @@
 //! A person answering for a command before it runs, at a real terminal.
 
 use serde_json::json;
+use servo_agent_e2e::common::agents::{says, to};
 use servo_agent_e2e::common::scenario::ToolCall;
 
 use super::*;
@@ -9,6 +10,7 @@ const ASKED: &str = "Run this command?";
 const DOWN: &str = "\u{1b}[B";
 const ESC: &str = "\u{1b}";
 const CTRL_P: &str = "\u{10}";
+const CTRL_Y: &str = "\u{19}";
 
 struct World {
     scratch: tempfile::TempDir,
@@ -496,4 +498,81 @@ fn a_guarded_file_a_script_ran_into_is_the_owners_to_allow() {
     assert_eq!(read(), "two\n");
     world.done();
     leave(surface);
+}
+
+/// Starting an agent is not asked about, and what one runs is.
+fn leading(replies: Vec<Reply>) -> World {
+    let config = json!({
+        "sandbox": {"mode": "none"},
+        "permissions": {"mode": "manual", "commands": {"agent": "allow"}},
+    });
+    World::new(&config.to_string(), replies)
+}
+
+/// Two agents ask while the person writes. Nothing comes over the line until they press
+/// the key, and what they allow for the session answers for both.
+#[test]
+fn what_two_agents_ask_waits_for_the_owner_and_one_answer_settles_both() {
+    let world = leading(vec![
+        to(
+            "lead it",
+            runs("agent start 'sweep up'; agent start 'wipe down'"),
+        ),
+        to("lead it", says("both are at it")),
+        to("sweep up", runs("touch swept")),
+        to("sweep up", says("it is swept")),
+        to("wipe down", runs("touch wiped")),
+        to("wipe down", says("it is wiped")),
+        to("lead it", says("noted")),
+        to("lead it", says("noted")),
+    ]);
+    let mut surface = world.open(&[]);
+
+    surface.type_at("lead it\rhalf a");
+    surface.wait_for("2 agents need permission");
+    surface.type_at(" line");
+    surface.wait_for("half a line");
+    let screen = surface.screen.text();
+    assert!(!screen.contains(ASKED), "{screen}");
+
+    surface.type_at(CTRL_Y);
+    surface.wait_for(ASKED);
+    surface.wait_for("1 of 2");
+    surface.wait_for("Agent:   ");
+    surface.mark(DOWN, "This session");
+    surface.press_until_gone("\r", ASKED);
+    surface.wait_for("covers touch");
+    surface.press_until_gone("\r", "Allow for this session");
+    world.wait_for("swept");
+    world.wait_for("wiped");
+    surface.wait_until_gone("need permission");
+    surface.wait_for("half a line");
+    world.done();
+    drop(surface);
+}
+
+/// A question goes with the agent that asked it, and the command never runs.
+#[test]
+fn an_agent_that_is_stopped_takes_its_question_with_it() {
+    let world = leading(vec![
+        to("lead it", runs("agent start 'sweep up'")),
+        to("lead it", says("it is at it")),
+        to("sweep up", runs("touch swept")),
+        to("lead it", runs("agent stop 1")),
+        to("lead it", says("it is stopped")),
+        to("lead it", says("noted")),
+    ]);
+    let mut surface = world.open(&[]);
+
+    surface.type_at("lead it\rcall it off");
+    surface.wait_for("1 agent needs permission");
+    surface.wait_for("it is at it");
+    surface.wait_until_idle();
+    surface.type_at("\r");
+    surface.wait_for("Servo refused this for agent 1: touch swept");
+    surface.wait_until_gone("needs permission");
+    surface.wait_for("it is stopped");
+    assert!(!world.has("swept"));
+    world.done();
+    drop(surface);
 }

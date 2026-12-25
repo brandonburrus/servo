@@ -10,9 +10,9 @@ use servo_agent_sdk::{
     BackgroundWake, CommandFilter, Contributions, EventPayload, FinishReason, Input, Message,
     ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable,
     Pricing, PromptEnv, Provider, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionOps, SpendLimits, TextDelta, TransientPayload,
-    TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer, UserMessageHook,
-    UserMessageInput, WakeTrigger, WireRequest,
+    SessionEndInput, SessionHandle, SessionOps, SpendLimits, StreamItem, TextDelta,
+    TransientPayload, TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer,
+    UserMessageHook, UserMessageInput, WakeTrigger, WireRequest,
 };
 use tokio::sync::Semaphore;
 
@@ -1244,6 +1244,38 @@ async fn an_agent_of_one_that_ended_is_not_continued_alone() {
     assert!(refused.contains("continue that one first"), "{refused}");
     assert!(inner.subscribe(None).await.is_err());
     assert!(!inner.events().await.expect("its log").is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_is_watched_while_it_is_open_and_read_when_it_is_not() {
+    let top = Top::new().await;
+    let agent = top.start("hold:a").await;
+    in_state(&agent, AgentState::Running).await;
+    let watched = agent.watch(WatchFrom::Newest(400)).await.expect("open");
+    let ahead = agent.watch(WatchFrom::After(9_999)).await;
+    assert!(ahead.is_err(), "it has no such event");
+    top.world.open("a");
+    let mut seen = watched.moment.page.events;
+    let mut events = watched.events;
+    while let Some(item) = events.next().await {
+        if let StreamItem::Event { event, .. } = item {
+            seen.extend(event.seq().is_some().then_some(*event));
+        }
+    }
+    let ended = agent.wait().await.expect("it ended").info;
+    assert_eq!(
+        seen,
+        top.world.events(&ended.session_id.expect("a session"))
+    );
+
+    let refused = agent.watch(WatchFrom::Newest(1)).await.expect_err("closed");
+    assert!(refused.to_string().contains("not at work"), "{refused}");
+    let page = agent.history(u64::MAX, 400).await.expect("its log");
+    assert_eq!((page.events, page.more), (seen.clone(), false));
+    let first = agent.history(3, 1).await.expect("its log");
+    assert_eq!((&first.events[..], first.more), (&seen[1..2], true));
+    top.world.unreadable.store(true, Ordering::SeqCst);
+    assert!(agent.history(3, 1).await.is_err(), "the disk is gone");
 }
 
 #[tokio::test]

@@ -143,5 +143,37 @@ pub fn is_invisible(c: char) -> bool {
     )
 }
 
+/// Whether a reader could not see `character`, or would take it for something else:
+/// what a terminal acts on, what turns the direction of the words around it, what
+/// takes no room, and every space that is not the ordinary one.
+///
+/// It holds more than [`is_invisible`], for text a person agrees to rather than only
+/// reads: a joiner is part of an emoji there, and of no command.
+#[must_use]
+pub fn is_hidden(character: char) -> bool {
+    character.is_control()
+        || (character.is_whitespace() && character != ' ')
+        || matches!(
+            character,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{2800}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fffb}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
 #[cfg(test)]
 mod tests;
