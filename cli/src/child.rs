@@ -26,6 +26,7 @@ use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionM
 use crate::agent::RunSandbox;
 use crate::app::{self, Given};
 use crate::args::Fail;
+use crate::assemble::held::RunApproval;
 use crate::logging::LoggingCell;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
@@ -178,6 +179,7 @@ impl ChildSessions {
         let loaded = app::read_at(Some(dir), policy, &self.overrides)?;
         let mut prepared = app::prepare_from(
             &loaded,
+            &self.overrides,
             spec.model.as_deref(),
             Some(request.parent_model),
             None,
@@ -198,7 +200,8 @@ impl ChildSessions {
                 } else {
                     loaded.without_default_overrides()
                 };
-                prepared = app::prepare_from(&loaded, Some(&role), None, Some(prepared.plugins))?;
+                let plugins = Some(prepared.plugins);
+                prepared = app::prepare_from(&loaded, &self.overrides, Some(&role), None, plugins)?;
             }
         }
         // Here, where every child is prepared, so one that is continued after the
@@ -300,7 +303,7 @@ impl ChildSessions {
             approval: Some(self.unattended()),
             parent_redaction: Some(request.parent_redaction.clone()),
             asks: false,
-            approve: None,
+            approve: RunApproval::default(),
             socket: crate::plan::Socket::StartOn(self.children.runtime()),
             emitter: emitter.clone(),
             host,

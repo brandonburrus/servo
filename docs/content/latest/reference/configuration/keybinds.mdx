@@ -29,14 +29,17 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
 | `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all` or `manual`. Works while a turn runs and applies from its next command. The status row names the mode unless it is `all`. |
+| `Alt+Up` | Open the next message to be sent [in the prompt](/reference/built-in-plugins/tui/#messages-that-wait), to change or drop it. On macOS, `Option+Up`. Your draft returns when you are done. Does nothing when no message waits. |
+| `Alt+Down` | Open the newest waiting message the same way. On macOS, `Option+Down`. |
+| `Ctrl+X` | Drop every message that is queued or not sent, except the one that is open. Their text goes to the input history. |
 | `Ctrl+T` | Start or stop [dictation](/reference/plugin-sdk/dictation/#in-the-terminal) when a plugin provides it. Does nothing otherwise. |
 | `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/sandbox-and-permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
 | Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
-| `Esc` | Close the completion list if it is open. Otherwise, in [vim mode](#vim-editing) with the prompt in INSERT, go to NORMAL. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
-| `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
+| `Esc` | Close the completion list if it is open. Otherwise, in [vim mode](#vim-editing) with the prompt in INSERT, go to NORMAL. Otherwise put back a waiting message that is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
+| `Ctrl+C` | Put back a waiting message that is open. Otherwise interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
 
 A key held with more modifiers than a binding names does what the nearest
 binding does, so `Alt+Left` moves the cursor like `Left` and `Alt+Shift+Up`
@@ -365,26 +368,34 @@ each action. The question closes on its own if the last running job settles.
 
 ## Question before leaving
 
-`/quit`, or `Ctrl+C` on an idle empty prompt, exits at once when nothing is
+`/quit`, or `Ctrl+C` on an idle empty prompt, ends the session at once when nothing is
 running. While a turn, a `!` command, an agent, or a background job is still
 going, Servo names them and asks first:
 
 ```text
 Still running: 1 turn, 2 agents, 1 job
 
-› Stop     end everything and quit
+› Detach   keep working, come back with servo session resume
+  Stop     end everything and quit
   Cancel
 ```
+
+`Detach` leaves the session running, as [`/detach`](/reference/slash-commands/detach/) does.
+`Stop` exits `3` when a turn was running, and prints the command that resumes the session.
 
 | Key | Action |
 |---|---|
 | `Up` / `Down` or `k` / `j` | Move between the choices. |
-| `Enter` | Take the choice. `Stop` needs a pause first: an `Enter` within half a second of the question opening, or of another `Enter`, does nothing. |
+| `Enter` | Take the choice. `Detach` and `Stop` need a pause first: an `Enter` within half a second of the question opening, or of another `Enter`, does nothing. |
 | `Esc` / `Ctrl+C` | Cancel. Nothing is stopped and Servo stays open. |
 | [Scrolling keys](#scrolling-everywhere) | Scroll the transcript behind the question. |
 
 The moving keys are the [`picker`](#picker) context's. If everything finishes
-while the question is up, Servo exits. A termination signal never asks.
+while the question is up, Servo ends the session and exits. While another terminal shows the
+session, `/quit` closes only this one, does not ask, and says
+`Still open in another terminal, so nothing was ended.` A termination signal never asks:
+the session then goes on or ends as
+[`session.on_disconnect`](/reference/configuration/config-json/#session) says.
 
 ## Agents
 
@@ -627,6 +638,9 @@ changed: naming it in the file is a warning.
 | `cycle_permissions` | `ctrl+p` | | Move this session to the next permission mode. |
 | `dictate` | `ctrl+t` | | Start or stop [dictation](/reference/slash-commands/voice/), when a plugin provides it. |
 | `answer_agent` | `ctrl+y` | | Open the permission questions that agents wait on, and keep the draft. |
+| `edit_first_queued` | `alt+up` | | Open the next message to be sent in the prompt. |
+| `edit_last_queued` | `alt+down` | | Open the newest waiting message in the prompt. |
+| `clear_queue` | `ctrl+x` | | Drop every message that is queued or not sent. |
 | `interrupt` | `ctrl+c` | Fixed | Interrupt a running turn; when idle, clear the draft, or exit on an empty prompt. |
 | `cancel` | `esc` | Fixed | Interrupt a running turn, or collapse expanded output when idle. |
 

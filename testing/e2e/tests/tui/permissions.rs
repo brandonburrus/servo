@@ -122,7 +122,7 @@ fn leave(mut surface: Surface) {
 /// No with a reason, once, and for the session; the last one is still in force
 /// after the session is opened again, until it is forgotten.
 #[test]
-fn an_answer_for_the_session_outlives_the_process_until_it_is_forgotten() {
+pub(super) fn an_answer_for_the_session_outlives_the_process_until_it_is_forgotten() {
     let world = World::manual(vec![
         runs("if true; then touch refused; fi"),
         after(
@@ -308,7 +308,7 @@ fn an_answer_and_a_mode_survive_a_killed_servo() {
 /// "Always" writes an entry to the owner's file, leaves the rest of it alone, and
 /// holds without a reload.
 #[test]
-fn always_writes_an_entry_and_keeps_the_files_comments() {
+pub(super) fn always_writes_an_entry_and_keeps_the_files_comments() {
     let world = World::new(
         "{\n  // no sandbox on this machine\n  \"sandbox\": {\"mode\": \"none\"},\n  \
          \"permissions\": {\"mode\": \"manual\"}\n}\n",
@@ -342,7 +342,7 @@ fn always_writes_an_entry_and_keeps_the_files_comments() {
 
 /// The mode can change while a turn runs, and applies from the next command.
 #[test]
-fn a_key_and_a_flag_choose_the_mode_and_the_status_row_shows_it() {
+pub(super) fn a_key_and_a_flag_choose_the_mode_and_the_status_row_shows_it() {
     let world = World::new(
         "{\"sandbox\": {\"mode\": \"none\"}}",
         vec![
@@ -385,7 +385,7 @@ fn a_key_and_a_flag_choose_the_mode_and_the_status_row_shows_it() {
 /// With `worktree.auto` on, the first prompt moves to another session, and a mode
 /// chosen before it goes along.
 #[test]
-fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
+pub(super) fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
     let config = json!({"sandbox": {"mode": "none"}, "worktree": {"auto": true}});
     let world = World::new(
         &config.to_string(),
@@ -512,7 +512,7 @@ fn leading(replies: Vec<Reply>) -> World {
 /// Two agents ask while the person writes. Nothing comes over the line until they press
 /// the key, and what they allow for the session answers for both.
 #[test]
-fn what_two_agents_ask_waits_for_the_owner_and_one_answer_settles_both() {
+pub(super) fn what_two_agents_ask_waits_for_the_owner_and_one_answer_settles_both() {
     let world = leading(vec![
         to(
             "lead it",

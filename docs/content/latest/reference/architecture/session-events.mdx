@@ -20,7 +20,9 @@ records live in, see [Session Storage](/reference/architecture/session-storage/)
 Each session has a single `events.jsonl` file. One process holds an exclusive
 `flock` on the session's `lock` file and appends to that log. A second process
 that tries to open the same session for writing receives `SessionLocked` with
-the holder's PID and does not touch the file.
+the holder's PID and does not touch the file. For a session in a terminal that process is the
+session's [host](/reference/architecture/session-storage/#the-process-of-a-session), and the
+terminal receives the events over a connection.
 
 A committed event carries a gap-free `seq` starting at 1 and a `ts` timestamp.
 Servo appends the record and flushes it to disk one at a time, before delivering
@@ -62,9 +64,11 @@ A later committed event captures the result: the parsed reply in `model.response
 and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
 replays token deltas or partial command output.
 
-Records name schema version `6` and carry the fields listed in the reference.
-Servo reads versions 1 through 6, upgrading older records on read. Version 6 adds
-the `permission.*` events and changes nothing about how a version 5 log reads.
+Records name schema version `7` and carry the fields listed in the reference.
+Servo reads versions 1 through 7, upgrading older records on read. Version 7 adds
+`message.queued`, `message.withdrawn`, `outside.message`, `run.started`, and `run.ended`, and
+changes nothing about how a version 6 log reads.
+
 Credentials are redacted before an event is written. Servo checks the schema
 in `session.created` before reading a log: a log written with a newer schema is
 refused with an error naming the schema version and writer, and the CLI tells
@@ -88,6 +92,9 @@ The default view maps each event to at most one message:
 | `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
 | `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
 | `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
+| `outside.message` | Text that somebody else wrote, sent with `--from`. It stands where a `user.message` would, between two lines that name where it came from and carry a token its author could not know. The transcript keeps it as a role of its own, `outside`, and it is sent to the model in the `user` role. |
+| `message.queued`, `message.withdrawn` | No message. These record that a message waits for the model and that it will not be read after all. The `user.message` or `outside.message` of the turn that reads it is the message. |
+| `run.started`, `run.ended` | No message. These record what a detached run was started with, and what it came to. |
 | `developer.message` | A developer message with its content parts. The harness writes it, not the person: it starts a turn and encodes in the developer role without user hooks, attachments, mentions, skills, steering markers, or title derivation. A background wake carries an optional trigger (`background_jobs` with the settled count), which the terminal draws as a primary cyan `↵` activation note (`Servo activated from N background job(s) completing`) in italic dim text instead of a user message. When agents end, the same kind of message names them (`agents` with the count); it can also reach a turn that is already running. |
 | `agent.report` | What the agents named by the message before it answered, between markers none of them saw. The transcript keeps it as a role of its own, and it is sent to the model in the `user` role: an agent's words carry neither the harness's authority nor the owner's. |
 | `model.response` | An assistant message with the ordered `blocks` (text, reasoning with any provider `opaque` metadata, and tool calls). |

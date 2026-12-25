@@ -220,7 +220,8 @@ When an agent leaves `running` for any other state, its parent is told, once per
 - A stop the parent asked for is not reported back to it. An agent that had finished before the
   stop reached it still delivers its answer.
 - **No words a model chose are in the developer message.** The label is cut to a name of at most 40
-  letters, digits, dots, and underscores with dashes between them, and a message a session further
+  letters, digits, dots, and underscores with dashes between them, as it is in a
+  [permission question](permissions.md#questions-from-agents), and a message a session further
   up sent to the agent is mentioned and not quoted.
 
 **A headless run waits.** `servo run` follows the rule for `finished`: after a turn that
@@ -503,8 +504,8 @@ parent is an agent itself, which may be waiting for the one that was stopped.
 
 **Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves
 background agents alone. **Quitting** with agents or jobs still going
-asks first, naming how many of each, and offers to stop them or to stay. Leaving them running
-comes with [detached sessions](detached-sessions.md#quit).
+asks first, naming how many of each, and offers to [leave them running](detached-sessions.md#quit), to
+stop them, or to stay.
 
 **`servo run --agent <name>`** runs a whole headless session as a definition: its
 instructions, model, effort, commands, limits, and `read_only` or `worktree`. Flags on the
@@ -642,5 +643,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-Notifications come with `F154`, and `/cost` and
+Notifications in the terminal come with `F154`, and `/cost` and
 `/diff` with `F125`.

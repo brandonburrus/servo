@@ -4,6 +4,61 @@
 
 - The dark `dark` TUI theme moved to a `#17151c` page, `#231f29` band, and `#2f293a`
   selected fill, and the docs dark surfaces moved with it ([TUI design](DESIGN.md#themes)).
+- `--allow` and `--deny` of a [detached run](tech/detached-sessions.md#servo-run---detach) end with the run, and a run with one
+  of them or `--agent` does not log `--approve always`. A locale with another character set than the
+  [permission check](tech/permissions.md) reads is unreadable there, and no [named shell](tech/named-shells.md) keeps it.
+- [Detached sessions](tech/detached-sessions.md) are delivered: every session of a terminal runs in a process of its own.
+  [ADR-0062](adr/0062-a-session-has-its-own-host.md) is accepted, the spec names the tests of each area, and the
+  [sessions screen](tech/sessions-screen.md) keeps unsent text coming back. Outliving a Linux logout is a new slice of `F160`.
+- [`servo run --detach`](tech/detached-sessions.md#servo-run---detach) leaves a run to a process of its own, and `--name` names
+  the session of any run. The log has the run from `run.started` to `run.ended`, so a crash keeps its terms and `wait` needs
+  nothing else. This is the first command that ships and starts such a process. `--on-ask wait` is still to come.
+- A command that opens another session [leaves the one on screen](tech/detached-sessions.md#leaving-and-coming-back) as
+  `/detach` does when that one has a process of its own, and the new one says what goes on there. `/fork` works during a
+  turn there. A host waits for a slash command that is still at work after its session [ended](tech/detached-sessions.md#when-a-host-ends).
+- A message whose own turn is stopped while it waits for the provider's key, or that a hook refuses, returns to the
+  [prompt](tech/surfaces.md#messages-that-wait) with the ones behind it. The files of an edited message return with
+  its words. The words of one that is on its way to the prompt when the terminal quits go to the input history.
+- [`servo session send`](tech/detached-sessions.md#sending-from-a-script) gives a running or saved session a message, and
+  [`servo session wait`](tech/detached-sessions.md#waiting-from-a-script) waits until one is finished and exits as a run would.
+  `--from NAME`, on `servo run` too, marks text from somewhere else: an `outside.message`, a kind of its own that is never the
+  owner speaking. The owner approved the commands, their output, and the event.
+- A person [leaves a session](tech/detached-sessions.md#leaving-and-coming-back) that has a process of its own with
+  `/detach`, or with the new first row of the `/quit` question, and `session.on_disconnect` says what a lost terminal
+  does. That process [ends by itself](tech/detached-sessions.md#when-a-host-ends) when nobody needs it, and in order at a
+  signal. The program that ships starts no such process yet.
+- The dock of the terminal shows the session's own [messages that wait](tech/surfaces.md#messages-that-wait), those of other
+  terminals and those that were never sent included. `edit_first_queued`, `edit_last_queued`, and `clear_queue` open and drop
+  them, and `send` has [`front`](tech/protocols.md#session-connection) for a client that puts one back. The owner approved the keys and the field.
+- The terminal shows a session [from its newest messages back](tech/surfaces.md#a-long-session), and loads older ones as
+  the person scrolls up to them, so joining one takes as long at 10,000 messages as at 100. `/copy` and `/new` read no more
+  of it than they need.
+- [`servo session ls`](tech/detached-sessions.md#leaving-and-coming-back) says what each running session does, `servo session
+  stop` ends them, and `servo session resume` joins one that runs. A start says in a line what else runs. The program that ships
+  starts no session in a process of its own yet, so these find none there. Whoever connects to a session
+  [makes sure of its process](tech/detached-sessions.md#security) first.
+- A session that gets a worktree with its first message [moves inside its host](tech/detached-sessions.md#finding-and-starting-a-host),
+  and every terminal goes along. [`place`](tech/protocols.md#where-a-session-goes-on) asks for it, and is approved. Moving
+  is a switch to another session that the same process serves, so no connection has to outlive the session it is of. In one
+  process too, the name and the messages that wait now go along.
+- Commands reach the SSH agent and the screen of the [terminal that attached last](tech/detached-sessions.md#the-environment)
+  and is still there. `hello` has an `env` for five variables, which is approved, and only a surface sends it.
+- No command can read or write a [lock file](tech/executors.md#macos-containment) of Servo's, the lock of its own session
+  included. `flock` needs a file that is only open for reading, so a command could hold one and have Servo wait forever. Every
+  wait for a lock now has a [limit](tech/quality.md#failure-modes) and an error that names the lock, and `servo run`,
+  `servo secret`, and `servo mcp` say on stderr that they [wait for the keychain](tech/plugin-system.md).
+- The session reads the [files and skills a message names](tech/sessions.md#names-in-a-message), in place of the
+  terminal, so a surface over a connection sends the same. Whoever sends a message marks where a person typed a
+  name (`Input::expand`, `expand` in `send` and `steer`), and `complete` finishes one. The owner approved both,
+  and that a message which waits is read when its turn starts, by when a file can have changed.
+- A lock on a [copy of the program](tech/detached-sessions.md#versions-and-updates) is on a file in `~/.servo/run/programs/`. A
+  sandboxed command can read the copies, so on them it could take the lock itself and block every later start. A copy has mode
+  `0500`, and every wait for a lock has a limit.
+- A [question from an agent](tech/permissions.md#questions-from-agents) shows its name cut to 40 characters without
+  spaces, since a model chose it, and the folder a link leads to. A reader that falls behind is told the last
+  [`session.attention`](tech/protocols.md) again.
+- What a [host file](tech/detached-sessions.md#finding-and-starting-a-host) says is checked as it is read, since any program of
+  the owner can write one. The spec lists all of its fields, and how long a start waits for an update.
 - A plugin can write spoken text into the prompt field through `Registry::dictation`
   ([plugin system](tech/plugin-system.md#other-contribution-traits)), the prompt side of voice input
   (`F128`). `prompt.dictate` is `Ctrl+T`. `parakeet-rs` is out of the runtime trial, because its files are
@@ -54,12 +109,58 @@
   in place of 150 ([quality](tech/quality.md#performance-targets)).
   Commands, placing, and opening a session run [beside the loop](tech/surfaces.md#work-beside-the-loop),
   so keys and frames go on, and every box of a command takes an answer only once it has stood.
+- A [message that waits](tech/sessions.md#messages-that-wait) is recorded only once the provider's key has been read, so a
+  key that is still in the keychain cannot reach the log in it. An interrupt ends that wait and gives the message back. What is
+  [still not covered](tech/quality.md#security) is a key that could not be read or that nothing has used yet.
+- The order of [messages that wait](tech/sessions.md#messages-that-wait) is the same in the log as on screen while a turn's last
+  hooks run: its inbox shuts before `turn.finished`, and a message to the front goes ahead of what the turn left unread. A message
+  whose turn is interrupted while the session starts is [not recorded](tech/providers.md), because nobody has read the key yet.
+- `FrontendServices` gains `done()`, with which a command from any plugin says that it did its work, so the
+  [lines held behind it](tech/surfaces.md#held-lines) go out. Every built-in command whose only sign of success is a
+  notice calls it, such as `/branch`, `/worktree rm`, `/jobs kill`, and `/mcp add`, and so does `/undo`.
+- A terminal whose session runs in a [process of its own](tech/detached-sessions.md#what-crosses-the-connection) asks that
+  process for the session's agents, permissions, slash commands, status line, and prompt decorations. The answer to
+  [`slash.run`](tech/protocols.md#session-connection) says whether the command did its work (`done`), and `state.activity` has
+  what [counts as running](tech/detached-sessions.md#what-counts-as-running) (`standing`). The text of a page's row is
+  [read beside the loop](DESIGN.md#page).
+- The reason a plugin's hook gives for a stop is [redacted](tech/plugin-system.md) before it is logged or shown, like the
+  rest of the log. So are its hint, the error of a fault, and what a plugin says with `warn`, `notice`, and `progress`.
+- An [interrupt over a connection](tech/protocols.md#session-connection) reaches every message sent before it, as it does in one
+  process: those that still upload their files, and those that go in pieces, too. It still waits for none of them.
+- What changed in `state` while a client opens a session is [told after the events](tech/protocols.md#session-connection) that
+  led to it, no longer with the answer to `open`. A client that saw a turn end in between showed it without its reply.
+- A session whose log cannot be written says [no more events](tech/protocols.md#session-connection), so a client takes the end of
+  a turn from `state` alone then. It waited forever for a turn that a job had started.
+- Listing the [stored secrets](tech/surfaces.md) waits for nobody. The names are read from a file that is only ever
+  replaced as a whole, so no lock is needed to read it.
+- Servo does not stay for the [keychain](tech/quality.md#failure-modes) when it ends. A read of a secret that still
+  waits, for another Servo or at the system's own prompt, is given up. A change of one, like everything else that is
+  being written, is still seen through, and `servo run` then says so and ends at a second signal.
+- A host that was killed leaves its [sockets](tech/detached-sessions.md#finding-and-starting-a-host), and the next
+  host that starts clears them. All sockets of a process now share the first part of their name.
+- A [client that misbehaves](tech/protocols.md#session-connection) has limits: 256 calls that wait for their answers,
+  and 4 KiB for the reason to refuse a command. When a session ends, whatever a client still waits for shares one
+  deadline of 5 seconds, so it hears of the ending rather than taking its host for lost.
+- The mode a project asks for is an [object with names](tech/protocols.md#session-connection) in what a host tells of
+  its permissions, `{mode, file}` in place of an array of two, which could never gain a field. In the SDK it is
+  `ProjectMode`.
 
 ## 2026-12-24
 
+- The owner ruled out `servo session attach`, also as an alias: `servo session resume` will join a session that is running and
+  open one that is saved ([ADR-0062](adr/0062-a-session-has-its-own-host.md), which amends
+  [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md)). Detached sessions (`F136`) no longer wait for notifications (`F154`).
 - [Start and resume options](tech/starting-sessions.md) (`F169`) are delivered, with `servo worktree ls|rm`, `trust ls` and
   `revoke`, `mcp enable|disable`, `usage --here`, and `permissions check` of [`F170`](tech/surfaces.md#cli-surface). The owner
   approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).
+- [Messages that wait](tech/sessions.md#messages-that-wait) are in the log from the moment they are queued, and so is what
+  becomes of them (`F136`). What a stop or a crash left waiting is listed as unsent when the session is opened again, and never
+  starts by itself. The [event schema](tech/protocols.md#event-schema) is version 7, so an older Servo refuses such a session instead
+  of leaving the messages out.
+- The [session connection](tech/protocols.md#session-connection) carries agents, permission answers, the permission mode, and
+  the progress line of a slash command. `state` gained `permissions`, `agents`, and `surfaces`, and `hello` counts agents and
+  slash commands. The host writes what "always" allows, once the session has taken that answer: a hook or an interrupt that
+  was first leaves no entry behind. Session limits are not a group of their own: the status line has them.
 - A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
   connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
   The hint under it no longer prints a password or query key written into `base_url`.
@@ -84,6 +185,13 @@
   is an alias of `resume`, `session rm` leads and `delete` is its alias, and `run --name`, `session wait --progress`,
   `automation test`, and `servo -s --cwd` are new. Shell completions (`F171`) are no longer deferred. The [command table](tech/surfaces.md#cli-surface) lists the planned session
   commands it had left out.
+- Built `S579`: the slash commands that act on a session are the `commands` plugin, linked with or without the terminal, and
+  a command says [which side it is for](tech/detached-sessions.md#slash-commands-move) when it registers.
+- Built the events behind [notifications](tech/visibility.md#notifications) (`F154`): core decides when a session needs its
+  owner, stopped with an error, or has finished, and broadcasts `session.attention`. `Needs you: keychain` joins the fixed
+  lines. `SessionRef::standing()` gives [finished and empty](tech/detached-sessions.md#what-counts-as-running), and `servo run`
+  uses it. The work counts from the owner's last message or the last agent they started, and an agent's own session
+  announces like any other when the owner opens it. The terminal does not show a notification yet.
 - Built `S590`: an `allow` entry that spells out an MCP server and a tool, such as `"mcp-github search_issues"`, opens the
   tool to [read-only agents](tech/subagents.md#read-only-agents) when the server does not tag it. A broader entry does not, by
   owner decision. In `manual`, a tool that a read-only agent may not call is refused

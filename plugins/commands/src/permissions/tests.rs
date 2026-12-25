@@ -1,13 +1,12 @@
-use servo_agent_sdk::testing::{FakeManager, FakeSession};
+use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
-    ApprovalPolicy, Capabilities, Escalation, Event, FrontendHost, PermissionEntry,
-    PermissionVerdict, SessionDriver, SessionSnapshot, Transcript,
+    ApprovalPolicy, Capabilities, Escalation, Event, PermissionEntry, PermissionVerdict,
+    ProjectMode, SessionDriver, SessionSnapshot, Transcript,
 };
 
 use super::*;
-use crate::app::{App, Block, NoteKind};
-use crate::history::History;
-use crate::surface::Shared;
+use crate::builtins;
+use crate::testing::{Fake, Said, does_its_work, named};
 
 fn fold(events: Vec<Event>) -> SessionSnapshot {
     Transcript::from_events(events).into_snapshot()
@@ -16,37 +15,26 @@ fn fold(events: Vec<Event>) -> SessionSnapshot {
 /// What `/permissions <args>` left on the surface: what it said, then what it warned of
 /// with the hint. A report is printed, and what it did is a feedback message.
 async fn ran(session: &Arc<FakeSession>, args: &str) -> (String, Vec<(String, String)>) {
-    let shared = Shared::detached_with(
-        App::new("a/model".to_owned(), History::at(None)),
-        FrontendHost::new(Arc::new(FakeManager::new(fold))),
-    );
-    let commands = crate::commands::builtins();
-    let command = crate::surface::named(&commands, "permissions").expect("a command");
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "permissions").expect("a command");
     command
-        .run(args, &shared, session.clone())
+        .run(args, &surface, session.clone())
         .await
         .expect("it says what is wrong itself");
-    let app = shared.app();
-    let mut printed = Vec::new();
-    let mut warned = Vec::new();
-    for block in &app.blocks {
-        match block {
-            Block::Output(text) => {
-                assert!(
-                    text.starts_with("| | |"),
-                    "only a report is printed: {text}"
-                );
-                printed.push(text.clone());
-            }
-            Block::Note {
-                kind: NoteKind::Feedback,
-                text,
-            } => printed.push(text.clone()),
-            Block::Warning { message, hint } => warned.push((message.clone(), hint.clone())),
-            _ => panic!("nothing else is said"),
-        }
+    let said = surface.said();
+    for text in &said {
+        assert!(
+            surface.noted().contains(text) || text.starts_with("| | |"),
+            "only a report is printed: {text}"
+        );
     }
-    (printed.join("\n"), warned)
+    let warned = surface
+        .warnings()
+        .into_iter()
+        .map(|warning| (warning.message, warning.hint))
+        .collect();
+    (said.join("\n"), warned)
 }
 
 fn plain() -> Arc<FakeSession> {
@@ -133,7 +121,10 @@ async fn it_names_where_the_mode_came_from_and_what_the_project_asks_for() {
     ] {
         let mut report = PermissionReport::default();
         report.mode_source = source;
-        report.project_mode = Some((PermissionMode::Manual, "/work/.servo.json".to_owned()));
+        report.project_mode = Some(ProjectMode::new(
+            PermissionMode::Manual,
+            "/work/.servo.json",
+        ));
         let session = Arc::new(FakeSession::new(fold).with_permissions(report));
         let (text, _) = ran(&session, "ls").await;
         assert!(
@@ -150,7 +141,10 @@ async fn it_names_where_the_mode_came_from_and_what_the_project_asks_for() {
 #[tokio::test]
 async fn a_mode_is_set_by_its_name() {
     let mut report = PermissionReport::default();
-    report.project_mode = Some((PermissionMode::Manual, "/work/.servo.json".to_owned()));
+    report.project_mode = Some(ProjectMode::new(
+        PermissionMode::Manual,
+        "/work/.servo.json",
+    ));
     let session = Arc::new(FakeSession::new(fold).with_permissions(report));
     let (said, warned) = ran(&session, "manual").await;
     assert!(warned.is_empty(), "{warned:?}");
@@ -201,11 +195,9 @@ async fn auto_is_refused_like_any_word_that_is_not_a_mode() {
     );
 }
 
-/// Whether `/permissions <args>` was seen to do its work, which is what a line held
-/// behind it goes on.
+/// Whether `/permissions <args>` says that it did its work.
 async fn did_its_work(session: &Arc<FakeSession>, args: &str) -> bool {
-    let (_, seen) = crate::seen::watch(ran(session, args)).await;
-    seen.did_its_work()
+    does_its_work("permissions", args, &Said::new(), session.clone()).await
 }
 
 #[tokio::test]
@@ -216,10 +208,11 @@ async fn a_change_it_made_is_work_done() {
     }
 }
 
-/// A held line was typed for the change, so one that was not made sends nothing.
+/// A line sent behind it was typed for the change, so one that was not made sends
+/// nothing.
 #[tokio::test]
 async fn a_change_it_did_not_make_is_not_work_done() {
-    for args in ["auto", "sideways", "forget", "forget cargo build"] {
+    for args in ["auto", "revoke", "sideways", "forget", "forget cargo build"] {
         let session = Arc::new(FakeSession::new(fold).with_permissions(full()));
         assert!(!did_its_work(&session, args).await, "/permissions {args}");
     }
@@ -233,6 +226,17 @@ async fn a_change_it_did_not_make_is_not_work_done() {
     for args in ["manual", "forget --all"] {
         assert!(!did_its_work(&refusing, args).await, "/permissions {args}");
     }
+}
+
+/// That there is nothing to report is the answer to what was asked.
+#[tokio::test]
+async fn saying_that_there_is_nothing_to_report_is_work_done() {
+    let surface = Said::new();
+    assert!(
+        does_its_work("permissions", "", &surface, Fake::ready()).await,
+        "{:?}",
+        surface.said()
+    );
 }
 
 #[tokio::test]
@@ -311,6 +315,15 @@ async fn a_change_the_session_refuses_is_reported_with_a_hint() {
     }
 }
 
+/// A session cannot be changed from inside the command it is running, which trying
+/// again does not get past.
+#[test]
+fn a_change_asked_from_inside_the_session_says_how_to_go_on() {
+    let warning = refused("no", &Error::Reentrant("it is running".to_owned()));
+    assert_eq!(warning.message, "no: Reentrant: it is running");
+    assert!(warning.hint.contains("child session"), "{}", warning.hint);
+}
+
 /// Every spelling a person can type is one `/help permissions` names.
 #[test]
 fn help_names_each_spelling() {
@@ -337,30 +350,6 @@ fn help_names_each_spelling() {
                 vec!["rm".to_owned(), "remove".to_owned(), "delete".to_owned()]
             ),
         ]
-    );
-}
-
-/// `--help` after the command or any of its forms explains it and changes nothing.
-#[test]
-fn the_help_flag_explains_each_form() {
-    let docs = [CommandDoc::new("permissions", Permissions.summary())
-        .with_details(Permissions.details())
-        .with_subcommands(Permissions.subcommands())];
-    for (args, path) in [
-        ("--help", "permissions"),
-        ("manual -h", "permissions manual"),
-        ("rm --help", "permissions forget"),
-        ("list --help", "permissions ls"),
-    ] {
-        let asked = crate::commands::help_path(&docs, "permissions", args);
-        assert_eq!(asked.as_deref(), Some(path), "{args}");
-        let page = crate::commands::help_page(&docs, path);
-        assert!(page.contains(&format!("/{path}")), "{args}: {page}");
-    }
-    assert_eq!(
-        crate::commands::help_path(&docs, "permissions", "forget git --help"),
-        None,
-        "a glob can hold the flag"
     );
 }
 

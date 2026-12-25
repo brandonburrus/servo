@@ -89,8 +89,8 @@ directory to the session's `PATH`.
 `<SERVO_SESSION_ID>/bin`, wherever it sits on `PATH`. A renamed or symlinked
 install elsewhere still runs the normal CLI.
 
-The shim forwards the invocation to the running Servo process over a local Unix
-socket. The plugin implementation runs inside the host process.
+The shim forwards the invocation to the process that runs the session over a local Unix
+socket. The plugin implementation runs inside that process.
 
 More details follow:
 
@@ -184,7 +184,9 @@ are set again for every command, and the session's own commands stay first on
 `PATH`. A withheld key stays withheld even when a command exports it. Some
 variables are never kept because they can run code before the command or change how
 it is read: `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_COMPAT`,
-`POSIXLY_CORRECT`, `PS4`, `CDPATH`, and every `LD_*` and `DYLD_*` variable.
+`POSIXLY_CORRECT`, `PS4`, `CDPATH`, `LOCPATH`, and every `LD_*` and `DYLD_*` variable.
+`LC_ALL`, `LC_CTYPE`, and `LANG` are kept only when they are empty, `C`, `POSIX`, or name
+UTF-8, such as `en_US.UTF-8`.
 
 ## What a plugin can change
 

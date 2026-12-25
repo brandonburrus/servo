@@ -39,7 +39,10 @@ pub(crate) struct Draft {
     /// one of them: it was not typed.
     pub(crate) pasted: Vec<Range<usize>>,
     /// The files the line carries, in order, each where its label is in `text`.
-    pub(crate) files: Vec<Placed>,
+    pub(crate) placed: Vec<Placed>,
+    /// The files that go with it and have no label in `text`: those of a message that came
+    /// back from the session.
+    pub(crate) files: Vec<Attachment>,
 }
 
 /// A file on a line, and where the label is that stands for it.
@@ -57,14 +60,17 @@ impl Draft {
 
     /// This draft, and `next` on a line of its own under it.
     pub(crate) fn then(mut self, next: Self) -> Self {
-        self.text.push('\n');
+        self.files.extend(next.files);
+        if !self.text.is_empty() && !next.text.is_empty() {
+            self.text.push('\n');
+        }
         let from = self.text.len();
         self.text.push_str(&next.text);
         let moved = next.pasted.into_iter();
         self.pasted
             .extend(moved.map(|range| from + range.start..from + range.end));
-        let moved = next.files.into_iter();
-        self.files.extend(moved.map(|placed| Placed {
+        let moved = next.placed.into_iter();
+        self.placed.extend(moved.map(|placed| Placed {
             range: from + placed.range.start..from + placed.range.end,
             ..placed
         }));
@@ -76,24 +82,46 @@ impl Draft {
     pub(crate) fn words(&self) -> String {
         let mut words = String::with_capacity(self.text.len());
         let mut at = 0;
-        for placed in &self.files {
-            words.push_str(&self.text[at..placed.range.start]);
-            at = placed.range.end;
-            at += usize::from(self.text[at..].starts_with(' '));
+        for cut in self.labels() {
+            words.push_str(&self.text[at..cut.start]);
+            at = cut.end;
         }
         words.push_str(&self.text[at..]);
         words
     }
 
+    /// Where `range` of the line is in [`Draft::words`].
+    pub(crate) fn in_words(&self, range: &Range<usize>) -> Range<usize> {
+        let moved = |at: usize| {
+            let before = self.labels().take_while(|cut| cut.start < at);
+            at - before.map(|cut| cut.end.min(at) - cut.start).sum::<usize>()
+        };
+        moved(range.start)..moved(range.end)
+    }
+
+    /// What of the line is not in its words: the label of each file and one space after it.
+    fn labels(&self) -> impl Iterator<Item = Range<usize>> {
+        self.placed.iter().map(|placed| {
+            let Range { start, end } = placed.range;
+            start..end + usize::from(self.text[end..].starts_with(' '))
+        })
+    }
+
     /// The files of the line, the same bytes only once.
-    pub(crate) fn attachments(&self) -> Vec<Attachment> {
-        let mut files: Vec<Attachment> = Vec::new();
-        for placed in &self.files {
-            if !files.iter().any(|file| file.bytes() == placed.file.bytes()) {
-                files.push((*placed.file).clone());
+    pub(crate) fn attached(&self) -> Vec<&Attachment> {
+        let placed = self.placed.iter().map(|placed| &*placed.file);
+        let mut files: Vec<&Attachment> = Vec::new();
+        for file in placed.chain(&self.files) {
+            if !files.iter().any(|known| known.bytes() == file.bytes()) {
+                files.push(file);
             }
         }
         files
+    }
+
+    /// [`Draft::attached`], to be sent.
+    pub(crate) fn attachments(&self) -> Vec<Attachment> {
+        self.attached().into_iter().cloned().collect()
     }
 }
 
@@ -133,7 +161,7 @@ fn pastes_of(draft: &Draft) -> Vec<Paste> {
         .map(|range| Paste {
             range: range.clone(),
             held: draft
-                .files
+                .placed
                 .iter()
                 .find(|placed| placed.range == *range)
                 .map(|placed| Behind::File(Arc::clone(&placed.file))),
@@ -188,6 +216,10 @@ pub(crate) struct Input {
     cursor: usize,
     /// The pasted stretches of `text`, in order and never overlapping.
     pastes: Vec<Paste>,
+    /// The files of what came back to the field from the session, which have no label. They
+    /// stay in it whatever becomes of the words, until a message is sent or the field is
+    /// cleared.
+    pub(crate) files: Vec<Attachment>,
     /// What the recording that is on, or whose last words are awaited, wrote.
     dictated: Option<Dictated>,
     /// How many times the text has been edited, counted from the first.
@@ -210,8 +242,9 @@ impl Input {
         &self.text
     }
 
+    /// Whether there is nothing to send: no word, and no file either.
     pub(crate) fn is_empty(&self) -> bool {
-        self.text.trim().is_empty()
+        self.text.trim().is_empty() && self.files.is_empty()
     }
 
     pub(crate) fn cursor(&self) -> usize {
@@ -247,18 +280,22 @@ impl Input {
         self.text = draft.text;
         self.dictated = None;
         self.cursor = self.text.len();
+        self.files.splice(0..0, draft.files);
         self.edits = self.edits.wrapping_add(1);
         self.replaced();
     }
 
     /// Put a draft back on lines of its own ahead of what is there, and leave the cursor
     /// on the same words.
-    pub(crate) fn restore_ahead(&mut self, draft: Draft) {
+    pub(crate) fn restore_ahead(&mut self, mut draft: Draft) {
         if self.text.is_empty() {
             self.restore(draft);
         } else {
-            self.prepend(&format!("{}\n", draft.text));
-            self.pastes.splice(0..0, pastes_of(&draft));
+            self.files.splice(0..0, std::mem::take(&mut draft.files));
+            if !draft.text.is_empty() {
+                self.prepend(&format!("{}\n", draft.text));
+                self.pastes.splice(0..0, pastes_of(&draft));
+            }
         }
         self.start_over();
     }
@@ -266,7 +303,7 @@ impl Input {
     /// Mark each file of `was` where its label still is in the text, after an editor had the
     /// line. One whose label is gone is dropped.
     fn mark_files(&mut self, was: Draft) {
-        for placed in was.files {
+        for placed in was.placed {
             let label = &was.text[placed.range];
             let taken = |at: usize| self.pastes.iter().any(|paste| paste.range.contains(&at));
             let found = self
@@ -296,12 +333,13 @@ impl Input {
         draft
     }
 
-    /// What the prompt reads as when it is sent, without taking it.
+    /// What the prompt reads as when it is sent, without taking it. The files that have no
+    /// label stay with it.
     pub(crate) fn draft(&self) -> Draft {
         let mut draft = Draft {
             text: String::with_capacity(self.text.len()),
             pasted: Vec::with_capacity(self.pastes.len()),
-            files: Vec::new(),
+            ..Draft::default()
         };
         let mut at = 0;
         for paste in &self.pastes {
@@ -316,7 +354,7 @@ impl Input {
             let range = from..draft.text.len();
             draft.pasted.push(range.clone());
             if let Some(Behind::File(file)) = &paste.held {
-                draft.files.push(Placed {
+                draft.placed.push(Placed {
                     range,
                     file: Arc::clone(file),
                 });
@@ -337,7 +375,7 @@ impl Input {
                 .iter()
                 .map(|paste| paste.range.clone())
                 .collect(),
-            files: Vec::new(),
+            ..Draft::default()
         }
     }
 
@@ -346,6 +384,7 @@ impl Input {
         self.cursor = 0;
         self.text.clear();
         self.pastes.clear();
+        self.files.clear();
         self.dictated = None;
         self.edits = self.edits.wrapping_add(1);
         self.start_over();

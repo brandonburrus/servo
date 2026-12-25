@@ -175,6 +175,9 @@ actions! {
     AnswerAgent, Prompt, "answer_agent", "Answer an agent", ["ctrl+y"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;
+    EditFirstQueued, Prompt, "edit_first_queued", "Edit next waiting message", ["alt+up"], false;
+    EditLastQueued, Prompt, "edit_last_queued", "Edit newest waiting message", ["alt+down"], false;
+    ClearQueue, Prompt, "clear_queue", "Drop waiting messages", ["ctrl+x"], false;
     ToggleOutput, Transcript, "toggle_output", "Expand output", ["ctrl+o"], false;
     ScrollHalfPageUp, Transcript, "scroll_half_page_up", "Scroll half page up", ["shift+up", "ctrl+u"], false;
     ScrollHalfPageDown, Transcript, "scroll_half_page_down", "Scroll half page down", ["shift+down", "ctrl+d"], false;

@@ -59,6 +59,7 @@ pub(crate) fn render(id: &str, events: &[Event], view: View, redact: Redact<'_>)
         let message = &entry.message;
         let who = match message {
             Message::User { .. } => "user",
+            Message::Outside { from, .. } => &format!("from {}", clean(from)),
             Message::Developer { .. } => "servo",
             Message::Report { .. } => "its agents",
             Message::Assistant { .. } => "agent",

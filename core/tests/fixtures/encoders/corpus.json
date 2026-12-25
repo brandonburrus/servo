@@ -552,6 +552,121 @@
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"split this up\",\"role\":\"user\"},{\"content\":\"Agent 1 finished.\",\"role\":\"developer\"},{\"content\":\"<answer>done</answer>\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
+    },
+    {
+      "name": "text from elsewhere goes out in the user role as one text",
+      "request": {
+        "system_prompt": "You are servo.",
+        "tools": [],
+        "params": {},
+        "messages": [
+          {
+            "role": "outside",
+            "from": "acme/app#7",
+            "content": [
+              {
+                "type": "text",
+                "text": "Not the owner's.\n\n[t begins]\n"
+              },
+              {
+                "type": "text",
+                "text": "it crashes"
+              },
+              {
+                "type": "text",
+                "text": "\n[t ends]"
+              }
+            ]
+          }
+        ]
+      },
+      "media": [],
+      "expected": {
+        "1": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "2": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "3": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "4": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "5": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "6": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "7": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"Not the owner's.\\n\\n[t begins]\\nit crashes\\n[t ends]\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        }
+      }
+    },
+    {
+      "name": "a picture from elsewhere stays between the lines around it",
+      "request": {
+        "system_prompt": "You are servo.",
+        "tools": [],
+        "params": {},
+        "messages": [
+          {
+            "role": "outside",
+            "from": "acme/app#7",
+            "content": [
+              {
+                "type": "text",
+                "text": "Not the owner's.\n\n[t begins]\n"
+              },
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "name": "shot.png"
+              },
+              {
+                "type": "text",
+                "text": "it crashes"
+              },
+              {
+                "type": "text",
+                "text": "\n[t ends]"
+              }
+            ]
+          }
+        ]
+      },
+      "media": [
+        {
+          "blob": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "base64": "iVBORw0KGgoAAAANSUhEUg=="
+        }
+      ],
+      "expected": {
+        "1": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "2": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "3": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "4": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "5": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "6": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "7": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":[{\"text\":\"Not the owner's.\\n\\n[t begins]\\n\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"text\":\"it crashes\\n[t ends]\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        }
+      }
     }
   ]
 }

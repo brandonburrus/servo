@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use servo_agent_sdk::{ContentPart, EventPayload, display_safe, safe_string};
+use servo_agent_sdk::{ContentPart, EventPayload, display_safe, outside_words, safe_string};
 
 /// The longest title a listing shows, in characters.
 pub(crate) const TITLE_CHARS: usize = 60;
@@ -34,13 +34,18 @@ impl fmt::Display for NameRefusal {
 
 /// A line of text cut to the length a title is shown at.
 pub(crate) fn shorten(line: &str) -> String {
-    if line.chars().count() <= TITLE_CHARS {
+    cut(line, TITLE_CHARS)
+}
+
+/// A line of text cut to `limit` characters.
+pub(crate) fn cut(line: &str, limit: usize) -> String {
+    if line.chars().count() <= limit {
         return line.to_owned();
     }
-    // An ellipsis says the text goes on; a bare cut looks like a short title.
-    let mut title: String = line.chars().take(TITLE_CHARS - 1).collect();
-    title.push('…');
-    title
+    // An ellipsis says the text goes on; a bare cut looks like a short line.
+    let mut kept: String = line.chars().take(limit - 1).collect();
+    kept.push('…');
+    kept
 }
 
 /// A name a person typed, as a listing will show it.
@@ -77,6 +82,15 @@ pub(crate) fn retitle(title: &mut Option<String>, named: &mut bool, payload: &Ev
     match payload {
         EventPayload::UserMessage { content, .. } if title.is_none() => {
             *title = first_text(content);
+        }
+        // Wherever it is shown, it says that these are not the owner's words.
+        EventPayload::OutsideMessage { content, from, .. } if title.is_none() => {
+            let from = display_safe(from);
+            let named = match first_text(outside_words(content)) {
+                Some(text) => format!("from {from}: {text}"),
+                None => format!("from {from}"),
+            };
+            *title = Some(shorten(&named));
         }
         EventPayload::SessionRenamed {
             title: name,

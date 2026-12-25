@@ -115,6 +115,7 @@ async fn set_auto(
     } else {
         "off, for this session too if it has had no prompt or `!` command"
     };
+    services.done();
     services.notice(
         NoticeKind::Feedback,
         &format!(
@@ -409,7 +410,7 @@ impl WorktreeCommand {
             services.notice(
                 NoticeKind::Feedback,
                 &format!(
-                    "Session {id} (process {pid}) is open in {}, so it is not removed",
+                    "Session {id} (process {pid}) is open in {}, so it is not removed\n\nHint: servo session stop {id} ends it",
                     self.shown(&entry.path)
                 ),
             );
@@ -506,6 +507,7 @@ impl WorktreeCommand {
         let removed = worktrees
             .remove_worktree(&entry.path, confirmed.force)
             .await?;
+        services.done();
         services.notice(
             NoticeKind::Feedback,
             &removed_message(&self.shown(&removed.path), &removed),
@@ -719,6 +721,7 @@ impl SlashCommand for BranchCommand {
                 } else {
                     "Switched to"
                 };
+                services.done();
                 services.notice(
                     NoticeKind::Feedback,
                     &format!(
@@ -782,6 +785,7 @@ async fn status(
     })
     .await?;
     let Some((checkout, upstream)) = found else {
+        services.done();
         services.notice(
             NoticeKind::Feedback,
             &format!("{} is not in a git checkout", shown(&dir, home)),
@@ -848,6 +852,7 @@ async fn branch_status(
         }
     })
     .await?;
+    services.done();
     match found {
         None => services.notice(
             NoticeKind::Feedback,

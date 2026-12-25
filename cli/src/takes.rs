@@ -71,6 +71,17 @@ pub(crate) const NO_WORDS: Takes = takes(&[], &[]);
 /// A listing with `--json`.
 pub(crate) const ONLY_JSON: Takes = takes(&[], &[JSON]);
 
+/// The listing of sessions.
+pub(crate) const LISTS_SESSIONS: Takes = takes(
+    &[],
+    &[
+        switch(&["--all"]),
+        switch(&["--running"]),
+        JSON,
+        always(&["--limit"], Value::Text),
+    ],
+);
+
 pub(crate) const JSON: Flag = switch(&["--json"]);
 pub(crate) const HELP: Flag = switch(&["--help", "-h"]);
 pub(crate) const CWD: Flag = always(&["--cwd"], Value::Dir);
@@ -89,6 +100,8 @@ pub(crate) const BASE: Flag = always(&["--base"], Value::Text);
 pub(crate) const FORK: Flag = switch(&["--fork"]);
 pub(crate) const AGENT: Flag = always(&["--agent"], Value::Agent);
 pub(crate) const ATTACH: Flag = always(&["--attach"], Value::File);
+pub(crate) const NAME: Flag = always(&["--name"], Value::Text);
+pub(crate) const FROM: Flag = always(&["--from"], Value::Text);
 pub(crate) const READ_ONLY: Flag = switch(&["--read-only"]);
 pub(crate) const SIMPLE: Flag = switch(&["--simple"]);
 pub(crate) const PERMISSIONS: Flag = always(&["--permissions"], PERMISSION_MODE);

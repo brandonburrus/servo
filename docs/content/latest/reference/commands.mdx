@@ -16,10 +16,10 @@ through the interactive terminal session surface.
 |---|---|
 | `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
 | `--cwd <dir>` | Run as if Servo had been started in `<dir>`. See [Run in another folder](#run-in-another-folder). |
-| `-r`, `--resume [<session>]` | With no command, open a stored session in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, the latest session you started in this checkout. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
+| `-r`, `--resume [<session>]` | With no command, open a session that is running or saved in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, the session running in this checkout, else the latest one you started there. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
 | `-p`, `--prompt <text>` | With no command, open the terminal and send `<text>` as if you had typed it there. See [Open with a first message](#open-with-a-first-message). |
 | `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
-| `-m`, `--model <model>` | With no command, work on this model instead of the default one, or the stored one with `-r`. |
+| `-m`, `--model <model>` | With no command, work on this model instead of the default one, or the session's own with `-r`. |
 | `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model does not declare exits `2`. |
 | `--worktree[=<name>]` | With no command, open the session in a new git worktree. The same [naming and refusals](/reference/commands/run/#worktrees) as on `servo run`, and refused with `-r`. |
 | `--no-worktree` | With no command, work in this directory even when `worktree.auto` is on. |
@@ -37,6 +37,18 @@ through the interactive terminal session surface.
 opens, and `/new` goes back to the config. `--simple` holds until you leave Servo.
 Before a command they are a usage error, exit `2`; for a headless run, write them
 after `run`. `--name` is for the terminal only.
+
+## Other running sessions
+
+Each session you open in a terminal runs in a process of its own, which
+[goes on when you leave](/docs/use/detach/). When other sessions are running, `servo` says
+so as it opens, and how many of them need you:
+
+```text
+2 other sessions are running, 1 needs you: servo session ls --running
+```
+
+A session nobody has written in yet is not counted.
 
 ## Open with a first message
 
@@ -68,9 +80,8 @@ them with it. `Backspace` over a placeholder removes the file. The
 [kinds and sizes](/reference/commands/run/#attach-files) are those of `servo run`, and
 all the files together can be at most 128 MiB.
 
-A slash command, a `!` command, or a line that uses a skill cannot carry a file:
-Servo says so and leaves the line in the field. With `--prompt`, the files go with that
-message.
+A slash command or a `!` command cannot carry a file: Servo says so and leaves the line
+in the field. With `--prompt`, the files go with that message.
 
 ## Start without your setup
 
@@ -98,7 +109,7 @@ back to normal. From a `bash` call in a session it is refused.
 
 ```sh
 servo --cwd ../api                      # an interactive session there
-servo --cwd ../api -r                   # the latest session there
+servo --cwd ../api -r                   # the running or latest session there
 servo --cwd ../api session ls
 servo run --cwd ../api "run the tests"
 ```
@@ -125,7 +136,7 @@ those.
 | Command | Action |
 |---|---|
 | [`servo run`](/reference/commands/run/) | Run one task headlessly and exit |
-| [`servo session`](/reference/commands/session/) | List, resume, fork, move, rename, or inspect stored sessions |
+| [`servo session`](/reference/commands/session/) | List, resume, stop, message, wait for, fork, move, rename, or inspect sessions |
 | [`servo skill`](/reference/commands/skill/) | List the skills a session here could load, or print one |
 | [`servo mcp`](/reference/commands/mcp/) | List, add, or remove MCP servers, see their tools, or log in and out |
 | [`servo usage`](/reference/commands/usage/) | Report the turns, requests, tokens, and cost that stored sessions used |
@@ -155,6 +166,7 @@ The slash commands that list take `list` too. `/jobs` does not take `ls`: use
 
 ## Related
 
+- [Leaving a Session Running](/docs/use/detach/)
 - [Installation](/docs/install/)
 - [Set Up a Model Provider](/docs/setup-provider/)
 - [Configuration reference](/reference/configuration/)

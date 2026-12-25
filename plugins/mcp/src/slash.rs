@@ -147,6 +147,7 @@ impl McpSlash {
         })?;
         let report = plugins.edit_plugin_setting(&edit).await?;
         self.mark_changed(&def.name);
+        services.done();
         services.notice(
             NoticeKind::Feedback,
             &format!(
@@ -193,6 +194,7 @@ impl McpSlash {
         if forgot {
             text.push_str("\n\nDeleted its stored login");
         }
+        services.done();
         services.notice(NoticeKind::Feedback, &text);
         Ok(())
     }

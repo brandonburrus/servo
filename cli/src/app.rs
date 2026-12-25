@@ -6,13 +6,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::args::Fail;
 use crate::blocking::block_on;
 use crate::hint;
 use crate::plugins;
 use crate::verbs::{Load, Needs, Owner, Verb};
+use serde::{Deserialize, Serialize};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
@@ -26,20 +27,66 @@ use servo_agent_sdk::{
 
 /// What the command line says about every config read of this process, which the
 /// sessions it starts and each reload are under too.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Given {
     /// `-c`, and the options that stand for one.
     pub(crate) overrides: Vec<ConfigOverride>,
+    /// `--allow` and `--deny`.
+    pub(crate) entries: RunEntries,
     /// `--trust`: the content that is trusted for this run alone.
     pub(crate) trust: Option<RunTrust>,
+    /// Whether `--simple` is among what `overrides` stands for.
+    pub(crate) simple: bool,
 }
 
 impl From<Vec<ConfigOverride>> for Given {
     fn from(overrides: Vec<ConfigOverride>) -> Self {
         Self {
             overrides,
+            entries: RunEntries::default(),
             trust: None,
+            simple: false,
         }
+    }
+}
+
+/// Permission entries for one run. Whatever reads the config for that run shares them, so
+/// that all of it stops at once when the run is over and its session goes on.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(from = "Vec<ConfigOverride>", into = "Vec<ConfigOverride>")]
+pub(crate) struct RunEntries(Arc<Mutex<Vec<ConfigOverride>>>);
+
+impl RunEntries {
+    /// What still holds.
+    pub(crate) fn now(&self) -> Vec<ConfigOverride> {
+        self.held().clone()
+    }
+
+    /// The run is over. Says whether it had any.
+    pub(crate) fn end(&self) -> bool {
+        !std::mem::take(&mut *self.held()).is_empty()
+    }
+
+    fn held(&self) -> MutexGuard<'_, Vec<ConfigOverride>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl From<Vec<ConfigOverride>> for RunEntries {
+    fn from(entries: Vec<ConfigOverride>) -> Self {
+        Self(Arc::new(Mutex::new(entries)))
+    }
+}
+
+impl From<RunEntries> for Vec<ConfigOverride> {
+    fn from(entries: RunEntries) -> Self {
+        entries.now()
+    }
+}
+
+impl PartialEq for RunEntries {
+    fn eq(&self, other: &Self) -> bool {
+        self.now() == other.now()
     }
 }
 
@@ -115,7 +162,8 @@ pub(crate) fn prepare_with_policy(
     policy: ProjectConfigPolicy,
     overrides: &Given,
 ) -> Result<Prepared, Fail> {
-    prepare_from(&read_at(cwd, policy, overrides)?, model, inherited, None)
+    let loaded = read_at(cwd, policy, overrides)?;
+    prepare_from(&loaded, overrides, model, inherited, None)
 }
 
 /// A workspace's config read once, for an operation that takes more than one
@@ -144,15 +192,16 @@ pub(crate) fn prepare_opening(
     startup: Option<Startup>,
     model: Option<&str>,
     wanted: &Sources,
+    given: &Given,
 ) -> Result<Prepared, Fail> {
     if let Some(Startup { config, plugins }) = startup {
         let read = config.sources();
         if read.cwd == wanted.cwd && read.project_config == wanted.project_config {
-            return prepare_from(&config, model, None, Some(plugins));
+            return prepare_from(&config, given, model, None, Some(plugins));
         }
     }
     let loaded = LoadedConfig::read(wanted).map_err(fail_from)?;
-    prepare_from(&loaded, model, None, None)
+    prepare_from(&loaded, given, model, None, None)
 }
 
 /// Point the project layers at `cwd`, leaving the user layer and environment
@@ -251,8 +300,10 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     host
 }
 
+/// What `loaded` comes to for a session, which was read as `given` says.
 pub(crate) fn prepare_from(
     loaded: &LoadedConfig,
+    given: &Given,
     model: Option<&str>,
     inherited: Option<&str>,
     reused_plugins: Option<PluginSet>,
@@ -306,10 +357,7 @@ pub(crate) fn prepare_from(
         home,
         user_config,
         policy: sources.project_config,
-        overrides: Given {
-            overrides: sources.overrides.clone(),
-            trust: sources.run_trust.clone(),
-        },
+        overrides: given.clone(),
     })
 }
 
@@ -371,6 +419,7 @@ pub(crate) fn sources_at(
     Ok(with_cwd(Sources::from_process().map_err(fail_from)?, cwd)
         .with_project_config(policy)
         .with_overrides(&overrides.overrides)
+        .with_overrides(&overrides.entries.now())
         .with_run_trust(overrides.trust.clone()))
 }
 

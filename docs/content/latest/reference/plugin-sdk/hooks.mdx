@@ -61,7 +61,7 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 | `SessionStart` | `session_start` | Before a session's first turn, or when `/reload` adds the plugin to a started session. |
 | `SessionEnd` | `session_end` | A started session ends, or `/reload` removes the plugin from it. |
 | `TurnStart` | `turn_start` | A user turn begins. |
-| `UserMessage` | `user_message` | A user message is about to be recorded: the one that opens a turn, or one steered into a running turn. |
+| `UserMessage` | `user_message` | A `user.message` or an `outside.message` is about to be recorded: the one that opens a turn, or one steered into a running turn. |
 | `ModelRequest` | `model_request` | Before a request is encoded; can edit messages, tools, prompt, params, or reasoning effort. |
 | `ModelResponse` | `model_response` | After a reply is parsed. |
 | `ToolBefore` | `tool_before` | Before a tool call runs; may deny it. |
@@ -79,6 +79,10 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 | `PostModelSwitch` | `post_model_switch` | After a model switch is applied. |
 | `McpElicitation` | `mcp_elicitation` | When an MCP server asks the session to elicit input. |
 | `McpElicitationResult` | `mcp_elicitation_result` | After an MCP elicitation resolves. |
+
+`UserMessageInput` holds the `input` and, in `from`, where it came from when it is not the
+owner's own. Never take one with `from` as something the owner asked for. In a `HookPayload`
+the same message has the `source` `outside` and that name in `name`.
 
 The first eight points have a typed trait. Every other point reaches only a
 `ConfiguredHook`, as an owned serializable `HookPayload` whose
@@ -171,6 +175,10 @@ is synchronous.
 When the host installed no redactor, it returns the text unchanged, so calling
 it is never a reason to refuse to work. The host sets the redactor with
 `SessionState::set_redactor`, taking a `servo_agent_sdk::RedactFn`.
+
+A plugin does not have to redact what it says. The host does that for the
+`reason` and `hint` of an answer, the error of a fault, and the text of `warn`,
+`notice`, and `progress`.
 
 Every plugin hook receives a scratch copy of the event. Its changes are
 committed only when it returns a valid answer: `Continue`, `Stop` where the point

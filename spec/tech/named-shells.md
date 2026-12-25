@@ -76,9 +76,10 @@ folder and exported variables to Servo, and the next command in that shell start
 
 **Never kept**, because they can run code before the checked command or change what it means:
 exported functions, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_COMPAT`, `POSIXLY_CORRECT`,
-`PS4`, `CDPATH`, and every `LD_*` and `DYLD_*` variable. For example, `SHELLOPTS=xtrace` with a
-command in `PS4` runs it first, and `POSIXLY_CORRECT` makes `bash` read a line by other rules than
-the [permission check](permissions.md) does.
+`PS4`, `CDPATH`, `LOCPATH`, and every `LD_*` and `DYLD_*` variable. For example, `SHELLOPTS=xtrace`
+with a command in `PS4` runs it first, and `POSIXLY_CORRECT` makes `bash` read a line by other rules
+than the [permission check](permissions.md) does. `LC_ALL`, `LC_CTYPE`, and `LANG` are kept only when
+they leave `bash` in the character set of that check: empty, `C`, `POSIX`, or one of UTF-8.
 
 ## Limits
 

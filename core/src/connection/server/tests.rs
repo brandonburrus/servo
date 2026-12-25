@@ -14,7 +14,8 @@ fn behind() -> Served {
     let sessions = Arc::new(FakeManager::new(crate::fold)) as Arc<dyn Sessions>;
     let session = Arc::new(FakeSession::new(crate::fold)) as Arc<dyn SessionHandle>;
     let server = Server::new(session, FrontendHost::new(sessions), "1.2.3");
-    let mut served = Served::new(server.shared, Outbound::new());
+    let arriving = server.shared.register.arrives();
+    let mut served = Served::new(server.shared, Outbound::new(), arriving);
     let missed = StreamItem::Event {
         event: Box::new(Event::transient(TransientPayload::ToolOutput {
             call_id: "call_1".into(),
@@ -77,4 +78,15 @@ async fn an_answer_goes_behind_all_a_client_missed() {
             None => panic!("it is never answered"),
         }
     }
+}
+
+/// A file of a message that waited goes back to its client, up to what one may have there.
+#[test]
+fn files_are_handed_back_until_a_client_has_as_much_as_it_may() {
+    let files = Files::default();
+    files.held().bytes = STAGED_MOST - 1;
+    files.have_room().expect("there is some");
+    files.keep(Attachment::new("a.txt", vec![b'a'; 2]));
+    let refused = files.have_room().expect_err("there is none").to_string();
+    assert!(refused.contains("send them first"), "{refused}");
 }

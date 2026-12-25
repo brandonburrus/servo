@@ -33,7 +33,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEventKind};
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, OptionFuture};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
@@ -46,7 +46,7 @@ use servo_agent_sdk::{
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::app::modal::{Row, Shown};
+use crate::app::modal::{Reading, Row, Shown};
 use crate::app::{App, Block, Compactor};
 use crate::editor::{self, Edited};
 use crate::frontend::here;
@@ -634,13 +634,14 @@ impl Shared {
         self.warned.swap(false, Ordering::AcqRel)
     }
 
-    /// Close a session a command opened that will never be shown.
+    /// Put away a session a command opened that will never be shown. What it does may be
+    /// older than its opening, so it goes on where it can.
     pub(crate) async fn discard(&self, session: Arc<dyn SessionHandle>) {
-        let closed = self
-            .host
-            .sessions()
-            .close(session, EndReason::Completed)
-            .await;
+        let sessions = self.host.sessions();
+        let closed = match session.activity().surfaces {
+            Some(_) => sessions.leave(session, EndReason::Completed).await,
+            None => sessions.close(session, EndReason::Completed).await,
+        };
         if let Err(error) = closed {
             let hint = crate::error_hint::hint(
                 &error,
@@ -697,9 +698,10 @@ impl Shared {
     /// across.
     pub(crate) fn take_since(&self, before: usize) -> Vec<Block> {
         let mut app = self.app();
-        if before >= app.blocks.len() {
+        if before >= app.blocks.end() {
             return Vec::new();
         }
+        let before = before.max(app.blocks.start());
         app.blocks.split_off(before)
     }
 
@@ -881,6 +883,10 @@ impl FrontendServices for Shared {
         }
     }
 
+    fn done(&self) {
+        seen::done();
+    }
+
     /// Ask, and give back what was typed up to Enter.
     ///
     /// An empty line, Escape, or ctrl-c is no answer at all: the command that
@@ -929,13 +935,35 @@ impl FrontendServices for Shared {
     /// Nothing is printed first and nothing is logged: a page is something looked at,
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
-        let (heard, closed) = oneshot::channel();
+        let (heard, mut keys) = mpsc::unbounded_channel();
         let pager = Pager::new(page, self.height());
-        if self
-            .wait_at(Shown::Page { pager, heard }, closed)
-            .await
-            .is_ok()
-        {
+        let closed = async move {
+            // The detail of the row opened last. One that was left is nothing to wait for.
+            let mut reading = OptionFuture::default();
+            loop {
+                tokio::select! {
+                    key = keys.recv() => match key {
+                        Some(Reading::Opened(row, detail)) => {
+                            let read = move || (row, detail.text().into_owned());
+                            reading = Some(tokio::task::spawn_blocking(read)).into();
+                        }
+                        Some(Reading::Closed) => return true,
+                        None => return false,
+                    },
+                    Some(read) = &mut reading => {
+                        reading = OptionFuture::default();
+                        // What fails in the command's own code fails the command.
+                        match read.map_err(tokio::task::JoinError::try_into_panic) {
+                            Ok((row, text)) => self.app().page_read(row, &text),
+                            Err(Ok(panic)) => std::panic::resume_unwind(panic),
+                            Err(Err(_)) => return false,
+                        }
+                        self.ask_for_frame();
+                    }
+                }
+            }
+        };
+        if self.wait_at(Shown::Page { pager, heard }, closed).await {
             seen::printed();
         }
         Ok(())
@@ -1036,7 +1064,12 @@ impl FrontendServices for Shared {
             .commands
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        listed(&commands)
+        let mut docs = listed(&commands);
+        drop(commands);
+        if self.app().surfaces.is_none() {
+            docs.retain(|doc| doc.name != crate::commands::DETACH);
+        }
+        docs
     }
 
     fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {

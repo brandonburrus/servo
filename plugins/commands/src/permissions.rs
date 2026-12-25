@@ -9,11 +9,10 @@ use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, Error,
     FrontendServices, NetworkGrant, NoticeKind, PermissionAccess, PermissionMode,
     PermissionModeSource, PermissionPattern, PermissionReport, Result, SessionHandle, SlashCommand,
-    Warning,
+    Warning, display_safe,
 };
 
-use super::{cell, first_word};
-use crate::seen;
+use crate::text::{cell, first_word};
 
 /// Every form the command takes, for whoever typed another.
 const FORMS: &str = "use /permissions to see them, /permissions all or /permissions manual to set the \
@@ -84,7 +83,7 @@ impl SlashCommand for Permissions {
         // Nothing changed when this warns, and the session goes on as it was.
         match done {
             Ok(said) => {
-                seen::done();
+                services.done();
                 services.notice(NoticeKind::Feedback, &said);
             }
             Err(warning) => services.warn(&warning),
@@ -111,15 +110,15 @@ async fn choose(
         mode.as_str()
     );
     if let Ok(PermissionReport {
-        project_mode: Some((asked, file)),
+        project_mode: Some(project),
         ..
     }) = session.permissions().await
     {
         let _ = write!(
             said,
             "\n\nThe project asks for `{}` in {}",
-            asked.as_str(),
-            crate::app::plain(&file)
+            project.mode.as_str(),
+            plain(&project.file)
         );
     }
     Ok(said)
@@ -153,10 +152,12 @@ async fn forget(
 }
 
 fn refused(what: &str, error: &Error) -> Warning {
-    let hint = crate::error_hint::hint(
-        error,
-        "nothing changed; check that the session directory is writable, then try again",
-    );
+    let hint = match error {
+        Error::Reentrant(_) => {
+            "start a child session to ask for another turn; a command cannot start one from inside the running session"
+        }
+        _ => "nothing changed; check that the session directory is writable, then try again",
+    };
     Warning::new(format!("{what}: {error}"), hint)
 }
 
@@ -176,7 +177,7 @@ async fn show(services: &dyn FrontendServices, session: &dyn SessionHandle) -> R
     }
     if sections.is_empty() {
         // An answer to what was asked, as each readout is.
-        seen::done();
+        services.done();
         services.notice(
             NoticeKind::Feedback,
             "This session has no permissions to report.",
@@ -201,8 +202,8 @@ fn report_markdown(report: &PermissionReport) -> String {
     let mut row = |name: &str, value: &str| {
         let _ = writeln!(text, "| {name} | {value} |");
     };
-    if let Some((mode, file)) = &report.project_mode {
-        let asked = format!("`{}`, in {}", mode.as_str(), cell(file));
+    if let Some(project) = &report.project_mode {
+        let asked = format!("`{}`, in {}", project.mode.as_str(), cell(&project.file));
         row("The project asks for", &asked);
     }
     if report.entries.is_empty() {
@@ -261,7 +262,7 @@ fn report_markdown(report: &PermissionReport) -> String {
 
 /// A pattern as `/permissions forget` takes it, with how a file is used before it.
 fn spelled(pattern: &PermissionPattern) -> String {
-    let glob = cell(&crate::app::plain(&pattern.pattern));
+    let glob = cell(&plain(&pattern.pattern));
     match pattern.access {
         None => format!("`{glob}`"),
         Some(PermissionAccess::Read) => format!("reading `{glob}`"),
@@ -329,16 +330,22 @@ fn reruns_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) -> Stri
             }
             _ => "no sandbox".to_owned(),
         };
-        let _ = writeln!(
-            text,
-            "| Granted by {by}, one run | {} |",
-            crate::app::plain(&extent)
-        );
+        let _ = writeln!(text, "| Granted by {by}, one run | {} |", plain(&extent));
     }
     if granted == 0 {
         let _ = writeln!(text, "| Granted this session | nothing |");
     }
     text
+}
+
+/// `text` on one line, with nothing in it a terminal would act on and no run of
+/// spaces to push what follows onto a row of its own.
+fn plain(text: &str) -> String {
+    display_safe(text)
+        .replace('`', "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]

@@ -23,6 +23,7 @@ use crate::args::{Fail, SecretArgs};
 use crate::shim;
 use crate::style;
 use crate::verbs::Verb;
+use crate::waits::Waits;
 
 /// Run one `servo secret` form. Usage, configuration, and keychain failures
 /// use the CLI's two-line error and exit 2; a missing secret on `get` exits 1
@@ -31,6 +32,7 @@ pub(crate) fn run(args: SecretArgs, verb: &Verb, overrides: &[ConfigOverride]) -
     let sources = crate::app::sources_for(verb.needs, overrides)?;
     let (_, plugins) = crate::app::load(verb, &sources)?;
     let store = store_of(&plugins)?;
+    let _waits = Waits::say(crate::plugins::statuses(&plugins));
     let mut stdout = io::stdout().lock();
     match args {
         SecretArgs::Ls { json } => ls(store.as_ref(), json, &mut stdout),

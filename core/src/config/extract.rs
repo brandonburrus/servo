@@ -25,10 +25,11 @@ use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
-    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
-    SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, NotifyDetached, OnAskDetached,
+    OnDisconnect, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
+    RequestKnobs, RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig,
+    TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -1226,6 +1227,28 @@ fn extract_tui(
             )
         })?;
     }
+    if let Some(block) = merged
+        .get("tui")
+        .and_then(|block| block.get("notifications"))
+        && let Some(way) = string_field(
+            block,
+            "detached",
+            origins,
+            &key("tui.notifications.detached"),
+        )?
+    {
+        tui.notify_detached = NotifyDetached::parse(&way).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.notifications.detached"),
+                format!("tui.notifications.detached is {way}, which is not a way to be told"),
+                format!(
+                    "use one of: {}",
+                    NotifyDetached::ALL.map(NotifyDetached::as_str).join(", ")
+                ),
+            )
+        })?;
+    }
     if let Some(block) = merged.get("tui")
         && let Some(mode) = string_field(block, "editing_mode", origins, &key("tui.editing_mode"))?
     {
@@ -1511,9 +1534,37 @@ fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, C
     let Some(session) = merged.get("session") else {
         return Ok(SessionConfig::default());
     };
+    let path = key("session.on_disconnect");
+    let on_disconnect = match string_field(session, "on_disconnect", origins, &path)?.as_deref() {
+        None | Some("detach") => OnDisconnect::Detach,
+        Some("finish_turn") => OnDisconnect::FinishTurn,
+        Some("stop") => OnDisconnect::Stop,
+        Some(other) => {
+            return Err(located(
+                origins,
+                &path,
+                format!("session.on_disconnect is {other}, which it cannot be"),
+                "set session.on_disconnect to detach, finish_turn, or stop",
+            ));
+        }
+    };
+    let path = key("session.on_ask_detached");
+    let on_ask_detached = match string_field(session, "on_ask_detached", origins, &path)? {
+        None => OnAskDetached::default(),
+        Some(value) => OnAskDetached::parse(&value).ok_or_else(|| {
+            located(
+                origins,
+                &path,
+                format!("session.on_ask_detached is {value:?}, which it cannot be"),
+                "set session.on_ask_detached to wait, refuse, or a time such as 10m, in s, m, or h",
+            )
+        })?,
+    };
     Ok(SessionConfig {
         auto_title: bool_field(session, "auto_title", origins, &key("session.auto_title"))?
             .unwrap_or(SessionConfig::default().auto_title),
+        on_disconnect,
+        on_ask_detached,
     })
 }
 

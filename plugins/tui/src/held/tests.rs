@@ -9,8 +9,7 @@ fn typed(text: &str) -> Line {
     Line {
         draft: Draft {
             text: text.to_owned(),
-            pasted: Vec::new(),
-            ..Default::default()
+            ..Draft::default()
         },
         alternate: false,
     }
@@ -104,7 +103,7 @@ fn commands_go_to_the_history_and_only_words_share_the_field() {
         Some(Draft {
             text: "touch X\n/x".to_owned(),
             pasted: vec![Range { start: 8, end: 10 }],
-            ..Default::default()
+            ..Draft::default()
         })
     );
     assert!(!held.takes(), "and none is left to send");

@@ -3,8 +3,9 @@
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
-    ExecutorContext, PROJECT_FILE, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR, WORKTREES_DIR, follow_links,
+    CONFIG_FILE, ExecutorContext, LOCK_FILE, LOCK_SUFFIX, PROJECT_FILE, SERVO_HOME_DIR,
+    SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR,
+    WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -23,6 +24,8 @@ pub(crate) struct Layout {
     pub(crate) write_denied: Vec<PathBuf>,
     pub(crate) write_denied_entries: Vec<PathBuf>,
     pub(crate) write_denied_patterns: Vec<String>,
+    /// Patterns for Servo's lock files, which no command may read or write.
+    pub(crate) locks: Vec<String>,
 }
 
 /// Resolve symlinks in the longest existing prefix, then append any missing
@@ -229,6 +232,12 @@ pub(crate) fn project_file_pattern(workspace: &Path) -> Option<String> {
     ))
 }
 
+/// A pattern for every lock file directly in `folder`, those of a later version too.
+fn lock_pattern(folder: &Path) -> Option<String> {
+    let folder = regex_escape(folder.to_str()?.trim_end_matches('/'));
+    Some(format!("^{folder}/[^/]*{}$", regex_escape(LOCK_SUFFIX)))
+}
+
 pub(crate) fn regex_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
@@ -344,6 +353,29 @@ impl Layout {
             protected.push(follow(config));
         }
         protected.dedup();
+        // The names of the stored secrets, and with them their lock, stay in the default
+        // home when `SERVO_HOME` names another.
+        let default_home = context.home.as_ref().map(|home| home.join(SERVO_HOME_DIR));
+        let mut lock_folders: Vec<PathBuf> = servo_home
+            .iter()
+            .chain(&default_home)
+            .map(|folder| follow(folder))
+            .collect();
+        lock_folders.dedup();
+        // The user config can be kept elsewhere, and its lock is beside the file a write
+        // replaces. That folder is not Servo's, so only this one name in it is.
+        let config = servo_home.as_ref().map(|home| home.join(CONFIG_FILE));
+        let mut config_locks = Vec::new();
+        for config in config.iter().chain(&context.user_config) {
+            let config = follow(config);
+            let lock = follow(&lock_beside(&config));
+            let in_a_home = lock
+                .parent()
+                .is_some_and(|folder| lock_folders.iter().any(|home| home == folder));
+            if !in_a_home {
+                config_locks.push(lock);
+            }
+        }
         let mut read_deny: Vec<PathBuf> =
             context.read_deny.iter().map(|path| follow(path)).collect();
         read_deny.retain(|path| !protected.contains(path));
@@ -378,7 +410,7 @@ impl Layout {
                 push_entry_with_ancestors(&mut write_denied_entries, &path);
             }
         }
-        for path in &protected {
+        for path in protected.iter().chain(&lock_folders).chain(&config_locks) {
             push_entry_with_ancestors(&mut write_denied_entries, path);
         }
         // The next session follows these again, and one that led elsewhere by
@@ -472,6 +504,17 @@ impl Layout {
         writable.dedup();
         let mut write_denied_patterns = git_write_patterns(&workspace);
         write_denied_patterns.extend(project_file_pattern(&workspace));
+        let own_lock = own_session.as_ref().map(|session| session.join(LOCK_FILE));
+        let locks = lock_folders
+            .iter()
+            .filter_map(|folder| lock_pattern(folder))
+            .chain(
+                config_locks
+                    .iter()
+                    .chain(&own_lock)
+                    .filter_map(|lock| Some(format!("^{}$", regex_escape(lock.to_str()?)))),
+            )
+            .collect();
         Self {
             writable,
             scratch,
@@ -483,6 +526,7 @@ impl Layout {
             write_denied,
             write_denied_entries,
             write_denied_patterns,
+            locks,
         }
     }
 }

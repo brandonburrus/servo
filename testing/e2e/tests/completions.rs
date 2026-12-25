@@ -167,7 +167,7 @@ fn the_bash_script_completes_a_line() {
         "session",
         "always",
         "never always",
-        "refuse fail",
+        "refuse fail wait",
         "--quiet",
         "--quiet README",
     ];
@@ -200,6 +200,7 @@ fn the_zsh_script_completes_a_line() {
         "session:List, resume, fork, or inspect a session",
         "refuse",
         "fail",
+        "wait",
         "compset -P 1 *=",
         "files -/",
         "files ",
@@ -226,6 +227,7 @@ fn the_fish_script_completes_a_line() {
         "--attach=README",
         "refuse",
         "fail",
+        "wait",
     ];
     assert_eq!(printed.lines().collect::<Vec<_>>(), expected);
 }

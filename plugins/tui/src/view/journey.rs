@@ -57,6 +57,7 @@ fn said(n: usize, text: &str) -> CommittedPayload {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 

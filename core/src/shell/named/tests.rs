@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
+use servo_agent_sdk::protocol::connection::SurfaceEnv;
 use servo_agent_sdk::{ExecChild, Executor, ExecutorInfo, SpawnSpec};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::LocalExecutor;
 use crate::shell::{Outcome, Shell, ShellCall, ShellError, ShellSettings};
+use crate::{AttachedEnv, LocalExecutor};
 
 /// A session's shell and what its named shells hold, as the loop keeps them.
 struct World {
@@ -97,6 +98,32 @@ impl World {
     fn changed(&self) -> Vec<String> {
         self.shells.state("py").changed()
     }
+}
+
+/// A shell that kept what one terminal lent would go on with it in the next terminal, where
+/// the agent it names may be gone.
+#[tokio::test]
+async fn what_a_surface_lends_is_not_the_shell_s_own_until_a_command_changes_it() {
+    let mut world = World::with(|settings| {
+        settings.env_allow.push("SSH_AUTH_SOCK".to_owned());
+    });
+    let attached = AttachedEnv::default();
+    world.shell.lent_by(attached.clone());
+    let lends = |socket: &'static str| {
+        SurfaceEnv::of(move |name| (name == "SSH_AUTH_SOCK").then(|| socket.to_owned()))
+    };
+    let first = attached.attach(lends("first"));
+    assert_eq!(world.says("echo $SSH_AUTH_SOCK").await, "first\n");
+    assert!(world.changed().is_empty(), "{:?}", world.changed());
+    drop(first);
+    let _second = attached.attach(lends("second"));
+    assert_eq!(world.says("echo $SSH_AUTH_SOCK").await, "second\n");
+
+    world.run("export SSH_AUTH_SOCK=mine").await;
+    assert_eq!(world.changed(), ["SSH_AUTH_SOCK"]);
+    assert_eq!(world.says("echo $SSH_AUTH_SOCK").await, "mine\n");
+    let _third = attached.attach(lends("third"));
+    assert_eq!(world.says("echo $SSH_AUTH_SOCK").await, "mine\n");
 }
 
 #[tokio::test]
@@ -325,7 +352,10 @@ async fn what_can_run_code_first_is_never_kept() {
         .await;
     assert!(world.changed().is_empty(), "{:?}", world.changed());
     let state = world.shells.state("py");
-    let sent = world.shell.given().env_in(&state, Path::new("/"));
+    let sent = world
+        .shell
+        .given(&world.shell.env)
+        .env_in(&state, Path::new("/"));
     let mut names: Vec<&str> = sent.iter().map(|(name, _)| name.as_str()).collect();
     names.retain(|name| !name.starts_with("SERVO_"));
     assert_eq!(
@@ -342,6 +372,26 @@ async fn what_can_run_code_first_is_never_kept() {
             "TMPDIR"
         ]
     );
+}
+
+/// `bash` would read the next command by a character set that it was not checked in.
+#[tokio::test]
+async fn a_locale_is_kept_only_with_the_character_set_commands_are_checked_in() {
+    let mut world = World::new();
+    world
+        .run("export LC_ALL=ja_JP.SJIS LC_CTYPE=zh_TW LANG=zh_CN.GBK LOCPATH=/x 2>/dev/null")
+        .await;
+    assert!(world.changed().is_empty(), "{:?}", world.changed());
+
+    world
+        .run("export LC_ALL=C LC_CTYPE=en_US.UTF-8 LANG=; unset LOCPATH")
+        .await;
+    assert_eq!(world.changed(), ["LANG", "LC_ALL", "LC_CTYPE"]);
+    assert_eq!(world.says("echo $LC_ALL").await, "C\n");
+
+    // One that is not kept leaves none, rather than the one before it.
+    world.run("export LC_ALL=ja_JP.SJIS 2>/dev/null").await;
+    assert_eq!(world.changed(), ["LANG", "LC_CTYPE"]);
 }
 
 #[tokio::test]

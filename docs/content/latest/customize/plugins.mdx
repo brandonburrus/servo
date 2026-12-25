@@ -15,7 +15,8 @@ The default build includes these plugins:
 | Plugin | Default | What it adds |
 |---|---|---|
 | [`core`](/reference/built-in-plugins/core/) | Required | The model's `bash` tool, its questions to you, base instructions, and core settings |
-| [`tui`](/reference/built-in-plugins/tui/) | On | The terminal interface and its slash commands |
+| [`tui`](/reference/built-in-plugins/tui/) | On | The terminal interface, and slash commands for it such as `/new` and `/theme` |
+| [`commands`](/reference/built-in-plugins/commands/) | On | Slash commands for the session, such as `/model`, `/config`, and `/reload` |
 | [`skills`](/reference/built-in-plugins/skills/) | On | [Skills](/docs/customize/skills/): loading them on demand, a slash command per skill, and the skill list in the prompt |
 | [`mcp`](/reference/built-in-plugins/mcp/) | On | One `mcp-<server>` command per configured server, and `/mcp` |
 | [`context_files`](/reference/built-in-plugins/context-files/) | On | [Context Files](/docs/customize/instructions/) and rule files |
@@ -60,6 +61,9 @@ installed set on its own.
 
 The terminal interface offers the same operations as `/plugin`, and `/reload`
 starts the session again with the new set.
+
+Turning off `commands` also removes `/plugin` and `/config`. To bring them back,
+run `servo plugin enable commands` in your shell, then start a new session.
 
 ## Turn a plugin off in config
 

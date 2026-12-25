@@ -115,6 +115,69 @@ fn a_trusted_project_is_ready_with_all_it_brings() {
     );
 }
 
+/// Whoever opens the first session elsewhere walks the project no second time, however trust
+/// was settled and whether or not the project has config.
+#[test]
+fn the_walk_of_a_start_is_given_once() {
+    in_a_place("the_walk_of_a_start_is_given_once", async |place| {
+        let project = place.dir("project");
+        for config in [Some(SHOWS_OUTPUT), None] {
+            for accept in [None, Some(true), Some(false)] {
+                place.project("project", SHOWS_OUTPUT);
+                if config.is_none() {
+                    fs::remove_file(project.join(".servo.json")).expect("removed");
+                }
+                if accept.is_none() {
+                    place.trust("project");
+                }
+                let manager = for_surface(None);
+                let step = manager.startup().await.expect("settled");
+                if let Some(accept) = accept {
+                    asked(step);
+                    manager.answer_startup(accept).await.expect("answered");
+                }
+
+                let walk = manager.startup_walk();
+
+                let before = project_walks(&project);
+                let sources = app::sources_at(Some(&project), manager.policy(), &Given::default());
+                let sources = sources.expect("sources").with_walk(walk);
+                let review = sources.review().expect("a review");
+                assert_eq!(review.is_trusted(), accept != Some(false));
+                assert_eq!(project_walks(&project), before, "{config:?} {accept:?}");
+                assert_eq!(manager.startup_walk(), ProjectWalk::default());
+                let content = ProjectContent::resolve(&project).expect("content");
+                place.store().revoke(content.root()).expect("revoked");
+            }
+        }
+    });
+}
+
+/// A start opens files in such a directory, and a walk that found none there does not say
+/// that one was added since.
+#[test]
+fn no_walk_is_given_where_config_names_directories_of_its_own() {
+    in_a_place(
+        "no_walk_is_given_where_config_names_directories_of_its_own",
+        async |place| {
+            for (id, dirs, given) in [
+                ("skills", r#"{"project_dirs": ["tools/skills"]}"#, false),
+                ("agents", r#"{"project_dirs": [".github/agents"]}"#, false),
+                ("skills", r#"{"global_dirs": []}"#, true),
+            ] {
+                place.project("project", &format!(r#"{{"{id}": {dirs}}}"#));
+                place.trust("project");
+                let manager = for_surface(None);
+                ready(manager.startup().await.expect("settled"));
+
+                let walk = manager.startup_walk();
+
+                assert_eq!(walk != ProjectWalk::default(), given, "{id}: {dirs}");
+            }
+        },
+    );
+}
+
 /// The question is asked over a config the project has no part in, and the answer says
 /// whether it gets one.
 #[test]

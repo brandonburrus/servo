@@ -1,0 +1,407 @@
+//! The names a person typed in a message, read for the model.
+//!
+//! What sends a message says where in its text the person typed a name
+//! ([`Input::expand`](servo_agent_sdk::Input::expand)): `@` and the path of a file, or
+//! `/` and a skill. The session reads those when the turn that carries the message
+//! starts, and the text that is recorded is the message as typed with each file it named
+//! after it, or what its skills have for the model with the message as their arguments,
+//! so everything downstream (the log, the redaction pass, the title, a resume) sees one
+//! ordinary message. Nothing here looks for a name: a message that a program wrote, and
+//! text that was pasted, name nothing whatever they hold, and nothing a model writes is
+//! read.
+//!
+//! A file that cannot be read does not stop the message. It is sent as the words it was,
+//! and the reason is told beside it. A skill that cannot be loaded does stop it: the
+//! message asks for what the skill says, and would ask for something else without it.
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use servo_agent_sdk::{
+    Completions, Error, Result, SessionId, SlashCommandEntry, Warning, mention_block,
+};
+
+mod files;
+pub(crate) mod index;
+mod skills;
+
+use files::Refused;
+use index::Workspace;
+use skills::Skills;
+
+/// The most all the files of one message may be, in bytes, so that one naming many
+/// files cannot add up to what no single file is allowed to.
+const MESSAGE_LIMIT: usize = 1024 * 1024;
+
+/// The characters that end a sentence or close a bracket, which are not part of a
+/// path unless the path really ends in one.
+const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
+
+/// Where the files a message names are read from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Folder {
+    /// Where relative paths begin, and what a path must stay inside once links are
+    /// followed: a link in the workspace that points out of it names nothing.
+    pub(crate) root: PathBuf,
+    /// What the session's sandbox keeps from commands. A person's `@` does not get
+    /// around it either.
+    pub(crate) protected: Vec<PathBuf>,
+}
+
+/// Where the names in the first message of a session are read, when it was typed in the
+/// session this one takes the place of: a session can move to a worktree of its own for
+/// its first message, and the person who typed that saw the files of the checkout.
+#[derive(Clone, Debug)]
+pub struct FirstNames {
+    /// That session.
+    pub session: SessionId,
+    /// The directory it works in.
+    pub folder: PathBuf,
+    /// What its sandbox keeps from commands.
+    pub protected: Vec<PathBuf>,
+    /// Its slash commands, of which some are skills.
+    pub commands: Vec<Arc<SlashCommandEntry>>,
+}
+
+/// Where the names of a message are read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Elsewhere {
+    pub(crate) folder: Folder,
+    pub(crate) skills: Skills,
+}
+
+/// What a message names, and where that is read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Names {
+    pub(crate) expand: Vec<Range<usize>>,
+    /// `None` for where the session works.
+    pub(crate) elsewhere: Option<Elsewhere>,
+}
+
+/// Where a session looks up the names in its messages, shared by the task that runs its
+/// turns and the handles that take messages for it.
+#[derive(Clone, Default)]
+pub(crate) struct Lookup {
+    /// Empty until the host installs some.
+    pub(crate) skills: Skills,
+    /// Where the session works.
+    folder: Arc<Mutex<Folder>>,
+    /// The session this one took the place of, and where what was typed in it is read.
+    first: Arc<Mutex<Option<(SessionId, Elsewhere)>>>,
+    /// What is in `folder`, once somebody asks.
+    files: Workspace,
+}
+
+impl Lookup {
+    /// The lookup of a session that works in `folder`.
+    pub(crate) fn of(folder: Folder) -> Self {
+        Self {
+            folder: Arc::new(Mutex::new(folder)),
+            ..Self::default()
+        }
+    }
+
+    /// The session's sandbox protects `protected` from here on.
+    pub(crate) fn protect(&self, protected: Vec<PathBuf>) {
+        self.folder().protected = protected;
+    }
+
+    /// Where the names of a message are read that was typed where the session works.
+    pub(crate) fn here(&self) -> Elsewhere {
+        Elsewhere {
+            folder: self.folder().clone(),
+            skills: self.skills.clone(),
+        }
+    }
+
+    /// The files that finish `typed`.
+    pub(crate) fn complete(&self, typed: &str) -> Completions {
+        let folder = self.folder().clone();
+        self.files.complete(&folder, typed)
+    }
+
+    pub(crate) fn set_first(&self, first: FirstNames) {
+        let elsewhere = Elsewhere {
+            folder: Folder {
+                root: first.folder,
+                protected: first.protected,
+            },
+            skills: self.skills.among(first.commands),
+        };
+        *self.first() = Some((first.session, elsewhere));
+    }
+
+    /// Refuse a message that says `text`, and was typed `elsewhere` if not where the
+    /// session works, unless each range of `expand` holds a name in it.
+    pub(crate) fn check(
+        &self,
+        text: &str,
+        expand: &[Range<usize>],
+        elsewhere: Option<&Elsewhere>,
+    ) -> Result<()> {
+        check(
+            text,
+            expand,
+            elsewhere.map_or(&self.skills, |it| &it.skills),
+        )
+    }
+
+    /// The session is sent something now by whoever moved it, and what they send after it
+    /// was typed where the session works. Answers with where this was typed, if that is
+    /// elsewhere.
+    pub(crate) fn sent(&self) -> Option<Elsewhere> {
+        self.first().take().map(|(_, elsewhere)| elsewhere)
+    }
+
+    /// Where a message was typed that was [`sent`](Self::sent) before anything else.
+    pub(crate) fn typed_before(&self) -> Option<Elsewhere> {
+        self.first()
+            .as_ref()
+            .map(|(_, elsewhere)| elsewhere.clone())
+    }
+
+    /// Where what was typed in `session` is read, if this one took its place.
+    pub(crate) fn typed_in(&self, session: &SessionId) -> Option<Elsewhere> {
+        let first = self.first();
+        let (_, elsewhere) = first.as_ref().filter(|(before, _)| before == session)?;
+        Some(elsewhere.clone())
+    }
+
+    fn folder(&self) -> MutexGuard<'_, Folder> {
+        self.folder.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn first(&self) -> MutexGuard<'_, Option<(SessionId, Elsewhere)>> {
+        self.first.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A message with what its names hold.
+#[derive(Debug)]
+pub(crate) struct Read {
+    pub(crate) text: String,
+    /// What to say of the names that were sent as the words they are.
+    pub(crate) warning: Option<Warning>,
+}
+
+impl Read {
+    /// A message that names nothing.
+    pub(crate) fn unnamed(text: String) -> Self {
+        Self {
+            text,
+            warning: None,
+        }
+    }
+}
+
+/// The skill a name calls for, if it is `/` and a word.
+fn skill(written: &str) -> Option<&str> {
+    let word = written.strip_prefix('/')?;
+    (!word.is_empty() && !word.contains(char::is_whitespace)).then_some(word)
+}
+
+/// The skills `expand` names in `text`, in the order they come in it.
+pub(crate) fn skills<'a>(text: &'a str, expand: &[Range<usize>]) -> Vec<&'a str> {
+    let written = expand.iter().filter_map(|range| text.get(range.clone()));
+    written.filter_map(skill).collect()
+}
+
+/// A name of a file as it was typed, with the paths it may mean, most likely first: as
+/// written, and with the punctuation a sentence puts after a word taken off it.
+struct Name<'a> {
+    written: &'a str,
+    paths: Vec<&'a str>,
+}
+
+impl<'a> Name<'a> {
+    /// The name `range` holds in `text`, if it is in it and holds one.
+    fn at(text: &'a str, range: &Range<usize>) -> Option<Self> {
+        let written = text.get(range.clone())?;
+        let path = written.strip_prefix('@')?;
+        // A quoted path holds whitespace, up to the quote that closes it.
+        if let Some(quoted) = path
+            .strip_prefix('"')
+            .and_then(|path| path.strip_suffix('"'))
+            && !quoted.contains(['"', '\n'])
+        {
+            let paths = vec![quoted];
+            return Some(Self { written, paths });
+        }
+        if path.is_empty() || path.contains(char::is_whitespace) {
+            return None;
+        }
+        let mut paths = vec![path];
+        let stripped = path.trim_end_matches(TRAILING);
+        if stripped.len() < path.len() && !stripped.is_empty() {
+            paths.push(stripped);
+        }
+        Some(Self { written, paths })
+    }
+}
+
+/// Whether `range` holds a name in `text`, of a file or of a skill.
+fn holds_name(text: &str, range: &Range<usize>) -> bool {
+    Name::at(text, range).is_some() || text.get(range.clone()).and_then(skill).is_some()
+}
+
+/// Refuse `expand` unless each of its ranges holds a name in `text`, in the order they
+/// come in it, and each skill it names is one of `known`. What sent it may be another
+/// process, so nothing about it is taken for granted.
+fn check(text: &str, expand: &[Range<usize>], known: &Skills) -> Result<()> {
+    let mut end = 0;
+    for range in expand {
+        if !holds_name(text, range) {
+            return Err(Error::Invalid(format!(
+                "bytes {} to {} of the message hold no name to read",
+                range.start, range.end
+            )));
+        }
+        if range.start < end {
+            return Err(Error::Invalid(format!(
+                "two names in the message overlap at byte {}",
+                range.start
+            )));
+        }
+        end = range.end;
+    }
+    match skills(text, expand)
+        .into_iter()
+        .find(|name| known.find(name).is_none())
+    {
+        Some(name) => Err(Error::Invalid(format!("there is no /{name} skill"))),
+        None => Ok(()),
+    }
+}
+
+/// Those of `expand` that hold a name, for a text that was read from a log.
+pub(crate) fn held(text: &str, expand: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    let mut end = 0;
+    let names = expand.into_iter().filter(|range| {
+        let kept = range.start >= end && holds_name(text, range);
+        if kept {
+            end = range.end;
+        }
+        kept
+    });
+    names.collect()
+}
+
+/// Where the names `expand` has in `text` are in `changed`, which is `text` with its
+/// secrets taken out. One that is no longer there is left out.
+pub(crate) fn moved(text: &str, changed: &str, expand: &[Range<usize>]) -> Vec<Range<usize>> {
+    if text == changed {
+        return expand.to_vec();
+    }
+    let mut from = 0;
+    let found = expand.iter().filter_map(|range| {
+        let name = &text[range.clone()];
+        let at = changed[from..]
+            .match_indices(name)
+            .map(|(at, _)| from + at)
+            // The same letters in the middle of a word are something else's.
+            .find(|at| {
+                let before = changed[..*at].chars().next_back();
+                before.is_none_or(char::is_whitespace)
+            })?;
+        from = at + name.len();
+        Some(at..from)
+    });
+    found.collect()
+}
+
+/// `text` with what `skills` have for the model before it, the files `expand` names after
+/// it, and what to say about the ones that cannot be read. This waits for the disk.
+pub(crate) fn read(
+    text: String,
+    skills: &[String],
+    expand: &[Range<usize>],
+    folder: &Folder,
+) -> Read {
+    let root = folder.root.canonicalize().ok();
+    let protected: Vec<PathBuf> = folder
+        .protected
+        .iter()
+        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+        .collect();
+    let mut blocks = String::new();
+    let mut read: Vec<PathBuf> = Vec::new();
+    let mut unread = Unread::default();
+    let mut total = 0;
+    for name in expand.iter().filter_map(|range| Name::at(&text, range)) {
+        match file(&name, root.as_deref(), &protected) {
+            Ok((canonical, _, _)) if read.contains(&canonical) => {}
+            Ok((_, _, body)) if total + body.len() > MESSAGE_LIMIT => {
+                unread.push(&name, &Refused::Over);
+            }
+            Ok((canonical, label, body)) => {
+                total += body.len();
+                blocks.push_str(&mention_block(&label, &body));
+                read.push(canonical);
+            }
+            Err(why) => unread.push(&name, &why),
+        }
+    }
+    let mut text = match skills {
+        [] => text,
+        skills => format!("{}\n\nARGUMENTS: {}", skills.join("\n\n"), text.trim()),
+    };
+    text.push_str(&blocks);
+    Read {
+        text,
+        warning: unread.warning(),
+    }
+}
+
+/// The file `name` means: its canonical path, how the transcript names it, and what it
+/// holds.
+fn file(
+    name: &Name<'_>,
+    root: Option<&Path>,
+    protected: &[PathBuf],
+) -> Result<(PathBuf, String, String), Refused> {
+    let mut refused = Refused::Missing;
+    let Some(root) = root else {
+        return Err(refused);
+    };
+    for path in &name.paths {
+        match files::open(root, path, protected) {
+            Ok(file) => return Ok(file),
+            // The spelling with its punctuation is tried first, and what it
+            // found out is the better answer to give if the next fails too
+            // only when it got further than not finding anything.
+            Err(why) if refused == Refused::Missing => refused = why,
+            Err(_) => {}
+        }
+    }
+    Err(refused)
+}
+
+/// What to say about the names of one message that could not be read.
+#[derive(Default)]
+struct Unread {
+    said: Vec<String>,
+    hints: Vec<&'static str>,
+}
+
+impl Unread {
+    fn push(&mut self, name: &Name<'_>, why: &Refused) {
+        self.said.push(format!(
+            "{} was sent as typed: {}",
+            name.written,
+            why.said()
+        ));
+        let hint = why.hint();
+        if !self.hints.contains(&hint) {
+            self.hints.push(hint);
+        }
+    }
+
+    fn warning(self) -> Option<Warning> {
+        let said = !self.said.is_empty();
+        said.then(|| Warning::new(self.said.join("; "), self.hints.join("; ")))
+    }
+}
+
+#[cfg(test)]
+mod tests;
