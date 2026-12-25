@@ -309,7 +309,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .steering
                 .iter()
                 .map(|line| line.text.as_str())
-                .chain(app.handed.iter().map(String::as_str))
+                .chain(app.handed.iter().map(|line| line.draft.text.as_str()))
                 .collect(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),

@@ -9218,3 +9218,31 @@ fn lines_that_cannot_be_kept_are_said_to_be_lost() {
         assert_eq!(app.keep_queued().as_deref(), Some(said));
     }
 }
+
+/// Another line can be read before the session answers for a steer, and what was pasted into
+/// the one it refuses is the model's to read when it is sent again.
+#[test]
+fn a_refused_steer_comes_back_as_it_was_typed_whatever_was_read_since() {
+    let mut app = app();
+    started_turn(&mut app, "t1");
+    app.paste("!ls prints nothing");
+    assert_eq!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::Steer("!ls prints nothing".to_owned())
+    );
+    app.handing();
+    chars(&mut app, "use tabs");
+    pressed(&mut app, KeyCode::Enter);
+    app.handing();
+
+    app.refused("!ls prints nothing".to_owned(), "no more room", "try again");
+
+    assert_eq!(app.input.text(), "!ls prints nothing");
+    assert!(!app.input.typed_at(0), "a paste is still a paste");
+    let handed = app.handed.iter().map(|line| line.draft.text.as_str());
+    assert_eq!(handed.collect::<Vec<_>>(), ["use tabs"]);
+    assert_eq!(
+        notes(&app),
+        ["1 message was not sent because of the error above; it is back in the prompt"]
+    );
+}

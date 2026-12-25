@@ -176,6 +176,42 @@ async fn a_steer_the_session_refuses_is_reported() {
     assert!(steering(&desk).is_empty());
 }
 
+/// A line the session would not take is nowhere but in the prompt, ahead of what the person
+/// has begun since, and the turn it was meant for goes on.
+#[tokio::test(start_paused = true)]
+async fn a_steer_the_session_refuses_gives_its_line_back() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("steer be quick");
+    session.sits_on("steer use tabs");
+    desk.sends("be quick");
+    desk.sends("use tabs");
+    desk.asks("steer use tabs").await;
+    desk.writes("then the");
+    session.answers("steer use tabs", Ok(()));
+    settled().await;
+
+    session.answers(
+        "steer be quick",
+        Err(Error::Other("no more room".to_owned())),
+    );
+    desk.draft_is("be quick\nthen the").await;
+    assert_eq!(desk.notices(), [unsent("of the error above")]);
+    desk.shows("no more room").await;
+    desk.shows("retry the steer once the turn is running").await;
+    assert_eq!(steering(&desk), ["use tabs"], "the other was taken");
+    assert!(desk.busy(), "the turn goes on");
+    assert!(!desk.recall().contains(&"be quick".to_owned()));
+
+    desk.writes(" docs");
+    session.answers("steer be quick\nthen the docs", Ok(()));
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("sent again", |_| {
+        took(&session).contains(&"be quick\nthen the docs".to_owned())
+    })
+    .await;
+}
+
 /// What an old session has to say is not the new one's: its person asked for another.
 #[tokio::test(start_paused = true)]
 async fn a_steer_that_fails_after_the_session_was_put_away_says_nothing_in_the_next() {

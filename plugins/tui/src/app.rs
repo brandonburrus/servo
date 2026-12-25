@@ -1274,7 +1274,7 @@ pub(crate) struct App {
     pub(crate) activity: Option<String>,
     /// The lines handed to the running turn that the session has not said it took,
     /// oldest first.
-    pub(crate) handed: Vec<String>,
+    pub(crate) handed: Vec<Line>,
     /// A command that can be cancelled is running, and takes every other key.
     pub(crate) cancellable: bool,
     /// The first row of the transcript the view shows, once it is scrolled up.
@@ -2256,11 +2256,16 @@ impl App {
         }
     }
 
-    /// Take `line` out of the ones the session has yet to answer for.
-    pub(crate) fn answered_for(&mut self, line: &str) {
-        if let Some(at) = self.handed.iter().position(|handed| handed == line) {
-            self.handed.remove(at);
-        }
+    /// The line read last is being handed to the running turn.
+    pub(crate) fn handing(&mut self) {
+        self.handed.extend(self.sending.take());
+    }
+
+    /// Take `line` out of the ones the session has yet to answer for, as it was typed.
+    pub(crate) fn answered_for(&mut self, line: &str) -> Option<Line> {
+        let mut handed = self.handed.iter();
+        let at = handed.position(|handed| handed.draft.text == line)?;
+        Some(self.handed.remove(at))
     }
 
     /// Book a line `steer` was handed where the session says it went.
@@ -2311,6 +2316,29 @@ impl App {
         problem: impl Into<String>,
         hint: impl Into<String>,
     ) {
+        let typed = self.sending.take();
+        self.not_taken(typed, line, problem, hint);
+    }
+
+    /// [`App::unsent`], for a line that was handed to the running turn and that the session
+    /// says it did not take. Others can have been read since.
+    pub(crate) fn refused(
+        &mut self,
+        line: String,
+        problem: impl Into<String>,
+        hint: impl Into<String>,
+    ) {
+        let typed = self.answered_for(&line);
+        self.not_taken(typed, line, problem, hint);
+    }
+
+    fn not_taken(
+        &mut self,
+        typed: Option<Line>,
+        line: String,
+        problem: impl Into<String>,
+        hint: impl Into<String>,
+    ) {
         // What was said about the line goes back with it: the next Enter reads it
         // again and says it again, and a note left behind would be said twice.
         self.mention_notes.retain(|(noted, _)| *noted != line);
@@ -2320,7 +2348,7 @@ impl App {
         });
         // As it was typed, with what was pasted into it still marked, where `line` is
         // only the words made of it.
-        let failed = self.sending.take().unwrap_or_else(|| Line {
+        let failed = typed.unwrap_or_else(|| Line {
             draft: Draft {
                 text: line,
                 pasted: Vec::new(),

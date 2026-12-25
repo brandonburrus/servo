@@ -661,12 +661,8 @@ impl Attended<'_> {
                 line,
                 taken: Err(error),
             } => {
-                self.shared.app().answered_for(&line);
-                failed(
-                    &self.shared,
-                    &error,
-                    "retry the steer once the turn is running, or send the message after it finishes",
-                );
+                let hint = crate::error_hint::hint(&error, STEER_AGAIN);
+                self.shared.app().refused(line, error.to_string(), hint);
             }
             Came::Done {
                 done: Err(error),
@@ -732,7 +728,7 @@ impl Attended<'_> {
             }
             Action::Steer(line) => {
                 let wire = self.shared.app().wire(&line);
-                self.shared.app().handed.push(line.clone());
+                self.shared.app().handing();
                 self.call(Kind::Ask, |session| async move {
                     let taken = session.steer(servo_agent_sdk::Input::new(wire)).await;
                     Came::Steered { line, taken }
@@ -1421,6 +1417,10 @@ pub(crate) fn pressed(shared: &Shared, key: KeyEvent) -> Action {
     shared.app().key(key)
 }
 
+/// What to do about a steer the session did not take.
+const STEER_AGAIN: &str =
+    "retry the steer once the turn is running, or send the message after it finishes";
+
 /// Report a session or provider failure with the hint for its cause.
 fn failed(shared: &Shared, error: &Error, fallback: &str) {
     let hint = crate::error_hint::hint(error, fallback);
@@ -1673,12 +1673,10 @@ async fn send_inline_skill_turn(
         match session.steer(servo_agent_sdk::Input::new(turn)).await {
             Ok(delivery) => shared.app().delivered(line.to_owned(), &delivery),
             Err(error) => {
-                shared.app().discard_mention_notes(line);
-                failed(
-                    shared,
-                    &error,
-                    "retry the steer once the turn is running, or send the message after it finishes",
-                );
+                let hint = crate::error_hint::hint(&error, STEER_AGAIN);
+                shared
+                    .app()
+                    .unsent(line.to_owned(), error.to_string(), hint);
                 return Ok(moved);
             }
         }
