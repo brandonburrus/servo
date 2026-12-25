@@ -65,6 +65,7 @@ pub fn checkout_of<'a>(dir: &Path, checkouts: &'a [PathBuf]) -> Option<&'a PathB
 
 /// What the words after a resume name.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Named<'a> {
     /// Open this id, which the store judges: it may be another directory's.
     Id(&'a str),

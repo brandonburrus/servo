@@ -971,7 +971,7 @@ impl SlashCommand for Resume {
             _ => match resume::named(&stored.entries, line) {
                 Named::Id(id) => Some(id.to_owned()),
                 Named::Several(matched) => stored.pick(services, matched).await?,
-                Named::Nothing => {
+                _ => {
                     services.notice(
                         NoticeKind::Feedback,
                         &format!("No session's title matches `{line}`"),

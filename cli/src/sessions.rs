@@ -187,7 +187,7 @@ pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
     let refusal = match resume::named(&listed.entries, words.trim()) {
         Named::Id(id) => return store.resolve(id).map_err(fail),
         Named::Several(matched) => several(words, &matched),
-        Named::Nothing => {
+        _ => {
             let place = match checkouts.is_empty() {
                 true => "directory",
                 false => "repository",
