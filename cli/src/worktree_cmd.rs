@@ -79,6 +79,23 @@ impl Context {
     }
 }
 
+/// The worktrees `rm` may take, by the last part of their path, each with its branch.
+pub(crate) fn removable(
+    verb: &Verb,
+    overrides: &[ConfigOverride],
+) -> Result<Vec<(String, String)>, Fail> {
+    let context = Context::load(verb, overrides)?;
+    let entries = context.entries()?;
+    Ok(entries
+        .iter()
+        .filter(|entry| context.ours(entry))
+        .filter_map(|entry| {
+            let name = entry.path.file_name()?.to_str()?.to_owned();
+            Some((name, entry.branch.clone().unwrap_or_default()))
+        })
+        .collect())
+}
+
 /// Ask the person a yes-or-no question and answer what they typed.
 type Ask<'a> = &'a mut dyn FnMut(&str) -> io::Result<String>;
 

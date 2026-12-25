@@ -15,6 +15,12 @@ use crate::args::{
     self, Access, Command, ConfigArgs, Fail, HelpTopic, McpArgs, PluginArgs, SandboxArgs,
     SecretArgs, SecretSub, SkillArgs, TrustArgs, WorktreeArgs,
 };
+use crate::completions;
+use crate::takes::{
+    self, AGENT, ATTACH, BASE, CWD, EFFORT, FORK, JSON, MODEL, NO_WORDS, NO_WORKTREE, ONLY_JSON,
+    PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY, RESUME, SCOPE, SIMPLE, Takes, Value, always,
+    switch, takes,
+};
 
 /// Whether a verb is available to a bash tool call.
 ///
@@ -39,6 +45,7 @@ pub(crate) enum Denial {
     Config,
     PluginToggle,
     McpAdmin,
+    Completions,
     Undocumented,
 }
 
@@ -110,6 +117,10 @@ impl Denial {
                     "ask a person to change MCP servers; servo mcp ls and servo mcp tools show what is configured",
                 )
             }
+            Self::Completions => Fail::new(
+                "servo completions is not available from a bash tool call",
+                "ask a person to set up completions in their shell",
+            ),
             Self::Undocumented => Fail::new(
                 "servo help is not available from a bash tool call",
                 "ask a person to check the command's documentation",
@@ -316,6 +327,8 @@ pub(crate) struct Verb {
     pub(crate) needs: Needs,
     /// The plugin the verb fronts, when it fronts one.
     pub(crate) plugin: Option<Owner>,
+    /// The words and flags that follow the verb, for shell completions.
+    pub(crate) takes: Takes,
 }
 
 /// A verb is its place in the command line.
@@ -349,6 +362,28 @@ pub(crate) static BARE: Verb = Verb {
     help: args::ROOT_HELP,
     needs: SURFACE,
     plugin: None,
+    takes: takes(
+        &[],
+        &[
+            always(&["-c"], Value::Text),
+            CWD,
+            RESUME,
+            PROMPT,
+            PERMISSIONS,
+            MODEL,
+            EFFORT,
+            takes::WORKTREE,
+            NO_WORKTREE,
+            BASE,
+            FORK,
+            AGENT,
+            ATTACH,
+            always(&["--name"], Value::Text),
+            READ_ONLY,
+            SIMPLE,
+            switch(&["--version", "-V"]),
+        ],
+    ),
 };
 
 /// Every verb the command line has. A new one is added here first.
@@ -363,6 +398,42 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::RUN_HELP,
         needs: RUN,
         plugin: None,
+        takes: takes(
+            &[Value::Text],
+            &[
+                CWD,
+                JSON,
+                ATTACH,
+                switch(&["--no-stream"]),
+                always(&["--output-schema"], Value::File),
+                always(&["--max-requests"], Value::Text),
+                always(&["--max-tokens"], Value::Text),
+                always(&["--max-cost"], Value::Text),
+                always(&["--max-time"], Value::Text),
+                always(
+                    &["--bash-verbosity"],
+                    Value::OneOf(&["description", "command", "output"]),
+                ),
+                switch(&["--quiet", "-q"]),
+                AGENT,
+                MODEL,
+                EFFORT,
+                RESUME,
+                switch(&["--no-session"]),
+                takes::WORKTREE,
+                NO_WORKTREE,
+                BASE,
+                FORK,
+                READ_ONLY,
+                SIMPLE,
+                switch(&["--trust"]),
+                always(&["--allow"], Value::Text),
+                always(&["--deny"], Value::Text),
+                always(&["--approve"], Value::OneOf(&["never", "always"])),
+                PERMISSIONS,
+                always(&["--on-ask"], Value::OneOf(&["refuse", "fail"])),
+            ],
+        ),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -374,6 +445,10 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(
+            &[],
+            &[switch(&["--all"]), JSON, always(&["--limit"], Value::Text)],
+        ),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -385,6 +460,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SECRET_HELP,
         needs: PLUGIN_COMMAND,
         plugin: SECRETS,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -396,6 +472,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::TRUST_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -407,6 +484,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::WORKTREE_HELP,
         needs: WORKTREE_ADMIN,
         plugin: WORKTREE,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Worktree,
@@ -418,6 +496,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::WORKTREE_LS_HELP,
         needs: WORKTREE_ADMIN,
         plugin: WORKTREE,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Worktree,
@@ -429,6 +508,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::WORKTREE_RM_HELP,
         needs: WORKTREE_ADMIN,
         plugin: WORKTREE,
+        takes: takes(&[Value::Worktree], &[switch(&["--yes"])]),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -440,6 +520,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::PERMISSIONS_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: NO_WORDS,
     },
     Verb {
         parent: HelpTopic::Permissions,
@@ -451,6 +532,10 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::PERMISSIONS_CHECK_HELP,
         needs: PERMISSION_CHECK,
         plugin: None,
+        takes: takes(
+            &[Value::Text],
+            &[always(&["--mode"], PERMISSION_MODE), JSON],
+        ),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -462,6 +547,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::PLUGIN_HELP,
         needs: PLUGIN_ADMIN,
         plugin: None,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -473,6 +559,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SANDBOX_HELP,
         needs: PLUGIN_COMMAND,
         plugin: SANDBOX,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -484,6 +571,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_HELP,
         needs: MCP_CONNECT,
         plugin: MCP,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -495,6 +583,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SKILL_HELP,
         needs: SKILL_COMMAND,
         plugin: SKILLS,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -506,6 +595,15 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::USAGE_HELP,
         needs: USAGE_REPORT,
         plugin: BUDGETING,
+        takes: takes(
+            &[],
+            &[
+                always(&["--session"], Value::Session),
+                switch(&["--here"]),
+                always(&["--since"], Value::Text),
+                JSON,
+            ],
+        ),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -517,6 +615,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::CONFIG_HELP,
         needs: USER_CONFIG,
         plugin: None,
+        takes: takes(&[], &[JSON, switch(&["--resolved"])]),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -528,6 +627,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::DOCTOR_HELP,
         needs: DIAGNOSIS,
         plugin: None,
+        takes: takes(&[], &[JSON, switch(&["--diagnostic", "-d"])]),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -539,6 +639,19 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::DOCS_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(&[Value::Page], &[always(&["--grep"], Value::Text)]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "completions",
+        aliases: &[],
+        topic: HelpTopic::Completions,
+        access: denied(Denial::Completions),
+        parse: args::completions_args,
+        help: args::COMPLETIONS_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[Value::OneOf(completions::SHELLS)], &[]),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -550,6 +663,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::ROOT_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(&[Value::Command], &[]),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -561,6 +675,10 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_LS_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(
+            &[],
+            &[switch(&["--all"]), JSON, always(&["--limit"], Value::Text)],
+        ),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -572,6 +690,20 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_RESUME_HELP,
         needs: SURFACE,
         plugin: None,
+        takes: takes(
+            &[Value::Session],
+            &[
+                MODEL,
+                EFFORT,
+                PERMISSIONS,
+                PROMPT,
+                FORK,
+                AGENT,
+                ATTACH,
+                READ_ONLY,
+                SIMPLE,
+            ],
+        ),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -583,6 +715,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_FORK_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(&[Value::Session], &[always(&["--at"], Value::Text)]),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -594,6 +727,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_MOVE_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(&[Value::Session, Value::Dir], &[]),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -605,6 +739,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_RENAME_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(&[Value::Session], &[switch(&["--current"])]),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -616,6 +751,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_INSPECT_HELP,
         needs: RUN,
         plugin: None,
+        takes: takes(&[], &[switch(&["--system-prompt"]), JSON]),
     },
     Verb {
         parent: HelpTopic::SessionInspect,
@@ -627,6 +763,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_INSPECT_REQUEST_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(&[Value::Session], &[]),
     },
     Verb {
         parent: HelpTopic::SessionInspect,
@@ -638,6 +775,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_INSPECT_RESPONSE_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(&[Value::Session], &[JSON]),
     },
     Verb {
         parent: HelpTopic::Secret,
@@ -649,6 +787,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SECRET_LS_HELP,
         needs: PLUGIN_COMMAND,
         plugin: SECRETS,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Secret,
@@ -660,6 +799,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SECRET_SET_HELP,
         needs: PLUGIN_COMMAND,
         plugin: SECRETS,
+        takes: takes(&[Value::Secret], &[]),
     },
     Verb {
         parent: HelpTopic::Secret,
@@ -671,6 +811,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SECRET_GET_HELP,
         needs: PLUGIN_COMMAND,
         plugin: SECRETS,
+        takes: takes(&[Value::Secret], &[]),
     },
     Verb {
         parent: HelpTopic::Secret,
@@ -682,6 +823,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SECRET_RM_HELP,
         needs: PLUGIN_COMMAND,
         plugin: SECRETS,
+        takes: takes(&[Value::Secret], &[]),
     },
     Verb {
         parent: HelpTopic::Trust,
@@ -693,6 +835,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::TRUST_STATUS_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Trust,
@@ -704,6 +847,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::TRUST_GRANT_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: NO_WORDS,
     },
     Verb {
         parent: HelpTopic::Trust,
@@ -715,6 +859,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::TRUST_REVOKE_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: takes(&[Value::Project], &[]),
     },
     Verb {
         parent: HelpTopic::Trust,
@@ -726,6 +871,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::TRUST_LS_HELP,
         needs: NOTHING,
         plugin: None,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Plugin,
@@ -737,6 +883,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::PLUGIN_LS_HELP,
         needs: PLUGIN_ADMIN,
         plugin: None,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Plugin,
@@ -748,6 +895,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::PLUGIN_ENABLE_HELP,
         needs: PLUGIN_TOGGLE,
         plugin: None,
+        takes: takes(&[Value::Plugin], &[JSON]),
     },
     Verb {
         parent: HelpTopic::Plugin,
@@ -759,6 +907,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::PLUGIN_DISABLE_HELP,
         needs: PLUGIN_TOGGLE,
         plugin: None,
+        takes: takes(&[Value::Plugin], &[JSON]),
     },
     Verb {
         parent: HelpTopic::Sandbox,
@@ -770,6 +919,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SANDBOX_STATUS_HELP,
         needs: PLUGIN_COMMAND,
         plugin: SANDBOX,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -781,6 +931,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_LS_HELP,
         needs: MCP_CONNECT,
         plugin: MCP,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -792,6 +943,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_TOOLS_HELP,
         needs: MCP_CONNECT,
         plugin: MCP,
+        takes: takes(&[Value::McpServer], &[JSON]),
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -803,6 +955,24 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_ADD_HELP,
         needs: MCP_EDIT,
         plugin: MCP,
+        takes: takes(
+            &[Value::Text],
+            &[
+                SCOPE,
+                always(&["--description"], Value::Text),
+                always(&["--env"], Value::Text),
+                always(&["--env-secret"], Value::Text),
+                always(&["--type"], Value::OneOf(&["stdio", "http", "sse"])),
+                always(&["--url"], Value::Text),
+                switch(&["--insecure"]),
+                always(&["--header"], Value::Text),
+                always(&["--header-secret"], Value::Text),
+                always(&["--oauth-client-id"], Value::Text),
+                always(&["--oauth-client-secret"], Value::Secret),
+                always(&["--oauth-scope"], Value::Text),
+                always(&["--oauth-callback-port"], Value::Text),
+            ],
+        ),
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -814,6 +984,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_ADD_JSON_HELP,
         needs: MCP_EDIT,
         plugin: MCP,
+        takes: takes(&[Value::Text, Value::Text], &[SCOPE]),
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -825,6 +996,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_RM_HELP,
         needs: MCP_EDIT,
         plugin: MCP,
+        takes: takes(&[Value::McpServer], &[SCOPE]),
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -836,6 +1008,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_LOGIN_HELP,
         needs: MCP_CONNECT,
         plugin: MCP,
+        takes: takes(&[Value::McpServer], &[]),
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -847,6 +1020,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_LOGOUT_HELP,
         needs: MCP_APPROVE,
         plugin: MCP,
+        takes: takes(&[Value::McpServer], &[]),
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -858,6 +1032,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_APPROVE_HELP,
         needs: MCP_APPROVE,
         plugin: MCP,
+        takes: takes(&[Value::McpServer], &[]),
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -869,6 +1044,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_ENABLE_HELP,
         needs: MCP_EDIT,
         plugin: MCP,
+        takes: takes(&[Value::McpServer], &[SCOPE]),
     },
     Verb {
         parent: HelpTopic::Mcp,
@@ -880,6 +1056,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::MCP_DISABLE_HELP,
         needs: MCP_EDIT,
         plugin: MCP,
+        takes: takes(&[Value::McpServer], &[SCOPE]),
     },
     Verb {
         parent: HelpTopic::Skill,
@@ -891,6 +1068,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SKILL_LS_HELP,
         needs: SKILL_COMMAND,
         plugin: SKILLS,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Skill,
@@ -902,6 +1080,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SKILL_LOAD_HELP,
         needs: SKILL_COMMAND,
         plugin: SKILLS,
+        takes: takes(&[Value::Skill], &[]),
     },
     Verb {
         parent: HelpTopic::Config,
@@ -913,6 +1092,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::CONFIG_GET_HELP,
         needs: USER_CONFIG,
         plugin: None,
+        takes: takes(&[Value::ConfigKey], &[switch(&["--resolved"])]),
     },
     Verb {
         parent: HelpTopic::Config,
@@ -924,6 +1104,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::CONFIG_SET_HELP,
         needs: USER_CONFIG,
         plugin: None,
+        takes: takes(&[Value::ConfigKey], &[]),
     },
     Verb {
         parent: HelpTopic::Config,
@@ -935,6 +1116,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::CONFIG_LIST_HELP,
         needs: USER_CONFIG,
         plugin: None,
+        takes: takes(&[], &[JSON, switch(&["--resolved"])]),
     },
     Verb {
         parent: HelpTopic::Config,
@@ -946,6 +1128,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::CONFIG_UNSET_HELP,
         needs: USER_CONFIG,
         plugin: None,
+        takes: takes(&[Value::ConfigKey], &[]),
     },
     Verb {
         parent: HelpTopic::Config,
@@ -957,6 +1140,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::CONFIG_EDIT_HELP,
         needs: USER_CONFIG,
         plugin: None,
+        takes: NO_WORDS,
     },
 ];
 

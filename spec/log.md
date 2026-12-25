@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- `servo completions <zsh|bash|fish>` completes commands, flags, and stored names (`F171`). The owner approved a script that
+  asks the installed `servo` on each Tab, over one with the commands written into it
+  ([shell completions](tech/surfaces.md#shell-completions)).
 - Drafted [workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)). The owner
   approved the design. The model may start one only with their yes, until an `allow` entry turns that off. It also has fixed
   choices, one agent for every round of a loop, past runs, `wake` to look in on a run, and a start from an [automation](tech/automations.md#starting-a-workflow). A second review

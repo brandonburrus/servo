@@ -59,6 +59,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/commands/session': 'message-circle-code',
   'reference/commands/plugin': 'plug',
   'reference/commands/sandbox': 'scan-box',
+  'reference/commands/completions': 'command',
   'reference/commands/doctor': 'life-buoy',
   'reference/commands/skill': 'scroll-text',
   'reference/commands/usage': 'gauge',

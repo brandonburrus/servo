@@ -94,12 +94,8 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo mcp enable <name>` / `servo mcp disable <name>`, `[--scope user\|project]` | Turn one server off and on without deleting its entry, by [`mcp.servers.<name>.disabled`](mcp.md#surfaces). Refused under `SERVO_BASH` |
 | `servo usage --here` | Count only the sessions of this repository with all of its worktrees, agents' sessions included, as in `servo session search --here`; outside Git, those of this folder. The first line is `Usage across <n> sessions in <main checkout>`, and the JSON `scope` has the kind `here` and gains `root`. Sessions whose folder is gone cannot be placed, and a line on stderr counts them. An agent whose worktree was removed is one, so its spend is not counted. Inside a session it counts the repository and not that session. With `--session` it exits `2`. Allowed under `SERVO_BASH`, with the cache figures withheld as always |
 | `servo permissions check "<command>" [--mode all\|manual] [--json]` | Say what decides a command here, without a session and without running it: `allow`, `ask`, `deny`, or `unreadable`, then a row for each command and file in it with its verdict and the entry or mode, and the file that is in. `--json` prints `{command, verdict, mode, items: [{command or path, access, verdict, entry, source}]}`. A file has a row when a file entry or rule decides it, and the target of a redirect also when mode `all` allows it. A built-in refusal gives its reason in the text, and `null` `entry` and `source` in JSON. A tool of an MCP server is not asked what it does. Exit `0` for any verdict, since a `deny` is an answer. Answers given in a session, hooks, and the sandbox are not covered, and the help says so. `/permissions` stays the view of the open session. Refused under `SERVO_BASH`, where it would let the model look for a spelling that the entries miss |
-
-This smaller command is planned (`F171`). Its contract goes to the owner before it is built:
-
-| Command | Behavior |
-|---|---|
-| `servo completions <zsh\|bash\|fish>` | Print a script that completes commands, flags, and what is stored here, such as session IDs (`F171`) |
+| `servo completions <zsh\|bash\|fish>` | Print the script a shell loads to complete `servo` ([completions](#shell-completions)). Refused under `SERVO_BASH`, since an answer names commands that are kept from the model |
+| `servo completions <shell> -- <word>...` | What the script runs on Tab: what can complete the last word, given the words after `servo`. Exit `0` with nothing on stderr whatever goes wrong. The form of the answer belongs to the script of the same build and is no contract |
 
 Commands group by subject rather than by kind: everything about stored sessions is under
 `session`. A sub-command is only ever named in its parent's page, so the index stays one
@@ -184,6 +180,22 @@ job. Sensitive command output is redacted before the model sees it (see Quality)
 `bash.max_output_bytes`, live `tool.output` and `shell.output` streams pass the
 bounded stream redactor, and pattern matching cannot catch encoded or transformed
 secrets.
+
+### Shell completions
+
+The scripts in [`cli/src/completions/`](../../cli/src/completions.rs) hold no command and no flag. On each Tab they ask the
+installed `servo`, so an update needs no new script, and bash, zsh, and fish give the same answers.
+
+- **Commands and flags** come from the verb table: its names and aliases, and its `takes` column, which says what each word
+  and flag names. A test runs every flag past every parser and fails when the column differs. Descriptions are the first
+  statement of the row on the help page.
+- **Stored names** are read where the command that takes them reads them, after any `--cwd` and `-c` on the line: sessions of
+  this checkout with their titles, newest first, or of every folder once an ID is begun that is not among them; the models
+  the config names, and the reasoning levels it declares for the one in use; agent definitions, skills, MCP servers, plugins,
+  worktrees Servo made, names of secrets, keys the user file sets, trusted projects, and pages of the manual.
+- **What it never does**: use the network, connect to an MCP server, open the keychain, print a value from the config, or
+  start or lock a session. The config of an untrusted project is left out whole, and nothing asks about it.
+- **Paths** are left to the shell.
 
 ### Command structure
 

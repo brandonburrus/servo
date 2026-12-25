@@ -5251,6 +5251,34 @@ const KEYS: &str = r#"{"providers":{
     }"#;
 
 #[test]
+fn the_named_models_and_their_efforts_come_from_the_config_alone() {
+    let config = r#"{"providers":{
+            "acme":{"base_url":"http://x","capabilities":{"reasoning":{"efforts":["low","high"]}},
+                "models":{"big":{},"tiny":{"capabilities":{"reasoning":{"efforts":["max"]}}}}},
+            "other":{"base_url":"http://x"}},
+        "model":{"default":"acme/big","summarizer":"other/vendor/m"}}"#;
+    let selected = selection(config, &[]);
+    assert_eq!(
+        selected.named_models(),
+        ["acme/big", "other/vendor/m", "acme/tiny"]
+    );
+    let efforts = |model: Option<&str>| -> Vec<String> {
+        let efforts = selected.efforts(model);
+        efforts.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(efforts(None), ["low", "high"]);
+    assert_eq!(efforts(Some("acme/tiny")), ["max"]);
+    assert!(efforts(Some("other/vendor/m")).is_empty());
+    assert!(efforts(Some("gone/m")).is_empty());
+    let env = selection(
+        "{}",
+        &[("SERVO_MODEL", "gone/m"), ("SERVO_BASE_URL", "http://x")],
+    );
+    assert!(env.efforts(None).is_empty());
+    assert_eq!(env.named_models(), ["gone/m"]);
+}
+
+#[test]
 fn a_provider_api_is_selected_the_way_a_model_string_resolves() {
     let config = r#"{"providers":{"openai":{"base_url":"http://x","api":"custom"}},
             "model":{"default":"openai/m"}}"#;
