@@ -60,6 +60,10 @@ use tokio::task::JoinHandle;
 
 #[path = "connection/remote.rs"]
 mod remote;
+#[path = "connection/remote_agents.rs"]
+mod remote_agents;
+#[path = "connection/scripted.rs"]
+mod scripted;
 
 /// How long to wait for what should happen at once.
 const PATIENCE: Duration = Duration::from_secs(20);

@@ -14,7 +14,7 @@ use servo_agent_sdk::{
 };
 
 /// A remote session on `host`, and the host's end of its connection.
-async fn joined(host: &Host) -> (Arc<RemoteSession>, JoinHandle<Left>) {
+pub(super) async fn joined(host: &Host) -> (Arc<RemoteSession>, JoinHandle<Left>) {
     let (stream, left) = host.accept();
     let hello = Hello::new(ClientKind::Surface, "1.2.3");
     let connected = Client::over(stream, hello).await.expect("it is greeted");
@@ -23,7 +23,7 @@ async fn joined(host: &Host) -> (Arc<RemoteSession>, JoinHandle<Left>) {
 }
 
 /// Wait until `wanted` holds, looking again whenever anything may have happened.
-async fn eventually(what: &str, wanted: impl Fn() -> bool) {
+pub(super) async fn eventually(what: &str, wanted: impl Fn() -> bool) {
     soon(what, async {
         while !wanted() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -167,7 +167,7 @@ async fn a_host_that_is_lost_while_it_is_joined_is_an_error() {
 }
 
 /// Everything a stream gives up to the end of its `turns`th turn.
-async fn read(events: &mut EventStream, turns: usize) -> Vec<Event> {
+pub(super) async fn read(events: &mut EventStream, turns: usize) -> Vec<Event> {
     let mut seen = Vec::new();
     let mut over = 0;
     while over < turns {

@@ -24,11 +24,12 @@ use servo_agent_sdk::protocol::connection::{
     TakeQueued,
 };
 use servo_agent_sdk::{
-    Activity, ApprovalDecision, ApprovalId, ApprovalReport, Attachment, BackgroundProcesses,
-    CallId, ChildSpec, Delivery, Error, EventPayload, EventSink as _, EventStream, HistoryPage,
-    Input, ModelInfo, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo,
-    ReloadReport, Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+    Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
+    BackgroundProcesses, CallId, ChildHandle, ChildSpec, Delivery, Error, EventPayload,
+    EventSink as _, EventStream, HistoryPage, Input, ModelInfo, PromptReport, QuestionId,
+    QuestionReply, QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome,
+    TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -36,11 +37,12 @@ use tokio::task::JoinHandle;
 use super::client::{Client, Connected, FromHost, HostSaid, lost};
 use crate::events::Fanout;
 
+mod agents;
 mod jobs;
+mod log;
 
-/// About how many events a page holds when the whole log is read back. The host gives no
-/// more than this at once.
-const PAGE: usize = 4000;
+use agents::{Agent, Agents, Told};
+use log::Log;
 
 /// A session in another process.
 ///
@@ -52,11 +54,8 @@ pub struct RemoteSession {
     me: Weak<Self>,
     id: SessionId,
     client: Client,
-    /// The events from some point of the log on, and everything after.
-    fanout: Arc<Fanout>,
-    /// The `seq` of the first event in `fanout`, or `None` when the log has none before
-    /// it. Held while more is read back, so that nothing is asked for twice.
-    first: Mutex<Option<u64>>,
+    log: Log,
+    agents: Arc<Agents>,
     seen: Arc<watch::Sender<Seen>>,
     /// Held by each message until it is on its way to the host. Its files go first, and the
     /// next message must not overtake it meanwhile.
@@ -128,7 +127,8 @@ impl Drop for RemoteSession {
     fn drop(&mut self) {
         // It holds the connection open for as long as it runs.
         self.following.abort();
-        self.fanout.release();
+        self.log.fanout.release();
+        self.agents.end();
     }
 }
 
@@ -158,31 +158,32 @@ impl RemoteSession {
             }
         };
         let (place, moment) = client.call_in_place(Open::default()).await?;
-        let first = moment
-            .page
-            .more
-            .then(|| moment.page.events.first()?.seq())
-            .flatten();
-        let fanout = Fanout::joined(moment);
+        let log = Log::joined(moment);
         let mut seen = Seen::default();
         // The events start after the answer, so what came before it is only what
         // surrounds the conversation.
         while seen.taken < place {
             match from_host.next().await {
-                Some(HostSaid::State(change)) => seen.merge(*change, &fanout),
+                Some(HostSaid::State(change)) => seen.merge(*change, &log.fanout),
                 Some(_) => {}
                 None => return Err(lost()),
             }
             seen.taken += 1;
         }
         let seen = Arc::new(watch::Sender::new(seen));
-        let following = tokio::spawn(follow(from_host, Arc::clone(&fanout), Arc::clone(&seen)));
+        let agents = Arc::<Agents>::default();
+        let following = tokio::spawn(follow(
+            from_host,
+            Arc::clone(&log.fanout),
+            Arc::clone(&agents),
+            Arc::clone(&seen),
+        ));
         Ok(Arc::new_cyclic(|me| Self {
             me: Weak::clone(me),
             id: welcome.session_id,
             client,
-            fanout,
-            first: Mutex::new(first),
+            log,
+            agents,
             seen,
             turnstile: Mutex::new(()),
             following,
@@ -263,25 +264,7 @@ impl RemoteSession {
 
     /// Read the log back until every event after `since` is here.
     async fn read_back(&self, since: u64) -> Result<()> {
-        let mut first = self.first.lock().await;
-        let mut start = *first;
-        let mut pages = Vec::new();
-        while let Some(before) = start.filter(|first| first - 1 > since) {
-            let asked = History::new(before).with_limit(Some(PAGE));
-            let page = self.client.call(asked).await?;
-            start = page
-                .more
-                .then(|| page.events.first()?.seq())
-                .flatten()
-                .filter(|start| *start < before);
-            pages.push(page.events);
-        }
-        if !pages.is_empty() {
-            pages.reverse();
-            self.fanout.restore_history(pages.concat());
-            *first = start;
-        }
-        Ok(())
+        self.log.read_back(&self.client, since, |asked| asked).await
     }
 
     /// Why nothing more comes of this session.
@@ -295,8 +278,14 @@ impl RemoteSession {
 }
 
 /// Take everything the host says, until the connection ends.
-async fn follow(mut from_host: FromHost, fanout: Arc<Fanout>, seen: Arc<watch::Sender<Seen>>) {
+async fn follow(
+    mut from_host: FromHost,
+    fanout: Arc<Fanout>,
+    agents: Arc<Agents>,
+    seen: Arc<watch::Sender<Seen>>,
+) {
     while let Some(said) = from_host.next().await {
+        let at = seen.borrow().taken;
         let (mut change, mut turn) = (None, None);
         match said {
             HostSaid::Event(StreamItem::Event { event, .. }) => {
@@ -309,6 +298,8 @@ async fn follow(mut from_host: FromHost, fanout: Arc<Fanout>, seen: Arc<watch::S
                 let _ = fanout.write(*event);
             }
             HostSaid::Event(StreamItem::Lagged { dropped }) => fanout.lost(dropped),
+            HostSaid::AgentEvent(told) => agents.take(&told.agent, at, Told::Item(told.call)),
+            HostSaid::AgentClosed(closed) => agents.take(&closed.agent, at, Told::Closed),
             HostSaid::State(state) => change = Some(*state),
             // Only for a slash command that runs in the host, and none is run.
             _ => {}
@@ -324,6 +315,7 @@ async fn follow(mut from_host: FromHost, fanout: Arc<Fanout>, seen: Arc<watch::S
     // First, so that whoever sees a stream end finds the session over.
     seen.send_modify(|seen| seen.over = true);
     fanout.release();
+    agents.end();
 }
 
 /// What the model said last in `turn`, which has ended.
@@ -404,7 +396,7 @@ impl SessionRef for RemoteSession {
         Activity::default()
             .with_busy(!ended && seen.busy())
             .with_ended(ended)
-            .with_turn_ms(self.fanout.turn_ms())
+            .with_turn_ms(self.log.fanout.turn_ms())
             .with_last(seen.last.clone())
     }
 }
@@ -413,6 +405,30 @@ impl SessionRef for RemoteSession {
 impl SessionOps for RemoteSession {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(cannot("start an agent"))
+    }
+
+    /// As the host listed them last. It has not yet when it was only just joined.
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        let mut seen = self.seen.subscribe();
+        let seen = seen
+            .wait_for(|seen| seen.over || seen.state.agents.is_some())
+            .await
+            .map_err(|_| lost())?;
+        match &seen.state.agents {
+            Some(agents) => Ok(agents.list.clone()),
+            None => Err(self.gone(&seen)),
+        }
+    }
+
+    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        let listed = self.agents().await?;
+        let info = listed.into_iter().find(|agent| agent.id == id);
+        Ok(info.map(|info| Arc::new(Agent::new(Weak::clone(&self.me), info)) as _))
+    }
+
+    fn agent_load(&self) -> AgentLoad {
+        self.told(|state| Some(state.agents.as_ref()?.load))
+            .unwrap_or_default()
     }
 
     async fn rename(&self, title: &str) -> Result<()> {
@@ -434,7 +450,7 @@ impl SessionDriver for RemoteSession {
             })
             .await
             .map_err(|_| lost())?;
-        let reason = self.fanout.newest(|payload| match payload {
+        let reason = self.log.fanout.newest(|payload| match payload {
             EventPayload::TurnFinished {
                 turn_id, reason, ..
             } if *turn_id == turn => Some(*reason),
@@ -445,7 +461,9 @@ impl SessionDriver for RemoteSession {
                 "session {} could not finish the turn",
                 self.id
             ))),
-            Some(reason) => crate::child::answered(&self.id, reply_of(&self.fanout, &turn), reason),
+            Some(reason) => {
+                crate::child::answered(&self.id, reply_of(&self.log.fanout, &turn), reason)
+            }
             None if seen.over => Err(self.gone(&seen)),
             None => Err(Error::Other(format!(
                 "session {} never read the message",
@@ -497,18 +515,14 @@ impl SessionDriver for RemoteSession {
         if let Some(since) = since {
             self.read_back(since).await?;
         }
-        Ok(self.fanout.subscribe(since))
+        Ok(self.log.subscribe(since))
     }
 
     async fn watch(&self, from: WatchFrom) -> Result<Watched> {
         if let WatchFrom::After(since) = from {
             self.read_back(since).await?;
         }
-        // Held, so that `more` is said of the page that is given with it.
-        let first = self.first.lock().await;
-        let mut watched = self.fanout.watch(from)?;
-        watched.moment.page.more |= first.is_some();
-        Ok(watched)
+        self.log.watch(from).await
     }
 
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
@@ -517,7 +531,7 @@ impl SessionDriver for RemoteSession {
     }
 
     async fn take_queued(&self, id: &QueueId) -> Result<Input> {
-        let (queued, unsent) = self.fanout.queue();
+        let (queued, unsent) = self.log.fanout.queue();
         let queued = queued.into_iter().map(|left| (left.id, left.attachments));
         let unsent = unsent.into_iter().map(|left| (left.id, left.attachments));
         // The host would keep the files, and the message would come back without them.
@@ -546,7 +560,7 @@ impl SessionDriver for RemoteSession {
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         self.read_back(0).await?;
-        Ok(self.fanout.snapshot())
+        Ok(self.log.fanout.snapshot())
     }
 
     async fn interrupt(&self) -> Result<()> {
@@ -581,7 +595,7 @@ impl SessionDriver for RemoteSession {
         let name = self.model();
         let (now_provider, now_model) = name.split_once('/').unwrap_or(("", &name));
         // Only the log says what encodes for it, and a session with no turn has none.
-        let api = self.fanout.newest(|payload| match payload {
+        let api = self.log.fanout.newest(|payload| match payload {
             EventPayload::ModelChanged {
                 provider,
                 model,
