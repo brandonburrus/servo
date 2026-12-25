@@ -7,7 +7,6 @@ use rmcp::model::{CallToolResult, ContentBlock, ResourceContents, Tool};
 use serde_json::{Value, json};
 
 use crate::args;
-use crate::command::read_only_refusal;
 use crate::escape::{escape, escape_json, escape_line};
 
 /// The longest description a listing line carries.
@@ -74,7 +73,7 @@ pub(crate) fn tool_lines<'a>(
 #[cfg(test)]
 pub(crate) fn tool_list(server: &str, transport: &str, tools: &[Tool], with_usage: bool) -> String {
     let narrow = Narrow::default();
-    tool_list_matching(server, transport, tools, false, with_usage, narrow)
+    tool_list_matching(server, transport, tools, &|_| false, with_usage, narrow)
 }
 
 /// Which tools a listing shows.
@@ -110,12 +109,12 @@ fn close_names<'a>(pattern: &str, tools: &'a [Tool]) -> Vec<&'a str> {
 
 /// The listing, narrowed as `narrow` asks. Unless every tool was asked for, at most
 /// [`LISTING_LIMIT`] are printed, with the remaining count and how to see them after.
-/// `read_only` marks the tools a read-only session cannot call.
+/// `refused` says which tools this session, a read-only one, cannot call.
 pub(crate) fn tool_list_matching(
     server: &str,
     transport: &str,
     tools: &[Tool],
-    read_only: bool,
+    refused: &dyn Fn(&Tool) -> bool,
     with_usage: bool,
     narrow: Narrow<'_>,
 ) -> String {
@@ -146,7 +145,6 @@ pub(crate) fn tool_list_matching(
         (None, n) => format!("{n} tools"),
     };
     let _ = writeln!(out, "{server}: {transport} server, {count}");
-    let refused = |tool: &Tool| read_only && read_only_refusal(tool).is_some();
     if matched.iter().take(shown).any(|tool| refused(tool)) {
         let _ = writeln!(
             out,

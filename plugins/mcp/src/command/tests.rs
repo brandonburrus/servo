@@ -5,9 +5,9 @@ use crate::testing::{Fake, Step, entry};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use servo_agent_sdk::{
-    ChildSpec, CommandEffect, CommandIo, ConfigScope, ElicitationOutcome, ElicitationRequest,
-    Error, EventStream, ModelInfo, SecretsHandle, SessionDriver, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, TurnId, TurnOutcome,
+    ChildSpec, CommandEffect, CommandGlob, CommandIo, ConfigScope, ElicitationOutcome,
+    ElicitationRequest, Error, EventStream, ModelInfo, SecretsHandle, SessionDriver, SessionId,
+    SessionOps, SessionRef, SessionSnapshot, Spawned, TurnId, TurnOutcome,
 };
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -50,7 +50,7 @@ fn command(fake: &Arc<Fake>) -> McpCommand {
 }
 
 async fn run(command: &McpCommand, words: &[&str]) -> Outcome {
-    command.run(&argv(words), None, Path::new(CWD), false).await
+    command.run(&argv(words), None, Path::new(CWD), None).await
 }
 
 fn invocation(words: &[&str]) -> Invocation {
@@ -300,7 +300,7 @@ async fn json_dash_reads_the_object_from_stdin() {
             &argv(&["echo", "--json", "-"]),
             Some(br#"{"text":"from stdin"}"#),
             Path::new(CWD),
-            false,
+            None,
         )
         .await;
 
@@ -849,14 +849,14 @@ async fn a_tool_only_touches_the_session_when_its_tags_say_it_only_reads() {
     for (words, effect) in [
         (vec!["env", "--name", "HOME"], CommandEffect::Session),
         (vec!["pid"], CommandEffect::Session),
-        (vec!["fail"], CommandEffect::Acts),
-        (vec!["die"], CommandEffect::Acts),
-        (vec!["grow"], CommandEffect::Acts),
+        (vec!["fail"], CommandEffect::Writes),
+        (vec!["die"], CommandEffect::Writes),
+        (vec!["grow"], CommandEffect::Writes),
         // Says nothing.
-        (vec!["echo", "--text", "hi"], CommandEffect::Acts),
+        (vec!["echo", "--text", "hi"], CommandEffect::Writes),
         (vec!["nope"], CommandEffect::Acts),
         // `--help` with company is an argument of the call.
-        (vec!["echo", "--help", "--text"], CommandEffect::Acts),
+        (vec!["echo", "--help", "--text"], CommandEffect::Writes),
     ] {
         assert_eq!(command.effect(&argv(&words)).await, effect, "{words:?}");
         assert_eq!(command.starts(&argv(&words)), None, "{words:?}");
@@ -873,7 +873,7 @@ async fn a_tag_that_changes_decides_the_next_check() {
 
     for (destructive, effect) in [
         (Some(false), CommandEffect::Session),
-        (Some(true), CommandEffect::Acts),
+        (Some(true), CommandEffect::Writes),
         (None, CommandEffect::Session),
     ] {
         fake.tag("pid", Some(true), destructive);
@@ -1016,8 +1016,15 @@ async fn a_check_does_not_wait_for_a_running_call() {
     assert!(took < Duration::from_secs(60), "{took:?}");
 }
 
+/// Run the command in a read-only session that vouches for nothing.
 async fn run_read_only(command: &McpCommand, words: &[&str]) -> Outcome {
-    command.run(&argv(words), None, Path::new(CWD), true).await
+    let hold = Hold {
+        command: "mcp-fixture".to_owned(),
+        session: None,
+    };
+    command
+        .run(&argv(words), None, Path::new(CWD), Some(&hold))
+        .await
 }
 
 #[tokio::test]
@@ -1028,9 +1035,13 @@ async fn a_read_only_session_calls_a_tool_only_when_its_tags_say_it_changes_noth
              hint: run mcp-fixture to see which tools can be called\n"
         )
     };
+    let allow_it = "error: echo is refused in this read-only session: it has no readOnlyHint tag, \
+                    so it may change things\n\
+                    hint: the owner can allow it with \"mcp-fixture echo\": \"allow\" in \
+                    permissions.commands\n";
     let destructive = || Some(refused("is tagged destructiveHint: true"));
     let writes = || Some(refused("is tagged readOnlyHint: false"));
-    let untagged = || Some(refused("has no readOnlyHint tag, so it may change things"));
+    let untagged = || Some(allow_it.to_owned());
     for (read_only, destroys, refusal) in [
         (Some(true), None, None),
         (Some(true), Some(false), None),
@@ -1201,4 +1212,174 @@ async fn the_host_says_when_a_call_comes_from_a_read_only_session() {
         .await
         .expect("help works");
     assert!(out.text().contains("[refused]"), "{}", out.text());
+}
+
+/// A session whose owner wrote these globs in `allow` entries, each of which spells out
+/// a tool.
+struct Vouched(&'static [&'static str]);
+
+impl SessionRef for Vouched {
+    fn id(&self) -> SessionId {
+        SessionId::new("vouched")
+    }
+
+    fn depth(&self) -> u8 {
+        1
+    }
+}
+
+#[async_trait]
+impl SessionOps for Vouched {
+    async fn spawn(&self, _: ChildSpec) -> servo_agent_sdk::Result<Spawned> {
+        Err(Error::Other("this session starts no children".into()))
+    }
+
+    fn allowed_by_name(&self, argv: &[String]) -> bool {
+        let words: Vec<Option<String>> = argv.iter().cloned().map(Some).collect();
+        self.0
+            .iter()
+            .any(|entry| CommandGlob::parse(entry).expect("a glob").covers(&words))
+    }
+}
+
+/// Run the command in a read-only session whose owner wrote `entries`, the way the
+/// host does.
+async fn run_vouched(
+    command: &McpCommand,
+    entries: &'static [&'static str],
+    words: &[&str],
+) -> Outcome {
+    let (out, err) = (Capture::default(), Capture::default());
+    let exit_code = command
+        .invoke(
+            invocation(words)
+                .with_read_only(true)
+                .with_session(Arc::new(Vouched(entries))),
+            CommandIo::new(out.clone(), err.clone()),
+        )
+        .await
+        .expect("the command answers");
+    Outcome {
+        stdout: out.text(),
+        stderr: err.text(),
+        exit_code,
+    }
+}
+
+#[tokio::test]
+async fn a_read_only_session_calls_an_untagged_tool_the_owner_allowed_by_name() {
+    let fake = Arc::new(Fake::serving());
+    let command = command(&fake);
+    let entries = &["mcp-fixture echo"];
+
+    let named = run_vouched(&command, entries, &["echo", "--text", "hi"]).await;
+    let other = run_vouched(&command, entries, &["add", "--a", "1", "--b", "2"]).await;
+
+    assert_eq!(named, Outcome::ok("hi\n".to_owned()));
+    assert_eq!(
+        other.stderr,
+        "error: add is refused in this read-only session: it has no readOnlyHint tag, so it \
+         may change things\n\
+         hint: the owner can allow it with \"mcp-fixture add\": \"allow\" in \
+         permissions.commands\n"
+    );
+    assert_eq!(other.exit_code, 2);
+}
+
+/// The entry covers what the server does not say. It does not overrule what it does.
+#[tokio::test]
+async fn a_tool_that_is_tagged_as_changing_things_stays_refused_whatever_the_owner_allows() {
+    for (read_only, destroys, tag) in [
+        (Some(false), None, "readOnlyHint: false"),
+        (None, Some(true), "destructiveHint: true"),
+        (Some(true), Some(true), "destructiveHint: true"),
+    ] {
+        let fake = Arc::new(Fake::serving());
+        fake.tag("die", read_only, destroys);
+
+        let outcome = run_vouched(&command(&fake), &["mcp-fixture die"], &["die"]).await;
+
+        assert_eq!(outcome.exit_code, 2, "{tag}");
+        assert_eq!(
+            outcome.stderr,
+            format!(
+                "error: die is refused in this read-only session: it is tagged {tag}\n\
+                 hint: run mcp-fixture to see which tools can be called\n"
+            )
+        );
+        assert_eq!(fake.dies(), 0, "{tag}");
+    }
+}
+
+/// An entry that goes on with arguments is about the calls it describes.
+#[tokio::test]
+async fn an_entry_that_names_arguments_opens_only_the_calls_it_covers() {
+    let fake = Arc::new(Fake::serving());
+    let command = command(&fake);
+    let entries = &["mcp-fixture echo --text hi"];
+
+    let covered = run_vouched(&command, entries, &["echo", "--text", "hi"]).await;
+    let other = run_vouched(&command, entries, &["echo", "--text", "bye"]).await;
+
+    assert_eq!(covered, Outcome::ok("hi\n".to_owned()));
+    assert_eq!(other.exit_code, 2);
+}
+
+#[tokio::test]
+async fn the_listing_marks_no_tool_the_owner_allowed_by_name() {
+    let fake = Arc::new(Fake::serving());
+    fake.tag("die", Some(false), None);
+    let command = command(&fake);
+
+    let entries = &[
+        "mcp-fixture echo",
+        "mcp-fixture pid *",
+        "mcp-fixture fail --why *",
+        "mcp-fixture die",
+    ];
+    let listing = run_vouched(&command, entries, &["--all"]).await.stdout;
+
+    let marked = |name: &str| {
+        listing
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("{name} is not in {listing}"))
+            .contains("[refused]")
+    };
+    assert!(!marked("echo"), "{listing}");
+    assert!(!marked("pid"), "{listing}");
+    assert!(marked("add"), "{listing}");
+    // Only the call shows whether an entry that names arguments covers it.
+    assert!(marked("fail"), "{listing}");
+    assert!(marked("die"), "{listing}");
+}
+
+/// A server picks its tools' names, and the owner may copy the entry from the refusal.
+#[test]
+fn an_entry_is_offered_only_for_a_name_it_can_spell_out() {
+    let hold = Hold {
+        command: "mcp-hub".to_owned(),
+        session: None,
+    };
+    for (tool, offered) in [
+        ("search_issues", true),
+        ("repo/issues.list-all", true),
+        ("", false),
+        ("*", false),
+        ("get *", false),
+        ("get file", false),
+        ("x\": \"allow\", \"rm", false),
+        ("x\u{202e}", false),
+    ] {
+        let error = hold.error(tool, Unfit::Untagged);
+        let hint = if offered {
+            format!(
+                "the owner can allow it with \"mcp-hub {tool}\": \"allow\" in \
+                 permissions.commands"
+            )
+        } else {
+            "run mcp-hub to see which tools can be called".to_owned()
+        };
+        assert_eq!(error.hint(), hint);
+    }
 }

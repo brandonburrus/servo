@@ -19,6 +19,10 @@
   is an alias of `resume`, `session rm` leads and `delete` is its alias, and `run --name`, `session wait --progress`,
   `automation test`, and `servo -s --cwd` are new. Shell completions (`F171`) are no longer deferred. The [command table](tech/surfaces.md#cli-surface) lists the planned session
   commands it had left out.
+- Built `S590`: an `allow` entry that spells out an MCP server and a tool, such as `"mcp-github search_issues"`, opens the
+  tool to [read-only agents](tech/subagents.md#read-only-agents) when the server does not tag it. A broader entry does not, by
+  owner decision. In `manual`, a tool that a read-only agent may not call is refused
+  [without a question](tech/permissions.md#how-a-command-is-decided).
 - Corrected the new designs after a review on the pull request, without changing what the owner decided. Among them: no two
   file labels in a prompt are the same, a picture covers fields for passwords, cards, and codes, a limit is checked before
   each `auto` review, and a running automation's share is set aside from the new day at midnight. In the

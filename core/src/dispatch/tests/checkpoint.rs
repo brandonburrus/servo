@@ -89,6 +89,7 @@ impl World {
                     emitter,
                 ),
                 ids: Ids::new(),
+                read_only: false,
             },
             around: Surroundings {
                 checkout: home.path().to_path_buf(),

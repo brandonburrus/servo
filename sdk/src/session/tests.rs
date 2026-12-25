@@ -259,6 +259,13 @@ impl SessionDriver for Bare {
     }
 }
 
+/// A handle that knows no entries vouches for nothing, so a command that asks it
+/// refuses.
+#[test]
+fn a_handle_that_knows_no_entries_allows_nothing_by_name() {
+    assert!(!Bare.allowed_by_name(&["mcp-hub", "search"].map(str::to_owned)));
+}
+
 /// Running a command for a person is a frontend's call, so a handle that does
 /// not drive a session says so instead of running anything: this is what keeps
 /// a command's own handle, and a child's, from reaching it.

@@ -18,6 +18,8 @@ use super::{
     SessionOps, SessionRef, answer_since, answered, commands_from, end_reason, granted_from,
     spec_json, turn,
 };
+use crate::config::{CommandRule, PermissionsConfig};
+use crate::permissions::Permissions;
 use crate::plugins::RedactionBoundary;
 use crate::{
     DiscardEvents, Emitter, EventSink, Identity, LocalExecutor, RetryPolicy,
@@ -2075,6 +2077,41 @@ fn a_hosting_record_is_what_a_child_inherits_from_its_parent() {
         Hosting::new("sess_plain".into(), 0, "/work").model().get(),
         "",
         "a record built by hand asks the default model"
+    );
+}
+
+/// The entries are read live, so what the owner adds counts from the next command.
+#[tokio::test]
+async fn a_command_can_ask_whether_the_owner_allowed_a_call_by_name() {
+    let call = ["mcp-hub", "search"].map(str::to_owned);
+    let allowing = |glob: &str| PermissionsConfig {
+        commands: vec![CommandRule {
+            glob: servo_agent_sdk::CommandGlob::parse(glob).expect("a glob"),
+            verdict: servo_agent_sdk::PermissionVerdict::Allow,
+            source: None,
+        }],
+        ..PermissionsConfig::default()
+    };
+    let permissions = Arc::new(Permissions::new(&allowing("mcp-*")));
+    let (_, host, children) = handle_with(Path::new("/work"), 0, Children::new());
+    let handle = |hosting: Hosting| {
+        CurrentSession::handle(
+            hosting,
+            host.clone(),
+            Emitter::new(Arc::new(DiscardEvents)),
+            children.clone(),
+        )
+    };
+    let session = handle(
+        Hosting::new("sess_1".into(), 1, "/work").with_permissions(Arc::clone(&permissions)),
+    );
+
+    assert!(!session.allowed_by_name(&call));
+    permissions.configure(&allowing("mcp-hub search"));
+    assert!(session.allowed_by_name(&call));
+    assert!(
+        !handle(Hosting::new("sess_2".into(), 1, "/work")).allowed_by_name(&call),
+        "a record nobody gave permissions allows nothing"
     );
 }
 

@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
+use crate::permissions::Permissions;
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
@@ -743,6 +744,8 @@ pub struct Hosting {
     hooks: HookService,
     /// Where it sits in its tree, and the agents it started.
     place: Place,
+    /// What decides its commands, shared with the session.
+    permissions: Arc<Permissions>,
 }
 
 /// Who a handle acts for.
@@ -924,6 +927,7 @@ impl Hosting {
             background: BackgroundSlot::default(),
             hooks: HookService::default(),
             place: Place::default(),
+            permissions: Arc::default(),
         }
     }
 
@@ -939,6 +943,15 @@ impl Hosting {
     #[must_use]
     pub fn place(&self) -> &Place {
         &self.place
+    }
+
+    /// The same session, whose commands are decided by `permissions`, which the
+    /// session itself is given with `Session::set_permissions` or
+    /// `Session::inherit_permissions`.
+    #[must_use]
+    pub fn with_permissions(mut self, permissions: Arc<Permissions>) -> Self {
+        self.permissions = permissions;
+        self
     }
 
     /// The record that names the session.
@@ -1236,6 +1249,11 @@ impl SessionOps for CurrentSession {
         self.lineage.hosting.place.read_only
     }
 
+    fn allowed_by_name(&self, argv: &[String]) -> bool {
+        let permissions = &self.lineage.hosting.permissions;
+        permissions.policy().allows_by_name(argv)
+    }
+
     // Reading and editing the context are not driving the session: a command
     // reads what the session published and commits an edit to the log, and the
     // next request is the one that carries it. Neither waits for the turn.
@@ -1442,6 +1460,11 @@ impl SessionOps for ChildSession {
     fn read_only(&self) -> bool {
         self.lineage.hosting.place.read_only
     }
+
+    fn allowed_by_name(&self, argv: &[String]) -> bool {
+        let permissions = &self.lineage.hosting.permissions;
+        permissions.policy().allows_by_name(argv)
+    }
 }
 
 #[async_trait]
@@ -1624,6 +1647,7 @@ pub(crate) fn child_hosting(session: &Session, depth: u8, commands: Vec<String>)
         ),
         hooks: HookService::default(),
         place: session.place().clone(),
+        permissions: session.permissions(),
     }
     .with_hook_runner(session.hook_runner())
 }

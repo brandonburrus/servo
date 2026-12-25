@@ -163,10 +163,13 @@ access to its project ([read-only agents](subagents.md#read-only-agents)) the to
 tags decide. Before a call Servo asks the server for its tools again, because a server
 need not say that a tag changed, and calls the tool on the connection that listed it. If that
 one has closed since, nothing is called. The tool runs only when it is tagged
-`readOnlyHint: true` and not `destructiveHint: true`. Any other is refused with exit code
-2, naming the tool and the tag that refused it, or that it has no `readOnlyHint`. The
+`readOnlyHint: true` and not `destructiveHint: true`, or when it has no `readOnlyHint` and an `allow`
+entry of the owner [spells it out](permissions.md#how-a-command-is-decided). Any other is refused with
+exit code 2, naming the tool and the tag that refused it, or the entry that would open it. A tool whose name an
+entry cannot spell out, such as one with a space or a `*`, is refused without that hint. The
 listing and `<tool> --help` still work: the listing asks for the tools again too, and puts
-`[refused]` before the description of each tool that cannot be called.
+`[refused]` before the description of each tool that cannot be called. A tool whose only entry names
+arguments (`mcp-github search_issues --query *`) keeps the mark, since only a call shows whether the entry covers it.
 
 **Tool help.** The tool's title (when set), its full description, and the
 generated property flags with their types and which are required. The input JSON

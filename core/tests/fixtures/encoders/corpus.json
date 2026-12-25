@@ -199,13 +199,13 @@
       ],
       "expected": {
         "1": {
-          "error": "Invalid: image/png image input is not supported by this encoder yet"
+          "error": "Invalid: image/png image input is not supported by this encoder"
         },
         "2": {
-          "error": "Invalid: image/png image input is not supported by this encoder yet"
+          "error": "Invalid: image/png image input is not supported by this encoder"
         },
         "3": {
-          "error": "Invalid: image/png image input is not supported by this encoder yet"
+          "error": "Invalid: image/png image input is not supported by this encoder"
         },
         "4": {
           "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
@@ -244,13 +244,13 @@
       "media": [],
       "expected": {
         "1": {
-          "error": "Invalid: image/png image input is not supported by this encoder yet"
+          "error": "Invalid: image/png image input is not supported by this encoder"
         },
         "2": {
-          "error": "Invalid: image/png image input is not supported by this encoder yet"
+          "error": "Invalid: image/png image input is not supported by this encoder"
         },
         "3": {
-          "error": "Invalid: image/png image input is not supported by this encoder yet"
+          "error": "Invalid: image/png image input is not supported by this encoder"
         },
         "4": {
           "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"

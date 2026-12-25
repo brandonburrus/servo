@@ -638,6 +638,10 @@ impl SessionOps for Driven {
         self.hosted.read_only()
     }
 
+    fn allowed_by_name(&self, argv: &[String]) -> bool {
+        self.hosted.allowed_by_name(argv)
+    }
+
     async fn context(&self) -> Result<servo_agent_sdk::ContextInfo> {
         self.hosted.context().await
     }
