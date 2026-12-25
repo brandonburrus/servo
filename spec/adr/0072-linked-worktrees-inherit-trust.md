@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-23
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0095](0095-draw-before-trust.md)
+**Amended by**: [ADR-0097](0097-draw-before-trust.md)
 **Amends**: [ADR-0017](0017-project-trust-store.md) · [ADR-0028](0028-worktree-plugin.md) · [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
 
 ## Context

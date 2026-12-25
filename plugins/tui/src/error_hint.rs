@@ -4,7 +4,7 @@
 //! the error carries the cause where it knows one. Generic failures cannot name
 //! a remedy on their own: the callsite that knows the operation supplies one.
 
-use servo_agent_sdk::Error;
+use servo_agent_sdk::{Error, ErrorKind};
 
 /// The specific next step for `error`, or `fallback` when the error is too
 /// generic to name one.
@@ -87,9 +87,49 @@ fn status_hint(error: &Error, fallback: &str) -> String {
     }
 }
 
+/// The next step for a request the model's endpoint failed, from what the log
+/// says of it: the error itself does not cross the event.
+pub(crate) fn model_error(kind: &ErrorKind, status: Option<u16>) -> &'static str {
+    match (kind.as_str(), status) {
+        (ErrorKind::QUOTA, _) => {
+            "add API credit or raise the provider's quota, then retry the turn; /model switches providers"
+        }
+        (_, Some(429)) => {
+            "wait for the provider's limit to reset, or raise it, then retry the turn; /model switches providers"
+        }
+        _ => {
+            "check the provider's credentials, model name, and connection, then retry the turn; /model switches providers"
+        }
+    }
+}
+
+/// The part of a failure's `message` that says why, for a row with no room for
+/// the rest.
+///
+/// A status failure is `HTTP 429: <url>: <what the endpoint said>`, and the person
+/// knows which endpoint they chose. One that said nothing is only its status.
+pub(crate) fn reason(message: &str) -> String {
+    let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((status, rest)) = message
+        .split_once(": ")
+        .filter(|(status, _)| status.starts_with("HTTP "))
+    else {
+        return message;
+    };
+    if !rest.starts_with("http://") && !rest.starts_with("https://") {
+        return rest.to_owned();
+    }
+    rest.split_once(": ")
+        .map_or(status, |(_, said)| said)
+        .to_owned()
+}
+
 /// The hint for a plugin command that panicked.
 pub(crate) fn panic_hint(name: &str) -> String {
     format!(
         "disable or update the {name} plugin, then retry; report the panic with the message above"
     )
 }
+
+#[cfg(test)]
+mod tests;

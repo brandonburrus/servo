@@ -465,6 +465,37 @@ fn an_explicit_secret_name_is_not_reported_as_the_default() {
     }
 }
 
+/// A hint prints the endpoint back, and a `base_url` can carry a password or a
+/// key in its query.
+#[test]
+fn a_hint_never_prints_the_credentials_in_a_base_url() {
+    let (_dir, mut prepared) = configured(&[]);
+    for (set, shown) in [
+        (
+            "https://gw.example/openai/v1",
+            "https://gw.example/openai/v1",
+        ),
+        (
+            "https://user:url-password@gw.example/v1",
+            "https://[redacted]@gw.example/v1",
+        ),
+        (
+            "https://gw.example/v1?key=query-secret#fragment-secret",
+            "https://gw.example/v1?[redacted]",
+        ),
+    ] {
+        prepared.config.endpoint.base_url = set.to_owned();
+        let context = prepared.hint_context();
+        for (kind, status) in [("connect", None), ("http_status", Some(404))] {
+            let said = hint::model_error(kind, status, &context).expect("a hint");
+            assert!(said.contains(shown), "{said}");
+            for secret in ["url-password", "query-secret", "fragment-secret"] {
+                assert!(!said.contains(secret), "{said}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_configured_plugin_this_build_lacks_stops_startup() {
     let dir = tree(&[(

@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0095: The terminal draws before the project is trusted, and a start decides trust once"
+title: "ADR-0097: The terminal draws before the project is trusted, and a start decides trust once"
 description: The first frame reads only the person's own settings, one walk of the tree decides trust for the whole start, and the trust question opens with nothing marked.
 tags: [spec, adr, config, tui, security, performance]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
-# ADR-0095: The terminal draws before the project is trusted, and a start decides trust once
+# ADR-0097: The terminal draws before the project is trusted, and a start decides trust once
 
 **Status**: Accepted
 **Date**: 2026-12-24

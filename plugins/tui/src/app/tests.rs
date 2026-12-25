@@ -3169,9 +3169,11 @@ fn a_retry_starts_the_reply_from_nothing() {
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
+        max_attempts: None,
         error_kind: ErrorKind::new(ErrorKind::CONNECT),
         status: None,
         retry_in_ms: 1,
+        message: None,
     }));
     app.apply(delta("Hi"));
     assert_eq!(replies(&app), ["Hi"]);
@@ -5695,9 +5697,11 @@ fn a_retry_drops_the_targets_that_named_the_reply() {
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
+        max_attempts: None,
         error_kind: ErrorKind::new(ErrorKind::CONNECT),
         status: None,
         retry_in_ms: 1,
+        message: None,
     }));
     assert_eq!(app.expanded_reply, None);
     assert_eq!(app.command, None);
@@ -6409,6 +6413,138 @@ fn a_model_error_closes_the_stream_and_keeps_a_partial_reply_above_the_failure()
     assert_eq!(app.reply, None);
 }
 
+fn model_failed(message: &str) -> StreamItem {
+    event(CommittedPayload::ModelError {
+        req_id: ReqId::from("r1".to_owned()),
+        error_kind: ErrorKind::new(ErrorKind::HTTP_STATUS),
+        status: Some(429),
+        message: message.to_owned(),
+    })
+}
+
+fn turn_failed(message: &str) -> StreamItem {
+    event(CommittedPayload::Warning {
+        code: "turn.failed".to_owned(),
+        message: message.to_owned(),
+        hint: Some("check the model and provider settings, then retry the prompt".to_owned()),
+    })
+}
+
+fn retried(retry_in_ms: u64, message: Option<&str>) -> StreamItem {
+    event(CommittedPayload::ModelRetry {
+        req_id: ReqId::from("r1".to_owned()),
+        attempt: 1,
+        max_attempts: Some(6),
+        error_kind: ErrorKind::new(ErrorKind::HTTP_STATUS),
+        status: Some(429),
+        retry_in_ms,
+        message: message.map(str::to_owned),
+    })
+}
+
+fn retry_of(app: &App) -> &Retry {
+    match &app.status {
+        Status::Retrying(retry) => retry,
+        other => panic!("a retry: {other:?}"),
+    }
+}
+
+/// The event names the attempt that failed. The row names the one to come, which
+/// is what the person is waiting for.
+#[test]
+fn a_retry_names_the_next_attempt_and_the_endpoints_own_reason() {
+    let mut app = app();
+    let before = Instant::now();
+    app.apply(retried(
+        43_000,
+        Some("HTTP 429: https://api.example/v1/chat/completions: slow\u{202e} down"),
+    ));
+    let retry = retry_of(&app);
+    assert_eq!((retry.attempt, retry.of), (2, Some(6)));
+    assert_eq!(retry.reason.as_deref(), Some("slow down"));
+    let at = retry.at.expect("the wait is counted");
+    assert!(at >= before + Duration::from_secs(43), "{at:?}");
+}
+
+/// A log says how long the wait was and not how much of it is left, one written
+/// before the reason was recorded has none, and a wait no clock can hold does not
+/// take the surface down.
+#[test]
+fn a_retry_with_nothing_to_count_or_say_is_only_named() {
+    let mut opened = app();
+    opened.replaying = true;
+    opened.apply(retried(43_000, None));
+    assert_eq!(retry_of(&opened).at, None);
+    assert_eq!(retry_of(&opened).reason, None);
+
+    let mut live = app();
+    live.apply(retried(u64::MAX, None));
+    let said = live.status.activity().expect("a retry is said");
+    assert!(said.contains("attempt 2 of 6"), "{said:?}");
+}
+
+/// The session records why a turn failed after the request records why it did.
+/// That is one failure, live and when an old log is opened.
+#[test]
+fn a_failed_request_is_said_once() {
+    let events = || {
+        [
+            turn_started("t1"),
+            model_failed("HTTP 429: usage limit reached"),
+            turn_finished("t1"),
+            turn_failed("HTTP 429: usage limit reached"),
+        ]
+    };
+    let mut live = app();
+    for event in events() {
+        live.apply(event);
+    }
+    let mut opened = app();
+    opened.replay(events(), &[]);
+    for app in [live, opened] {
+        assert!(
+            matches!(
+                app.blocks.as_slice(),
+                [Block::Failure { problem, .. }]
+                    if problem == "the model failed: HTTP 429: usage limit reached"
+            ),
+            "one failure and nothing else, not {} blocks",
+            app.blocks.len()
+        );
+    }
+}
+
+/// A turn can fail with nothing said by the model, or for another reason than
+/// the request that failed in it, and then the record is the only account.
+#[test]
+fn a_turn_that_failed_for_its_own_reason_still_says_it() {
+    let mut app = app();
+    app.apply(turn_started("t1"));
+    app.apply(turn_failed("the disk is full"));
+    app.apply(turn_started("t2"));
+    app.apply(model_failed("HTTP 429: slow down"));
+    app.apply(turn_failed("the disk is full"));
+    // The failure said in the turn before is not this turn's.
+    app.apply(turn_started("t3"));
+    app.apply(turn_failed("HTTP 429: slow down"));
+    let warned: Vec<&str> = app
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Warning { message, .. } => Some(message.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        warned,
+        [
+            "the disk is full",
+            "the disk is full",
+            "HTTP 429: slow down"
+        ]
+    );
+}
+
 /// An app whose title row has room for the counts at its right end.
 fn titled_app() -> App {
     let mut app = app();
@@ -6578,9 +6714,11 @@ fn a_retry_takes_back_the_tokens_the_thought_spent() {
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
+        max_attempts: None,
         error_kind: ErrorKind::new(ErrorKind::CONNECT),
         status: None,
         retry_in_ms: 1,
+        message: None,
     }));
     assert!(matches!(
         &app.blocks[0],

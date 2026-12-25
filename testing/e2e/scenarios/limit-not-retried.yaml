@@ -1,0 +1,26 @@
+# A limit that resets in two weeks is a 429 like any other, with a `Retry-After`
+# past every wait the client would make. Retrying would spend five minutes on the
+# same answer, so the run fails on the first one and says what wait was asked for.
+# The error type is the endpoint's own, which no rule knows by name.
+reply:
+  - status: 429
+    retry_after_s: 1463171
+    error_body:
+      error:
+        type: GoUsageLimitError
+        message: "Usage limit reached (monthly, resets in 16d 22h)."
+actions:
+  - run: ["run", "--json", "spend what is not there"]
+expect:
+  requests: 1
+  processes:
+    - exit: 1
+      stderr_contains:
+        - "Usage limit reached (monthly, resets in 16d 22h). Not retried: the endpoint asked for a wait of 16d 22h."
+        - "wait for the limit to reset"
+      stderr_absent:
+        - "retry 1"
+  events:
+    - type: model.error
+    - type: turn.finished
+      reason: error

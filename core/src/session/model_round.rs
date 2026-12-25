@@ -254,13 +254,18 @@ impl<'a> ModelRound<'a> {
             self.send(&sending, n, req_id, cancel.clone(), request)
         };
 
-        let outcome = attempt_with_retry(&self.session.settings.retry, cancel, attempt, |notice| {
+        let policy = &self.session.settings.retry;
+        let outcome = attempt_with_retry(policy, cancel, attempt, |notice| {
+            // The same boundary `record_failure` crosses, for the same reason.
+            let redacted = self.session.redaction.redact_error(notice.error.clone());
             emitter.commit(CommittedPayload::ModelRetry {
                 req_id: last_req(&last),
                 attempt: notice.attempt,
+                max_attempts: Some(policy.max_attempts),
                 error_kind: notice.kind(),
                 status: notice.status(),
                 retry_in_ms: notice.retry_in_ms(),
+                message: Some(redacted.to_string()),
             });
         })
         .await;

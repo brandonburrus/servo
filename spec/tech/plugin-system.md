@@ -615,7 +615,7 @@ slash command the same set, so a consumer depends on no capability it does not
 use.
 
 **A frontend starts before the project is settled**
-([ADR-0095](../adr/0095-draw-before-trust.md)). The host runs it on the user's own config, so that
+([ADR-0097](../adr/0097-draw-before-trust.md)). The host runs it on the user's own config, so that
 it can be on screen at once, and does the rest when it calls `startup()`:
 
 - **Call it once, when the frontend is up**, before opening a session or asking the host for anything
