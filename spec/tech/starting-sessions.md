@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Starting and resuming sessions
-description: "The planned start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, what happens when a session's folder is gone, and proposed options such as --read-only, --fork, and --simple."
+description: "The planned start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, what happens when a session's folder is gone, and further options such as --read-only, --fork, and --simple."
 tags: [spec, tech, sessions, cli]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Starting and resuming sessions
 
-**Status**: Approved by the owner on 2026-12-24, except [what is still open](#still-open) and the contracts of the [further options](#further-options); not on `main` yet · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, except [what is still open](#still-open); not on `main` yet · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F169`, `F172`) · **Decisions**: [ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md)
 
 `servo run` can continue a session, choose a model, and make a worktree. Plain `servo` can do none
@@ -122,8 +122,7 @@ as it does for `--permissions`.
 
 ## Further options
 
-The owner accepted these as ideas (`F172`). What follows is the proposed contract of each, which the owner
-approves before it is built.
+These come after the ones above (`F172`).
 
 ```sh
 git diff | servo run "review this"              # what is piped in goes with the task
@@ -132,6 +131,7 @@ servo -r 01MAN5 --fork                          # try something else from there
 servo --worktree=hotfix --base origin/main
 servo --agent reviewer --attach shot.png --name "Login page"
 servo --simple                                  # is it my setup?
+servo run --trust --deny "git push" "fix the flaky test"
 ```
 
 ### Piped input
@@ -192,6 +192,28 @@ Servo starts without what the owner or the project added to it, to tell whether 
 - **Refused from a `bash` call**, because a hook of the owner's may be what stops a command.
 - It is for one start and is not stored. `-r --simple` opens an existing session that way.
 
+### `--trust`
+
+`servo run` exits `2` in a project that is not trusted and whose config needs it. `servo trust grant` is saved, which a
+CI job or a one-time look at a repository does not want.
+
+- **On `servo run` only**, for that run and the agents it starts. Nothing is written to the trust store. Plain
+  `servo` asks.
+- It covers the project's content as it is when the run starts, and a worktree that the run makes from it.
+- **It does not approve the project's MCP servers.** Each still needs `servo mcp approve`.
+- **Refused from a `bash` call**, as `servo trust` is.
+
+### `--allow` and `--deny`
+
+- **On `servo run` only**, repeatable. Each adds one entry to `permissions.commands` for that run, with the
+  [same globs](permissions.md#configuration), and is what `-c` can do today with a JSON object.
+- **A `deny` wins, as everywhere.** `--allow` replaces the owner's own entry for exactly the same glob and no
+  other. A project's entries stay.
+- The same glob in both exits `2`, and so does an invalid one.
+- They are not stored, so a resume does not have them.
+- **From a `bash` call** `--deny` is taken and `--allow` is refused, because a nested run gets no more than its
+  parent.
+
 ## Still open
 
 **The SDK types** that carry these choices go to the owner before they change: `ResumeTarget` knows only the
@@ -218,7 +240,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F169`, 
 | Flags | Each one on a new and on a resumed session, and what a later resume has; `--worktree` with `-r`; `--no-worktree` with `worktree.auto`; `/new` after each |
 | `--cwd` | Before several commands and after `run`; a folder with other config, not trusted, missing, and a file; a relative path, and a link, which is stored resolved; twice; with `-r` alone, an ID, and a title; `--attach`, `--output-schema`, and a relative `SERVO_HOME` beside it; from a `bash` call before a command, which is refused, and after `run`, with a `deny` for `servo run` and with a `read` rule on the folder, which both hold |
 | Folder gone | By ID in the terminal and headless, with no request sent; without an ID; from `/resume` and `/sessions` |
-| Further options | Piped input that is empty, large, not text, never closed, and beside `-` and a schema; `--read-only` with a write, on an executor that cannot hold it, after a resume, and in an agent; `--fork` of an idle and a running session; `--base` with a branch, a commit, and an unknown name; each flag on plain `servo`; `--simple` with a deny rule in user and in project config, a hook, a skill, and an MCP server, and from a `bash` call |
+| Further options | Piped input that is empty, large, not text, never closed, and beside `-` and a schema; `--read-only` with a write, on an executor that cannot hold it, after a resume, and in an agent; `--fork` of an idle and a running session; `--base` with a branch, a commit, and an unknown name; each flag on plain `servo`; `--simple` with a deny rule in user and in project config, a hook, a skill, and an MCP server, and from a `bash` call; `--trust` with an unchanged trust store afterwards, in an agent and a worktree, with an MCP server that is not approved, and from a `bash` call; `--allow` against a `deny` of the owner and of the project, the same glob in both, and each from a `bash` call |
 
 ## Decisions
 

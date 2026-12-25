@@ -21,21 +21,24 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S772** — Open the terminal with a first message with `servo --prompt` (contract open).
   - [ ] **S773** — Stop a headless run after a time with `servo run --max-time` (contract open).
 - [ ] **F172 — Further start options** (M12) (P2) (after `F169`) ([spec](../../tech/starting-sessions.md#further-options))
-  - [ ] **S782** — Send what is piped into `servo run` with a task that is an argument, instead of ignoring it (contract open).
-  - [ ] **S783** — Start or continue a session that cannot write to the project with `--read-only`, held by the sandbox and stored with the session (contract open).
-  - [ ] **S784** — Continue a copy with `-r --fork`, leaving the original as it is (contract open).
-  - [ ] **S785** — Start a worktree from another commit with `--worktree --base REF`, without fetching (contract open).
-  - [ ] **S786** — Take `--agent`, `--attach`, and `--name` on plain `servo` (contract open).
-  - [ ] **S787** — Start without skills, hooks, MCP servers, instructions, and optional plugins with `--simple`, keeping every rule that protects the owner (contract open).
+  - [ ] **S782** — Send what is piped into `servo run` with a task that is an argument, instead of ignoring it.
+  - [ ] **S783** — Start or continue a session that cannot write to the project with `--read-only`, held by the sandbox and stored with the session.
+  - [ ] **S784** — Continue a copy with `-r --fork`, leaving the original as it is.
+  - [ ] **S785** — Start a worktree from another commit with `--worktree --base REF`, without fetching.
+  - [ ] **S786** — Take `--agent`, `--attach`, and `--name` on plain `servo`.
+  - [ ] **S787** — Start without skills, hooks, MCP servers, instructions, and optional plugins with `--simple`, keeping every rule that protects the owner.
+  - [ ] **S792** — Trust a project for one run with `servo run --trust`, saving nothing.
+  - [ ] **S793** — Add permission entries for one run with `servo run --allow` and `--deny`.
 - [ ] **F170 — Administration from the shell** (M12) (P2) ([spec](../../tech/surfaces.md#cli-surface))
   - [ ] **S774** — List and remove worktrees with `servo worktree ls|rm` (contract open).
   - [ ] **S775** — List what is trusted with `servo trust ls`, and revoke any folder with `servo trust revoke <path>` (contract open).
   - [ ] **S776** — Turn one MCP server off and on with `servo mcp enable|disable <name>` (contract open).
   - [ ] **S777** — Report one project's usage with `servo usage --here` (contract open).
   - [ ] **S778** — Say what decides a command with `servo permissions check` (contract open).
-  - [ ] **S788** — Show every setting in force and where it came from with `servo config ls --resolved` (contract open).
-  - [ ] **S789** — Forget a server's login and keep its entry with `servo mcp logout <name>` (contract open).
-  - [ ] **S790** — Add a server from the JSON its documentation gives with `servo mcp add-json` (contract open).
+  - [ ] **S788** — Show every setting in force and where it came from with `servo config ls --resolved`.
+  - [ ] **S789** — Forget a server's login and keep its entry with `servo mcp logout <name>`.
+  - [ ] **S790** — Add a server from the JSON its documentation gives with `servo mcp add-json`.
+  - [ ] **S794** — Show only the newest sessions with `servo session ls --limit N`.
 - [ ] **F171 — Shell completions** (M12) (P3) (after `F169`, `F170`) ([spec](../../tech/surfaces.md#cli-surface))
   - [ ] **S780** — Print a completion script for zsh, bash, or fish with `servo completions <shell>`, covering every command, alias, and flag, made from the table of verbs so that it cannot fall behind (contract open).
   - [ ] **S781** — Complete what is stored here, such as session IDs with their titles, models, skills, and MCP servers, without a request to the network or reading a secret (contract open).

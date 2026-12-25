@@ -165,7 +165,7 @@ run. Without it each exits `2` and changes nothing.
 
 ## `servo uninstall`
 
-The owner accepted this as an idea (`F173`). The contract below is proposed, and goes to the owner before it is built.
+Planned (`F173`).
 
 | Command | What it does |
 |---|---|
