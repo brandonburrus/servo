@@ -472,6 +472,50 @@ esac"#;
     );
 }
 
+/// What a plugin says when it ends a turn can quote a credential. Nobody who is told why
+/// gets to see it: not the event log or the lines of `--json`, not the person reading
+/// stderr, and not the diagnostic log.
+#[test]
+fn a_secret_in_a_plugins_stop_reason_comes_out_nowhere() {
+    let install = Install::scripted(vec![reply("never asked")]);
+    std::fs::write(
+        install.user_config(),
+        r#"{"logging": {"level": "debug", "include_content": true}}"#,
+    )
+    .expect("the user config");
+
+    let output = harness::command_for("servo-fixture", &install.project, &install.mock.base_url())
+        .env("HOME", &install.home)
+        .env("SERVO_HOME", &install.home)
+        .args(["run", "--json", "fixture-quote"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("servo-fixture runs");
+
+    let diagnostics = read(&install.home.join("logs/servo.log"));
+    let places = [
+        (
+            "--json",
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        ),
+        (
+            "stderr",
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ),
+        ("the event log", install.events()),
+        ("the diagnostic log", diagnostics),
+    ];
+    for (place, text) in &places {
+        assert!(text.contains("the request holds "), "{place}: {text}");
+    }
+    let leaks: Vec<&str> = places
+        .iter()
+        .filter(|(_, text)| text.contains("scenario-key"))
+        .map(|(place, _)| *place)
+        .collect();
+    assert!(leaks.is_empty(), "it is in {leaks:?}: {places:#?}");
+}
+
 /// A concurrent MCP elicitation during a tool call runs the elicitation and
 /// result hooks, declines with no owner, auto-accepts nothing, and returns the
 /// decline to the server and the model.

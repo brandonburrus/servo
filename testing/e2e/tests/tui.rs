@@ -4372,6 +4372,7 @@ fn a_held_line_behind_a_session_command_that_refused_comes_back() {
         ("/rename parser", "could not be renamed"),
         ("/effort enormous", "could not be set to enormous"),
         ("/fork", "This session has no finished turn to fork"),
+        ("/jobs kill 9", "unknown background job 9"),
     ] {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
         let mock = Mock::start(Vec::new());
@@ -4380,6 +4381,85 @@ fn a_held_line_behind_a_session_command_that_refused_comes_back() {
         surface.wait_for("1 message was not sent");
         surface.settle(Duration::from_millis(500));
         assert_eq!(mock.received(), 0, "{line}:\n{}", surface.screen.text());
+        leave_from(&mut surface, 0);
+    }
+}
+
+/// A repository with one commit, at the place [`sent_early`] opens as its project.
+fn committed_project(scratch: &Path) -> PathBuf {
+    let project = scratch.join("project");
+    std::fs::create_dir_all(&project).expect("a directory");
+    git_in(&project, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(project.join("README"), "hello\n").expect("a file");
+    git_in(&project, &["add", "README"]);
+    git_in(&project, &["commit", "--quiet", "-m", "first"]);
+    project
+}
+
+/// A prompt written for the branch goes to the model once the checkout is on it.
+#[test]
+fn a_held_prompt_behind_a_branch_switch_is_sent_on_the_new_branch() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let project = committed_project(scratch.path());
+    let mock = Mock::start(vec![running("git branch --show-current"), saying("done")]);
+
+    let lines = ["/branch feature", "say where you are"];
+    let mut surface = sent_early(scratch.path(), &mock, &lines);
+    surface.wait_for("Switched to new branch");
+    surface.wait_for("done");
+    let requests = mock.requests();
+    assert_eq!(last_message(&requests[0]).1, "say where you are");
+    let answered = last_message(&requests[1]).1;
+    assert!(answered.contains("feature"), "{answered}");
+    assert_eq!(
+        git_in(&project, &["branch", "--show-current"]).trim(),
+        "feature"
+    );
+    surface.wait_until_idle();
+    leave_from(&mut surface, 0);
+}
+
+/// `/undo` asks twice before it restores anything, so what it prints afterwards is no sign
+/// by itself. The prompt behind it goes out once the files are back, and comes back when
+/// they were kept.
+#[test]
+fn a_held_prompt_behind_an_undo_is_sent_once_the_files_are_back() {
+    // A list opened by a held line takes no key before it has stood a moment, and has no row
+    // marked. Going down marks the first, which is `Keep`, and then `Restore`.
+    let stood = Duration::from_millis(700);
+    let down = "\u{1b}[B";
+    for (choice, restored) in [(1, false), (2, true)] {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        let project = committed_project(scratch.path());
+        let mock = Mock::start(vec![
+            running("printf 'changed\\n' > README"),
+            saying("the readme is edited"),
+            saying("the second attempt"),
+        ]);
+
+        let lines = ["edit the readme", "/undo", "try another way"];
+        let mut surface = sent_early(scratch.path(), &mock, &lines);
+        surface.wait_for("Restore the files to just before");
+        surface.settle(stood);
+        surface.type_at(down);
+        surface.take_the_row("before this change?");
+        surface.settle(stood);
+        surface.type_at(&down.repeat(choice));
+        surface.press_until_gone("\r", "before this change?");
+        let readme = || std::fs::read_to_string(project.join("README")).expect("the file");
+        if restored {
+            surface.wait_for("the second attempt");
+            let sent = last_message(&mock.requests()[2]).1;
+            assert!(sent.starts_with("try another way"), "{sent}");
+            assert!(sent.contains("the person ran /undo"), "{sent}");
+            assert_eq!(readme(), "hello\n");
+        } else {
+            surface.wait_for("1 message was not sent");
+            surface.settle(Duration::from_millis(500));
+            assert_eq!(mock.received(), 2, "{}", surface.screen.text());
+            assert_eq!(readme(), "changed\n");
+        }
+        surface.wait_until_idle();
         leave_from(&mut surface, 0);
     }
 }

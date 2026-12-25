@@ -31,7 +31,10 @@
   key that is still in the keychain cannot reach the log in it. An interrupt ends that wait and gives the message back. What is
   [still not covered](tech/quality.md#security) is a key that could not be read or that nothing has used yet.
 - `FrontendServices` gains `done()`, with which a command from any plugin says that it did its work, so the
-  [lines held behind it](tech/surfaces.md#held-lines) go out.
+  [lines held behind it](tech/surfaces.md#held-lines) go out. Every built-in command whose only sign of success is a
+  notice calls it, such as `/branch`, `/worktree rm`, `/jobs kill`, and `/mcp add`, and so does `/undo`.
+- The reason a plugin's hook gives for a stop is [redacted](tech/plugin-system.md) before it is logged or shown, like the
+  rest of the log. So are its hint, the error of a fault, and what a plugin says with `warn`, `notice`, and `progress`.
 
 ## 2026-12-24
 
