@@ -375,10 +375,13 @@ first event past `after` + 1, and asks `history` for those between.
 host gives such an answer only after every event the session had made when it was ready, and after what had changed in
 `state` by then. A `state` is never ahead of the events before it, and can be a moment behind them. What a slash
 command says (`ui.*`) arrives in its own order and before the command's answer, but may pass an event made just before
-it. Every other answer of up to 256 KiB goes ahead of what is waiting, between two pieces if need be. A client does
-the same with `interrupt`, `answer`, `slash.cancel`, `aside.close`, and `stop`, so an interrupt can overtake a message
-that is itself long enough to go in pieces. Calls are taken in the order they arrive. One that has to wait holds up no
-other, except that a `send`, `steer`, or `queue.send` waits until the same session or agent has the one before it.
+it. Every other answer of up to 256 KiB goes ahead of what is waiting, between two pieces if need be, and so does
+`aside.close`. A client sends `interrupt`, `answer`, `slash.cancel`, and `stop` behind every call before them that
+fits on a line, and ahead of the first one that goes in pieces. An interrupt can overtake a message that way, or go
+out while the files of one are uploaded. If the session then has nothing else to stop, the client sends another right
+behind those messages, so they are interrupted as in one process, and the first one never waits for them. Calls are
+taken in the order they arrive. One that has to wait holds up no other, except that a `send`, `steer`, or `queue.send`
+waits until the same session or agent has the one before it.
 
 **`state`** is read every 100 ms while a client is connected, since plugins say their statuses and adornments only when
 asked. `activity.phase` is `idle`, `working`, or `ended`. A session that is ending is `working` until its hooks have run

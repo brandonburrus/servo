@@ -19,7 +19,8 @@ session in a host (`cli/src/host.rs`).
   `client.rs` is a surface's end, and `remote.rs` a session over it that a surface holds as
   it would one of its own process: `remote/log.rs` keeps the events of a session or an
   agent, `remote/agents.rs` the agents a surface has open, `remote/slash.rs` runs the
-  host's slash commands, and `remote/prompt.rs` has the status and the decorations.
+  host's slash commands, `remote/prompt.rs` has the status and the decorations, and
+  `remote/interrupt.rs` interrupts messages that are still on their way.
 - The session's side is not here. `Fanout::watch` (`core/src/events.rs`, `events/live.rs`)
   makes the moment `open` answers with, for an agent too (`AgentHandle::watch` in
   `core/src/agents.rs`), and `core/src/queue.rs` keeps the queue's list.
@@ -44,6 +45,11 @@ session in a host (`cli/src/host.rs`).
   keeps them in order, so nothing may be awaited before the session is asked. `send`
   and `steer` do have to, to keep a file, so they queue at `Served::turnstile` first, and
   `queue.send` does too, or it would pass them.
+- **An interrupt must find the messages sent before it, and wait for none.** It goes
+  behind the short ones (`Lane::PastLong`), and what it passes, or what still uploads its
+  files, `remote/interrupt.rs` interrupts again right behind. Not when a turn runs: those
+  messages wait behind it, and an interrupt leaves what waits alone. On the host it waits
+  for `Served::turnstile` when no turn runs, since keeping a file is not on the wire.
 - **A message from a client is handed over inside `steer::REMOTE`.** That is how the
   session knows to have it in the log before the answer, also when it does not have to
   wait. A new call that sends one needs the same.

@@ -715,6 +715,11 @@ impl Served {
                 |file: Attach| async move { files.upload(&file) },
             ),
             Interrupt::METHOD => self.run(id, params, |asked: Interrupt| async move {
+                // A message sent before it that still keeps its files has not reached the
+                // session. Behind a turn it would wait, and the turn is what this is for.
+                if session.activity().turn_ms.is_none() {
+                    drop(turnstile.lock_owned().await);
+                }
                 session.interrupt().await?;
                 if asked.jobs
                     && let Some(background) = session.background()

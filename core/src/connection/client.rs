@@ -23,7 +23,9 @@ use tokio::net::UnixStream;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::agents::About;
-use super::wire::{self, Lane, Outbound, Reader, encode_call, encode_refusal, encode_reply};
+use super::wire::{
+    self, Lane, Outbound, Pushed, Reader, encode_call, encode_refusal, encode_reply,
+};
 use crate::socket;
 
 /// The most one message from a host may hold. A host sends its own log, which it
@@ -285,6 +287,11 @@ impl Client {
     /// after its answer. Whoever takes those one by one knows by it when what the answer
     /// is about has been taken too.
     pub(super) async fn call_in_place<C: Call>(&self, call: C) -> Result<(u64, C::Reply)> {
+        self.begin(call, lane_of::<C>())?.answered().await
+    }
+
+    /// Queue `call` for the host, which is done once this returns.
+    pub(super) fn begin<C: Call>(&self, call: C, lane: Lane) -> Result<Called<C>> {
         let id = self.inner.next.fetch_add(1, Ordering::Relaxed);
         let message = encode_call(id, &call).map_err(|error| {
             Error::Other(format!("{} could not be written: {error}", C::METHOD))
@@ -296,19 +303,38 @@ impl Client {
             None => return Err(lost()),
         };
         self.inner.unread.read_on.notify_waiters();
-        // What must not wait behind a file that is still going out. It also overtakes a
-        // message long enough to be sent in pieces, and then finds the session without
-        // it. An answer that is itself that long keeps its place.
-        let lane = match C::METHOD {
-            Interrupt::METHOD
-            | Answer::METHOD
-            | CancelSlash::METHOD
-            | CloseAside::METHOD
-            | Stop::METHOD => Lane::Quick,
-            _ => Lane::Ordered,
-        };
-        self.inner.out.push(lane, message);
-        let (place, reply) = answered.await.map_err(|_| lost())?;
+        Ok(Called {
+            pushed: self.inner.out.push(lane, message),
+            answered,
+            asked: PhantomData,
+        })
+    }
+}
+
+/// Where a call goes among the others.
+///
+/// Some must not wait behind a file that is still going out. All the same they go behind
+/// what is short: the host has to have the message that an interrupt is for, and the
+/// command that is cancelled. An aside is closed however much of anything is on its way.
+pub(super) fn lane_of<C: Call>() -> Lane {
+    match C::METHOD {
+        Interrupt::METHOD | Answer::METHOD | CancelSlash::METHOD | Stop::METHOD => Lane::PastLong,
+        CloseAside::METHOD => Lane::Quick,
+        _ => Lane::Ordered,
+    }
+}
+
+/// A call that is on its way to the host.
+pub(super) struct Called<C: Call> {
+    pub(super) pushed: Pushed,
+    answered: oneshot::Receiver<Answered>,
+    asked: PhantomData<fn(C)>,
+}
+
+impl<C: Call> Called<C> {
+    /// Wait for the answer, which comes with its place as in [`Client::call_in_place`].
+    pub(super) async fn answered(self) -> Result<(u64, C::Reply)> {
+        let (place, reply) = self.answered.await.map_err(|_| lost())?;
         let reply = serde_json::from_str(reply.map_err(Error::from)?.get()).map_err(|error| {
             Error::Decode(format!(
                 "the answer to {} could not be read: {error}",

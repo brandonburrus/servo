@@ -68,6 +68,8 @@ mod remote;
 mod remote_agents;
 #[path = "connection/remote_commands.rs"]
 mod remote_commands;
+#[path = "connection/remote_interrupts.rs"]
+mod remote_interrupts;
 #[path = "connection/remote_permissions.rs"]
 mod remote_permissions;
 #[path = "connection/scripted.rs"]

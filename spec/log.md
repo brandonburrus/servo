@@ -47,6 +47,8 @@
   [read beside the loop](DESIGN.md#page).
 - The reason a plugin's hook gives for a stop is [redacted](tech/plugin-system.md) before it is logged or shown, like the
   rest of the log. So are its hint, the error of a fault, and what a plugin says with `warn`, `notice`, and `progress`.
+- An [interrupt over a connection](tech/protocols.md#session-connection) reaches every message sent before it, as it does in one
+  process: those that still upload their files, and those that go in pieces, too. It still waits for none of them.
 
 ## 2026-12-24
 

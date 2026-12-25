@@ -60,9 +60,8 @@ impl BackgroundProcesses for Jobs {
     async fn stop_all(&self) -> Result<()> {
         let session = self.0.upgrade().ok_or_else(lost)?;
         session
-            .call(Interrupt::default().with_jobs(true))
+            .interrupt_as(Interrupt::default().with_jobs(true))
             .await
-            .map(drop)
     }
 
     fn set_log_cap(&self, _: u64) {}
