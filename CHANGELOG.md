@@ -119,6 +119,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ends `servo run`.
 - A question from an agent shows its name cut to 40 characters and the folder
   the command runs in.
+- When the model starts agents, its `agent` command now prefers `agent start`
+  over `agent run` for most uses, and keeps `agent run` for piping the answer
+  into another command.
 
 ### Fixed
 
