@@ -336,7 +336,7 @@ Nothing is ever larger than one cell tall.
 - **Every word the surface writes about itself starts with a capital.** The
   readout's `Thinking`, `Working`, `Executing` and `Stopping`, the send control's
   `Steer` and `Queue`, a retry's
-  `Retrying, attempt 2`, a reply's `Thinking…` and `Thought for 1.5s`
+  `Retrying in 43s, attempt 2 of 6`, a reply's `Thinking…` and `Thought for 1.5s`
   (`Thought for 1.5s, 420 tokens` when the provider reports the reasoning
   split), a
   command's `Running` and `Stopped`, a picker's group heading, a hint's verb.
@@ -1510,7 +1510,8 @@ at the size of the band, so the two read as one kind of object.
 - **The readout is a sticky row directly above the field.** What the surface is
   doing sits in its own fixed row above the completion list and field, at
   `ACCENT` for the spinner and `DIM` for the word: `Thinking`, `Working`,
-  `Executing`, `Stopping`, with `Retrying, attempt N` in `WARN`. The word names
+  `Executing`, `Stopping`, with `Retrying in 43s, attempt 2 of 6: <reason>` in
+  `WARN`, where the reason is the first thing a narrow row cuts. The word names
   what the model is doing rather than who is waiting: `Thinking` while it reasons,
   `Working` while it writes, `Executing` while a command it called is out, so a
   long thought and a long command are different sentences on the same row.

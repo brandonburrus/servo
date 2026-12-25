@@ -43,7 +43,7 @@ median / p95 in milliseconds:
 | `worktree`, a linked worktree of such a repository | 17 / 28 | 264 / 289 |
 
 A linked worktree trusted through its main checkout has two trees to walk
-([ADR-0095](../adr/0095-draw-before-trust.md)) and is ready later than the target. That is a known
+([ADR-0097](../adr/0097-draw-before-trust.md)) and is ready later than the target. That is a known
 limit, which the owner accepted.
 
 With `--runs 5` and no `--project`, keypress to render was 0.4ms and the idle resident set 7MB. The

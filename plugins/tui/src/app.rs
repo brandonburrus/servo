@@ -764,7 +764,7 @@ pub(crate) fn unit_expandable(
 /// is a call being written or a command being run — the label used to cover all
 /// of it with `Thinking`, so a round that was waiting on a command said the one
 /// thing that was not happening.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Status {
     Idle,
     Working,
@@ -773,8 +773,38 @@ pub(crate) enum Status {
     /// is the transcript's business: the block is on the screen, and a row that
     /// named it too would spend the cells the keys need on the same word twice.
     Executing,
-    Retrying(u32),
+    Retrying(Retry),
     Stopping,
+}
+
+/// A request that failed and is about to be tried again.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Retry {
+    /// The attempt that comes next, counting from 1.
+    pub(crate) attempt: u32,
+    /// How many attempts there are, when the log says.
+    pub(crate) of: Option<u32>,
+    /// When it is sent. `None` when that is not known, as in a log being replayed.
+    pub(crate) at: Option<Instant>,
+    /// Why the last attempt failed, when the log says.
+    pub(crate) reason: Option<String>,
+}
+
+impl Retry {
+    /// What the surface is doing about it, at `now`.
+    ///
+    /// The seconds are rounded up, so the count ends at `1s` and the words change
+    /// when the attempt is sent rather than a second before.
+    fn doing(&self, now: Instant) -> String {
+        let left = self
+            .at
+            .map(|at| at.saturating_duration_since(now))
+            .filter(|left| !left.is_zero())
+            .map(|left| format!(" in {}s", left.as_millis().div_ceil(1_000)))
+            .unwrap_or_default();
+        let of = self.of.map(|of| format!(" of {of}")).unwrap_or_default();
+        format!("Retrying{left}, attempt {}{of}", self.attempt)
+    }
 }
 
 impl Status {
@@ -794,8 +824,16 @@ impl Status {
             Status::Working => Some("Working".to_owned()),
             Status::Thinking => Some("Thinking".to_owned()),
             Status::Executing => Some("Executing".to_owned()),
-            Status::Retrying(attempt) => Some(format!("Retrying, attempt {attempt}")),
+            Status::Retrying(retry) => Some(retry.doing(Instant::now())),
             Status::Stopping => Some("Stopping".to_owned()),
+        }
+    }
+
+    /// Why it is doing that, which the row says after the word when it has room.
+    pub(crate) fn reason(&self) -> Option<&str> {
+        match self {
+            Status::Retrying(retry) => retry.reason.as_deref(),
+            _ => None,
         }
     }
 
