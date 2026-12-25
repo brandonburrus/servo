@@ -41,7 +41,28 @@ fn two_terminals_that_open_a_session_at_once_show_the_same_one() {
     other.type_at("/quit\r");
     assert_eq!(other.wait_for_exit(), 0, "{}", other.last_words());
     eventually("the host ended", || !runs(host.pid));
-    drop(one);
+    assert_eq!(one.wait_for_exit(), 0, "{}", one.last_words());
+    eventually("nothing is left", || home.nothing_runs());
+}
+
+/// Whoever is first ends the session for the other, which is leaving as well.
+#[test]
+fn two_terminals_that_leave_a_session_at_once_both_end_well() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("The first answer.")]);
+    let id = saved(&home, &mock);
+    let open = || Terminal::open(home.path(), &mock, &["session", "resume", &id]);
+    let mut terminals = [open(), open()];
+    for terminal in &mut terminals {
+        terminal.wait_until_ready();
+        terminal.wait_for("The first answer.");
+    }
+    for terminal in &mut terminals {
+        terminal.type_at("/quit\r");
+    }
+    for terminal in &mut terminals {
+        assert_eq!(terminal.wait_for_exit(), 0, "{}", terminal.last_words());
+    }
     eventually("nothing is left", || home.nothing_runs());
 }
 
