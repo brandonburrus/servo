@@ -230,18 +230,20 @@ pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
     command
 }
 
-/// Make `servo_home` one that `program` has run a host in before.
+/// Make `servo_home` one that `program` was used in before, with a host.
 ///
 /// macOS checks a program that it has not run yet for some seconds, one at a time, when the
 /// program is as large as a debug build. The copy that a host runs from is new in each home,
-/// so tests that start together would wait for each other's.
+/// and so is a program that a test installs, so tests that start together would wait for each
+/// other's.
 pub fn used_before(servo_home: &Path, program: &Path) {
     let copies = ProgramCopies::new(servo_home);
     let copy = copies.prepare(program, env!("CARGO_PKG_VERSION"));
-    let ran = Command::new(copy.expect("a copy").path())
-        .arg("--version")
-        .output();
-    assert!(ran.expect("it runs").status.success());
+    let copy = copy.expect("a copy");
+    for program in [program, copy.path()] {
+        let ran = Command::new(program).arg("--version").output();
+        assert!(ran.expect("it runs").status.success());
+    }
 }
 
 /// The MCP stdio fixture server, an example of the plugin crate rather than a
