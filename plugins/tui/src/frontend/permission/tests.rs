@@ -145,6 +145,7 @@ async fn attended<'a>(
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
         leaving: None,
+        listening: Listening::default(),
         dirty: false,
         arrived: false,
         resized: false,
@@ -174,6 +175,7 @@ fn asking(suggested: &[&str]) -> Arc<FakeSession> {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     });
     Arc::new(session)
 }
@@ -527,6 +529,7 @@ async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     };
     let fake = Arc::new(FakeSession::new(fold));
     fake.set_permission_mode(PermissionMode::Manual)
@@ -593,6 +596,7 @@ async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
                 draft: crate::input::Draft {
                     text: text.to_owned(),
                     pasted: Vec::new(),
+                    files: Vec::new(),
                 },
                 alternate: false,
             });
@@ -607,6 +611,7 @@ async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     });
     for item in drain(&mut attended.stream) {
         attended.fold(item);

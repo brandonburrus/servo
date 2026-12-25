@@ -1617,6 +1617,15 @@
           "description": "Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings.",
           "type": "boolean"
         },
+        "editing_mode": {
+          "default": "default",
+          "description": "How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens.",
+          "enum": [
+            "default",
+            "vim"
+          ],
+          "type": "string"
+        },
         "hook_timeout_s": {
           "default": 5,
           "description": "Seconds a hook may run before it is disabled for the session.",
@@ -1640,6 +1649,54 @@
             "condensed"
           ],
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "voice": {
+      "additionalProperties": false,
+      "description": "Voice input: speech becomes editable text in the prompt field, on this machine",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "language": {
+          "default": "en",
+          "description": "What you speak: `en`, a locale such as `de-DE`, or `auto` to detect it. Anything but `en` uses the multilingual model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_recording_s": {
+          "default": 300,
+          "description": "The longest one recording runs, in seconds.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "record": {
+          "default": "toggle",
+          "description": "`toggle` starts and stops with a press. `hold` records while the key is held.",
+          "enum": [
+            "toggle",
+            "hold",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"

@@ -149,3 +149,44 @@ fn two_moves_are_told_as_one_and_a_move_back_is_not_told() {
     back.apply(&said("after"));
     assert!(notes(&back).is_empty());
 }
+
+/// A shell that saved nothing and one that is new say so where the model reads it.
+#[test]
+fn a_result_of_a_named_shell_says_so_on_its_first_line() {
+    let result = |shell: ShellRecord, new: bool| {
+        let mut transcript = Transcript::new();
+        transcript.apply(&EventPayload::ToolFinished {
+            call_id: "call_1".into(),
+            shell_reset: new,
+            cwd: None,
+            shell,
+            outcome: crate::protocol::ExecOutcome::new(100, "one\ntwo\n".to_owned())
+                .with_exit_code(Some(0)),
+            annotations: Vec::new(),
+        });
+        let message = serde_json::to_value(&transcript.snapshot().messages[0]).unwrap();
+        message["content"][0]["text"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        result(ShellRecord::default(), false),
+        "exit=0 0.1s\none\ntwo\n"
+    );
+    assert_eq!(
+        result(ShellRecord::new("py", "/work"), false),
+        "exit=0 0.1s shell=py cwd=/work\none\ntwo\n"
+    );
+    let every = ShellRecord::new("py", "/a\nexit=1")
+        .with_replaced(Some("old".to_owned()))
+        .with_unsaved(Some("it timed out".to_owned()));
+    let result = result(every, true);
+    let first = result.lines().next().unwrap();
+    assert!(
+        first
+            .starts_with("exit=0 0.1s shell=py (new; replaced old; state not saved: it timed out)"),
+        "{result}"
+    );
+    assert!(
+        first.contains("exit=1"),
+        "a folder keeps to the line: {result}"
+    );
+}

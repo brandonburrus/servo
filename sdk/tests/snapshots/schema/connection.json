@@ -610,6 +610,30 @@
       ],
       "type": "object"
     },
+    "AskingShell": {
+      "description": "The named shell a line in a permission question runs in. A variable an earlier\ncommand left there can change what the line does, so the question names them.\nTheir values are not said, since they can be secrets.",
+      "properties": {
+        "changed": {
+          "description": "The variables its earlier commands changed or removed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dir": {
+          "description": "The folder the line runs in.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "dir"
+      ],
+      "type": "object"
+    },
     "AssistantBlock": {
       "description": "One ordered piece of an assistant message.\n\nThe order is the provider's: a reasoning block may follow or precede text,\nand a tool call sits where the provider emitted it. Each block carries the\nprovider metadata its dialect needs to return it on a later request.",
       "oneOf": [
@@ -1237,6 +1261,21 @@
       },
       "type": "object"
     },
+    "EditingMode": {
+      "description": "How keys edit the line in the prompt field.",
+      "oneOf": [
+        {
+          "const": "default",
+          "description": "A plain character is always text.",
+          "type": "string"
+        },
+        {
+          "const": "vim",
+          "description": "Vim-style modes: a plain character is text in INSERT and a command in NORMAL.",
+          "type": "string"
+        }
+      ]
+    },
     "EmptyResult": {
       "description": "The result of a method that answers only that it was done.",
       "type": "object"
@@ -1595,6 +1634,18 @@
             "type",
             "from",
             "to"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "session.read_only",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
           ],
           "type": "object"
         },
@@ -2189,8 +2240,37 @@
                 "null"
               ]
             },
+            "shell": {
+              "description": "Its name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "shell_cwd": {
+              "description": "The folder its next command starts in.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "shell_replaced": {
+              "description": "The shell that was dropped to make room for this one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "shell_reset": {
+              "description": "The named shell the call ran in started clean, because the session\nheld nothing under that name.",
               "type": "boolean"
+            },
+            "shell_unsaved": {
+              "description": "Why the command's folder and variables were not kept, when they were not.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "signal": {
               "description": "POSIX signal number when the command was killed.",
@@ -2841,6 +2921,17 @@
             "rerun": {
               "description": "The line already ran once and was stopped at a guarded file, so\nallowing it runs the whole of it again.",
               "type": "boolean"
+            },
+            "shell": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskingShell"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The named shell the line runs in."
             },
             "type": {
               "const": "permission.requested",
@@ -4670,6 +4761,10 @@
           "$ref": "#/$defs/CommandLevel",
           "description": "How much of a command the surface shows by default."
         },
+        "editing_mode": {
+          "$ref": "#/$defs/EditingMode",
+          "description": "How keys edit the line in the prompt field."
+        },
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."
@@ -4682,7 +4777,8 @@
       "required": [
         "commands",
         "transcript",
-        "submit_while_running"
+        "submit_while_running",
+        "editing_mode"
       ],
       "type": "object"
     },

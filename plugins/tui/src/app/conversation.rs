@@ -721,8 +721,14 @@ impl Conversation {
                 items,
                 unreadable,
                 agent,
+                shell,
                 ..
             } => {
+                if let Some(shell) = shell {
+                    permission::spell::spell(&mut shell.name);
+                    permission::spell::spell(&mut shell.dir);
+                    shell.changed.iter_mut().for_each(permission::spell::spell);
+                }
                 permission::spell::spell_question(line, items, unreadable);
                 if let Some(agent) = agent {
                     permission::spell::spell(&mut agent.id);
@@ -901,8 +907,9 @@ impl Conversation {
                 call_id,
                 description,
                 command,
+                shell,
                 ..
-            } => self.tool_started(call_id, description, command, person),
+            } => self.tool_started(call_id, description, command, shell, person),
             EventPayload::Transient(TransientPayload::ToolOutput { call_id, data }) => {
                 self.tool_output(&call_id, &data)
             }
@@ -1075,9 +1082,11 @@ impl Conversation {
                 unreadable,
                 rerun,
                 agent,
+                shell,
             } => self.permission_requested(
                 permission::Ask::new(permission_id, call_id, line, items, unreadable, rerun)
-                    .asked_by(agent),
+                    .asked_by(agent)
+                    .in_shell(shell),
             ),
             EventPayload::PermissionResolved {
                 permission_id,
@@ -1352,6 +1361,7 @@ impl Conversation {
         call_id: CallId,
         description: String,
         command: String,
+        shell: Option<String>,
         person: bool,
     ) -> bool {
         self.set_status(Status::Executing);
@@ -1369,6 +1379,7 @@ impl Conversation {
             description,
             description_placeholder: false,
             command,
+            shell,
             output: String::new(),
             state: ToolState::Running,
             exit: None,
@@ -1956,6 +1967,7 @@ impl Conversation {
                     description: head,
                     description_placeholder: placeholder,
                     command,
+                    shell: None,
                     output: String::new(),
                     state: ToolState::Composing,
                     exit: None,
@@ -2174,7 +2186,7 @@ impl Conversation {
         let at = self
             .steering
             .iter()
-            .position(|line| mine(line) && line.text == text)
+            .position(|line| mine(line) && line.words == text)
             .or_else(|| self.steering.iter().position(mine));
         if let Some(at) = at {
             self.steering.remove(at);
@@ -2396,6 +2408,7 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
             EventPayload::ToolFinished {
                 call_id: shell_id,
                 shell_reset: false,
+                shell: servo_agent_sdk::protocol::ShellRecord::default(),
                 cwd: None,
                 outcome: servo_agent_sdk::protocol::ExecOutcome::new(duration_ms, output_inline)
                     .with_exit_code(exit_code)

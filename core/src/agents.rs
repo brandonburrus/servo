@@ -601,8 +601,10 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     if let Some(slots) = max_running {
         place.tree.set_slots(slots);
     }
-    // What a read-only session starts is read-only, whatever it asked for.
+    // What a read-only session starts is read-only, whatever it asked for. It starts also
+    // where nothing holds it to that, since nothing holds the session above it either.
     spec.read_only |= place.read_only;
+    spec.allow_unenforced_read_only |= place.read_only;
     let lent = lineage.lend();
     // Enough of its place to see the limits above it.
     let in_tree = Place {

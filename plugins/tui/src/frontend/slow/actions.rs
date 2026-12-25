@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::AgentState;
+use futures::StreamExt;
+use servo_agent_sdk::{AgentState, Dictation, FrontendServices, Recording, Result};
 
 use super::command::DONE;
 use super::desk::Desk;
@@ -25,6 +26,7 @@ const _: fn(&Action) -> fn() = |action| match action {
     // surface: a frame would be drawn over the editor, and a key would be taken from it.
     Action::Edit => || (),
     Action::Interrupt => an_interrupt_does_not_hold_the_surface,
+    Action::Dictate => a_recording_that_says_nothing_does_not_hold_the_surface,
     Action::Quit => leaving_does_not_hold_the_surface,
     Action::Resolve(..) => an_approval_does_not_hold_the_surface,
     Action::ResolveQuestion(..) => an_answer_does_not_hold_the_surface,
@@ -101,6 +103,28 @@ async fn cancelling_a_command_does_not_hold_the_surface() {
 
     desk.gates.let_go(Call::Command);
     desk.lands_once(DONE).await;
+}
+
+/// A source that listens and never says a word, nor ends once it is told to stop.
+struct Mute;
+
+impl Dictation for Mute {
+    fn id(&self) -> &str {
+        "mute"
+    }
+
+    fn start(&self) -> Result<Recording> {
+        Ok(Recording::new(futures::stream::pending().boxed(), || ()))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recording_that_says_nothing_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.shared.replace_dictations(vec![Arc::new(Mute)]);
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('t'));
+    desk.stays_up("a recording").await;
+    desk.keeps_what_was_typed();
 }
 
 #[tokio::test(start_paused = true)]

@@ -453,6 +453,7 @@ impl Attended<'_> {
                     app.command_failed(said.problem, said.hint);
                     // A command that failed has sent nothing, whatever it asked for first.
                     self.shared.take_submitted();
+                    self.shared.take_dictate();
                 }
                 if failed {
                     // The command's own, to go with the lines to the session it opened.
@@ -468,6 +469,9 @@ impl Attended<'_> {
             _ => self.cancelled(name, opened.is_some()),
         }
         self.refresh_after_command();
+        if self.shared.take_dictate() {
+            self.dictate(false);
+        }
         // What the command asked to send goes to the session that is shown after it, the way
         // a typed line would.
         let turns = self.shared.take_submitted();

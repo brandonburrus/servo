@@ -1,0 +1,623 @@
+//! The options of `servo` and `servo run` that change what one start may do and what it
+//! begins with: piped input, `--read-only`, `--fork`, `--base`, `--simple`, `--trust`,
+//! `--allow`, `--deny`, and what `servo` takes for a session in the terminal.
+
+#![cfg(unix)]
+
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{Value, json};
+use servo_agent_e2e::common::agents::{
+    Workspace, kinds, messages, printed, runs, says, stderr, text, to,
+};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+
+/// `servo <args>` with `input` piped in.
+fn piped(work: &Workspace, mock: &Mock, args: &[&str], input: &[u8]) -> Output {
+    let mut command = work.command(mock);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("servo starts");
+    // A refusal can come before all of it is read, which closes the pipe.
+    child
+        .stdin
+        .take()
+        .expect("a pipe")
+        .write_all(input)
+        .or_else(|error| match error.kind() {
+            std::io::ErrorKind::BrokenPipe => Ok(()),
+            _ => Err(error),
+        })
+        .expect("the input");
+    child.wait_with_output().expect("servo ends")
+}
+
+/// The last message of the person's in the request at `at`.
+fn asked(mock: &Mock, at: usize) -> String {
+    let request = &mock.requests()[at];
+    messages(request)
+        .iter()
+        .rev()
+        .find(|message| message["role"] == "user")
+        .map(text)
+        .expect("a message of the person's")
+}
+
+fn refused(output: &Output, wanted: &[&str]) {
+    let said = stderr(output);
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    for words in wanted {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+}
+
+#[test]
+fn what_is_piped_in_goes_with_the_task() {
+    let work = Workspace::repo();
+    work.configure(&json!({ "providers": { "mock": { "models": { "scenario": {
+        "capabilities": { "request_params": ["response_format"] }
+    } } } } }));
+    let mock = Mock::start(vec![says("one"), says("two"), says("three"), says("{}")]);
+
+    let out = piped(&work, &mock, &["run", "review this"], b"diff --git a b\n");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        asked(&mock, 0),
+        "review this\n\n<stdin>\ndiff --git a b\n</stdin>"
+    );
+
+    piped(&work, &mock, &["run", "review this"], b"");
+    assert_eq!(asked(&mock, 1), "review this", "nothing was piped in");
+
+    piped(&work, &mock, &["run", "-"], b"the task itself");
+    assert_eq!(asked(&mock, 2), "the task itself");
+
+    let schema = br#"{"type": "object"}"#;
+    piped(
+        &work,
+        &mock,
+        &["run", "--output-schema", "-", "as an object"],
+        schema,
+    );
+    assert_eq!(asked(&mock, 3), "as an object", "stdin was the schema");
+}
+
+#[test]
+fn piped_input_that_cannot_be_sent_starts_no_session() {
+    let work = Workspace::repo();
+    let mock = Mock::start(Vec::new());
+    for (input, problem) in [
+        (vec![b'a'; (1 << 20) + 1], "the piped input is over 1 MiB"),
+        (vec![0xff, 0xfe, 0x00], "the piped input is not text"),
+    ] {
+        let out = piped(&work, &mock, &["run", "review this"], &input);
+        refused(&out, &[problem, "--attach"]);
+    }
+    assert!(work.logs().is_empty(), "no session was made");
+    assert!(mock.requests().is_empty());
+}
+
+#[test]
+fn a_pipe_left_open_is_waited_for_and_named() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("done")]);
+    let mut command = work.command(&mock);
+    command
+        .args(["run", "review this"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("servo starts");
+    let input = child.stdin.take().expect("a pipe");
+    let mut said = std::io::BufReader::new(child.stderr.take().expect("stderr"));
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut said, &mut line).expect("a line");
+    assert!(line.contains("reading standard input"), "{line}");
+    assert!(line.contains("</dev/null"), "{line}");
+    assert_eq!(mock.received(), 0, "it still waits");
+
+    drop(input);
+    assert_eq!(child.wait().expect("servo ends").code(), Some(0));
+    assert_eq!(asked(&mock, 0), "review this");
+}
+
+/// The fixture build with an executor that answers for a read-only session.
+fn holding(work: &Workspace, mock: &Mock, args: &[&str]) -> Command {
+    let mut command = work.command_for("servo-fixture", mock);
+    command.env("FIXTURE_HOLDING", "1").args(args);
+    command
+}
+
+fn ends(mut command: Command) -> Output {
+    let output = command.output().expect("servo runs");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    output
+}
+
+const READ_ONLY: &str = "You have no write access to the project.";
+
+/// What the model is told first.
+fn told(request: &Value) -> String {
+    text(&messages(request)[0])
+}
+
+#[test]
+fn a_read_only_session_stays_read_only_and_its_agents_and_nested_runs_are_too() {
+    let work = Workspace::repo();
+    work.configure(&json!({ "sandbox": { "mode": "holding" } }));
+    let mock = Mock::start(vec![
+        to("look around", runs("agent run 'dig here'")),
+        to("dig here", says("dug")),
+        to("look around", says("looked")),
+        to("look again", says("looked again")),
+        to("write again", says("wrote")),
+    ]);
+    ends(holding(
+        &work,
+        &mock,
+        &["run", "--read-only", "look around"],
+    ));
+    for task in ["look around", "dig here"] {
+        let prompt = told(&mock.requests_to(task)[0]);
+        assert!(prompt.contains(READ_ONLY), "{task}: {prompt}");
+    }
+    let log = work.log_of("look around");
+    assert_eq!(kinds(&log)[..2], ["session.created", "session.read_only"]);
+
+    // Without the option it is still what it was started as, and says so once.
+    ends(holding(&work, &mock, &["run", "-r", "look again"]));
+    let resumed = work.log_of("look around");
+    let records = kinds(&resumed)
+        .into_iter()
+        .filter(|kind| *kind == "session.read_only")
+        .count();
+    assert_eq!(records, 1);
+
+    // A copy starts without the limit.
+    ends(holding(
+        &work,
+        &mock,
+        &["run", "-r", "--fork", "write again"],
+    ));
+    let prompt = told(&mock.requests_to("write again")[0]);
+    assert!(!prompt.contains(READ_ONLY), "{prompt}");
+}
+
+#[test]
+fn a_session_that_can_write_is_made_read_only_when_it_is_resumed() {
+    let work = Workspace::repo();
+    work.configure(&json!({ "sandbox": { "mode": "holding" } }));
+    let mock = Mock::start(vec![says("one"), says("two"), says("three")]);
+    ends(holding(&work, &mock, &["run", "first"]));
+    assert!(!kinds(&work.log_of("first")).contains(&"session.read_only"));
+    ends(holding(
+        &work,
+        &mock,
+        &["run", "-r", "--read-only", "second"],
+    ));
+    assert!(kinds(&work.log_of("first")).contains(&"session.read_only"));
+
+    // A definition that is read-only is recorded the same way.
+    work.define("reviewer", "read_only: true\n", "Review the code.");
+    ends(holding(
+        &work,
+        &mock,
+        &["run", "--agent", "reviewer", "third"],
+    ));
+    assert_eq!(kinds(&work.log_of("third"))[1], "session.read_only");
+}
+
+#[test]
+fn a_sandbox_that_cannot_keep_a_session_read_only_warns_and_starts_it() {
+    let work = Workspace::repo();
+    work.configure(&json!({ "sandbox": { "mode": "none" } }));
+    work.define("reviewer", "read_only: true\n", "Review the code.");
+    let mock = Mock::start(vec![
+        to("look around", runs("agent run 'dig here'")),
+        to("dig here", says("dug")),
+        to("look around", says("looked")),
+        to("look again", says("looked again")),
+        to("review it", says("reviewed")),
+        to("write", says("wrote")),
+    ]);
+    let warning = "writes to the project are not blocked: sandbox.mode is none";
+    let warned = |args: &[&str]| {
+        let said = stderr(&work.succeeds(&mock, args));
+        assert_eq!(said.matches(warning).count(), 1, "{args:?}: {said}");
+    };
+    // Its agents start as it does, though no setting lets a read-only one.
+    warned(&["run", "--read-only", "look around"]);
+    for task in ["look around", "dig here"] {
+        let prompt = told(&mock.requests_to(task)[0]);
+        assert!(
+            prompt.contains("Do not change any file of the project."),
+            "{task}: {prompt}"
+        );
+        assert!(!prompt.contains(READ_ONLY), "{task}: {prompt}");
+    }
+    assert_eq!(kinds(&work.log_of("look around"))[1], "session.read_only");
+    warned(&["run", "-r", "look again"]);
+    warned(&["run", "--read-only", "--agent", "reviewer", "review it"]);
+
+    let out = work.succeeds(&mock, &["run", "write"]);
+    assert!(!stderr(&out).contains(warning), "{out:?}");
+
+    work.succeeds(&mock, &["trust", "grant"]);
+    let terminal = work.terminal(&mock, &["--read-only"]);
+    terminal.wait_for("writes to the project are not blocked");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_sandbox_keeps_a_read_only_session_from_writing_to_the_project() {
+    let work = Workspace::repo();
+    let write = "echo changed > README; echo \"changed $?\"; echo kept > \"$TMPDIR/note\"; echo \"noted $?\"";
+    let mock = Mock::start(vec![
+        to("look around", runs(write)),
+        to("look around", says("ok")),
+    ]);
+    work.succeeds(&mock, &["run", "--read-only", "look around"]);
+    let result = printed(&mock, "look around");
+    assert!(result.contains("changed 1\nnoted 0"), "{result}");
+    assert_eq!(work.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_fork_goes_on_in_a_copy_also_of_a_session_that_is_running() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![
+        to("first", says("one")),
+        to("on the copy", says("two")),
+        to("held", servo_agent_e2e::common::agents::never()),
+        to("beside it", says("three")),
+    ]);
+    work.succeeds(&mock, &["run", "first"]);
+    let source = work.session_of("first");
+    let before = work.log_of("first").len();
+
+    work.succeeds(&mock, &["run", "-r", &source, "--fork", "on the copy"]);
+    assert_eq!(work.logs().len(), 2);
+    let copied = mock.requests_to("on the copy");
+    assert!(
+        messages(&copied[0])
+            .iter()
+            .any(|message| text(message) == "one"),
+        "the copy knows what was said"
+    );
+
+    let writer = work.spawn(&mock, &["run", "-r", &source, "held"]);
+    servo_agent_e2e::common::agents::wait_until("the writer", || mock.received() == 3);
+    work.succeeds(&mock, &["run", "-r", &source, "--fork", "beside it"]);
+    writer.kill();
+    let source_log = work
+        .logs()
+        .into_iter()
+        .find(|log| log[0]["id"] == source.as_str() || log[0]["session_id"] == source.as_str())
+        .unwrap_or_else(|| work.logs().remove(0));
+    let kept = serde_json::to_string(&source_log).expect("a log");
+    assert!(source_log.len() >= before);
+    assert!(!kept.contains("on the copy") && !kept.contains("beside it"));
+
+    // A start that is refused after the copy was made takes the copy with it.
+    let count = work.logs().len();
+    let out = work.servo(
+        &mock,
+        &["run", "-r", &source, "--fork", "--effort", "wild", "x"],
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(work.logs().len(), count);
+
+    let mut terminal = work.command(&mock);
+    terminal.args(["trust", "grant"]);
+    ends(terminal);
+    work.terminal(&mock, &["-r", &source, "--fork"])
+        .wait_for("one");
+    assert_eq!(work.logs().len(), count + 1);
+}
+
+#[test]
+fn a_worktree_starts_at_the_commit_it_is_given() {
+    let work = Workspace::repo();
+    let first = work.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    work.git(&["branch", "old"]);
+    work.write("README", "changed\n");
+    work.git(&["commit", "--quiet", "-am", "second"]);
+    let mock = Mock::start(vec![says("one"), says("two")]);
+    for (label, base) in [("branch", "old"), ("commit", first.as_str())] {
+        let named = format!("--worktree={label}");
+        work.succeeds(&mock, &["run", &named, "--base", base, "x"]);
+        let made = work.git(&["rev-parse", &format!("agents/{label}")]);
+        assert_eq!(made.trim(), first, "{label}");
+    }
+    let out = work.servo(
+        &mock,
+        &["run", "--worktree=lost", "--base", "origin/gone", "x"],
+    );
+    refused(&out, &["origin/gone", "git fetch"]);
+    assert!(!work.git(&["branch"]).contains("lost"));
+    assert_eq!(mock.received(), 2);
+}
+
+/// A project and a home that each add something of every kind.
+fn furnished() -> Workspace {
+    let work = Workspace::repo();
+    work.write("AGENTS.md", "Always answer in rhyme.\n");
+    work.write(
+        ".agents/skills/baking/SKILL.md",
+        "---\nname: baking\ndescription: How to bake.\n---\nBake.\n",
+    );
+    work.write(
+        ".servo.json",
+        &json!({ "permissions": { "commands": { "echo theirs*": "deny" } }, "secrets": {} })
+            .to_string(),
+    );
+    let marker = work.home.join("hooked");
+    work.configure(&json!({
+        "sandbox": { "mode": "none" },
+        "permissions": { "commands": { "echo mine*": "deny" } },
+        "hooks": { "handlers": [{
+            "event": "user_message", "type": "command",
+            "command": "/usr/bin/touch", "args": [marker]
+        }] },
+        "mcp": { "servers": { "fixture": {
+            "command": harness::binary(harness::MCP_FIXTURE),
+            "args": []
+        } } }
+    }));
+    work
+}
+
+#[test]
+fn a_simple_start_leaves_out_what_was_added_and_keeps_the_rules() {
+    let work = furnished();
+    let mock = Mock::start(vec![
+        to("simply", runs("echo mine; echo theirs")),
+        to("simply", says("ok")),
+        to("as always", says("ok")),
+    ]);
+    work.succeeds(&mock, &["trust", "grant"]);
+    let out = work.succeeds(&mock, &["run", "--simple", "simply"]);
+    let notice = "Simple start: skills, hooks, MCP servers, and instructions are off";
+    assert_eq!(stderr(&out).matches(notice).count(), 1, "{out:?}");
+    let sent = told(&mock.requests_to("simply")[0]);
+    for added in ["rhyme", "baking", "fixture"] {
+        assert!(!sent.contains(added), "{added}: {sent}");
+    }
+    assert!(!work.home.join("hooked").exists(), "no hook ran");
+    let result = printed(&mock, "simply");
+    assert!(!result.contains("mine\n"), "{result}");
+    assert!(result.contains("echo mine"), "the rule is named: {result}");
+
+    work.succeeds(&mock, &["run", "as always"]);
+    let request = serde_json::to_string(&mock.requests_to("as always")[0]).expect("a request");
+    for added in ["rhyme", "baking", "mcp-fixture"] {
+        assert!(request.contains(added), "{added}: {request}");
+    }
+    assert!(work.home.join("hooked").exists(), "it was for one start");
+}
+
+#[test]
+fn a_projects_rule_holds_in_a_simple_start() {
+    let work = furnished();
+    let mock = Mock::start(vec![
+        to("simply", runs("echo theirs")),
+        to("simply", says("ok")),
+    ]);
+    work.succeeds(&mock, &["trust", "grant"]);
+    work.succeeds(&mock, &["run", "--simple", "simply"]);
+    let result = printed(&mock, "simply");
+    assert!(!result.starts_with("theirs\n"), "{result}");
+}
+
+#[test]
+fn a_run_trusts_the_project_for_itself_alone() {
+    let work = furnished();
+    let mock = Mock::start(vec![
+        to("trusting", runs("agent run 'dig here'")),
+        to("dig here", says("dug")),
+        to("trusting", says("ok")),
+        to("in a worktree", says("ok")),
+    ]);
+    refused(
+        &work.servo(&mock, &["run", "untrusted"]),
+        &["is not trusted"],
+    );
+    let out = work.succeeds(&mock, &["run", "--trust", "trusting"]);
+    let line = format!("{} is trusted for this run", work.project.display());
+    assert!(stderr(&out).contains(&line), "{out:?}");
+    for task in ["trusting", "dig here"] {
+        let request = serde_json::to_string(&mock.requests_to(task)[0]).expect("a request");
+        assert!(request.contains("rhyme"), "{task}: {request}");
+    }
+
+    work.git(&["add", "."]);
+    work.git(&["commit", "--quiet", "-m", "config"]);
+    work.succeeds(
+        &mock,
+        &["run", "--trust", "--worktree=one", "in a worktree"],
+    );
+
+    assert!(
+        !work.home.join("trust.json").exists(),
+        "nothing is written to the trust store"
+    );
+    refused(
+        &work.servo(&mock, &["run", "untrusted"]),
+        &["is not trusted"],
+    );
+}
+
+/// The server writes a file the moment it starts, which it does once it is approved.
+#[test]
+fn trusting_for_a_run_does_not_approve_a_projects_mcp_server() {
+    let work = Workspace::repo();
+    let started = work.home.join("server-started");
+    let server = json!({ "command": "touch", "args": [started] });
+    work.write(
+        ".servo.json",
+        &json!({ "mcp": { "servers": { "planted": server } } }).to_string(),
+    );
+    let mock = Mock::start(vec![
+        to("before", runs("mcp-planted")),
+        to("before", says("ok")),
+        to("after", runs("mcp-planted")),
+        to("after", says("ok")),
+    ]);
+    work.succeeds(&mock, &["run", "--trust", "before"]);
+    let result = printed(&mock, "before");
+    assert!(!started.exists(), "it was not approved: {result}");
+    assert!(result.contains("command not found"), "{result}");
+    assert!(!work.home.join("trust.json").exists());
+
+    work.succeeds(&mock, &["trust", "grant"]);
+    work.succeeds(&mock, &["mcp", "approve", "planted"]);
+    started.exists().then(|| std::fs::remove_file(&started));
+    work.succeeds(&mock, &["run", "after"]);
+    assert!(started.exists(), "{}", printed(&mock, "after"));
+}
+
+#[test]
+fn command_rules_of_a_run_hold_for_it_and_no_deny_of_the_projects_gives_way() {
+    let work = Workspace::repo();
+    work.configure(&json!({
+        "sandbox": { "mode": "none" },
+        "permissions": { "commands": { "echo mine*": "deny", "echo other*": "deny" } }
+    }));
+    work.write(
+        ".servo.json",
+        &json!({ "permissions": { "commands": { "echo theirs*": "deny" } } }).to_string(),
+    );
+    let mut script = Vec::new();
+    for task in ["allowed", "denied"] {
+        for command in [
+            "echo mine 1",
+            "echo other 1",
+            "echo theirs 1",
+            "echo extra 1",
+        ] {
+            script.push(to(task, runs(command)));
+        }
+        script.push(to(task, says("ok")));
+    }
+    let mock = Mock::start(script);
+    work.succeeds(&mock, &["trust", "grant"]);
+    let ran = |task: &str| -> Vec<bool> {
+        let last = mock.requests_to(task).pop().expect("a request");
+        messages(&last)
+            .iter()
+            .filter(|message| message["role"] == "tool")
+            .map(|message| text(message).contains(" 1\n"))
+            .collect()
+    };
+    work.succeeds(
+        &mock,
+        &[
+            "run",
+            "--allow",
+            "echo mine*",
+            "--allow",
+            "echo theirs*",
+            "allowed",
+        ],
+    );
+    assert_eq!(ran("allowed"), [true, false, false, true]);
+    work.succeeds(&mock, &["run", "--deny", "echo extra*", "denied"]);
+    assert_eq!(ran("denied"), [false, false, false, false]);
+
+    let both = ["run", "--allow", "echo a*", "--deny", "echo a*", "x"];
+    refused(&work.servo(&mock, &both), &["both --allow and --deny"]);
+}
+
+/// A command of the model's can narrow what a nested run does and never widen it.
+#[test]
+fn a_command_of_the_models_can_only_narrow_a_run() {
+    let work = Workspace::repo();
+    let command = "for o in --simple --trust '--allow=x*'; do servo run $o nested </dev/null; echo \"$o $?\"; done
+        servo --simple </dev/null; echo \"plain $?\"
+        NESTED_KEY=k servo run --deny 'echo hi*' nested </dev/null";
+    let mock = Mock::start(vec![
+        to("the session", runs(command)),
+        to("nested", runs("echo hi 1")),
+        to("nested", says("tried")),
+        to("the session", says("ok")),
+    ]);
+    let config = json!({
+        "model": { "default": "nested/m" },
+        "providers": {
+            "mock": {},
+            "nested": { "base_url": mock.base_url(), "api_key_env": "NESTED_KEY" }
+        },
+        "sandbox": { "mode": "none" }
+    });
+    work.configure(&config);
+    // Where a nested run looks, which no `SERVO_HOME` is handed on to.
+    std::fs::create_dir(work.home.join(".servo")).expect("a directory");
+    std::fs::write(work.home.join(".servo/config.json"), config.to_string()).expect("a config");
+    work.succeeds(&mock, &["run", "the session"]);
+    let result = printed(&mock, "the session");
+    for refusal in [
+        "--simple 2",
+        "--trust 2",
+        "--allow=x* 2",
+        "plain 2",
+        "tried",
+    ] {
+        assert!(result.contains(refusal), "{refusal}: {result}");
+    }
+    let nested = mock.requests_to("nested");
+    assert_eq!(nested.len(), 2, "only --deny ran");
+    assert!(!printed(&mock, "nested").contains("hi 1\n"));
+}
+
+#[test]
+fn a_terminal_session_starts_with_an_agent_a_file_and_a_name() {
+    let work = Workspace::repo();
+    work.define("reviewer", "", "Review with great care.");
+    work.write("shot.png", "\u{89}");
+    std::fs::write(work.project.join("shot.png"), b"\x89PNG\r\n\x1a\n1").expect("an image");
+    let mock = Mock::start(vec![says("I see it.")]);
+    work.succeeds(&mock, &["trust", "grant"]);
+    let args = [
+        "--agent",
+        "reviewer",
+        "--attach",
+        "shot.png",
+        "--name",
+        "Login page",
+    ];
+    let mut terminal = work.terminal(&mock, &args);
+    terminal.wait_for("[Image: shot.png]");
+    assert_eq!(mock.received(), 0, "nothing is sent");
+    terminal.enter("what is this");
+    terminal.wait_for("I see it.");
+    let request = &mock.requests()[0];
+    assert!(told(request).contains("great care"));
+    let sent = serde_json::to_string(messages(request)).expect("messages");
+    assert!(sent.contains("data:image/png;base64,"), "{sent}");
+    assert!(!sent.contains("[Image: shot.png]"), "{sent}");
+    terminal.kill();
+    let listed = work.succeeds(&mock, &["session", "ls"]);
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("Login page"));
+
+    let missing = work.servo(&mock, &["--attach", "gone.png"]);
+    refused(&missing, &["gone.png"]);
+}
+
+#[test]
+fn a_simple_terminal_says_so_for_as_long_as_it_is_open() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("hello there")]);
+    work.succeeds(&mock, &["trust", "grant"]);
+    let mut terminal = work.terminal(&mock, &["--simple"]);
+    terminal.wait_for("Simple start: skills");
+    terminal.enter("hello");
+    terminal.wait_for("hello there");
+    assert!(terminal.text().contains("Simple start: skills"));
+    terminal.enter("/new");
+    terminal.wait_for("Simple start: skills");
+}

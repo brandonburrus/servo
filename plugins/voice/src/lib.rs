@@ -1,0 +1,113 @@
+//! Voice input: speech becomes editable text in the prompt field, on this machine.
+
+mod command;
+mod download;
+#[cfg(test)]
+mod fake;
+mod helper;
+mod microphone;
+mod models;
+mod recognizer;
+mod settings;
+mod setup;
+mod source;
+mod wire;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+
+use command::VoiceCommand;
+use models::Kit;
+use settings::Settings;
+use setup::{ModelStatus, Setup};
+use source::{Launch, Voice};
+
+/// The plugin id, which is also its config entry.
+pub const ID: &str = "voice";
+
+/// The name `servo` starts itself under to be the helper process.
+pub const HELPER_NAME: &str = "servo-voice";
+
+/// No project turns to a language, or a way to record, that the person did not choose.
+static NARROW: [NarrowRule; 3] = [
+    NarrowRule::user_only("language"),
+    NarrowRule::user_only("record"),
+    NarrowRule::user_only("max_recording_s"),
+];
+
+/// The plugin handle for the composition root.
+#[must_use]
+pub fn plugin() -> Arc<dyn Plugin> {
+    Arc::new(VoicePlugin)
+}
+
+/// Where the downloads are, under Servo's home.
+#[must_use]
+pub fn models_dir(servo_home: &Path) -> PathBuf {
+    servo_home.join("models").join("voice")
+}
+
+/// Be the helper process: listen and recognize for the terminal at the other end of
+/// standard input and output, until it goes or five minutes pass without a recording.
+///
+/// # Errors
+///
+/// Standard input or output failed.
+pub async fn listen(servo_home: &Path) -> std::io::Result<()> {
+    helper::run(&models_dir(servo_home)).await
+}
+
+/// Delete everything that was downloaded, and say how many bytes that was.
+///
+/// # Errors
+///
+/// Something could not be deleted, or a download runs, which is
+/// [`WouldBlock`](std::io::ErrorKind::WouldBlock).
+pub fn remove(servo_home: &Path) -> std::io::Result<u64> {
+    download::Store::new(models_dir(servo_home)).remove()
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct VoicePlugin;
+
+#[async_trait::async_trait]
+impl Plugin for VoicePlugin {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(
+            ID,
+            env!("CARGO_PKG_VERSION"),
+            "Voice input: speech becomes editable text in the prompt field, on this machine",
+        )
+        .with_narrow(&NARROW)
+    }
+
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+        let settings = Settings::read(config)?;
+        let home = config.host().servo_home().map(Path::to_owned);
+        let launch = home.clone().and_then(|servo_home| {
+            Some(Launch {
+                program: std::env::current_exe().ok()?,
+                args: Vec::new(),
+                servo_home,
+            })
+        });
+        // A host without a home has nowhere to keep the model.
+        let kit = home.as_ref().and_then(|_| Kit::of(settings.language));
+        let dir = home.as_deref().map(models_dir).unwrap_or_default();
+        let setup = Arc::new(Setup::new(settings, kit, dir));
+        registry.slash_command(Arc::new(VoiceCommand(Arc::clone(&setup))));
+        registry.status(Arc::new(ModelStatus(Arc::clone(&setup))));
+        registry.dictation(Arc::new(Voice::new(setup, launch)));
+        Ok(())
+    }
+
+    #[cfg(feature = "schema")]
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
+    }
+}
+
+#[cfg(test)]
+mod tests;

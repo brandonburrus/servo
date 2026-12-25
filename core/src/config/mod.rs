@@ -30,6 +30,7 @@ mod models_dev;
 mod narrow;
 mod permissions;
 mod request;
+mod resolved;
 mod schema;
 mod theme;
 mod types;
@@ -47,14 +48,14 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandGlob, CommandLevel, Dialect, EndpointSecrets, FileRule, HostPort,
-    NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
+    CacheRates, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets, FileRule,
+    HostPort, NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
     PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
     SystemRole, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{
-    ProjectContent, ProjectRoot, ProjectTrust, TrustError, TrustReview, TrustStore,
+    ProjectContent, ProjectRoot, ProjectTrust, RunTrust, TrustError, TrustReview, TrustStore,
 };
 pub use files::ConfigEdit;
 use files::Origins;
@@ -74,6 +75,7 @@ pub use models_dev::{
     URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
+pub use resolved::{LayerRule, ResolvedSetting, resolved_value};
 pub use schema::{KeyOwner, config_json_schema, locate as locate_key};
 pub use theme::{list_themes, load_theme};
 

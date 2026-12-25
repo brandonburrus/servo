@@ -568,12 +568,20 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   arrow in `Enter`'s tone with no word: it could not follow the key, and a word is
   a claim about one key of two.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
-  and it stays in the field while a turn runs.
+  and it stays in the field while a turn runs. Its shape is the terminal's own. With
+  [vim editing](tech/vim-editing.md#showing-the-mode) on it is a steady block in NORMAL
+  and a steady bar in INSERT, and the status row says `NORMAL` or `INSERT` in `DIM`
+  after the effort.
 - **A paste too large to read in the field is one purple word.** It stands as
   `[Pasted 42 lines]` (`[Pasted 1001 characters]` when its lines are short) in
   `PASTE`, so it reads as a stand-in rather than as typed text. The caret crosses it
   and a delete removes it as one character, and the words it stands for go to the
   model whole.
+- **Spoken words arrive in the field.** While a [recording](tech/voice.md#using-it) runs, the status
+  row leads with `● Recording` in `ALERT`, ahead of the model and whatever the row's width. Words that
+  may still change are `DIM`, and settled ones are typed text. `Finishing the last words` in `DIM`
+  takes its place once the microphone is off, and `Hold to record` in `WARN` says for two seconds why
+  a short press recorded nothing.
 - **A line that starts with a typed `!` runs rather than sends.** The prompt
   field's border and send control turn `SHELL` orange, the status row says
   `Enter Run`, and the line becomes a command block (see Command block). A pasted
@@ -876,7 +884,8 @@ inferred from the words, and the kinds never trade places.
 - **It never takes the screen.** At most ten rows, and a longer list puts its
   window on the bottom edge as `1–10 of 24` in `FAINT`. The box is drawn over the
   transcript and never over the status row.
-- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc (and `Ctrl+C`). Nothing else.
+- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc (and `Ctrl+C`), and the
+  [scroll keys](tech/surfaces.md#scroll-keys). Nothing else.
   The wheel moves the cursor a row a notch and stops at the ends, where the keys
   wrap.
   These are the `picker` context's defaults and the only context where a plain
@@ -917,7 +926,8 @@ inferred from the words, and the kinds never trade places.
 - **Keys:** these are the defaults of the `aside` context's actions, and they move
   like any binding. `Esc` and `Ctrl+C` (`aside.cancel`, fixed) and `Enter` and
   `Space` (`aside.close`) close; Up/Down and `j`/`k` scroll a row; PgUp/PgDn a page;
-  Home/End the ends. Nothing else is taken, and nothing else reaches the field.
+  Home/End the ends. The [scroll keys](tech/surfaces.md#scroll-keys) scroll it too.
+  Nothing else is taken, and nothing else reaches the field.
   Ctrl+C closes the box and nothing more: it does not interrupt the turn running
   behind it, and the field's caret is not drawn while the box is up.
 - **The status row teaches the box's key, not the field's.** While it is up the
@@ -1041,6 +1051,9 @@ the line already ran once and was stopped at a guarded file.
   the part that raised the question underlined. Under it is one row for each command or file, with
   the entry and its file, or the mode, that asked. The model's own description is never shown. A
   call that names a folder to run in shows it on a `Folder:` row under the line.
+- **A command in a [named shell](tech/named-shells.md)** has a `Shell:` row above `Folder:`, which is
+  always there. When earlier commands in that shell changed variables, a `DIM` row names them,
+  because one of them can change what the line does.
 - **A question from an agent** has an `Agent:` row above the line, with the agent's number in `ACCENT`
   and its name, and always shows the folder, as the one any link leads to. While one waits, the status row says
   `1 agent needs permission` in `WARN` and teaches `Ctrl+Y Answer`. The box never opens over a draft
@@ -1352,6 +1365,9 @@ at the size of the band, so the two read as one kind of object.
   its own.
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping under
   the body column with the `$` on its first row only.
+- **A [named shell](tech/named-shells.md)** is `[py]` in `PROSE` between the `↳` and the command, on
+  its first row only. A command that started clean has none. `servo run` prints the same after its
+  `>`.
 - **Status on the right edge:** one row if it fits beside a one-row description,
   otherwise its own row. `✓ 1.4s` with the `✓` in the mark's green and the
   duration in `DIM`; `✗ (exit 101)` with the `✗` in `ALERT` and the code in

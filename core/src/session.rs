@@ -28,8 +28,8 @@ use servo_agent_sdk::{
     EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
     OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque,
     ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
-    Sha256Hex, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
-    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition,
+    Transcript, TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -68,14 +68,18 @@ use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
-use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
+use crate::permissions::{InShell, Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
-use crate::shell::{CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
+use crate::shell::{
+    CallClocks, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError, ShellState,
+    Stop,
+};
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
 use crate::steer::Steering;
+use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
 
@@ -746,6 +750,9 @@ pub struct Session {
     prompt_sha256: Sha256Hex,
     provider: Arc<dyn Provider>,
     shell: Shell,
+    /// What each named shell left for its next command. In memory only, since an
+    /// exported variable can be a secret.
+    shells: NamedShells,
     emitter: Emitter,
     transcript: Transcript,
     /// The bytes of every attachment this session has sent or read back, by blob,
@@ -826,6 +833,8 @@ pub struct Session {
     /// Whether the first message of this session is sent to the summarizer for a
     /// title. See [`Session::set_auto_title`].
     auto_title: bool,
+    /// What the first commit writes besides what the settings say.
+    beside_identity: Vec<CommittedPayload>,
     /// The best-effort title request started for the first message, kept so a
     /// session that ends or drops first cancels it before the emitter is released.
     title_task: Option<tokio::task::JoinHandle<()>>,
@@ -925,6 +934,7 @@ impl Session {
             prompt_sha256,
             provider,
             shell,
+            shells: NamedShells::default(),
             emitter,
             transcript: Transcript::new(),
             media: Mutex::new(Media::default()),
@@ -951,6 +961,7 @@ impl Session {
             turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
+            beside_identity: Vec::new(),
             title_task: None,
             aside: AsideSeed::default(),
         }
@@ -1733,7 +1744,41 @@ impl Session {
         let current = (self.settings.provider.clone(), self.settings.model.clone());
         let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
         records.extend(self.reasoning.records(&self.settings, &current));
+        records.extend(self.beside_identity.iter().cloned());
         records
+    }
+
+    /// Record that this session may not write to its project, which a resume
+    /// reads back with [`recorded_read_only`].
+    ///
+    /// Only the record: what holds the session to it is its [`Place`] and its executor.
+    pub fn record_read_only(&mut self) {
+        self.record_beside_identity(CommittedPayload::SessionReadOnly {});
+    }
+
+    /// Give this session the name a person chose for it before its first message,
+    /// which no generated title then replaces. Answers the name as it is shown.
+    pub fn name(&mut self, name: &str) -> std::result::Result<String, NameRefusal> {
+        let title = chosen_title(&self.redaction.redact_text(name))?;
+        self.auto_title = false;
+        self.record_beside_identity(CommittedPayload::SessionRenamed {
+            title: title.clone(),
+            generated: false,
+        });
+        Ok(title)
+    }
+
+    /// Write `record` right after the record that names the session, or now when the
+    /// log already has that one.
+    fn record_beside_identity(&mut self, record: CommittedPayload) {
+        let identity = self.identity.clone();
+        let _settling = identity.settling();
+        if identity.written() {
+            self.emitter.commit(record);
+            return;
+        }
+        self.beside_identity.push(record);
+        identity.seal(self.identity_records());
     }
 
     /// Refuse an effort the current model does not declare.
@@ -1818,13 +1863,14 @@ impl Session {
         };
         let checkpoint = Checkpoint {
             gate: self.gate(),
-            around: self.surroundings(None),
+            around: self.surroundings(None, None),
             clocks: Arc::clone(&self.call_clocks),
         };
         dispatcher.install_checkpoint(checkpoint);
         if let Some(background) = self.shell.background() {
             background.set_passes(Arc::new(permission::JobPasses {
                 permissions: Arc::clone(&self.permissions),
+                read_only: self.place.read_only,
                 dispatcher: Arc::downgrade(dispatcher),
             }));
         }
@@ -3722,9 +3768,17 @@ impl Session {
         let call = BashCall::new(args, call_id.clone());
         let call = self.before_tool(call, &call_id, cancel).await?;
         let args = call.args;
+        // A hook can have named another shell.
+        if let Err(note) = named_well(&args) {
+            self.finish_tool(unrun_finished(call_id, self.scrubbed(note)));
+            return None;
+        }
+        // Every run of the call starts from this, and only the last one's report is
+        // kept.
+        let state = args.shell.as_deref().map(|name| self.shells.state(name));
         // After the hooks, because one of them may have rewritten the command, and
         // before anything of it starts.
-        let permitted = match self.permit(&call_id, &args, cancel).await {
+        let permitted = match self.permit(&call_id, &args, state.as_ref(), cancel).await {
             Settled::Runs(permitted) => permitted,
             Settled::Refused(refusal) => return self.refuse(call_id, refusal),
             // Answered as interrupted, the way a call the loop skipped is.
@@ -3758,6 +3812,7 @@ impl Session {
         });
         let mut env = permission::command_env(
             &self.permissions,
+            self.place.read_only,
             scope.as_ref().map(CallScope::env).unwrap_or_default(),
         );
         if hardened_git {
@@ -3780,6 +3835,7 @@ impl Session {
             files: Some(&files),
             watch_files: policy.asks_about_files(),
             env: &env,
+            named: state.as_ref(),
             root: scope.as_ref().map(CallScope::root),
             ..ShellCall::new(call_id.as_str(), &args.command)
         };
@@ -3793,13 +3849,19 @@ impl Session {
                     cancel,
                     live: &tap,
                     clock: Some(clock.clock()),
+                    named: args.shell.as_deref(),
                 },
             )
             .await;
         tap.finish();
 
         let payload = match outcome {
-            Ok(outcome) => self.ran(&call_id, outcome, note.as_deref(), cancel).await,
+            Ok(mut outcome) => {
+                let after = outcome.state.take();
+                let shell = self.leave_shell(args.shell.as_deref(), state, after);
+                self.ran(&call_id, outcome, shell, note.as_deref(), cancel)
+                    .await
+            }
             Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
         };
         self.finish_tool(payload);
@@ -3807,15 +3869,40 @@ impl Session {
         self.permissions.unanswered().map(stopped_for)
     }
 
+    /// Hold what a command left for the next one in its named shell, and say so for
+    /// the record. Whether the shell was new comes with it.
+    fn leave_shell(
+        &mut self,
+        name: Option<&str>,
+        before: Option<ShellState>,
+        after: Option<std::result::Result<ShellState, String>>,
+    ) -> (ShellRecord, bool) {
+        let Some(name) = name else {
+            return (ShellRecord::default(), false);
+        };
+        let (state, unsaved) = match after {
+            Some(Ok(state)) => (state, None),
+            Some(Err(why)) => (before.unwrap_or_default(), Some(why)),
+            None => (before.unwrap_or_default(), None),
+        };
+        let cwd = self.shell.start_dir(None, Some(&state));
+        let Kept { new, replaced } = self.shells.keep(name, state);
+        let record = ShellRecord::new(name, self.scrubbed(cwd.display().to_string()))
+            .with_unsaved(unsaved)
+            .with_replaced(replaced);
+        (record, new)
+    }
+
     /// Hold a line against the owner's permissions, and ask when they say to.
     async fn permit(
         &self,
         call_id: &CallId,
         args: &BashArgs,
+        state: Option<&ShellState>,
         cancel: &CancellationToken,
     ) -> Settled {
         let gate = self.gate();
-        let around = self.surroundings(args.dir.as_deref());
+        let around = self.surroundings(args.dir.as_deref(), args.shell.as_deref().zip(state));
         let answers = self.permissions.follow_answers();
         let examined = gate.examine(&args.command, around.clone(), cancel).await;
         let Some(examined) = examined else {
@@ -3836,13 +3923,19 @@ impl Session {
         .await
     }
 
-    /// What a line run in `dir` can reach and call.
-    fn surroundings(&self, dir: Option<&str>) -> Surroundings {
+    /// What a line run in `dir` can reach and call, in a named shell if any.
+    fn surroundings(&self, dir: Option<&str>, shell: Option<(&str, &ShellState)>) -> Surroundings {
         let settings = self.shell.settings();
+        let state = shell.map(|(_, state)| state);
         // A directory that is not there fails the call when it starts, whatever
         // is decided here.
-        let dir =
-            servo_agent_sdk::resolve_dir(&settings.workspace_root, dir, settings.home.as_deref());
+        let dir = self.shell.start_dir(dir, state);
+        let usual_path = self
+            .shell
+            .path()
+            .map(Into::into)
+            .or_else(|| std::env::var_os("PATH"));
+        let own_path = state.filter(|state| state.changes_path());
         let posture = self.shell.posture();
         let mut writable = posture.writable_paths;
         writable.extend(settings.temp_dir.clone());
@@ -3853,11 +3946,11 @@ impl Session {
             dir,
             home: settings.home.clone(),
             writable,
-            path: self
-                .shell
-                .path()
-                .map(Into::into)
-                .or_else(|| std::env::var_os("PATH")),
+            path: match own_path {
+                // Without one, bash still looks in places of its own.
+                Some(state) => Some(self.shell.path_in(state).unwrap_or_default().into()),
+                None => usual_path.clone(),
+            },
             confined: posture.sandboxed,
             hosted: self
                 .settings
@@ -3865,6 +3958,13 @@ impl Session {
                 .as_ref()
                 .map(|dispatcher| Arc::new(dispatcher.hosted()))
                 .unwrap_or_default(),
+            shell: shell.map(|(name, state)| InShell {
+                name: name.to_owned(),
+                changed: state.changed(),
+                may_alter_commands: state.may_alter_commands(),
+                home: state.home(settings.home.as_deref()),
+                usual_path: own_path.map(|_| usual_path.unwrap_or_default()),
+            }),
         }
     }
 
@@ -3896,6 +3996,7 @@ impl Session {
             serde_json::from_str::<BashArgs>(&call.arguments_raw)
                 .map_err(|error| format!("invalid arguments: {error}"))
                 .and_then(described)
+                .and_then(|args| named_well(&args).map(|()| args))
         }
     }
 
@@ -3974,7 +4075,7 @@ impl Session {
             description: recorded.description,
             command: recorded.command,
             timeout_s: self.shell.applied_timeout_s(args.timeout),
-            shell: None,
+            shell: args.shell.clone(),
         });
         // No command runs without its start in the log: the turn stops here and
         // recovery closes the call the next time the session is opened.
@@ -4015,6 +4116,7 @@ impl Session {
         &self,
         call_id: &CallId,
         outcome: Outcome,
+        (shell, shell_reset): (ShellRecord, bool),
         note: Option<&str>,
         cancel: &CancellationToken,
     ) -> CommittedPayload {
@@ -4024,7 +4126,8 @@ impl Session {
         self.observe_tool_output(call_id, &output, cancel).await;
         CommittedPayload::ToolFinished {
             call_id: call_id.clone(),
-            shell_reset: false,
+            shell_reset,
+            shell,
             cwd: Some(outcome.cwd.display().to_string()),
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(
                 output.duration_ms,
@@ -4167,6 +4270,7 @@ impl Session {
             self.finish_tool(CommittedPayload::ToolFinished {
                 call_id: call_id.clone(),
                 shell_reset: false,
+                shell: ShellRecord::default(),
                 cwd: None,
                 outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, String::new())
                     .with_exit_code(None)
@@ -4375,6 +4479,31 @@ pub(crate) fn identity_of(
     }
 }
 
+/// Whether the log of a session says that it may not write to its project.
+///
+/// A record that a fork copied from its source is about the source.
+#[must_use]
+pub fn recorded_read_only(events: &[servo_agent_sdk::Event]) -> bool {
+    let copied_through = copied_through(events);
+    events.iter().any(|event| {
+        matches!(event.payload, EventPayload::SessionReadOnly {})
+            && event.seq().is_some_and(|seq| seq > copied_through)
+    })
+}
+
+/// The last record a fork copied from its source, or 0 for a session that is none.
+pub(crate) fn copied_through(events: &[servo_agent_sdk::Event]) -> u64 {
+    events
+        .iter()
+        .find_map(|event| match &event.payload {
+            EventPayload::SessionCreated { forked_from, .. } => {
+                Some(forked_from.as_ref().map_or(0, |from| from.seq))
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
 /// Why an effort the model does not declare was refused.
 fn unsupported_effort_message(
     provider: &str,
@@ -4420,6 +4549,7 @@ fn unrun_finished(call_id: CallId, note: String) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id,
         shell_reset: false,
+        shell: ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, note.clone())
             .with_exit_code(None)
@@ -4451,6 +4581,17 @@ fn described(args: BashArgs) -> std::result::Result<BashArgs, String> {
         ),
         false => Ok(args),
     }
+}
+
+/// Whether a call's `shell` is a name a shell can have, or what the model is told.
+fn named_well(args: &BashArgs) -> std::result::Result<(), String> {
+    if args.has_valid_shell() {
+        return Ok(());
+    }
+    Err(
+        "invalid arguments: shell must be 1 to 32 lower-case letters, digits, `-`, or `_`"
+            .to_owned(),
+    )
 }
 
 /// The session's hooks, bound to the session they run in.

@@ -84,14 +84,22 @@ pub(crate) struct View<'a> {
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
-    /// Stretches of the prompt drawn in a role of their own: pasted text, typed
-    /// mentions, and a typed slash command, in that order of precedence.
+    /// Stretches of the prompt drawn in a role of their own: spoken words that may
+    /// still change, pasted text, typed mentions, and a typed slash command, in that order of precedence.
     pub(crate) marks: Vec<(Range<usize>, Role)>,
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     pub(crate) model: &'a str,
+    /// What a recording has to say on the status row, and how it is drawn.
+    pub(crate) dictation: Option<(&'static str, Role)>,
+    /// Whether a recording takes the keys that stop it.
+    pub(crate) dictating: bool,
+    /// What stays on screen about how the surface was started.
+    pub(crate) notice: Option<&'a str>,
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
+    /// The mode of vim editing, when it is on.
+    pub(crate) editing: Option<&'static str>,
     /// The permission mode, when the status row has something to say about it.
     pub(crate) mode: Option<String>,
     /// How many agents wait for permission.
@@ -288,10 +296,20 @@ impl<'a> From<&'a App> for View<'a> {
             blocks: &app.blocks,
             prompt,
             cursor: app.input.cursor(),
-            marks: prompt_marks(&draft, &app.candidates),
+            marks: app
+                .input
+                .unsettled()
+                .map(|range| (range, Role::Dim))
+                .into_iter()
+                .chain(prompt_marks(&draft, &app.candidates))
+                .collect(),
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
+            dictation: app.dictation_sign(),
+            dictating: app.dictation.is_some(),
+            notice: app.notice.as_deref(),
             effort: app.effort.as_deref(),
+            editing: app.editing_label(),
             mode: app.mode_label(),
             agents_asking: app.agents_asking(),
             agents_held: !app.agent_asks.is_empty(),
@@ -826,10 +844,15 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     // run is not here: it belongs with the words that say the turn is running, over
     // the transcript, and a clock that sat here said how long the session had been
     // open as much as it said how long anything was taking.
-    let mut left = vec![vec![Span::styled(
+    let mut left = Vec::new();
+    // Ahead of everything the row can shed: a microphone that is on is never left unsaid.
+    if let Some((sign, role)) = view.dictation {
+        left.push(vec![Span::styled(sign, palette.style(role))]);
+    }
+    left.push(vec![Span::styled(
         view.model.to_owned(),
         palette.style(Role::Prose),
-    )]];
+    )]);
     // The effort the next turn asks for, dimmed and right after the model,
     // capitalized like the other bare labels on the surface: it qualifies whose
     // words these are the way the model does, and is omitted when no level is in
@@ -846,6 +869,9 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     // was a mode.
     if let Some(mode) = &view.mode {
         left.push(vec![Span::styled(mode.clone(), palette.style(Role::Dim))]);
+    }
+    if let Some(editing) = view.editing {
+        left.push(vec![Span::styled(editing, palette.style(Role::Dim))]);
     }
     // Said at once, because the box waits for the prompt field to be empty.
     if view.agents_asking > 0 {
@@ -1115,6 +1141,15 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 esc,
             ],
         };
+    }
+    if view.dictating && view.aside.is_none() {
+        return [
+            hint(KeyAction::Dictate, "Stop"),
+            hint(KeyAction::Cancel, "Discard"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
     }
     // The box's own top edge teaches the scroll keys once there is something to
     // scroll, so the row has only the one thing that is true of every box to say.
@@ -1801,11 +1836,19 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    if view.keybinds.is_some() || view.agents.is_some() {
-        return;
-    }
-    let left = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowLeft);
-    let right = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowRight);
+    let screen = view.keybinds.is_some() || view.agents.is_some();
+    let adorned = |slot| match screen {
+        true => Vec::new(),
+        false => prompt_adornment_pieces(view, slot),
+    };
+    // It stays under a screen too: it is about the whole time the surface is open.
+    let notice = view.notice.map(|notice| {
+        let style = view.palette.style(Role::Warn);
+        vec![Span::styled(notice.to_owned(), style)]
+    });
+    let mut left: Vec<Piece> = notice.into_iter().collect();
+    left.extend(adorned(PromptAdornmentSlot::BelowLeft));
+    let right = adorned(PromptAdornmentSlot::BelowRight);
     if left.is_empty() && right.is_empty() {
         return;
     }
@@ -4436,6 +4479,25 @@ fn tool_title(
     }
 }
 
+/// The named shell a command ran in, as its row says it. Empty for one that started
+/// clean.
+fn shell_label(tool: &Tool) -> String {
+    tool.shell
+        .as_ref()
+        .map(|name| format!("[{name}] "))
+        .unwrap_or_default()
+}
+
+/// What the first row of a command starts with.
+fn command_lead(tool: &Tool, ink: Ink) -> Vec<Span<'static>> {
+    let mut spans = lead(COMMAND, ink.dim);
+    let label = shell_label(tool);
+    if !label.is_empty() {
+        spans.push(Span::styled(label, ink.prose));
+    }
+    spans
+}
+
 /// The command as it ran, at the command level that shows it.
 fn ran_rows(
     out: &mut Vec<Line<'static>>,
@@ -4451,11 +4513,13 @@ fn ran_rows(
     let shows_command = tool.shows_command(commands);
     if shows_command {
         let lines: Vec<&str> = tool.command.lines().collect();
-        let room = width.saturating_sub(MARK);
+        let first = command_lead(tool, ink);
+        let full = width.saturating_sub(MARK);
+        let beside = cells(&shell_label(tool));
         if tool.expanded {
             for (at, line) in lines.iter().enumerate() {
                 let mut spans = if at == 0 {
-                    lead(COMMAND, ink.dim)
+                    first.clone()
                 } else {
                     vec![Span::raw(" ".repeat(MARK))]
                 };
@@ -4468,7 +4532,8 @@ fn ran_rows(
             // being a transcript a person can read.
             if let Some(line) = lines.first() {
                 let body: Vec<(char, Style)> = line.chars().map(|ch| (ch, ink.dim)).collect();
-                let mut spans = lead(COMMAND, ink.dim);
+                let room = full.saturating_sub(beside);
+                let mut spans = first;
                 spans.extend(with_more(&body, room, lines.len().saturating_sub(1), ink));
                 out.push(Line::from(spans));
             }
@@ -4489,10 +4554,10 @@ fn ran_rows(
                 ]));
             }
             for (at, line) in lines.iter().enumerate().skip(skip) {
-                let mut spans = if skip == 0 && at == 0 {
-                    lead(COMMAND, ink.dim)
+                let (mut spans, room) = if skip == 0 && at == 0 {
+                    (first.clone(), full.saturating_sub(beside))
                 } else {
-                    vec![Span::raw(" ".repeat(MARK))]
+                    (vec![Span::raw(" ".repeat(MARK))], full)
                 };
                 spans.push(Span::styled(clip(line, room).to_owned(), ink.dim));
                 out.push(Line::from(spans));

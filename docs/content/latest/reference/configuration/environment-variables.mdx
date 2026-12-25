@@ -9,7 +9,7 @@ The variables Servo reads or sets:
 | Variable | Read by Servo | Meaning |
 |---|---|---|
 | `SERVO_CONFIG` | Yes | Replaces the user config file path (`~/.servo/config.json`). The resolved path is protected from model-started commands. |
-| `SERVO_HOME` | Yes | Replaces `~/.servo` for config, sessions, history, logs, `keybinds.json`, user theme files, the project trust store, and the default `worktree.root`. The secret names index stays at `~/.servo/secrets-index.json`. Empty counts as unset. |
+| `SERVO_HOME` | Yes | Replaces `~/.servo` for config, sessions, history, logs, `keybinds.json`, user theme files, the voice model, the project trust store, and the default `worktree.root`. The secret names index stays at `~/.servo/secrets-index.json`. Empty counts as unset. |
 | `SERVO_MODEL` | Yes | Overrides the default model role. |
 | `SERVO_BASE_URL` | Yes | Overrides the resolved provider's `base_url`. |
 | `SERVO_API_KEY_ENV` | Yes | Overrides the resolved provider's key source (`api_key_env` or `api_key_secret`). Its value names an environment variable, not the key. |
@@ -17,7 +17,7 @@ The variables Servo reads or sets:
 | `SERVO_LOG_LEVEL` | Yes | Overrides `logging.level` for the local log only. Empty counts as unset; invalid values error. Never affects OTLP or `include_content`. |
 | `SERVO_THEME` | Yes | Overrides the `theme` key for one run: any built-in theme name, or the name of a file in the themes directory. Empty counts as unset. An unknown or unreadable name is a configuration error. A `-c theme=...` beats it. See [Themes](/reference/configuration/themes/). |
 | `SERVO_TUI_TRACE` | Yes | File receiving TUI frame timings; unset writes nothing. |
-| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns, and not on a command you run with `!`; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, `servo plugin disable`, `servo config`, `servo mcp add`, `servo mcp approve`, and the `-c` option, refuses `servo run --approve always` and `servo run --worktree`, and makes `servo run` ignore `worktree.auto`. With `SERVO_PERMISSIONS` it also holds a nested `servo run` to the calling session's permissions. An implicit guardrail, not a security boundary. |
+| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns, and not on a command you run with `!`; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, `servo plugin disable`, `servo config`, `servo mcp add`, `servo mcp approve`, and the `-c` option, refuses `--approve always`, `--worktree`, `--allow`, `--trust`, and `--simple` on `servo run`, and makes `servo run` ignore `worktree.auto`. With `SERVO_PERMISSIONS` it also holds a nested `servo run` to the calling session's permissions. An implicit guardrail, not a security boundary. |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, and lowercase forms | Yes | The proxy for Servo's own requests to model providers, the models.dev catalog, remote MCP servers, and an OTLP collector over HTTP, and the hosts that skip it. `http` [hook](/reference/built-in-plugins/hooks/) handlers never use a proxy. |
 | `RIPGREP_CONFIG_PATH` | Yes | In `manual` [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), Servo asks about `rg` when this is set to anything but the absolute path of a file that commands cannot write. |
 | `GIT_EXTERNAL_DIFF` | Presence | While this is set, `manual` mode asks about `git` commands that it would otherwise run as read-only. |
@@ -69,7 +69,7 @@ inherited values:
 | `SERVO_SESSION_ID` | The session id. |
 | `SERVO_SOCKET` | The dispatcher's Unix socket; with `argv[0]` in the session `bin/`, selects shim mode. |
 | `SERVO_TOKEN` | A token that names what started the process: each `bash` call, background job, and `!` command gets its own. Servo uses it to decide which permissions hold for a Servo command the process runs. |
-| `SERVO_PERMISSIONS` | `1` when the session has permissions that could refuse or ask about a command. A nested `servo run` that finds it takes the calling session's mode, entries, and answers, and does not start when it cannot reach that session. Unset otherwise, and in `!` commands. |
+| `SERVO_PERMISSIONS` | `1` when the session has permissions that could refuse or ask about a command, or is read-only. A nested `servo run` that finds it takes the calling session's mode, entries, and answers, and does not start when it cannot reach that session. Unset otherwise, and in `!` commands. |
 | `PAGER`, `GIT_PAGER` | `cat` |
 | `TERM` | `dumb` |
 | `PATH` | Session `bin/` prepended. |

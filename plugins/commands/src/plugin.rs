@@ -180,6 +180,7 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
             .map(|status| format!("{} ({})", status.id, status.priority))
             .collect(),
     );
+    add("dictation", code_list(&contributions.dictations));
     add("frontends", code_list(&contributions.frontends));
     add("secret stores", code_list(&contributions.secret_stores));
     add("redactors", code_list(&contributions.redactors));

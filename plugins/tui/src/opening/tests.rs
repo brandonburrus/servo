@@ -820,6 +820,26 @@ async fn what_the_project_brings_is_on_the_surface_of_the_session() {
     );
 }
 
+/// Vim editing is on from the first frame, and once the project is settled it is
+/// what the config with the project's says.
+#[tokio::test(start_paused = true)]
+async fn vim_editing_is_on_before_the_session_and_after_it() {
+    let vim = || Presentation::default().with_editing_mode(servo_agent_sdk::EditingMode::Vim);
+    let desk = Desk::with(FrontendStart::default().with_presentation(vim()));
+    desk.writes("one two");
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.writes("diwx");
+    desk.draft_is("one").await;
+    desk.shows("NORMAL").await;
+    desk.host
+        .settles(StartupAnswer::proceed().with_presentation(Some(vim())));
+    desk.host.open.comes_to(Ok(()));
+    desk.ready().await;
+    desk.writes("u");
+    desk.draft_is("one ").await;
+    desk.shows("NORMAL").await;
+}
+
 /// A prompt adornment that draws its own name.
 struct Edge(&'static str);
 

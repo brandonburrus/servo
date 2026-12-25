@@ -528,25 +528,25 @@ fn a_change_to_no_file_makes_one_the_loader_reads_back() {
 
 #[test]
 fn a_change_keeps_every_comment_and_every_entry_it_does_not_name() {
-    let text = "{\n  // my keys\n  \"prompt\": {\n    \"delete_word\": [], // no\n    \"newline\": \"alt+j\",\n  },\n  /* scrolling */\n  \"transcript\": { \"top\": \"ctrl+t\" },\n}\n";
+    let text = "{\n  // my keys\n  \"prompt\": {\n    \"delete_word\": [], // no\n    \"newline\": \"alt+j\",\n  },\n  /* scrolling */\n  \"transcript\": { \"top\": \"ctrl+g\" },\n}\n";
     let (updated, keymap) = written_then_read(text, &[(KeyAction::Newline, vec![key("alt+k")])]);
     for kept in [
         "// my keys",
         "// no",
         "/* scrolling */",
-        "\"top\": \"ctrl+t\"",
+        "\"top\": \"ctrl+g\"",
     ] {
         assert!(updated.contains(kept), "{kept} was lost:\n{updated}");
     }
     assert_eq!(written(&keymap, KeyAction::Newline), ["alt+k"]);
     assert!(keymap.keys(KeyAction::DeleteWord).is_empty());
-    assert_eq!(written(&keymap, KeyAction::Top), ["ctrl+t"]);
+    assert_eq!(written(&keymap, KeyAction::Top), ["ctrl+g"]);
 }
 
 #[test]
 fn an_action_put_back_on_its_defaults_leaves_no_entry_and_no_empty_heading() {
     let text =
-        "{ \"prompt\": { \"newline\": [\"alt+j\"] }, \"transcript\": { \"top\": \"ctrl+t\" } }";
+        "{ \"prompt\": { \"newline\": [\"alt+j\"] }, \"transcript\": { \"top\": \"ctrl+g\" } }";
     let (updated, keymap) =
         written_then_read(text, &[(KeyAction::Newline, vec![key("shift+enter")])]);
     assert!(!updated.contains("newline"), "{updated}");
@@ -555,7 +555,7 @@ fn an_action_put_back_on_its_defaults_leaves_no_entry_and_no_empty_heading() {
         "an empty heading stays: {updated}"
     );
     assert_eq!(written(&keymap, KeyAction::Newline), ["shift+enter"]);
-    assert_eq!(written(&keymap, KeyAction::Top), ["ctrl+t"]);
+    assert_eq!(written(&keymap, KeyAction::Top), ["ctrl+g"]);
 }
 
 #[test]
@@ -580,7 +580,7 @@ fn two_actions_changed_together_are_one_edit() {
 
 #[test]
 fn a_byte_order_mark_survives_the_edit() {
-    let (updated, _) = written_then_read("\u{feff}{}", &[(KeyAction::Top, vec![key("ctrl+t")])]);
+    let (updated, _) = written_then_read("\u{feff}{}", &[(KeyAction::Top, vec![key("ctrl+g")])]);
     assert!(updated.starts_with('\u{feff}'), "{updated:?}");
 }
 
@@ -588,7 +588,7 @@ fn a_byte_order_mark_survives_the_edit() {
 fn a_file_that_is_not_jsonc_is_refused_with_where_it_went_wrong() {
     let error = edit_text(
         "{\n  \"prompt\": {\n    \"newline\" 1 }\n}",
-        &[(KeyAction::Top, vec![key("ctrl+t")])],
+        &[(KeyAction::Top, vec![key("ctrl+g")])],
     )
     .expect_err("a broken file is not edited");
     assert!(
@@ -596,12 +596,12 @@ fn a_file_that_is_not_jsonc_is_refused_with_where_it_went_wrong() {
         "{error}"
     );
     for text in ["[]", "3"] {
-        let error = edit_text(text, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect_err(text);
+        let error = edit_text(text, &[(KeyAction::Top, vec![key("ctrl+g")])]).expect_err(text);
         assert!(error.contains("other than an object"), "{error}");
     }
     let error = edit_text(
         r#"{ "transcript": 3 }"#,
-        &[(KeyAction::Top, vec![key("ctrl+t")])],
+        &[(KeyAction::Top, vec![key("ctrl+g")])],
     )
     .expect_err("a heading that is not an object");
     assert!(error.contains("transcript"), "{error}");
@@ -610,10 +610,10 @@ fn a_file_that_is_not_jsonc_is_refused_with_where_it_went_wrong() {
 #[test]
 fn a_change_is_written_to_the_home_and_a_broken_file_is_not_touched() {
     let home = temporary().join("nested");
-    write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect("the home is made");
+    write(&home, &[(KeyAction::Top, vec![key("ctrl+g")])]).expect("the home is made");
     let (keymap, warnings) = load(Some(&home));
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(written(&keymap, KeyAction::Top), ["ctrl+t"]);
+    assert_eq!(written(&keymap, KeyAction::Top), ["ctrl+g"]);
     assert!(
         fs::read_dir(&home)
             .unwrap()
@@ -643,7 +643,7 @@ fn a_linked_file_is_written_at_its_target() {
     fs::write(elsewhere.join("keybinds.json"), "{ // mine\n}\n").unwrap();
     std::os::unix::fs::symlink(elsewhere.join("keybinds.json"), home.join(FILE)).unwrap();
 
-    write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect("the change is written");
+    write(&home, &[(KeyAction::Top, vec![key("ctrl+g")])]).expect("the change is written");
 
     assert!(
         fs::symlink_metadata(home.join(FILE))
@@ -654,7 +654,7 @@ fn a_linked_file_is_written_at_its_target() {
     );
     let target = fs::read_to_string(elsewhere.join("keybinds.json")).unwrap();
     assert!(
-        target.contains("ctrl+t") && target.contains("// mine"),
+        target.contains("ctrl+g") && target.contains("// mine"),
         "{target}"
     );
     let _ = fs::remove_dir_all(scratch);
@@ -679,7 +679,7 @@ fn a_link_to_a_file_not_made_yet_is_written_at_its_target() {
         };
         std::os::unix::fs::symlink(&link, home.join(FILE)).unwrap();
 
-        write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect("the file is made");
+        write(&home, &[(KeyAction::Top, vec![key("ctrl+g")])]).expect("the file is made");
 
         assert!(
             fs::symlink_metadata(home.join(FILE))
@@ -689,7 +689,7 @@ fn a_link_to_a_file_not_made_yet_is_written_at_its_target() {
             "the link is still a link (relative: {relative})"
         );
         let target = fs::read_to_string(elsewhere.join("keybinds.json")).unwrap();
-        assert!(target.contains("ctrl+t"), "{target}");
+        assert!(target.contains("ctrl+g"), "{target}");
         let _ = fs::remove_dir_all(scratch);
     }
 }
@@ -705,7 +705,7 @@ fn a_link_into_a_directory_that_is_not_there_is_refused_and_left_alone() {
     let link = scratch.join("gone").join("keybinds.json");
     std::os::unix::fs::symlink(&link, home.join(FILE)).unwrap();
 
-    let error = write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])])
+    let error = write(&home, &[(KeyAction::Top, vec![key("ctrl+g")])])
         .expect_err("there is nowhere to write");
 
     assert!(error.contains("could not write"), "{error}");
@@ -724,7 +724,7 @@ fn links_that_go_round_are_refused_and_left_alone() {
     std::os::unix::fs::symlink(home.join("other.json"), home.join(FILE)).unwrap();
     std::os::unix::fs::symlink(home.join(FILE), home.join("other.json")).unwrap();
 
-    write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect_err("it goes nowhere");
+    write(&home, &[(KeyAction::Top, vec![key("ctrl+g")])]).expect_err("it goes nowhere");
 
     assert!(
         fs::symlink_metadata(home.join(FILE))

@@ -230,6 +230,7 @@ fn a_permission_question_waits_until_it_is_answered() {
                 unreadable: None,
                 rerun: false,
                 agent: None,
+                shell: None,
             },
         );
     }

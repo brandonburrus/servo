@@ -39,9 +39,10 @@ use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendHost, FrontendServices, NoticeKind, Page,
-    PickItem, PluginAdmin, PromptAdornment, Result, SessionControl, SessionHandle, SessionSurfaces,
-    Sessions, SlashCommandEntry, StatusContribution, StreamItem, Warning, WorktreeAdmin,
+    CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
+    NoticeKind, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem,
+    Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -238,6 +239,9 @@ pub(crate) struct Shared {
     commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Mutex<Vec<Arc<dyn PromptAdornment>>>,
     statuses: Mutex<Vec<Arc<dyn StatusContribution>>>,
+    dictations: Mutex<Vec<Arc<dyn Dictation>>>,
+    /// Set by a command that asked for a recording, until it has returned.
+    dictate: AtomicBool,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
@@ -282,6 +286,8 @@ impl Shared {
             commands: Mutex::new(commands),
             adornments: Mutex::new(crate::adornments::merged(adornments)),
             statuses: Mutex::new(Vec::new()),
+            dictations: Mutex::new(Vec::new()),
+            dictate: AtomicBool::new(false),
             level: Mutex::new(level),
             host,
             switched: Mutex::new(None),
@@ -434,6 +440,20 @@ impl Shared {
             .unwrap_or_else(|poison| poison.into_inner()) = statuses;
     }
 
+    /// The source of spoken text, when a plugin installed one.
+    pub(crate) fn dictation(&self) -> Option<Arc<dyn Dictation>> {
+        self.dictations
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .first()
+            .cloned()
+    }
+
+    /// Whether the command that has returned asked for a recording.
+    pub(crate) fn take_dictate(&self) -> bool {
+        self.dictate.swap(false, Ordering::AcqRel)
+    }
+
     /// The first status a plugin reports, as a single clean line.
     fn current_status(&self) -> Option<String> {
         let statuses = self
@@ -495,6 +515,7 @@ impl Shared {
                 crate::links::link(frame.buffer_mut());
             })
             .map_err(terminal_error)?;
+        screen.point(app.caret());
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());
         }
@@ -756,8 +777,11 @@ impl Shared {
     /// Show the `/keybinds` screen, narrowed to `filter`, until it is closed.
     pub(crate) async fn keybinds(&self, filter: &str) {
         let height = self.height();
-        let keymap = Arc::clone(&self.app().keymap);
-        let editor = Editor::open(keymap, history::home(), filter, height);
+        let (keymap, vim) = {
+            let app = self.app();
+            (Arc::clone(&app.keymap), app.hands.is_some())
+        };
+        let editor = Editor::open(keymap, history::home(), filter, height).with_vim(vim);
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Keybinds {
             editor: Box::new(editor),
@@ -1021,6 +1045,24 @@ impl FrontendServices for Shared {
 
     fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
         self.set_statuses(statuses);
+    }
+
+    fn replace_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        *self
+            .dictations
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = dictations;
+    }
+
+    fn dictate(&self) -> Result<()> {
+        if self.dictation().is_none() {
+            return Err(Error::Invalid(
+                "no plugin listens for spoken text".to_owned(),
+            ));
+        }
+        seen::done();
+        self.dictate.store(true, Ordering::Release);
+        Ok(())
     }
 
     fn replace_slash_commands(&self, mut commands: Vec<Arc<SlashCommandEntry>>) {

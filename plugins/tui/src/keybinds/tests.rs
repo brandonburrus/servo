@@ -345,7 +345,7 @@ fn reset_does_not_take_a_default_back_from_the_action_that_has_it_now() {
     let home = temporary();
     std::fs::write(
         home.join("keybinds.json"),
-        r#"{ "prompt": { "newline": "ctrl+t" }, "transcript": { "top": "shift+enter" } }"#,
+        r#"{ "prompt": { "newline": "ctrl+g" }, "transcript": { "top": "shift+enter" } }"#,
     )
     .unwrap();
     let mut editor = editor(&home);
@@ -530,4 +530,47 @@ fn the_wheel_moves_the_cursor_while_browsing_only() {
     assert_ne!(open.mode(), Mode::Browse, "waiting for a key");
     open.wheel(true);
     assert_eq!(open.window.picked, 1, "the row asked about stays");
+}
+
+/// The vim keys have no rows, so the screen says where they are, until it has
+/// something to say of its own.
+#[test]
+fn vim_editing_is_said_to_be_on_and_its_keys_not_to_be_listed() {
+    let home = temporary();
+    assert!(editor(&home).message().is_none());
+    let mut editor = editor(&home).with_vim(true);
+    assert_eq!(
+        editor.message().unwrap().0,
+        "Vim editing is on. Its keys are fixed and not listed."
+    );
+    on(&mut editor, KeyAction::Interrupt);
+    editor.key(&press(KeyCode::Enter));
+    assert!(editor.message().unwrap().0.contains("is fixed"));
+}
+
+/// The keys that scroll the transcript move the cursor through the rows by a
+/// line, half a box, a box, and to either end.
+#[test]
+fn the_transcripts_scroll_keys_move_through_the_rows() {
+    let home = temporary();
+    let mut editor = editor(&home);
+    editor.resize(17);
+    let room = editor.room;
+    editor.key(&ctrl('f'));
+    let page = editor.window.picked;
+    assert!(page > 1 && page <= room, "{page} of {room}");
+    editor.key(&ctrl('b'));
+    assert_eq!(editor.window.picked, 0);
+    editor.key(&ctrl('d'));
+    let half = editor.window.picked;
+    assert!(half >= 1 && half < page, "{half} of {page}");
+    editor.key(&ctrl('u'));
+    assert_eq!(editor.window.picked, 0);
+    let held = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+    editor.key(&KeyEvent::new(KeyCode::Down, held));
+    assert_eq!(editor.window.picked, 1);
+    editor.key(&KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+    assert_eq!(editor.window.picked, DEFS.len() - 1);
+    editor.key(&KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+    assert_eq!(editor.window.picked, 0);
 }

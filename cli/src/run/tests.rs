@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use servo_agent_core::{BLOBS_DIR, LastReply, NewSession, SessionStore, SinkError, TuiConfig};
 use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
 
-use crate::args::{Access, Task};
+use crate::args::{Access, Fail, Task};
 use crate::assemble::store_prompt;
 
 use servo_agent_sdk::palette::Theme;
@@ -21,12 +21,13 @@ use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 
 use super::{
-    AnswerError, AnswerResult, AnswerSchema, Conversation, CtrlC, Finished, Heard, Pending,
-    StoreError, caller_permissions, check_declared_parts, checked, command_level, defined_worktree,
-    delivered, encode_pending, end_reason, exit_code, failure_lines, merge_verdict, misfit_lines,
-    on_ctrl_c, pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
-    refused_lines, report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
-    unless_cancelled, worktree_choice, write_answer,
+    AnswerError, AnswerResult, AnswerSchema, Conversation, CtrlC, Finished, Heard, LARGEST_INPUT,
+    Pending, STILL_READING, StoreError, caller_permissions, check_declared_parts, checked,
+    command_level, defined_worktree, delivered, encode_pending, end_reason, exit_code,
+    failure_lines, merge_verdict, misfit_lines, on_ctrl_c, pending_outcomes, read_attachment,
+    read_attachments, read_piped, read_task, reconcile, refused_lines, report_teardown_failure,
+    same_pid, split_pending, stop_lines, torn_log_warning, unless_cancelled, with_piped,
+    worktree_choice, write_answer,
 };
 use servo_agent_sdk::{PermissionMode, TurnReason};
 
@@ -776,7 +777,7 @@ fn a_failure_on_top_of_a_budget_stop_keeps_the_four() {
 /// sending the model an empty prompt and failing somewhere less clear.
 #[test]
 fn a_task_that_was_not_given_is_refused_with_both_ways_to_give_one() {
-    let failure = read_task(Task::Missing).expect_err("nothing to run");
+    let failure = read_task(Task::Missing, false).expect_err("nothing to run");
     assert!(failure.message().contains("run needs a task"), "{failure}");
     assert!(
         failure.message().contains("-"),
@@ -788,7 +789,7 @@ fn a_task_that_was_not_given_is_refused_with_both_ways_to_give_one() {
 /// nothing to do with.
 #[test]
 fn a_task_that_is_only_space_is_refused() {
-    let failure = read_task(Task::Text("  \n\t".to_owned())).expect_err("no task");
+    let failure = read_task(Task::Text("  \n\t".to_owned()), false).expect_err("no task");
     assert!(failure.message().contains("the task is empty"), "{failure}");
 }
 
@@ -797,7 +798,7 @@ fn a_task_that_is_only_space_is_refused() {
 #[test]
 fn a_task_that_was_given_is_passed_through_untouched() {
     assert_eq!(
-        read_task(Task::Text("  say hello".to_owned())).expect("a task"),
+        read_task(Task::Text("  say hello".to_owned()), false).expect("a task"),
         "  say hello"
     );
 }
@@ -1857,4 +1858,46 @@ fn a_time_limit_says_how_to_go_on() {
     let [_, hint] = super::time_lines("30m", false);
     assert!(hint.contains("run it again"), "{hint}");
     assert!(!hint.contains("servo run -r"), "{hint}");
+}
+
+/// What is piped in beside a task, read from `bytes`.
+fn piped(bytes: &[u8]) -> Result<Option<String>, Fail> {
+    read_piped(bytes, STILL_READING)
+}
+
+#[test]
+fn piped_input_follows_the_task_as_what_it_is() {
+    let input = piped(b"one\ntwo\n").expect("text").expect("some of it");
+    assert_eq!(
+        with_piped("review this", &input),
+        "review this\n\n<stdin>\none\ntwo\n</stdin>"
+    );
+}
+
+/// `</dev/null`, and a command that printed nothing, are the same as no pipe.
+#[test]
+fn empty_piped_input_adds_nothing() {
+    assert_eq!(piped(b"").expect("nothing"), None);
+    assert_eq!(piped(b" \n\n").expect("nothing"), None);
+}
+
+#[test]
+fn piped_input_that_is_not_text_or_is_too_large_is_refused_with_another_way_in() {
+    let most = vec![b'a'; LARGEST_INPUT];
+    assert_eq!(
+        piped(&most)
+            .expect("the limit itself")
+            .map(|text| text.len()),
+        Some(LARGEST_INPUT)
+    );
+    for (bytes, why) in [
+        (vec![b'a'; LARGEST_INPUT + 1], "over 1 MiB"),
+        (vec![0xff, 0xfe], "not text"),
+        (b"a\0b".to_vec(), "not text"),
+    ] {
+        let failure = piped(&bytes).expect_err("refused");
+        assert!(failure.message().contains(why), "{failure}");
+        assert!(failure.message().contains("--attach"), "{failure}");
+        assert!(failure.message().contains("a file"), "{failure}");
+    }
 }

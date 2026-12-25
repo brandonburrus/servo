@@ -52,6 +52,7 @@ If the failure is a flaky test, say so and change nothing.
 | `when_asked` | `wait` or `refuse`, for what is not allowed yet | `wait` |
 | `wait_for` | How long a question waits before it is refused, also while a surface is attached | `24h` |
 | `model`, `effort`, `agent`, `permissions` | As the flags of `servo run` | The owner's config |
+| `workflow`, `inputs` | A [workflow](#starting-a-workflow) to run in place of a task | None |
 | `limits` | See [limits](#limits) | See there |
 | `missed` | `once` or `skip`, for a time at which the machine was off or asleep | `once` |
 | `tell` | `always`, `problems`, or `never`. A question always tells | `problems` |
@@ -135,6 +136,36 @@ and text were left out because of who wrote them. `by: anyone` is refused where 
 | `new` | A new session. It gets the task, the item, and the last run's answer, up to 4 KiB |
 | `continue` | One session, made by the first run and kept. Each run is a message in it. `session: <id>` names one of the owner's instead |
 | `dispatch` | Servo decides for each item, as below |
+
+### Starting a workflow
+
+An automation can name a [workflow](workflows.md) (`F58`) and have no text below its settings:
+
+```markdown
+---
+description: Review each pull request that asks for me
+cwd: ~/servo
+on:
+  - github: { repo: brandonburrus/servo, event: review_requested }
+workflow: review-pull-request
+inputs: { url: "{{item.url}}" }
+---
+```
+
+- **Servo starts it, not a model**, so the [question at a start](workflows.md#when-the-model-starts-one) is not asked. The owner approved the automation, which names it.
+- **It is found as in a session in `cwd`**, and refused there when the project is not trusted or the workflow's files are not the trusted ones.
+- **What was approved is what runs.** The digest covers the workflow and every one that it uses, wherever they are, so a change turns the automation off as any other does. The
+  page shows the steps as an outline, the limits, and `wake`.
+- **`{{item.url}}` is a field of the item**, as text. It counts as coming from outside, as a step's result does. It can fill a text, a number, a `yes/no`, or a fixed choice, and never a
+  `file` or an `image`, because an item could then name any file of the owner's. The run fails when the item has no such field, and an automation that only a time starts has none.
+- **Only `goes_to: new`** goes with it, because another session can have a run of its own.
+- **Turning the automation on checks the workflow and its inputs.** A text below the settings is refused. `agent` and `model` are for the session that
+  gets the workflow's end, and not for its steps.
+- **Both limits hold**, the automation's and the workflow's. An `ask` step waits for the owner as any question does, by `when_asked` and `wait_for`. One that is
+  refused has failed.
+- **A run that cannot go on has failed**, once the session had its turn to repair it. It does not wait for the owner, because the run of the automation would end first.
+
+### Dispatch
 
 **Dispatch asks a small model one question.** It is given the item, the task, and the automation's
 last 20 sessions that still exist, each with a number, its title, state, age, and the first 500
@@ -365,7 +396,6 @@ clock that the test moves.
 ## Out of scope
 
 - **Webhooks**, parked by the owner. Checks and GitHub cover most of it by asking.
-- **Steps, branches, and automations that start each other.** That is [workflows](../ROADMAP.md)
-  (`F58`).
+- **Automations that start each other**, and steps and branches in one. An automation can [start a workflow](#starting-a-workflow), which has both.
 - **Running when the machine is off**, and more than one machine sharing automations.
-- **A session that wakes itself**, which stays [deferred](../ROADMAP.md#deferred).
+- **A session that wakes itself.** [Loops](../ROADMAP.md) (`F176`) are a proposal of their own.

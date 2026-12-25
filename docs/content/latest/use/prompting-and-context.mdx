@@ -46,6 +46,12 @@ the file if it passes the checks.
 Servo scans only a line you typed that does not start with `/` or `!`. Pasted
 text and the model's own messages never become mentions.
 
+## Speak instead of typing
+
+Press `Ctrl+T` to record, and again to stop. What you say appears in the prompt,
+and you send it when it reads right. The first time, Servo asks before it
+downloads the model that recognizes speech. See [Voice Input](/docs/use/voice/).
+
 ## Run a command yourself
 
 Start a line with `!` to run a shell command without the model:
@@ -107,6 +113,10 @@ it was and a warning says so.
 
 With neither variable set, Servo asks you to set one, such as `EDITOR=vi`, and
 start again.
+
+If you know vim, set `tui.editing_mode` to `"vim"` in `~/.servo/config.json` to
+edit the prompt with its commands. See
+[Vim editing](/reference/configuration/keybinds/#vim-editing).
 
 ## Copy a reply or start fresh
 

@@ -15,9 +15,9 @@ use std::time::Duration;
 use crossterm::event::Event as Input;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened, PromptAdornment,
-    Result, SessionControl, SessionHandle, SlashCommandEntry, StartupAnswer, StartupQuestion,
-    StartupStep, StatusContribution, TurnReason, Warning,
+    Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened,
+    PromptAdornment, Result, SessionControl, SessionHandle, SlashCommandEntry, StartupAnswer,
+    StartupQuestion, StartupStep, StatusContribution, TurnReason, Warning,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -69,6 +69,7 @@ pub(crate) struct Ready {
     commands: Option<Vec<Arc<SlashCommandEntry>>>,
     adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
     statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+    dictations: Option<Vec<Arc<dyn Dictation>>>,
     /// Whether the person declined what the start asked, and it goes on all the same.
     declined: bool,
 }
@@ -104,6 +105,9 @@ impl Ready {
         if let Some(statuses) = self.statuses {
             shared.replace_statuses(statuses);
         }
+        if let Some(dictations) = self.dictations {
+            shared.replace_dictations(dictations);
+        }
         app.blocks.extend(shared.take_since(0));
         shared.replace(app);
         // What was sent ahead of the answer was written for the project with its config.
@@ -132,13 +136,29 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
     app.keymap = Arc::new(keymap);
     app.set_theme(start.theme.clone());
     app.commands = start.presentation.commands;
+    app.edit_as(start.presentation.editing_mode);
     // Then a task that was named goes first.
     app.waiting.bar(match start.task {
         Some(_) => Ahead::Work(held::Work::Turn),
         None => Ahead::Answer(None),
     });
+    app.notice = start.notice.clone();
     // `--prompt` is a line sent before anything else could be typed, so it waits like one.
-    if let Some(line) = &start.prompt {
+    // It takes the attached files with it, as it would have typed behind them, but a
+    // command carries none, so they stay for the next line.
+    let command = start
+        .prompt
+        .as_deref()
+        .filter(|line| line.starts_with(['/', '!']));
+    if let Some(line) = command {
+        app.hold(line);
+    }
+    for file in &start.attachments {
+        app.input.attach(file.clone());
+    }
+    // They came with the start, so there is no line from before them to undo to.
+    app.input.start_over();
+    if let (Some(line), None) = (&start.prompt, command) {
         app.hold(line);
     }
     app
@@ -273,6 +293,7 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         | Action::InlineSkills { .. }
                         | Action::Shell(_)
                         | Action::Interrupt
+                        | Action::Dictate
                         | Action::Cancel
                         | Action::Resolve(..)
                         | Action::ResolveQuestion(..)
@@ -507,6 +528,9 @@ async fn prepare(
     ready.statuses = surfaces
         .and_then(|surfaces| surfaces.statuses(session))
         .or(answer.statuses);
+    ready.dictations = surfaces
+        .and_then(|surfaces| surfaces.dictations(session))
+        .or(answer.dictations);
     Ok(Some(Box::new(ready)))
 }
 
@@ -573,6 +597,7 @@ async fn read(
     app.commands = start.presentation.commands;
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
+    app.edit_as(start.presentation.editing_mode);
     app.effort = session.reasoning().effort;
     if let Ok(report) = session.permissions().await {
         app.permitted(&report);
@@ -588,6 +613,7 @@ async fn read(
         commands: None,
         adornments: None,
         statuses: None,
+        dictations: None,
         declined: false,
     })
 }

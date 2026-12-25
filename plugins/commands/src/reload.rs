@@ -77,6 +77,9 @@ fn install_surfaces(
     if let Some(statuses) = surfaces.statuses(session) {
         services.replace_statuses(statuses);
     }
+    if let Some(dictations) = surfaces.dictations(session) {
+        services.replace_dictations(dictations);
+    }
 }
 
 /// What the reload wanted said, as the warnings they are. They are bare text, so

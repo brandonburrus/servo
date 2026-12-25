@@ -3212,6 +3212,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.12.0",
         include_bytes!("../../tests/fixtures/logs/0.12.0.jsonl"),
     ),
+    (
+        "0.13.0",
+        include_bytes!("../../tests/fixtures/logs/0.13.0.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -4522,6 +4526,7 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
                 CommittedPayload::ToolFinished {
                     call_id: TestCallId::from(name.clone()),
                     shell_reset: false,
+                    shell: servo_agent_sdk::protocol::ShellRecord::default(),
                     cwd: None,
                     outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, "a".to_owned())
                         .with_exit_code(Some(0))
@@ -4840,6 +4845,7 @@ fn a_fork_settles_a_question_its_source_is_still_waiting_on() {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     };
     // Before the last turn's end, so a cut there copies it.
     let end = events

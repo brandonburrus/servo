@@ -1626,6 +1626,7 @@ async fn a_nonzero_exit_is_a_result() {
 #[test]
 fn a_result_is_the_header_and_the_output_under_it() {
     let bare = Outcome {
+        state: None,
         denials: Vec::new(),
         status: ExitStatus::new(Some(0), None),
         stopped: None,

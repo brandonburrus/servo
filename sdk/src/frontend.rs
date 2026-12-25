@@ -16,6 +16,8 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
+use crate::attachment::Attachment;
+use crate::dictation::Dictation;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
@@ -145,6 +147,10 @@ pub struct FrontendStart {
     /// The colours a surface draws in. User-only, so it is the same in every
     /// workspace and is read once, when the process starts.
     pub theme: Theme,
+    /// Files to put in the prompt field, for the person to send with a message.
+    pub attachments: Vec<Attachment>,
+    /// A line about this start that stays on screen for as long as the surface is open.
+    pub notice: Option<String>,
 }
 
 impl FrontendStart {
@@ -157,6 +163,8 @@ impl FrontendStart {
         with_prompt => prompt: Option<String>,
         with_presentation => presentation: Presentation,
         with_theme => theme: Theme,
+        with_attachments => attachments: Vec<Attachment>,
+        with_notice => notice: Option<String>,
     );
 }
 
@@ -208,6 +216,45 @@ impl SubmitWhileRunning {
 }
 
 impl fmt::Display for SubmitWhileRunning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// How keys edit the line in the prompt field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EditingMode {
+    /// A plain character is always text.
+    #[default]
+    Default,
+    /// Vim-style modes: a plain character is text in INSERT and a command in NORMAL.
+    Vim,
+}
+
+impl EditingMode {
+    /// Every mode.
+    pub const ALL: [Self; 2] = [Self::Default, Self::Vim];
+
+    /// The mode a config value names, or `None` when it names no mode.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == name)
+    }
+
+    /// The name config and an error message spell this mode with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Vim => "vim",
+        }
+    }
+}
+
+impl fmt::Display for EditingMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
@@ -604,6 +651,14 @@ pub trait Frontend: Send + Sync + 'static {
     /// row can ignore this.
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
         let _ = statuses;
+    }
+
+    /// Take the sources of spoken text the build registered, at most one.
+    ///
+    /// Called once, before [`run`](Frontend::run), alongside [`install`](Self::install).
+    /// A surface with no prompt field to write in can ignore this.
+    fn install_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        let _ = dictations;
     }
 
     /// Run until the surface closes, and report the exit status.
@@ -1307,6 +1362,22 @@ pub trait FrontendServices: Send + Sync {
     /// Replace the surface's live statuses after a reload or a session switch.
     fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
         let _ = statuses;
+    }
+
+    /// Replace the surface's source of spoken text after a reload or a session switch.
+    fn replace_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        let _ = dictations;
+    }
+
+    /// Start a recording into the prompt field once the command has returned, or stop
+    /// the one that is on, whatever the source's [`RecordMode`](crate::RecordMode): a
+    /// typed command has no key to hold.
+    ///
+    /// The default refuses, for a surface that cannot take spoken text.
+    fn dictate(&self) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this surface cannot take spoken text".to_owned(),
+        ))
     }
 
     /// Leave the frontend, as `/quit` does.

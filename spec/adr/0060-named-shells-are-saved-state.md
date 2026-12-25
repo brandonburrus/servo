@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0060: A named shell is saved state, not a process that stays alive"
 description: "Commands that name a shell run in fresh processes that hand their folder and exported variables to Servo, replacing the planned long-lived bash process and its reset after a timeout."
 tags: [spec, adr, execution, sandbox]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
 # ADR-0060: A named shell is saved state, not a process that stays alive
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Replaces**: decision `A3` in [Architecture](../ARCHITECTURE.md)
