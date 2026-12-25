@@ -235,6 +235,17 @@ async fn a_failed_review_goes_to_the_owner() {
     assert!(*failed && reason.contains("connection refused"), "{reason}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_review_that_never_ends_is_given_up_and_has_failed() {
+    let log = Log::default();
+    let (mut session, _) = auto(&["sleep 0"], vec![Says::Waits], false, &log);
+    let started = tokio::time::Instant::now();
+    run(&mut session).await;
+    assert!(started.elapsed() >= REVIEW_LIMIT);
+    assert_eq!(results(&log), [ReviewResult::Failed]);
+    assert!(log.started().is_empty());
+}
+
 #[tokio::test]
 async fn with_nobody_to_ask_a_run_ends_at_the_second_try_and_not_at_the_flag() {
     let log = Log::default();
