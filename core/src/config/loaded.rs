@@ -12,8 +12,9 @@ use servo_agent_sdk::EndpointSecrets;
 use super::extract::{self, Settings};
 use super::{
     Config, ConfigError, Layers, ModelCatalog, ModelRoles, PermissionsConfig, ProjectTrustGate,
-    PromptSetup, RuntimeSelection, SandboxSetup, Sources, TuiConfig, catalog_cache, env_model,
-    model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role, role_error,
+    PromptSetup, RuntimeSelection, SandboxSetup, SessionConfig, Sources, TuiConfig, catalog_cache,
+    env_model, model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role,
+    role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -407,6 +408,12 @@ impl LoadedConfig {
     #[must_use]
     pub fn tui(&self) -> TuiConfig {
         self.settings.tui.clone()
+    }
+
+    /// The settings of a session.
+    #[must_use]
+    pub fn session(&self) -> SessionConfig {
+        self.settings.session
     }
 
     fn catalog(&self) -> &ModelCatalog {
