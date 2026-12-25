@@ -123,7 +123,8 @@ pub use prompt::{
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
-    InteractionsFactory, MessagesFactory, ResponsesFactory, create_provider, resolve_key,
+    InteractionsFactory, MessagesFactory, Probe, ProbeAnswer, ProbeOutcome, ProbeReport,
+    ProbeSubject, ResponsesFactory, create_provider, model_list_is_public, resolve_key,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,

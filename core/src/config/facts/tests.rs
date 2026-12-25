@@ -8,6 +8,11 @@ use super::*;
 /// The facts about `p/m` when its endpoint lists `listed` and the catalog has the
 /// entry `cataloged`.
 fn settled(listed: Option<ListedModel>, cataloged: Value) -> KnownFacts {
+    probed(listed, Rejections::default(), cataloged)
+}
+
+/// [`settled`], when a probe found `rejections`.
+fn probed(listed: Option<ListedModel>, rejections: Rejections, cataloged: Value) -> KnownFacts {
     let dir = tempfile::tempdir().expect("a temp dir");
     let listings = ModelListings::under_home(&BTreeMap::from([(
         "SERVO_HOME".to_owned(),
@@ -24,6 +29,9 @@ fn settled(listed: Option<ListedModel>, cataloged: Value) -> KnownFacts {
         let listing = ModelListing::new(Some(vec![listed]), SystemTime::now());
         listings.save(&endpoint, &listing).expect("saves");
     }
+    listings
+        .save_rejections(&endpoint, "m", rejections)
+        .expect("saves");
     let catalog = json!({"p": {"models": {"m": cataloged}}}).to_string();
     let catalog = ModelCatalog::from_catalog(&catalog, 1).expect("a catalog");
     known(&catalog, &listings, "p", Some(&endpoint), "m")
@@ -114,4 +122,38 @@ fn one_yes_is_enough_for_a_schema_and_one_no_is_remembered() {
     let facts = settled(None, json!({"structured_output": false}));
     assert_eq!(facts.structured_output(), Some((false, Catalog)));
     assert_eq!(settled(None, json!({})).structured_output(), None);
+}
+
+#[test]
+fn a_probe_is_believed_over_the_catalog_and_the_endpoints_list_over_a_probe() {
+    let rejections = |efforts: &[&str]| Rejections {
+        efforts: levels(efforts),
+        params: vec![
+            "response_format".to_owned(),
+            "from a newer build".to_owned(),
+        ],
+    };
+    let cataloged = json!({
+        "reasoning_options": [{"type": "effort", "values": ["low", "high"]}],
+        "structured_output": true,
+    });
+    let facts = probed(None, rejections(&["high"]), cataloged.clone());
+    assert_eq!(facts.efforts, Some((levels(&["low"]), Catalog)));
+    assert_eq!(facts.rejected_efforts, levels(&["high"]));
+    assert_eq!(facts.structured_output(), Some((false, FactSource::Probe)));
+    assert_eq!(
+        facts.rejected_params,
+        BTreeSet::from([RequestParam::ResponseFormat])
+    );
+
+    let facts = probed(None, rejections(&["low", "high"]), cataloged.clone());
+    assert_eq!(facts.efforts, Some((Vec::new(), FactSource::Probe)));
+
+    let published = listed()
+        .with_efforts(Some(levels(&["high"])))
+        .with_structured_output(Some(true));
+    let facts = probed(Some(published), rejections(&["high"]), cataloged);
+    assert_eq!(facts.efforts, Some((levels(&["high"]), Listed)));
+    assert_eq!(facts.rejected_efforts, Vec::new());
+    assert_eq!(facts.structured_output(), Some((true, Listed)));
 }

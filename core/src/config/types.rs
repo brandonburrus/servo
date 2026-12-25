@@ -219,6 +219,9 @@ pub struct ReasoningProfile {
     /// Who listed `supported`, which may be a list of none. `None` is a model
     /// nobody lists levels for: any level is sent, because unknown is not refused.
     pub efforts_source: Option<FactSource>,
+    /// Levels the endpoint rejected when it was probed, which are not sent even when
+    /// nobody lists any. A declaration overrides them, so beside one this is empty.
+    pub rejected_efforts: Vec<ReasoningEffort>,
     /// Configured default for the model, if any.
     pub default: Option<ReasoningEffort>,
     /// The model's context window in tokens, when anything states it. There
@@ -318,16 +321,27 @@ impl ReasoningProfile {
         self.efforts_source.is_some() || !self.supported.is_empty()
     }
 
-    /// Whether `effort` may be sent: it is a listed level, or nothing lists any.
+    /// Whether `effort` may be sent: it is a listed level, or nothing lists any and
+    /// no probe found it rejected.
     #[must_use]
     pub fn supports(&self, effort: &ReasoningEffort) -> bool {
-        !self.knows_efforts() || self.supported.contains(effort)
+        if self.knows_efforts() {
+            self.supported.contains(effort)
+        } else {
+            !self.rejected_efforts.contains(effort)
+        }
     }
 
     /// Why an effort the model does not list is refused, as a sentence that leaves
     /// the way out to [`REASONING_CAPABILITIES_HINT`].
     #[must_use]
     pub fn refusal_problem(&self, provider: &str, model: &str, effort: &ReasoningEffort) -> String {
+        if self.rejected_efforts.contains(effort) {
+            return format!(
+                "provider {provider} model {model} rejected reasoning effort {effort} when it \
+                 was probed"
+            );
+        }
         if self.supported.is_empty() {
             return match self.efforts_source {
                 None | Some(FactSource::Declared) => format!(
@@ -1013,6 +1027,12 @@ impl Config {
     /// speaks of.
     #[must_use]
     pub fn structured_output(&self, model: &ResolvedModel) -> Option<bool> {
+        self.structured_output_source(model).map(|(takes, _)| takes)
+    }
+
+    /// [`structured_output`](Self::structured_output), with who says so.
+    #[must_use]
+    pub fn structured_output_source(&self, model: &ResolvedModel) -> Option<(bool, FactSource)> {
         let provider = self.providers.get(&model.provider);
         let declared = provider
             .and_then(|provider| provider.models.get(&model.id))
@@ -1022,11 +1042,13 @@ impl Config {
                 provider.and_then(|provider| provider.capabilities.request_params.as_ref())
             });
         match declared {
-            Some(declared) => Some(declared.contains(&RequestParam::ResponseFormat)),
+            Some(declared) => Some((
+                declared.contains(&RequestParam::ResponseFormat),
+                FactSource::Declared,
+            )),
             None => self
                 .known_facts(model, self.endpoint_of(&model.provider).as_ref())
-                .structured_output()
-                .map(|(takes, _)| takes),
+                .structured_output(),
         }
     }
 
@@ -1178,6 +1200,10 @@ impl Config {
         let declared_efforts = model_reasoning
             .and_then(|reasoning| reasoning.efforts.clone())
             .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.efforts.clone()));
+        let rejected_efforts = match declared_efforts {
+            Some(_) => Vec::new(),
+            None => facts.rejected_efforts,
+        };
         let (supported, efforts_source) = declared_efforts
             .map(|declared| (declared, FactSource::Declared))
             .or(facts.efforts)
@@ -1231,6 +1257,7 @@ impl Config {
         ReasoningProfile {
             supported,
             efforts_source,
+            rejected_efforts,
             default,
             context_window: window.map(|(window, _)| window),
             context_window_source: window.map(|(_, source)| source),

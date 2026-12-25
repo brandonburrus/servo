@@ -753,7 +753,12 @@ pub(super) fn redact_error_text(secrets: &EndpointSecrets, text: &str) -> String
 
 /// Redact every error string while keeping the variant, status, and pacing.
 pub(super) fn redact_error(error: Error, secrets: &EndpointSecrets) -> Error {
-    let clean = |text: &str| redact_error_text(secrets, text);
+    clean_error(error, |text| redact_error_text(secrets, text))
+}
+
+/// Replace every string of an error with what `clean` makes of it, while keeping the
+/// variant, status, and pacing.
+pub(super) fn clean_error(error: Error, clean: impl Fn(&str) -> String) -> Error {
     match error {
         Error::Connect(text) => Error::Connect(clean(&text)),
         Error::Timeout(text) => Error::Timeout(clean(&text)),

@@ -118,3 +118,23 @@ fn a_file_that_is_not_a_list_is_no_list() {
     .expect("writes");
     assert_eq!(*lists.read(&endpoint).expect("a list"), listing("one", 5));
 }
+
+#[test]
+fn what_a_probe_found_outlives_a_new_list_and_leaves_other_models_alone() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let lists = home(dir.path());
+    let endpoint = endpoint("https://h.test/v1", env_key("K"));
+    let rejected = |param: &str| Rejections {
+        efforts: Vec::new(),
+        params: vec![param.to_owned()],
+    };
+    for (model, param) in [("one", "seed"), ("two", "seed"), ("two", "tool_choice")] {
+        lists
+            .save_rejections(&endpoint, model, rejected(param))
+            .expect("saves");
+    }
+    lists.save(&endpoint, &listing("one", 1)).expect("saves");
+    assert_eq!(lists.rejections(&endpoint, "one"), rejected("seed"));
+    assert_eq!(lists.rejections(&endpoint, "two"), rejected("tool_choice"));
+    assert_eq!(lists.rejections(&endpoint, "three"), Rejections::default());
+}

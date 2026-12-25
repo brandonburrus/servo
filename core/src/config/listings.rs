@@ -1,10 +1,11 @@
-//! The model lists endpoints have published, as this machine last read them
-//! (ADR-0053).
+//! The model lists endpoints have published, as this machine last read them, and
+//! what endpoints rejected when the owner had them probed (ADR-0053).
 //!
 //! Each endpoint and key source has one file under the servo home, because two keys
 //! for one endpoint can be offered different models. The file never holds the key.
 //! Reading a list never contacts the endpoint, so an old one stands until the owner
-//! does something that asks for another.
+//! does something that asks for another. What a probe found is in a file beside the
+//! list, so that asking for a new list keeps it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{ListedModel, redacted_url};
+use servo_agent_sdk::{ListedModel, ReasoningEffort, redacted_url};
 
 use super::files::{self, FileStamp};
 use super::{Endpoint, KeySource};
@@ -34,7 +35,9 @@ pub struct ModelListing {
 }
 
 impl ModelListing {
-    pub(crate) fn new(models: Option<Vec<ListedModel>>, now: SystemTime) -> Self {
+    /// The answer an endpoint gave at `now`.
+    #[must_use]
+    pub fn new(models: Option<Vec<ListedModel>>, now: SystemTime) -> Self {
         Self {
             listed_at: seconds(now),
             models,
@@ -61,6 +64,23 @@ impl ModelListing {
             .checked_sub(self.listed_at)
             .is_none_or(|age| age >= MAX_AGE.as_secs())
     }
+}
+
+/// What an endpoint rejected for one model when it was probed. An acceptance is not
+/// here, because an endpoint can accept a field and ignore it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Rejections {
+    pub(crate) efforts: Vec<ReasoningEffort>,
+    /// Request parameters, by the token a config writes.
+    pub(crate) params: Vec<String>,
+}
+
+/// What an endpoint rejected, by model.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Probes {
+    models: BTreeMap<String, Rejections>,
 }
 
 fn seconds(at: SystemTime) -> u64 {
@@ -118,8 +138,47 @@ impl ModelListings {
         files::replace_cache(&path, &serde_json::to_vec(listing)?)
     }
 
+    /// What `endpoint` rejected for `model` when it was last probed.
+    pub(crate) fn rejections(&self, endpoint: &Endpoint, model: &str) -> Rejections {
+        self.probes(endpoint)
+            .models
+            .remove(model)
+            .unwrap_or_default()
+    }
+
+    /// Keep `rejections` as what the last probe of `model` found, and leave the
+    /// endpoint's other models as they are.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error that stopped it; what was found before is then left as it was.
+    pub(crate) fn save_rejections(
+        &self,
+        endpoint: &Endpoint,
+        model: &str,
+        rejections: Rejections,
+    ) -> std::io::Result<()> {
+        let Some(path) = self.probe_path(endpoint) else {
+            return Ok(());
+        };
+        let mut probes = self.probes(endpoint);
+        probes.models.insert(model.to_owned(), rejections);
+        files::replace_cache(&path, &serde_json::to_vec(&probes)?)
+    }
+
+    fn probes(&self, endpoint: &Endpoint) -> Probes {
+        self.probe_path(endpoint)
+            .and_then(|path| read_json(&path))
+            .unwrap_or_default()
+    }
+
     fn path(&self, endpoint: &Endpoint) -> Option<PathBuf> {
         Some(self.dir.as_ref()?.join(format!("{}.json", name(endpoint))))
+    }
+
+    fn probe_path(&self, endpoint: &Endpoint) -> Option<PathBuf> {
+        let file = format!("{}.probe.json", name(endpoint));
+        Some(self.dir.as_ref()?.join(file))
     }
 }
 

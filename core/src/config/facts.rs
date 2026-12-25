@@ -1,15 +1,15 @@
 //! What is known about a model that its config does not declare, settled from the
-//! endpoint's own list and the models.dev catalog (ADR-0053).
+//! endpoint's own list, what the endpoint rejected when the owner had it probed, and
+//! the models.dev catalog, in that order (ADR-0053).
 //!
-//! The two can disagree, and which one to believe depends on what is asked, so
-//! each value has its own rule here. A declaration is not looked at: whoever reads
+//! They can disagree, and which one to believe depends on what is asked, so each value has its own rule here. A declaration is not looked at: whoever reads
 //! a value lets one win.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use servo_agent_sdk::{ListedModel, ReasoningEcho, ReasoningEffort};
 
-use super::{Endpoint, FactSource, ModelCatalog, ModelListings, Part};
+use super::{Endpoint, FactSource, ModelCatalog, ModelListings, Part, Rejections, RequestParam};
 
 /// The settled facts about one model, each with the source it came from. What
 /// neither source states is unknown, which refuses nothing.
@@ -23,6 +23,11 @@ pub struct KnownFacts {
     /// The levels of the first source that says which the model takes. An empty
     /// list says that it takes none.
     pub efforts: Option<(Vec<ReasoningEffort>, FactSource)>,
+    /// The levels a probe found rejected, which are out of `efforts`. The endpoint's
+    /// own list is believed over a probe, so beside one this is empty.
+    pub rejected_efforts: Vec<ReasoningEffort>,
+    /// The request parameters a probe found rejected.
+    pub rejected_params: BTreeSet<RequestParam>,
     /// The kinds of input that every source which lists kinds leaves out.
     pub refused_parts: BTreeMap<Part, FactSource>,
     /// Who says that the model can be held to a JSON schema.
@@ -37,6 +42,38 @@ pub struct KnownFacts {
 }
 
 impl KnownFacts {
+    /// Take what a probe found rejected out of what the catalog says. What the
+    /// endpoint publishes stands.
+    fn without(mut self, rejections: Rejections) -> Self {
+        self.rejected_params = rejections
+            .params
+            .iter()
+            .filter_map(|param| RequestParam::parse(param))
+            .collect();
+        if self.rejected_params.contains(&RequestParam::ResponseFormat)
+            && self.takes_schema != Some(FactSource::Endpoint)
+        {
+            self.takes_schema = None;
+            self.refuses_schema = self
+                .refuses_schema
+                .filter(|source| *source == FactSource::Endpoint)
+                .or(Some(FactSource::Probe));
+        }
+        if matches!(self.efforts, Some((_, FactSource::Endpoint))) {
+            return self;
+        }
+        if let Some((levels, source)) = &mut self.efforts
+            && !levels.is_empty()
+        {
+            levels.retain(|level| !rejections.efforts.contains(level));
+            if levels.is_empty() {
+                *source = FactSource::Probe;
+            }
+        }
+        self.rejected_efforts = rejections.efforts;
+        self
+    }
+
     /// Whether the model can be held to a JSON schema, and who says so. One yes is
     /// enough.
     #[must_use]
@@ -50,6 +87,20 @@ impl KnownFacts {
 /// The facts about `model` of the provider named `provider`, served from
 /// `endpoint`.
 pub(super) fn known(
+    catalog: &ModelCatalog,
+    listings: &ModelListings,
+    provider: &str,
+    endpoint: Option<&Endpoint>,
+    model: &str,
+) -> KnownFacts {
+    let rejections = endpoint
+        .map(|endpoint| listings.rejections(endpoint, model))
+        .unwrap_or_default();
+    published(catalog, listings, provider, endpoint, model).without(rejections)
+}
+
+/// [`known`], leaving out what a probe found.
+pub(crate) fn published(
     catalog: &ModelCatalog,
     listings: &ModelListings,
     provider: &str,
@@ -112,6 +163,8 @@ pub(super) fn known(
         refuses_schema: says(false),
         tool_call: cataloged.tool_call,
         reasoning_field: cataloged.reasoning_field,
+        rejected_efforts: Vec::new(),
+        rejected_params: BTreeSet::new(),
     }
 }
 

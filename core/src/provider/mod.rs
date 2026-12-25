@@ -10,6 +10,7 @@ mod http;
 mod interactions;
 mod list;
 mod messages;
+mod probe;
 mod responses;
 
 use std::collections::BTreeMap;
@@ -29,6 +30,8 @@ use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
 pub use chat_completions::ChatCompletions;
+pub use list::model_list_is_public;
+pub use probe::{Probe, ProbeAnswer, ProbeOutcome, ProbeReport, ProbeSubject};
 
 /// The headers `api`'s encoder sets on every request, which config may
 /// therefore not set, and what to say when it tries. Only the built-ins answer
@@ -525,12 +528,26 @@ pub fn resolve_key(
     }
 }
 
+/// What endpoints call the reasoning level, in an error's `param` or its message.
+const EFFORT_FIELDS: &[&str] = &[
+    "effort",
+    "thinking_level",
+    "thinkinglevel",
+    "thinking level",
+];
+
 /// Whether the endpoint rejected the request for the reasoning level it asked for.
+pub(crate) fn rejects_effort(error: &Error) -> bool {
+    rejects_field(error, EFFORT_FIELDS)
+}
+
+/// Whether the endpoint rejected the request for a field with one of `names`, which
+/// are lower case.
 ///
 /// Every API answers with a status for an invalid request, and with the name of the
 /// field in the envelope or in the message. Anything that names neither is some
 /// other failure.
-pub(crate) fn rejects_effort(error: &Error) -> bool {
+fn rejects_field(error: &Error, names: &[&str]) -> bool {
     let Error::Status {
         status: 400 | 422,
         message,
@@ -540,20 +557,13 @@ pub(crate) fn rejects_effort(error: &Error) -> bool {
     else {
         return false;
     };
-    let names = |text: &str| {
+    let names_it = |text: &str| {
         let text = text.to_ascii_lowercase();
-        [
-            "effort",
-            "thinking_level",
-            "thinkinglevel",
-            "thinking level",
-        ]
-        .iter()
-        .any(|field| text.contains(field))
+        names.iter().any(|name| text.contains(name))
     };
     match api_error.as_ref().and_then(|error| error.param.as_deref()) {
-        Some(param) if !param.is_empty() => names(param),
-        _ => names(message),
+        Some(param) if !param.is_empty() => names_it(param),
+        _ => names_it(message),
     }
 }
 
@@ -767,7 +777,9 @@ impl ConfiguredProviders {
         let models = factory
             .list_models(&keyed, list::format_of(&endpoint.base_url))
             .await
-            .map_err(|error| http::redact_error(error, &secrets))?
+            // The built-in APIs have named the address and cut the endpoint's own
+            // links already, and doing that again would cut the address too.
+            .map_err(|error| http::clean_error(error, |text| secrets.scrub(text)))?
             .map(|models| list::kept(models, &secrets));
         let listing = ModelListing::new(models, SystemTime::now());
         let (listings, kept) = (self.config.listings.clone(), listing.clone());

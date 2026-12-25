@@ -39,7 +39,7 @@ const MAX_MODELS: usize = 20_000;
 const MIN_SECRET_CHARS: usize = 8;
 
 /// Every effort level a list can name, lowest first.
-const LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+pub(super) const LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// Whose list an API documents, which decides how it is asked for and read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +60,14 @@ pub(super) fn format_of(base_url: &str) -> ModelListFormat {
     } else {
         ModelListFormat::Api
     }
+}
+
+/// Whether the endpoint at `base_url` lists its models to anyone, so that an answer
+/// says nothing about the key.
+#[must_use]
+pub fn model_list_is_public(base_url: &str) -> bool {
+    format_of(base_url) == ModelListFormat::OpenRouter
+        || Url::parse(base_url).is_ok_and(|url| url.host_str() == Some("ai-gateway.vercel.sh"))
 }
 
 /// The models `endpoint` lists, or `None` when it has no list.
@@ -379,7 +387,7 @@ fn openrouter_facts(model: ListedModel, entry: &Value) -> ListedModel {
         }))
 }
 
-fn levels<'a>(names: impl Iterator<Item = &'a str>) -> Vec<ReasoningEffort> {
+pub(super) fn levels<'a>(names: impl Iterator<Item = &'a str>) -> Vec<ReasoningEffort> {
     let mut levels = Vec::new();
     for level in names.filter_map(published_level) {
         if !levels.contains(&level) {

@@ -1025,6 +1025,14 @@ pub(super) fn check_request_against_facts(
                 .and_then(|capabilities| capabilities.request_params.as_ref())
                 .or(provider.capabilities.request_params.as_ref());
             for knob in profile.request.configured() {
+                let schema = matches!(
+                    profile.request.response_format,
+                    Some(ResponseFormat::JsonSchema { .. })
+                );
+                // A probe asks for a schema, which says nothing about the other shapes.
+                let rejected = facts.rejected_params.contains(&knob)
+                    && (knob != RequestParam::ResponseFormat
+                        || (schema && facts.refuses_schema == Some(FactSource::Probe)));
                 let lacks = if knob.needs_tool_calling() {
                     (facts.tool_call == Some(false))
                         .then_some(("tool calling", FactSource::Catalog))
@@ -1033,6 +1041,7 @@ pub(super) fn check_request_against_facts(
                 {
                     facts
                         .refuses_schema
+                        .filter(|source| *source != FactSource::Probe)
                         .map(|source| ("structured output", source))
                 } else {
                     None
@@ -1042,7 +1051,8 @@ pub(super) fn check_request_against_facts(
                     && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
                     && facts.structured_output().is_none()
                     && has_catalog;
-                if (lacks.is_none() && !unstated) || declared.is_some_and(|set| set.contains(&knob))
+                if (lacks.is_none() && !unstated && !rejected)
+                    || declared.is_some_and(|set| set.contains(&knob))
                 {
                     continue;
                 }
@@ -1052,6 +1062,21 @@ pub(super) fn check_request_against_facts(
                 let path = ["providers", provider_name, "models", id, "request", token]
                     .map(str::to_owned)
                     .to_vec();
+                if rejected {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!(
+                            "{model}.request.{token} is set, but {provider_name}/{id} rejected \
+                             {token} when it was probed"
+                        ),
+                        format!(
+                            "remove {model}.request.{token}; or list it, with the model's other \
+                             request knobs, in {model}.capabilities.request_params, which \
+                             overrides the probe"
+                        ),
+                    ));
+                }
                 let Some((lacks, source)) = lacks else {
                     return Err(located(
                         origins,

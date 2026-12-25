@@ -70,7 +70,9 @@ pub use diagnose::{
 };
 pub use error::{ConfigError, ProjectTrustGate};
 pub use facts::KnownFacts;
+pub(crate) use facts::published;
 pub use keys::{display as key_text, parse_value};
+pub(crate) use listings::Rejections;
 pub use listings::{ModelListing, ModelListings};
 pub use loaded::LoadedConfig;
 pub use model::ResolvedModel;
