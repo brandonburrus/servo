@@ -230,6 +230,7 @@ impl Desk {
                     allow_blank: false,
                 });
                 desk.shows("Which port?").await;
+                desk.shared.app().read_the_box();
                 desk.sends("8080");
             }
             Call::Permission => {
@@ -253,6 +254,7 @@ impl Desk {
                     .await;
                 desk.press(KeyCode::Esc);
                 desk.shows("Stop background jobs?").await;
+                desk.shared.app().read_the_box();
                 desk.press(KeyCode::Enter);
             }
             Call::Command => desk.sends("/work"),

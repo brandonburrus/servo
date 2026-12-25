@@ -869,8 +869,23 @@ const FILES_FRESH: Duration = Duration::from_secs(5);
 /// says, not the reader, so a key already on its way must not approve anything.
 pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 
-/// Since when a box has been one that a key can mark or answer: the one rule for the
-/// question about trust, an approval, and the question before leaving.
+/// What has the keyboard: the first of these that is up. One that another is in front of
+/// is off the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Front {
+    Startup,
+    Approval,
+    Leaving,
+    Permission,
+    Question,
+    Agents,
+    ForceStop,
+    Aside,
+    Prompt,
+}
+
+/// Since when a box has been one that a key can mark or answer: the one rule for
+/// everything that comes up and takes a key.
 ///
 /// Keys are read in the order they were typed, but not always as they are typed: none is
 /// until the terminal has answered what it was asked. So when a key is read says nothing of
@@ -1170,6 +1185,7 @@ pub(crate) struct Question {
     pub(crate) selected: Vec<bool>,
     /// Whether the person just tried to submit without an answer.
     pub(crate) blank: bool,
+    standing: Standing,
 }
 
 impl Question {
@@ -1195,6 +1211,7 @@ impl Question {
             pick: 0,
             selected,
             blank: false,
+            standing: Standing::default(),
         }
     }
 
@@ -1395,9 +1412,9 @@ pub(crate) struct App {
     /// Whether the pop-up asking to force-stop them is open.
     /// It is modal: it takes every key, so Ctrl+C closes it and interrupts nothing.
     pub(crate) force_stop: bool,
-    /// Whether the last draw actually showed the force-stop question, so Enter
-    /// cannot confirm a prompt the reader has not seen.
-    pub(crate) force_stop_shown: bool,
+    /// Since when `Enter` can confirm it. A terminal too small to show it never starts
+    /// this.
+    force_stop_standing: Standing,
     /// Where the box that took the field's place started on the last draw.
     answer_top: Option<u16>,
 }
@@ -1527,7 +1544,7 @@ impl App {
             ticks: 0,
             adornment_ticks: 0,
             force_stop: false,
-            force_stop_shown: false,
+            force_stop_standing: Standing::default(),
             answer_top: None,
         }
     }
@@ -1539,9 +1556,7 @@ impl App {
         let mut changed = self.background_jobs != count;
         self.background_jobs = count;
         if count == 0 {
-            changed |= self.force_stop || self.force_stop_shown;
-            self.force_stop = false;
-            self.force_stop_shown = false;
+            changed |= std::mem::take(&mut self.force_stop);
         }
         changed
     }
@@ -1654,7 +1669,7 @@ impl App {
             return None;
         }
         let Some(action) = self.keymap.startup(key) else {
-            self.write_under_startup(key);
+            self.write_beneath(key);
             return None;
         };
         match action {
@@ -1671,9 +1686,9 @@ impl App {
         None
     }
 
-    /// Edit the line under the startup question, and only that: a key that would send the
-    /// line, or act on what the question covers, does nothing.
-    fn write_under_startup(&mut self, key: &KeyEvent) {
+    /// Edit the line under a box, and only that: a key that would send the line, or act on
+    /// what the box covers, does nothing.
+    fn write_beneath(&mut self, key: &KeyEvent) {
         match self.keymap.focus(key) {
             None => self.type_key(key),
             Some(
@@ -1856,39 +1871,83 @@ impl App {
             self.frozen_high = settled.high;
             self.unseen = settled.unseen;
         }
-        self.force_stop_shown = self.force_stop && settled.force_stop_shown;
         if let Some(screen) = &mut self.agents {
             screen.settle();
         }
-        // A box another covers is off the screen, and stands anew once it is back.
-        let covered = self.startup.is_some() || self.approval.is_some();
-        if covered && let Some(leaving) = &mut self.leaving {
-            leaving.standing = Standing::default();
-        }
-        if covered || self.leaving.is_some() {
-            self.stand_permission();
-        }
-        if let Some(standing) = self.standing() {
-            standing.drawn();
+        // A box that this frame did not show stands anew once one does.
+        let front = self.front();
+        let shown = front != Front::ForceStop || settled.force_stop_shown;
+        for (each, standing) in self.standings() {
+            match each == front && shown {
+                true => standing.drawn(),
+                false => *standing = Standing::default(),
+            }
         }
         self.answer_top = settled.answer_top;
         self.dirty = self.blocks.len();
         self.touched.clear();
     }
 
-    /// The [`Standing`] of the box on top, as the view picks it, when one is up.
-    fn standing(&mut self) -> Option<&mut Standing> {
-        if self.startup.is_some() {
-            Some(&mut self.startup_standing)
-        } else if self.approval.is_some() {
-            self.approval
-                .as_mut()
-                .map(|approval| &mut approval.standing)
-        } else if self.leaving.is_some() {
-            self.leaving.as_mut().map(|leaving| &mut leaving.standing)
-        } else {
-            self.permissions.front_mut().map(|ask| &mut ask.standing)
+    /// What has the keyboard, which is what the view draws in front.
+    fn front(&self) -> Front {
+        match () {
+            () if self.startup.is_some() => Front::Startup,
+            () if self.approval.is_some() => Front::Approval,
+            () if self.leaving.is_some() => Front::Leaving,
+            () if !self.permissions.is_empty() => Front::Permission,
+            () if self.question.is_some() => Front::Question,
+            () if self.agents.is_some() => Front::Agents,
+            () if self.force_stop => Front::ForceStop,
+            () if self.aside.is_some() => Front::Aside,
+            () => Front::Prompt,
         }
+    }
+
+    /// The [`Standing`] of every box that is up and waits to be read.
+    fn standings(&mut self) -> impl Iterator<Item = (Front, &mut Standing)> {
+        let Conversation {
+            approval,
+            permissions,
+            question,
+            ..
+        } = &mut self.conversation;
+        let startup = self.startup.is_some().then_some(&mut self.startup_standing);
+        let force_stop = self.force_stop.then_some(&mut self.force_stop_standing);
+        [
+            (Front::Startup, startup),
+            (
+                Front::Approval,
+                approval.as_mut().map(|open| &mut open.standing),
+            ),
+            (
+                Front::Leaving,
+                self.leaving.as_mut().map(|open| &mut open.standing),
+            ),
+            (
+                Front::Permission,
+                permissions.front_mut().map(|open| &mut open.standing),
+            ),
+            (
+                Front::Question,
+                question.as_mut().map(|open| &mut open.standing),
+            ),
+            (Front::ForceStop, force_stop),
+        ]
+        .into_iter()
+        .filter_map(|(front, standing)| standing.map(|standing| (front, standing)))
+    }
+
+    /// The [`Standing`] of what is in front, when that is something that waits to be read.
+    fn standing(&mut self) -> Option<&mut Standing> {
+        let front = self.front();
+        self.standings()
+            .find_map(|(each, standing)| (each == front).then_some(standing))
+    }
+
+    /// Whether an owner question took the keyboard from the prompt, so that what was typed
+    /// before it was there is the line's.
+    fn covers_the_prompt(&self) -> bool {
+        self.agents.is_none() && !self.force_stop && self.aside.is_none()
     }
 
     /// Nothing waits to be read, so what is read from now on was typed at what is on
@@ -1966,11 +2025,11 @@ impl App {
     /// A box in the field's place takes it only over its own rows, since the
     /// transcript above is what a person reads to answer it. The wheel never moves
     /// the choice of an approval or a permission question: a scroll nobody meant
-    /// must not change what `Enter` grants.
+    /// must not change what `Enter` grants. Nor does it move a box nobody has seen.
     fn wheel_box(&mut self, row: u16, down: bool) -> Option<bool> {
         let over_answer = self.answer_top.is_some_and(|top| row >= top);
         if let Some(approval) = &self.approval {
-            let scrolls = over_answer && approval.max_scroll() > 0;
+            let scrolls = over_answer && approval.max_scroll() > 0 && approval.standing.seen();
             return scrolls.then(|| {
                 let before = approval.scroll();
                 approval.scroll_by(if down { 1 } else { -1 } * WHEEL as isize);
@@ -1981,10 +2040,12 @@ impl App {
             return over_answer.then(|| leaving.wheel(down));
         }
         if let Some(ask) = self.permissions.front() {
-            return over_answer.then(|| ask.wheel(down, WHEEL)).flatten();
+            let read = over_answer && ask.standing.seen();
+            return read.then(|| ask.wheel(down, WHEEL)).flatten();
         }
         if let Some(question) = &mut self.question {
-            return over_answer.then(|| question.wheel(down)).flatten();
+            let read = over_answer && question.standing.seen();
+            return read.then(|| question.wheel(down)).flatten();
         }
         self.aside
             .as_mut()
@@ -2002,7 +2063,6 @@ impl App {
         // it would take the next `Enter` as its own.
         if !self.permissions.is_empty() {
             self.force_stop = false;
-            self.force_stop_shown = false;
         }
         if let Some((work, ending)) = self.conversation.ended.take() {
             self.ended(work, ending);
@@ -2073,8 +2133,9 @@ impl App {
     /// While the approval box is up it takes the field's place and its keys, and a
     /// paste is not an answer to it: it is dropped as the typing it stands for is,
     /// rather than landing in a field nobody can see. An owner question takes the
-    /// paste as its answer's draft; a floated answer alone is modal in the same way
-    /// as approval, and a paste is no more a key it answers to than a letter is.
+    /// paste as its answer's draft, once it was on screen to be pasted at; a floated
+    /// answer alone is modal in the same way as approval, and a paste is no more a key it
+    /// answers to than a letter is.
     pub(crate) fn paste(&mut self, text: &str) {
         if self.approval.is_some() || self.leaving.is_some() {
             return;
@@ -2082,7 +2143,11 @@ impl App {
         if !self.permissions.is_empty() {
             self.permission_paste(text);
         } else if let Some(question) = &mut self.question {
-            if question.is_choice() {
+            if !question.standing.seen() {
+                if self.covers_the_prompt() {
+                    self.input.paste(text);
+                }
+            } else if question.is_choice() {
                 if question.context_focused {
                     question.context.paste(text);
                 }
@@ -2761,9 +2826,11 @@ impl App {
         // top is the one that answers, and what it does not take is dropped rather than
         // passed to the view behind it.
         if let Some(approval) = &self.approval {
+            // The end of the command counts as read once the box is paged there, so only by
+            // a key that was typed at the box.
             let scrolls_box = match keymap.approval(&key) {
                 Some(KeyAction::ApprovalPageUp | KeyAction::ApprovalPageDown) => {
-                    approval.max_scroll() > 0
+                    approval.max_scroll() > 0 && approval.standing.seen()
                 }
                 _ => true,
             };
@@ -2809,16 +2876,14 @@ impl App {
         if self.force_stop {
             let action = keymap.force_stop(&key);
             return match action {
-                Some(KeyAction::ForceStopConfirm) if self.force_stop_shown => {
+                Some(KeyAction::ForceStopConfirm) if self.force_stop_standing.settled() => {
                     self.force_stop = false;
-                    self.force_stop_shown = false;
                     Action::ForceStop
                 }
-                // A question that has not been drawn cannot be confirmed.
+                // Ending the jobs has to be meant.
                 Some(KeyAction::ForceStopConfirm) => Action::None,
                 _ => {
                     self.force_stop = false;
-                    self.force_stop_shown = false;
                     Action::None
                 }
             };
@@ -2834,7 +2899,22 @@ impl App {
 
     /// A key while an owner question is on screen. The answer is its own field,
     /// so none of the prompt's commands, mentions, or history are reached from it.
+    ///
+    /// A key typed before the question was there goes on in the line it was typed at, but
+    /// for one that refuses or interrupts, which need not wait to be meant.
     fn question_key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        let standing = self.question.as_ref().map(|question| &question.standing);
+        let settled = standing.is_some_and(Standing::settled);
+        let refuses = matches!(
+            keymap.question(key),
+            Some(KeyAction::QuestionDecline | KeyAction::Cancel | KeyAction::Interrupt)
+        );
+        if !refuses && !standing.is_some_and(Standing::seen) {
+            if self.covers_the_prompt() {
+                self.write_beneath(key);
+            }
+            return Action::None;
+        }
         let choice = self.question.as_ref().is_some_and(Question::is_choice);
         let context = self
             .question
@@ -2867,7 +2947,10 @@ impl App {
                 }
                 Action::None
             }
-            Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => self.submit_question(),
+            Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => match settled {
+                true => self.submit_question(),
+                false => Action::None,
+            },
             Some(KeyAction::QuestionDecline | KeyAction::Cancel) => self.decline_question(),
             Some(KeyAction::Interrupt) => {
                 if self.status.busy() {
@@ -3297,7 +3380,7 @@ impl App {
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),
             KeyAction::Cancel if self.background_jobs > 0 => {
                 self.force_stop = true;
-                self.force_stop_shown = false;
+                self.force_stop_standing = Standing::default();
             }
             KeyAction::Cancel => self.collapse(),
             KeyAction::ToggleOutput => self.toggle_output(),

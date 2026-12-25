@@ -57,10 +57,11 @@ gotcha there unless it spans files.
   that order and must agree, and any of the four hides the `/agents` screen. Every path
   that takes a box down restarts the wait of the next one (`stand_permission`,
   `stand_leaving`), or the `Enter` that closed one box answers the next.
-- **A box takes nothing typed before it was on screen** but what refuses it: the
-  trust question, the approval, the question about leaving and a permission question
-  all go by `Standing`, which `App::settle` and `App::caught_up` drive. A new box that
-  a key can accept joins them. No held line is sent while a permission question is up.
+- **A box takes nothing typed before it was on screen** but what refuses it. Each goes
+  by its `Standing`, which `App::settle` and `App::caught_up` drive: `seen` for a key
+  that moves or edits, `settled` for one that grants, answers or ends something. A new
+  box that a key can accept joins `App::standings` and gets a place in `Front`. No held
+  line is sent while a permission question is up.
 - **A permission question always gets an answer.** Its box is gone before "always"
   is written to the config, so that task (`frontend/permission.rs`) answers even
   when the write fails: a question left open with no box holds its call for good.
