@@ -2741,6 +2741,28 @@ fn a_steered_message_does_not_clear_a_line_another_turn_took() {
     assert_eq!(user_blocks(&app), ["something else"]);
 }
 
+/// The person can quit before the session answers, and the line is not lost with that.
+#[test]
+fn a_steered_line_is_recalled_from_when_it_is_sent_and_only_once() {
+    let mut app = app();
+    started_turn(&mut app, "t1");
+    let steered = app.handing("use tabs");
+    assert_eq!(app.history.entries(), ["use tabs"]);
+
+    app.sent(&"then the tests".into());
+    app.delivered(steered, &Delivery::Steered(turn_id("t1")));
+    assert_eq!(app.history.entries(), ["use tabs", "then the tests"]);
+
+    let refused = app.handing("and the docs");
+    let refused = app.queue.taken_back(refused).into_iter().collect();
+    app.come_back_together(refused, ERROR_ABOVE);
+    assert_eq!(app.input.text(), "and the docs");
+    assert_eq!(
+        app.history.entries(),
+        ["use tabs", "then the tests", "and the docs"]
+    );
+}
+
 #[test]
 fn a_refused_steered_line_leaves_the_dock_and_keeps_the_one_behind_it() {
     let mut app = app();

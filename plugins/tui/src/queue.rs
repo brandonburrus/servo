@@ -313,16 +313,12 @@ impl Queue {
     }
 
     /// The session took the line of `ticket` for the turn that `delivery` names, which has
-    /// `begun` or not. Answers what was typed.
-    pub(crate) fn answered(
-        &mut self,
-        ticket: Ticket,
-        delivery: &Delivery,
-        begun: bool,
-    ) -> Option<String> {
-        let at = self.sent.iter().position(|sent| sent.ticket == ticket)?;
+    /// `begun` or not.
+    pub(crate) fn answered(&mut self, ticket: Ticket, delivery: &Delivery, begun: bool) {
+        let Some(at) = self.sent.iter().position(|sent| sent.ticket == ticket) else {
+            return;
+        };
         let sent = &mut self.sent[at];
-        let typed = sent.line.draft.text.clone();
         if let Some(id) = sent.unsent.take() {
             self.unsent.retain(|left| left.input.id != id);
         }
@@ -331,7 +327,7 @@ impl Queue {
             Delivery::Queued(turn) => (turn, false),
             _ => {
                 self.sent.remove(at);
-                return Some(typed);
+                return;
             }
         };
         let taken_for_it = sent.hidden == Some(Hidden::As(turn.clone()));
@@ -347,7 +343,6 @@ impl Queue {
         if taken_for_it || listed.is_some() || (begun && !steering) {
             self.takes(at, turn.clone());
         }
-        Some(typed)
     }
 
     /// Take back the line of `ticket`, which the session did not take.

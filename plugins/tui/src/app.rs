@@ -2417,13 +2417,14 @@ impl App {
     /// The line read last, which says `line`, goes to the running turn. The ticket is for its
     /// answer.
     pub(crate) fn handing(&mut self, line: &str) -> Ticket {
+        self.history.push(line).ok();
         let line = self.typed(line);
         self.sending = None;
         self.queue.steered(line)
     }
 
     /// The session took the line of `ticket` for the turn that `delivery` names.
-    pub(crate) fn answered(&mut self, ticket: Ticket, delivery: &Delivery) -> Option<String> {
+    pub(crate) fn answered(&mut self, ticket: Ticket, delivery: &Delivery) {
         let (Delivery::Steered(turn) | Delivery::Queued(turn)) = delivery else {
             return self.queue.answered(ticket, delivery, false);
         };
@@ -2432,7 +2433,7 @@ impl App {
             .turns()
             .iter()
             .any(|begun| begun.turn_id == *turn);
-        self.queue.answered(ticket, delivery, begun)
+        self.queue.answered(ticket, delivery, begun);
     }
 
     /// Book a line `steer` was handed where the session says it went.
@@ -2442,9 +2443,7 @@ impl App {
     /// cannot take a line, and the session queues it instead.
     pub(crate) fn delivered(&mut self, ticket: Ticket, delivery: &Delivery) {
         self.put_startup_warnings_away();
-        if let Some(line) = self.answered(ticket, delivery) {
-            self.history.push(&line).ok();
-        }
+        self.answered(ticket, delivery);
         if !matches!(delivery, Delivery::Steered(_)) {
             self.awaits_a_turn();
         }
