@@ -10,9 +10,14 @@ each surface does is in `spec/tech/surfaces.md`.
 - **Verbs are one table.** Declare a new CLI verb first in `src/verbs.rs`, as one
   `Verb` with every column: name, aliases, page topic and text, parser, agent
   access, needs (trust policy, plugin set, async runtime, writes user config),
-  and the plugin it fronts. Parsing, `servo help`, the sub-command hints, the
-  agent gate, and the `-c` refusal all read that table, so keep no second list of
-  verbs. The verb's parser and page stay in `src/args.rs`.
+  the plugin it fronts, and the words and flags it takes. Parsing, `servo help`,
+  the sub-command hints, the agent gate, the `-c` refusal, and shell completions
+  all read that table, so keep no second list of verbs. The verb's parser and page
+  stay in `src/args.rs`.
+- **Shell completions read the `takes` column.** A flag added to a parser goes there
+  as well, with what its value names. The tests in `src/completions/tests.rs` run
+  every flag past every parser and fail when the two differ. Its description comes
+  from the first statement of its row on the help page.
 - **Alias families.** A verb that lists carries `ls` and `list`; one that removes a
   stored item carries `rm`, `remove`, and `delete`. Its help row and page name each
   alias. The tests in `src/verbs/tests.rs` fail otherwise, and want a sample

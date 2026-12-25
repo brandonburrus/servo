@@ -980,7 +980,7 @@ fn a_childs_prompt_lists_only_the_commands_it_was_given() {
     let index = prepared.plugins.index_for(false);
     let (given, withheld) = (&index[0].name, &index[1].name);
 
-    let narrowed = prepared.child_prompt("/work", std::slice::from_ref(given), None, &[]);
+    let narrowed = prepared.child_prompt("/work", std::slice::from_ref(given), false, None, &[]);
     assert!(
         narrowed.text().contains(&format!("- {given}:")),
         "{}",
@@ -993,13 +993,13 @@ fn a_childs_prompt_lists_only_the_commands_it_was_given() {
     );
     assert!(
         !prepared
-            .child_prompt("/work", &["ask-user".to_owned()], None, &[])
+            .child_prompt("/work", &["ask-user".to_owned()], false, None, &[])
             .text()
             .contains("- ask-user:"),
         "an owner-only command is advertised to a child"
     );
 
-    let nothing = prepared.child_prompt("/work", &[], None, &[]);
+    let nothing = prepared.child_prompt("/work", &[], false, None, &[]);
     assert!(
         !nothing.text().contains(&format!("- {given}:")),
         "{}",
@@ -1012,8 +1012,9 @@ fn a_childs_prompt_lists_only_the_commands_it_was_given() {
 #[test]
 fn a_child_named_a_base_prompt_runs_on_that_instead_of_the_registered_one() {
     let (_dir, prepared) = configured(&[]);
-    let chosen = prepared.child_prompt("/work", &[], Some("be brief and never explain"), &[]);
-    let registered = prepared.child_prompt("/work", &[], None, &[]);
+    let chosen =
+        prepared.child_prompt("/work", &[], false, Some("be brief and never explain"), &[]);
+    let registered = prepared.child_prompt("/work", &[], false, None, &[]);
     assert!(chosen.text().contains("be brief and never explain"));
     assert!(!registered.text().contains("be brief and never explain"));
     assert_ne!(chosen.text(), registered.text());
@@ -1198,7 +1199,7 @@ fn a_base_over_its_own_budget_is_reported_even_when_the_prompt_fits() {
         r#"{"budgets": {"system_prompt_warn_limit": 100000}}"#,
     )]);
     let long = "spend it on the task at hand. ".repeat(200);
-    let prompt = prepared.child_prompt("/work", &[], Some(&long), &[]);
+    let prompt = prepared.child_prompt("/work", &[], false, Some(&long), &[]);
     assert!(
         prompt.base_tokens() > servo_agent_core::BASE_PROMPT_MAX_TOKENS,
         "the base chosen for the test is not over the budget"
@@ -1494,6 +1495,7 @@ fn ask_user_is_visible_only_when_the_surface_can_ask_the_owner() {
             .iter()
             .map(|registered| registered.spec().name.clone())
             .collect::<Vec<_>>(),
+        false,
         None,
         &[],
     );

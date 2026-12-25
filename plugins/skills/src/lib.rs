@@ -52,6 +52,15 @@ pub fn skill_command(config: &PluginConfig, audience: Audience) -> Result<Arc<dy
     Ok(Arc::new(SkillCommand::new(catalog, audience, Form::Cli)))
 }
 
+/// The name and description of every skill a person can load, in the order of a listing.
+pub fn skills(config: &PluginConfig) -> Result<Vec<(String, String)>> {
+    let catalog = discover(&Dirs::resolve(config)?);
+    let described = catalog.skills.into_iter();
+    Ok(described
+        .map(|skill| (skill.name, skill.description))
+        .collect())
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Skills;
 

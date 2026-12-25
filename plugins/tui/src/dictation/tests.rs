@@ -1,5 +1,5 @@
 use crossterm::event::{KeyModifiers, ModifierKeyCode};
-use servo_agent_sdk::Warning;
+use servo_agent_sdk::{EditingMode, Warning};
 
 use super::*;
 use crate::app::Status;
@@ -267,4 +267,54 @@ fn the_sign_says_the_microphone_is_on_only_while_it_is() {
     );
     app.dictated(None);
     assert_eq!(app.dictation_sign(), None);
+}
+
+/// An app with vim editing on, in NORMAL on the last character of `line`.
+fn in_normal(line: &str) -> App {
+    let mut app = app();
+    app.edit_as(EditingMode::Vim);
+    app.input.insert(line);
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.input.normal(), Some(true));
+    app
+}
+
+#[test]
+fn from_normal_a_recording_goes_on_after_the_cursor_in_insert_and_is_one_step() {
+    let mut app = in_normal("Rename it");
+    app.begin_dictation(None);
+    assert_eq!(app.input.normal(), Some(false));
+    hears(&mut app, "then");
+    settles(&mut app, "then test");
+    app.dictated(None);
+    assert_eq!(app.input.text(), "Rename it then test");
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('u'));
+    assert_eq!(app.input.text(), "Rename it");
+}
+
+#[test]
+fn escape_takes_out_what_was_said_before_it_leaves_insert() {
+    let mut app = in_normal("Rename it");
+    app.begin_dictation(None);
+    hears(&mut app, "then");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.input.text(), "Rename it");
+    assert_eq!(app.input.normal(), Some(false));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.input.normal(), Some(true));
+}
+
+#[test]
+fn words_that_settle_in_normal_leave_the_cursor_on_a_character() {
+    let mut app = in_normal("Rename it");
+    app.begin_dictation(None);
+    hears(&mut app, "then");
+    app.key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::CONTROL));
+    assert!(!listening(&app));
+    assert_eq!(app.input.normal(), Some(true));
+    settles(&mut app, "then test");
+    app.dictated(None);
+    assert_eq!(app.input.text(), "Rename it then test");
+    assert_eq!(app.input.cursor(), app.input.text().len() - 1);
 }

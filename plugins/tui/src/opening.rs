@@ -136,13 +136,29 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
     app.keymap = Arc::new(keymap);
     app.set_theme(start.theme.clone());
     app.commands = start.presentation.commands;
+    app.edit_as(start.presentation.editing_mode);
     // Then a task that was named goes first.
     app.waiting.bar(match start.task {
         Some(_) => Ahead::Work(held::Work::Turn),
         None => Ahead::Answer(None),
     });
+    app.notice = start.notice.clone();
     // `--prompt` is a line sent before anything else could be typed, so it waits like one.
-    if let Some(line) = &start.prompt {
+    // It takes the attached files with it, as it would have typed behind them, but a
+    // command carries none, so they stay for the next line.
+    let command = start
+        .prompt
+        .as_deref()
+        .filter(|line| line.starts_with(['/', '!']));
+    if let Some(line) = command {
+        app.hold(line);
+    }
+    for file in &start.attachments {
+        app.input.attach(file.clone());
+    }
+    // They came with the start, so there is no line from before them to undo to.
+    app.input.start_over();
+    if let (Some(line), None) = (&start.prompt, command) {
         app.hold(line);
     }
     app
@@ -581,6 +597,7 @@ async fn read(
     app.commands = start.presentation.commands;
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
+    app.edit_as(start.presentation.editing_mode);
     app.effort = session.reasoning().effort;
     if let Ok(report) = session.permissions().await {
         app.permitted(&report);

@@ -172,6 +172,11 @@ environment, and the shim sends it back:
 A job's token also settles what the line that started the job was allowed. A job the owner refused
 once is not asked for again, because a turn can be interrupted and a job would go on asking.
 
+**Planned: a command that asks unless an entry allows it** (`F58`). `workflow start` says so by itself, and then the question comes in every
+mode, after row 4 of the table and before the rows that let it run. It is asked when the command is invoked and never settled with the line, because the line may
+write the workflow first. It does not count as an entry, so in the mode `all` lines are still not read. An `allow` entry or an answer settles it, and a project cannot allow it.
+`/permissions` lists it among the entries as built in. The question shows [the workflow](workflows.md#when-the-model-starts-one) in place of the line.
+
 **Planned: a command that only the model's own line can use** (`F164`, `F166`). `browser`, and `job start`
 with `--port`, reach further than the sandbox that a script runs in, so a script must not be able to use
 them. Such a command says so (`Command::model_only`), and then:
@@ -459,7 +464,7 @@ A hook that fails leaves the question to the owner.
 
 | Event | Holds |
 |---|---|
-| `permission.requested` | The line, each command and file that raised the question with the rule or mode behind it, why a line could not be read, whether it already ran once, and the agent that asks |
+| `permission.requested` | The line, each command and file that raised the question with the rule or mode behind it, why a line could not be read, whether it already ran once, the agent that asks, and the [named shell](named-shells.md) it runs in |
 | `permission.resolved` | The answer, who gave it, and the owner's reason |
 | `permission.remembered`, `permission.forgotten` | A glob or path, in the top session's log |
 | `permission.mode_changed` | The mode the owner chose |

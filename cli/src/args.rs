@@ -10,16 +10,17 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lexopt::prelude::*;
-use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride};
+use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride, chosen_title};
 use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
-use servo_agent_sdk::{CommandLevel, ReasoningEffort, SpendLimits};
+use servo_agent_sdk::{CommandGlob, CommandLevel, ReasoningEffort, SpendLimits};
 
 use crate::answer::SchemaSource;
+use crate::completions::Shell;
 use crate::style;
 use crate::verbs;
 
@@ -68,6 +69,7 @@ pub(crate) enum Command {
     Docs(DocsArgs),
     Config(ConfigArgs),
     VoiceRm,
+    Completions(CompletionsArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
     /// `-V`, `--version`: where this build came from.
@@ -92,6 +94,9 @@ impl Invocation {
     pub(crate) fn needs(&self) -> verbs::Needs {
         match self.command {
             Command::Help(_) | Command::Version => verbs::NOTHING,
+            Command::Config(
+                ConfigArgs::Get { resolved: true, .. } | ConfigArgs::List { resolved: true, .. },
+            ) => verbs::RESOLVED_CONFIG,
             _ => self.verb.needs,
         }
     }
@@ -135,6 +140,11 @@ impl Invocation {
         match &mut self.command {
             Command::Run(args) => {
                 for path in args.files() {
+                    absolute(path)?;
+                }
+            }
+            Command::Tui(args) => {
+                for path in &mut args.attach {
                     absolute(path)?;
                 }
             }
@@ -299,6 +309,19 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
             "--worktree is not available from a bash tool call",
             "drop the flag; the run works in this directory",
         )),
+        // It turns off the hooks, one that blocks commands among them.
+        RunArgs { simple: true, .. } => Some(Fail::new(
+            "--simple is not available from a bash tool call",
+            "drop the flag; a run keeps the plugins a person set",
+        )),
+        RunArgs { trust: true, .. } => Some(Fail::new(
+            "--trust is not available from a bash tool call",
+            "only a person can trust a project, with servo trust grant",
+        )),
+        RunArgs { allow, .. } if !allow.is_empty() => Some(Fail::new(
+            "--allow is not available from a bash tool call",
+            "drop the flag; a run gets no more than the session that started it",
+        )),
         _ => None,
     }
 }
@@ -314,6 +337,8 @@ pub(crate) enum SessionArgs {
     Ls {
         all: bool,
         json: bool,
+        /// `--limit`: only this many of the newest.
+        limit: Option<usize>,
     },
     /// Bring a stored session back in the terminal, as `servo --resume` does.
     Resume(TerminalArgs),
@@ -352,6 +377,41 @@ pub(crate) struct TerminalArgs {
     pub worktree: WorktreeChoice,
     /// `-p`: the line to send once the terminal is open, as if typed there.
     pub prompt: Option<String>,
+    /// `--base`: the commit the new worktree's branch starts at.
+    pub base: Option<String>,
+    /// `--fork`: go on in a copy of the session, which stays as it is.
+    pub fork: bool,
+    /// `--agent`: the definition the session follows.
+    pub agent: Option<String>,
+    /// `--attach`, repeatable: files to put in the prompt field.
+    pub attach: Vec<PathBuf>,
+    /// `--name`: what the new session is called.
+    pub name: Option<String>,
+    /// `--read-only`: no command can write to the project.
+    pub read_only: bool,
+    /// `--simple`: start without what was added to servo.
+    pub simple: bool,
+}
+
+impl TerminalArgs {
+    /// Refuse options that cannot be used together.
+    fn check(&self) -> Result<(), Fail> {
+        let resuming = self.resume.is_some();
+        worktree_fits(
+            resuming,
+            &self.worktree,
+            self.base.is_some(),
+            self.read_only,
+        )?;
+        fork_fits(resuming, self.fork)?;
+        if resuming && self.name.is_some() {
+            return Err(Fail::new(
+                "--name cannot be used with --resume",
+                "it names a new session; servo session rename <id> <name> names this one",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Which stored session the terminal brings back.
@@ -362,6 +422,15 @@ pub(crate) enum Reopen {
     /// An id, enough of one to name it, or words from a title, which
     /// [`crate::sessions::find`] reads.
     Named(String),
+}
+
+/// What `servo completions` prints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CompletionsArgs {
+    /// The script a shell loads.
+    Script(Shell),
+    /// What completes the last of the words after `servo`, as the script asks.
+    Answer { shell: Shell, words: Vec<OsString> },
 }
 
 /// `servo docs`: the manual built into this binary.
@@ -445,7 +514,17 @@ pub(crate) enum McpArgs {
         name: String,
         scope: ConfigScope,
     },
+    /// A server from the JSON its documentation gives.
+    AddJson {
+        name: Option<String>,
+        /// The JSON, or `-` to read it from stdin.
+        json: String,
+        scope: ConfigScope,
+    },
     Login {
+        name: String,
+    },
+    Logout {
         name: String,
     },
     Approve {
@@ -499,10 +578,22 @@ pub(crate) enum DoctorArgs {
 /// to core, which the terminal surface's `/config` shares.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ConfigArgs {
-    Get { key: String },
-    Set { key: String, value: String },
-    List { json: bool },
-    Unset { key: String },
+    /// `resolved` reads every layer in place of the user file.
+    Get {
+        key: String,
+        resolved: bool,
+    },
+    Set {
+        key: String,
+        value: String,
+    },
+    List {
+        json: bool,
+        resolved: bool,
+    },
+    Unset {
+        key: String,
+    },
     Edit,
 }
 
@@ -551,8 +642,10 @@ pub(crate) enum HelpTopic {
     McpLs,
     McpTools,
     McpAdd,
+    McpAddJson,
     McpRm,
     McpLogin,
+    McpLogout,
     McpApprove,
     McpEnable,
     McpDisable,
@@ -560,6 +653,7 @@ pub(crate) enum HelpTopic {
     SkillLs,
     SkillLoad,
     Usage,
+    Completions,
     Docs,
     Config,
     ConfigGet,
@@ -618,6 +712,20 @@ pub(crate) struct RunArgs {
     pub max_time: Option<TimeLimit>,
     /// `--no-session`: nothing of the session is kept once the run ends.
     pub no_session: bool,
+    /// `--base`: the commit the new worktree's branch starts at.
+    pub base: Option<String>,
+    /// `--fork`: go on in a copy of the session, which stays as it is.
+    pub fork: bool,
+    /// `--read-only`: no command can write to the project.
+    pub read_only: bool,
+    /// `--simple`: start without what was added to servo.
+    pub simple: bool,
+    /// `--trust`: trust the project as it is, for this run alone.
+    pub trust: bool,
+    /// `--allow`, repeatable: commands that run without permission in this run.
+    pub allow: Vec<String>,
+    /// `--deny`, repeatable: commands that do not run in this run.
+    pub deny: Vec<String>,
 }
 
 impl RunArgs {
@@ -788,7 +896,7 @@ pub(crate) fn parse_invocation(
     let mut cwd = None;
     let (command, verb) = loop {
         let Some(arg) = parser.next()? else {
-            no_worktree_on_resume(terminal.resume.is_some(), &terminal.worktree)?;
+            terminal.check()?;
             break (Command::Tui(terminal), &verbs::BARE);
         };
         match arg {
@@ -819,6 +927,31 @@ pub(crate) fn parse_invocation(
                 no_worktree(&mut terminal.worktree)?;
                 about_session.get_or_insert(("--no-worktree", "--no-worktree"));
             }
+            Long("base") => {
+                worktree_base(&mut terminal.base, &mut parser)?;
+                about_session.get_or_insert(("--base", "--worktree --base <ref>"));
+            }
+            Long("fork") => {
+                terminal.fork = true;
+                about_session.get_or_insert(("--fork", "-r --fork"));
+            }
+            Long("agent") => {
+                agent_name(&mut terminal.agent, &mut parser)?;
+                about_session.get_or_insert(("--agent", "--agent <name>"));
+            }
+            Long("attach") => {
+                terminal.attach.push(attached_file(&mut parser)?);
+                about_session.get_or_insert(("--attach", "--attach <path>"));
+            }
+            Long("read-only") => {
+                terminal.read_only = true;
+                about_session.get_or_insert(("--read-only", "--read-only"));
+            }
+            Long("simple") => {
+                terminal.simple = true;
+                about_session.get_or_insert(("--simple", "--simple"));
+            }
+            Long("name") => session_name(&mut terminal.name, &mut parser)?,
             Long("cwd") => set_cwd(&mut cwd, &mut parser)?,
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
@@ -839,6 +972,12 @@ pub(crate) fn parse_invocation(
                     return Err(Fail::new(
                         "--prompt opens the terminal, so no command can follow it",
                         "for a run without the terminal, write servo run <task>",
+                    ));
+                }
+                if terminal.name.is_some() {
+                    return Err(Fail::new(
+                        "--name names a session in the terminal, so no command can follow it",
+                        "servo session rename <id> <name> names a stored one",
                     ));
                 }
                 if let Some((option, example)) = about_session {
@@ -1199,6 +1338,13 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         limits: SpendLimits::default(),
         max_time: None,
         no_session: false,
+        base: None,
+        fork: false,
+        read_only: false,
+        simple: false,
+        trust: false,
+        allow: Vec::new(),
+        deny: Vec::new(),
     };
     // The word right after a `-r` with no `=`: the session when a task is given
     // too, and otherwise the task.
@@ -1209,15 +1355,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Short('q') | Long("quiet") => args.quiet = true,
             Long("no-session") => args.no_session = true,
             Long("cwd") => set_cwd(&mut line.cwd, parser)?,
-            Long("attach") => {
-                let value = parser.value().map_err(|_| {
-                    Fail::new(
-                        "--attach takes a file",
-                        "pass the path of an image, a PDF, or a WAV or MP3 audio file, such as --attach shot.png",
-                    )
-                })?;
-                args.attach.push(PathBuf::from(value));
-            }
+            Long("attach") => args.attach.push(attached_file(parser)?),
             Long("output-schema") => {
                 let value = parser.value().map_err(|_| {
                     Fail::new(
@@ -1303,17 +1441,14 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("no-stream") => args.no_stream = true,
             Long("json") => args.json = true,
             Short('m') | Long("model") => args.model = Some(model_name(parser)?),
-            Long("agent") => {
-                let value = parser.value()?.into_string().map_err(|_| {
-                    Fail::new("--agent takes text", "use the name of an agent definition")
-                })?;
-                if args.agent.replace(value).is_some() {
-                    return Err(Fail::new(
-                        "a run follows one agent definition",
-                        "pass --agent only once",
-                    ));
-                }
-            }
+            Long("agent") => agent_name(&mut args.agent, parser)?,
+            Long("read-only") => args.read_only = true,
+            Long("simple") => args.simple = true,
+            Long("trust") => args.trust = true,
+            Long("fork") => args.fork = true,
+            Long("base") => worktree_base(&mut args.base, parser)?,
+            Long("allow") => args.allow.push(command_glob("--allow", parser)?),
+            Long("deny") => args.deny.push(command_glob("--deny", parser)?),
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
             Short('r') | Long("resume") => {
                 if args.resume.is_some() {
@@ -1358,7 +1493,20 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             ),
         ));
     }
-    no_worktree_on_resume(args.resume.is_some(), &args.worktree)?;
+    let resuming = args.resume.is_some();
+    worktree_fits(
+        resuming,
+        &args.worktree,
+        args.base.is_some(),
+        args.read_only,
+    )?;
+    fork_fits(resuming, args.fork)?;
+    if let Some(glob) = args.allow.iter().find(|glob| args.deny.contains(glob)) {
+        return Err(Fail::new(
+            format!("{glob} is given to both --allow and --deny"),
+            "pass it to one of them",
+        ));
+    }
     if args.resume.is_some() && args.no_session {
         return Err(Fail::new(
             "--no-session cannot be used with --resume",
@@ -1493,14 +1641,120 @@ fn no_worktree(choice: &mut WorktreeChoice) -> Result<(), Fail> {
     Ok(())
 }
 
-fn no_worktree_on_resume(resuming: bool, choice: &WorktreeChoice) -> Result<(), Fail> {
-    if resuming && matches!(choice, WorktreeChoice::New(_)) {
+/// Refuse a worktree for a session that cannot have a new one, and a base for none.
+fn worktree_fits(
+    resuming: bool,
+    choice: &WorktreeChoice,
+    based: bool,
+    read_only: bool,
+) -> Result<(), Fail> {
+    let new = matches!(choice, WorktreeChoice::New(_));
+    if resuming && new {
         return Err(Fail::new(
             "--worktree cannot be used with --resume",
             "a resumed session keeps the directory it was started in; drop --worktree",
         ));
     }
+    if read_only && new {
+        return Err(Fail::new(
+            "--read-only cannot be used with --worktree",
+            "a worktree is there to be written to; drop one of the two",
+        ));
+    }
+    if based && !new {
+        return Err(Fail::new(
+            "--base needs --worktree",
+            "it is the commit the new worktree starts at, as in --worktree --base main",
+        ));
+    }
     Ok(())
+}
+
+fn fork_fits(resuming: bool, fork: bool) -> Result<(), Fail> {
+    if fork && !resuming {
+        return Err(Fail::new(
+            "--fork needs --resume",
+            "it goes on in a copy of a stored session, as in -r <session> --fork",
+        ));
+    }
+    Ok(())
+}
+
+/// Read the commit after `--base`, which git judges once there is a repository.
+fn worktree_base(base: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    let hint = "pass a branch, a tag, or a commit, such as --base origin/main";
+    let value = parser
+        .value()
+        .ok()
+        .and_then(|value| value.into_string().ok())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| Fail::new("--base takes a commit", hint))?;
+    if base.replace(value).is_some() {
+        return Err(Fail::new(
+            "a worktree starts at one commit",
+            "pass --base only once",
+        ));
+    }
+    Ok(())
+}
+
+/// Read the definition's name after `--agent`.
+fn agent_name(agent: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    let value = parser
+        .value()?
+        .into_string()
+        .map_err(|_| Fail::new("--agent takes text", "use the name of an agent definition"))?;
+    if agent.replace(value).is_some() {
+        return Err(Fail::new(
+            "a session follows one agent definition",
+            "pass --agent only once",
+        ));
+    }
+    Ok(())
+}
+
+/// Read the file after `--attach`.
+fn attached_file(parser: &mut lexopt::Parser) -> Result<PathBuf, Fail> {
+    parser.value().map(PathBuf::from).map_err(|_| {
+        Fail::new(
+            "--attach takes a file",
+            "pass the path of an image, a PDF, or a WAV or MP3 audio file, such as --attach shot.png",
+        )
+    })
+}
+
+/// Read the title after `--name`.
+fn session_name(name: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    let hint = "give a name of one line, such as --name \"Login page\"";
+    let value = parser
+        .value()
+        .ok()
+        .and_then(|value| value.into_string().ok())
+        .ok_or_else(|| Fail::new("--name takes a title", hint))?;
+    chosen_title(&value).map_err(|refusal| Fail::new(refusal.to_string(), hint))?;
+    if name.replace(value).is_some() {
+        return Err(Fail::new("a session has one name", "pass --name only once"));
+    }
+    Ok(())
+}
+
+/// Read the command after `--allow` or `--deny`, spelled as `permissions.commands` has it.
+fn command_glob(option: &str, parser: &mut lexopt::Parser) -> Result<String, Fail> {
+    let hint = format!(
+        "quote it as it is typed, such as {option} \"git push\", with * for any characters"
+    );
+    let value = parser
+        .value()
+        .ok()
+        .and_then(|value| value.into_string().ok())
+        .ok_or_else(|| Fail::new(format!("{option} takes a command"), hint.clone()))?;
+    let glob = CommandGlob::parse(&value).map_err(|error| {
+        Fail::new(
+            format!("{option} {value:?} is not a command: {error}"),
+            hint,
+        )
+    })?;
+    Ok(glob.as_str().to_owned())
 }
 
 /// The refusal for asking for a worktree and for none in one run.
@@ -1514,15 +1768,43 @@ fn worktree_conflict() -> Fail {
 pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut all = line.lead == Some("all");
     let mut json = line.lead == Some("json");
+    let mut limit = None;
+    if line.lead == Some("limit") {
+        session_limit(&mut limit, line.parser)?;
+    }
     while let Some(arg) = line.parser.next()? {
         match arg {
             Long("all") => all = true,
             Long("json") => json = true,
+            Long("limit") => session_limit(&mut limit, line.parser)?,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Session(SessionArgs::Ls { all, json }))
+    Ok(Command::Session(SessionArgs::Ls { all, json, limit }))
+}
+
+/// Read the number after `--limit`, which is given once.
+fn session_limit(limit: &mut Option<usize>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    const HINT: &str = "pass how many sessions to list, such as --limit 10";
+    let value = parser
+        .value()
+        .map_err(|_| Fail::new("--limit takes a number", HINT))?;
+    let typed = value.to_string_lossy();
+    let number = typed
+        .parse()
+        .ok()
+        .filter(|number| *number > 0)
+        .ok_or_else(|| {
+            Fail::new(
+                format!("--limit {typed} is not a whole number of at least 1"),
+                HINT,
+            )
+        })?;
+    if limit.replace(number).is_some() {
+        return Err(Fail::new("--limit was given twice", "give it once"));
+    }
+    Ok(())
 }
 
 pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
@@ -1538,6 +1820,12 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("effort") | Long("thinking") => set_effort(&mut terminal.effort, parser)?,
             Long("worktree") => new_worktree(&mut terminal.worktree, parser)?,
             Long("no-worktree") => no_worktree(&mut terminal.worktree)?,
+            Long("fork") => terminal.fork = true,
+            Long("agent") => agent_name(&mut terminal.agent, parser)?,
+            Long("attach") => terminal.attach.push(attached_file(parser)?),
+            Long("name") => session_name(&mut terminal.name, parser)?,
+            Long("read-only") => terminal.read_only = true,
+            Long("simple") => terminal.simple = true,
             Value(value) => {
                 if resume.is_some() {
                     return Err(Fail::new(
@@ -1550,8 +1838,8 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
             other => return Err(other.unexpected().into()),
         }
     }
-    no_worktree_on_resume(true, &terminal.worktree)?;
     terminal.resume = Some(resume.unwrap_or(Reopen::Latest));
+    terminal.check()?;
     Ok(Command::Session(SessionArgs::Resume(terminal)))
 }
 
@@ -1859,18 +2147,7 @@ fn mcp_scoped(line: &mut Line<'_>) -> Result<Option<(String, ConfigScope)>, Fail
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(None),
-            Long("scope") => {
-                let value = parser.value()?.into_string().map_err(|_| {
-                    Fail::new(
-                        "--scope takes user or project",
-                        format!("see servo mcp {sub} --help"),
-                    )
-                })?;
-                let parsed = parse_scope(&value).map_err(mcp_fail)?;
-                if scope.replace(parsed).is_some() {
-                    return Err(Fail::new("--scope was given twice", "give it once"));
-                }
-            }
+            Long("scope") => mcp_scope(&mut scope, parser, sub)?,
             Value(value) => mcp_name(&mut name, value, sub)?,
             other => return Err(other.unexpected().into()),
         }
@@ -1879,6 +2156,67 @@ fn mcp_scoped(line: &mut Line<'_>) -> Result<Option<(String, ConfigScope)>, Fail
         mcp_needs_name(name, sub)?,
         scope.unwrap_or(ConfigScope::User),
     )))
+}
+
+/// Read the value of `--scope`, which is given once.
+fn mcp_scope(
+    scope: &mut Option<ConfigScope>,
+    parser: &mut lexopt::Parser,
+    sub: &str,
+) -> Result<(), Fail> {
+    let value = parser.value()?.into_string().map_err(|_| {
+        Fail::new(
+            "--scope takes user or project",
+            format!("see servo mcp {sub} --help"),
+        )
+    })?;
+    let parsed = parse_scope(&value).map_err(mcp_fail)?;
+    if scope.replace(parsed).is_some() {
+        return Err(Fail::new("--scope was given twice", "give it once"));
+    }
+    Ok(())
+}
+
+/// `servo mcp add-json [<name>] <json|-> [--scope user|project]`: the last word is the
+/// JSON, and one before it the name.
+pub(crate) fn mcp_add_json(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut words = Vec::new();
+    let mut scope = None;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpAddJson)),
+            Long("scope") => mcp_scope(&mut scope, line.parser, "add-json")?,
+            Value(value) => words.push(value.into_string().map_err(|_| {
+                Fail::new(
+                    "a server's name and its JSON have to be text",
+                    "see servo mcp add-json --help",
+                )
+            })?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let mut words = words.into_iter();
+    let (name, json) = match (words.next(), words.next(), words.next()) {
+        (Some(json), None, _) => (None, json),
+        (Some(name), Some(json), None) => (Some(name), json),
+        (None, ..) => {
+            return Err(Fail::new(
+                "mcp add-json needs the server's JSON",
+                "pass it as one quoted word, or - to read it from standard input",
+            ));
+        }
+        _ => {
+            return Err(Fail::new(
+                "mcp add-json takes a name and the server's JSON, and nothing after them",
+                "quote the JSON whole, as in servo mcp add-json github '{ ... }'",
+            ));
+        }
+    };
+    Ok(Command::Mcp(McpArgs::AddJson {
+        name,
+        json,
+        scope: scope.unwrap_or(ConfigScope::User),
+    }))
 }
 
 /// `servo mcp add <name> [flags] [-- <command> [args...]]`.
@@ -1974,6 +2312,43 @@ pub(crate) fn doctor_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         }
     }
     Ok(Command::Doctor(mode))
+}
+
+pub(crate) fn completions_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let hint = "write it as servo completions zsh, bash, or fish";
+    let parser = &mut *line.parser;
+    let named = match parser.next()? {
+        None => return Err(Fail::new("completions needs a shell", hint)),
+        Some(Short('h') | Long("help")) => return Ok(Command::Help(HelpTopic::Completions)),
+        Some(Value(named)) => named,
+        Some(other) => return Err(other.unexpected().into()),
+    };
+    let shell = named.to_str().and_then(Shell::parse).ok_or_else(|| {
+        let named = named.to_string_lossy();
+        Fail::new(format!("{named} is not a shell servo completes in"), hint)
+    })?;
+    // Taken whole: the words are another command line, flags and all.
+    let mut rest = parser.raw_args()?;
+    let args = match rest.next() {
+        None => CompletionsArgs::Script(shell),
+        Some(end) if end == "--" => CompletionsArgs::Answer {
+            shell,
+            words: rest.collect(),
+        },
+        Some(flag) if flag == "--help" || flag == "-h" => {
+            return Ok(Command::Help(HelpTopic::Completions));
+        }
+        Some(extra) => {
+            return Err(Fail::new(
+                format!(
+                    "completions takes one shell, but {} came after it",
+                    extra.to_string_lossy()
+                ),
+                hint,
+            ));
+        }
+    };
+    Ok(Command::Completions(args))
 }
 
 pub(crate) fn docs_args(line: &mut Line<'_>) -> Result<Command, Fail> {
@@ -2126,9 +2501,43 @@ pub(crate) fn plugin_named(
     Ok(Command::Plugin(command(name, json)))
 }
 
+/// `servo config ls`, whose flags may also stand on bare `servo config`.
+pub(crate) fn config_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut json = line.lead == Some("json");
+    let mut resolved = line.lead == Some("resolved");
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("json") => json = true,
+            Long("resolved") => resolved = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Config(ConfigArgs::List { json, resolved }))
+}
+
+pub(crate) fn config_get(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut resolved = false;
+    config_key(line, Some(&mut resolved), |key| ConfigArgs::Get {
+        key,
+        resolved: false,
+    })
+    .map(|command| match command {
+        Command::Config(ConfigArgs::Get { key, .. }) => {
+            Command::Config(ConfigArgs::Get { key, resolved })
+        }
+        other => other,
+    })
+}
+
+pub(crate) fn config_unset(line: &mut Line<'_>) -> Result<Command, Fail> {
+    config_key(line, None, |key| ConfigArgs::Unset { key })
+}
+
 /// The one key `config get` and `config unset` take.
-pub(crate) fn config_key(
+fn config_key(
     line: &mut Line<'_>,
+    mut resolved: Option<&mut bool>,
     command: fn(String) -> ConfigArgs,
 ) -> Result<Command, Fail> {
     let (parser, verb, topic) = (&mut *line.parser, line.verb.name, line.verb.topic);
@@ -2145,6 +2554,11 @@ pub(crate) fn config_key(
                         format!("config {verb} takes one key"),
                         "quote a key segment that holds a space",
                     ));
+                }
+            }
+            Long("resolved") if resolved.is_some() => {
+                if let Some(resolved) = &mut resolved {
+                    **resolved = true;
                 }
             }
             other => return Err(other.unexpected().into()),
@@ -2334,7 +2748,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
                         "List, add, or remove MCP servers, or log in to one",
                         "List MCP servers and their tools",
                     ),
-                HelpTopic::Run => without_options(&text, &["--cwd", "--worktree", "--no-worktree"]),
+                HelpTopic::Run => without_options(&text, &RUN_FOR_A_PERSON),
                 _ => text,
             }
         }
@@ -2399,7 +2813,7 @@ fn hide_denied_commands(text: &str, topic: HelpTopic) -> String {
 }
 
 /// The options of bare `servo` that only a person can use.
-const ROOT_FOR_A_PERSON: [&str; 9] = [
+const ROOT_FOR_A_PERSON: [&str; 16] = [
     "-p",
     "-c",
     "--cwd",
@@ -2409,6 +2823,24 @@ const ROOT_FOR_A_PERSON: [&str; 9] = [
     "--effort",
     "--worktree",
     "--no-worktree",
+    "--base",
+    "--fork",
+    "--agent",
+    "--attach",
+    "--name",
+    "--read-only",
+    "--simple",
+];
+
+/// The options of `servo run` that only a person can use.
+const RUN_FOR_A_PERSON: [&str; 7] = [
+    "--cwd",
+    "--worktree",
+    "--no-worktree",
+    "--base",
+    "--simple",
+    "--trust",
+    "--allow",
 ];
 
 /// Where a help page puts an option that has no short form.
@@ -2462,6 +2894,7 @@ Commands:
   voice <cmd>            Remove the model that voice input downloaded
   doctor [options]       Diagnose the installation and environment
   docs [page]            Read or search the manual built into servo
+  completions <shell>    Print a completion script for zsh, bash, or fish
   help [command]         Show this text, or one command's
 
 Options:
@@ -2486,6 +2919,22 @@ Options:
                          `<prefix>/<name>`, which is random without a name
       --no-worktree      With no command: work in this directory even when
                          worktree.auto is on
+      --base <ref>       With --worktree: start the branch at this branch, tag, or
+                         commit, which git has to know here already, in place of
+                         HEAD
+      --fork             With -r: go on in a copy of the session, up to its last
+                         finished turn, and leave the original as it is
+      --agent <name>     With no command: work as an agent definition, as `run`
+                         does
+      --attach <path>    With no command: put a file in the prompt field, to send
+                         with your message; repeatable
+      --name <title>     With no command: name the new session
+      --read-only        With no command: let no command write to the project, and
+                         keep it so in a resume. Warns where the sandbox cannot
+                         enforce it, such as on Linux
+      --simple           With no command: start without skills, hooks, MCP servers,
+                         instruction files, and agents, to see whether one of them
+                         is the cause of a problem
   -h, --help             Show this text, or the one for a command
   -V, --version          Print the version and the build target
 
@@ -2509,6 +2958,27 @@ Options:
                  as page:line: words; at most 100 lines
 
 A page or a search that finds nothing exits 1.
+";
+
+pub(crate) const COMPLETIONS_HELP: &str = "\
+Usage: servo completions <shell>
+       servo completions <shell> -- <word>...
+
+Print a script that completes servo's commands, flags, and stored names, such as
+session ids, in your shell. Load it from the shell's config file:
+
+  zsh     eval \"$(servo completions zsh)\"      in ~/.zshrc
+  bash    eval \"$(servo completions bash)\"     in ~/.bashrc
+  fish    servo completions fish | source      in ~/.config/fish/config.fish
+
+Arguments:
+  <shell>    zsh, bash, or fish
+  <word>     What was typed after `servo`. Prints what can complete the last word,
+             which is how the script asks
+
+The script asks the installed servo each time, so an update needs no new script. No
+answer uses the network, opens the keychain, or reads the config of a project you
+do not trust.
 ";
 
 pub(crate) const USAGE_HELP: &str = "\
@@ -2547,7 +3017,8 @@ Usage: servo run <task|-> [options]
 Run one task headlessly, then exit.
 
 Arguments:
-  <task>    What to do. `-` reads the task from stdin.
+  <task>    What to do. `-` reads the task from stdin. Beside a task, text piped to
+            stdin goes to the model after it
 
 Options:
       --cwd <dir>       Run as if servo had been started in this folder. The paths
@@ -2588,13 +3059,21 @@ Options:
                         latest one started in this checkout by a person, not a
                         child session (a child resumes by its id while the
                         session that started it is still stored)
+      --fork            With -r: go on in a copy of the session, up to its last
+                        finished turn, and leave the original as it is
       --no-session      Delete the session and those of its agents when the run
                         ends, so that it is never listed or resumed
       --worktree[=<name>]
                         Work in a new git worktree on branch `<prefix>/<name>`,
                         branched from this directory's HEAD (default name:
                         random)
+      --base <ref>      With --worktree: start the branch at this branch, tag, or
+                        commit in place of HEAD. git has to know it here already:
+                        nothing is fetched
       --no-worktree     Work in this directory even when worktree.auto is set
+      --read-only       Let no command write to the project, also not one of an
+                        agent, and keep it so in a resume. Warns where the
+                        sandbox cannot enforce it, such as on Linux
       --approve POLICY  When the sandbox refuses a command: `never` rerun it, or
                         `always` rerun it once with the narrow grant when it is
                         within permissions.approval.roots and .hosts (default:
@@ -2606,6 +3085,15 @@ Options:
       --on-ask ACTION   When a command needs permission, which nobody can give
                         here: `refuse` it and go on (the default), or `fail` the
                         run at the first one
+      --allow <command> Run this command without permission in this run, as an entry
+                        in permissions.commands would. Any other entry that denies
+                        it still wins. Repeatable
+      --deny <command>  Never run this command in this run. Repeatable
+      --trust           Trust this project as it is for this run and its agents.
+                        Nothing is saved, and its MCP servers still need approval
+      --simple          Run without skills, hooks, MCP servers, instruction files,
+                        and agents, to see whether one of them is the cause of a
+                        problem
 
 The answer goes on stdout and progress on stderr. Commands refused for want of
 permission are listed on stderr at the end. Exits 0 when the turn completed, 1
@@ -2639,8 +3127,9 @@ checkouts.
 Aliases: `list`.
 
 Options:
-  --all     List sessions from every directory
-  --json    Print one JSON object per session
+  --all        List sessions from every directory
+  --limit N    List only the N newest of them
+  --json       Print one JSON object per session
 ";
 
 pub(crate) const SESSION_RESUME_HELP: &str = "\
@@ -2662,6 +3151,13 @@ Options:
       --permissions <mode>
                           Continue in permission mode `all` or `manual`
   -p, --prompt <text>     Send this once the session is open, as if typed there
+      --fork              Go on in a copy of the session, up to its last finished
+                          turn, and leave the original as it is
+      --agent <name>      Continue as an agent definition
+      --attach <path>     Put a file in the prompt field; repeatable
+      --read-only         Let no command write to the project from now on
+      --simple            Continue without skills, hooks, MCP servers, instruction
+                          files, and agents
 
 Words that name several sessions list them and exit 2; a child session resumes by
 its id while the session that started it is still stored.
@@ -3042,8 +3538,10 @@ Sub-commands:
   ls [options]             List every server with its status and tool count (alias: list)
   tools <name> [options]   List one server's tools
   add <name> [options]     Add a server to the config
+  add-json [<name>] <json> Add a server from the JSON its documentation gives
   rm <name> [options]      Remove a server from the config (aliases: remove, delete)
   login <name>             Log in to a remote server with OAuth
+  logout <name>            Delete a server's stored login and keep its entry
   approve <name>           Approve one project server's exact definition
   enable <name>            Turn a disabled server back on
   disable <name>           Keep a server's entry and stop using it
@@ -3131,6 +3629,27 @@ Options:
                              Listen for the login callback on this port
 ";
 
+pub(crate) const MCP_ADD_JSON_HELP: &str = "\
+Usage: servo mcp add-json [<name>] <json|-> [options]
+
+Add a server from the JSON that its documentation gives: one server's object, or an
+`mcpServers` object that holds one server, whose name is used when <name> is left
+out. An object with a `url` and no `type` is an `http` server. The entry is checked
+and written as `servo mcp add` does it, and a field Servo does not have is refused.
+
+A value in the JSON is written to the config as it stands. Keep a secret out of it:
+store it with `servo secret set <name>`, and write `{ \"secret\": \"<name>\" }` where
+the value goes.
+
+Arguments:
+  <name>    What to call the server, in place of the name in `mcpServers`
+  <json>    The JSON as one quoted word. `-` reads it from stdin.
+
+Options:
+  --scope SCOPE    Write to the `user` config (default), or to the trusted
+                   project's `.servo.json`
+";
+
 pub(crate) const MCP_RM_HELP: &str = "\
 Usage: servo mcp rm <name> [options]
 
@@ -3152,6 +3671,14 @@ Log in to a remote (`http` or `sse`) server with OAuth: print the authorization
 URL, open it in the browser, and wait up to five minutes for the callback. The
 credentials are stored in the secret store as `mcp/<name>`. Refused for a stdio
 server.
+";
+
+pub(crate) const MCP_LOGOUT_HELP: &str = "\
+Usage: servo mcp logout <name>
+
+Delete a server's stored OAuth login and keep its entry in the config. Without a
+login it says so, and exits 0. The service may still list the access it gave Servo:
+only the service can revoke that, in its own settings.
 ";
 
 pub(crate) const MCP_APPROVE_HELP: &str = "\
@@ -3184,11 +3711,12 @@ pub(crate) const CONFIG_HELP: &str = "\
 Usage: servo config <cmd>
 
 Read and write the user config file: `~/.servo/config.json`, or `$SERVO_CONFIG`.
-A project's `.servo.json` is never read or written here. Without a command, list
-the keys the file sets.
+Without a command, list the keys the file sets. With `--resolved`, `ls` and `get`
+read every layer instead: project files, the environment, and `-c` too. A project's
+`.servo.json` is never written here.
 
 Sub-commands:
-  get <key>              Print the value the user config sets at a key
+  get <key> [options]    Print the value the user config sets at a key
   set <key> <value>      Set a key, keeping comments and formatting
   ls [options]           List every key the user config sets (alias: list)
   unset <key>            Remove a key
@@ -3200,11 +3728,15 @@ dot, `providers.openai.models.\"gpt-4.1\".context_window`, or bracket it,
 ";
 
 pub(crate) const CONFIG_GET_HELP: &str = "\
-Usage: servo config get <key>
+Usage: servo config get <key> [options]
 
 Print the value the user config file sets at <key>: a string as it is, anything
 else as JSON. Exits 1 with no output when the file does not set the key, and 2
 when this build does not read that key.
+
+Options:
+  --resolved    Print the value in force in this folder, whichever layer sets it,
+                and say on stderr what set it. `-c` before `config` counts.
 ";
 
 pub(crate) const CONFIG_SET_HELP: &str = "\
@@ -3226,10 +3758,15 @@ pub(crate) const CONFIG_LIST_HELP: &str = "\
 Usage: servo config ls [options]
 
 List every key the user config file sets, with its value as JSON. Project files,
-the environment, and `-c` are not shown. Aliases: `list`.
+the environment, and `-c` are shown only with `--resolved`. Aliases: `list`.
 
 Options:
-  --json    Print one JSON object per key, with `key` and `value`
+  --resolved    List every key that any layer sets in this folder, with the value in
+                force and its source: a file, an environment variable, or `-c`,
+                which goes before `config`. What a project that is not trusted sets
+                is listed as waiting for trust. Defaults are not listed.
+  --json        Print one JSON object per key, with `key` and `value`, and with
+                `--resolved` also `source` and `waits_for_trust`
 ";
 
 pub(crate) const CONFIG_UNSET_HELP: &str = "\

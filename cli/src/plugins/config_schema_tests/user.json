@@ -70,6 +70,7 @@
     "bash_verbosity": "output",
     "transcript_verbosity": "full",
     "submit_while_running": "queue",
+    "editing_mode": "vim",
     "disabled": false,
     "hook_timeout_s": 5
   },

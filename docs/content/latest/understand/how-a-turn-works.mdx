@@ -48,6 +48,12 @@ Each command starts a fresh shell process in the session's working directory.
 The directory and shell variables from one command do not carry to the next, so
 a `cd` inside one command does not move the session.
 
+The model can ask for more by naming a shell. Commands that name the same one
+share a folder and exported variables, so it can activate a virtual environment
+once and run the tests in the next command. The transcript shows the name in front
+of the command, such as `[py] pytest`. Functions, aliases, and running programs
+are still gone when the command ends, and quitting Servo clears every shell.
+
 ## Bounds on each command
 
 Commands have limits you will notice eventually:
@@ -117,7 +123,8 @@ agents working.
   in between, until a reply with no commands or a stop.
 - The model has one tool, `bash`. Every capability is a command listed in the
   prompt.
-- Each command runs in a fresh shell with limits on time and output.
+- Each command runs in a fresh shell with limits on time and output. Commands that
+  name the same shell share a folder and exported variables.
 - Steering joins the open turn; questions and approvals are separate waits
   handled while the turn is running.
 - A turn ends as completed, interrupted, stopped, or error.

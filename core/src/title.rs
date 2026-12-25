@@ -48,7 +48,7 @@ pub(crate) fn shorten(line: &str) -> String {
 /// It is trimmed and cut like a title taken from a message is, and not refused
 /// for being long: the person chose a name, and the listing has to fit it. What
 /// is refused is a name that is nothing, or that is not one line.
-pub(crate) fn chosen_title(name: &str) -> Result<String, NameRefusal> {
+pub fn chosen_title(name: &str) -> Result<String, NameRefusal> {
     let name = name.trim();
     if name.is_empty() {
         return Err(NameRefusal::Empty);

@@ -28,16 +28,16 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{
-    ApprovalBy, AskingAgent, CallId, PermissionAccess, PermissionAnswer, PermissionCause,
-    PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
-    PermissionPattern, PermissionReport, ToolCallDelta,
+    ApprovalBy, AskingAgent, AskingShell, CallId, PermissionAccess, PermissionAnswer,
+    PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
+    PermissionMode, PermissionPattern, PermissionReport, ToolCallDelta,
 };
 
 use super::{
     Action, App, Conversation, Front, PATH_CELLS, Standing, cut, holds_through_approval, shorten,
 };
 use crate::input::Input;
-use crate::keymap::{KeyAction, Keymap};
+use crate::keymap::{Context, KeyAction, Keymap};
 use crate::view::permission::Row;
 use glob::Field;
 use spell::hidden;
@@ -58,6 +58,8 @@ pub(crate) struct Ask {
     /// The folder the call asked to run in, as the model wrote it, when it is not
     /// the session's own. The same line does something else in another project.
     pub(crate) dir: Option<String>,
+    /// The named shell it runs in.
+    pub(crate) shell: Option<AskingShell>,
     /// What can be answered, in the order it is drawn. Refusing comes first, so a
     /// stray `Enter` allows nothing.
     pub(crate) answers: Vec<PermissionDecision>,
@@ -131,6 +133,7 @@ impl Ask {
             rerun,
             agent: None,
             dir: None,
+            shell: None,
             answers,
             pick: 0,
             stage: Stage::Answering,
@@ -150,6 +153,15 @@ impl Ask {
             .and_then(|agent| agent.dir.as_deref())
             .map(|dir| shorten(Path::new(dir)));
         self.agent = agent;
+        self
+    }
+
+    /// The same question, about a line that runs in `shell`.
+    pub(super) fn in_shell(mut self, shell: Option<AskingShell>) -> Self {
+        if let Some(shell) = &shell {
+            self.dir = Some(shorten(Path::new(&shell.dir)));
+        }
+        self.shell = shell;
         self
     }
 
@@ -503,7 +515,7 @@ impl Conversation {
             }
             // A command inside a running call has a folder of its own, which only the
             // line that is the whole call is sure to share.
-            if vetoed || ask.rerun {
+            if ask.shell.is_none() && (vetoed || ask.rerun) {
                 ask.dir = self.dir_of(call_id);
             }
         }
@@ -664,6 +676,9 @@ impl App {
             return Action::None;
         }
         if ask.stage != Stage::Answering {
+            if self.scroll_behind(keymap, key, Context::Approval) {
+                return Action::None;
+            }
             return self.permission_typed(boxed.or_else(|| keymap.question(key)), key);
         }
         match boxed {

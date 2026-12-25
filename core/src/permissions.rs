@@ -37,7 +37,7 @@ mod word;
 
 #[cfg(test)]
 pub(crate) use examine::Unsettled;
-pub(crate) use examine::{Examined, Surroundings, examine, examine_command};
+pub(crate) use examine::{Examined, InShell, Surroundings, examine, examine_command};
 pub use explain::{ExplainedPart, Explanation, PermissionPlace, explain_permissions};
 #[cfg(feature = "fuzz")]
 pub use fuzz::LineCheck;
@@ -48,6 +48,7 @@ pub(crate) use policy::{Allowed, Policy};
 pub(crate) use refused::{Refused, sort as sort_refused};
 pub use state::Permissions;
 pub(crate) use state::Remembered;
+pub(crate) use tools::is_program;
 
 #[cfg(test)]
 mod tests;

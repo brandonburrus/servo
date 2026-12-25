@@ -336,7 +336,9 @@ pub(super) fn standing(command: &LineCommand, tools: &Tools<'_>) -> Standing {
         return Standing::Ordinary;
     }
     if name == "git" {
-        return if tools.real(name).is_some() && git::only_reads(arguments) {
+        // Git looks for its own helpers on `PATH`.
+        let trusted = tools.real(name).is_some() && !tools.on_changed_path();
+        return if trusted && git::only_reads(arguments) {
             Standing::Git
         } else {
             Standing::Ordinary

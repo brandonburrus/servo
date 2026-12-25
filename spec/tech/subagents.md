@@ -15,7 +15,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 A session can start other sessions to work for it. Each one, an **agent**, has its own
 conversation, its own log, and one task. The model starts agents with the `agent` command,
 the owner with `/agents`, and a script runs one with `servo run --agent`. This is the base
-the workflow feature (`F58`) builds on.
+planned [workflows](workflows.md) (`F58`) build on.
 
 The owner approved the commands, flags, config keys, file fields, and SDK names below. A
 change to one goes back to the owner before it is built.
@@ -383,7 +383,7 @@ the project. Its private temporary directory stays writable.
   writable paths, and with it the repository history that a linked worktree can otherwise
   write: objects, refs, and logs. The `macos` executor supports this.
 - **An executor that cannot enforce it refuses the start**, unless the user sets
-  `allow_unenforced_read_only`. The agent is then only told not to write, and every listing
+  `allow_unenforced_read_only` or the session that starts it is [read-only itself](starting-sessions.md#--read-only). The agent is then only told not to write, and every listing
   marks it `read-only (not enforced)`.
 - **No grant can undo it.** The headless policy never allows a write to the project for a
   read-only agent, whatever `permissions.approval.roots` says.

@@ -10,7 +10,7 @@
 use std::io::{self, stdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crossterm::cursor::{Hide, Show};
+use crossterm::cursor::{Hide, SetCursorStyle, Show};
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event,
     EventStream, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
@@ -52,6 +52,19 @@ pub(crate) fn enhanced_keys() -> bool {
 /// takes the terminal back.
 static RESTORED: AtomicU64 = AtomicU64::new(0);
 
+/// Whether this process gave the caret a shape of its own, so that whoever gives the
+/// terminal back knows to undo it.
+static SHAPED: AtomicBool = AtomicBool::new(false);
+
+/// How the caret is drawn, which says the mode of vim editing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Caret {
+    /// As the terminal draws it.
+    Own,
+    Block,
+    Bar,
+}
+
 /// How far taking the terminal got, so giving it back undoes what was taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Taken {
@@ -73,6 +86,8 @@ pub(crate) struct Screen {
     /// Whether the terminal has said it can report keys in full. Asked once, so taking
     /// it back after an editor does not wait for it to answer again.
     reports_keys: bool,
+    /// The caret as it was last asked for, since the terminal was taken.
+    caret: Caret,
 }
 
 impl Screen {
@@ -92,6 +107,7 @@ impl Screen {
             taken: Taken::Nothing,
             epoch: RESTORED.load(Ordering::SeqCst),
             reports_keys: false,
+            caret: Caret::Own,
         };
         match screen.take() {
             Ok(()) => {
@@ -113,10 +129,12 @@ impl Screen {
             taken: Taken::Nothing,
             epoch: RESTORED.load(Ordering::SeqCst),
             reports_keys: false,
+            caret: Caret::Own,
         }
     }
 
     fn take(&mut self) -> io::Result<()> {
+        self.caret = Caret::Own;
         // Read before anything is taken: a restore that lands while this runs has
         // to leave the count ahead of the epoch, so the surface takes the terminal
         // back again rather than recording a restore that undid its own take.
@@ -162,6 +180,25 @@ impl Screen {
         )?;
         self.push_keyboard_flags();
         Ok(())
+    }
+
+    /// Draw the caret as `caret` says, or as the terminal does for `None`. Nothing is
+    /// written unless that changes it, so a surface that never asks writes nothing.
+    pub(crate) fn point(&mut self, caret: Option<Caret>) {
+        let caret = caret.unwrap_or(Caret::Own);
+        if self.taken != Taken::Screen || self.caret == caret {
+            return;
+        }
+        let style = match caret {
+            Caret::Own => SetCursorStyle::DefaultUserShape,
+            Caret::Block => SetCursorStyle::SteadyBlock,
+            Caret::Bar => SetCursorStyle::SteadyBar,
+        };
+        // Marked first: one that was written in part has to be given back too.
+        SHAPED.store(true, Ordering::Relaxed);
+        if execute!(stdout(), style).is_ok() {
+            self.caret = caret;
+        }
     }
 
     /// Take in whether the terminal can report keys in full, and have it do so.
@@ -244,6 +281,7 @@ impl Screen {
             return;
         }
         pop_keyboard_flags();
+        give_caret_back();
         let _ = disable_raw_mode();
         if taken == Taken::Screen {
             let _ = execute!(
@@ -343,6 +381,7 @@ fn install_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         pop_keyboard_flags();
+        give_caret_back();
         let _ = disable_raw_mode();
         let _ = execute!(
             stdout(),
@@ -359,6 +398,13 @@ fn install_hook() {
         RESTORED.fetch_add(1, Ordering::SeqCst);
         previous(info);
     }));
+}
+
+/// Give the caret its own shape back, once, on whichever path reaches it first.
+fn give_caret_back() {
+    if SHAPED.swap(false, Ordering::Relaxed) {
+        let _ = execute!(stdout(), SetCursorStyle::DefaultUserShape);
+    }
 }
 
 /// Give the keyboard flags back, once, on whichever path reaches them first.

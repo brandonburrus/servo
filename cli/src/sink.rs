@@ -596,6 +596,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             EventPayload::ToolStarted {
                 description,
                 command,
+                shell,
                 ..
             } => {
                 // The block opens here so a long command shows what it is while
@@ -607,8 +608,12 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 let description = servo_agent_sdk::display_safe(description);
                 let _ = writeln!(out, "\n{} {description}", ink.paint(Role::Accent, "$"));
                 if commands != CommandLevel::Description {
+                    let mut lead = shell
+                        .as_ref()
+                        .map_or_else(|| "> ".to_owned(), |name| format!("> [{name}] "));
                     for line in command.lines() {
-                        let _ = writeln!(out, "{}", ink.line(Role::Dim, "> ", line));
+                        let _ = writeln!(out, "{}", ink.line(Role::Dim, &lead, line));
+                        lead.replace_range(.., "> ");
                     }
                 }
             }

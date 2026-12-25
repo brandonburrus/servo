@@ -22,7 +22,8 @@ use crate::attachment::Attachment;
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
-    CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
+    CommandLevel, EditingMode, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
 use crate::protocol::{
     ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, SpendLimits, TurnReason,
@@ -502,6 +503,8 @@ pub struct Presentation {
     pub transcript: TranscriptVerbosity,
     /// What a line sent while a turn runs does by default.
     pub submit_while_running: SubmitWhileRunning,
+    /// How keys edit the line in the prompt field.
+    pub editing_mode: EditingMode,
 }
 
 impl Presentation {
@@ -509,6 +512,7 @@ impl Presentation {
         with_commands => commands: CommandLevel,
         with_transcript => transcript: TranscriptVerbosity,
         with_submit_while_running => submit_while_running: SubmitWhileRunning,
+        with_editing_mode => editing_mode: EditingMode,
     );
 }
 

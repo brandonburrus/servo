@@ -9,10 +9,10 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use servo_agent_sdk::{
-    ApprovalBy, AskingAgent, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload,
-    Denial, FileAccess, FileRule, HookPayload, HookPoint, PathGlob, PermissionAccess,
-    PermissionAnswer, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
-    PermissionKind, PermissionVerdict,
+    ApprovalBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, CallId, CommandEffect,
+    CommittedPayload, Denial, FileAccess, FileRule, HookPayload, HookPoint, PathGlob,
+    PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision, PermissionId,
+    PermissionItem, PermissionKind, PermissionVerdict,
 };
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -31,7 +31,7 @@ use crate::shell::CallClocks;
 use crate::tree::Seat;
 
 /// Says to a nested `servo run` that the session it was started from has
-/// permissions to hand on, so that one which cannot be reached is a refusal and
+/// permissions to hand on, or no write access to its project, so that one which cannot be reached is a refusal and
 /// not a run without any.
 const PERMISSIONS_ENV: &str = "SERVO_PERMISSIONS";
 
@@ -39,10 +39,11 @@ const PERMISSIONS_ENV: &str = "SERVO_PERMISSIONS";
 /// what names it to the session.
 pub(crate) fn command_env(
     permissions: &Permissions,
+    read_only: bool,
     pass: &[(String, String)],
 ) -> Vec<(String, String)> {
     let mut env = pass.to_vec();
-    if permissions.in_use() {
+    if read_only || permissions.in_use() {
         env.push((PERMISSIONS_ENV.to_owned(), "1".to_owned()));
     }
     env
@@ -428,6 +429,13 @@ impl Gate {
             .clone()
             .filter(|_| above.is_some())
             .map(|agent| agent.in_dir(asked.around.dir.display().to_string()));
+        let mut shell = asked.around.shell.as_ref().map(|shell| {
+            AskingShell::new(
+                &shell.name,
+                asked.around.dir.display().to_string(),
+                shell.changed.clone(),
+            )
+        });
         for redaction in std::iter::once(&self.desk.redaction).chain(above) {
             let scrub = |text: &mut String| *text = redaction.redact_text(text);
             let shown = redaction.redact_text(&line);
@@ -441,6 +449,10 @@ impl Gate {
                 scrub(&mut agent.label);
                 agent.dir.iter_mut().for_each(scrub);
             }
+            if let Some(shell) = &mut shell {
+                scrub(&mut shell.dir);
+                shell.changed.iter_mut().for_each(scrub);
+            }
         }
         CommittedPayload::PermissionRequested {
             permission_id: permission_id.clone(),
@@ -451,6 +463,7 @@ impl Gate {
             unreadable,
             rerun: asked.rerun,
             agent,
+            shell,
         }
     }
 
@@ -663,6 +676,8 @@ impl Checkpoint {
 /// guarded files its call was allowed to touch.
 pub(crate) struct JobPasses {
     pub(crate) permissions: Arc<Permissions>,
+    /// Whether the session has no write access to its project.
+    pub(crate) read_only: bool,
     pub(crate) dispatcher: Weak<Dispatcher>,
 }
 
@@ -704,6 +719,7 @@ impl crate::background::Passes for JobPasses {
         } else {
             command_env(
                 &self.permissions,
+                self.read_only,
                 pass.as_ref().map_or(&[], |pass| &pass.env),
             )
         };
