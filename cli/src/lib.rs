@@ -97,6 +97,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if let Some(fail) = access
         .denied(&invocation)
         .or_else(|| access.denies_overrides(&invocation.overrides))
+        .or_else(|| access.denies_cwd(&invocation))
         .or_else(|| access.denies_env_overrides(&invocation.command))
     {
         return usage(fail);

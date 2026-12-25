@@ -209,6 +209,12 @@ impl Access {
         })
     }
 
+    /// The refusal for `--cwd` under this access: config, trust, and the sandbox
+    /// follow the folder, so a command must not choose them by naming another one.
+    pub(crate) fn denies_cwd(self, invocation: &Invocation) -> Option<Fail> {
+        (self == Self::AgentBash && invocation.cwd.is_some()).then(cwd_refused)
+    }
+
     /// Environment overrides that redirect a run's config, home, or provider
     /// endpoint are refused under a bash tool call for the same reason as `-c`.
     /// Only commands that start a run read them, so read-only surfaces such as
@@ -242,6 +248,14 @@ impl Access {
             "unset the variable; a run takes the config a person set",
         ))
     }
+}
+
+/// The refusal for `--cwd` from a bash tool call, wherever it stands.
+pub(crate) fn cwd_refused() -> Fail {
+    Fail::new(
+        "--cwd is not available from a bash tool call",
+        "drop the option; servo works in the folder the command runs in",
+    )
 }
 
 /// The `run` flags a bash tool call may not pass, on a verb it may otherwise run.
@@ -2009,7 +2023,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
                         "List, add, or remove MCP servers, or log in to one",
                         "List MCP servers and their tools",
                     ),
-                HelpTopic::Run => without_options(&text, &["--worktree", "--no-worktree"]),
+                HelpTopic::Run => without_options(&text, &["--cwd", "--worktree", "--no-worktree"]),
                 _ => text,
             }
         }

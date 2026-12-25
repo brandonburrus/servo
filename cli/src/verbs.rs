@@ -891,11 +891,7 @@ pub(crate) fn denied_before_parse(access: Access, args: &[OsString]) -> Option<F
                 continue;
             }
             if word == "--cwd" || word.starts_with("--cwd=") {
-                return Some(Fail::new(
-                    "--cwd before a command is not available from a bash tool call",
-                    "for a run, write it after the command: servo run --cwd <dir> <task>; for \
-                     anything else, change to the folder first",
-                ));
+                return Some(crate::args::cwd_refused());
             }
             if word == "-c" {
                 args.get(index)?;

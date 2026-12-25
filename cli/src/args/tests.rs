@@ -1727,12 +1727,30 @@ fn cwd_is_refused_with_a_session_that_is_named() {
 }
 
 #[test]
-fn an_agent_bash_call_may_name_a_folder_after_run_alone() {
-    let run = invoke(&["run", "--cwd", "sub", "x"]).unwrap();
-    assert!(Access::AgentBash.denied(&run).is_none());
-    assert!(!help(HelpTopic::Root, Access::AgentBash).contains("--cwd"));
+fn an_agent_bash_call_cannot_name_a_folder_or_read_about_it() {
+    for argv in [
+        &["run", "--cwd", "sub", "x"][..],
+        &["run", "x", "--cwd=sub"][..],
+        &["--cwd", "sub", "session", "ls"][..],
+    ] {
+        let line = invoke(argv).unwrap();
+        let refusal = Access::AgentBash.denies_cwd(&line).expect("refused");
+        assert!(refusal.problem.contains("--cwd is not available"));
+        assert!(Access::Human.denies_cwd(&line).is_none(), "{argv:?}");
+    }
+    // Words that only mention it are a task.
+    for argv in [
+        &["run", "--", "--cwd sub"][..],
+        &["run", "explain --cwd sub"][..],
+    ] {
+        let line = invoke(argv).unwrap();
+        assert!(Access::AgentBash.denies_cwd(&line).is_none(), "{argv:?}");
+    }
+    for topic in [HelpTopic::Root, HelpTopic::Run] {
+        assert!(!help(topic, Access::AgentBash).contains("--cwd"));
+    }
     assert!(help(HelpTopic::Root, Access::Human).contains("--cwd <dir>"));
-    assert!(help(HelpTopic::Run, Access::AgentBash).contains("--cwd <dir>"));
+    assert!(help(HelpTopic::Run, Access::Human).contains("--cwd <dir>"));
 }
 
 /// `servo -r "$ID"` with the variable unset asked for a session, not for the

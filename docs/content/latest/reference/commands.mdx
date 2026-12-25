@@ -51,11 +51,9 @@ It exits `2` when:
 - the command names a session to resume, by id or title, because a session runs
   in its own folder.
 
-A `bash` call in a session may use it only after `run`. Before a command it exits
-`2`, because it would stand in front of the words that a
-[permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
-such as `"servo run": "ask"` is matched against. File entries hold `<dir>` as they
-hold any other path in the line.
+From a `bash` call in a session it is refused with exit `2`, before a command and
+after `run`: config, trust, and the sandbox follow the folder, and only you choose
+those.
 
 ## Commands
 
