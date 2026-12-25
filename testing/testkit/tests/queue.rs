@@ -675,6 +675,60 @@ async fn an_unsent_message_is_taken_back_dropped_or_sent_once() {
     assert_eq!(open.lists().await, (vec![], vec![]));
 }
 
+/// Two people, or one who is quick, decide about one message at the same moment, and both
+/// find it there. The first to be heard has it.
+#[tokio::test]
+async fn an_unsent_message_that_is_sent_twice_at_once_is_sent_once() {
+    let disk = Disk::default();
+    let log = stopped_with_three(&disk).await;
+    let before = messages(&log).len();
+    let id = QueueId::new("queue_2");
+    for running in [false, true] {
+        let gate = Arc::new(Notify::new());
+        let replies = [held(&gate), says("done"), says("three"), says("three")];
+        let open = disk.open(log.clone(), replies.into_iter().skip(usize::from(!running)));
+        if running {
+            open.send("go").await;
+        }
+        let (first, second) =
+            tokio::join!(open.session.send_unsent(&id), open.session.send_unsent(&id));
+        let sent = first.expect("it is unsent");
+        let refused = second.expect_err("it was sent").to_string();
+        assert!(refused.contains("no longer waiting"), "{refused}");
+        gate.notify_one();
+        let last = tokio::time::timeout(PATIENCE, open.session.wait_idle()).await;
+        assert_eq!(last.expect("it ends").expect("a turn ran").turn_id, sent);
+        let log = messages(&open.stop().await);
+        let read = log[before..]
+            .iter()
+            .filter(|line| line.contains("read: three"));
+        assert_eq!(read.count(), 1, "{log:?}");
+    }
+}
+
+/// One with a file is read back first, so either of them can be the first to be heard.
+#[tokio::test]
+async fn an_unsent_message_that_is_sent_and_taken_back_at_once_goes_one_way() {
+    let disk = Disk::default();
+    let log = stopped_with_three(&disk).await;
+    let before = messages(&log).len();
+    for id in ["queue_1", "queue_2"].map(QueueId::new) {
+        let open = disk.open(log.clone(), [says("done")]);
+        let both = tokio::join!(open.session.send_unsent(&id), open.session.take_queued(&id));
+        let (went, refused) = match both {
+            (Ok(_), Err(refused)) => ("read", refused.to_string()),
+            (Err(refused), Ok(_)) => ("taken", refused.to_string()),
+            both => panic!("one of them has it: {both:?}"),
+        };
+        assert!(refused.contains("no longer waiting"), "{refused}");
+        let idle = tokio::time::timeout(PATIENCE, open.session.wait_idle()).await;
+        let _ = idle.expect("nothing is left to wait for");
+        let log = messages(&open.stop().await);
+        assert_eq!(log.len(), before + 1, "{log:?}");
+        assert!(log[before].starts_with(&format!("{id} {went}")), "{log:?}");
+    }
+}
+
 /// It waits like any other, at the place it has now and under the name it had.
 #[tokio::test]
 async fn an_unsent_message_sent_while_a_turn_runs_waits_for_it() {
