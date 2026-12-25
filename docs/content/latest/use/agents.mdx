@@ -145,6 +145,16 @@ You can also cap a single agent. This one stops once it has spent two dollars:
   /agents start --max-cost 2 Look for unused code in src/
 </Prompt>
 
+To give agents a default cap, set `agents.limits`. It takes `requests`,
+`tokens`, and `cost` in US dollars, and applies wherever an agent has no limit
+of that kind:
+
+```jsonc title="~/.servo/config.json"
+{
+  "agents": { "limits": { "cost": 2 } }
+}
+```
+
 Two settings control how many agents there can be:
 
 | Setting | Default | What it does |

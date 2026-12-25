@@ -20,7 +20,7 @@ These always stay as they were:
 
 - The last turn, including anything you steered into it. The model keeps the
   output of the command it just ran.
-- A message the model pinned with `context pin`.
+- A message the model pinned at your request or its own.
 - The system prompt.
 
 A session keeps every message, reply, and command result in its history.
@@ -141,45 +141,53 @@ conversation text cannot be run through it.
 Servo shows the model a short line such as `[context 63%]` when the window was
 that full at the last reply. The meter first appears at 50 percent and speaks
 again at each 10 percent step above that. From 85 percent the line becomes a
-warning that tells the model to use the `context` command to drop or summarize
-old messages. Automatic compaction starts at 90 percent by default, so the model
-gets a chance to choose what goes first.
+warning that tells the model to drop or summarize old messages. Automatic
+compaction starts at 90 percent by default, so the model gets a chance to choose
+what goes first.
 
 A new session shows no meter until its first reply. Neither does a resumed
 session whose last reply was followed by a context edit or a model change. If
 the window shrinks, the meter speaks again as it climbs back.
 
-Run `context usage` to see exact numbers. The command prints the tokens used
-against the window, then one row per message with its ID, role, size in bytes,
-and whether an edit pinned it or took it out of view. It ends with the committed
-edits and the text of each summary. After a compaction, this is where you read
-each summary that replaced older messages.
+To see exact numbers, type this between turns:
+
+<Prompt>
+  !context usage
+</Prompt>
+
+You get the tokens used against the window, then one row per message with its
+ID, role, size in bytes, and whether an edit pinned it or took it out of view.
+The report ends with the edits so far and the text of each summary, which is
+where you read what a compaction replaced. Like any `!` line, it also reaches
+the model with your next message.
 
 If the model's context window is unknown, the meter has no percentage to show
-and stays silent, and `context usage` says the window is not set.
+and stays silent, and the report says the window is not set.
 
 ## Edit what the model receives
 
-The `context` command changes the model's view without deleting history:
+You can change the model's view without deleting history. Say what you want in
+plain language:
 
-- `context drop` leaves messages out of what the model is sent.
-- `context summarize` leaves messages out and shows the model one message with a
-  summary the model wrote itself, in the place where the first of them stood.
-- `context pin` protects messages from a later drop or summarize.
-- `context unpin` removes that protection.
+<Prompt>
+  Drop the noisy test log from your context and keep the file listing
+</Prompt>
+
+The model makes the edit, and the transcript shows what changed. It can:
+
+- drop messages, so they are no longer sent;
+- summarize messages into one that stands where the first of them was;
+- pin messages, so a later edit or compaction leaves them in place;
+- unpin them again.
 
 Edits apply in the order they were made. A pin does not bring back a message an
-earlier edit removed, and `drop` or `summarize` on a pinned message is refused
-until you unpin it. A tool result is edited with the assistant message that
-made the call.
-
-You steer the model in plain language, and the model uses `context` to apply
-the edit. Ask it to pin a file listing it needs, or to drop a noisy test log. A
-resumed session sends the model the same edited view.
+earlier edit removed, and a pinned message cannot be dropped or summarized until
+it is unpinned. A tool result is edited with the assistant message that made the
+call. A resumed session sends the model the same edited view.
 
 Compaction is the automatic form of the same work. Use compaction for one step
-and summaries written for you. Use `context` when you or the model know exactly
-which messages to keep or discard.
+and summaries written for you. Ask for an edit when you know exactly which
+messages to keep or discard.
 
 ## Turn it off
 
@@ -191,8 +199,8 @@ servo plugin disable context
 servo plugin disable compaction
 ```
 
-Disabling `context` removes the `context` command and the meter. Disabling
-`compaction` removes `/compact` and automatic compaction.
+Disabling `context` stops the model editing its context and removes the meter.
+Disabling `compaction` removes `/compact` and automatic compaction.
 
 Edits already recorded are still applied by whichever of the two plugins stays
 enabled. To send the model the unedited history, disable both. Compaction still
@@ -206,7 +214,7 @@ window, and automatic compaction still needs a known window.
 - `/compact full` folds everything before the last turn into one summary.
 - `/compact auto` turns on compaction at the threshold, 90 percent by default. It
   needs a known token count and context window.
-- `context drop`, `summarize`, `pin`, and `unpin` change the model's view only.
+- Dropping, summarizing, and pinning messages change the model's view only.
 - The session history is never rewritten, so a resume rebuilds the same view.
 
 ## Next

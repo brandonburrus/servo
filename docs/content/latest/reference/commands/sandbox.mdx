@@ -26,12 +26,11 @@ session, no log, and no audit file.
 executor: macos
 available: yes
 network: allowlist
-  allow: api.github.com, *.npmjs.org:443
-  deny:  telemetry.example.com
+  allow: api.github.com:443, *.npmjs.org:443
 containment: sandboxed
 summary: macOS seatbelt: workspace, scratch, and linked history writes only
-writable paths: /Users/me/project, ...
-protected paths: /Users/me/.ssh, /Users/me/.gnupg, /Users/me/Library/Keychains, /Users/me/.servo/config.json, /Users/me/.servo/keybinds.json, /Users/me/.servo/trust.json, /Users/me/.servo/run, ...
+writable paths: /Users/me/project
+protected paths: /Users/me/.ssh, /Users/me/.gnupg, /Users/me/Library/Keychains, /Users/me/.servo/config.json, /Users/me/.servo/keybinds.json, /Users/me/.servo/secrets.json, /Users/me/.servo/credentials.json, /Users/me/.servo/trust.json, /Users/me/.servo/sessions, /Users/me/.servo/deleted, ...
 egress broker: per-session loopback
 hosted commands outside containment: yes
 ```
@@ -42,6 +41,10 @@ effective allowlist is non-empty, `deny` only when deny rules are configured,
 and `egress broker` only in `allowlist` network mode. Status reports the
 `per-session loopback` marker without binding a listener or minting credentials;
 a running session's posture carries the actual `127.0.0.1:<port>` address.
+
+An HTTPS `allow` rule needs an explicit port, such as `api.github.com:443`. A
+`deny` rule that names a host, not an IP address, makes Servo refuse every HTTPS
+connection, because it cannot check the hostname inside the encrypted tunnel.
 
 ## `--json`
 
@@ -55,11 +58,11 @@ Prints one JSON object with `schema_version: 1`:
 | `unavailable_reason` | Why not, or `null`. |
 | `sandboxed` | Whether commands are confined, or `null` when unavailable. |
 | `summary` | One-line description of the confinement. |
-| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies read/write access to. Protected paths include the user home's credential dirs, the Servo home's config, keybinds, secrets, credentials, trust, `run`, sessions, history, and logs, and the resolved user config file (`SERVO_CONFIG` or `<servo_home>/config.json`); paths are canonicalized through their longest existing prefix so absent protected paths are still denied. The profile also applies `sandbox.read_deny` to reads, write-denies the whole Servo home except a session's private `tmp/`, denies shared temporary directories, writes denied session state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`, `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`), keeps protected paths and their writable ancestors from being renamed or replaced, and write-denies Git metadata (`config`, `config.worktree`, `hooks`, `commondir`) and `.servo.json` under and around granted roots, nested repositories, and a worktree's resolved `gitdir` and `commondir` targets. Status without a session has no private session scratch. |
+| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies read/write access to. Protected paths include the user home's credential dirs, the Servo home's config, keybinds, secrets, credentials, trust, `run`, sessions, `deleted`, history, and logs, and the resolved user config file (`SERVO_CONFIG` or `<servo_home>/config.json`); paths are canonicalized through their longest existing prefix so absent protected paths are still denied. The profile also applies `sandbox.read_deny` to reads, write-denies the whole Servo home except a session's private `tmp/`, denies shared temporary directories, write-denies session state (`blobs`, `outputs`, `run`, `jobs`, `bin`, `plugins`, `meta.json`, `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`, `unsaved`), keeps protected paths and their writable ancestors from being renamed or replaced, and write-denies Git metadata (`config`, `config.worktree`, `hooks`, `commondir`) and `.servo.json` under and around granted roots, nested repositories, and a worktree's resolved `gitdir` and `commondir` targets. Status without a session has no private session scratch. |
 | `network.mode`, `network.allow`, `network.deny`, `network.effective_allow` | The policy the executor enforces and the allow rules left after deny rules are applied. `none` reports `open` with empty rules, and an executor that does not override `posture()` reports `open` with empty rules too; when the executor is unavailable, this is the configured policy. |
 | `egress_broker` | `per-session loopback` in allowlist mode, otherwise `null`. Status starts no broker; a live session posture reports `127.0.0.1:<port>`. |
 | `hosted_boundary_outside_containment` | True when hosted plugin commands run outside the sandbox: for `macos` always, for an executor that leaves the default `posture()` equal to its sandboxed flag, and for `none` false. |
-| `escalation_grants` | Always `0`, because status opens no session. [`/permissions`](/reference/slash-commands/permissions/) lists a session's grants. |
+| `escalation_grants` | `0`, because status opens no session, or `null` when unavailable. [`/permissions`](/reference/slash-commands/permissions/) lists a session's grants. |
 | `available_executors` | Executor ids this build can create on this machine. |
 
 The report reflects project narrowing: a project `.servo.json` can tighten the
