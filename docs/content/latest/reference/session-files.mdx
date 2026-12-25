@@ -82,7 +82,7 @@ and nothing else to say what is running.
 | `state`, `since` | `working`, `needs_you`, `idle`, or `ending`, and since when. |
 | `line` | One redacted line of what it needs you for, when something waits. |
 | `agents`, `surfaces` | How many agents are at work, and how many terminals show it. |
-| `news` | The last thing you should hear of: `at`, `kind` (`needs_you`, `error`, or `finished`), and `line`. |
+| `news` | The last thing you should hear of: `at`, `kind` (`needs_you`, `error`, or `finished`), and `line`. Gone once a terminal shows the session. |
 
 The file is replaced whole at each change: written under another name, locked, and renamed.
 Never delete one. A host removes its own file when it ends, and the next host of a session

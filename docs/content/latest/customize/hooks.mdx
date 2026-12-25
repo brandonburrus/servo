@@ -93,8 +93,8 @@ on the `kind` in the event:
   offer, never without the sandbox.
 
 A command that a `deny` entry refuses never reaches a hook, so a hook cannot
-allow it. In `servo run`, where nobody can be asked, or in a session that no
-terminal shows, your hook can answer instead:
+allow it. In `servo run` without `--detach`, where nobody can be asked, or in a session
+that no terminal shows, your hook can answer instead:
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -146,8 +146,8 @@ only the headers you configure.
 
 When an MCP server asks for a form or a URL confirmation, `mcp_elicitation`
 handlers see the request first and may decline it. If no handler declines, Servo
-asks you. In `servo run`, where nobody can answer, Servo declines. It never accepts a
-request on its own, and accepted answers are not logged.
+asks you. In `servo run` without `--detach`, where nobody can answer, Servo declines. It never
+accepts a request on its own, and accepted answers are not logged.
 
 ## Recap
 

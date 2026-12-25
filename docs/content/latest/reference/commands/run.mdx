@@ -47,7 +47,7 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
 | `--from <name>` | Say where the task came from when it is not your own words, such as an issue or an email: `acme/app#7`, `mail`. The model is told that it is not from you. At most 40 letters, digits, and `-_./#:`. See [Text from somewhere else](/reference/commands/session/#text-from-somewhere-else). |
 | `-d`, `--detach` | Start the task, print the session's id, and exit. See [Leave it running](#leave-it-running). |
-| `--name <title>` | Name the session, as [`servo session rename`](/reference/commands/session/#servo-session-rename-id-name) does. With `--resume` it renames the session. Refused with `--no-session`. |
+| `--name <title>` | Name the session, as [`servo session rename`](/reference/commands/session/#servo-session-rename-id-name) does. With `--resume` it renames the session. The name is cut to 60 characters. One that is blank or has a control character, a second `--name`, and `--no-session` are refused with exit `2`. |
 | `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
@@ -57,7 +57,7 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
 | `--permissions all\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
-| `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` keeps the question for you and needs `--detach`, where it also covers the other [questions](#questions-in-a-detached-run). |
+| `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` keeps the question for you and needs `--detach`. A detached run has [another default](#questions-in-a-detached-run), and the flag then covers every kind of question. |
 | `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
 | `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
@@ -120,25 +120,41 @@ missing key, or a keychain that stays locked fails before that, with the
 later, in [`servo session wait`](/reference/commands/session/#servo-session-wait-id).
 
 `--detach` works with the model, effort, permission, limit, schema, attachment, agent,
-worktree, and resume options. `--no-session` is refused, since nothing would be left to come
-back to. A command the model runs in a `bash` call cannot detach a run.
+worktree, and resume options. These are refused with exit `2`:
+
+| What you type | `Error:` line |
+|---|---|
+| `--detach` with `--no-session` | `--no-session cannot be used with --detach` |
+| `--on-ask wait` without `--detach` | `--on-ask wait needs --detach` |
+| `--detach` in a command the model runs | `--detach is not available from a bash tool call` |
 
 ### When a detached run ends
 
-The run ends at the first turn that fails or is stopped by a limit, or when the session first
-[has nothing left to do](/reference/commands/session/#servo-session-wait-id). Until then the
-`--max-*` limits, `--output-schema`, `--on-ask`, and `--approve` hold for everything in the
-session, messages you send to it included. They are in the log, so they still hold when the
-session is opened again after a crash.
+The run ends when the session first
+[has nothing left to do](/reference/commands/session/#servo-session-wait-id), or before that:
 
-After that it is a session like any other. Agents that are still working when the run fails go
-on. With no terminal and nothing to do, the session ends after 10 minutes and is saved.
+| What happens | `reason` in [`run.ended`](/reference/servo-events/) | Agents and background jobs still at work |
+|---|---|---|
+| A turn fails | `error` | Go on |
+| A spending limit or `--on-ask fail` stops a turn | `stopped` | Go on |
+| `--max-time` is reached | `stopped` | Are stopped |
+| The session is stopped while the run is at work | `interrupted` | Are stopped |
+
+A turn you interrupt does not end the run by itself.
+
+Until then the `--max-*` limits, `--output-schema`, `--on-ask`, and `--approve` hold for
+everything in the session, messages you send to it included. They are in the log, so they still
+hold when the session is opened again after a crash.
+
+After that it is a session like any other. Only the spending limits of a run that failed stay for
+the agents that go on, until they are done or you send the session a message. With no terminal
+and nothing to do, the session ends after 10 minutes and is saved.
 
 ### Questions in a detached run
 
-You can open the session and answer, so by default a question waits for you as
-[`session.on_ask_detached`](/reference/configuration/config-json/#session) says. `--on-ask`
-overrides that for the run:
+You can open the session and answer, so without `--on-ask` a question follows
+[`session.on_ask_detached`](/reference/configuration/config-json/#session), which lets it wait
+for you by default. `--on-ask` overrides that for the run:
 
 | Value | A question in the run |
 |---|---|
@@ -147,6 +163,12 @@ overrides that for the run:
 | `fail` | Is answered no, and a command that needed permission ends the run with the outcome of exit code `5`. |
 
 `--approve` decides first about a rerun of a command the sandbox refused.
+
+When a command is refused because no terminal shows the session, the model reads:
+
+```text
+`npm publish` needs the owner's permission (permission mode manual), and nobody is there to give it. Nothing on the line ran
+```
 
 ## Attach files
 
@@ -363,8 +385,9 @@ The session is kept, so you can continue it. In the log and in `--json` the last
 turn ends as `interrupted`. The exit code tells a time limit (`4`) from a `Ctrl+C`
 (`3`).
 
-In a [detached run](#leave-it-running) the session says that the time limit stopped it, and
-`servo session wait` exits `4`. Send it a message to go on.
+In a [detached run](#leave-it-running) the session goes on after the limit, without the run's
+agents. `run.ended` has the reason `stopped`. `servo session wait` prints the same `Error:` line with
+the hint `send a message to go on`, and exits `4`.
 
 ## Get the answer as JSON
 
@@ -459,7 +482,8 @@ These are not deleted:
 A run whose model starts [agents](/docs/use/agents/) goes on until none of them is
 working and every answer has been read. A turn that failed, was interrupted, or
 was stopped by a limit ends the run at once: agents still working are stopped, and
-stderr names them. In a [detached run](#when-a-detached-run-ends) they go on.
+stderr names them. In a [detached run](#when-a-detached-run-ends) they go on, unless
+`--max-time` ended it.
 
 ## Resuming a killed run
 

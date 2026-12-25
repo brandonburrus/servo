@@ -72,6 +72,11 @@ The crate root re-exports four areas:
   `Spending`), the secret and redaction traits (`SecretStore`, `Redactor`,
   `RedactionStream`), and all protocol types.
 
+  `split_mentions` takes the files a person named with `@` back out of the text of a
+  message, as `MentionedFile` values, and `mention_block` writes one file as the session
+  puts it there. `lock_beside(path)` names the lock file next to a file, which the sandbox
+  keeps from commands when it is directly in the Servo home.
+
   `BoxStream` and `CancellationToken` are re-exported so a plugin needs only
   this crate.
 
@@ -144,6 +149,8 @@ re-exported at the root.
 | Permissions | `PermissionId`, `PermissionItem`, `PermissionKind`, `PermissionAccess`, `PermissionVerdict`, `PermissionCause`, `PermissionMode`, `PermissionPattern`, `PermissionDecision`, `COMMAND_PERMISSION_KIND`, `PERMISSIONS_ID` |
 | Questions | `QuestionId`, `QuestionOutcome`, `QuestionRecord`, `QuestionReply` |
 | Attention | `AttentionKind`, `OwnerNeed`, `OwnerNotice`, `OwnerNotices`, `Standing` |
+| Messages that wait | `QueueId`, `QueuedInput`, `UnsentInput`, `Withdrawal` |
+| Detached runs | `RunTerms`, `OnAsk` |
 | Hooks and prompts | `HookPoint`, `PromptEnv` |
 
 ## Related

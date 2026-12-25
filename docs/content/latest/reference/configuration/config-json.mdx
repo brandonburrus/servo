@@ -98,7 +98,7 @@ The published file describes the latest release.
 | `hooks` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | `handlers: []`; see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
-| `session` | No | object | `auto_title: true` |
+| `session` | `on_disconnect` and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
 | `experimental` | Yes | object | none; nothing in it is read |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
 | `permissions` | `approval` is user-only; the rest may only be kept or tightened | object | `mode: "all"`, no entries, `approval.headless: "never"` |
@@ -819,18 +819,20 @@ desktop.
 { "tui": { "notifications": { "detached": "off" } } }
 ```
 
-The title is that of the session. The text is one of these lines, and never quotes the
-conversation:
+The title is that of the session, or `Servo` when it has none. The text is one of these lines,
+and never quotes the conversation:
 
 | Line | When |
 |---|---|
 | `Needs you: permission` | A command waits for your permission. |
 | `Needs you: question` | The model asks you something. |
 | `Needs you: keychain` | The OS keychain waits to be unlocked. |
-| `Stopped: error` | A turn failed. |
+| `Stopped: error` | A turn failed, or a limit or a failed hook stopped it. |
 | `Finished in 4m 12s` | The work is done, when it took at least 30 seconds or an agent worked. |
 
-Other open Servo terminals show a line about the session with either value.
+Two notifications of a session are at least 5 seconds apart. What happens in between becomes one,
+which names what needs you if anything does. Other open Servo terminals show a line about the
+session with either value.
 
 ## `theme`
 
@@ -927,12 +929,13 @@ user-only, so a project cannot decide it for you:
   to `/detach` or `/quit`.
 - `on_ask_detached` is for a question that comes up, or is still open, while no terminal shows
   the session: a command that needs permission, a rerun the sandbox made necessary, or a
-  question of the model. `wait` is the default and has no limit. `refuse` answers no at once,
-  also to a question that is open when the last terminal leaves.
+  question of the model, one of its agents, or an MCP server. `wait` is the default and has no
+  limit. `refuse` answers no at once, also to a question that is open when the last terminal
+  leaves.
 
   A time such as `90s`, `30m`, or `1h` waits that long and then refuses. It runs from when the
   last terminal left, or from the question if that came later, and stops when a terminal shows
-  the session. The model is told that nobody is available.
+  the session. The model is told that nobody is there to answer.
 
 `servo session send` and `servo session wait` do not count as a terminal for either key. In a
 detached run, [`--on-ask`](/reference/commands/run/#questions-in-a-detached-run) overrides
@@ -1387,7 +1390,9 @@ left out below except where shown for the host-owned keys they still accept.
   },
 
   "session": {
-    "auto_title": true
+    "auto_title": true,
+    "on_disconnect": "detach",
+    "on_ask_detached": "wait"
   },
 
   "experimental": {},

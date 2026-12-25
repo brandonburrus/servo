@@ -154,13 +154,16 @@ only that one, and the session goes on in the other.
 | You leave a session you never used | It ends at once and is not listed. |
 | It has been idle for 10 minutes and no terminal shows it | It ends and is saved, like one you quit. |
 | The computer restarts or shuts down | It ends. `servo -r` opens it from what was saved, with the turn it was in marked interrupted. Nothing starts again by itself. |
-| You log out of a Linux system with `KillUserProcesses=yes` in `logind.conf` | The system ends every program you started, sessions included. They are saved, as at a restart. `servo doctor` warns about it. |
+| You log out of a Linux system with `KillUserProcesses=yes` in `logind.conf` | The system ends every program you started, sessions included, also when your last SSH connection closes. They are saved, as at a restart. |
 
 A background job that never finishes, such as a dev server, keeps its session running until
 you stop the job or the session.
 
 Updating Servo does not end a session. One that is running goes on with the version it
 started with.
+
+On Linux, [`servo doctor`](/reference/commands/doctor/) warns you when logging out would end your
+sessions. Whoever administers the computer can set `KillUserProcesses=no` to let them go on.
 
 ## If it does not work
 
@@ -177,8 +180,8 @@ started with.
 - `servo session ls --running` shows which sessions work, which are idle, and which need you.
 - Questions wait until you are back, unless `session.on_ask_detached` says otherwise.
 - `servo session stop` ends a session and saves it.
-- A session outlives an update of Servo. A restart of the computer ends it, and `servo -r`
-  opens what was saved.
+- A session outlives an update of Servo. A restart of the computer ends it, and on some
+  Linux systems so does logging out. `servo -r` opens what was saved.
 
 ## Next
 

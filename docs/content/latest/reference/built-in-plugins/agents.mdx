@@ -246,8 +246,8 @@ of the session that started it, and so does every agent below it.
   [terminal](/docs/use/sandbox-and-permissions/#when-an-agent-asks), under the
   agent's number and name. The agent waits, and gives up its place among the
   `agents.max_running` that work at once until you answer.
-- Stopping an agent withdraws its question. Under `servo run` nobody can answer,
-  so the command is refused and the agent is told why.
+- Stopping an agent withdraws its question. Under `servo run` without
+  `--detach` nobody can answer, so the command is refused and the agent is told why.
 
 The `agent` command is checked like any other. In `manual`, `agent start`, `run`,
 and `send` need permission. `agent list`, `transcript`, `wake`, and `stop` touch

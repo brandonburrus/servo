@@ -81,7 +81,8 @@ It refuses, and removes nothing, when the worktree is:
 
 - the main checkout;
 - one Servo did not create, because it is not under `worktree.root`;
-- held by another live session;
+- held by another live session, whose id and process it names with
+  `Hint: servo session stop <id> ends it`;
 - locked (`git worktree unlock` it first).
 
 Before asking, it prints what removing the worktree would take or leave behind:
@@ -135,9 +136,12 @@ config, so this command cannot override it.
 ## Who holds a worktree
 
 A session holds a checkout while it is running, with or without a terminal, and a
-saved session holds nothing. [`servo session stop`](/reference/commands/session/#servo-session-stop-id)
-ends one that holds a worktree you want to remove. `/worktree` checks this without waiting on the other
-process, so the answer is true of the moment it was asked.
+saved session holds nothing. One that is done runs on for 10 minutes after its last terminal
+left, so the worktree of a session you left a moment ago is still held.
+[`servo session stop`](/reference/commands/session/#servo-session-stop-id) ends it at once.
+
+`/worktree` checks this without waiting on the other process, so the answer is true of the
+moment it was asked.
 
 ## Related
 

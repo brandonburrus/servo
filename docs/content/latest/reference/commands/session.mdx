@@ -22,8 +22,8 @@ servo session [ls|resume|stop|send|wait|fork|move|rename|inspect]
 Without a subcommand it lists sessions, newest first.
 
 Where a command takes `<id>`, enough of the id to name a single session is enough.
-A command the model runs in a `bash` call is refused `resume`, `stop`, `send`, and
-`wait`.
+A command the model runs in a `bash` call is refused `resume`, `stop`, `send`, `wait`, and
+`move`.
 
 ## `servo session ls [--all] [--running] [--json]`
 
@@ -88,8 +88,8 @@ A running session has an object `running`:
 |---|---|
 | `state` | `working`, `needs_you`, or `idle`. |
 | `since` | When it came into that state, in RFC 3339 UTC. |
-| `line` | What it needs you for. Absent when nothing waits, and in a listing made from a `bash` call, because it can quote a command of another session. |
-| `agents` | How many agents are working or waiting for a slot. |
+| `line` | What it needs you for, such as ``Run `npm publish`?``, `Unlock the OS keychain`, or the text of a question. Absent when nothing waits, and in a listing made from a `bash` call, because it can quote a command of another session. |
+| `agents` | How many agents are at work. |
 | `surfaces` | How many terminals show it. |
 
 The table marks a fork with `(forked)` after its title, because a fork starts
@@ -327,8 +327,8 @@ Hint: servo session resume 01K3TA... opens it
 | `session_id` | The whole id. |
 | `reason` | `completed`, `stopped`, `interrupted`, `error`, or `timeout`. |
 | `exit_code` | What the command exits with. |
-| `answer` | The answer of the last turn, or `null` when it said nothing or failed. |
-| `result` | The parsed answer, when it was held to an [output schema](/reference/commands/run/#get-the-answer-as-json). |
+| `answer` | What the last turn said, or `null` when it said nothing. |
+| `result` | How the answer fits the [output schema](/reference/commands/run/#get-the-answer-as-json) of the run, when it had one: `valid`, then `value` or `errors` and `answer`, as in [`run.result`](/reference/servo-events/). |
 
 It exits as `servo run` would have:
 

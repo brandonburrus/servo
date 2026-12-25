@@ -288,6 +288,7 @@ Still running: 1 turn, 2 agents, 1 job
 ```
 
 `Detach` leaves the session running, as [`/detach`](/reference/slash-commands/detach/) does.
+`Stop` exits `3` when a turn was running, and prints the command that resumes the session.
 
 | Key | Action |
 |---|---|
@@ -297,7 +298,8 @@ Still running: 1 turn, 2 agents, 1 job
 
 The moving keys are the [`picker`](#picker) context's. If everything finishes
 while the question is up, Servo ends the session and exits. While another terminal shows the
-session, `/quit` closes only this one and does not ask. A termination signal never asks:
+session, `/quit` closes only this one, does not ask, and says
+`Still open in another terminal, so nothing was ended.` A termination signal never asks:
 the session then goes on or ends as
 [`session.on_disconnect`](/reference/configuration/config-json/#session) says.
 
