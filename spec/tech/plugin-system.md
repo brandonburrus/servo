@@ -586,6 +586,8 @@ pub struct FrontendStart {
     pub resume: Option<ResumeTarget>,      // None: start a new session
     pub model: Option<String>,             // resolved the way `run -m` resolves it
     pub task: Option<String>,              // sent as the session's first turn
+    pub attachments: Vec<Attachment>,      // files for the prompt field; nothing is sent
+    pub notice: Option<String>,            // a line shown for as long as the surface is open
     pub presentation: Presentation,        // how the person has a session shown; a project's comes from startup()
     pub theme: Theme,                      // the colours the surface draws in; user-only, read once at start
 }
