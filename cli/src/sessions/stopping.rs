@@ -14,7 +14,7 @@ use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use servo_agent_core::connection::{Client, Connected};
-use servo_agent_core::host::{HostFiles, HostRecord};
+use servo_agent_core::host::{HostFiles, HostList, HostRecord};
 use servo_agent_core::{SessionStore, StoreError};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello, Stop};
 use servo_agent_sdk::{Error, SessionId};
@@ -59,6 +59,52 @@ pub(crate) fn run(ids: &[String], all: bool) -> Result<u8, Fail> {
     Ok(code)
 }
 
+/// The one session that `id` starts, whether it is stored or has only just begun to run.
+pub(super) fn the_one(id: &str) -> Result<SessionId, Fail> {
+    let hosts = HostFiles::new(&home()?).list();
+    let hosts = hosts.map_err(|error| running::unread(&error))?;
+    named(&store()?.0, id, &sessions_of(hosts))
+}
+
+/// Every session that `hosts` have.
+fn sessions_of(hosts: HostList) -> Vec<SessionId> {
+    let read = hosts.hosts.into_iter().map(|host| host.session);
+    let unreadable = hosts.unreadable.into_iter().map(|(session, _)| session);
+    read.chain(unreadable).collect()
+}
+
+/// The session that `id` starts: a stored one, or one of `running`, which can have
+/// nothing in the store yet.
+fn named(store: &SessionStore, id: &str, running: &[SessionId]) -> Result<SessionId, Fail> {
+    let (mut found, missing) = match store.resolve(id) {
+        Ok(session) => (vec![session], None),
+        Err(StoreError::Ambiguous { matches, .. }) => (matches, None),
+        Err(error @ (StoreError::NotFound(_) | StoreError::Unsaved(_))) => {
+            (Vec::new(), Some(error))
+        }
+        Err(error) => return Err(fail(error)),
+    };
+    found.extend(
+        running
+            .iter()
+            .filter(|session| {
+                let start = session.as_str().get(..id.len());
+                start.is_some_and(|start| start.eq_ignore_ascii_case(id))
+            })
+            .cloned(),
+    );
+    found.sort();
+    found.dedup();
+    match (found.len(), missing) {
+        (0, Some(missing)) => Err(fail(missing)),
+        (1, _) => Ok(found.remove(0)),
+        _ => Err(fail(StoreError::Ambiguous {
+            prefix: id.to_owned(),
+            matches: found,
+        })),
+    }
+}
+
 struct Stopping {
     home: PathBuf,
     store: SessionStore,
@@ -81,17 +127,11 @@ impl Stopping {
             if hosts.hosts.is_empty() && hosts.unreadable.is_empty() {
                 return said(Ok("No session is running.".to_owned()));
             }
-            sessions.extend(hosts.hosts.into_iter().map(|host| host.session));
-            sessions.extend(hosts.unreadable.into_iter().map(|(session, _)| session));
+            sessions.extend(sessions_of(hosts));
         } else {
-            let running: Vec<SessionId> = hosts
-                .hosts
-                .into_iter()
-                .map(|host| host.session)
-                .chain(hosts.unreadable.into_iter().map(|(session, _)| session))
-                .collect();
+            let running = sessions_of(hosts);
             for id in ids {
-                match self.named(id, &running) {
+                match named(&self.store, id, &running) {
                     Ok(session) => drop(sessions.insert(session)),
                     Err(why) => said(Err(why))?,
                 }
@@ -112,38 +152,6 @@ impl Stopping {
             }))?;
         }
         Ok(())
-    }
-
-    /// The session that `id` starts: a stored one, or one of `running`, which can have
-    /// nothing in the store yet.
-    fn named(&self, id: &str, running: &[SessionId]) -> Result<SessionId, Fail> {
-        let (mut found, missing) = match self.store.resolve(id) {
-            Ok(session) => (vec![session], None),
-            Err(StoreError::Ambiguous { matches, .. }) => (matches, None),
-            Err(error @ (StoreError::NotFound(_) | StoreError::Unsaved(_))) => {
-                (Vec::new(), Some(error))
-            }
-            Err(error) => return Err(fail(error)),
-        };
-        found.extend(
-            running
-                .iter()
-                .filter(|session| {
-                    let start = session.as_str().get(..id.len());
-                    start.is_some_and(|start| start.eq_ignore_ascii_case(id))
-                })
-                .cloned(),
-        );
-        found.sort();
-        found.dedup();
-        match (found.len(), missing) {
-            (0, Some(missing)) => Err(fail(missing)),
-            (1, _) => Ok(found.remove(0)),
-            _ => Err(fail(StoreError::Ambiguous {
-                prefix: id.to_owned(),
-                matches: found,
-            })),
-        }
     }
 
     /// End `session`, and answer what to tell the person.

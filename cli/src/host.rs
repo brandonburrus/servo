@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
 use servo_agent_core::connection::{Listener, Server, socket_path};
 use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, ProgramCopies};
-use servo_agent_sdk::protocol::connection::PROTOCOL;
+use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
 use servo_agent_sdk::{
     CreateOpts, EndReason, OpenOptions, Opened, Sessions as _, SlashCommandEntry,
 };
@@ -32,7 +32,7 @@ use crate::sessions;
 use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
 use keep::Kept;
-use open::Hosts;
+pub(crate) use open::Hosts;
 use start::{Answer, Asked, Ready, Start};
 
 /// The name a host is started under.
@@ -65,11 +65,19 @@ pub(crate) fn hosted(
     if !in_use() {
         return Ok(None);
     }
+    let hosted = Hosted::new(Arc::clone(manager), hosts()?, commands);
+    Ok(Some(Arc::new(hosted)))
+}
+
+/// What reaches the sessions of this home for a script, which is no surface of any of them.
+pub(crate) fn for_script() -> Result<Hosts, Fail> {
+    Ok(hosts()?.of(ClientKind::Script))
+}
+
+fn hosts() -> Result<Hosts, Fail> {
     let program = std::env::current_exe()
         .map_err(|error| failure("the program of a session could not be found", &error))?;
-    let hosts = Hosts::new(sessions::home()?, program);
-    let hosted = Hosted::new(Arc::clone(manager), hosts, commands);
-    Ok(Some(Arc::new(hosted)))
+    Ok(Hosts::new(sessions::home()?, program))
 }
 
 /// Be the host of the session that standard input names, until that session ends.

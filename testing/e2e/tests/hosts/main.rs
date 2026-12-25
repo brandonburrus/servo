@@ -9,9 +9,11 @@ mod opening;
 mod paging;
 mod relay;
 mod resuming;
+mod sending;
 mod stopping;
 mod surviving;
 mod terminal;
+mod waiting;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};

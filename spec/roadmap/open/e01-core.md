@@ -23,7 +23,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S573** — Let several terminals use one session at once, each able to type and to answer, with a queued message in the log and shown as not sent when its host ended first.
   - [ ] **S574** — Let questions wait while nobody is attached, or refuse them at once or after a time with `session.on_ask_detached`, and tell the owner with a system notification.
   - [ ] **S575** — Start a session and leave it with `servo run -d|--detach`, and wait for its result with `servo session wait`, with its limits and outcome in the log. Name it with `--name`, and follow it with `wait --progress`.
-  - [ ] **S576** — Send a message to a running or saved session with `servo session send`, marking text from elsewhere with `--from`, also on `servo run`, so that it never counts as the owner speaking.
+  - [x] **S576** — Send a message to a running or saved session with `servo session send`, marking text from elsewhere with `--from`, also on `servo run`, so that it never counts as the owner speaking. ([code](../../../cli/src/sessions/sending.rs), [E2E](../../../testing/e2e/tests/hosts/sending.rs))
   - [x] **S579** — Move the slash commands that act on a session out of the terminal's crate into a plugin of their own. ([plugin](../../../plugins/commands/src/lib.rs), [E2E](../../../testing/e2e/tests/connection.rs))
 - [ ] **F137 — Attach over SSH (proposed)** (M15) (P3) (after `F136`)
   - [ ] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login.

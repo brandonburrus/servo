@@ -24,7 +24,7 @@ use super::{
     AnswerError, AnswerResult, AnswerSchema, Conversation, CtrlC, Finished, Heard, Pending,
     StoreError, caller_permissions, check_declared_parts, checked, command_level, defined_worktree,
     delivered, encode_pending, end_reason, exit_code, failure_lines, merge_verdict, misfit_lines,
-    on_ctrl_c, pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
+    on_ctrl_c, pending_outcomes, read_attachment, read_attachments, read_text, reconcile,
     refused_lines, report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
     unless_cancelled, worktree_choice, write_answer,
 };
@@ -777,7 +777,7 @@ fn a_failure_on_top_of_a_budget_stop_keeps_the_four() {
 /// sending the model an empty prompt and failing somewhere less clear.
 #[test]
 fn a_task_that_was_not_given_is_refused_with_both_ways_to_give_one() {
-    let failure = read_task(Task::Missing).expect_err("nothing to run");
+    let failure = read_text(Task::Missing, "task").expect_err("nothing to run");
     assert!(failure.message().contains("run needs a task"), "{failure}");
     assert!(
         failure.message().contains("-"),
@@ -789,7 +789,7 @@ fn a_task_that_was_not_given_is_refused_with_both_ways_to_give_one() {
 /// nothing to do with.
 #[test]
 fn a_task_that_is_only_space_is_refused() {
-    let failure = read_task(Task::Text("  \n\t".to_owned())).expect_err("no task");
+    let failure = read_text(Task::Text("  \n\t".to_owned()), "task").expect_err("no task");
     assert!(failure.message().contains("the task is empty"), "{failure}");
 }
 
@@ -798,7 +798,7 @@ fn a_task_that_is_only_space_is_refused() {
 #[test]
 fn a_task_that_was_given_is_passed_through_untouched() {
     assert_eq!(
-        read_task(Task::Text("  say hello".to_owned())).expect("a task"),
+        read_text(Task::Text("  say hello".to_owned()), "task").expect("a task"),
         "  say hello"
     );
 }
