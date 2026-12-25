@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0062: An interactive session runs in a host of its own, and no service ever owns sessions"
 description: "Moves interactive sessions out of the terminal's process into one host process each, which surfaces connect to and leave; a later service for schedules and triggers may start sessions but never holds them."
 tags: [spec, adr, sessions, protocol]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
 # ADR-0062: An interactive session runs in a host of its own, and no service ever owns sessions
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0005](0005-process-per-session.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0050](0050-accepted-review-risks.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0092](0092-a-session-is-found-from-its-checkout.md)

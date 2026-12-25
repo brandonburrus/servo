@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Detached sessions
-description: "The planned split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share."
+description: "The split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share."
 tags: [spec, tech, sessions, protocol, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,16 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Detached sessions
 
-**Status**: Approved by the owner on 2026-12-22. The [connection](#the-connection) is built (`F65`), and terminals open one only in test builds yet · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22 and built (`F65`, `F136`), except what is marked *Later* or *Open* · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F65`, `F136`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0005](../adr/0005-process-per-session.md)
 
-A session should keep working when its terminal goes away, and be reachable from any surface. This
-spec moves an interactive session out of the terminal's process into a small one of its own, which a
-surface connects to and leaves. Automations, the desktop app, and remote sessions build on the same
-connection later.
+A session keeps working when its terminal goes away, and any surface can reach it. An interactive
+session runs in a small process of its own, not in the terminal's, and a surface connects to it and
+leaves. Automations, the desktop app, and remote sessions build on the same connection later.
 
 The owner approved the commands, flags, config keys, methods, and events below. A change to one goes
-back to the owner before it is built.
+back to the owner first.
 
 ## How it is split
 
@@ -40,8 +39,12 @@ flowchart LR
   loses nothing but unsent text.
 - **Every interactive session starts this way.** A running command cannot be moved to another
   process, so a session that might be detached later has to start in one.
-- **`servo run` without `--detach` stays one process**, since it has no surface to lose. Tests,
-  containers, and scripts see no change.
+- **`servo run` without `--detach` stays one process**, since it has no surface to lose. Containers and
+  scripts have nothing to clean up.
+- **A surface reaches a session only through the session interface and plain data**, so a screen works
+  the same with the session in its own process. Only tests still run a session there
+  (`servo_agent::run_in_process`). Such a session cannot be left running: `/detach` says so and is not in
+  `/help`, and `/quit` has no Detach row.
 
 ### What counts as running
 
@@ -71,8 +74,6 @@ servo session stop <id>... | --all
 - **`/detach`** leaves at once and prints `Detached. Come back with: servo session resume <id>`. The
   session goes on. Only what was sent and has not reached the session yet is waited for, at most 5
   seconds. A line that still waits in the terminal is kept in its input history, and the way out says so.
-  A session that runs in the terminal's own process says that it cannot be left running, and `/help` and
-  completion leave the command out there.
 - **Another session in the same terminal**, which `/new`, `/resume`, `/fork`, and `/worktree new` open, leaves the
   one on screen as `/detach` does, without a question and also during a turn. The new one says in a line what
   was left: `Rate limiter goes on: 1 turn, 1 job. /resume <id> goes back to it.`, or `Rate limiter is not done
@@ -92,14 +93,14 @@ servo session stop <id>... | --all
   that is at work takes the mode at once, and the other two when it is done, which a warning says. `-c`
   belongs to a session's start, so it changes nothing and warns. `--permissions` is for the session the
   command line names. One that the terminal goes to later keeps its mode, and a warning says so.
-- **[`/sessions`](sessions-screen.md)** shows every running session and this project's saved ones, and
-  switches to the chosen one. The session that was left goes on, and nothing is asked. `/sessions` and
-  `/new` look in the session's folder, not the one the terminal was opened in.
+- **`/new` starts in the folder of the session on screen**, not in the one the terminal was opened in.
+- *Later* (`F139`): **[`/sessions`](sessions-screen.md)** shows every running session and this project's
+  saved ones, and switches to the chosen one by the same rules.
 - **`servo session ls`** has a STATUS column. A running session is `working`, `needs you`, or
   `idle`. A saved one keeps `interrupted` or `error` when its last turn ended that way, and is blank
-  otherwise. In a build whose terminals start no hosts it is `idle` or `active`, since a session that
-  such a terminal has open is in no [host file](#finding-and-starting-a-host). `--running` lists only what
-  runs, from every folder. The listing reads the files and asks no host, so one that hangs does not hold it up.
+  otherwise. So is one that a plain `servo run` works in, which has no
+  [host file](#finding-and-starting-a-host). `--running` lists only what runs in a host, from every folder.
+  The listing reads the files and asks no host, so one that hangs does not hold it up.
 - **`servo session ls --json`** keeps `status`, the word in the session's index. A session with a live host
   also has `running`, with the values of the host file: `state`, `since`, `line` if there is one, `agents`,
   and `surfaces`. From a `bash` call `line` is left out, since it can quote another session's command.
@@ -117,7 +118,7 @@ as they got, queued messages, and any question that waits.
 
 ### `/quit`
 
-In an empty session `/quit` ends it, as today. Otherwise it asks:
+In an empty session `/quit` ends it. Otherwise it asks:
 
 ```
 Still running: 1 turn, 2 agents, 1 job
@@ -131,9 +132,6 @@ A session that is not empty and has nothing to count, such as an agent's result 
 read, is `This session is not done yet`. A slash command counts as a command when leaving would end it.
 Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves, and
 says `Still open in another terminal, so nothing was ended.` before how to come back.
-
-A session that runs in the terminal's own process has no Detach row. It is asked about when a turn, a `!`
-command, an agent, or a job is going.
 
 ### When the terminal is lost
 
@@ -159,7 +157,9 @@ A host that is empty and has no surface ends after 10 minutes, and the session i
 one. Until then, coming back also finds its [named shells](named-shells.md) and its MCP servers. A job
 that never ends keeps its host, which `servo session ls` shows. A session that is not
 [used](#what-counts-as-running) ends as its last surface leaves, and is in no listing. One whose first
-client never comes, because its start was killed, ends after a minute.
+client never comes, because its start was killed, ends after a minute. A session that has been used stays
+the 10 minutes without a first client too, as one does that `servo run --detach` or `servo session send`
+started.
 
 Ending is safe against a client that arrives at that moment: the host stops accepting, looks once more
 for a connection or a queued message, and only then marks its file `ending` and goes. A client that is
@@ -193,7 +193,7 @@ they had, and the owner sends, drops, or takes back each one. One that is not se
 queued, so a session with one can be [finished](#what-counts-as-running). A fork leaves them out.
 
 The [records](protocols.md#event-schema), [the rules for them](sessions.md#messages-that-wait), and
-[how the terminal shows and changes them](surfaces.md#messages-that-wait) are built.
+[how the terminal shows and changes them](surfaces.md#messages-that-wait) have specs of their own.
 
 ## While nobody is attached
 
@@ -230,10 +230,10 @@ fixed wording of [notifications](visibility.md#notifications):
 
 - **By the system**: `osascript` on macOS and `notify-send` on Linux, where there is a desktop. On
   macOS it appears under the name of Script Editor, because a command-line program cannot use its
-  own. While the [Mac app](mac-app.md) or the [Linux app](linux-app.md) runs, it does this instead: it
-  says so in the locked file that it keeps in `~/.servo/run/`, and hosts then send none. The title and
-  the line are arguments of the program and never part of a script. Nothing is said when the program
-  is missing or fails.
+  own. The title and the line are arguments of the program and never part of a script. Nothing is said
+  when the program is missing or fails. *Later*: while the [Mac app](mac-app.md) or the
+  [Linux app](linux-app.md) runs, it does this instead. It says so in the locked file that it keeps in
+  `~/.servo/run/`, and hosts then send none.
 - **By any other open Servo terminal**, as a line that names the session and how to open it:
   `Update dependencies · Needs you: permission · servo session resume 01JFQ3M8K2T5V7W9XACDEFGHJK`.
   Each terminal looks at the [host files](#finding-and-starting-a-host) every 5 seconds, and tells only
@@ -250,7 +250,7 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
 ```
 
 - **It prints the session's ID and exits `0`** once the task is in the log. A bad flag or config, a
-  missing key, or a locked keychain fails before that, with today's exit codes. While the keychain waits
+  missing key, or a locked keychain fails before that, with the exit codes of `servo run`. While the keychain waits
   for its owner, so does the command, and an interrupt then ends the host too. A key that the
   provider rejects is only known later, and shows in `wait`. `--json` prints an object with the ID.
 - **It takes the other flags of `servo run`**: a model, limits, `--agent`, `--worktree`,
@@ -274,9 +274,9 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
   the log until the next turn after it is over. Its time goes on meanwhile.
 - **What is said when such a session is opened again** stands in for what the run has of the same kind: a
   limit, a schema, `--approve`, or `--on-ask`.
-- **Questions follow `session.on_ask_detached`**, because the owner can attach. `--on-ask`
-  overrides it, and has the value `wait` for that. With `refuse` or `fail`, no question waits, sandbox reruns
-  included. `--approve` answers those first, as today.
+- **Questions follow `session.on_ask_detached`** without `--on-ask`, because the owner can attach.
+  `--on-ask` overrides it, and has the value `wait` for that. With `refuse` or `fail`, no question waits,
+  sandbox reruns included. `--approve` answers those first, as in any run.
 
 ## Waiting from a script
 
@@ -362,17 +362,18 @@ line, and both sides can call the other. A line is at most 1 MiB. A message over
 or one very long message in the conversation, is sent in pieces, with other messages between them, so an
 interrupt never waits behind it.
 
-Both ends are built, in `servo_agent_core::connection`, and [protocols](protocols.md#session-connection) has the
-exact messages. Marked below with *later* is what waits for the feature that needs it.
+Both ends are in `servo_agent_core::connection`. [Protocols](protocols.md#session-connection) has the exact
+messages and the limits: how many clients and open calls there can be, and how long a line, a message, and an
+answer may get. What waits for the feature that needs it is marked *Later*.
 
-**What a surface needs today was listed from the code**, so that nothing is left on the wrong side:
+**All that a surface uses, and where it runs:**
 
-| Used by a surface today | Runs in | On the connection |
+| Used by a surface | Runs in | On the connection |
 |---|---|---|
 | ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. `standing` in it says whether the session is [finished or empty](#what-counts-as-running) |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
-| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. `from` in both says that the text [came from somewhere else](#sending-from-a-script). *Later* (`F136`): `limits` for an [automation](automations.md#where-a-run-goes) |
+| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. `from` in both says that the text [came from somewhere else](#sending-from-a-script). *Later* (`F100`): `limits` for an [automation](automations.md#where-a-run-goes) |
 | Settling the worktree of a new session before its first message | Host | `place`, and `ui.switch` for every client that did not ask: [where a session goes on](protocols.md#where-a-session-goes-on) |
 | `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
@@ -402,8 +403,8 @@ exact messages. Marked below with *later* is what waits for the feature that nee
   by itself.
 - **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,
   the queue, waiting questions, and a position. Events follow from that position, so none is missed
-  or shown twice. The session keeps the reply in progress and a list of the queue for this. The terminal
-  takes the queue from it, and still draws the rest from its own copies until it is a client.
+  or shown twice. The session keeps the reply in progress and a list of the queue for this, and the
+  terminal draws both from there.
 - **A client that lost its connection for a moment** sends its last position. Committed events are
   replayed from the log. Pieces of a reply are not, and come from the next `open`.
 - **A slow client never holds the session up.** Past 8 MiB of waiting data, and the 1,024 events the session
@@ -417,21 +418,18 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 **Messages reuse the types that exist.** `ui.ask`, `ui.pick`, `ui.warn`, and `ui.submit` are the ones typed
 for external plugins, and the conversation is the session's own events.
 
-**The SDK changes that broke plugins are made**, ahead of the host that needs them:
+**Two calls of the SDK have the shape they have because of the host**: `switch_to` takes a stored session's
+ID, or the options for a new one ([plugin system](plugin-system.md)), since a host cannot take a session
+that a command opened. `steer` takes the same input as `send`, so a file can go with it.
 
-- `switch_to` takes a stored session's ID, or the options for a new one
-  ([plugin system](plugin-system.md)), since a host cannot take a session that a command opened.
-- `steer` takes the same input as `send`, so a file can go with it.
-
-The terminal opens every session through `open` and `history`, in this process too, so a session of any length
-is shown from its newest messages back and [older ones are loaded](surfaces.md#a-long-session) as the person scrolls to
-them.
+The terminal opens every session through `open` and `history`, so one of any length is shown from its newest
+messages back and [older ones are loaded](surfaces.md#a-long-session) as the person scrolls to them.
 
 ### Slash commands move
 
 Commands such as `/model`, `/config`, `/permissions`, `/inspect`, and `/reload` act on the session.
 A host that serves the desktop app must not link the terminal, so they are in a plugin of their own,
-`servo-agent-plugin-commands`, which is built. The terminal keeps
+`servo-agent-plugin-commands`. The terminal keeps
 those that act on it alone: `/quit`, `/new`, `/resume`, `/help`, `/copy`, `/theme`,
 `/keybinds`, `/changelog`, `/detach`, and the planned `/sessions`. A command says which side it is
 for when it registers (`SlashCommandOptions::for_surface`), and the host is
@@ -537,9 +535,11 @@ whole message. The same holds for the `schema` of a host file. `hello` and `stop
 who connects, a surface, a preview, or a script, and answers with the host's version and what is
 running, so any client can at least say what a host is and end it.
 
-- **An older host**: the client says which version it runs and offers to stop it and open the session
-  again. The box names what would be interrupted.
-- **An older client**, still open after an update: it says to start `servo` again.
+- **A host of another protocol**, older or newer than the client: the client opens nothing. It says which
+  version runs the session and names `servo session stop`, which ends it. The session can then be opened
+  again.
+- *Open*: the approved design also has a box that offers to stop the host and open the session again, and
+  names what would be interrupted. It is not built, and whether it still should be is the owner's to decide.
 - **Updating Servo does not disturb a host.** Its commands are links to the `servo` program, and would
   suddenly run the new one, or nothing. So a host runs from a copy of the program that no update
   touches, and its session links to that.
@@ -606,12 +606,12 @@ rest stay.
 
 - **Sleep pauses a session.** When the computer wakes, a request that broke is retried as any network
   failure is.
-- **Linux can end a user's processes at logout**, when `KillUserProcesses` is on in systemd. A host is
-  then started with `systemd-run --user --scope`, and the user also needs
-  `loginctl enable-linger`. `servo doctor` says when that is missing. This has to be tried on such a
-  system before it is promised.
-- **macOS grants access to protected folders to the terminal app.** Whether a host keeps it after that
-  app quits has to be checked before this is built. If not, the docs say to allow `servo` itself.
+- **Linux can end a user's processes at logout**, when `KillUserProcesses` is on in systemd. Hosts end
+  with them, and their sessions are saved as at a restart. *Later* (`F160`): a host is started with
+  `systemd-run --user --scope`, the user also needs `loginctl enable-linger`, and `servo doctor` says when
+  that is missing. This has to be tried on such a system before it is promised.
+- **macOS grants access to protected folders to the terminal app.** *Open*: whether a host keeps it after
+  that app quits. No trial of this is recorded. If it does not, the docs have to say to allow `servo` itself.
 
 ## Failure modes
 
@@ -628,7 +628,7 @@ rest stay.
 | Another process is where the host's file says it listens | Nothing is sent, and the client names the process |
 | A client crashes | As a lost terminal. The session is not affected |
 | The socket's path is too long | The shorter shared folder is used, as for the dispatcher |
-| The disk is full, or the log is lost | The host tells its clients and ends, as a session does today |
+| The disk is full, or the log is lost | The host tells its clients and ends |
 
 ## Performance targets
 
@@ -640,47 +640,33 @@ rest stay.
 | Added to each piece of a reply | p95 at most 2 ms | Criterion bench |
 | Memory of an idle host and its terminal together | At most 50 MB | `scripts/tui-bench.py` |
 
-An idle terminal with its session was measured at 7 MB when the target was set, and at 18 MB with
-0.10.0. Over a socket pair inside one process, a piece of a reply reaches a client in under 0.1 ms at p95, and joining a
+An idle terminal with its session in the same process was measured at 7 MB when the target was set, and at 18 MB
+with 0.10.0. Over a socket pair inside one process, a piece of a reply reaches a client in under 0.1 ms at p95, and joining a
 session of 10,000 messages takes under 8 ms ([bench](../../core/benches/connection.rs), macOS release build).
 
-A whole terminal was measured with the test build whose sessions run in hosts, on a busy macOS machine. One that joins a
-host is ready after 34 ms, 53 ms at p95, at 10,000 messages as at 100, and takes 33 MB, or 79 MB once a person has gone to
-the first of them. Its host takes 24 MB at 100 messages and 85 MB at 10,000. So the two together are over their memory
+A whole terminal and its host were measured on a busy macOS machine. A terminal that joins a host is ready after 34 ms,
+53 ms at p95, at 10,000 messages as at 100, and takes 33 MB, or 79 MB once a person has gone to the first of them. Its host takes 24 MB at 100 messages and 85 MB at 10,000. So the two together are over their memory
 target, with what they share counted twice.
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `F65` and `F136`.
+These are the acceptance test for `F65` and `F136`. What a person does is walked end to end, with real
+programs, in [`hosts/`](../../testing/e2e/tests/hosts/main.rs), and combinations are in unit tests. A
+*loopback* test runs a whole session over the connection inside one process, and
+[another](../../testing/e2e/tests/connection.rs) does it from a second one.
 
-| Area | Cases |
-|---|---|
-| Leaving | `/detach` in a turn, with a job, and with an agent; a killed client; a closed terminal; each `on_disconnect` value, with a question waiting; each answer to `/quit`, and with a job or a `!` command only; `/quit` with a second surface and with a script connected |
-| Coming back | In the middle of a reply and of a command; with a queued message; with a question waiting; after the host ended; after a stop with messages queued, which do not start; a fork of that session; without an ID, with none, one, and several running; from another folder |
-| Several | Two surfaces type; both answer one question; one takes back a message the other queued; a list opened in one; a slow one; one with another size |
-| Alone | Each kind of question waits and is answered later; each value of `on_ask_detached`, with a question open before leaving, one that comes later, and attaching before the time is up; set in a project; a notification for each event; none when attached; a line in another terminal |
-| `run --detach` | The ID and exit codes; a missing key and a rejected one; each `--on-ask` value with a sandbox rerun; limits before and after the run ends, and after a crash in it; a turn that fails while an agent works; an armed `job wake`; `wait` during, after, and once the host has ended; its timeout; `--progress` from the start and from the middle; a job that never ends; `--name` with each kind of run, one that is too long, with `--resume`, and with `--no-session` |
-| `send` | To a working, idle, waiting, and saved session; `--steer`; `@` and `/` are plain text; `--from` excuses nothing in `auto`; a crash right after it; standard input |
-| Hosts | Two clients open one saved session; a client arrives as a host starts, and as one ends slowly; a reader that opened the file just before an update; a crash; one that hangs; a session held by `servo run`; a first prompt that makes a worktree, after a name and a mode were chosen, while a second terminal sends; the terminal killed while the worktree is made; the host killed at any moment of that |
-| Updates | The program is replaced, by a rename and by an overwrite, while a host runs, and its commands and agents still work; an unused copy is removed; an older host; an older client |
-| Refused | Each command from a `bash` call; a connection from the sandbox in each network mode; another user |
-| The table | Every row, with every built-in slash command; a client that leaves in the middle of a list; a file of 32 MiB sent while a turn is interrupted; a message of 3 MB in the conversation |
-
-A [loopback test](../../testing/testkit/tests/connection.rs) runs a whole session over the connection inside one
-process, and an [end-to-end test](../../testing/e2e/tests/connection.rs) does it from a second one, with a test
-binary as the host. They cover the rows on several clients, coming back in the middle of a reply and of a command,
-a client that leaves in the middle of a list, a 32 MiB file, and a 3 MB message.
-
-## Order of work
-
-1. **The rule, from now on**: a surface reaches a session only through the session interface and plain
-   data. Screens built for agents and permissions follow it, so they need no change later.
-2. The session's slash commands are in their own plugin, the queue can be read and taken from, and the
-   session keeps the reply in progress: done.
-3. The connection, tested inside one process and from a second one: done.
-4. The host, with the terminal as its first client: built, and used by test builds only.
-5. `/detach`, attaching, `/quit`, and notifications: built.
-6. `servo run --detach`, `wait`, and `send`.
+| Area | Cases | Covered by |
+|---|---|---|
+| Leaving | `/detach` in a turn, with a job, and with an agent; a killed client; a closed terminal; each `on_disconnect` value, with a question waiting; each answer to `/quit`, and with a job or a `!` command only; `/quit` with a second surface and with a script connected | [leaving](../../testing/e2e/tests/hosts/leaving.rs) · [surviving](../../testing/e2e/tests/hosts/surviving.rs) · [switching](../../testing/e2e/tests/hosts/switching.rs) · [staying](../../cli/src/host/staying/tests.rs) · [the box](../../plugins/tui/src/leaving/tests.rs) · [attendance (loopback)](../../testing/testkit/tests/connection/attendance.rs) |
+| Coming back | In the middle of a reply and of a command; with a queued message; with a question waiting; after the host ended; after a stop with messages queued, which do not start; a fork of that session; without an ID, with none, one, and several running; from another folder | [surviving](../../testing/e2e/tests/hosts/surviving.rs) · [paging](../../testing/e2e/tests/hosts/paging.rs) · [resuming](../../testing/e2e/tests/hosts/resuming.rs) · [asking](../../testing/e2e/tests/hosts/asking.rs) · [resuming (unit)](../../cli/src/sessions/resuming/tests.rs) · [forks](../../core/src/store/tests.rs) · [loopback](../../testing/testkit/tests/connection.rs) |
+| Several | Two surfaces type; both answer one question; one takes back a message the other queued; a list opened in one; a slow one; one with another size | [opening](../../testing/e2e/tests/hosts/opening.rs) · [commands](../../testing/e2e/tests/hosts/commands.rs) · [second process](../../testing/e2e/tests/connection.rs) · [loopback](../../testing/testkit/tests/connection.rs) |
+| Alone | Each kind of question waits and is answered later; each value of `on_ask_detached`, with a question open before leaving, one that comes later, and attaching before the time is up; set in a project; a notification for each event; none when attached; a line in another terminal | [asking](../../testing/e2e/tests/hosts/asking.rs) · [notifying](../../testing/e2e/tests/hosts/notifying.rs) · [unattended (loopback)](../../testing/testkit/tests/connection/unattended.rs) · [waiting for the owner](../../core/src/session/owner/waiting/tests.rs) · [staying](../../cli/src/host/staying/tests.rs) · [news](../../cli/src/host/news/tests.rs) · [notify](../../cli/src/host/notify/tests.rs) |
+| `run --detach` | The ID and exit codes; a missing key and a rejected one; each `--on-ask` value with a sandbox rerun; limits before and after the run ends, and after a crash in it; a turn that fails while an agent works; an armed `job wake`; `wait` during, after, and once the host has ended; its timeout; `--progress` from the start and from the middle; a job that never ends; `--name` with each kind of run, one that is too long, with `--resume`, and with `--no-session` | [detaching](../../testing/e2e/tests/hosts/detaching.rs) · [asking](../../testing/e2e/tests/hosts/asking.rs) · [waiting](../../testing/e2e/tests/hosts/waiting.rs) · [the run](../../core/src/session/run/tests.rs) · [reruns](../../core/src/session/escalation/tests.rs) · [waiting (unit)](../../cli/src/sessions/waiting/tests.rs) · [names](../../testing/e2e/tests/title.rs). A rejected key has no test with `--detach` |
+| `send` | To a working, idle, waiting, and saved session; `--steer`; `@` and `/` are plain text; a crash right after it; standard input. *Later*, with [`auto`](auto-permissions.md): `--from` excuses nothing there | [sending](../../testing/e2e/tests/hosts/sending.rs) · [sending (unit)](../../cli/src/sessions/sending/tests.rs) · [names (loopback)](../../testing/testkit/tests/connection/names.rs) · [remote (loopback)](../../testing/testkit/tests/connection/remote.rs) |
+| Hosts | Two clients open one saved session; a client arrives as a host starts, and as one ends slowly; a reader that opened the file just before an update; a crash; one that hangs; a session held by `servo run`; a first prompt that makes a worktree, after a name and a mode were chosen, while a second terminal sends; the terminal killed while the worktree is made; the host killed at any moment of that | [opening](../../testing/e2e/tests/hosts/opening.rs) · [ending](../../testing/e2e/tests/hosts/ending.rs) · [resuming](../../testing/e2e/tests/hosts/resuming.rs) · [moving](../../testing/e2e/tests/hosts/moving.rs) · [stopping](../../testing/e2e/tests/hosts/stopping.rs) · [host files](../../core/src/host/file/tests.rs) · [opening (unit)](../../cli/src/host/open/tests.rs) · [ending (loopback)](../../testing/testkit/tests/connection/ending.rs) · [placing (loopback)](../../testing/testkit/tests/connection/placing.rs) |
+| Updates | The program is replaced, by a rename and by an overwrite, while a host runs, and its commands and agents still work; an unused copy is removed; a host of another protocol | [surviving](../../testing/e2e/tests/hosts/surviving.rs) · [resuming](../../testing/e2e/tests/hosts/resuming.rs) · [copies](../../core/src/host/program/tests.rs) · [loopback](../../testing/testkit/tests/connection.rs) |
+| Refused | Each command from a `bash` call; a connection from the sandbox in each network mode; another user | [opening](../../testing/e2e/tests/hosts/opening.rs) · [stopping](../../testing/e2e/tests/hosts/stopping.rs) · [arguments](../../cli/src/args/tests.rs) · [verbs](../../cli/src/verbs/tests.rs) · [loopback](../../testing/testkit/tests/connection.rs) |
+| The table | Every row, with every built-in slash command; a client that leaves in the middle of a list; a file of 32 MiB sent while a turn is interrupted; a message of 3 MB in the conversation | [second process](../../testing/e2e/tests/connection.rs) · [loopback](../../testing/testkit/tests/connection.rs) · [commands (loopback)](../../testing/testkit/tests/connection/commands.rs) |
 
 ## Decisions
 

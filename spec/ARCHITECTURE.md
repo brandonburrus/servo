@@ -71,8 +71,8 @@ flowchart LR
   U -->|servo run| RUN[headless runner]
   H[Harbor / scripts] -->|servo run --json| RUN
   DESK[Mac app, later web and Linux, planned] -->|stdin and stdout| RPC[servo rpc, planned]
-  RPC -->|session connection| SERVE[session host, planned]
-  TUI --> CORE
+  RPC -->|session connection| SERVE[session host]
+  TUI -->|session connection| SERVE
   RUN --> CORE
   SERVE --> CORE
   subgraph proc[one servo process per session]
@@ -148,7 +148,7 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 The specs live in [tech/protocols.md](tech/protocols.md):
 - **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
 - **Event schema** in the log and on the broadcast channel.
-- **Session connection:** lets a surface in another process drive a session over a private Unix socket. The host that opens one is planned ([detached sessions](tech/detached-sessions.md#the-connection)).
+- **Session connection:** lets a surface in another process drive a session over a private Unix socket. Each interactive session has a host that opens one ([detached sessions](tech/detached-sessions.md#the-connection)).
 - **External plugin protocol** (planned): JSON-RPC over the plugin subprocess's stdio.
 
 The SDK and log have serializable types with individual round-trip tests, and the
@@ -162,7 +162,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 | Plugin mechanism | Compile-time Rust crates and planned JSON-RPC subprocess plugins | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
 | Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
 | Provider in core | OpenAI-compatible Chat Completions only | Multi-provider core; Responses API core | [0004](adr/0004-chat-completions-only-core.md) |
-| Process model | One process per session, apart from its terminal once [detached sessions](tech/detached-sessions.md) ship | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |
+| Process model | One process per session, apart from its terminal ([detached sessions](tech/detached-sessions.md)) | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |
 | License | FSL-1.1-MIT core, MIT SDK/protocol | PolyForm NC; BSL; AGPL+CLA; private | [0006](adr/0006-licensing.md) |
 | Sandboxing | Pluggable executor; `macos` default on macOS with narrowable policy and loopback egress broker, `none` elsewhere; Docker planned | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md), [0015](adr/0015-macos-containment-policy-and-egress.md) |
 | Event log format | JSONL + content-addressed blobs | SQLite | Not an ADR (cheap to reverse; A8) |

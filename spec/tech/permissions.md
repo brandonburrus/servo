@@ -447,7 +447,7 @@ nobody, and what would ask is refused in it.
 - With no surface attached, a session that has a [host](detached-sessions.md#while-nobody-is-attached)
   waits for one, unless `session.on_ask_detached` says otherwise. A question that is refused then is
   recorded as refused by `policy`, because nobody is there to answer. The headless rule applies only to
-  `servo run`.
+  `servo run` without `--detach`.
 - An agent that is stopped or interrupted takes its question with it. It is recorded as refused by
   `policy`, unless [the owner has answered already](#asking-the-owner), and the command never starts.
 

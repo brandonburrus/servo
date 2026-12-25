@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`), and so are the [events](#notifications) of `F154`, and the rules on delays and wording in the SDK, which [detached sessions](detached-sessions.md#while-nobody-is-attached) use. The rest is not (`F125`, `F154`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are the [events](#notifications), delays, and wording of notifications, and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). The rest is not (`F125`, `F154`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
@@ -220,8 +220,9 @@ Servo can tell the owner that something happened while they are in another windo
 The keys are user-only. [Detached sessions](detached-sessions.md#while-nobody-is-attached) add one more,
 `detached`, for a session that nobody is attached to.
 
-Notifications are their own feature (`F154`). [Detached sessions](detached-sessions.md#while-nobody-is-attached)
-use the same events, delays, and wording, and either can ship first.
+Those that a terminal sends for the session it shows are planned (`F154`). The
+[system notification](detached-sessions.md#while-nobody-is-attached) for a session that nobody is attached
+to is built, and has the same events, delays, and wording.
 
 | Event | Fires when |
 |---|---|
