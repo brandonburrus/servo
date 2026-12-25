@@ -105,7 +105,7 @@ pub(super) async fn tell(
     let agent = host.agent(&id).await?;
     if !alone {
         return Err(Error::Invalid(
-            "a message to an agent carries no files and names none".to_owned(),
+            "a message to an agent carries no files, names none, and is your own words".to_owned(),
         ));
     }
     let sent = agent.send(&text).await?;

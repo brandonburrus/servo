@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use servo_agent_sdk::{ContentPart, EventPayload, display_safe, safe_string};
+use servo_agent_sdk::{ContentPart, EventPayload, display_safe, outside_words, safe_string};
 
 /// The longest title a listing shows, in characters.
 pub(crate) const TITLE_CHARS: usize = 60;
@@ -82,6 +82,15 @@ pub(crate) fn retitle(title: &mut Option<String>, named: &mut bool, payload: &Ev
     match payload {
         EventPayload::UserMessage { content, .. } if title.is_none() => {
             *title = first_text(content);
+        }
+        // Wherever it is shown, it says that these are not the owner's words.
+        EventPayload::OutsideMessage { content, from, .. } if title.is_none() => {
+            let from = display_safe(from);
+            let named = match first_text(outside_words(content)) {
+                Some(text) => format!("from {from}: {text}"),
+                None => format!("from {from}"),
+            };
+            *title = Some(shorten(&named));
         }
         EventPayload::SessionRenamed {
             title: name,

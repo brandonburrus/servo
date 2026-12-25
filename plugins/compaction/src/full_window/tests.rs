@@ -32,6 +32,7 @@ async fn everything_before_the_last_turn_is_replaced_by_the_summarizers_answer()
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].purpose, "compaction");
     assert!(asked[0].instructions.contains("summary"));
+    assert!(asked[0].instructions.contains("marked outside"));
     let input = &asked[0].input;
     assert!(input.contains("text of msg_1") && input.contains("text of msg_4"));
     assert!(!input.contains("text of msg_5"), "{input}");

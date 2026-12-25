@@ -329,7 +329,7 @@ from standard input, when the task does not come from there.
 - **`run.result` is the last event** of the log and of `--json`, whatever else is still at work: `valid`, then `value`, or
   `errors`, a list of a path and a message, and the `answer`
   ([protocols](protocols.md#event-schema)). The log has it so that
-  [`servo session wait`](detached-sessions.md#servo-run---detach) can give it later.
+  [`servo session wait`](detached-sessions.md#waiting-from-a-script) can give it later.
 - It replaces a `response_format` from config for this run. It does not apply to agents.
 - A schema that is not valid, uses a feature Servo's checker does not know, or refers to
   another file or address exits `2`. Servo loads nothing a schema names. A provider's strict

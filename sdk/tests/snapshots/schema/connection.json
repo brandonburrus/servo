@@ -1747,6 +1747,50 @@
         },
         {
           "properties": {
+            "content": {
+              "description": "As the model reads it. The first and the last part are Servo's: they say where\nthe text came from, and hold a token that it cannot know. Between them are the\nfiles and the text, which [`outside_words`](crate::protocol::outside_words) reads.",
+              "items": {
+                "$ref": "#/$defs/ContentPart"
+              },
+              "type": "array"
+            },
+            "from": {
+              "description": "What the sender calls the place it came from.",
+              "type": "string"
+            },
+            "msg_id": {
+              "$ref": "#/$defs/MsgId"
+            },
+            "queue_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/QueueId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What it was queued as, as in `user.message`."
+            },
+            "steered": {
+              "description": "Delivered into a turn that was already running, rather than opening one.",
+              "type": "boolean"
+            },
+            "type": {
+              "const": "outside.message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "msg_id",
+            "content",
+            "from"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "attachments": {
               "description": "The files that came with it.",
               "items": {
@@ -1760,6 +1804,13 @@
                 "$ref": "#/$defs/Range_of_uint"
               },
               "type": "array"
+            },
+            "from": {
+              "description": "Where the text came from, when it is not the sender's own. The model then reads\nit as an `outside.message`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "front": {
               "description": "It went ahead of the turns that waited, rather than behind them.",
@@ -3565,7 +3616,7 @@
       "type": "string"
     },
     "ForAgent": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "after": {
           "description": "The [`Moment::position`] or last `seq` of a client that was here before: it\ngets the committed events since, instead of a page. Where those are more than\none message holds it gets the newest, and asks for the others with [`History`].",
@@ -3596,7 +3647,7 @@
       "type": "object"
     },
     "ForAgent2": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -3624,7 +3675,7 @@
       "type": "object"
     },
     "ForAgent3": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -3644,6 +3695,13 @@
           },
           "type": "array"
         },
+        "from": {
+          "description": "Where the text came from, when it is not the sender's own: see\n[`Input::from`](crate::Input::from).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "front": {
           "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
           "type": "boolean"
@@ -3659,7 +3717,7 @@
       "type": "object"
     },
     "ForAgent4": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -3679,6 +3737,13 @@
           },
           "type": "array"
         },
+        "from": {
+          "description": "As for [`SendInput::from`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "type": "string"
         }
@@ -3690,7 +3755,7 @@
       "type": "object"
     },
     "ForAgent5": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -3708,7 +3773,7 @@
       "type": "object"
     },
     "ForAgent6": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
       "oneOf": [
         {
           "description": "A committed or transient event, in the order the session wrote it.",
@@ -3940,7 +4005,7 @@
         },
         {
           "const": "user_message",
-          "description": "The input about to be committed as the turn's `user.message`.",
+          "description": "The input about to be committed as the turn's `user.message` or `outside.message`.",
           "type": "string"
         },
         {
@@ -5314,7 +5379,7 @@
           "type": "boolean"
         },
         "text": {
-          "description": "What it says, redacted. Taking it back gives the text as it was typed.",
+          "description": "What it says, redacted. Taking it back gives the text as it was typed. One that came\nfrom somewhere else says where first, and cannot be taken back.",
           "type": "string"
         },
         "turn_id": {
@@ -5848,6 +5913,13 @@
             "$ref": "#/$defs/Range_of_uint"
           },
           "type": "array"
+        },
+        "from": {
+          "description": "Where the text came from, when it is not the sender's own: see\n[`Input::from`](crate::Input::from).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "front": {
           "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
@@ -6447,6 +6519,13 @@
           },
           "type": "array"
         },
+        "from": {
+          "description": "As for [`SendInput::from`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "type": "string"
         }
@@ -6987,7 +7066,7 @@
           "$ref": "#/$defs/QueueId"
         },
         "text": {
-          "description": "What it says, redacted.",
+          "description": "What it says, redacted, as for [`QueuedInput::text`].",
           "type": "string"
         }
       },

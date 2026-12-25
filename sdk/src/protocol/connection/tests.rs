@@ -98,6 +98,17 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
         "steer",
         named,
     );
+    let from = json!({"text": "it crashes", "from": "acme/app#7"});
+    called(
+        &SendInput::new("it crashes").with_from(Some("acme/app#7".to_owned())),
+        "send",
+        from.clone(),
+    );
+    called(
+        &SteerInput::new("it crashes").with_from(Some("acme/app#7".to_owned())),
+        "steer",
+        from,
+    );
     called(
         &TakeQueued::new(QueueId::new("queue_1")),
         "queue.take",

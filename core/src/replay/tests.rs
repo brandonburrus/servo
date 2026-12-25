@@ -229,7 +229,7 @@ impl Seeded {
         // The bytes a session would have held for the attachments it cites.
         let mut media = servo_agent_sdk::Media::default();
         for message in &recipe.messages {
-            let Message::User { content, .. } = message else {
+            let (Message::User { content, .. } | Message::Outside { content, .. }) = message else {
                 continue;
             };
             for part in content {
@@ -1346,6 +1346,24 @@ fn a_request_that_carried_an_image_replays_to_the_bytes_that_were_sent() {
         .expect("an image part");
     assert!(url.starts_with("data:image/png;base64,"), "{url}");
     assert_eq!(body["messages"][1]["content"][1]["text"], "what is this?");
+}
+
+#[test]
+fn a_request_with_an_image_from_elsewhere_replays_to_the_bytes_that_were_sent() {
+    let seeded = Seeded::new();
+    let content = with_text(vec![stored_image(&seeded, PNG)], "what is this?");
+    let from = "acme/app#7".to_owned();
+    seeded.emitter.commit(CommittedPayload::OutsideMessage {
+        msg_id: "msg_1".into(),
+        content: content.clone(),
+        from: from.clone(),
+        steered: false,
+        queue_id: None,
+    });
+    let sent = vec![Message::outside(from, content)];
+    let seq = seeded.record(Recipe::new(PROMPT, sent, &["msg_1"]));
+    let replayed = seeded.replay(seq).expect("the record replays");
+    assert!(replayed.verified());
 }
 
 #[test]

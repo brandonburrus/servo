@@ -369,16 +369,21 @@ impl Project {
 
     /// A user message the loop commits: the opening one, or one steered in.
     pub(crate) async fn say(&self, text: &str) -> String {
+        self.say_from(None, text).await
+    }
+
+    /// [`say`](Self::say) for text that came `from` somewhere else.
+    pub(crate) async fn say_from(&self, from: Option<&str>, text: &str) -> String {
         let ctx = self.ctx();
         let mut input = text.to_owned();
         for hook in self.at(HookPoint::UserMessage) {
             let Some(hook) = hook.user_message_hook() else {
                 continue;
             };
-            let answer =
-                UserMessageHook::call(hook.as_ref(), UserMessageInput::new(input.clone()), &ctx)
-                    .await
-                    .expect("hook");
+            let said = UserMessageInput::new(input.clone()).with_from(from.map(str::to_owned));
+            let answer = UserMessageHook::call(hook.as_ref(), said, &ctx)
+                .await
+                .expect("hook");
             if let UserMessageAnswer::Continue { patch: Some(patch) }
             | UserMessageAnswer::Stop {
                 patch: Some(patch), ..

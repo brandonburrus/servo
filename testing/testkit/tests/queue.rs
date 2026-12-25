@@ -5,6 +5,8 @@
 mod moved;
 #[path = "queue/names.rs"]
 mod names;
+#[path = "queue/outside.rs"]
+mod outside;
 #[path = "queue/skills.rs"]
 mod skills;
 
@@ -300,9 +302,9 @@ fn messages(log: &[Event]) -> Vec<String> {
                 queue_id,
                 text,
                 attachments,
-                expand: _,
                 steering,
                 front,
+                ..
             } => {
                 let place = match (steering, front) {
                     (true, _) => "steering",

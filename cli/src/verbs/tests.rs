@@ -360,6 +360,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::SessionLs,
         HelpTopic::SessionResume,
         HelpTopic::SessionStop,
+        HelpTopic::SessionSend,
+        HelpTopic::SessionWait,
         HelpTopic::SessionFork,
         HelpTopic::SessionRename,
         HelpTopic::SessionMove,
@@ -419,6 +421,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::SessionLs => "session ls",
             HelpTopic::SessionResume => "session resume",
             HelpTopic::SessionStop => "session stop",
+            HelpTopic::SessionSend => "session send",
+            HelpTopic::SessionWait => "session wait",
             HelpTopic::SessionFork => "session fork",
             HelpTopic::SessionRename => "session rename",
             HelpTopic::SessionMove => "session move",
@@ -618,7 +622,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["session", "bogus"][..],
             "session bogus is not a sub-command (the sub-commands are ls, resume, \
-             stop, fork, move, rename, and inspect)",
+             stop, send, wait, fork, move, rename, and inspect)",
         ),
         (
             &["secret", "bogus"][..],
@@ -787,6 +791,8 @@ const LINES: &[&str] = &[
     "session ls",
     "session resume",
     "session stop a",
+    "session send a b",
+    "session wait a",
     "session fork a",
     "session rename a b",
     "session inspect --system-prompt",
@@ -979,4 +985,28 @@ fn the_override_refusal_names_every_command_that_writes_the_user_config() {
         "-c does not apply to servo config, servo mcp add|rm|enable|disable, or servo plugin \
          enable|disable (-c changes one run; these read and write the user config file)"
     );
+}
+
+/// Either would let a command act on a session as its owner does.
+#[test]
+fn a_command_can_neither_send_to_a_session_nor_wait_for_one() {
+    for (line, problem) in [
+        (
+            "session send a b",
+            "servo session send is not available from a bash tool call",
+        ),
+        (
+            "session wait a",
+            "servo session wait is not available from a bash tool call",
+        ),
+        (
+            "session send --help",
+            "servo session send is not available from a bash tool call",
+        ),
+    ] {
+        let words: Vec<OsString> = line.split(' ').map(OsString::from).collect();
+        let fail = denied_before_parse(Access::AgentBash, &words).expect(line);
+        assert_eq!(fail.to_string(), problem, "{line}");
+        assert!(denied_before_parse(Access::Human, &words).is_none());
+    }
 }
