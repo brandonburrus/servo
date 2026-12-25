@@ -225,7 +225,7 @@ fn a_folded_batch_is_timed_from_the_fold() {
 /// models, daily drivers, security, then configuration and updates.
 #[test]
 fn completion_offers_the_commands_in_the_canonical_order() {
-    let names: Vec<String> = candidates(&crate::commands::builtins())
+    let names: Vec<String> = candidates(&crate::commands::testing::shipped())
         .into_iter()
         .map(|candidate| candidate.name)
         .collect();

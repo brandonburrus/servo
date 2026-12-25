@@ -1,0 +1,80 @@
+use super::*;
+use crate::builtins;
+use crate::testing::{Fake, Manager, Said, named};
+
+/// `/rename` names the session with what follows it, trimmed, and says so.
+#[tokio::test]
+async fn a_session_is_renamed_with_the_words_after_the_command() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    let commands = builtins();
+    let command = named(&commands, "rename").expect("`/rename` is a command");
+    let session = Fake::ready();
+
+    command
+        .run("  parser rewrite ", &surface, session.clone())
+        .await
+        .expect("a rename is not an error");
+
+    assert_eq!(session.renames(), vec!["parser rewrite".to_owned()]);
+    assert_eq!(
+        surface.said(),
+        vec!["The session is now named parser rewrite".to_owned()]
+    );
+    assert!(surface.switched().is_empty(), "a rename keeps the session");
+}
+
+/// A name is a record, not a turn: it does not wait for the one that runs.
+#[tokio::test]
+async fn a_session_is_renamed_while_a_turn_is_running() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    let commands = builtins();
+    let command = named(&commands, "rename").expect("`/rename` is a command");
+    let session = Fake::mid_turn();
+
+    command
+        .run("mid turn", &surface, session.clone())
+        .await
+        .expect("a rename is not an error");
+
+    assert_eq!(session.renames(), vec!["mid turn".to_owned()]);
+}
+
+/// Nothing after the command is a usage line, and nothing is renamed.
+#[tokio::test]
+async fn rename_with_no_name_says_how_it_is_used() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    let commands = builtins();
+    let command = named(&commands, "rename").expect("`/rename` is a command");
+    let session = Fake::ready();
+
+    for args in ["", "   "] {
+        command
+            .run(args, &surface, session.clone())
+            .await
+            .expect("a missing name is not an error");
+    }
+
+    assert!(session.renames().is_empty());
+    assert_eq!(
+        surface.said(),
+        vec!["/rename takes the name to give this session: /rename <name>".to_owned(); 2]
+    );
+}
+
+/// A refusal is the person's to hear, with the reason the session gave.
+#[tokio::test]
+async fn a_name_the_session_refuses_is_reported_with_its_reason() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    let commands = builtins();
+    let command = named(&commands, "rename").expect("`/rename` is a command");
+
+    command
+        .run("a name", &surface, Fake::refusing())
+        .await
+        .expect("a refusal is not an error");
+
+    assert_eq!(
+        surface.said(),
+        vec!["The session could not be renamed: the session log could not be written".to_owned()]
+    );
+}

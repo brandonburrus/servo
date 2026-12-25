@@ -473,7 +473,8 @@ command never started.
 | Rules (core) | Holds merged entries, the mode, and session answers, and returns a decision with its reason | A bad entry stops the start |
 | Question queue (core) | Orders questions over a tree and routes answers | No surface: wait, or refuse in `servo run` |
 | `macos` executor | File rules as profile rules | The command does not run |
-| `tui` | The box, the notice, the status row, `/permissions` | Leaving keeps what is waiting. Ending the session refuses it |
+| `tui` | The box, the notice, the status row | Leaving keeps what is waiting. Ending the session refuses it |
+| `commands` | `/permissions` | The mode and the session answers stay as they were, and it says why |
 
 **The parser cannot take Servo down.** `brush-parser` recurses, and a stack overflow ends the
 process. On 2026-12-22, 3,000 nested subshells overflowed an 8 MB stack, and 16,000 parsed in

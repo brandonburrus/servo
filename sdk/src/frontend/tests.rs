@@ -101,6 +101,24 @@ fn a_slash_command_has_no_kind_unless_it_names_one() {
     assert!(skill.yields());
 }
 
+/// A registration is for the session unless it says it is for the surface, and saying
+/// so changes nothing else about it.
+#[test]
+fn a_slash_command_is_for_the_session_unless_it_says_it_is_for_the_surface() {
+    let plain = SlashCommandEntry::ordinary(Arc::new(Plain));
+    assert!(!plain.is_for_surface());
+    assert!(!plain.options().is_for_surface());
+    let skill = SlashCommandOptions::new().yielding().with_kind("Skill");
+    assert!(!skill.is_for_surface());
+
+    let options = skill.for_surface();
+    let surface = SlashCommandEntry::new(Arc::new(Plain), options.clone());
+    assert!(surface.is_for_surface());
+    assert_eq!(surface.options(), &options);
+    assert!(surface.yields());
+    assert_eq!(surface.kind(), Some("Skill"));
+}
+
 /// A command runs to the end unless it says a person may cancel it.
 #[test]
 fn a_slash_command_cannot_be_cancelled_unless_it_says_so() {

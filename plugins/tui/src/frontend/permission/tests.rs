@@ -5,9 +5,9 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_sdk::{
     CommittedPayload, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, FrontendHost,
-    PermissionAnswer, PermissionCause, PermissionItem, PermissionMode, PermissionPattern,
-    PermissionReport, PermissionVerdict, Result, SessionDriver, SessionHandle, SessionRef,
-    SessionSnapshot, StreamItem, ThemeAdmin, ThemeList, Transcript,
+    PermissionAnswer, PermissionCause, PermissionItem, PermissionMode, PermissionModeSource,
+    PermissionPattern, PermissionReport, PermissionVerdict, Result, SessionDriver, SessionHandle,
+    SessionRef, SessionSnapshot, StreamItem, ThemeAdmin, ThemeList, Transcript,
 };
 
 use super::super::*;
@@ -492,8 +492,8 @@ async fn step(attended: &mut Attended<'_>, keys: &[KeyCode]) -> String {
 }
 
 /// The whole way round: a call waits, the owner allows its command for the session,
-/// the call runs, a second one is refused with a reason, and `/permissions` shows
-/// what is left standing.
+/// the call runs, a second one is refused with a reason, and the session's report,
+/// which `/permissions` prints, holds what is left standing.
 #[tokio::test]
 async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
     let ask = |id: &str, line: &str| CommittedPayload::PermissionRequested {
@@ -552,15 +552,7 @@ async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
     let done = step(&mut attended, &[]).await;
     assert!(!done.contains("Run this command?"), "{done}");
 
-    let shown = commands::builtins()
-        .into_iter()
-        .find(|command| command.name() == "permissions")
-        .expect("a command");
-    shown
-        .run("", &attended.shared, fake.clone())
-        .await
-        .expect("shown");
-    let listed = screen(&attended.shared);
-    assert!(listed.contains("npm test"), "{listed}");
-    assert!(listed.contains("chosen for this session"), "{listed}");
+    let standing = fake.permissions().await.expect("a report");
+    assert_eq!(standing.answers, patterns(&["npm test"]));
+    assert_eq!(standing.mode_source, PermissionModeSource::Session);
 }

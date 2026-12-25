@@ -48,7 +48,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S286** — Add repeatable `-c <key>=<value>` overrides below dedicated flags and refuse them under `SERVO_BASH`. ([E2E](../../../testing/e2e/scenarios/config-override.yaml))
   - [x] **S287** — Report whether each changed config key applies after `/reload`, next session, or restart. ([table](../../../core/src/config/schema.rs))
   - [x] **S325** — Add `servo config edit` opening an editor, validating JSONC, preserving failed drafts, and reporting apply timing. ([E2E](../../../testing/e2e/scenarios/config-edit.yaml))
-  - [x] **S352** — Add `/config get|set|list|unset` over the same user file without applying changes to the running session. ([slash command](../../../plugins/tui/src/commands.rs), [E2E](../../../testing/e2e/tests/tui.rs))
+  - [x] **S352** — Add `/config get|set|list|unset` over the same user file without applying changes to the running session. ([slash command](../../../plugins/commands/src/config.rs), [E2E](../../../testing/e2e/tests/tui.rs))
 - [x] **F105 — Command surface conventions** (M13) (P2) (after `F89`) ([verb table and inventory test](../../../cli/src/verbs.rs), [E2E](../../../testing/e2e/scenarios/command-aliases.yaml), [TUI E2E](../../../testing/e2e/tests/tui.rs), `list_is_ls_on_the_slash_commands_that_list`)
   - [x] **S377** — Resolve conventional command aliases everywhere and list them in each surface’s help.
   - [x] **S378** — Test one command inventory covering every CLI verb and slash command, its aliases, and help line.

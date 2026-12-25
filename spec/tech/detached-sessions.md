@@ -318,13 +318,12 @@ remembers its scroll position by block number, which an older page would shift.
 
 ### Slash commands move
 
-Commands such as `/model`, `/config`, `/permissions`, `/inspect`, and `/reload` act on the session,
-and live in the terminal's crate today. A host that serves the desktop app must not link the
-terminal, so they move to a plugin of their own, `servo-agent-plugin-commands`.
-[ADR-0050](../adr/0050-accepted-review-risks.md) left them there until a second surface needs them
-(`ARCH-28`). The terminal keeps
-those that act on it alone: `/detach`, `/quit`, `/new`, `/sessions`, `/help`, `/copy`, `/theme`,
-`/keybinds`, and `/changelog`. A command says which side it is for when it registers, and the host is
+Commands such as `/model`, `/config`, `/permissions`, `/inspect`, and `/reload` act on the session.
+A host that serves the desktop app must not link the terminal, so they are in a plugin of their own,
+`servo-agent-plugin-commands`, which is built. The terminal keeps
+those that act on it alone: `/quit`, `/new`, `/resume`, `/help`, `/copy`, `/theme`,
+`/keybinds`, `/changelog`, and the planned `/detach` and `/sessions`. A command says which side it is
+for when it registers (`SlashCommandOptions::for_surface`), and the host is
 the default. A plugin that needs the owner's own machine, such as [voice](voice.md), is loaded by the
 terminal instead of the host.
 
@@ -472,8 +471,8 @@ a client that leaves in the middle of a list, a 32 MiB file, and a 3 MB message.
 
 1. **The rule, from now on**: a surface reaches a session only through the session interface and plain
    data. Screens built for agents and permissions follow it, so they need no change later.
-2. The session's slash commands move to their own plugin. The queue can be read and taken from, and the
-   session keeps the reply in progress: both are done.
+2. The session's slash commands are in their own plugin, the queue can be read and taken from, and the
+   session keeps the reply in progress: done.
 3. The connection, tested inside one process and from a second one: done.
 4. The host, with the terminal as its first client.
 5. `/detach`, attaching, `/quit`, and notifications.

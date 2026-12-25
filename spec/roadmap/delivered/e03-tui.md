@@ -46,7 +46,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S406** — Toggle the newest expandable block with `Ctrl+O` and collapse with `Esc` without moving scroll.
   - [x] **S407** — Grow the prompt upward while keeping five transcript rows visible.
   - [x] **S408** — Set the title row’s branch glyph one cell from the path.
-- [x] **F25 — Interactive controls** (M1) ([slash commands](../../../plugins/tui/src/commands.rs), [frontend](../../../plugins/tui/src/frontend.rs))
+- [x] **F25 — Interactive controls** (M1) ([slash commands](../../../plugins/tui/src/commands.rs), [`/model`](../../../plugins/commands/src/model.rs), [frontend](../../../plugins/tui/src/frontend.rs))
   - [x] **S67** — Use Enter to send, Shift-Enter for newline, and alternate submit for inverse mode; paste bypasses slash routing.
   - [x] **S390** — Show running turns with the reply’s leading wedge settling into its filled disc.
   - [x] **S389** — Draw selection boxes with keys in the title, truncated metadata, numbered overflow, and shared navigation.
@@ -123,7 +123,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S614** — Answer `/reload` with one line, plus a warning for anything that leaves commands less confined than asked.
   - [x] **S615** — Make `http`, `https`, and `mailto` links in a reply clickable through OSC 8, keeping the address readable beside the text.
   - [x] **S616** — Draw `mermaid` fences as diagrams where every label survives, and as their source otherwise.
-- [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [menu](../../../plugins/tui/src/menu.rs))
+- [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [session commands](../../../plugins/commands/src/lib.rs), [menu](../../../plugins/tui/src/menu.rs))
   - [x] **S620** — Let a slash command offer completions for its arguments, listed under the prompt as command names are.
   - [x] **S621** — Open a session from words of its title with `/resume`, searching every worktree of the repository, and offer the picker when the match is unclear.
   - [x] **S622** — Complete `/help` with the commands and subcommands it can explain.

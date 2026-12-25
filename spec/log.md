@@ -26,6 +26,8 @@
   is an alias of `resume`, `session rm` leads and `delete` is its alias, and `run --name`, `session wait --progress`,
   `automation test`, and `servo -s --cwd` are new. Shell completions (`F171`) are no longer deferred. The [command table](tech/surfaces.md#cli-surface) lists the planned session
   commands it had left out.
+- Built `S579`: the slash commands that act on a session are the `commands` plugin, linked with or without the terminal, and
+  a command says [which side it is for](tech/detached-sessions.md#slash-commands-move) when it registers.
 - Built `S590`: an `allow` entry that spells out an MCP server and a tool, such as `"mcp-github search_issues"`, opens the
   tool to [read-only agents](tech/subagents.md#read-only-agents) when the server does not tag it. A broader entry does not, by
   owner decision. In `manual`, a tool that a read-only agent may not call is refused

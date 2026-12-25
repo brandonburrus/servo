@@ -6275,6 +6275,30 @@ fn a_session_with_the_btw_plugin_disabled_has_no_side_questions() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A build with the plugin off has none of the session's own commands, and keeps the
+/// terminal's.
+#[test]
+fn a_session_with_the_commands_plugin_disabled_keeps_the_terminals_commands() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a servo home");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{"commands": {"disabled": true}}"#,
+    )
+    .expect("a user config");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/model\r");
+    surface.wait_for("there is no /model");
+    surface.type_at("/help theme\r");
+    surface.wait_for("/theme [name]");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A surface in a terminal that takes 24-bit colour, with no models to ask.
 fn start_truecolor(home: &Path, mock: &Mock) -> Surface {
     Surface::start_env("servo", home, home, &[], mock, |command| {

@@ -109,12 +109,17 @@ every workspace the surface opens (`Theme::dark()` by default).
 `Registry::slash_command_with(command, options)` registers a command with a
 `SlashCommandOptions`, and `Registry::slash_command` registers it with the
 defaults. A frontend receives each one as a `SlashCommandEntry`, which pairs the
-command with its options and answers `yields()` and `kind()`.
+command with its options and answers `yields()`, `kind()`, and
+`is_for_surface()`.
 
 A command registered with `SlashCommandOptions::with_kind` and a word such as
 `Skill` is one of a kind: a frontend may mark it with the word where commands are
 completed, and list that kind's commands in a table of their own. Use a
 singular, capitalised noun. Without one it is an ordinary command.
+
+A command is for the session unless it says otherwise, so any frontend can offer
+it. Register one with `SlashCommandOptions::for_surface` when it acts only on the
+frontend that runs it, as the terminal's `/theme` and `/copy` do.
 
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,

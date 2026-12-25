@@ -1,8 +1,9 @@
 # AGENTS.md
 
 `servo-agent-tui` (plugin id `tui`) is the terminal frontend: one session on the
-whole screen, drawn with ratatui, and the built-in slash commands. It holds view
-state only; the conversation is what the SDK's `SessionHandle` says. The look is
+whole screen, drawn with ratatui, and the slash commands that act on the terminal.
+Those that act on the session are in `plugins/commands/`. It holds view state only;
+the conversation is what the SDK's `SessionHandle` says. The look is
 `spec/DESIGN.md` and the behavior is `spec/tech/surfaces.md`. The reasons behind
 each file are in its comments: read them before you change it, and put a new
 gotcha there unless it spans files.
@@ -89,14 +90,17 @@ one:
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
   `view.rs`: draws a `View` of the app and decides nothing.
-- `commands.rs`: the built-in slash commands. `keybinds.rs`: the `/keybinds`
-  screen, which `frontend.rs` opens by name.
+- `commands.rs`: the slash commands that act on the terminal, and the order of every
+  built-in one in `/help` (`LISTED`) and its completion (`OFFERED`), the `commands`
+  plugin's included. `commands/testing.rs`: stand-ins for those, since the crate
+  cannot link that plugin. `keybinds.rs`: the `/keybinds` screen, which `frontend.rs`
+  opens by name.
 - Composer: `input.rs`, `menu.rs` (completion), `files.rs` (workspace index),
   `mention.rs`, `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
 - Permissions, a module in each layer: `app/permission.rs` (the question, its queue
   and keys), `app/permission/glob.rs`, `app/permission/spell.rs`,
-  `view/permission.rs` (the box), `frontend/permission.rs` (answers, the mode) and
-  `commands/permissions.rs`. The contract is `spec/tech/permissions.md`.
+  `view/permission.rs` (the box) and `frontend/permission.rs` (answers, the mode).
+  `/permissions` is in `plugins/commands/`. The contract is `spec/tech/permissions.md`.
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
 - `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
   and turn a test starts and ends. `leaving.rs`: the question before quitting.

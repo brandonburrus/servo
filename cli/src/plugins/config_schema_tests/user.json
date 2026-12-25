@@ -96,6 +96,7 @@
   "checkpoints": { "max_history": 20, "exclude": ["*.log"] },
   "jobs": { "max_log_bytes": 1048576 },
   "btw": {},
+  "commands": {},
   "context_files": {
     "files": ["AGENTS.md"],
     "read_nested": true,

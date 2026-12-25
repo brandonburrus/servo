@@ -1,13 +1,12 @@
-use servo_agent_sdk::testing::{FakeManager, FakeSession};
+use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
-    ApprovalPolicy, Capabilities, Escalation, Event, FrontendHost, PermissionEntry,
-    PermissionVerdict, SessionDriver, SessionSnapshot, Transcript,
+    ApprovalPolicy, Capabilities, Escalation, Event, PermissionEntry, PermissionVerdict,
+    SessionDriver, SessionSnapshot, Transcript,
 };
 
 use super::*;
-use crate::app::{App, Block, NoteKind};
-use crate::history::History;
-use crate::surface::Shared;
+use crate::builtins;
+use crate::testing::{Said, named};
 
 fn fold(events: Vec<Event>) -> SessionSnapshot {
     Transcript::from_events(events).into_snapshot()
@@ -16,37 +15,26 @@ fn fold(events: Vec<Event>) -> SessionSnapshot {
 /// What `/permissions <args>` left on the surface: what it said, then what it warned of
 /// with the hint. A report is printed, and what it did is a feedback message.
 async fn ran(session: &Arc<FakeSession>, args: &str) -> (String, Vec<(String, String)>) {
-    let shared = Shared::detached_with(
-        App::new("a/model".to_owned(), History::at(None)),
-        FrontendHost::new(Arc::new(FakeManager::new(fold))),
-    );
-    let commands = crate::commands::builtins();
-    let command = crate::surface::named(&commands, "permissions").expect("a command");
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "permissions").expect("a command");
     command
-        .run(args, &shared, session.clone())
+        .run(args, &surface, session.clone())
         .await
         .expect("it says what is wrong itself");
-    let app = shared.app();
-    let mut printed = Vec::new();
-    let mut warned = Vec::new();
-    for block in &app.blocks {
-        match block {
-            Block::Output(text) => {
-                assert!(
-                    text.starts_with("| | |"),
-                    "only a report is printed: {text}"
-                );
-                printed.push(text.clone());
-            }
-            Block::Note {
-                kind: NoteKind::Feedback,
-                text,
-            } => printed.push(text.clone()),
-            Block::Warning { message, hint } => warned.push((message.clone(), hint.clone())),
-            _ => panic!("nothing else is said"),
-        }
+    let said = surface.said();
+    for text in &said {
+        assert!(
+            surface.noted().contains(text) || text.starts_with("| | |"),
+            "only a report is printed: {text}"
+        );
     }
-    (printed.join("\n"), warned)
+    let warned = surface
+        .warnings()
+        .into_iter()
+        .map(|warning| (warning.message, warning.hint))
+        .collect();
+    (said.join("\n"), warned)
 }
 
 fn plain() -> Arc<FakeSession> {
@@ -277,6 +265,15 @@ async fn a_change_the_session_refuses_is_reported_with_a_hint() {
     }
 }
 
+/// A session cannot be changed from inside the command it is running, which trying
+/// again does not get past.
+#[test]
+fn a_change_asked_from_inside_the_session_says_how_to_go_on() {
+    let warning = refused("no", &Error::Reentrant("it is running".to_owned()));
+    assert_eq!(warning.message, "no: Reentrant: it is running");
+    assert!(warning.hint.contains("child session"), "{}", warning.hint);
+}
+
 /// Every spelling a person can type is one `/help permissions` names.
 #[test]
 fn help_names_each_spelling() {
@@ -303,30 +300,6 @@ fn help_names_each_spelling() {
                 vec!["rm".to_owned(), "remove".to_owned(), "delete".to_owned()]
             ),
         ]
-    );
-}
-
-/// `--help` after the command or any of its forms explains it and changes nothing.
-#[test]
-fn the_help_flag_explains_each_form() {
-    let docs = [CommandDoc::new("permissions", Permissions.summary())
-        .with_details(Permissions.details())
-        .with_subcommands(Permissions.subcommands())];
-    for (args, path) in [
-        ("--help", "permissions"),
-        ("manual -h", "permissions manual"),
-        ("rm --help", "permissions forget"),
-        ("list --help", "permissions ls"),
-    ] {
-        let asked = crate::commands::help_path(&docs, "permissions", args);
-        assert_eq!(asked.as_deref(), Some(path), "{args}");
-        let page = crate::commands::help_page(&docs, path);
-        assert!(page.contains(&format!("/{path}")), "{args}: {page}");
-    }
-    assert_eq!(
-        crate::commands::help_path(&docs, "permissions", "forget git --help"),
-        None,
-        "a glob can hold the flag"
     );
 }
 

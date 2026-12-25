@@ -388,7 +388,26 @@ async fn every_slash_command_of_the_build_ends_over_the_connection() {
         .flatten()
         .map(|command| command.doc.name.clone())
         .collect();
-    for expected in ["btw", "compact", "greet", "jobs", "mcp", "undo", "worktree"] {
+    for expected in [
+        "btw",
+        "compact",
+        "config",
+        "effort",
+        "fork",
+        "greet",
+        "inspect",
+        "jobs",
+        "mcp",
+        "model",
+        "permissions",
+        "plugin",
+        "reload",
+        "rename",
+        "sandbox",
+        "system-prompt",
+        "undo",
+        "worktree",
+    ] {
         assert!(commands.iter().any(|name| name == expected), "{commands:?}");
     }
     for name in commands {

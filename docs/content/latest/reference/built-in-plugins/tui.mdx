@@ -1,6 +1,6 @@
 ---
 title: TUI
-description: "The terminal built-in plugin: interactive sessions, slash commands, keybinds, and display settings."
+description: "The terminal built-in plugin: interactive sessions, their slash commands, keybinds, and display settings."
 order: 12
 ---
 
@@ -39,10 +39,10 @@ can be turned off with `tui.disabled`.
 - Prompt colours: a typed leading `/` command turns cyan, a typed `@` mention
   turns blue, and a line starting with `!` turns the prompt outline and send
   arrow orange. A large paste placeholder is purple.
-- The built-in slash commands: `/help`, `/new` (also `/clear`), `/resume`,
-  `/fork`, `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`,
-  `/system-prompt`, `/inspect`, `/effort`, `/keybinds`, `/theme`, `/reload`,
-  `/plugin`, `/config`, `/changelog`, and `/quit`.
+- The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
+  `/resume`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
+  that act on the session, such as `/model`, come from the
+  [commands plugin](/reference/built-in-plugins/commands/).
 - The [permission question](/docs/use/sandbox-and-permissions/#answer-a-permission-question)
   for a command an entry or the `manual` mode asks about. It shows the whole line
   with control characters spelled out and marks the part that raised it. While it

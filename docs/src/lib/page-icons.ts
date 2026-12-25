@@ -112,6 +112,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/built-in-plugins/compaction': 'arrows-to-axis-dashed-horizontal',
   'reference/built-in-plugins/checkpoints': 'undo-2',
   'reference/built-in-plugins/btw': 'messages-square',
+  'reference/built-in-plugins/commands': 'laptop-minimal-check',
   'reference/built-in-plugins/jobs': 'monitor-cog',
   'reference/built-in-plugins/agents': 'bot',
   'reference/built-in-plugins/worktree': 'folder-git-2',

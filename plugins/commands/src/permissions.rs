@@ -9,10 +9,10 @@ use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, Error,
     FrontendServices, NetworkGrant, NoticeKind, PermissionAccess, PermissionMode,
     PermissionModeSource, PermissionPattern, PermissionReport, Result, SessionHandle, SlashCommand,
-    Warning,
+    Warning, display_safe,
 };
 
-use super::{cell, first_word};
+use crate::text::{cell, first_word};
 
 /// Every form the command takes, for whoever typed another.
 const FORMS: &str = "use /permissions to see them, /permissions all or /permissions manual to set the \
@@ -115,7 +115,7 @@ async fn choose(
             said,
             "\n\nThe project asks for `{}` in {}",
             asked.as_str(),
-            crate::app::plain(&file)
+            plain(&file)
         );
     }
     Ok(said)
@@ -149,10 +149,12 @@ async fn forget(
 }
 
 fn refused(what: &str, error: &Error) -> Warning {
-    let hint = crate::error_hint::hint(
-        error,
-        "nothing changed; check that the session directory is writable, then try again",
-    );
+    let hint = match error {
+        Error::Reentrant(_) => {
+            "start a child session to ask for another turn; a command cannot start one from inside the running session"
+        }
+        _ => "nothing changed; check that the session directory is writable, then try again",
+    };
     Warning::new(format!("{what}: {error}"), hint)
 }
 
@@ -255,7 +257,7 @@ fn report_markdown(report: &PermissionReport) -> String {
 
 /// A pattern as `/permissions forget` takes it, with how a file is used before it.
 fn spelled(pattern: &PermissionPattern) -> String {
-    let glob = cell(&crate::app::plain(&pattern.pattern));
+    let glob = cell(&plain(&pattern.pattern));
     match pattern.access {
         None => format!("`{glob}`"),
         Some(PermissionAccess::Read) => format!("reading `{glob}`"),
@@ -323,16 +325,22 @@ fn reruns_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) -> Stri
             }
             _ => "no sandbox".to_owned(),
         };
-        let _ = writeln!(
-            text,
-            "| Granted by {by}, one run | {} |",
-            crate::app::plain(&extent)
-        );
+        let _ = writeln!(text, "| Granted by {by}, one run | {} |", plain(&extent));
     }
     if granted == 0 {
         let _ = writeln!(text, "| Granted this session | nothing |");
     }
     text
+}
+
+/// `text` on one line, with nothing in it a terminal would act on and no run of
+/// spaces to push what follows onto a row of its own.
+fn plain(text: &str) -> String {
+    display_safe(text)
+        .replace('`', "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]

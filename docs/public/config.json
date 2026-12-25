@@ -325,6 +325,23 @@
       },
       "type": "object"
     },
+    "commands": {
+      "additionalProperties": false,
+      "description": "The slash commands that act on a session: its model, its permissions, its config, and what is in it",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "compaction": {
       "additionalProperties": false,
       "description": "Context compaction: /compact and optional automatic summarizing of older turns",
