@@ -523,8 +523,8 @@ boundary.
 The client advertises form and URL elicitation. A server request logs
 `mcp.elicitation.requested` (its redacted message and `form` or `url` mode) and
 runs `mcp_elicitation` hooks. A handler that denies declines the request with
-source `hook`. Otherwise the owner is asked when one is attached; with no owner
-the request is declined by policy and reason `no_owner`. Nothing is accepted
+source `hook`. Otherwise the owner is asked. In a session without an owner, such as
+one of `servo run`, the request is declined by policy and reason `no_owner`. Nothing is accepted
 automatically.
 
 Form schemas support string (`minLength`/`maxLength`), number and integer
