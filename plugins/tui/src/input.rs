@@ -10,8 +10,12 @@
 //! is held out of the field and drawn as one `[Pasted N lines]` placeholder that
 //! moves and deletes as a single character, and it is expanded where the line is
 //! read for sending.
+//!
+//! With vim editing on, the field also keeps its mode and its undo history, which
+//! [`vim`] reads and writes.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use unicode_width::UnicodeWidthChar;
 
@@ -49,10 +53,39 @@ impl Draft {
 
 /// One paste in the field: where it sits in the text, and when it was too large to
 /// show, the text the placeholder stands for.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Paste {
     range: Range<usize>,
-    held: Option<String>,
+    /// Shared with the undo steps and the register that name the same paste.
+    held: Option<Arc<str>>,
+}
+
+/// A stretch of a field, with the pastes in it still marked and still standing for
+/// their text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Clip {
+    text: String,
+    /// In order, in the bytes of `text`.
+    pastes: Vec<Paste>,
+}
+
+impl Clip {
+    fn push(&mut self, next: &Self) {
+        let from = self.text.len();
+        self.text.push_str(&next.text);
+        self.pastes
+            .extend(next.pastes.iter().map(|paste| paste.moved(from)));
+    }
+}
+
+impl Paste {
+    /// This paste, `by` bytes further on.
+    fn moved(&self, by: usize) -> Self {
+        Self {
+            range: self.range.start + by..self.range.end + by,
+            held: self.held.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -69,6 +102,8 @@ pub(crate) struct Input {
     /// line — a key, a paste, a history walk, an answer taken back — has to tell
     /// the list that it did.
     edits: u64,
+    /// The mode, the undo history and the rest of vim editing, when it is on.
+    vim: Option<Box<vim::Vim>>,
 }
 
 impl Input {
@@ -101,6 +136,7 @@ impl Input {
         self.cursor = self.text.len();
         self.pastes.clear();
         self.edits = self.edits.wrapping_add(1);
+        self.replaced();
     }
 
     /// Put back a draft that was set aside, with the stretches of it that were
@@ -118,6 +154,7 @@ impl Input {
             .map(|range| Paste { range, held: None })
             .collect();
         self.edits = self.edits.wrapping_add(1);
+        self.replaced();
     }
 
     /// Put a draft back on lines of its own ahead of what is there, and leave the cursor
@@ -125,12 +162,13 @@ impl Input {
     pub(crate) fn restore_ahead(&mut self, draft: Draft) {
         if self.text.is_empty() {
             self.restore(draft);
-            return;
+        } else {
+            self.prepend(&format!("{}\n", draft.text));
+            let pastes = draft.pasted.into_iter();
+            self.pastes
+                .splice(0..0, pastes.map(|range| Paste { range, held: None }));
         }
-        self.prepend(&format!("{}\n", draft.text));
-        let pastes = draft.pasted.into_iter();
-        self.pastes
-            .splice(0..0, pastes.map(|range| Paste { range, held: None }));
+        self.start_over();
     }
 
     /// Take the prompt out, leaving an empty one: what sending does.
@@ -180,10 +218,12 @@ impl Input {
     }
 
     pub(crate) fn clear(&mut self) {
+        self.keep_change();
         self.cursor = 0;
         self.text.clear();
         self.pastes.clear();
         self.edits = self.edits.wrapping_add(1);
+        self.start_over();
     }
 
     /// Type `text` at the cursor.
@@ -221,24 +261,53 @@ impl Input {
         let lines = text.lines().count();
         let chars = text.chars().count();
         let (shown, held) = if lines > HELD_LINES {
-            (format!("[Pasted {lines} lines]"), Some(text))
+            (format!("[Pasted {lines} lines]"), Some(text.into()))
         } else if chars > HELD_CHARS {
-            (format!("[Pasted {chars} characters]"), Some(text))
+            (format!("[Pasted {chars} characters]"), Some(text.into()))
         } else {
             (text, None)
         };
         let at = self.cursor;
-        self.splice(at, at, &shown);
-        self.cursor = at + shown.len();
-        // `splice` split or shifted every paste around the new one; this one goes in
-        // among them in order.
-        let range = at..self.cursor;
+        let range = 0..shown.len();
+        let clip = Clip {
+            text: shown,
+            pastes: vec![Paste { range, held }],
+        };
+        self.put(at..at, &clip);
+        self.cursor = at + clip.text.len();
+        self.settle();
+    }
+
+    /// The stretch of the field in `range`, whose ends are inside no placeholder.
+    fn clip(&self, range: Range<usize>) -> Clip {
+        let pastes = self.pastes.iter().filter_map(|paste| {
+            let start = paste.range.start.max(range.start);
+            let end = paste.range.end.min(range.end);
+            (start < end).then(|| Paste {
+                range: start - range.start..end - range.start,
+                held: paste.held.clone(),
+            })
+        });
+        Clip {
+            pastes: pastes.collect(),
+            text: self.text[range].to_owned(),
+        }
+    }
+
+    /// Put `clip` where `range` was, with its pastes still pastes. The cursor is the
+    /// caller's.
+    fn put(&mut self, range: Range<usize>, clip: &Clip) {
+        self.splice(range.start, range.end, &clip.text);
+        // `splice` split or shifted every paste around the new text; its own go in among
+        // them in order.
+        let end = range.start + clip.text.len();
         let place = self
             .pastes
             .iter()
-            .position(|paste| paste.range.start >= range.end)
+            .position(|paste| paste.range.start >= end)
             .unwrap_or(self.pastes.len());
-        self.pastes.insert(place, Paste { range, held });
+        let pastes = clip.pastes.iter().map(|paste| paste.moved(range.start));
+        self.pastes.splice(place..place, pastes);
     }
 
     /// `range` drawn in so that neither end is inside a placeholder.
@@ -272,9 +341,10 @@ impl Input {
     /// covers. The cursor is the caller's.
     ///
     /// Every edit goes through here: one that changed `text` directly would leave the
-    /// pastes on the wrong bytes and the edit count, which reopens the completion
-    /// list, unmoved.
+    /// pastes on the wrong bytes, the edit count, which reopens the completion list,
+    /// unmoved, and the undo history of vim editing without a step for it.
     fn splice(&mut self, start: usize, end: usize, new: &str) {
+        self.track(start..end, new.len());
         self.text.replace_range(start..end, new);
         self.edits = self.edits.wrapping_add(1);
         let removed = end - start;
@@ -362,6 +432,7 @@ impl Input {
         match self.after() {
             Some(index) => {
                 self.cursor = index;
+                self.pass_line_end();
                 true
             }
             None => false,
@@ -370,16 +441,23 @@ impl Input {
 
     /// The start of the line the cursor is on.
     pub(crate) fn line_start(&mut self) -> bool {
-        let start = self.text[..self.cursor].rfind('\n').map_or(0, |at| at + 1);
-        self.seek(start)
+        self.seek(self.start_of_line(self.cursor))
     }
 
     /// The end of the line the cursor is on.
     pub(crate) fn line_end(&mut self) -> bool {
-        let end = self.text[self.cursor..]
+        self.seek(self.end_of_line(self.cursor))
+    }
+
+    fn start_of_line(&self, at: usize) -> usize {
+        self.text[..at].rfind('\n').map_or(0, |at| at + 1)
+    }
+
+    /// Where the line that `at` is on ends: at its line break, or at the end of the text.
+    fn end_of_line(&self, at: usize) -> usize {
+        self.text[at..]
             .find('\n')
-            .map_or(self.text.len(), |at| self.cursor + at);
-        self.seek(end)
+            .map_or(self.text.len(), |end| at + end)
     }
 
     /// Delete from the cursor back to the start of the word before it.
@@ -453,7 +531,11 @@ impl Input {
     /// The byte offset of the character before the cursor: the start of the
     /// placeholder when that is what it is.
     fn before(&self) -> Option<usize> {
-        self.text[..self.cursor]
+        self.before_at(self.cursor)
+    }
+
+    fn before_at(&self, at: usize) -> Option<usize> {
+        self.text[..at]
             .char_indices()
             .next_back()
             .map(|(at, _)| self.outside_held(at, false))
@@ -462,10 +544,14 @@ impl Input {
     /// The byte offset just past the character at the cursor: the end of the
     /// placeholder when that is what it is.
     fn after(&self) -> Option<usize> {
-        self.text[self.cursor..]
+        self.after_at(self.cursor)
+    }
+
+    fn after_at(&self, at: usize) -> Option<usize> {
+        self.text[at..]
             .chars()
             .next()
-            .map(|ch| self.outside_held(self.cursor + ch.len_utf8(), true))
+            .map(|ch| self.outside_held(at + ch.len_utf8(), true))
     }
 
     /// `at`, moved to the edge of the placeholder it falls inside. The cursor is
@@ -526,6 +612,8 @@ fn at_column(line: &str, column: usize) -> usize {
     }
     at
 }
+
+pub(crate) mod vim;
 
 #[cfg(test)]
 mod tests;

@@ -156,6 +156,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         shell: false,
         model: "claude-sonnet-5",
         effort: None,
+        editing: None,
         mode: None,
         agents_asking: 0,
         agents_held: false,
@@ -3089,14 +3090,20 @@ fn an_opened_row_shows_its_detail_under_the_row_it_belongs_to() {
     let blocks = vec![turn("/inspect")];
     let status = Status::Idle;
     drawn_at(&reading(&blocks, &status, &open), 80, 24);
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Down,
-        crossterm::event::KeyModifiers::NONE,
-    ));
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    ));
+    open.key(
+        Keymap::standard(),
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Down,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+    );
+    open.key(
+        Keymap::standard(),
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+    );
     insta::assert_snapshot!(drawn_at(&reading(&blocks, &status, &open), 80, 24));
 }
 
@@ -3168,10 +3175,13 @@ fn a_page_teaches_the_keys_it_answers_to() {
         "the field's keys step back: {row}"
     );
 
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    ));
+    open.key(
+        Keymap::standard(),
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+    );
     let row = status_row(&open);
     for key in ["j+k Scroll", "PgUp/PgDn Page", "Esc Back"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");

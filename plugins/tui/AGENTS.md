@@ -40,7 +40,7 @@ gotcha there unless it spans files.
   the model what the sandbox hides. Mentions are expanded here and not in a
   hook, which would also read model-written text.
 - **Pasted is not typed.** A pasted `/`, `!` or `@` is text (`Draft::typed_at`).
-  Change `Input` only through `splice`, and send `draft()`, never `text()`, which
+  Change `Input` only through `splice`, which vim's undo history follows, and send `draft()`, never `text()`, which
   holds a placeholder for a large paste.
 - **A held line holds the rest until its work says it went well** (`held.rs`);
   saying nothing sends none of them. `SlashCommand::run` answers `Ok` for a refusal
@@ -100,6 +100,11 @@ gotcha there unless it spans files.
 - **A link travels as an underline colour** (`links.rs`), which `link` turns into
   OSC 8 after the frame is drawn. Anything drawn over the transcript without
   `Clear` must reset `underline_color`, or it inherits the link under it.
+- **A key for a field passes `App::vim_key` first** (`app/vim.rs`). It takes the vim
+  commands and hands back what the keymap should see, or nothing. Whatever else sends,
+  clears or puts back a line calls `Input::start_over`, or the field stays in NORMAL.
+- **What scrolls answers `Keymap::scroll`**, so the transcript's scroll keys work in it.
+  A new list or page does too, naming its own context, whose keys come first.
 - **SDK only.** Depend on `servo-agent-sdk` and no other workspace crate
   (`task deps:rule`), so code shared with the CLI is copied. Core owns what `!`
   runs ([ADR-0030](../../spec/adr/0030-person-run-shell-commands.md)).
@@ -131,7 +136,8 @@ one:
   `view.rs`: draws a `View` of the app and decides nothing.
 - `commands.rs`: the built-in slash commands. `keybinds.rs`: the `/keybinds`
   screen, which `frontend.rs` opens by name.
-- Composer: `input.rs`, `menu.rs` (completion), `files.rs` (workspace index),
+- Composer: `input.rs`, `input/vim.rs` (vim's commands, undo and register, knowing
+  only the field), `app/vim.rs` (which field a key is for), `menu.rs` (completion), `files.rs` (workspace index),
   `mention.rs`, `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
 - Permissions, a module in each layer: `app/permission.rs` (the question, its queue

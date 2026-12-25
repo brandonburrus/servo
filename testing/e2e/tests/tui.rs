@@ -2186,6 +2186,180 @@ fn a_line_typed_over_a_running_turn_queues_when_the_config_says_to() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// The cursor's shape in NORMAL, in INSERT, and as the terminal has it.
+const BLOCK: &str = "\u{1b}[2 q";
+const BAR: &str = "\u{1b}[6 q";
+const OWN: &str = "\u{1b}[0 q";
+
+/// A home whose user config turns vim editing on.
+fn vim_home() -> tempfile::TempDir {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a config directory");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{"tui": {"editing_mode": "vim"}}"#,
+    )
+    .expect("a user config");
+    scratch
+}
+
+/// With vim editing on, the line is edited in two modes that the status row and
+/// the cursor's shape both name, `Enter` sends from NORMAL, and a running turn
+/// takes two presses of `Esc` from INSERT.
+#[test]
+fn vim_editing_has_two_modes_and_shows_which() {
+    let scratch = vim_home();
+    let mock = Mock::start(vec![saying("got the line"), running("sleep 30")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.wait_for("INSERT");
+    surface.wait_for_paint(BAR);
+
+    surface.type_at("fix teh old bug");
+    surface.wait_for("fix teh old bug");
+    surface.type_at("\u{1b}");
+    surface.wait_for("NORMAL");
+    surface.wait_for_paint(BLOCK);
+    // To the second word, change it, and delete the third.
+    surface.type_at("0wcwthe\u{1b}");
+    surface.wait_for("fix the old bug");
+    surface.type_at("wdw");
+    surface.wait_for("fix the bug");
+    surface.type_at("u");
+    surface.wait_for("fix the old bug");
+    surface.type_at(".");
+    surface.wait_for("fix the bug");
+    surface.type_at("\r");
+    surface.wait_for("got the line");
+    surface.wait_until_idle();
+    assert_eq!(
+        last_message(&mock.requests()[0]),
+        ("user".to_owned(), "fix the bug".to_owned())
+    );
+    surface.wait_for("INSERT");
+
+    surface.type_at("wait here\r");
+    surface.wait_for("Executing");
+    surface.type_at("\u{1b}");
+    surface.wait_for("NORMAL");
+    surface.wait_for("Executing");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("Executing");
+    surface.wait_until_idle();
+
+    surface.raw.clear();
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+    surface.settle(Duration::from_millis(200));
+    let last = [BLOCK, BAR, OWN]
+        .into_iter()
+        .max_by_key(|shape| surface.raw.rfind(shape));
+    assert_eq!(
+        last,
+        Some(OWN),
+        "the shape is given back: {:?}",
+        surface.raw
+    );
+}
+
+/// The editor has the terminal's own cursor, the mode is kept while it runs, and
+/// what it wrote is one step to undo.
+#[test]
+fn the_editor_has_the_terminals_own_cursor_and_the_mode_is_kept() {
+    let scratch = vim_home();
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("EDITOR", "printf '<editor>'; printf 'written there' >");
+        },
+    );
+    surface.wait_until_ready();
+    surface.type_at("a draft");
+    surface.type_at("\u{1b}");
+    surface.wait_for("NORMAL");
+    surface.wait_for_paint(BLOCK);
+    surface.raw.clear();
+    surface.type_at("\u{5}");
+    surface.wait_for("written there");
+    surface.wait_for("NORMAL");
+    surface.wait_for_paint(BLOCK);
+    let editor = surface.raw.find("<editor>").expect("the editor ran");
+    let own = surface.raw.find(OWN).expect("the shape is given back");
+    let block = surface.raw.rfind(BLOCK).expect("and taken again");
+    assert!(own < editor && editor < block, "{:?}", surface.raw);
+    surface.type_at("u");
+    surface.wait_for("a draft");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("a draft");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Without the setting no shape is ever written, and `Esc` leaves the line alone.
+#[test]
+fn vim_editing_is_off_until_the_config_turns_it_on() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("one");
+    surface.type_at("\u{1b}");
+    surface.type_at("xi");
+    surface.wait_for("onexi");
+    let shown = surface.screen.text();
+    assert!(
+        !shown.contains("INSERT") && !shown.contains("NORMAL"),
+        "{shown}"
+    );
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("onexi");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    surface.settle(Duration::from_millis(200));
+    assert!(!surface.raw.contains(" q"), "no shape: {:?}", surface.raw);
+}
+
+/// How a person types is not a project's to set, and only the two modes are one.
+#[test]
+fn a_project_cannot_turn_vim_editing_on_and_no_other_mode_is_taken() {
+    for (file, value, said) in [
+        (".servo.json", "vim", "tui.editing_mode"),
+        (
+            ".servo/config.json",
+            "emacs",
+            "tui.editing_mode is emacs, which is not an editing mode",
+        ),
+    ] {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        let home = scratch.path().join("home");
+        let project = scratch.path().join("project");
+        let base = if file == ".servo.json" {
+            &project
+        } else {
+            &home
+        };
+        for directory in [&home.join(".servo"), &project] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        std::fs::write(
+            base.join(file),
+            format!(r#"{{"tui": {{"editing_mode": "{value}"}}}}"#),
+        )
+        .expect("a config");
+        let mock = Mock::start(Vec::new());
+        let mut surface = Surface::start_in(&project, &home, &[], &mock);
+        surface.settle(Duration::from_millis(1500));
+        let raw = surface.raw.replace("\r\n", " ");
+        assert!(raw.contains(said), "{file}: {raw}");
+        assert!(raw.contains(file), "the file is named: {raw}");
+    }
+}
+
 /// A terminal that cannot send Ctrl+Enter still reaches the alternate submit:
 /// Alt+Enter is an escape and an Enter. With `Enter` steering, it queues the line
 /// instead, and the status row names it before it is pressed.

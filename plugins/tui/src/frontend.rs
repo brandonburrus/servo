@@ -1464,6 +1464,7 @@ fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, cwd
     app.commands = presentation.commands;
     app.transcript = presentation.transcript;
     app.submit_while_running = presentation.submit_while_running;
+    app.edit_as(presentation.editing_mode);
 }
 
 /// The name and the arguments of a `/name args` line.

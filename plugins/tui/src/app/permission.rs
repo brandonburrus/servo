@@ -37,7 +37,7 @@ use super::{
     Action, App, Conversation, Front, PATH_CELLS, Standing, cut, holds_through_approval, shorten,
 };
 use crate::input::Input;
-use crate::keymap::{KeyAction, Keymap};
+use crate::keymap::{Context, KeyAction, Keymap};
 use crate::view::permission::Row;
 use glob::Field;
 use spell::hidden;
@@ -664,6 +664,9 @@ impl App {
             return Action::None;
         }
         if ask.stage != Stage::Answering {
+            if self.scroll_behind(keymap, key, Context::Approval) {
+                return Action::None;
+            }
             return self.permission_typed(boxed.or_else(|| keymap.question(key)), key);
         }
         match boxed {
