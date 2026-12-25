@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 
 # Workflows
 
-**Status**: Draft, nothing is built. The owner approved the file format, the folder, one run at a time in a session, no circles, the `workflow` command, `servo workflow`, `servo run --workflow`, and the Python helper. `/workflows` and `/<name>`, and the SDK additions wait for approval · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, except the names and signatures of the [SDK additions](#sdk-additions). Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F58`) · **Decisions**: [ADR-0098](../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [ADR-0056](../adr/0056-subagents-are-background-jobs.md)
 
 A workflow is a plan that Servo carries out: which agents work, on what, in what order, and what each
@@ -548,7 +548,7 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 
 ## The graph
 
-Servo keeps a run as one graph, which `workflow show <run> --json` prints. It is for reading: the Markdown and the scripts are what is written.
+Servo keeps a run as one graph, which `workflow show --json` prints. It is for reading: the Markdown and the scripts are what is written.
 
 ```json
 {
@@ -642,7 +642,7 @@ Servo from starting. The skill is kept and the workflow is named in a warning.
 |---|---|
 | `python3` is missing | The start is refused and says so |
 | A script never ends | It is stopped at its time limit, and the step has failed |
-| The disk is full while preparing | The start is refused, and the unfinished copy is removed |
+| The disk is full while preparing | The run has failed before its first step, and the unfinished copy is removed |
 | The coordinator's session is closed | The run stops with it, as every job does, is `interrupted`, and can be resumed |
 | A skill or a command has the workflow's name | `/<name>` is theirs, and a warning says so |
 | The model of a step does not exist | The check refuses it, or the step fails when the provider does |
