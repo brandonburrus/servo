@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use serde_json::json;
-use servo_agent_e2e::common::agents::{Workspace, says};
+use servo_agent_e2e::common::agents::{Terminal, Workspace, says};
 use servo_agent_e2e::common::mock::Mock;
 
 /// `servo -r` opens the session its words, its id, or nothing at all names, with the
@@ -48,7 +48,8 @@ fn a_run_continues_the_session_named_after_the_flag() {
     work.succeeds(&mock, &["run", "tidy the docs"]);
     let parser = work.session_of("repair the parser");
 
-    work.succeeds(&mock, &["run", "-r", &parser, "run the tests"]);
+    let lower = parser.to_lowercase();
+    work.succeeds(&mock, &["run", "-r", &lower, "run the tests"]);
 
     let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
     assert!(log.contains("run the tests"), "{log}");
@@ -273,13 +274,17 @@ fn a_first_message_is_read_as_a_typed_line() {
     let shell = work.terminal(&mock, &["-p", "!echo out-$((20 + 3))"]);
     shell.wait_for("out-23");
     drop(shell);
-    let slash = work.terminal(&mock, &["--prompt", "/rename Night shift"]);
-    slash.wait_for("Night shift");
-    drop(slash);
+    let auto = ["-c", "worktree.auto=true"];
+    let slash = [&auto[..], &["--prompt", "/rename Night shift"]].concat();
+    let named = work.terminal(&mock, &slash);
+    named.wait_for("Night shift");
+    drop(named);
+    let checkouts = work.git(&["worktree", "list"]);
+    assert_eq!(checkouts.lines().count(), 1, "a command makes no worktree");
     assert!(mock.requests().is_empty(), "neither line was sent");
 
-    let auto = ["-c", "worktree.auto=true", "-p", "repair the parser"];
-    let opened = work.terminal(&mock, &auto);
+    let message = [&auto[..], &["-p", "repair the parser"]].concat();
+    let opened = work.terminal(&mock, &message);
     opened.wait_for("The parser is fixed.");
     drop(opened);
     let created = work.log_of("repair the parser")[0].clone();
@@ -291,4 +296,28 @@ fn a_first_message_is_read_as_a_typed_line() {
     drop(again);
     let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
     assert!(log.contains("run the tests"), "{log}");
+}
+
+/// The trust question comes before a first message, and leaving there sends nothing.
+#[test]
+fn a_first_message_waits_for_the_trust_question() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("The parser is fixed.")]);
+    let ask = || {
+        let mut command = work.command(&mock);
+        command.args(["-p", "repair the parser"]);
+        let terminal = Terminal::start(&command);
+        terminal.wait_for("Trust this project?");
+        terminal
+    };
+
+    let mut declined = ask();
+    declined.enter("\x1b[B");
+    declined.wait_to_end();
+    assert!(mock.requests().is_empty(), "nothing was sent");
+    assert!(work.logs().is_empty(), "and no session started");
+
+    let mut trusted = ask();
+    trusted.enter("");
+    trusted.wait_for("The parser is fixed.");
 }

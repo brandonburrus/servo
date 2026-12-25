@@ -284,7 +284,7 @@ fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
         .with_model(terminal.model.clone())
         .with_effort(terminal.effort.clone())
         .with_worktree(terminal.worktree.clone())
-        .with_task(terminal.prompt.clone()))
+        .with_prompt(terminal.prompt.clone()))
 }
 
 /// One plugin command, run the way a shim would run it.

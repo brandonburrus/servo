@@ -121,7 +121,13 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    fn start(command: &Command) -> Self {
+    /// Run `command` in a terminal of its own.
+    ///
+    /// # Panics
+    ///
+    /// If it does not start.
+    #[must_use]
+    pub fn start(command: &Command) -> Self {
         let (rows, cols) = (40, 120);
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -197,6 +203,23 @@ impl Terminal {
             .write_all(format!("{line}\r").as_bytes())
             .and_then(|()| self.keys.flush())
             .expect("the terminal takes keys");
+    }
+
+    /// Wait until the process ends of its own accord.
+    ///
+    /// # Panics
+    ///
+    /// If it never does.
+    pub fn wait_to_end(&mut self) {
+        let give_up = Instant::now() + Duration::from_secs(20);
+        while self.servo.try_wait().expect("its state").is_none() {
+            assert!(
+                Instant::now() < give_up,
+                "it is still open:\n{}",
+                self.text()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// End it with `SIGKILL`, so that it settles nothing.

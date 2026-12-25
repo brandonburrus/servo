@@ -370,6 +370,19 @@ impl Interactive {
         let (jobs, agents) = beside(&**session);
         app.set_background_jobs(jobs);
         app.set_live_agents(agents);
+        // A task the command line named is the session's first turn, sent the way a
+        // typed prompt is, so the surface opens on a turn already running rather than
+        // on an empty transcript nobody asked it to wait for. It is sent before the
+        // terminal is taken so the model starts working while it is being set up.
+        let mut monitor = Monitor::default();
+        if let Some(task) = start.task.as_deref() {
+            // Sent without asking where the session belongs, so it is placed: a
+            // session that has run a turn must not be moved to a worktree after it.
+            app.placed = true;
+            app.sent(task.to_owned());
+            monitor.send(session, task.to_owned(), task)?;
+        }
+
         trace::install();
         let (screen, terminal, keys) = match handoff.terminal {
             Some(kept) => (kept.screen, kept.terminal, kept.keys),
@@ -400,7 +413,7 @@ impl Interactive {
             caps,
             signals,
             stream,
-            monitor: Monitor::default(),
+            monitor,
             reply: Reply::default(),
             agents: crate::agents::Watch::default(),
             offers: Offers::default(),
@@ -413,7 +426,7 @@ impl Interactive {
         // start: the session is open and has a log, so this is held until the
         // session is closed and its id printed rather than returned as a session
         // that never began, which would drop the only pointer to what the run kept.
-        let failure = attended.run(start.task).await.err();
+        let failure = attended.run(start.prompt).await.err();
         attended.leave(failure).await
     }
 }
@@ -452,10 +465,10 @@ struct Attended<'a> {
 }
 
 impl Attended<'_> {
-    /// Take the line the command line gave, then draw and answer whatever comes
-    /// next until the surface is left.
-    async fn run(&mut self, task: Option<String>) -> Result<()> {
-        if let Some(line) = task {
+    /// Submit `prompt` as a typed line, then draw and answer whatever comes next
+    /// until the surface is left.
+    async fn run(&mut self, prompt: Option<String>) -> Result<()> {
+        if let Some(line) = prompt {
             // Drawn first: the line may ask something, or take a while to place.
             self.shared.draw()?;
             let action = self.shared.app().typed(&line);

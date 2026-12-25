@@ -133,9 +133,11 @@ pub struct FrontendStart {
     /// Whether a new session gets a worktree of its own. A resume keeps the
     /// directory the session was started in.
     pub worktree: WorktreeChoice,
-    /// A line to take as if the person had typed it and sent it once the session is
-    /// open: a surface with commands of its own runs one that names a command.
+    /// A task to send as the session's first turn.
     pub task: Option<String>,
+    /// A line to submit as if the person had typed it, once the session is open: a
+    /// surface with commands of its own runs one that names a command.
+    pub prompt: Option<String>,
     /// How the surface presents the workspace's session.
     pub presentation: Presentation,
     /// The colours a surface draws in. User-only, so it is the same in every
@@ -150,6 +152,7 @@ impl FrontendStart {
         with_effort => effort: Option<ReasoningEffort>,
         with_worktree => worktree: WorktreeChoice,
         with_task => task: Option<String>,
+        with_prompt => prompt: Option<String>,
         with_presentation => presentation: Presentation,
         with_theme => theme: Theme,
     );
