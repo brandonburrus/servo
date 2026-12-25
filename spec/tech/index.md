@@ -19,7 +19,6 @@ the topic that owns the contract you are changing.
 * [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the planned session host.
 * [Plugin system](plugin-system.md) - The `servo-agent-sdk` plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
-* [Installing skills](installing-skills.md) - The proposed servo skill add, update, and rm commands: where a skill may come from, what the owner sees before it is written, where it goes, and what trust means for it.
 * [Agent visibility](visibility.md) - The planned /diff and /cost screens, cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
 * [Permissions](permissions.md) - The planned permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents.
 * [Auto permissions](auto-permissions.md) - The planned auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev.

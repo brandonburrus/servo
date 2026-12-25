@@ -2,7 +2,7 @@
 
 ## 2026-12-24
 
-- Drafted [installing skills](tech/installing-skills.md) (`F174`) for the owner to decide on. Nothing in it is approved.
+- Dropped a `servo skill add` command: `npx skills` already installs into folders that Servo reads.
 - The owner compared Servo's commands with those of six other agents and approved thirteen additions:
   [further start options](tech/starting-sessions.md#further-options) (`F172`, [ADR-0093](adr/0093-a-run-can-be-trusted-without-saving-it.md)), `config ls --resolved`,
   `mcp logout`, `mcp add-json`, and `session ls --limit` (`F170`), and [`servo uninstall`](tech/distribution.md#servo-uninstall) (`F173`).

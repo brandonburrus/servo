@@ -180,7 +180,6 @@ Every open feature, by priority, with deferred ones last:
 | [F116](roadmap/open/e03-tui.md) | Plan mode (deferred) |  |  |  |
 | [F134](roadmap/open/e04-execution.md) | Interactive programs (deferred) |  |  |  |
 | [F156](roadmap/open/e10-release.md) | GitHub Action |  |  | `F75`, `F91` |
-| [F174](roadmap/open/e05-plugins.md) | Installing skills (proposed) |  |  | `F49` |
 <!-- /generated:open -->
 
 Each count links to the file that holds those features:
@@ -192,7 +191,7 @@ Each count links to the file that holds those features:
 | E2 | CLI | [10](roadmap/open/e02-cli.md) | [13](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [10](roadmap/open/e03-tui.md) | [16](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [9](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
@@ -228,6 +227,7 @@ decision before it becomes a feature.
 - **Project instruction bootstrap (`/init`).** Dropped. Good public skills already cover
   that kind of workflow.
 - **Prompt templates.** Dropped. A skill already gives a person `/<name>` with arguments.
+- **Installing skills.** Dropped. `npx skills` installs into `.agents/skills`, which Servo reads.
 - **File-editing tools.** The model gets no dedicated tool or command for editing files.
   Everything it does goes through `bash` commands, or possibly programmatic tool calling
   (`F132`) later.
