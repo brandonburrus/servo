@@ -281,14 +281,16 @@ impl<'a> Observation<'a> {
                 .log("msg_id", msg_id.as_str())
                 .log("parts", content.len() as u64)
                 .content(Some("content"), Some("servo.content.user"), || {
-                    content
-                        .iter()
-                        .filter_map(|part| match part {
-                            ContentPart::Text { text } => Some(text.as_str()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
+                    texts(content).join("\n")
+                }),
+            // Where it came from is in its text, so it is told only with that.
+            EventPayload::OutsideMessage {
+                msg_id, content, ..
+            } => new("outside.message", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("parts", content.len() as u64)
+                .content(Some("content"), Some("servo.content.outside"), || {
+                    texts(content).concat()
                 }),
             EventPayload::MessageQueued {
                 queue_id,
@@ -865,6 +867,15 @@ fn ending(reason: TurnReason) -> (LogLevel, &'static str) {
         TurnReason::Error => (LogLevel::Error, "error"),
         _ => (LogLevel::Warn, "unknown"),
     }
+}
+
+/// The texts of a message, without the files in it.
+fn texts(content: &[ContentPart]) -> Vec<&str> {
+    let texts = content.iter().filter_map(|part| match part {
+        ContentPart::Text { text } => Some(text.as_str()),
+        _ => None,
+    });
+    texts.collect()
 }
 
 /// An exit that did not succeed is an error.

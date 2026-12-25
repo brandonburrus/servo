@@ -191,7 +191,9 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
         }
         // Not activity: renaming an old session does not make it the one a bare resume
         // picks, so `updated_at` is left where it was.
-        EventPayload::UserMessage { .. } | EventPayload::SessionRenamed { .. } => {
+        EventPayload::UserMessage { .. }
+        | EventPayload::OutsideMessage { .. }
+        | EventPayload::SessionRenamed { .. } => {
             retitle(&mut meta.title, named, &event.payload);
         }
         EventPayload::TurnStarted { .. } => {

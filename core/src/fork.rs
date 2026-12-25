@@ -147,6 +147,7 @@ pub(crate) fn cut(events: &[Event], asked: Option<u32>) -> Result<Cut, ForkRefus
             matches!(
                 event.payload,
                 EventPayload::UserMessage { .. }
+                    | EventPayload::OutsideMessage { .. }
                     | EventPayload::DeveloperMessage { .. }
                     | EventPayload::TurnStarted { .. }
             )
@@ -236,10 +237,11 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
             ..
         } => messages_blob.iter().chain(tools_blob).collect(),
         EventPayload::ModelResponse { reply_blob, .. } => reply_blob.iter().collect(),
-        // The files a person attached, which the message cites and nothing else
+        // The files that came with a message, which it cites and nothing else
         // holds. Only these: a file a hook adds to a request lives in that
         // request's `messages_blob`, which is copied but not opened.
         EventPayload::UserMessage { content, .. }
+        | EventPayload::OutsideMessage { content, .. }
         | EventPayload::MessageQueued {
             attachments: content,
             ..

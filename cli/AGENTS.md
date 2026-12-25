@@ -44,11 +44,20 @@ each surface does is in `spec/tech/surfaces.md`.
   asking each host: one that hangs would hold up everybody. A file can be written by any program
   of the owner, so connect only through `Client::dial`, which checks who listens, and signal only
   the process that it matched, after another look at the file (`src/sessions/stopping.rs`).
+- **What a session came to is said in one place**, `src/sessions/waiting/ending.rs`, and from its
+  log. `servo session wait` has to answer the same with its host, without it, and after a crash.
 - **A session can end at any moment while it is opened** (`src/host/open.rs`). An error of a
   host that has ended is not an answer: look again, and join or start the next one.
 - **A host stands in its session's folder, a terminal where it was started.** So what a
   command in a host does to its process's folder says nothing about the terminal's, which
   `Hosted::close` moves out of one that is gone.
+- **A host can have two sessions for a moment** (`src/host/moving.rs`), when the first message
+  gets a worktree. The new one is published before anybody hears of it, and the main loop
+  goes on with `Serving::next` only once the first is closed. All that a session is served
+  with (socket, file, `Mover`) is its own, so closing the first takes nothing of the second.
+- **Where the first message goes is asked over the connection** (`Hosted::before_first_send`),
+  also by a terminal whose session went away without a word. `Hosted::close` leaves a session
+  that was moved, and never stops it: its host goes on.
 - **The first host is handed the terminal's walk** (`Manager::startup_walk`, `after_walk`).
   It says where trust files were and is good for that one start, so nothing may keep it:
   a later open or reload in a host walks the project itself.

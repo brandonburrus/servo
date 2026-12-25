@@ -100,4 +100,12 @@ hosted! {
     a_message_that_was_not_sent_is_sent_later:
         a_message_that_waited_at_the_quit_can_be_sent_after_a_resume,
     a_removed_worktree_is_left_for_another_session: the_worktree_servo_was_started_in_can_be_removed,
+    the_first_prompt_makes_a_worktree: worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface,
+    a_worktree_that_is_not_trusted_says_why: an_automatic_worktree_that_is_not_trusted_says_why,
+    a_command_before_the_first_prompt_makes_the_worktree:
+        a_command_before_the_first_prompt_runs_in_the_worktree_the_prompt_goes_to,
+    a_file_named_in_the_first_prompt_is_the_one_on_screen:
+        the_files_of_the_prompt_that_moves_a_session_are_the_ones_the_person_sees,
+    a_mode_goes_along_to_the_worktree:
+        permissions::a_mode_chosen_before_the_first_prompt_holds_in_the_worktree,
 }

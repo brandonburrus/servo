@@ -272,6 +272,12 @@ pub struct Input {
     /// pasted text, or in a message that a program wrote, stays the words it is. A range
     /// that holds no name is refused.
     pub expand: Vec<Range<usize>>,
+    /// Where the text came from, when it is not the sender's own: an issue, say, or an
+    /// email. At most 40 letters, digits, and `-_./#:`.
+    ///
+    /// The model reads it as an `outside.message`, which never counts as something the
+    /// owner asked for. Nothing in it is read as a name, so `expand` has to be empty.
+    pub from: Option<String>,
 }
 
 impl Input {
@@ -283,6 +289,7 @@ impl Input {
             attachments: Vec::new(),
             front: false,
             expand: Vec::new(),
+            from: None,
         }
     }
 
@@ -304,6 +311,13 @@ impl Input {
     #[must_use]
     pub fn with_expand(mut self, expand: Vec<Range<usize>>) -> Self {
         self.expand = expand;
+        self
+    }
+
+    /// The same message, as text that came from elsewhere. See [`Input::from`].
+    #[must_use]
+    pub fn with_from(mut self, from: Option<String>) -> Self {
+        self.from = from;
         self
     }
 }

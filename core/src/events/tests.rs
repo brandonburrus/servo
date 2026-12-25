@@ -902,6 +902,21 @@ async fn a_subscription_after_the_session_ended_ends_at_once() {
     assert!(ended, "an ended session owes nothing");
 }
 
+/// Whoever took what a stream had in hand cannot tell its end from a moment without news,
+/// and reads on.
+#[tokio::test]
+async fn a_stream_that_is_over_stays_over() {
+    let fanout = fanout(4);
+    emitter_over(&fanout).commit(payload());
+    let watched = fanout.watch(WatchFrom::Newest(1)).expect("it is live");
+    let subscribed = fanout.subscribe(Some(0));
+    fanout.release();
+    for (mut events, had) in [(watched.events, 0), (subscribed, 1)] {
+        assert_eq!(events.by_ref().count().await, had);
+        assert!(events.next().await.is_none(), "it says so again");
+    }
+}
+
 /// A session that has ended lets go of what it held, and its watchers end
 /// with it: a stream that waited on a broadcast nobody may send to again would
 /// never finish.
@@ -1243,6 +1258,28 @@ fn a_page_starts_where_a_turn_does() {
         .page;
     assert_eq!(seqs(&page.events), (13..=20).collect::<Vec<_>>());
     assert!(page.more);
+}
+
+fn from_elsewhere(steered: bool) -> CommittedPayload {
+    CommittedPayload::OutsideMessage {
+        msg_id: "msg_1".into(),
+        content: Vec::new(),
+        from: "acme/app#7".to_owned(),
+        steered,
+        queue_id: None,
+    }
+}
+
+#[test]
+fn a_page_starts_where_a_turn_for_text_from_elsewhere_does() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    commit_turns(&emitter, 1..=2);
+    emitter.commit(from_elsewhere(false));
+    emitter.commit(started(3));
+    emitter.commit(from_elsewhere(true));
+    emitter.commit(payload());
+    assert_eq!(seqs(&fanout.history(u64::MAX, 3).events), [9, 10, 11, 12]);
 }
 
 #[test]
@@ -1765,9 +1802,11 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
                 expand: Vec::new(),
                 steering: false,
                 front: false,
+                from: None,
             },
             true,
         ),
+        (from_elsewhere(false), true),
         // A resume and a change of model write it as well.
         (
             CommittedPayload::ReasoningChanged {

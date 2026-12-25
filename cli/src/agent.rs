@@ -622,13 +622,13 @@ struct Stored {
     findings: Option<ResumeFindings>,
 }
 
-/// How long an agent's session that this process just closed may take to let go of
-/// its log: the tasks that served it are dropped by the runtime, not by the close.
+/// How long a session that this process just closed may take to let go of its log: the
+/// tasks that served it are dropped by the runtime, not by the close.
 const LET_GO: Duration = Duration::from_secs(2);
 
-/// Lock an agent's session, waiting only for this process to let go of it. A lock
-/// that names no holder is one being let go of: the pid is cleared before the release.
-fn lock(store: &SessionStore, session: &SessionId) -> Result<LockedDir, Fail> {
+/// Lock a session, waiting only for this process to let go of it. A lock that names no
+/// holder is one being let go of: the pid is cleared before the release.
+pub(crate) fn lock(store: &SessionStore, session: &SessionId) -> Result<LockedDir, Fail> {
     let give_up = Instant::now() + LET_GO;
     loop {
         match store.lock_only(session) {

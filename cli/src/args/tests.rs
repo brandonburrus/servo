@@ -991,6 +991,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             end_on_ask: false,
             worktree: WorktreeChoice::Auto,
             attach: Vec::new(),
+            from: None,
             output_schema: None,
             limits: SpendLimits::default(),
             max_time: None,
@@ -1993,6 +1994,8 @@ fn a_command_help_lists_its_own_options_and_nothing_else() {
         HelpTopic::SessionLs,
         HelpTopic::SessionResume,
         HelpTopic::SessionStop,
+        HelpTopic::SessionSend,
+        HelpTopic::SessionWait,
         HelpTopic::SessionFork,
         HelpTopic::SessionRename,
         HelpTopic::SessionInspect,
@@ -2102,7 +2105,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, stop, fork, move, rename, and inspect"
+        "the sub-commands are ls, resume, stop, send, wait, fork, move, rename, and inspect"
     );
 }
 
@@ -3114,4 +3117,167 @@ fn stop_takes_sessions_by_id_or_all_of_them() {
     // It would name every session there is.
     let empty = parse_args(&["session", "stop", ""]).unwrap_err();
     assert_eq!(empty.problem, "session stop needs the sessions to stop");
+}
+
+fn sent(argv: &[&str]) -> SendArgs {
+    match parse_args(&[&["session", "send"], argv].concat()).unwrap() {
+        Command::Session(SessionArgs::Send(args)) => args,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn send_takes_a_session_a_message_and_what_goes_with_it() {
+    let plain = SendArgs {
+        id: "01AB".to_owned(),
+        message: Task::Text("carry on".to_owned()),
+        steer: false,
+        attach: Vec::new(),
+        from: None,
+        wait: false,
+    };
+    assert_eq!(sent(&["01AB", "carry on"]), plain);
+    assert_eq!(
+        sent(&["01AB", "-"]),
+        SendArgs {
+            message: Task::Stdin,
+            ..plain
+        }
+    );
+    let everything = [
+        "--steer",
+        "01AB",
+        "--attach",
+        "a.png",
+        "--from=acme/app#7",
+        "see @this and /that",
+        "--attach=b.pdf",
+        "--wait",
+    ];
+    assert_eq!(
+        sent(&everything),
+        SendArgs {
+            id: "01AB".to_owned(),
+            message: Task::Text("see @this and /that".to_owned()),
+            steer: true,
+            attach: vec!["a.png".into(), "b.pdf".into()],
+            from: Some("acme/app#7".to_owned()),
+            wait: true,
+        }
+    );
+    // A message that starts with a dash.
+    assert_eq!(
+        sent(&["01AB", "--", "--no"]).message,
+        Task::Text("--no".to_owned())
+    );
+    assert_eq!(
+        parse_args(&["session", "send", "01AB", "hi", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionSend)
+    );
+}
+
+#[test]
+fn send_says_what_it_lacks_and_what_it_cannot_take() {
+    let refused = |argv: &[&str]| {
+        let fail = parse_args(&[&["session", "send"], argv].concat()).unwrap_err();
+        assert!(!fail.hint.is_empty(), "{fail:?}");
+        fail.to_string()
+    };
+    for none in [&[][..], &["01AB"], &["", "hi"]] {
+        assert_eq!(
+            refused(none),
+            "session send needs a session and a message",
+            "{none:?}"
+        );
+    }
+    assert_eq!(refused(&["01AB", "hi", "there"]), "send takes one message");
+    assert_eq!(
+        refused(&["01AB", "hi", "--attach"]),
+        "--attach takes a file"
+    );
+    assert_eq!(
+        refused(&["01AB", "hi", "--from"]),
+        "--from takes the name of where the text came from"
+    );
+    assert_eq!(
+        refused(&["01AB", "hi", "--from", "a", "--from", "b"]),
+        "text comes from one place"
+    );
+    assert!(refused(&["01AB", "hi", "--timeout", "5"]).contains("--timeout"));
+}
+
+#[test]
+fn where_text_came_from_is_named_in_a_few_plain_characters() {
+    let forty = "a".repeat(40);
+    for name in ["acme/app#7", "mail", "A-z_0.9/#:", &forty] {
+        let Command::Run(run) = parse_args(&["run", "fix it", "--from", name]).unwrap() else {
+            panic!("a run");
+        };
+        assert_eq!(run.from.as_deref(), Some(name));
+        assert_eq!(sent(&["01AB", "hi", "--from", name]).from, run.from);
+    }
+    let long = "a".repeat(41);
+    for name in ["", "two words", "a\nb", "issue]", "\u{e9}", &long] {
+        for argv in [
+            ["run", "fix it", "--from", name].as_slice(),
+            &["session", "send", "01AB", "hi", "--from", name],
+        ] {
+            let fail = parse_args(argv).unwrap_err();
+            assert!(fail.to_string().contains("at most 40"), "{fail:?}");
+            assert!(fail.hint.contains("--from"), "{fail:?}");
+        }
+    }
+    let Command::Run(run) = parse_args(&["run", "fix it"]).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(run.from, None);
+    assert!(help(HelpTopic::Run, Access::Human).contains("--from <name>"));
+}
+
+#[test]
+fn wait_takes_a_session_a_limit_and_how_to_say_it() {
+    let waits = |argv: &[&str]| match parse_args(&[&["session", "wait"], argv].concat()).unwrap() {
+        Command::Session(SessionArgs::Wait(args)) => args,
+        other => panic!("{other:?}"),
+    };
+    let plain = WaitArgs {
+        id: "01AB".to_owned(),
+        timeout: None,
+        progress: false,
+        json: false,
+    };
+    assert_eq!(waits(&["01AB"]), plain);
+    assert_eq!(
+        waits(&["--timeout", "90", "--progress", "01AB", "--json"]),
+        WaitArgs {
+            id: "01AB".to_owned(),
+            timeout: Some(std::time::Duration::from_secs(90)),
+            progress: true,
+            json: true,
+        }
+    );
+    assert_eq!(
+        parse_args(&["session", "wait", "-h"]).unwrap(),
+        Command::Help(HelpTopic::SessionWait)
+    );
+    for argv in [&[][..], &[""], &["--json"]] {
+        let fail = parse_args(&[&["session", "wait"], argv].concat()).unwrap_err();
+        assert_eq!(fail.to_string(), "session wait needs a session", "{argv:?}");
+    }
+    let fail = parse_args(&["session", "wait", "01AB", "01CD"]).unwrap_err();
+    assert_eq!(fail.to_string(), "wait takes one session");
+    for time in [
+        "0",
+        "-1",
+        "+5",
+        "1.5",
+        "30s",
+        "soon",
+        "",
+        "99999999999999999999",
+    ] {
+        let time = format!("--timeout={time}");
+        let fail = parse_args(&["session", "wait", "01AB", &time]).unwrap_err();
+        assert!(fail.to_string().contains("at least 1"), "{time}: {fail:?}");
+    }
 }

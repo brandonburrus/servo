@@ -24,6 +24,7 @@ use servo_agent_sdk::{
 };
 use tokio::sync::oneshot;
 
+use crate::attached_env::AttachedEnv;
 use crate::attention::Attention;
 use crate::child::ChildHost;
 use accounts::Accounts;
@@ -52,6 +53,8 @@ struct State {
     reader: Option<Arc<dyn ChildHost>>,
     /// Where all of them reach the owner.
     attention: Attention,
+    /// The surfaces that all of their commands reach the owner at.
+    attached: AttachedEnv,
 }
 
 impl Default for State {
@@ -66,6 +69,7 @@ impl Default for State {
             accounts: Accounts::default(),
             reader: None,
             attention: Attention::default(),
+            attached: AttachedEnv::default(),
         }
     }
 }
@@ -147,6 +151,11 @@ impl Tree {
     /// What tells the owner that something here wants their attention.
     pub(crate) fn attention(&self) -> Attention {
         self.state().attention.clone()
+    }
+
+    /// What the commands of all of them have of the surfaces that are attached.
+    pub(crate) fn attached_env(&self) -> AttachedEnv {
+        self.state().attached.clone()
     }
 
     /// How many agents are working and how many wait to start.

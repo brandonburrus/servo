@@ -2118,3 +2118,46 @@ async fn a_withheld_variable_reaches_neither_later_commands_nor_background_jobs(
         .expect("finishes");
     assert_eq!(std::fs::read_to_string(&status.log).expect("log"), "[]");
 }
+
+/// The variables are lent only as far as the config lets commands have them.
+#[tokio::test]
+async fn commands_and_jobs_have_what_the_attached_surface_lends() {
+    use servo_agent_sdk::BackgroundProcesses as _;
+    use servo_agent_sdk::protocol::connection::SurfaceEnv;
+
+    let root = tempfile::tempdir().expect("temp dir");
+    let mut settings = ShellSettings::new(root.path());
+    settings.session_dir = Some(root.path().join("session"));
+    let allowed = ["DISPLAY", "SSH_AUTH_SOCK", "XAUTHORITY"];
+    settings.env_allow.extend(allowed.map(str::to_owned));
+    settings.strip = vec!["XAUTHORITY".to_owned()];
+    let own = ["DISPLAY", "SSH_AUTH_SOCK"].map(|name| (name.to_owned(), "own".to_owned()));
+    let path = ("PATH".to_owned(), "/usr/bin:/bin".to_owned());
+    let base = own.into_iter().chain([path]);
+    let mut shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, base);
+    let attached = AttachedEnv::default();
+    shell.lent_by(attached.clone());
+
+    let show = r#"printf '[%s]' "$DISPLAY" "$SSH_AUTH_SOCK" "$XAUTHORITY" "$WAYLAND_DISPLAY""#;
+    let run = async |shell: &Shell, job: &str| {
+        let ran = shell.run(call(show, 30), &CancellationToken::new()).await;
+        let command = ran.expect("the command runs").output;
+        let background = shell.background().expect("a session has one");
+        let argv = ["/bin/sh", "-c", show].map(str::to_owned);
+        let started = background.start(job, &argv, root.path()).await;
+        started.expect("starts");
+        let wait = Some(Duration::from_secs(20));
+        let status = background.wait(job, wait).await.expect("finishes");
+        (command, std::fs::read_to_string(&status.log).expect("log"))
+    };
+    let both = |said: &str| (said.to_owned(), said.to_owned());
+    assert_eq!(run(&shell, "1").await, both("[own][own][][]"));
+    let has = |name: &str| (name != "SSH_AUTH_SOCK").then(|| "theirs".to_owned());
+    let surface = attached.attach(SurfaceEnv::of(has));
+    assert_eq!(run(&shell, "2").await, both("[theirs][][][]"));
+    assert_eq!(run(&shell.for_person(), "3").await, both("[theirs][][][]"));
+    shell.withhold(vec!["DISPLAY".to_owned()]);
+    assert_eq!(run(&shell, "4").await, both("[][][][]"));
+    drop(surface);
+    assert_eq!(run(&shell, "5").await, both("[][own][][]"));
+}

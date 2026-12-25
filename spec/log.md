@@ -5,6 +5,10 @@
 - A message whose own turn is stopped while it waits for the provider's key, or that a hook refuses, returns to the
   [prompt](tech/surfaces.md#messages-that-wait) with the ones behind it. The files of an edited message return with
   its words. The words of one that is on its way to the prompt when the terminal quits go to the input history.
+- [`servo session send`](tech/detached-sessions.md#sending-from-a-script) gives a running or saved session a message, and
+  [`servo session wait`](tech/detached-sessions.md#waiting-from-a-script) waits until one is finished and exits as a run would.
+  `--from NAME`, on `servo run` too, marks text from somewhere else: an `outside.message`, a kind of its own that is never the
+  owner speaking. The owner approved the commands, their output, and the event.
 - The dock of the terminal shows the session's own [messages that wait](tech/surfaces.md#messages-that-wait), those of other
   terminals and those that were never sent included. `edit_first_queued`, `edit_last_queued`, and `clear_queue` open and drop
   them, and `send` has [`front`](tech/protocols.md#session-connection) for a client that puts one back. The owner approved the keys and the field.
@@ -15,6 +19,12 @@
   stop` ends them, and `servo session resume` joins one that runs. A start says in a line what else runs. The program that ships
   starts no session in a process of its own yet, so these find none there. Whoever connects to a session
   [makes sure of its process](tech/detached-sessions.md#security) first.
+- A session that gets a worktree with its first message [moves inside its host](tech/detached-sessions.md#finding-and-starting-a-host),
+  and every terminal goes along. [`place`](tech/protocols.md#where-a-session-goes-on) asks for it, and is approved. Moving
+  is a switch to another session that the same process serves, so no connection has to outlive the session it is of. In one
+  process too, the name and the messages that wait now go along.
+- Commands reach the SSH agent and the screen of the [terminal that attached last](tech/detached-sessions.md#the-environment)
+  and is still there. `hello` has an `env` for five variables, which is approved, and only a surface sends it.
 - No command can read or write a [lock file](tech/executors.md#macos-containment) of Servo's, the lock of its own session
   included. `flock` needs a file that is only open for reading, so a command could hold one and have Servo wait forever. Every
   wait for a lock now has a [limit](tech/quality.md#failure-modes) and an error that names the lock, and `servo run`,

@@ -374,6 +374,50 @@
     {
       "type": "object",
       "properties": {
+        "content": {
+          "description": "As the model reads it. The first and the last part are Servo's: they say where\nthe text came from, and hold a token that it cannot know. Between them are the\nfiles and the text, which [`outside_words`](crate::protocol::outside_words) reads.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "from": {
+          "description": "What the sender calls the place it came from.",
+          "type": "string"
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "queue_id": {
+          "description": "What it was queued as, as in `user.message`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steered": {
+          "description": "Delivered into a turn that was already running, rather than opening one.",
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "const": "outside.message"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "content",
+        "from"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "attachments": {
           "description": "The files that came with it.",
           "type": "array",
@@ -387,6 +431,13 @@
           "items": {
             "$ref": "#/$defs/Range_of_uint"
           }
+        },
+        "from": {
+          "description": "Where the text came from, when it is not the sender's own. The model then reads\nit as an `outside.message`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "front": {
           "description": "It went ahead of the turns that waited, rather than behind them.",
@@ -3015,7 +3066,7 @@
           "const": "turn_start"
         },
         {
-          "description": "The input about to be committed as the turn's `user.message`.",
+          "description": "The input about to be committed as the turn's `user.message` or `outside.message`.",
           "type": "string",
           "const": "user_message"
         },
@@ -3474,7 +3525,7 @@
           "default": false
         },
         "text": {
-          "description": "What it says, redacted. Taking it back gives the text as it was typed.",
+          "description": "What it says, redacted. Taking it back gives the text as it was typed. One that came\nfrom somewhere else says where first, and cannot be taken back.",
           "type": "string"
         },
         "turn_id": {
@@ -3876,7 +3927,7 @@
           "$ref": "#/$defs/QueueId"
         },
         "text": {
-          "description": "What it says, redacted.",
+          "description": "What it says, redacted, as for [`QueuedInput::text`].",
           "type": "string"
         }
       },

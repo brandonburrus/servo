@@ -257,10 +257,16 @@ impl UserMessageHook for Prompt {
             // Only the message that opened the turn: a line steered in after it is
             // not what the turn was asked.
             if state.prompt.is_none() {
-                state.prompt = first_line(&text);
+                state.prompt = match &input.from {
+                    Some(from) => first_line(&format!("from {from}: {}", text.trim_start())),
+                    None => first_line(&text),
+                };
             }
         });
-        if ctx.session().is_some()
+        // Text from somewhere else is shown to the model as nobody's here, so a note in it
+        // would not be believed: it waits for the owner's next message.
+        if input.from.is_none()
+            && ctx.session().is_some()
             && let Some(dir) = ctx.plugin_dir()
             && let Some(note) = Notes::shared().take(&dir)
         {

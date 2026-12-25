@@ -320,7 +320,7 @@ The 18 configurable events, their matcher subject, and the verdict they accept:
 | `instructions_loaded` | `path` | observe only |
 | `session_start` | `source` | observe only |
 | `session_end` | `reason` | observe only |
-| `user_message` | redacted prompt | block prompt |
+| `user_message` | redacted prompt, `source` (`outside`) and `name` for text that [came from somewhere else](detached-sessions.md#sending-from-a-script) | block prompt |
 | `turn_end` | `reason` | observe only |
 | `interrupt` | `source` | observe only |
 | `tool_before` | tool name | deny |
@@ -440,7 +440,7 @@ Failure never allows.
 | `SessionStartHook` | `SessionStartInput { session: SessionInfo }` | none | none | `FailOpen` |
 | `SessionEndHook` | `SessionEndInput { session, reason: EndReason }` | none | none | `FailOpen` |
 | `TurnStartHook` | `TurnStartInput { turn, messages: Vec<Message> }` | none | `Stop` | `FailClosed` |
-| `UserMessageHook` | `UserMessageInput { input: String }` | `UserMessagePatch` | `Stop` | `FailClosed` |
+| `UserMessageHook` | `UserMessageInput { input: String, from: Option<String> }` | `UserMessagePatch` | `Stop` | `FailClosed` |
 | `ModelRequestHook` | `ModelRequestInput { request: ModelRequest }` | `ModelRequestPatch` | `Stop` | `FailClosed` |
 | `ModelResponseHook` | `ModelResponseInput { reply: ModelReply }` | none | none | `FailOpen` |
 | `ToolBeforeHook` | `ToolBeforeInput { call: BashCall }` | `ToolBeforePatch` | `Deny` | `FailClosed` |

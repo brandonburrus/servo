@@ -249,6 +249,7 @@ async fn attend(
         signals,
         stream,
         over: false,
+        followed: false,
         fell: None,
         chosen: None,
         monitor,
@@ -285,6 +286,8 @@ struct Attended<'a> {
     /// Whether the session said the last it will. A command can close it before it shows
     /// the next one, as removing the worktree it works in does.
     over: bool,
+    /// Whether it was asked where the session went, once that said the last it will.
+    followed: bool,
     /// Why the last command failed, for whoever finds that the session went with it.
     fell: Option<command::Refused>,
     /// The mode chosen while a command, or what puts another session up, was at work.
@@ -349,7 +352,7 @@ impl Attended<'_> {
         loop {
             // First, so that a line that waited for a command is let go by how it ended.
             self.finish()?;
-            if self.over && self.running.is_none() {
+            if self.over && self.running.is_none() && !self.follows() {
                 break;
             }
             self.answer_leaving();
@@ -452,6 +455,7 @@ impl Attended<'_> {
     fn reads(&mut self, next: EventStream) {
         self.stream = next;
         self.over = false;
+        self.followed = false;
     }
 
     /// Send the next line that was held, once it can go, and say whether anything was

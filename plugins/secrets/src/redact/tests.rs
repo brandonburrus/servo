@@ -435,6 +435,12 @@ async fn the_model_request_hook_redacts_what_the_harness_and_agents_said() {
         vec![
             Message::developer("a job printed stored-secret-value"),
             Message::report("an agent found stored-secret-value"),
+            Message::outside(
+                "stored-secret-value",
+                vec![ContentPart::Text {
+                    text: "an issue says stored-secret-value".to_owned(),
+                }],
+            ),
         ],
         Vec::new(),
         serde_json::Map::new(),
@@ -445,8 +451,8 @@ async fn the_model_request_hook_redacts_what_the_harness_and_agents_said() {
     run_model_request(&hook, &mut request, &ctx).await;
 
     for message in &request.messages {
-        let text = message.text();
-        assert!(!text.contains("stored-secret-value"), "{text}");
+        let kept = format!("{message:?}");
+        assert!(!kept.contains("stored-secret-value"), "{kept}");
     }
 }
 

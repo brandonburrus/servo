@@ -239,6 +239,15 @@ pub enum Message {
     Report {
         content: String,
     },
+    /// Text that somebody gave the session and said is not their own. It goes out in the
+    /// `user` role, and it is a role of its own here for the reason a report is.
+    Outside {
+        /// What was sent, between the parts that say where it came from: see
+        /// [`outside_words`].
+        content: Vec<ContentPart>,
+        /// Where it came from. The content says it to the model.
+        from: String,
+    },
     Assistant {
         blocks: Vec<AssistantBlock>,
         /// The structured form of the reasoning, verbatim from the endpoint.
@@ -318,6 +327,18 @@ impl<'de> Deserialize<'de> for Message {
                         serde_json::from_value(value).map_err(serde::de::Error::custom)
                     })?;
                 Ok(Self::Report { content })
+            }
+            "outside" => {
+                let mut required = |key| {
+                    object
+                        .remove(key)
+                        .ok_or_else(|| serde::de::Error::missing_field(key))
+                };
+                let content = serde_json::from_value(required("content")?)
+                    .map_err(serde::de::Error::custom)?;
+                let from =
+                    serde_json::from_value(required("from")?).map_err(serde::de::Error::custom)?;
+                Ok(Self::Outside { content, from })
             }
             "assistant" => {
                 let reasoning_details = optional(&mut object, "reasoning_details");
@@ -420,6 +441,14 @@ impl Message {
     }
 
     #[must_use]
+    pub fn outside(from: impl Into<String>, content: Vec<ContentPart>) -> Self {
+        Self::Outside {
+            content,
+            from: from.into(),
+        }
+    }
+
+    #[must_use]
     pub fn assistant(text: impl Into<String>) -> Self {
         Self::Assistant {
             blocks: vec![AssistantBlock::text(text)],
@@ -467,6 +496,7 @@ impl Message {
             Self::User { .. }
             | Self::Developer { .. }
             | Self::Report { .. }
+            | Self::Outside { .. }
             | Self::Tool { .. } => &[],
         }
     }
@@ -507,6 +537,7 @@ impl Message {
             Self::User { .. }
             | Self::Developer { .. }
             | Self::Report { .. }
+            | Self::Outside { .. }
             | Self::Tool { .. } => None,
         }
     }
@@ -517,14 +548,17 @@ impl Message {
     /// is only whitespace says nothing a reader could use. A tool message never
     /// has one, because the endpoint takes none there, a developer message is the
     /// harness's own words, which have no speaker to name, and a report names its
-    /// agents in its text.
+    /// agents in its text, as an outside message does where it came from.
     #[must_use]
     pub fn name(&self) -> Option<&str> {
         match self {
             Self::User { name, .. } | Self::Assistant { name, .. } => {
                 name.as_deref().filter(|name| !name.trim().is_empty())
             }
-            Self::Developer { .. } | Self::Report { .. } | Self::Tool { .. } => None,
+            Self::Developer { .. }
+            | Self::Report { .. }
+            | Self::Outside { .. }
+            | Self::Tool { .. } => None,
         }
     }
 
@@ -533,7 +567,9 @@ impl Message {
     #[must_use]
     pub fn text(&self) -> String {
         match self {
-            Self::User { content, .. } | Self::Tool { content, .. } => content
+            Self::User { content, .. }
+            | Self::Outside { content, .. }
+            | Self::Tool { content, .. } => content
                 .iter()
                 .filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),
@@ -551,6 +587,16 @@ impl Message {
                 })
                 .collect(),
         }
+    }
+}
+
+/// What was sent of the content of an `outside.message` or [`Message::Outside`]: the files
+/// and the text between the two parts that Servo puts around them.
+#[must_use]
+pub fn outside_words(content: &[ContentPart]) -> &[ContentPart] {
+    match content {
+        [_, sent @ .., _] if !sent.is_empty() => sent,
+        _ => content,
     }
 }
 

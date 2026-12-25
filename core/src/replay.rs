@@ -513,7 +513,7 @@ fn attachments_of(
 ) -> Result<servo_agent_sdk::Media, ReplayError> {
     let mut media = servo_agent_sdk::Media::default();
     for message in messages {
-        let Message::User { content, .. } = message else {
+        let (Message::User { content, .. } | Message::Outside { content, .. }) = message else {
             continue;
         };
         for part in content {
