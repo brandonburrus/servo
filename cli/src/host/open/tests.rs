@@ -2,7 +2,8 @@ use servo_agent_core::LockedDir;
 use servo_agent_sdk::{SessionHandle, SessionRef as _};
 
 use super::super::tests::{
-    SOON, STORED, asked, at_home, effort, eventually, files, new_in, program, runs, stored,
+    SOON, STORED, asked, at_home, effort, eventually, files, new_in, program, runs, scripted,
+    stored,
 };
 use super::*;
 use crate::tests::store_session;
@@ -93,6 +94,37 @@ fn two_who_open_a_session_at_once_share_one_host() {
             assert_eq!(files(&root).list().expect("read").hosts.len(), 1);
             end(&root, &one).await;
             assert!(other.activity().ended);
+        },
+    );
+}
+
+/// The system can take longer to let a program run for the first time than a session is
+/// waited for, and another one that starts it has the session by then.
+#[test]
+fn a_session_is_waited_for_after_a_host_that_was_slow_to_run() {
+    at_home(
+        "host::open::tests::a_session_is_waited_for_after_a_host_that_was_slow_to_run",
+        |root| async move {
+            let start = saved(&root);
+            let host = std::fs::read_to_string(program(&root)).expect("a script");
+            let host = host.trim_start_matches("#!/bin/sh\n");
+            let ran = root.join("ran");
+            let slow = format!("[ -e '{0}' ] || {{ sleep 4; touch '{0}'; }}", ran.display());
+            let mut hosts = Hosts::new(
+                root.join("home/.servo"),
+                scripted(&root, &format!("{slow}\n{host}")),
+            );
+            hosts.patience = Duration::from_secs(3);
+            let held = hold(&root);
+            let freed = async {
+                while !ran.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                drop(held);
+            };
+            let (opened, ()) = tokio::join!(hosts.open(&start), freed);
+            end(&root, &opened.expect("it is free now").session).await;
         },
     );
 }

@@ -59,7 +59,7 @@ impl Hosts {
                 Error::Other("the new session is in use by another process".to_owned())
             });
         };
-        let give_up = Instant::now() + self.patience;
+        let mut give_up = None;
         let mut looked = false;
         loop {
             let mut unreached = None;
@@ -87,8 +87,10 @@ impl Hosts {
                     return Ok(opened);
                 }
             }
-            // Its host starts or ends right now, or it is in a process that is no host.
-            if Instant::now() >= give_up {
+            // Its host starts or ends right now, or it is in a process that is no host. That is
+            // known from here on, and to find out can have taken longer than it is waited for.
+            let give_up = give_up.get_or_insert_with(|| Instant::now() + self.patience);
+            if Instant::now() >= *give_up {
                 return Err(match unreached {
                     Some(error) => error,
                     None => self.held(id).await?,
