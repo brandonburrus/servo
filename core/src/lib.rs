@@ -66,7 +66,7 @@ mod trust;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
-pub use actor::{Closer, Started, start};
+pub use actor::{Closer, LastTurn, Started, start};
 pub use agents::{AgentTable, AgentWork};
 pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};

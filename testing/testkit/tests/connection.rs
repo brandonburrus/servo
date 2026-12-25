@@ -14,6 +14,8 @@ mod attendance;
 mod commands;
 #[path = "connection/completing.rs"]
 mod completing;
+#[path = "connection/ending.rs"]
+mod ending;
 #[path = "connection/names.rs"]
 mod names;
 #[path = "connection/permissions.rs"]

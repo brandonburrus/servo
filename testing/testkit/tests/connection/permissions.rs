@@ -169,7 +169,7 @@ impl Surface {
 
     /// Read up to the end of the turn, and say how each question in it was settled and
     /// what the host warned of.
-    async fn settled(&mut self) -> (Vec<PermissionDecision>, Vec<(String, String)>) {
+    pub(super) async fn settled(&mut self) -> (Vec<PermissionDecision>, Vec<(String, String)>) {
         let (mut decisions, mut warnings) = (Vec::new(), Vec::new());
         loop {
             match self.next().await.expect("the host goes on") {

@@ -1,0 +1,240 @@
+//! How a session is ended by whoever keeps it: between two messages, or after the turn that
+//! runs.
+
+use servo_agent_sdk::{Input, PermissionAnswer, PermissionDecision};
+
+use super::permissions::asking;
+use super::*;
+
+impl Host {
+    fn closer(&self) -> &Closer {
+        &self.owner.closer
+    }
+
+    /// Have it take nothing more in if it is empty, and hear whether it does.
+    async fn shut(&self) -> bool {
+        let session = Arc::clone(&self.session);
+        let empty = move || session.standing().empty;
+        soon("it answers", self.closer().shut_if(empty)).await
+    }
+
+    /// What the log says was typed and not sent.
+    fn unsent(&self) -> Vec<String> {
+        let mut waiting = Vec::new();
+        for payload in self.sink.payloads() {
+            match payload {
+                EventPayload::MessageQueued { queue_id, text, .. } => {
+                    waiting.push((queue_id, text));
+                }
+                EventPayload::UserMessage {
+                    queue_id: Some(read),
+                    ..
+                } => waiting.retain(|(id, _)| *id != read),
+                _ => {}
+            }
+        }
+        waiting.into_iter().map(|(_, text)| text).collect()
+    }
+}
+
+fn is_gone<T: std::fmt::Debug>(answer: Result<T>) {
+    let why = answer.expect_err("nothing is taken in").to_string();
+    assert!(why.contains("no longer running"), "{why}");
+}
+
+#[tokio::test]
+async fn an_empty_session_takes_nothing_in_once_it_is_shut() {
+    let host = Host::start();
+    let mut surface = host.join().await;
+    surface.open().await;
+    surface.send("first").await;
+    host.model.say(0, "one").await;
+    surface.turn().await;
+    host.session.wait_idle().await.expect("the turn is over");
+
+    assert!(host.shut().await);
+    is_gone(host.session.send(Input::new("late")).await);
+    is_gone(host.session.steer(Input::new("later")).await);
+    assert!(host.session.run_shell("touch late").await.is_err());
+    assert!(!host.made("late"));
+    let texts = host.unsent();
+    assert!(texts.is_empty(), "it was not taken: {texts:?}");
+    assert!(!host.session.activity().ended, "that is another step");
+
+    let closed = host.closer().close(EndReason::Completed);
+    soon("it ends", closed).await.expect("as it is asked to");
+    assert!(host.session.activity().ended);
+    assert!(host.shut().await, "it takes nothing in either");
+}
+
+#[tokio::test]
+async fn a_session_at_work_is_not_shut() {
+    let host = Host::start();
+    let mut surface = host.join().await;
+    surface.open().await;
+    surface.send("first").await;
+    host.model.reply(0).await;
+    surface.send("second").await;
+    assert!(!host.shut().await);
+    host.model.say(0, "one").await;
+    surface.turn().await;
+    host.model.reply(1).await;
+    assert!(!host.shut().await);
+    host.model.say(1, "two").await;
+    surface.turn().await;
+    host.session.wait_idle().await.expect("the turn is over");
+
+    // A command of the person's own is work too, though no turn runs.
+    let go = host.cwd.join("go");
+    let waits = format!("while [ ! -e {} ]; do sleep 0.05; done", go.display());
+    host.session.run_shell(&waits).await.expect("it starts");
+    assert!(!host.shut().await);
+    std::fs::write(&go, "").unwrap();
+    host.session.wait_idle().await.expect("it is over");
+    assert!(host.shut().await);
+}
+
+/// Whoever is told that a message was taken finds it in the session, and a session that was
+/// shut had none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_is_taken_or_the_session_is_shut_and_never_both() {
+    let (mut taken, mut shut) = (0, 0);
+    for round in 0..500 {
+        let host = Host::start();
+        let session = Arc::clone(&host.session);
+        let sending = tokio::spawn(async move {
+            for _ in 0..round % 7 {
+                tokio::task::yield_now().await;
+            }
+            session.send(Input::new("hello")).await
+        });
+        let closer = host.closer().clone();
+        let empty = {
+            let session = Arc::clone(&host.session);
+            move || session.standing().empty
+        };
+        let shutting = tokio::spawn(async move {
+            for _ in 0..round % 5 {
+                tokio::task::yield_now().await;
+            }
+            closer.shut_if(empty).await
+        });
+        let sent = soon("it is answered", sending).await.unwrap();
+        let empty = soon("it answers", shutting).await.unwrap();
+        assert_ne!(sent.is_ok(), empty, "round {round}: {sent:?}");
+        match sent {
+            Ok(_) => {
+                taken += 1;
+                host.model.reply(0).await;
+            }
+            Err(_) => {
+                shut += 1;
+                assert_eq!(host.model.asked.lock().unwrap().len(), 0);
+            }
+        }
+        let closed = host.closer().close(EndReason::Completed);
+        soon("it ends", closed).await.expect("as it is asked to");
+    }
+    println!("{taken} messages were taken, and {shut} sessions shut");
+    assert!(taken > 0 && shut > 0, "{taken} and {shut}: they never met");
+}
+
+#[tokio::test]
+async fn nothing_starts_after_the_last_turn() {
+    let host = Host::start();
+    let surface = host.join().await;
+    surface.open().await;
+    surface.send("first").await;
+    host.model.reply(0).await;
+    surface.send("second").await;
+
+    let mut last = host.closer().last_turn();
+    let early = tokio::time::timeout(Duration::from_millis(100), last.over()).await;
+    assert!(early.is_err(), "the turn still runs");
+    host.model.say(0, "one").await;
+    soon("the turn is over", last.over()).await;
+    assert_eq!(host.model.seen.lock().unwrap().len(), 1);
+
+    let closed = host.closer().close(EndReason::Completed);
+    soon("it ends", closed).await.expect("as it is asked to");
+    assert_eq!(host.model.seen.lock().unwrap().len(), 1);
+    // Whoever sent it was told that it is safe, so whoever resumes the session finds it.
+    assert_eq!(host.unsent(), ["second"]);
+}
+
+#[tokio::test]
+async fn a_turn_that_is_not_the_last_after_all_is_followed_by_what_waited() {
+    for after in [false, true] {
+        let host = Host::start();
+        let surface = host.join().await;
+        surface.open().await;
+        surface.send("first").await;
+        host.model.reply(0).await;
+        surface.send("second").await;
+        let mut last = host.closer().last_turn();
+        if after {
+            host.model.say(0, "one").await;
+            soon("the turn is over", last.over()).await;
+            drop(last);
+        } else {
+            drop(last);
+            host.model.say(0, "one").await;
+        }
+        host.model.say(1, "two").await;
+        soon("both ran", host.session.wait_idle())
+            .await
+            .expect("the session goes on");
+        assert!(host.unsent().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_session_between_turns_has_had_its_last_one() {
+    let host = Host::start();
+    let mut last = host.closer().last_turn();
+    soon("there is none", last.over()).await;
+    let closed = host.closer().close(EndReason::Completed);
+    soon("it ends", closed).await.expect("as it is asked to");
+
+    let mut last = host.closer().last_turn();
+    soon("there is no session", last.over()).await;
+}
+
+/// Nobody is there to answer, so whatever the turn asks is refused, and it goes on to its
+/// end.
+#[tokio::test]
+async fn the_last_turn_is_refused_what_it_asks() {
+    let host = asking(None);
+    let mut surface = host.join().await;
+    surface.open().await;
+    surface.send("go").await;
+    host.model.run(0, "touch waiting").await;
+    surface.asked().await;
+
+    let mut last = host.closer().last_turn();
+    host.model.run(1, "touch later").await;
+    host.model.say(2, "as you wish").await;
+    let (decisions, _) = surface.settled().await;
+    assert_eq!(decisions, [PermissionDecision::Deny; 2]);
+    soon("the turn is over", last.over()).await;
+    assert!(!host.made("waiting") && !host.made("later"));
+    let told = format!("{:?}", host.model.seen.lock().unwrap()[2].messages);
+    assert_eq!(
+        told.matches("nobody is there to answer").count(),
+        2,
+        "{told}"
+    );
+
+    // Somebody is, once it is not the last after all.
+    drop(last);
+    surface.send("again").await;
+    host.model.run(3, "touch made").await;
+    let id = surface.asked().await;
+    surface
+        .answer(&id, PermissionAnswer::Once)
+        .await
+        .expect("it is asked");
+    host.model.say(4, "made it").await;
+    surface.settled().await;
+    assert!(host.made("made"));
+}
