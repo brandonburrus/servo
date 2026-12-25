@@ -1,0 +1,161 @@
+//! Keeping stored sessions within the space they may take, across real processes.
+
+#![cfg(unix)]
+
+use std::path::Path;
+use std::process::Output;
+
+use serde_json::Value;
+use servo_agent_e2e::common::agents::{Workspace, runs, says};
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::Reply;
+
+/// `servo <args>`, with `SERVO_BASH` set when a session's own command runs it.
+fn servo(work: &Workspace, mock: &Mock, from_bash: bool, args: &[&str]) -> Output {
+    let mut command = work.command(mock);
+    if from_bash {
+        command.env("SERVO_BASH", "1");
+    }
+    let output = command.args(args).output().expect("servo runs");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    output
+}
+
+fn out(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn err(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn worked(output: Output) -> Output {
+    assert!(output.status.success(), "{output:?}");
+    output
+}
+
+/// A reply that comes late enough for the cleanup beside the run to be through.
+fn slowly(text: &str) -> Reply {
+    Reply {
+        delay_ms: 3_000,
+        ..says(text)
+    }
+}
+
+/// Make the session in `dir` one last used years ago, and the next cleanup due.
+fn age(work: &Workspace, dir: &Path) {
+    let log = dir.join("events.jsonl");
+    let text = std::fs::read_to_string(&log).expect("the log");
+    let mut aged = String::new();
+    for line in text.lines() {
+        let mut event: Value = serde_json::from_str(line).expect("an event");
+        event["ts"] = "2020-01-02T10:00:00.000Z".into();
+        aged.push_str(&format!("{event}\n"));
+    }
+    std::fs::write(&log, aged).expect("the log");
+    let _ = std::fs::remove_file(work.home.join("cache/storage.json"));
+}
+
+/// Output that is too long to show the model, and a change that `/undo` can take back.
+const WORK: &str = "echo new > made.txt; seq 1 60000";
+
+/// Months later, a start removes what an old session can do without and says so. The
+/// session still resumes, still forks, and never takes a number for its output that the
+/// conversation has used.
+#[test]
+fn a_start_trims_an_old_session_which_still_resumes_and_forks() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![
+        runs(WORK),
+        says("counted"),
+        slowly("hello"),
+        runs(WORK),
+        says("counted again"),
+    ]);
+    worked(servo(&work, &mock, false, &["run", "count to a lot"]));
+    let id = work.session_of("count to a lot");
+    let dir = work.home.join("sessions").join(&id);
+    let spill = dir.join("outputs/bash-1.txt");
+    let undo = dir.join("plugins/checkpoints/repo");
+    assert!(undo.is_dir(), "a restore point was kept");
+    assert!(std::fs::metadata(&spill).expect("saved output").len() > 100_000);
+    age(&work, &dir);
+
+    let next = worked(servo(&work, &mock, false, &["run", "say hello"]));
+
+    assert!(
+        err(&next).contains("of old files from 1 stored session"),
+        "{next:?}"
+    );
+    assert!(!undo.exists());
+    let left = std::fs::read_to_string(&spill).expect("a note in its place");
+    assert!(left.contains("Servo removed this"), "{left}");
+    let shown = out(&worked(servo(&work, &mock, false, &["storage"])));
+    assert!(shown.contains("2 sessions"), "{shown}");
+    assert!(shown.contains("nothing to remove"), "{shown}");
+
+    let forked = worked(servo(&work, &mock, false, &["session", "fork", &id]));
+    assert!(out(&forked).contains("Forked"), "{forked:?}");
+    let resumed = ["run", "--resume", &id, "again"];
+    worked(servo(&work, &mock, false, &resumed));
+    assert!(std::fs::metadata(dir.join("outputs/bash-2.txt")).is_ok());
+    assert!(undo.is_dir(), "a new history began");
+}
+
+/// The person can look, keep a session, and trim one. A session's own command can look.
+#[test]
+fn storage_is_shown_to_anyone_and_changed_only_by_the_person() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![runs(WORK), says("counted")]);
+    worked(servo(&work, &mock, false, &["run", "count to a lot"]));
+    let id = work.session_of("count to a lot");
+    let spill = work
+        .home
+        .join("sessions")
+        .join(&id)
+        .join("outputs/bash-1.txt");
+    let full = std::fs::metadata(&spill).expect("saved output").len();
+    let trim = ["storage", "trim", "--session", &id, "--yes", "outputs"];
+
+    for refused in [&trim[..], &["session", "keep", &id]] {
+        let output = servo(&work, &mock, true, refused);
+        assert_eq!(output.status.code(), Some(2), "{refused:?}");
+        assert!(
+            err(&output).contains("not available from a bash tool call"),
+            "{output:?}"
+        );
+    }
+    let json = worked(servo(&work, &mock, true, &["storage", "--json"]));
+    let json: Value = serde_json::from_str(&out(&json)).expect("one object");
+    assert_eq!(json["sessions"], 1);
+    assert_eq!(json["largest"][0]["id"], id);
+
+    worked(servo(&work, &mock, false, &["session", "keep", &id]));
+    let kept = servo(&work, &mock, false, &trim);
+    assert_eq!(kept.status.code(), Some(1));
+    assert!(err(&kept).contains("is kept"), "{kept:?}");
+    let let_go = ["session", "keep", &id, "--off"];
+    worked(servo(&work, &mock, false, &let_go));
+    let asked = servo(&work, &mock, false, &["storage", "trim", "--session", &id]);
+    assert_eq!(asked.status.code(), Some(2), "nobody is there to ask");
+    assert_eq!(std::fs::metadata(&spill).expect("untouched").len(), full);
+
+    let done = worked(servo(&work, &mock, false, &trim));
+    assert!(out(&done).contains("from 1 session"), "{done:?}");
+    assert!(std::fs::metadata(&spill).expect("a note").len() < 100);
+}
+
+/// The limits are the person's, whatever a repository says.
+#[test]
+fn a_project_cannot_set_what_is_removed() {
+    let work = Workspace::repo();
+    let mock = Mock::start(Vec::new());
+    std::fs::write(
+        work.project.join(".servo.json"),
+        r#"{"session": {"storage": {"limit": "1KB"}}}"#,
+    )
+    .expect("a project config");
+    let output = servo(&work, &mock, false, &["run", "hello"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(err(&output).contains("session.storage"), "{output:?}");
+}

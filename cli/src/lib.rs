@@ -36,6 +36,7 @@ mod sessions;
 mod shim;
 mod sink;
 mod skills;
+mod storage;
 mod style;
 mod table;
 mod takes;
@@ -178,6 +179,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Session(SessionArgs::Keep { id, off }) => match storage::keep(&id, !off) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Rename { id, name }) => match sessions::rename(&id, &name) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -240,6 +245,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Storage(storage_args) => match storage::run(storage_args, verb, &overrides) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Mcp(mcp_args) => match mcp::run(mcp_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -282,9 +291,11 @@ fn run_task(
     overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
     // Not for the model: what a sweep stops and deletes is not part of its task.
-    if access == Access::Human {
+    let daily = (access == Access::Human).then(|| {
         unsaved::sweep();
-    }
+        storage::Daily::start(overrides.clone())
+    });
+    let quiet = args.quiet;
     let runtime = match runtime(needs) {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
@@ -304,6 +315,9 @@ fn run_task(
             signals.spawn(run::exit_on_signal());
         }
         unsaved::delete(&top, &given);
+    }
+    if let Some(daily) = daily {
+        daily.say(quiet);
     }
     match ran {
         Ok(code) => ExitCode::from(code),
@@ -550,6 +564,7 @@ fn surface(
             terminal.agent.is_some(),
         )));
     }
+    let settings = overrides.clone();
     let overrides = Given::from(overrides);
     let found = frontend_for(id, absent, needs, &overrides)
         .and_then(|(chosen, tui)| Ok((chosen, tui, runtime(needs)?)));
@@ -599,7 +614,9 @@ fn surface(
             run_as: None,
         }),
     );
+    let daily = storage::Daily::start(settings);
     let ran = attend(runtime, &manager, chosen.frontend.as_ref(), start);
+    daily.say(false);
     if let Some(copy) = copy.filter(|_| !manager.has_opened()) {
         sessions::drop_fork(&copy);
     }

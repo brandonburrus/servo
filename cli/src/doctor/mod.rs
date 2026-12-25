@@ -13,8 +13,8 @@ use servo_agent_core::{ConfigOverride, ProjectRoot, Sources, diagnose_config, di
 use crate::args::{DoctorArgs, Fail};
 use crate::doctor::checks::{
     capture_terminal, config_check, credentials_check, current_install, git_check, git_probe,
-    install_check, log_check, log_probe, permissions_check, plugins_check, terminal_check,
-    trust_check, trust_probe,
+    install_check, log_check, log_probe, permissions_check, plugins_check, storage_check,
+    terminal_check, trust_check, trust_probe,
 };
 use crate::doctor::render::{HomeNormalization, render_bundle, render_human, render_json};
 use crate::doctor::report::DoctorReport;
@@ -59,6 +59,12 @@ fn report_on(mode: DoctorArgs, sources: &Sources) -> Result<(String, u8), Fail> 
         permissions_check(&config),
         terminal_check(&capture_terminal(&sources.env)),
         git_check(&git_probe(&sources.cwd), repository_root.as_deref()),
+        storage_check(
+            config
+                .settings
+                .is_some()
+                .then(|| crate::storage::health(sources)),
+        ),
         log_check(log_probe(sources)),
     ];
     let report = DoctorReport::new(crate::version::line(), checks);

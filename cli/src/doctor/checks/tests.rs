@@ -943,3 +943,54 @@ fn permissions_say_what_holds_and_warn_when_only_a_commands_words_are_checked() 
     unread.settings = None;
     assert_eq!(permissions_check(&unread).status, Status::Skip);
 }
+
+#[test]
+fn storage_warns_when_the_limit_cannot_be_met_or_the_disk_is_nearly_full() {
+    let fine = Health {
+        total: 4 << 30,
+        limit: Some(16 << 30),
+        free: Some(100 << 30),
+        least: 1 << 30,
+        unknown: None,
+    };
+    let said = |health: Health| {
+        let result = storage_check(Some(Ok(health)));
+        (result.status, result.summary)
+    };
+    let (status, line) = said(fine.clone());
+    assert_eq!(status, Status::Pass);
+    assert_eq!(
+        line,
+        "stored sessions take 4.0 GiB of 16 GiB; 100 GiB free on the disk"
+    );
+    for (health, expected) in [
+        (
+            Health {
+                limit: Some(1 << 20),
+                ..fine.clone()
+            },
+            "the limit cannot be met",
+        ),
+        (
+            Health {
+                free: Some(5 << 20),
+                ..fine.clone()
+            },
+            "which is little",
+        ),
+        (
+            Health {
+                unknown: Some(("logs".to_owned(), "the kinds are jobs".to_owned())),
+                ..fine.clone()
+            },
+            "\"logs\"",
+        ),
+    ] {
+        let (status, line) = said(health);
+        assert_eq!(status, Status::Warn);
+        assert!(line.contains(expected), "{line}");
+    }
+    assert_eq!(storage_check(None).status, Status::Skip);
+    let unread = storage_check(Some(Err(Fail::new("no store", "make one"))));
+    assert_eq!(unread.status, Status::Warn);
+}

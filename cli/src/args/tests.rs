@@ -2095,7 +2095,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, fork, move, rename, and inspect"
+        "the sub-commands are ls, resume, fork, move, keep, rename, and inspect"
     );
 }
 
@@ -3367,4 +3367,47 @@ fn resolved_is_for_reading_config_and_not_for_changing_it() {
         assert_eq!(parse_args(&argv).unwrap(), get, "{argv:?}");
     }
     assert!(parse_args(&["config", "unset", "model", "--resolved"]).is_err());
+}
+
+#[test]
+fn storage_reads_its_options_and_refuses_what_does_not_fit_together() {
+    let trim = |args: StorageTrimArgs| Command::Storage(StorageArgs::Trim(args));
+    let parsed = |line: &str| {
+        parse_invocation(line.split_whitespace().map(OsString::from))
+            .map(|invocation| invocation.command)
+            .map_err(|fail| fail.message())
+    };
+    assert_eq!(
+        parsed("storage --json"),
+        Ok(Command::Storage(StorageArgs::Show { json: true }))
+    );
+    assert_eq!(parsed("storage trim"), Ok(trim(StorageTrimArgs::default())));
+    assert_eq!(
+        parsed("storage trim --yes --dry-run --older-than 14 outputs jobs outputs"),
+        Ok(trim(StorageTrimArgs {
+            dry_run: true,
+            yes: true,
+            older_than: Some(14),
+            session: None,
+            kinds: vec!["outputs".to_owned(), "jobs".to_owned()],
+        }))
+    );
+    assert_eq!(
+        parsed("session keep 01MAN5 --off"),
+        Ok(Command::Session(SessionArgs::Keep {
+            id: "01MAN5".to_owned(),
+            off: true,
+        }))
+    );
+    for (line, problem) in [
+        ("storage rm", "storage rm is not a sub-command"),
+        ("storage trim --older-than soon", "not a number of days"),
+        ("storage trim --session a --older-than 1", "together"),
+        ("storage trim --force", "--force"),
+        ("session keep", "takes a session id"),
+        ("session keep a b", "b"),
+    ] {
+        let refused = parsed(line).expect_err(line);
+        assert!(refused.contains(problem), "{line}: {refused}");
+    }
 }
