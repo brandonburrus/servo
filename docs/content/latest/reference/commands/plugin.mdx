@@ -24,16 +24,19 @@ Without a subcommand it lists the plugins, the same output as `servo plugin ls`
 
 Aliases: `list`. Lists every plugin linked into the build, in load order,
 including plugins that are configured off. The table shows the id, version,
-state, commands, hooks, prompts, slash commands, prompt adornments, frontends,
-secret stores, redactors, providers, executors, context policies, external
-commands, and description. `on (required)` marks a plugin the build cannot run
-without; `off` means user settings disabled it. Prompt adornments render in the
-`ADORNMENTS` column as `<id>@<slot>:<order>`.
+state, commands, hooks, prompts, slash commands, prompt adornments, statuses,
+frontends, secret stores, redactors, providers, executors, context policies,
+external commands, and description.
+
+`on (required)` marks a plugin the build cannot run without; `off` means user
+settings disabled it. Prompt adornments render in the `ADORNMENTS` column as
+`<id>@<slot>:<order>`, and [live statuses](/reference/plugin-sdk/statuses/) in
+the `STATUSES` column as `<id>@<priority>`.
 
 `--json` prints one JSON object per line:
 
 ```json
-{"id":"core","version":"0.2.0","description":"…","enabled":true,"required":true,"commands":["ask-user"],"hooks":[],"prompts":[{"id":"base","order":0}],"slash_commands":[],"prompt_adornments":[],"frontends":[],"secret_stores":[],"redactors":[],"executors":["none"],"providers":["chat_completions"],"context_policies":["identity"],"external_commands":[]}
+{"id":"core","version":"0.2.0","description":"…","enabled":true,"required":true,"commands":["ask-user"],"hooks":[],"prompts":[{"id":"base","order":0}],"slash_commands":[],"prompt_adornments":[],"statuses":[],"frontends":[],"secret_stores":[],"redactors":[],"executors":["none"],"providers":["chat_completions"],"context_policies":["identity"],"external_commands":[]}
 ```
 
 | Field | Notes |
@@ -42,10 +45,11 @@ without; `off` means user settings disabled it. Prompt adornments render in the
 | `enabled` | False when the plugin's top-level settings block sets `disabled: true`. Required plugins cannot be disabled. |
 | `required` | True for `core`. |
 | `commands` | Model-facing command names, in registration order. Empty when the plugin is disabled. |
-| `hooks` | One entry per registered hook: `point` (wire name) and `priority`. |
+| `hooks` | One entry per registered hook: `point` (wire name) and `phase` (`early`, `normal`, `late`, or `last`). |
 | `prompts` | One entry per prompt contribution: `id` and `order`. |
 | `slash_commands` | Slash-command names. |
 | `prompt_adornments` | One entry per prompt adornment: `id`, `slot` (`above-left`, `above-right`, `below-left`, or `below-right`), and `order`. |
+| `statuses` | One entry per live status: `id` and `priority`. |
 | `frontends` | Frontend ids. |
 | `secret_stores`, `redactors` | Secret-store and redactor ids. |
 | `executors` | Executor ids (`sandbox.mode` values). |
