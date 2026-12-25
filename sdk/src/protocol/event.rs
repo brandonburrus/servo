@@ -7,11 +7,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock,
-    ContentPart, Dialect, Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation,
-    PermissionAccess, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput, ReasoningEffort,
-    ReasoningField, ServedBy, ToolCall, Usage, id_type,
+    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
+    AssistantBlock, ContentPart, Dialect, Escalation, FinishReason, ForkedFrom, HookPoint,
+    OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
+    PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput,
+    ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage, display_safe, id_type,
 };
 
 id_type! {
@@ -1423,9 +1423,13 @@ event_payload! {
         call_id: CallId,
         @serde(flatten)
         outcome: ExecOutcome,
+        /// The named shell the call ran in started clean, because the session
+        /// held nothing under that name.
         shell_reset: bool,
         @serde(default, skip_serializing_if = "Option::is_none")
         cwd: Option<String>,
+        @serde(flatten)
+        shell: ShellRecord,
         /// What hooks recorded about the result, after redaction.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         annotations: Vec<OutputAnnotation>,
@@ -1624,6 +1628,9 @@ event_payload! {
         /// that records it.
         @serde(default, skip_serializing_if = "Option::is_none")
         agent: Option<AskingAgent>,
+        /// The named shell the line runs in.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        shell: Option<AskingShell>,
     },
     /// The answer to one permission question.
     PermissionResolved("permission.resolved") {
@@ -1703,6 +1710,78 @@ event_payload! {
         kind: String,
         data: Value,
     },
+}
+
+/// The named shell a `bash` call ran in, and what became of its state. Empty for
+/// a call that named none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ShellRecord {
+    /// Its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+    /// The folder its next command starts in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_cwd: Option<String>,
+    /// Why the command's folder and variables were not kept, when they were not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_unsaved: Option<String>,
+    /// The shell that was dropped to make room for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_replaced: Option<String>,
+}
+
+impl ShellRecord {
+    #[must_use]
+    pub fn new(shell: impl Into<String>, cwd: impl Into<String>) -> Self {
+        Self {
+            shell: Some(shell.into()),
+            shell_cwd: Some(cwd.into()),
+            shell_unsaved: None,
+            shell_replaced: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_unsaved(mut self, why: Option<String>) -> Self {
+        self.shell_unsaved = why;
+        self
+    }
+
+    #[must_use]
+    pub fn with_replaced(mut self, name: Option<String>) -> Self {
+        self.shell_replaced = name;
+        self
+    }
+
+    /// What a result's first line says about the shell, or `None` for a call that
+    /// named none. `new` is [`EventPayload::ToolFinished`]'s `shell_reset`.
+    #[must_use]
+    pub fn header(&self, new: bool) -> Option<String> {
+        let mut said = format!("shell={}", self.shell.as_deref()?);
+        let notes: Vec<String> = [
+            new.then(|| "new".to_owned()),
+            self.shell_replaced
+                .as_ref()
+                .map(|name| format!("replaced {name}")),
+            self.shell_unsaved
+                .as_ref()
+                .map(|why| format!("state not saved: {why}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !notes.is_empty() {
+            said.push_str(&format!(" ({})", notes.join("; ")));
+        }
+        if let Some(cwd) = &self.shell_cwd {
+            // The header is one line, whatever a folder is called.
+            let cwd = display_safe(cwd).replace(char::is_control, "?");
+            said.push_str(&format!(" cwd={cwd}"));
+        }
+        Some(said)
+    }
 }
 
 /// How a command ended, shared by `tool.finished` and `shell.finished`.

@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- [Named shells](tech/named-shells.md) (`F34`) are delivered, and [ADR-0060](adr/0060-named-shells-are-saved-state.md) is
+  accepted. `BASH_COMPAT` and `POSIXLY_CORRECT` joined the variables that are never kept. The owner decided that a
+  permission question records the names of the variables a shell changed, and that nothing else does.
 - `servo completions <zsh|bash|fish>` completes commands, flags, and stored names (`F171`). The owner approved a script that
   asks the installed `servo` on each Tab, over one with the commands written into it
   ([shell completions](tech/surfaces.md#shell-completions)).

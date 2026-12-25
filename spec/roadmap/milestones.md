@@ -105,7 +105,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Dictate a prompt and edit it before sending.
   - [ ] Fork an earlier turn into its own worktree with that turn's files, and bring its changes back.
   - [ ] Stay under a storage limit with no conversation lost, and see what takes the space.
-  - [ ] Activate a virtual environment once in a named shell and use it in later commands.
+  - [x] Activate a virtual environment once in a named shell and use it in later commands. ([E2E](../../testing/e2e/tests/named_shells.rs))
 - [ ] **M13 — Hardening and release.** Prove performance, security, and coverage, then ship binaries. **Requires:** `F61`, `F62`, `F64`, `F75`, `F76`, `F89`, `F105`, `F119`, `F129`.
   The design for binaries, installing, and updating is [distribution and updates](../tech/distribution.md). Measuring the permission reviewer (`F133`), `servo uninstall` (`F173`), and trust that covers whole skills (`F177`) are assigned here and do not gate the milestone.
   **Exit gate:**

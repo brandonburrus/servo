@@ -4453,6 +4453,25 @@ fn tool_title(
     }
 }
 
+/// The named shell a command ran in, as its row says it. Empty for one that started
+/// clean.
+fn shell_label(tool: &Tool) -> String {
+    tool.shell
+        .as_ref()
+        .map(|name| format!("[{name}] "))
+        .unwrap_or_default()
+}
+
+/// What the first row of a command starts with.
+fn command_lead(tool: &Tool, ink: Ink) -> Vec<Span<'static>> {
+    let mut spans = lead(COMMAND, ink.dim);
+    let label = shell_label(tool);
+    if !label.is_empty() {
+        spans.push(Span::styled(label, ink.prose));
+    }
+    spans
+}
+
 /// The command as it ran, at the command level that shows it.
 fn ran_rows(
     out: &mut Vec<Line<'static>>,
@@ -4468,11 +4487,13 @@ fn ran_rows(
     let shows_command = tool.shows_command(commands);
     if shows_command {
         let lines: Vec<&str> = tool.command.lines().collect();
-        let room = width.saturating_sub(MARK);
+        let first = command_lead(tool, ink);
+        let full = width.saturating_sub(MARK);
+        let beside = cells(&shell_label(tool));
         if tool.expanded {
             for (at, line) in lines.iter().enumerate() {
                 let mut spans = if at == 0 {
-                    lead(COMMAND, ink.dim)
+                    first.clone()
                 } else {
                     vec![Span::raw(" ".repeat(MARK))]
                 };
@@ -4485,7 +4506,8 @@ fn ran_rows(
             // being a transcript a person can read.
             if let Some(line) = lines.first() {
                 let body: Vec<(char, Style)> = line.chars().map(|ch| (ch, ink.dim)).collect();
-                let mut spans = lead(COMMAND, ink.dim);
+                let room = full.saturating_sub(beside);
+                let mut spans = first;
                 spans.extend(with_more(&body, room, lines.len().saturating_sub(1), ink));
                 out.push(Line::from(spans));
             }
@@ -4506,10 +4528,10 @@ fn ran_rows(
                 ]));
             }
             for (at, line) in lines.iter().enumerate().skip(skip) {
-                let mut spans = if skip == 0 && at == 0 {
-                    lead(COMMAND, ink.dim)
+                let (mut spans, room) = if skip == 0 && at == 0 {
+                    (first.clone(), full.saturating_sub(beside))
                 } else {
-                    vec![Span::raw(" ".repeat(MARK))]
+                    (vec![Span::raw(" ".repeat(MARK))], full)
                 };
                 spans.push(Span::styled(clip(line, room).to_owned(), ink.dim));
                 out.push(Line::from(spans));

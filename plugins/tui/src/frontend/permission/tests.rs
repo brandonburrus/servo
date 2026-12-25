@@ -174,6 +174,7 @@ fn asking(suggested: &[&str]) -> Arc<FakeSession> {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     });
     Arc::new(session)
 }
@@ -527,6 +528,7 @@ async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     };
     let fake = Arc::new(FakeSession::new(fold));
     fake.set_permission_mode(PermissionMode::Manual)
@@ -616,6 +618,7 @@ async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     });
     for item in drain(&mut attended.stream) {
         attended.fold(item);

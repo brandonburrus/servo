@@ -70,6 +70,7 @@ fn finished(call_id: &str) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(12, "a.txt".to_owned())
             .with_exit_code(Some(0))
@@ -196,6 +197,7 @@ fn a_permission_belongs_to_the_message_that_made_the_call() {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     };
     let answered = |id: &str| CommittedPayload::PermissionResolved {
         permission_id: PermissionId::from(id),

@@ -573,7 +573,7 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
 
 ## Config keys by roadmap feature
 
-Persistent-shell limits (`S96`/`S444`), provider and executor selection (`S129`),
+Named-shell limits (`F34`), provider and executor selection (`S129`),
 the local provider (`F98`), agent-definition discovery (`S464`), and plugin registration
 (`F47`) introduce no additional config keys. Skill discovery (`F49`/`S305`) adds only the
 `skills` plugin entry's `global_dirs` and `project_dirs`. Model-managed context (`F10`) adds

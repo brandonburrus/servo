@@ -224,6 +224,7 @@ fn level() -> CommandLevel {
 
 fn finished(output: &str) -> Tool {
     Tool {
+        shell: None,
         call_id: CallId::new("call_1"),
         description: "run the tests".to_owned(),
         description_placeholder: false,
@@ -1575,6 +1576,7 @@ fn a_captured_output_keeps_its_summary_on_one_row() {
 /// A command as it is being run, so a test can ask what a live block says.
 fn running(phase: u8) -> Tool {
     Tool {
+        shell: None,
         state: ToolState::Running,
         exit: None,
         duration_ms: Some(1_400),
@@ -4303,6 +4305,7 @@ fn a_fence_closed_above_the_window_is_not_put_back() {
 #[test]
 fn a_call_is_drawn_while_it_is_being_written() {
     let blocks = vec![Block::Tool(Tool {
+        shell: None,
         state: ToolState::Composing,
         command: "cargo test --quiet".to_owned(),
         description: "run the tests".to_owned(),
@@ -8549,6 +8552,7 @@ fn a_call_growing_above_unreached_units_leaves_a_following_view_at_the_end() {
     let call = |lines: usize| {
         let output: String = (0..lines).map(|line| format!("line {line}\n")).collect();
         Block::Tool(Tool {
+            shell: None,
             state: ToolState::Running,
             expanded: true,
             ..finished(&output)
@@ -8769,4 +8773,35 @@ fn a_marked_name_keeps_its_accent_in_the_transcript() {
     let (first, top) = frame.find("please");
     assert_ne!(frame.hue(first, top), hue(Role::Accent));
     assert!(row > top, "the name wrapped to a later row");
+}
+
+#[test]
+fn a_command_in_a_named_shell_shows_its_name() {
+    let tool = |command: &str, expanded| Tool {
+        shell: Some("py".to_owned()),
+        command: command.to_owned(),
+        expanded,
+        ..finished("all good\n")
+    };
+    for (level, expanded) in [
+        (CommandLevel::Command, false),
+        (CommandLevel::Output, false),
+        (CommandLevel::Command, true),
+    ] {
+        let rows = rendered_tool(tool("cd api\npytest", expanded), 60, level).join("\n");
+        assert!(rows.contains("↳ [py] cd api"), "{rows}");
+        assert_eq!(rows.matches("[py]").count(), 1, "{rows}");
+    }
+    let long = "x".repeat(200);
+    for level in [CommandLevel::Command, CommandLevel::Output] {
+        let widest = |tool| {
+            let rows = rendered_tool(tool, 40, level);
+            rows.iter().map(|row| cells(row)).max()
+        };
+        let clean = Tool {
+            shell: None,
+            ..tool(&long, false)
+        };
+        assert_eq!(widest(tool(&long, false)), widest(clean));
+    }
 }

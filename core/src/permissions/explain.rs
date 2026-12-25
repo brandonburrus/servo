@@ -99,6 +99,7 @@ pub async fn explain_permissions(
         path: place.path,
         confined: place.confined,
         hosted: Arc::new(place.hosted),
+        shell: None,
     };
     let mut examined = examine(line, &policy, &around);
     settle_hosted(
