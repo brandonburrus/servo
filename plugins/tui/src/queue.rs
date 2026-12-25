@@ -134,8 +134,10 @@ impl Unsent {
 #[derive(Debug)]
 struct Sent {
     ticket: Ticket,
-    /// As it was typed, to be shown and to be given back.
+    /// As it was typed, to be given back.
     line: Line,
+    /// What is shown for it, which is what the session lists for it later.
+    shown: String,
     /// What the session was sent for it, which for a command is not what was typed.
     says: String,
     /// Whether files go with it that only the session has.
@@ -231,8 +233,8 @@ impl Queue {
         };
         self.mine.insert(waits.id.clone());
         let sent = &mut self.sent[at];
-        if sent.says != sent.line.draft.text {
-            let line = sent.line.draft.text.clone();
+        let line = sent.line.draft.words();
+        if sent.says != line {
             self.lines.insert(waits.id.clone(), line);
         }
         sent.met = Some(waits.id.clone());
@@ -287,7 +289,7 @@ impl Queue {
 
     /// `line` is on its way to the turn that runs.
     pub(crate) fn steered(&mut self, line: Line) -> Ticket {
-        let says = line.draft.text.clone();
+        let says = line.draft.words();
         self.sends(line, says, true, false)
     }
 
@@ -297,8 +299,11 @@ impl Queue {
         }
         let ticket = Ticket(self.tickets);
         self.tickets += 1;
+        let files = line.draft.attached().into_iter();
+        let files: Vec<String> = files.map(|file| file.name().to_owned()).collect();
         self.sent.push(Sent {
             ticket,
+            shown: shown(None, &line.draft.words(), &files),
             line,
             says,
             has_files: false,
@@ -555,7 +560,7 @@ impl Sent {
     }
 
     fn shown(&self) -> &str {
-        &self.line.draft.text
+        &self.shown
     }
 
     /// Whether it is shown as one that `turn` is to read.

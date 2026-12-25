@@ -85,5 +85,9 @@ name = "sessions"
 harness = false
 
 [[bench]]
+name = "shell"
+harness = false
+
+[[bench]]
 name = "stream"
 harness = false

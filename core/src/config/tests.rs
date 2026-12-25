@@ -3616,6 +3616,49 @@ fn a_project_file_cannot_choose_what_a_typed_line_does() {
     );
 }
 
+#[test]
+fn the_editing_mode_is_the_default_until_the_user_config_says_vim() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let mode = |user| {
+        read(user, "{}")
+            .expect("a surface needs no model")
+            .editing_mode
+    };
+    assert_eq!(mode("{}"), EditingMode::Default);
+    assert_eq!(
+        mode(r#"{"tui": {"editing_mode": "default"}}"#),
+        EditingMode::Default
+    );
+    assert_eq!(
+        mode(r#"{"tui": {"editing_mode": "vim"}}"#),
+        EditingMode::Vim
+    );
+
+    let error = read(r#"{"tui": {"editing_mode": "emacs"}}"#, "{}").expect_err("no such mode");
+    assert!(
+        error
+            .problem()
+            .contains("tui.editing_mode is emacs, which is not an editing mode"),
+        "{}",
+        error.problem()
+    );
+    assert!(error.hint().contains("default, vim"), "{}", error.hint());
+
+    let error =
+        read("{}", r#"{"tui": {"editing_mode": "vim"}}"#).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.editing_mode, which only user config may set"),
+        "{}",
+        error.problem()
+    );
+}
+
 /// An inline budget of zero is refused where it is read, because a command
 /// that showed nothing of its output would be indistinguishable from one that
 /// printed nothing.
@@ -5373,6 +5416,34 @@ const KEYS: &str = r#"{"providers":{
         "kept":{"base_url":"http://x"},
         "named":{"base_url":"http://x","api_key_secret":"team/key"}
     }"#;
+
+#[test]
+fn the_named_models_and_their_efforts_come_from_the_config_alone() {
+    let config = r#"{"providers":{
+            "acme":{"base_url":"http://x","capabilities":{"reasoning":{"efforts":["low","high"]}},
+                "models":{"big":{},"tiny":{"capabilities":{"reasoning":{"efforts":["max"]}}}}},
+            "other":{"base_url":"http://x"}},
+        "model":{"default":"acme/big","summarizer":"other/vendor/m"}}"#;
+    let selected = selection(config, &[]);
+    assert_eq!(
+        selected.named_models(),
+        ["acme/big", "other/vendor/m", "acme/tiny"]
+    );
+    let efforts = |model: Option<&str>| -> Vec<String> {
+        let efforts = selected.efforts(model);
+        efforts.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(efforts(None), ["low", "high"]);
+    assert_eq!(efforts(Some("acme/tiny")), ["max"]);
+    assert!(efforts(Some("other/vendor/m")).is_empty());
+    assert!(efforts(Some("gone/m")).is_empty());
+    let env = selection(
+        "{}",
+        &[("SERVO_MODEL", "gone/m"), ("SERVO_BASE_URL", "http://x")],
+    );
+    assert!(env.efforts(None).is_empty());
+    assert_eq!(env.named_models(), ["gone/m"]);
+}
 
 #[test]
 fn a_provider_api_is_selected_the_way_a_model_string_resolves() {

@@ -172,6 +172,7 @@ reached, or if its `--permissions` is looser than the session's mode.
 | `entries` | The entries in force, each `{pattern, verdict, source?}`. `pattern` is `{kind, pattern, access?}` and `verdict` is `allow`, `ask`, or `deny`. |
 | `answers` | The patterns allowed for the session. |
 | `read_only_commands` | Whether the built-in read-only command list is on. |
+| `read_only` | Whether the session may write nothing to its project, which then holds for the run too. Absent when it may. |
 | `checkout` | The directory that relative file entries are read against. |
 
 ## Session connection

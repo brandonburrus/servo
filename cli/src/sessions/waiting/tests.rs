@@ -101,11 +101,16 @@ fn only_what_waits_for_the_owner_is_told_as_that() {
             agents: None,
         })
     };
-    let keychain = OwnerNeed::Keychain.line();
-    let asks = transient(AttentionKind::NeedsYou, keychain);
-    assert_eq!(need(&asks), Some(OwnerNeed::Keychain));
-    // Each of these has an event of its own.
-    let asked = transient(AttentionKind::NeedsYou, OwnerNeed::Permission.line());
-    assert_eq!(need(&asked), None);
-    assert_eq!(need(&transient(AttentionKind::Finished, keychain)), None);
+    for need in [
+        OwnerNeed::Keychain,
+        OwnerNeed::Permission,
+        OwnerNeed::Question,
+    ] {
+        let asks = transient(AttentionKind::NeedsYou, need.line());
+        assert_eq!(announced(&asks), Some(need));
+        let done = transient(AttentionKind::Finished, need.line());
+        assert_eq!(announced(&done), None);
+    }
+    let unknown = transient(AttentionKind::NeedsYou, "Needs you: coffee");
+    assert_eq!(announced(&unknown), None);
 }

@@ -37,6 +37,15 @@ and formatting, refuses a value Servo would reject at startup, and says whether
 a running session picks the change up. `servo config edit` opens the whole file
 in your editor with the same checks.
 
+When a setting is not what you expect, list what is in force in the folder you
+are in and which layer set it:
+
+```sh
+servo config ls --resolved
+```
+
+It also shows what a project sets that waits for your trust.
+
 ## File syntax and errors
 
 Config files are JSONC, so comments and trailing commas are accepted. Single
@@ -97,9 +106,9 @@ that covers everything but `extra_body`, including `base_url`, `api_key_env`,
 `api_key_secret`, `api`, `headers`, `pricing`, and `caching`. It also covers
 `telemetry`, `logging`, `experimental`, `trust.*`, `permissions.approval.*`,
 `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`,
-`tui.submit_while_running`, `tui.notifications`, the `disabled` and
-`hook_timeout_s` keys on plugins and hooks, and `theme`, so a repository cannot
-change how your terminal looks.
+`tui.submit_while_running`, `tui.editing_mode`, `tui.notifications`, the
+`disabled` and `hook_timeout_s` keys on plugins and hooks, and `theme`, so a
+repository cannot change how your terminal looks.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
 key, and suggests moving the value to user config or the matching environment

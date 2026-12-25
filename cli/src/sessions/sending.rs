@@ -18,7 +18,7 @@ pub(crate) fn run(args: SendArgs, verb: &Verb, overrides: Vec<ConfigOverride>) -
         true => Some(waiting::View::new(id.clone(), false, false, &overrides)?),
         false => None,
     };
-    let text = read_text(args.message, "message")?;
+    let text = read_text(args.message, "message", false)?;
     let input = Input::new(text)
         .with_attachments(read_attachments(&args.attach)?)
         .with_from(args.from);

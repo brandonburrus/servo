@@ -15,16 +15,16 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
-    AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, ConfigOverride,
-    DiscardEvents, Emitter, LOGGING_WARNING_CODE, NewSession, OpenedAgent, Permissions, PluginSet,
-    ProjectConfigPolicy, RedactionBoundary, Session, SessionStore, commands_from, granted_from,
+    AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, DiscardEvents, Emitter,
+    LOGGING_WARNING_CODE, NewSession, OpenedAgent, Permissions, PluginSet, ProjectConfigPolicy,
+    RedactionBoundary, Session, SessionStore, commands_from, granted_from,
 };
 use servo_agent_sdk::{ApprovalReport, ChildSpawnSpec, SpendLimits};
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
 use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
 
 use crate::agent::RunSandbox;
-use crate::app;
+use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::held::RunApproval;
 use crate::logging::LoggingCell;
@@ -58,7 +58,7 @@ pub(crate) struct ChildSessions {
     pub(crate) policy: ProjectConfigPolicy,
     /// The command line's `-c` overrides, which a child's config is read under
     /// as its parent's was.
-    pub(crate) overrides: Vec<ConfigOverride>,
+    pub(crate) overrides: Given,
     /// The parent's headless policy. A child has nobody to ask, and its own
     /// directory's config must not answer for the person who started the run.
     pub(crate) headless: HeadlessPolicy,
@@ -88,7 +88,7 @@ impl ChildSessions {
         telemetry: TelemetryCell,
         logging: LoggingCell,
         policy: ProjectConfigPolicy,
-        overrides: Vec<ConfigOverride>,
+        overrides: Given,
         headless: HeadlessPolicy,
         permissions: Arc<Permissions>,
         sandbox: RunSandbox,

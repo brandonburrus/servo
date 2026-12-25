@@ -1020,6 +1020,7 @@ fn finished_payload(id: &str, exit_code: Option<i32>, output: &str) -> Committed
     CommittedPayload::ToolFinished {
         call_id: call(id),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, output.to_owned())
             .with_exit_code(exit_code)
@@ -3290,6 +3291,7 @@ fn a_block_expanded_mid_command_reads_the_capture_it_started_before() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, "preview".to_owned())
             .with_exit_code(Some(0))
@@ -3327,6 +3329,7 @@ fn a_capture_is_read_however_short_the_output_it_previews() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(
             1,
@@ -3379,6 +3382,7 @@ last line\n",
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, note)
             .with_exit_code(Some(0))
@@ -3424,6 +3428,7 @@ fn a_note_before_the_preserved_tail_does_not_become_the_output_head() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, format!("{note}\nlast line\n"))
             .with_exit_code(Some(0))
@@ -3463,6 +3468,7 @@ fn a_rewritten_or_binary_result_is_not_replaced_by_its_capture() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, "the hook's rewrite".to_owned())
             .with_exit_code(Some(0))
@@ -3490,6 +3496,7 @@ fn a_capture_that_cannot_be_read_leaves_the_note() {
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, note.clone())
             .with_exit_code(Some(0))
@@ -3525,6 +3532,7 @@ fn a_replayed_capture_is_not_read_until_the_block_is_opened() {
             event(CommittedPayload::ToolFinished {
                 call_id: call("c1"),
                 shell_reset: false,
+                shell: servo_agent_sdk::protocol::ShellRecord::default(),
                 cwd: None,
                 outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, note.clone())
                     .with_exit_code(Some(0))
@@ -5469,6 +5477,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
     std::fs::write(&path, "line one\nline two\nline three\n").expect("write");
 
     let tool = |id: &str, output_whole: bool, output_path: Option<String>| Tool {
+        shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
         description_placeholder: false,
@@ -5582,6 +5591,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
 #[test]
 fn ctrl_o_opens_the_command_the_transcript_is_showing() {
     let tool = |id: &str| Tool {
+        shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
         description_placeholder: false,
@@ -5629,6 +5639,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
 #[test]
 fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     let tool = |id: &str| Tool {
+        shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
         description_placeholder: false,
@@ -5711,6 +5722,7 @@ fn a_retry_drops_the_targets_that_named_the_reply() {
 #[test]
 fn opening_a_reply_or_command_closes_the_other_one() {
     let tool = |id: &str| Tool {
+        shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
         description_placeholder: false,
@@ -7371,14 +7383,14 @@ fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
 fn a_key_the_field_or_the_transcript_has_does_not_reach_the_floated_answer() {
     let mut app = keyed(
         r#"{ "prompt": { "newline": "alt+n" },
-                 "transcript": { "toggle_output": "ctrl+t" },
+                 "transcript": { "toggle_output": "ctrl+g" },
                  "picker": { "next": "n" } }"#,
     );
     app.input.insert("draft");
     app.float("btw");
     for event in [
         keyed_press(KeyCode::Char('n'), KeyModifiers::ALT),
-        keyed_press(KeyCode::Char('t'), KeyModifiers::CONTROL),
+        keyed_press(KeyCode::Char('g'), KeyModifiers::CONTROL),
         keyed_press(KeyCode::Char('n'), KeyModifiers::NONE),
         keyed_press(KeyCode::Char('o'), KeyModifiers::CONTROL),
         keyed_press(KeyCode::Backspace, KeyModifiers::NONE),
@@ -9634,4 +9646,145 @@ fn a_refused_steer_comes_back_as_it_was_typed_whatever_was_read_since() {
         notes(&app),
         ["1 message was not sent because of the error above; it is back in the prompt"]
     );
+}
+
+fn png(name: &str) -> servo_agent_sdk::Attachment {
+    servo_agent_sdk::Attachment::new(name, b"\x89PNG\r\n\x1a\n1".to_vec())
+}
+
+#[test]
+fn a_message_takes_its_files_and_the_history_keeps_its_words() {
+    let mut app = app();
+    app.input.attach(png("shot.png"));
+    chars(&mut app, "what is this");
+    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+        panic!("a line with a file is a message");
+    };
+    assert_eq!(line, "[Image: shot.png] what is this");
+    let input = app.wire(&line);
+    assert_eq!(input.text, "what is this");
+    assert_eq!(input.attachments, [png("shot.png")]);
+    app.sent(&input);
+    // As the session lists it later.
+    assert_eq!(app.queue.queued(), ["what is this"]);
+    pressed(&mut app, KeyCode::Up);
+    assert_eq!(app.input.text(), "what is this");
+}
+
+/// A session refuses a file its model does not take, and the line comes back whole.
+#[test]
+fn a_refused_message_comes_back_with_its_files() {
+    let mut app = app();
+    for steers in [false, true] {
+        if steers {
+            started_turn(&mut app, "t1");
+        }
+        app.input.attach(png("shot.png"));
+        chars(&mut app, "look");
+        let line = match pressed(&mut app, KeyCode::Enter) {
+            Action::Send(line) | Action::Steer(line) => line,
+            other => panic!("a message, not {other:?}"),
+        };
+        let input = app.wire(&line);
+        let ticket = match steers {
+            false => app.sent(&input),
+            true => app.handing(&line),
+        };
+        let refused = app.queue.taken_back(ticket).into_iter().collect();
+        app.come_back_together(refused, ERROR_ABOVE);
+        assert_eq!(app.input.text(), "[Image: shot.png] look");
+        assert_eq!(app.input.draft().attachments(), [png("shot.png")]);
+        app.input.clear();
+    }
+}
+
+/// So does one that no session was asked to take.
+#[test]
+fn a_message_that_could_not_be_placed_comes_back_with_its_files() {
+    let mut app = app();
+    app.input.attach(png("shot.png"));
+    chars(&mut app, "look");
+    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+        panic!("a message");
+    };
+    app.unsent(line, "the model takes no images", "change the model");
+    assert_eq!(app.input.text(), "[Image: shot.png] look");
+    assert_eq!(app.input.draft().attachments(), [png("shot.png")]);
+}
+
+#[test]
+fn a_file_alone_is_a_message() {
+    let mut app = app();
+    app.input.attach(png("shot.png"));
+    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+        panic!("a message of a file");
+    };
+    let input = app.wire(&line);
+    assert_eq!((input.text.as_str(), input.attachments.len()), ("", 1));
+    app.sent(&input);
+    assert_eq!(app.queue.queued(), ["shot.png"]);
+}
+
+/// What a line names is read by the session, which gets its words without the labels.
+#[test]
+fn a_line_with_a_file_says_where_its_words_name_a_skill() {
+    let mut app = app();
+    app.candidates = skills().candidates;
+    app.input.attach(png("shot.png"));
+    chars(&mut app, "é /okf on @a.md");
+    let Action::InlineSkills { line, .. } = pressed(&mut app, KeyCode::Enter) else {
+        panic!("a line that names a skill");
+    };
+    let input = app.wire(&line);
+    assert_eq!(input.text, "é /okf on @a.md");
+    let named: Vec<&str> = input
+        .expand
+        .iter()
+        .map(|name| &input.text[name.clone()])
+        .collect();
+    assert_eq!(named, ["/okf", "@a.md"]);
+    assert_eq!(input.attachments, [png("shot.png")]);
+    // It is on screen as the session will say it, and gets its file when that does.
+    app.echoed(&input);
+    app.sent_by_command(&input.text, &input);
+    assert_eq!(app.queue.queued(), ["é /okf on @a.md"]);
+    assert_eq!(turns(&app), [("é /okf on @a.md", [].as_slice())]);
+    let said = format!(
+        "<skill name=\"okf\">\nUse OKF.\n</skill>\n\nARGUMENTS: {}",
+        input.text
+    );
+    app.apply(user_message_of(
+        vec![image(Some("shot.png")), words(&said)],
+        false,
+    ));
+    let shown = attachment(AttachmentKind::Image, Some("shot.png"));
+    assert_eq!(turns(&app), [("é /okf on @a.md", [shown].as_slice())]);
+}
+
+#[test]
+fn a_command_line_keeps_the_file_in_the_field_and_says_so() {
+    let mut app = app();
+    app.candidates = skills().candidates;
+    for typed in ["/help", "!ls"] {
+        app.input.clear();
+        chars(&mut app, typed);
+        app.input.insert(" ");
+        app.input.attach(png("shot.png"));
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None, "{typed}");
+        assert_eq!(app.input.draft().attachments().len(), 1, "{typed}");
+    }
+    assert!(app.blocks.iter().any(|block| matches!(
+        block,
+        Block::Warning { message, .. } if message == "A command line cannot carry a file"
+    )));
+}
+
+#[test]
+fn the_notice_of_a_start_is_drawn_for_every_session_shown() {
+    let mut app = app();
+    app.notice = Some("Simple start: hooks are off".to_owned());
+    assert!(drawn(&mut app, 80, 24).contains("Simple start: hooks are off"));
+    let mut next = App::new("m".to_owned(), History::at(None));
+    next.take_over(&mut app);
+    assert!(drawn(&mut next, 80, 24).contains("Simple start: hooks are off"));
 }

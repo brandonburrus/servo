@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    FrontendServices, PromptAdornment, SessionHandle, SessionSurfaces, SlashCommandEntry,
-    StatusContribution,
+    Dictation, FrontendServices, PromptAdornment, SessionHandle, SessionSurfaces,
+    SlashCommandEntry, StatusContribution,
 };
 
 /// What was put up last.
@@ -17,6 +17,7 @@ pub(super) struct Contributed {
     commands: Vec<Arc<SlashCommandEntry>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
+    dictations: Vec<Arc<dyn Dictation>>,
 }
 
 impl Contributed {
@@ -40,7 +41,11 @@ impl Contributed {
         if statuses {
             services.replace_statuses(self.statuses.clone());
         }
-        commands || adornments || statuses
+        let dictations = taken(&mut self.dictations, surfaces.dictations(session));
+        if dictations {
+            services.replace_dictations(self.dictations.clone());
+        }
+        commands || adornments || statuses || dictations
     }
 }
 

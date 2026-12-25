@@ -772,7 +772,8 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
         servo_agent_sdk::Presentation::default()
             .with_commands(servo_agent_sdk::CommandLevel::Output)
             .with_transcript(servo_agent_sdk::TranscriptVerbosity::Full)
-            .with_submit_while_running(servo_agent_sdk::SubmitWhileRunning::Queue),
+            .with_submit_while_running(servo_agent_sdk::SubmitWhileRunning::Queue)
+            .with_editing_mode(servo_agent_sdk::EditingMode::Vim),
     );
     let info = Finished::on("a/model").info.expect("the session has info");
     let mut app = App::new(String::new(), History::at(None));
@@ -786,6 +787,7 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
         servo_agent_sdk::SubmitWhileRunning::Queue,
         "what Enter does is the destination workspace's too"
     );
+    assert!(app.hands.is_some(), "and so is how the line is edited");
 }
 
 /// A manager that only writes down what it was asked to open, so the request a
@@ -2817,6 +2819,7 @@ pub(super) fn attended_on<'a>(
         refused: None,
         stopped: false,
         enter_again: false,
+        listening: Listening::default(),
         dirty: false,
         arrived: false,
         resized: false,

@@ -11,7 +11,7 @@ fn palette() -> &'static Palette {
 
 /// Press `code`, and read the detail it opens, as the command that shows the page does.
 fn press(pager: &mut Pager, code: KeyCode) -> Control {
-    match pager.key(KeyEvent::new(code, KeyModifiers::NONE)) {
+    match pager.key(Keymap::standard(), KeyEvent::new(code, KeyModifiers::NONE)) {
         Control::Open(row, detail) => {
             pager.read(row, &detail.text());
             Control::Stay
@@ -21,7 +21,10 @@ fn press(pager: &mut Pager, code: KeyCode) -> Control {
 }
 
 fn ctrl(pager: &mut Pager, ch: char) -> Control {
-    pager.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL))
+    pager.key(
+        Keymap::standard(),
+        KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL),
+    )
 }
 
 /// What a frame of `width` by `height` draws the page as, one string a row.
@@ -339,7 +342,7 @@ fn ctrl_c_closes_and_other_keys_are_ignored() {
     assert_eq!(press(&mut pager, KeyCode::Char('x')), Control::Stay);
     assert_eq!(press(&mut pager, KeyCode::Tab), Control::Stay);
     let alt = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT);
-    assert_eq!(pager.key(alt), Control::Stay);
+    assert_eq!(pager.key(Keymap::standard(), alt), Control::Stay);
 }
 
 /// A chord is not the plain key: Alt+j and Ctrl+j do not scroll where `j` does.
@@ -350,8 +353,14 @@ fn a_chord_is_not_the_plain_key() {
     press(&mut pager, KeyCode::Char('j'));
     assert_eq!(pager.scroll, 1, "the plain key scrolls");
     for modifier in [KeyModifiers::ALT, KeyModifiers::CONTROL] {
-        pager.key(KeyEvent::new(KeyCode::Char('j'), modifier));
-        pager.key(KeyEvent::new(KeyCode::Char('k'), modifier));
+        pager.key(
+            Keymap::standard(),
+            KeyEvent::new(KeyCode::Char('j'), modifier),
+        );
+        pager.key(
+            Keymap::standard(),
+            KeyEvent::new(KeyCode::Char('k'), modifier),
+        );
         assert_eq!(pager.scroll, 1, "{modifier:?} did not scroll");
     }
 }
@@ -464,7 +473,7 @@ fn a_detail_that_is_still_read_can_be_left() {
     let mut pager = listing(3);
     frame(&pager, 80, 24);
     let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-    let Control::Open(0, first) = pager.key(enter) else {
+    let Control::Open(0, first) = pager.key(Keymap::standard(), enter) else {
         panic!("the row opens");
     };
     assert_eq!(pager.mode(), Mode::Detail);
@@ -477,7 +486,10 @@ fn a_detail_that_is_still_read_can_be_left() {
     pager.read(0, &first.text());
     assert_eq!(pager.mode(), Mode::List);
     press(&mut pager, KeyCode::Down);
-    assert!(matches!(pager.key(enter), Control::Open(1, _)));
+    assert!(matches!(
+        pager.key(Keymap::standard(), enter),
+        Control::Open(1, _)
+    ));
     pager.read(0, &first.text());
     assert!(!frame(&pager, 80, 24).join("\n").contains("record"));
     pager.read(1, "record 2");

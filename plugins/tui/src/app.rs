@@ -28,9 +28,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
+use crate::dictation::Dictating;
 use crate::files::Files;
 use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
+use crate::input::vim::Hands;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving, Parting};
@@ -231,6 +233,8 @@ pub(crate) struct Tool {
     /// own sentence, drawn dim and italic until the description arrives.
     pub(crate) description_placeholder: bool,
     pub(crate) command: String,
+    /// The named shell it runs in.
+    pub(crate) shell: Option<String>,
     pub(crate) output: String,
     pub(crate) state: ToolState,
     pub(crate) exit: Option<i32>,
@@ -308,6 +312,39 @@ pub(crate) enum ToolState {
 }
 
 impl Tool {
+    /// A command that has begun and printed nothing yet.
+    fn running(call_id: CallId, description: String, command: String, person: bool) -> Self {
+        Self {
+            call_id,
+            description,
+            description_placeholder: false,
+            command,
+            shell: None,
+            output: String::new(),
+            state: ToolState::Running,
+            exit: None,
+            duration_ms: None,
+            output_bytes: None,
+            output_newlines: 0,
+            output_lines: None,
+            output_head: String::new(),
+            output_path: None,
+            output_whole: true,
+            binary: false,
+            // What a person ran is what they asked to see, so it opens
+            // with its output showing rather than behind a key.
+            expanded: person,
+            phase: 0,
+            started: None,
+            person,
+            questions: 0,
+            background_jobs: 0,
+            mcp_calls: 0,
+            agents_started: 0,
+            agents_completed: 0,
+        }
+    }
+
     /// Whether the block draws the command under its description. A command the
     /// person ran is its own description, so a second row would say it twice.
     pub(crate) fn shows_command(&self, commands: CommandLevel) -> bool {
@@ -861,6 +898,8 @@ pub(crate) enum Action {
     Shell(String),
     /// Write the line in the person's own editor.
     Edit,
+    /// Start a recording into the field, or stop the one that is on.
+    Dictate,
     /// Stop the turn that is running.
     Interrupt,
     /// Stop the command that is running.
@@ -978,6 +1017,9 @@ fn named(line: &str) -> String {
         false => crate::view::clip(&plain(line), 24),
     }
 }
+
+/// Why a line stays in the field that would run a command and has a file on it.
+const NO_FILE: &str = "A command line cannot carry a file";
 
 /// Why lines were not sent when what went wrong is printed right above the notice.
 pub(crate) const ERROR_ABOVE: &str = "of the error above";
@@ -1300,6 +1342,8 @@ pub(crate) fn notch(event: &MouseEvent) -> Option<bool> {
 pub(crate) struct App {
     conversation: Conversation,
     pub(crate) input: Input,
+    /// What vim editing carries from field to field, when it is on.
+    pub(crate) hands: Option<Hands>,
     pub(crate) history: History,
     /// The workspace of the session being shown, as the title row shows it.
     ///
@@ -1319,6 +1363,12 @@ pub(crate) struct App {
     /// Sampled from the installed statuses on every draw rather than held by the
     /// loop: a status can begin and end inside a command the loop is awaiting.
     pub(crate) plugin_status: Option<String>,
+    /// The recording that fills the field, until its last word is settled.
+    pub(crate) dictation: Option<Dictating>,
+    /// The key that asked for a recording last, which is the one that is held for it.
+    pub(crate) dictation_pressed: Option<KeyCode>,
+    /// What the last recording came to, while the status row says it.
+    pub(crate) dictation_note: Option<(&'static str, Instant)>,
     /// What the surface itself is waiting on, such as a command or a session
     /// being opened. Apart from [`Status`], which is the session's and decides
     /// what a key does.
@@ -1376,9 +1426,12 @@ pub(crate) struct App {
     pub(crate) offered: Offered,
     /// The files a mention can name, as the completion list offers them.
     pub(crate) files: Files,
-    /// Where the line just handed to the frontend names files and skills, to follow it to
-    /// the session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
+    /// Where the words of the line just handed to the frontend name files and skills, to
+    /// follow them to the session: set by [`App::submit`] and taken by [`App::wire`] in the
+    /// same pass.
     expand: Vec<Range<usize>>,
+    /// What stays on screen about this start of the surface, whichever session is shown.
+    pub(crate) notice: Option<String>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
@@ -1536,12 +1589,16 @@ impl App {
         Self {
             conversation: Conversation::new(model),
             input: Input::default(),
+            hands: None,
             history,
             cwd: cwd(),
             branch: branch(),
             checkout: std::env::current_dir().ok(),
             palette: Palette::default(),
             plugin_status: None,
+            dictation: None,
+            dictation_note: None,
+            dictation_pressed: None,
             activity: None,
             running: false,
             cancellable: false,
@@ -1562,6 +1619,7 @@ impl App {
             offered: Offered::default(),
             files: Files::default(),
             expand: Vec::new(),
+            notice: None,
             unsent: None,
             sending: None,
             front: false,
@@ -1646,8 +1704,17 @@ impl App {
         self.keymap = Arc::clone(&from.keymap);
         self.history = std::mem::replace(&mut from.history, History::at(None));
         self.input = std::mem::take(&mut from.input);
+        // The recording ends with the session it was made in.
+        self.input.accept_dictation();
+        // Whether vim editing is on is the session's to say, and what it holds the person's.
+        let hands = self
+            .hands
+            .take()
+            .map(|own| from.hands.take().unwrap_or(own));
+        self.edit_with(hands);
         self.unsent = from.unsent.take();
         self.sending = from.sending.take();
+        self.notice = from.notice.take();
         self.closed = from.closed;
         // Whoever is asked whether to leave is asked still.
         self.leave = from.leave;
@@ -1741,8 +1808,12 @@ impl App {
     /// Edit the line under a box, and only that: a key that would send the line, or act on
     /// what the box covers, does nothing.
     fn write_beneath(&mut self, key: &KeyEvent) {
-        match self.keymap.focus(key) {
-            None => self.type_key(key),
+        let keymap = Arc::clone(&self.keymap);
+        let Some(key) = self.vim_key(&keymap, key, Field::Beneath) else {
+            return;
+        };
+        match keymap.focus(&key) {
+            None => self.type_key(&key),
             Some(
                 edit @ (KeyAction::Newline
                 | KeyAction::CursorLeft
@@ -1827,6 +1898,7 @@ impl App {
             changed |= open.tick();
         }
         changed |= self.clock();
+        changed |= self.expire_dictation_note();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
@@ -2174,7 +2246,7 @@ impl App {
 
     /// What the editor left in the line: the draft, from where it was.
     pub(crate) fn edited(&mut self, text: String) {
-        self.input.replace(text);
+        self.input.edited(text);
         self.history.reset();
     }
 
@@ -2213,6 +2285,7 @@ impl App {
         } else if let Some(screen) = &mut self.agents {
             screen.paste(text);
         } else if self.aside.is_none() && !self.force_stop {
+            self.stop_dictation();
             self.input.paste(text);
         }
     }
@@ -2233,7 +2306,7 @@ impl App {
             draft: self.input.draft(),
             alternate,
         };
-        if self.shows_in_full(&line) {
+        if self.keeps_its_files(&line) || self.shows_in_full(&line) {
             return Action::None;
         }
         let files = std::mem::take(&mut self.input.files);
@@ -2268,6 +2341,16 @@ impl App {
         self.seen |= !line.is_command();
         self.waiting.push(line);
         Action::None
+    }
+
+    /// Say that `line` is a command that a file is on, which only a message carries. It stays
+    /// in the field.
+    fn keeps_its_files(&mut self, line: &Line) -> bool {
+        let keeps = line.is_command() && !line.draft.placed.is_empty();
+        if keeps {
+            self.warning(NO_FILE, "remove the file, or send the line as a message");
+        }
+        keeps
     }
 
     /// Put `line` in the field with every pasted block written out, when it is a command that
@@ -2330,6 +2413,7 @@ impl App {
         // where that is. The line itself stays as typed: it is what the history keeps
         // and what the docks show.
         self.expand = mention::names(&draft, &self.candidates);
+        let names_skills = !skill_names(&draft.words(), &self.expand).is_empty();
         let line = draft.text;
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
@@ -2339,7 +2423,7 @@ impl App {
         // A slash only commands the surface when it opens the line, so `/okf` in a
         // sentence names the skill the model would otherwise have to find for itself:
         // the session loads it, and gives it the whole line as its arguments.
-        if !skill_names(&line, &self.expand).is_empty() {
+        if names_skills {
             return Action::InlineSkills { line, steer };
         }
         match steer {
@@ -2365,9 +2449,10 @@ impl App {
     ///
     /// Every way of sending a line goes through here, or what it names is lost.
     pub(crate) fn wire(&mut self, line: &str) -> servo_agent_sdk::Input {
-        servo_agent_sdk::Input::new(line)
+        let draft = self.typed(line).draft;
+        servo_agent_sdk::Input::new(draft.words())
             .with_expand(std::mem::take(&mut self.expand))
-            .with_attachments(self.typed(line).draft.files)
+            .with_attachments(draft.attachments())
     }
 
     /// The line read last goes to the session as `input`. The ticket is for its answer.
@@ -2406,10 +2491,10 @@ impl App {
         }
     }
 
-    /// The line read last, if it is `line`, as it was typed.
+    /// The line read last, if it is `line` or those are the words of it, as it was typed.
     fn typed(&self, line: &str) -> Line {
         let read = self.sending.as_ref();
-        let read = read.filter(|read| read.draft.text == line);
+        let read = read.filter(|read| read.draft.text == line || read.draft.words() == line);
         read.cloned()
             .unwrap_or_else(|| Line::plain(line.to_owned()))
     }
@@ -2417,8 +2502,8 @@ impl App {
     /// The line read last, which says `line`, goes to the running turn. The ticket is for its
     /// answer.
     pub(crate) fn handing(&mut self, line: &str) -> Ticket {
-        self.history.push(line).ok();
         let line = self.typed(line);
+        self.history.push(&line.draft.words()).ok();
         self.sending = None;
         self.queue.steered(line)
     }
@@ -2643,6 +2728,7 @@ impl App {
             .filter(|draft| !draft.text.is_empty())
             .reduce(Draft::then);
         self.input.restore(kept.unwrap_or_default());
+        self.input.start_over();
     }
 
     /// Put commands that will not be run in the input history, and say so.
@@ -2729,7 +2815,8 @@ impl App {
             .drain()
             // Refused when its turn comes, and not kept then either.
             .filter(|line| !line.runs_a_command() || !shell_command(&line.draft.text).is_empty())
-            .map(|line| line.draft.text)
+            .map(|line| line.draft.words())
+            .filter(|words| !words.trim().is_empty())
             .collect();
         if lines.is_empty() {
             return None;
@@ -2920,6 +3007,7 @@ impl App {
 
     fn handle(&mut self, key: KeyEvent) -> Action {
         if key.kind == KeyEventKind::Release {
+            self.dictation_key_up(&key);
             return Action::None;
         }
         // A handle of its own, so the map can be read while the app is changed.
@@ -2956,6 +3044,9 @@ impl App {
             };
         }
         // A person who asked to leave answers that before a question that came after.
+        if self.leaving.is_some() && self.scroll_behind(&keymap, &key, Context::Picker) {
+            return Action::None;
+        }
         if let Some(leaving) = &mut self.leaving {
             match leaving.key(&keymap, &key) {
                 Answer::Stay => {}
@@ -3005,6 +3096,9 @@ impl App {
             }
             return Action::None;
         }
+        if let Some(action) = self.dictation_key(&keymap, &key) {
+            return action;
+        }
         self.route(&keymap, &key)
     }
 
@@ -3024,6 +3118,9 @@ impl App {
             if self.covers_the_prompt() {
                 self.write_beneath(key);
             }
+            return Action::None;
+        }
+        if self.scroll_behind(keymap, key, Context::Question) {
             return Action::None;
         }
         let choice = self.question.as_ref().is_some_and(Question::is_choice);
@@ -3293,6 +3390,10 @@ impl App {
     /// it here means the rows on the screen are the rows for the text on the
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
+        // Nothing is typed in NORMAL, whose keys the list would compete with.
+        if self.input.normal() == Some(true) {
+            return None;
+        }
         let menu = Menu::of(
             &self.candidates,
             &self.files,
@@ -3364,6 +3465,9 @@ impl App {
     /// What a key of the field or the transcript does, once nothing in front of
     /// them has taken it.
     pub(crate) fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        let Some(key) = &self.vim_key(keymap, key, Field::Prompt) else {
+            return Action::None;
+        };
         // The list is in front of the field, so it takes the keys that move through
         // it and the keys that take a row first. Closing it comes before the
         // interrupt `Esc` would otherwise be: closing a list is not how a turn is
@@ -3432,7 +3536,19 @@ impl App {
         if self.running && matches!(action, KeyAction::Interrupt | KeyAction::Cancel) {
             return self.stop_command(action);
         }
-        self.do_key(action)
+        let asked = self.do_key(action);
+        self.input.settle();
+        asked
+    }
+
+    /// Scroll the transcript with a key that does, under a box that has nothing of its own to
+    /// scroll and answers the keys of `own`. Says whether it was one.
+    pub(super) fn scroll_behind(&mut self, keymap: &Keymap, key: &KeyEvent, own: Context) -> bool {
+        let scrolls = keymap.scroll(key, own).is_some();
+        if scrolls && let Some(action) = keymap.focus(key) {
+            self.perform(action);
+        }
+        scrolls
     }
 
     /// `Esc` or `Ctrl+C` while a command runs: it is what is stopped when that is possible.
@@ -3523,6 +3639,7 @@ impl App {
             // writing a long prompt somewhere with room is what this key is for.
             KeyAction::Edit => return self.edit(),
             KeyAction::CyclePermissions => return Action::CyclePermissions,
+            KeyAction::Dictate => return Action::Dictate,
             KeyAction::AnswerAgent => self.take_agents(),
             KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
             KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
@@ -3989,6 +4106,9 @@ pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) mod permission;
 mod queue;
+pub(crate) mod vim;
+
+use vim::Field;
 
 #[cfg(test)]
 mod tests;

@@ -13,6 +13,7 @@ use super::super::tests::{
     scripted, stored,
 };
 use super::*;
+use crate::app::Given;
 use crate::sessions::running::tests::host;
 use crate::tests::store_session;
 
@@ -85,7 +86,8 @@ fn a_session_that_has_a_host_is_joined_there() {
             let permissions = third.permissions().await.expect("a report");
             assert_eq!(permissions.mode, PermissionMode::Manual);
 
-            again.overrides = vec![ConfigOverride::parse("theme=dark").expect("an override")];
+            let dark = ConfigOverride::parse("theme=dark").expect("an override");
+            again.given.overrides = vec![dark];
             let warnings = hosts
                 .open(&again, true)
                 .await
@@ -93,13 +95,13 @@ fn a_session_that_has_a_host_is_joined_there() {
                 .warnings;
             assert_eq!(warnings.len(), 1, "{warnings:?}");
             assert!(warnings[0].message.contains("-c"), "{warnings:?}");
-            // One that the terminal goes to later keeps how it asks, however that started.
-            again.overrides.clear();
-            again.permissions = Some(PermissionMode::All);
+            again.given.simple = true;
             let later = hosts.open(&again, false).await.expect("it is joined");
-            assert_eq!(later.warnings.len(), 1, "{:?}", later.warnings);
-            let permissions = later.session.permissions().await.expect("a report");
-            assert_eq!(permissions.mode, PermissionMode::Manual);
+            let [warning] = &later.warnings[..] else {
+                panic!("{:?}", later.warnings);
+            };
+            assert!(warning.message.contains("--simple"), "{warning:?}");
+            again.given = Given::default();
             // One that is wrong is said, and not taken for a session that has ended.
             again.session = Asked::Stored {
                 id: third.id(),
@@ -108,6 +110,43 @@ fn a_session_that_has_a_host_is_joined_there() {
             let refused = hosts.open(&again, true).await.unwrap_err().to_string();
             assert!(refused.contains("nobody"), "{refused}");
             end(&root, &third).await;
+        },
+    );
+}
+
+/// What the terminal would take to be in force must not be left out, or said too late.
+#[test]
+fn what_only_a_new_process_can_give_a_session_is_refused_for_one_that_runs() {
+    at_home(
+        "host::open::tests::what_only_a_new_process_can_give_a_session_is_refused_for_one_that_runs",
+        |root| async move {
+            let hosts = hosts(&root);
+            let session = hosts.open(&saved(&root), true).await;
+            let session = session.expect("it opens").session;
+            let stored = || Asked::Stored {
+                id: session.id(),
+                model: None,
+            };
+            let with = |change: fn(&mut Start)| {
+                let mut start = asked(stored());
+                change(&mut start);
+                start
+            };
+            for (flag, start) in [
+                ("--read-only", with(|start| start.read_only = true)),
+                (
+                    "--agent",
+                    with(|start| start.agent = Some("reviewer".to_owned())),
+                ),
+                ("--simple", with(|start| start.given.simple = true)),
+            ] {
+                let refused = hosts.open(&start, true).await.unwrap_err().to_string();
+                assert!(refused.contains("runs already"), "{refused}");
+                assert!(refused.contains(flag), "{refused}");
+                assert!(refused.contains("servo session stop"), "{refused}");
+            }
+            assert_eq!(session.activity().surfaces, Some(1), "none was let in");
+            end(&root, &session).await;
         },
     );
 }
@@ -568,18 +607,26 @@ fn a_script_reaches_the_session_that_runs_and_is_no_surface_of_it() {
 /// Git may need longer for a large checkout than a host that is stuck is waited for.
 #[test]
 fn a_host_that_makes_a_worktree_has_longer_to_answer() {
-    let asked = |worktree| Asked::New {
-        cwd: None,
-        model: None,
-        worktree,
-        unsaved: false,
+    let new = |worktree| {
+        asked(Asked::New {
+            cwd: None,
+            model: None,
+            worktree,
+            unsaved: false,
+        })
     };
-    let made = asked(WorktreeChoice::New(None));
+    let made = new(WorktreeChoice::New(None));
     assert_eq!(patience(&made), PATIENCE_WITH_GIT);
-    assert_eq!(patience(&asked(WorktreeChoice::Auto)), PATIENCE);
-    let stored = Asked::Stored {
+    let mut plain = new(WorktreeChoice::Auto);
+    assert_eq!(patience(&plain), PATIENCE);
+    // Its definition can ask for a worktree.
+    plain.agent = Some("builder".to_owned());
+    assert_eq!(patience(&plain), PATIENCE_WITH_GIT);
+    let mut stored = asked(Asked::Stored {
         id: SessionId::new("01JR0000000000000000000HST"),
         model: None,
-    };
+    });
+    assert_eq!(patience(&stored), PATIENCE);
+    stored.agent = Some("builder".to_owned());
     assert_eq!(patience(&stored), PATIENCE);
 }

@@ -790,7 +790,6 @@ async fn a_command_that_lands_as_a_turn_settles_is_not_run_over() {
     let mut session: Arc<dyn SessionHandle> = Taking::named("s");
     let mut attended = attended(&mut session, Signals::none());
     let go = Arc::new(Notify::new());
-    go.notify_one();
     attended.shared.replace_slash_commands(vec![
         entry(Quiet("next")),
         entry(Does(Arc::clone(&go), vec![Step::Fail])),
@@ -798,19 +797,28 @@ async fn a_command_that_lands_as_a_turn_settles_is_not_run_over() {
     attended.run_slash("/does".to_owned());
     // One pass of the loop, up to where it waits.
     attended.finish().expect("goes on");
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    tokio::task::yield_now().await;
-    attended.monitor.settling = Some(crate::frontend::Settling {
-        outcome: None,
-        patience: crate::frontend::Patience {
-            quiet: Instant::now(),
-            until: Instant::now(),
-        },
-    });
-    assert!(
-        attended.catch_up().await.expect("goes on"),
-        "what the command came to goes before a key"
-    );
+    // Not before, or it can be over by the time that `finish` looks. It is on a thread of
+    // its own, which a busy machine can be slow to run.
+    go.notify_one();
+    let patience = Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        attended.monitor.settling = Some(crate::frontend::Settling {
+            outcome: None,
+            patience: crate::frontend::Patience {
+                quiet: Instant::now(),
+                until: Instant::now(),
+            },
+        });
+        if attended.catch_up().await.expect("goes on") {
+            break;
+        }
+        assert!(
+            Instant::now() < patience,
+            "what the command came to goes before a key"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        tokio::task::yield_now().await;
+    }
     attended.finish().expect("goes on");
     // The key that is there by now.
     for c in "/next".chars() {

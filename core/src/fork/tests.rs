@@ -501,6 +501,7 @@ fn answered(call: &str) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, String::new())
             .with_exit_code(Some(0))

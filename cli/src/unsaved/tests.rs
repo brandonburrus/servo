@@ -81,11 +81,14 @@ fn a_run_that_is_still_going_keeps_the_agents_that_ended() {
     assert!(world.there(&top) && world.there(&agent));
     // The run's own deletion does say that something still holds it.
     assert!(matches!(
-        deleted(&world.store, &top, &[]),
+        deleted(&world.store, &top, &Given::default()),
         Err(StoreError::SessionLocked { .. })
     ));
     drop(open);
-    assert_eq!(deleted(&world.store, &top, &[]).expect("deleted"), [""; 0]);
+    assert_eq!(
+        deleted(&world.store, &top, &Given::default()).expect("deleted"),
+        [""; 0]
+    );
     assert!(!world.there(&top) && !world.there(&agent));
 }
 
@@ -174,7 +177,7 @@ fn a_run_another_process_has_for_a_moment_is_deleted_once_it_lets_go() {
             std::thread::sleep(Duration::from_millis(100));
             drop(open);
         });
-        let said = deleted_once_free(&world.store, &top, &[]).expect("deleted");
+        let said = deleted_once_free(&world.store, &top, &Given::default()).expect("deleted");
         assert_eq!(said, Vec::<String>::new());
     });
     assert!(!world.there(&top));
@@ -184,7 +187,7 @@ fn a_run_another_process_has_for_a_moment_is_deleted_once_it_lets_go() {
 fn a_run_another_process_keeps_is_an_error_and_stays_whole() {
     let world = World::new();
     let (top, open) = world.unsaved();
-    let error = deleted_once_free(&world.store, &top, &[]).expect_err("held");
+    let error = deleted_once_free(&world.store, &top, &Given::default()).expect_err("held");
     assert!(matches!(error, StoreError::SessionLocked { .. }));
     assert!(world.there(&top));
     drop(open);
@@ -204,7 +207,7 @@ fn a_deletion_that_fails_still_says_what_was_found() {
     // The session cannot be moved to where it would be deleted.
     std::fs::write(world.home.path().join("deleted"), "a file").expect("written");
 
-    let said = deleted(&world.store, &top, &[]).expect("said");
+    let said = deleted(&world.store, &top, &Given::default()).expect("said");
     let [found, failed] = &said[..] else {
         panic!("{said:?}");
     };
@@ -258,7 +261,7 @@ fn a_session_that_left_the_store_does_not_keep_the_others() {
     std::fs::write(locked(&dir), "").expect("written");
     flag("uchg", &locked(&dir));
 
-    let said = deleted(&world.store, &top, &[]).expect("said");
+    let said = deleted(&world.store, &top, &Given::default()).expect("said");
     flag(
         "nouchg",
         &locked(&world.home.path().join("deleted").join(below.as_str())),

@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::{QueuedInput, TurnId, UnsentInput, Withdrawal};
+use servo_agent_sdk::{EditingMode, QueuedInput, TurnId, UnsentInput, Withdrawal};
 use tokio::sync::oneshot;
 
 use super::*;
@@ -369,4 +369,161 @@ fn the_offer_to_drop_names_the_keys_that_do_it() {
     app.keymap = std::sync::Arc::new(crate::keymap::Keymap::from_keys(keys));
     app.offer_to_drop(found, "its file is gone".to_owned());
     assert_eq!(hint(&app), "send the prompt empty to drop the message");
+}
+
+fn presses(app: &mut App, code: KeyCode) -> Action {
+    app.key(KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+/// [`over`], with vim editing on.
+fn over_vim(queued: &[&str]) -> App {
+    let mut app = over(queued, &[]);
+    app.edit_as(EditingMode::Vim);
+    app
+}
+
+fn png() -> Attachment {
+    Attachment::new("shot.png", b"\x89PNG\r\n\x1a\n1".to_vec())
+}
+
+/// `Esc` leaves INSERT, and only then the message, also while a command runs: that is not
+/// what the key stops then.
+#[test]
+fn escape_leaves_insert_before_it_leaves_the_message() {
+    for running in [false, true] {
+        let mut app = over_vim(&["one two"]);
+        types(&mut app, "a draft");
+        presses(&mut app, KeyCode::Esc);
+        assert_eq!(app.editing_label(), Some("NORMAL"));
+        opens(&mut app, End::Last);
+        app.running = running;
+        assert_eq!(
+            app.editing_label(),
+            Some("INSERT"),
+            "it is typed in at once"
+        );
+        assert_eq!(presses(&mut app, KeyCode::Esc), Action::None);
+        assert_eq!(app.editing_label(), Some("NORMAL"));
+        types(&mut app, "db");
+        assert_eq!(app.input.text(), "one o");
+        types(&mut app, "u");
+        assert_eq!(app.input.text(), "one two");
+
+        let Action::Queue(Ask::PutBack { input, .. }) = presses(&mut app, KeyCode::Esc) else {
+            panic!("it goes back");
+        };
+        assert_eq!(input.text, "one two");
+        assert_eq!(
+            (app.input.text(), app.editing_label()),
+            ("a draft", Some("INSERT"))
+        );
+    }
+}
+
+/// Where the names are is read from the line that is sent, so what undo puts back is named
+/// again and a paste is still a paste.
+#[test]
+fn a_line_that_undo_brought_back_names_what_was_typed_in_it() {
+    let mut app = over_vim(&[]);
+    types(&mut app, "read @a.md ");
+    app.input.paste("@b.md");
+    presses(&mut app, KeyCode::Esc);
+    types(&mut app, "ddu");
+    assert_eq!(app.input.text(), "read @a.md @b.md");
+    let Action::Steer(line) = enters(&mut app) else {
+        panic!("a message");
+    };
+    let named = std::iter::once(5..10).collect::<Vec<std::ops::Range<usize>>>();
+    assert_eq!(app.wire(&line).expand, named);
+}
+
+/// Vim editing cuts a file's label from the draft and puts it into the message, which the
+/// file then goes with, once.
+#[test]
+fn a_label_that_is_put_into_a_message_brings_its_file() {
+    let mut app = over_vim(&[]);
+    let names = std::iter::once(8..12).collect();
+    app.queue
+        .listed(vec![waits("1", "look at /okf").with_expand(names)]);
+    app.candidates = vec![Candidate {
+        name: "okf".to_owned(),
+        kind: crate::menu::Kind::Skill,
+        ..Candidate::default()
+    }];
+    app.input.attach(png());
+    presses(&mut app, KeyCode::Esc);
+    types(&mut app, "dd");
+    assert!(app.input.is_empty());
+    opens(&mut app, End::Last);
+    presses(&mut app, KeyCode::Esc);
+    types(&mut app, "P");
+    assert!(app.input.text().starts_with("[Image: shot.png]"));
+
+    let Action::Queue(Ask::PutBack { input, line }) = enters(&mut app) else {
+        panic!("it goes back");
+    };
+    assert!(!input.text.contains("shot.png"), "{:?}", input.text);
+    assert_eq!(input.attachments, [png()]);
+    let named: Vec<&str> = input
+        .expand
+        .iter()
+        .map(|name| &input.text[name.clone()])
+        .collect();
+    assert_eq!(named, ["/okf"]);
+    let ticket = app.sent_again(line, &input);
+    let back = app.queue.taken_back(ticket).expect("it was sent");
+    assert_eq!(back.line.draft.attachments(), [png()]);
+    assert!(back.line.draft.files.is_empty(), "it has its label");
+}
+
+/// A command takes no file in a message either, whichever way it is on it.
+#[test]
+fn a_message_with_a_file_is_not_changed_to_a_command() {
+    for labelled in [true, false] {
+        let mut app = over(&["fix it"], &[]);
+        opens(&mut app, End::Last);
+        app.input.replace("/help ");
+        match (labelled, &mut app.editing) {
+            (true, _) => app.input.attach(png()),
+            (false, Some(editing)) => {
+                let Message::Queued { input, .. } = &mut editing.message else {
+                    panic!("it was queued");
+                };
+                input.attachments.push(png());
+            }
+            (false, None) => panic!("it is open"),
+        }
+        assert_eq!(enters(&mut app), Action::None);
+        assert_eq!(warnings(&app), ["A command line cannot carry a file"]);
+        assert!(app.open_message().is_some(), "with the file still on it");
+    }
+}
+
+/// The words of a recording stay in the draft it was made in, and none of the rest are
+/// written into the message.
+#[test]
+fn a_recording_ends_with_the_draft_a_message_is_opened_over() {
+    let mut app = over(&["one"], &[]);
+    app.begin_dictation(None);
+    app.input.dictate_partial("said so far");
+    opens(&mut app, End::Last);
+    app.input.dictate_settled("and then more");
+    assert_eq!(app.input.text(), "one");
+    assert!(!app.input.dictating());
+    app.leave_edit();
+    assert_eq!(app.input.text(), "said so far");
+    assert_eq!(app.input.unsettled(), None);
+
+    // One that is made in the message goes back with it, as it was typed.
+    app.queue.listed(vec![waits("again", "one")]);
+    opens(&mut app, End::Last);
+    app.input.insert(" ");
+    app.begin_dictation(None);
+    app.input.dictate_settled("and @a.md");
+    app.dictated(None);
+    let Action::Queue(Ask::PutBack { input, .. }) = enters(&mut app) else {
+        panic!("it goes back");
+    };
+    assert_eq!(input.text, "one and @a.md");
+    assert_eq!(input.expand.len(), 1);
 }

@@ -20,16 +20,22 @@ The answer goes to stdout. Commands, warnings, and other progress go to stderr,
 so you can capture the answer on its own. Add `-q` to drop command output and
 progress.
 
-## Read the task from stdin
+## Pipe material in
 
-Pass `-` in place of the task to read it from standard input. That input is the
-whole task, so send your instruction and the material together:
+Pipe text into a run and say what to do with it. The model gets your task first and
+then the piped text:
 
 ```sh
-{
-  echo "Review this diff and list likely bugs:"
-  git diff main
-} | servo run -
+git diff main | servo run "Review this diff and list likely bugs"
+```
+
+Up to 1 MiB of text goes in this way. Servo reads until the pipe closes, so in a loop
+or a script whose input stays open, add `</dev/null` to the command.
+
+To read the task itself from standard input, pass `-` in its place:
+
+```sh
+servo run - < task.md
 ```
 
 ## Decide what commands may run
@@ -42,6 +48,24 @@ By default every command runs without a question, inside the sandbox on macOS.
 Other platforms have no sandbox. To let a run do only what you allow, add
 `--permissions manual`. Commands that only read still run, as do your `allow`
 entries, and anything else is refused.
+
+Add or forbid a command for one run without touching your config. A `deny` from your
+config or the project still wins over `--allow`:
+
+```sh
+servo run --permissions manual --allow "cargo test" "Fix the flaky test"
+servo run --deny "git push" "Fix the flaky test"
+```
+
+On macOS, `--read-only` keeps every command from writing to the project, which suits a
+review or a question:
+
+```sh
+servo run --read-only "Why does this test fail?"
+```
+
+On a system without a sandbox, such as Linux, the run starts with a warning: the model
+is told not to write, and nothing stops it if it does.
 
 If a missing command would make the result useless, stop at the first one:
 
@@ -213,9 +237,9 @@ settings of your config.
 
 A CI checkout is usually not a trusted project yet. If its `.servo.json` sets
 anything that needs trust, the run exits `2`. The project's skills and custom
-agents also stay out until you trust it. Run `servo trust grant` first, but only
-for a repository whose contents you trust, never for a pull request from a
-stranger.
+agents also stay out until you trust it. Add `--trust` to trust it for that run and
+save nothing. Do so only for a repository whose contents you trust, never for a pull
+request from a stranger.
 
 A CI machine often has no config file. Set the provider with
 [environment variables](/docs/setup-provider/#set-up-with-environment-variables-only)
@@ -248,6 +272,8 @@ continues it.
 | `--from <name>` | Say that the task is [text from somewhere else](#send-a-message-to-a-session). |
 | `--agent <name>` | [Run as a custom agent](/docs/customize/agents/#run-an-agent-from-a-script). |
 | `--worktree` | Work on a new branch in its own [worktree](/docs/use/worktrees/). |
+| `--read-only` | Let no command write to the project. |
+| `--simple` | Leave out skills, hooks, MCP servers, and instructions, to see whether one of them causes a problem. |
 
 The [`servo run` reference](/reference/commands/run/) lists every flag.
 

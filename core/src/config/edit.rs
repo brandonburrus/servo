@@ -159,6 +159,7 @@ pub fn check_user_settings(
         origins,
         sources: only.to_vec(),
         skipped: Vec::new(),
+        waiting: Vec::new(),
     };
     Ok(LoadedConfig::from_layers(candidate, layers)?.prompt_setup())
 }

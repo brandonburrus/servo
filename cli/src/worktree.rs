@@ -13,7 +13,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::{
-    PluginSettings, ProjectContent, ProjectRoot, Standing, TRUST_FILE, TrustError, TrustStore,
+    PluginSettings, ProjectContent, ProjectRoot, RunTrust, Standing, TRUST_FILE, TrustError,
+    TrustStore,
 };
 use servo_agent_plugin_worktree::git;
 use servo_agent_plugin_worktree::{ID, Settings};
@@ -49,6 +50,8 @@ pub(crate) struct Worktrees {
     servo_home: PathBuf,
     /// Where trust decisions are kept.
     trust: TrustStore,
+    /// What is trusted for this run alone, which is written nowhere.
+    run_trust: Option<RunTrust>,
 }
 
 /// A worktree [`Worktrees::create`] made.
@@ -57,6 +60,8 @@ pub(crate) struct Made {
     pub(crate) created: git::Created,
     /// Why the worktree of a trusted checkout did not come out trusted.
     pub(crate) untrusted: Option<Warning>,
+    /// Whether its branch starts at a commit that was asked for.
+    pub(crate) based: bool,
 }
 
 impl Made {
@@ -85,11 +90,14 @@ impl Made {
             created.base
         )];
         if created.left_changes {
-            lines.push(
+            let start = match self.based {
+                true => created.from.as_str(),
+                false => "the last commit",
+            };
+            lines.push(format!(
                 "Uncommitted changes stayed in the source checkout; the worktree starts from \
-                 the last commit"
-                    .to_owned(),
-            );
+                 {start}"
+            ));
         }
         lines
     }
@@ -115,6 +123,7 @@ impl Worktrees {
             &prepared.env,
             prepared.home.clone(),
         )
+        .map(|worktrees| worktrees.trusting(prepared.overrides.trust.clone()))
     }
 
     /// The settings in `plugins`, for a plugin set that has the `worktree` plugin
@@ -151,7 +160,14 @@ impl Worktrees {
             // the decisions written here.
             trust: TrustStore::at(servo_home.join(TRUST_FILE)),
             servo_home,
+            run_trust: None,
         })
+    }
+
+    /// The same, in a run that `trust` trusts content for.
+    pub(crate) fn trusting(mut self, trust: Option<RunTrust>) -> Self {
+        self.run_trust = trust;
+        self
     }
 
     /// Remove a worktree Servo created at `path`, then its branch when Servo
@@ -318,15 +334,25 @@ impl Worktrees {
         self.settings.as_ref().is_some_and(|settings| settings.auto)
     }
 
-    /// Create a worktree of `source`'s repository, named `name` or at random, and
-    /// settle its trust.
+    /// [`create_from`](Self::create_from) where `source` is.
+    pub(crate) fn create(&self, source: &Path, name: Option<&str>) -> Result<Made, Fail> {
+        self.create_from(source, name, None)
+    }
+
+    /// Create a worktree of `source`'s repository, named `name` or at random, on a branch
+    /// from `base` or else from where `source` is, and settle its trust.
     ///
     /// A failure to record that decision discards the worktree it would have
     /// applied to rather than leaving an untrusted-or-wrongly-trusted checkout
     /// behind for a retry to find and multiply: `git worktree add` is the one
     /// step this can retry from a clean slate, so nothing of it survives a step
     /// after it failing.
-    pub(crate) fn create(&self, source: &Path, name: Option<&str>) -> Result<Made, Fail> {
+    pub(crate) fn create_from(
+        &self,
+        source: &Path,
+        name: Option<&str>,
+        base: Option<&str>,
+    ) -> Result<Made, Fail> {
         let root = self.root()?;
         // Read before anything is created: a trust store that cannot be read
         // fails closed, and it should fail before it leaves a checkout behind.
@@ -337,7 +363,7 @@ impl Worktrees {
             .settings
             .as_ref()
             .map_or("", |settings| settings.default_prefix.as_str());
-        let created = git::add(source, &root, name, prefix).map_err(refused)?;
+        let created = git::add_from(source, &root, name, prefix, base).map_err(refused)?;
         match self.settle_trust(source, &created.path) {
             Ok(why) => {
                 let untrusted = why.map(|why| {
@@ -352,7 +378,11 @@ impl Worktrees {
                         ),
                     )
                 });
-                Ok(Made { created, untrusted })
+                Ok(Made {
+                    created,
+                    untrusted,
+                    based: base.is_some(),
+                })
             }
             Err(fail) => {
                 self.discard(source, &created);
@@ -367,6 +397,16 @@ impl Worktrees {
     pub(crate) fn settle_trust(&self, source: &Path, path: &Path) -> Result<Option<String>, Fail> {
         ProjectContent::resolve(path)
             .and_then(|target| {
+                if let Some(run) = &self.run_trust {
+                    // Nothing is written for a run that trusts for itself, also not to
+                    // take back what an earlier worktree here was granted.
+                    return Ok(match self.standing(&target)? {
+                        Standing::Untrusted(why) => Some(why.unwrap_or_else(|| {
+                            format!("its trust files are not all those of {}", run.root())
+                        })),
+                        _ => None,
+                    });
+                }
                 // A grant an earlier worktree at this path left is dropped, not kept.
                 self.trust.revoke(target.root())?;
                 let standing = self.trust.standing(&target)?;
@@ -405,13 +445,31 @@ impl Worktrees {
         source: &Path,
     ) -> Result<(ProjectContent, Standing), Fail> {
         let content = ProjectContent::resolve(source).map_err(trust_fail)?;
-        let standing = self.trust.standing(&content).map_err(trust_fail)?;
+        let standing = self.standing(&content).map_err(trust_fail)?;
         Ok((content, standing))
+    }
+
+    /// Where `content` stands in this run.
+    fn standing(&self, content: &ProjectContent) -> Result<Standing, TrustError> {
+        Ok(match self.trust.standing(content)? {
+            Standing::Untrusted(_)
+                if self
+                    .run_trust
+                    .as_ref()
+                    .is_some_and(|run| run.covers(content)) =>
+            {
+                Standing::ForThisRun
+            }
+            standing => standing,
+        })
     }
 
     /// Forget the trust of a worktree that is gone. A decision that cannot be taken
     /// back covers only the content it was made for.
     pub(crate) fn forget_trust(&self, root: &ProjectRoot) {
+        if self.run_trust.is_some() {
+            return;
+        }
         let _ = self.trust.revoke(root);
     }
 
@@ -430,7 +488,7 @@ impl Worktrees {
         if git::remove(source, &created.path, false).is_ok() {
             let _ = git::delete_branch(source, &created.branch);
             if let Some(root) = trust_root {
-                let _ = self.trust.revoke(&root);
+                self.forget_trust(&root);
             }
         }
     }

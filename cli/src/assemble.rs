@@ -15,25 +15,24 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    ChildHost, Children, Config, ConfigOverride, CurrentSession, Descendant, DiscardEvents,
-    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
-    OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
-    chosen_title, turn_left_open,
+    ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter, Endpoint,
+    FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir, OpenSession,
+    Permissions, PermissionsConfig, Place, ProviderConfig, REASONING_CAPABILITIES_HINT,
+    ResponseFormat, ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings,
+    SessionStore, StoreError, StoredKey, StoredLog, TuiConfig, recorded_read_only, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ChildSpec, Error, OnAsk, PermissionMode, ReasoningEffort,
-    RunTerms, SessionId, SpendLimits, Warning,
+    ApprovalPolicy, ApprovalReport, ChildSpec, Error, OnAsk, OpenOptions, PermissionMode,
+    ReasoningEffort, RunTerms, SessionId, SpendLimits, Warning,
 };
 use servo_agent_sdk::{
     PromptAdornment, Provider, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
     StatusContribution,
 };
 
-use crate::agent::{RunAs, RunSandbox};
-use crate::app;
+use crate::agent::{RunAs, RunSandbox, read_only_note};
+use crate::app::{self, Given};
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
 use crate::hint;
@@ -579,7 +578,7 @@ pub(crate) fn prepare_opening(
     spec: Option<&str>,
     cwd: Option<&str>,
     policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<app::Prepared, Fail> {
     let wanted = app::sources_at(cwd.map(Path::new), policy, overrides)?.with_walk(walk);
     app::prepare_opening(startup, spec, &wanted)
@@ -589,7 +588,7 @@ pub(crate) fn prepare_with_policy(
     spec: Option<&str>,
     cwd: Option<&str>,
     policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<app::Prepared, Fail> {
     app::prepare_with_policy(spec, None, cwd.map(Path::new), policy, overrides)
 }
@@ -650,16 +649,91 @@ pub(crate) struct Request {
     pub(crate) logging: LoggingCell,
     /// How this session's project config was gated at startup.
     pub(crate) policy: ProjectConfigPolicy,
-    /// The definition a whole run follows.
-    pub(crate) run_as: Option<Arc<ChildSpec>>,
-    /// What the command line, and the session that started this process, say about
-    /// permission.
+    /// What the command line asked of this session.
+    pub(crate) first: First,
+}
+
+/// What the command line asks of the first session it opens, over what every frontend
+/// can ask for.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct First {
+    /// What it, and the session that started this process, say about permission.
     pub(crate) permissions: StartPermissions,
-    /// The run that begins with this session and that it is held to, whose terms are among
-    /// the above as well.
-    pub(crate) run: Option<RunTerms>,
-    /// What its owner calls the session.
+    /// `--read-only`.
+    pub(crate) read_only: bool,
+    /// `--name`.
     pub(crate) name: Option<String>,
+    /// The run that begins with this session and that it is held to, whose terms are among
+    /// what is asked for with it as well.
+    pub(crate) run: Option<RunTerms>,
+    /// `--base`: where the branch of the worktree asked for starts.
+    pub(crate) base: Option<String>,
+    /// `--agent`, until [`define`](Self::define) has read the definition.
+    pub(crate) agent: Option<String>,
+    /// The definition the session follows.
+    pub(crate) run_as: Option<Arc<ChildSpec>>,
+}
+
+impl First {
+    /// Whether this alone keeps the session from writing to its project.
+    pub(crate) fn read_only(&self) -> bool {
+        self.read_only
+            || self
+                .permissions
+                .parent
+                .as_ref()
+                .is_some_and(Inherited::read_only)
+            || self.run_as.as_ref().is_some_and(|spec| spec.read_only)
+    }
+
+    /// Read the definition [`agent`](Self::agent) names, as `dir` has it, with the model
+    /// and effort it sets where the command line set none.
+    pub(crate) fn define(
+        &mut self,
+        dir: Option<&Path>,
+        model: &mut Option<String>,
+        open: &mut OpenOptions,
+        policy: ProjectConfigPolicy,
+        overrides: &Given,
+    ) -> Result<(), Fail> {
+        let Some(name) = self.agent.take() else {
+            return Ok(());
+        };
+        let mut spec = crate::run::definition(&name, model.take(), dir, policy, overrides)?;
+        *model = spec.model.take();
+        open.effort = open.effort.take().or(spec.effort.take());
+        // The person asked for it, and is warned where nothing holds the session to it.
+        spec.allow_unenforced_read_only |= self.read_only;
+        self.run_as = Some(Arc::new(spec));
+        Ok(())
+    }
+}
+
+/// The warning of a read-only session that nothing keeps from writing to its project.
+fn unenforced_read_only(prepared: &app::Prepared) -> Warning {
+    Warning::new(
+        format!(
+            "writes to the project are not blocked: sandbox.mode is {}, which cannot enforce \
+             read-only, so the model is only told not to write",
+            prepared.config.sandbox.mode
+        ),
+        "to have them blocked, run it on macOS with sandbox.mode set to macos",
+    )
+}
+
+/// Refuse a reload that would leave a session able to write to a project it was kept
+/// from.
+fn still_holds_read_only(prepared: &app::Prepared) -> Result<(), Fail> {
+    if prepared.enforces_read_only() {
+        return Ok(());
+    }
+    Err(Fail::new(
+        format!(
+            "sandbox.mode is {}, which cannot keep a read-only session from writing to the project",
+            prepared.config.sandbox.mode
+        ),
+        "set sandbox.mode to one that can, such as the default",
+    ))
 }
 
 /// What was said about permission before a session was opened, over its config.
@@ -712,6 +786,7 @@ pub(crate) struct Installed {
     pub(crate) slash_commands: Vec<Arc<SlashCommandEntry>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
+    pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
 }
 
 impl Installed {
@@ -724,6 +799,7 @@ impl Installed {
             slash_commands: crate::plugins::commands(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
+            dictations: crate::plugins::dictations(&prepared.plugins),
         }
     }
 
@@ -847,11 +923,17 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         owner_questions,
         approve,
         policy,
-        run_as,
-        permissions: start,
-        run,
-        name,
+        first,
     } = request;
+    let First {
+        permissions: start,
+        read_only: asked_read_only,
+        name,
+        run_as,
+        run,
+        ..
+    } = first;
+    let recorded_read_only = recorded_read_only(&log.events);
     let begins = run.is_some();
     let mut said = Said {
         limits,
@@ -916,6 +998,17 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             "fix the skills in the agent definition, or add the skill",
         ));
     }
+    // What a command of a read-only session starts has no write access either.
+    let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only)
+        || run_as.as_ref().is_some_and(|spec| spec.read_only)
+        || asked_read_only
+        || recorded_read_only
+        || start.parent.as_ref().is_some_and(Inherited::read_only);
+    let enforced = read_only && prepared.enforces_read_only();
+    // A session another one started is told of where that one is.
+    if read_only && !enforced && resumed.is_none() {
+        warnings.push(unenforced_read_only(&prepared));
+    }
     let role = match &resumed {
         Some(resumed) => crate::plan::Role::Child {
             base: resumed.base.clone(),
@@ -927,17 +1020,16 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             owner: owner_questions,
             run_as: run_as_role,
             limited: !limits.is_empty(),
+            read_only: read_only.then(|| read_only_note(!enforced)),
         },
     };
 
-    let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only)
-        || run_as.as_ref().is_some_and(|spec| spec.read_only);
     let place = Place {
         read_only,
         ..Place::default()
     };
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
-    if let Some(given) = given.or(run_as.map(|spec| spec.limits)) {
+    if let Some(given) = given.or(run_as.as_ref().map(|spec| spec.limits)) {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
         place.tree.join(&open.meta().id, None, given.into());
     }
@@ -1064,11 +1156,14 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         })?;
     }
     fanout.restore_history(log.events);
-    if let Some(name) = name {
-        // Redacted first: half a secret would not be known as one.
-        let title = chosen_title(&prepared.redaction.redact_text(&name))
-            .map_err(|refusal| Fail::new(refusal.to_string(), "pass another --name"))?;
-        session.set_name(title);
+    // What the session was started with says it of an agent.
+    if read_only && resumed.is_none() && !recorded_read_only {
+        session.record_read_only();
+    }
+    if let Some(name) = &name {
+        session
+            .name(name)
+            .map_err(|refusal| Fail::new(refusal.to_string(), "give --name a title of one line"))?;
     }
     if let Some(run) = run {
         let run = held::wired(run, asks, &approve, &installed, &headless);
@@ -1146,7 +1241,7 @@ pub(crate) struct CliRefresher {
     pub(crate) installed: Arc<Mutex<Installed>>,
     pub(crate) policy: ProjectConfigPolicy,
     /// The command line's `-c` overrides, which a reload reads config under too.
-    pub(crate) overrides: Vec<ConfigOverride>,
+    pub(crate) overrides: Given,
     pub(crate) open: Arc<OpenSession>,
     pub(crate) workspace: String,
     pub(crate) host: Arc<dyn ChildHost>,
@@ -1164,6 +1259,8 @@ pub(crate) struct CliRefresher {
     /// Read by the agents this run starts.
     pub(crate) sandbox: RunSandbox,
     pub(crate) read_only: bool,
+    /// Whether the sandbox is what keeps it from writing, which a reload may not end.
+    pub(crate) enforced: bool,
 }
 
 /// Who answers an approval request: the person when there is one, otherwise the
@@ -1190,6 +1287,9 @@ impl SessionRefresher for CliRefresher {
             &self.overrides,
         )
         .map_err(|fail| Error::Other(fail.message()))?;
+        if self.enforced {
+            still_holds_read_only(&prepared).map_err(|fail| Error::Other(fail.message()))?;
+        }
         let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             self.hosting.clone(),
             Arc::clone(&self.host),

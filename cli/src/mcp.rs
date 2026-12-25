@@ -1,4 +1,4 @@
-//! `servo mcp`: list, add, remove, and log in to MCP servers.
+//! `servo mcp`: list, add, remove, and log in and out of MCP servers.
 //!
 //! What a server is, how it is validated, and what a listing says of it are the
 //! plugin's; this reads config the way the plugin will, hands the plugin's answers
@@ -15,9 +15,9 @@ use servo_agent_core::{
     TrustStore, edit_plugin_setting, plugin_config,
 };
 use servo_agent_plugin_mcp::{
-    self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ToolInfo, add_edit, escape_json,
-    forget_removed_login, login_report, remove_edit, resolve, status_text, toggle_edit,
-    tool_listing,
+    self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ServerDef, ToolInfo, add_edit,
+    escape_json, forget_removed_login, login_report, logout, logout_report, remove_edit, resolve,
+    server_from_json, status_text, toggle_edit, tool_listing,
 };
 use servo_agent_sdk::host::SecretsSlot;
 use servo_agent_sdk::{ConfigScope, SecretsHandle};
@@ -105,9 +105,28 @@ fn run_loaded(
     match args {
         McpArgs::Ls { json } => ls(loaded, json, out, err),
         McpArgs::Tools { name, json } => tools(loaded, &name, json, out, err),
-        McpArgs::Add(request) => add(loaded, *request, out),
+        McpArgs::Add(request) => {
+            let (def, scope) = request.build().map_err(|error| fail(&error))?;
+            add(loaded, &def, scope, out)
+        }
+        McpArgs::AddJson { name, json, scope } => {
+            let text = match json.as_str() {
+                "-" => read_stdin()?,
+                _ => json,
+            };
+            let def = server_from_json(name.as_deref(), &text).map_err(|error| fail(&error))?;
+            add(loaded, &def, scope, out)
+        }
         McpArgs::Rm { name, scope } => remove(loaded, &name, scope, out, err),
         McpArgs::Login { name } => login(loaded, &name, out, err, announce),
+        McpArgs::Logout { name } => match logout(&loaded.resolved, &name, &loaded.secrets) {
+            Ok(was) => {
+                writeln!(out, "{}", style::stdout(logout_report(&name, was)))
+                    .map_err(write_error)?;
+                Ok(0)
+            }
+            Err(error) => failed(&error, err),
+        },
         McpArgs::Approve { name } => approve(loaded, &name, out),
         McpArgs::Switch {
             name,
@@ -178,23 +197,41 @@ fn tools(
 
 fn add(
     loaded: &Loaded,
-    request: servo_agent_plugin_mcp::AddRequest,
+    def: &ServerDef,
+    scope: ConfigScope,
     out: &mut dyn Write,
 ) -> Result<u8, Fail> {
-    let (def, scope) = request.build().map_err(|error| fail(&error))?;
-    let edit = add_edit(&loaded.resolved, &def, scope).map_err(|error| fail(&error))?;
+    let edit = add_edit(&loaded.resolved, def, scope).map_err(|error| fail(&error))?;
     let report = edit_plugin_setting(&loaded.sources, &edit).map_err(app::fail_from)?;
+    let next = match def.disabled {
+        true => format!(
+            "It is disabled. Turn it on with servo mcp enable {} --scope {}.",
+            def.name,
+            scope.as_str()
+        ),
+        false => "It starts with the next session, or after /reload in a running one.".to_owned(),
+    };
     writeln!(
         out,
         "{}",
         style::stdout(format_args!(
-            "Added MCP server {} to {}\nIt starts with the next session, or after /reload in a running one.",
+            "Added MCP server {} to {}\n{next}",
             def.name,
             report.file.display()
         ))
     )
     .map_err(write_error)?;
     Ok(0)
+}
+
+/// The JSON of `servo mcp add-json -`.
+fn read_stdin() -> Result<String, Fail> {
+    io::read_to_string(io::stdin()).map_err(|error| {
+        Fail::new(
+            format!("stdin could not be read: {error}"),
+            "pass the server's JSON as an argument instead",
+        )
+    })
 }
 
 fn remove(

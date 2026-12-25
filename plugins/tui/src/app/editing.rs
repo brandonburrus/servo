@@ -6,7 +6,7 @@
 //! in the session until the person sends or drops it: the session has no way to take one back
 //! without sending it.
 
-use servo_agent_sdk::{Input, QueueId};
+use servo_agent_sdk::{Attachment, Input, QueueId};
 
 use super::modal::{Aside, Shown};
 use super::{Action, App, Place, skill_names, unsent_notice, whereabouts};
@@ -195,7 +195,10 @@ impl App {
     fn open(&mut self, message: Message, draft: Draft) {
         self.beneath_modal(|app| {
             let mut aside = Aside::default();
+            // A recording ends with the field it wrote in, and what it wrote stays there.
+            app.input.accept_dictation();
             app.trade_field(&mut aside);
+            app.edit_with(app.hands.clone());
             app.editing = Some(Editing {
                 message,
                 opened: draft.text.clone(),
@@ -217,10 +220,11 @@ impl App {
         self.beneath_modal(|app| {
             let mut editing = app.editing.take()?;
             app.trade_field(&mut editing.aside);
+            app.input.start_over();
             let draft = editing.aside.draft();
             let kept = draft.text == editing.opened;
             if !kept {
-                app.recall(&draft.text);
+                app.recall(&draft.words());
             }
             let Message::Queued { input, typed, end } = editing.message else {
                 return None;
@@ -234,7 +238,17 @@ impl App {
                 true => {
                     let mut input = input;
                     input.expand = mention::names(&edited.draft, &app.candidates);
-                    input.text.clone_from(&edited.draft.text);
+                    input.text = edited.draft.words();
+                    // A label can come with a file from another line, as vim editing puts it.
+                    for file in edited.draft.attachments() {
+                        if !input
+                            .attachments
+                            .iter()
+                            .any(|sent| sent.bytes() == file.bytes())
+                        {
+                            input.attachments.push(file);
+                        }
+                    }
                     (input, edited)
                 }
                 false => (
@@ -292,6 +306,16 @@ impl App {
                 self.dropped(&[dropped]);
                 Action::None
             }
+            // Its files are nowhere but here, and a command would leave them behind.
+            Message::Queued { input, .. }
+                if !kept && line.is_command() && !input.attachments.is_empty() =>
+            {
+                self.warning(
+                    super::NO_FILE,
+                    "put a word in front to send the line as a message, or cancel the edit",
+                );
+                Action::None
+            }
             Message::Queued { typed, end, .. } if !kept && line.is_command() => {
                 let (instead_of, front) = (typed.text.clone(), *end == End::First);
                 self.run_instead(line, &instead_of, front)
@@ -302,7 +326,7 @@ impl App {
 
     /// Run `line`, which a message was changed to. What it sends goes where that was.
     fn run_instead(&mut self, line: Line, message: &str, front: bool) -> Action {
-        if self.shows_in_full(&line) {
+        if self.keeps_its_files(&line) || self.shows_in_full(&line) {
             return Action::None;
         }
         self.released = false;
@@ -347,7 +371,7 @@ impl App {
     pub(crate) fn keep_edit(&mut self) -> bool {
         match self.put_back(true) {
             Some(Ask::PutBack { line, .. }) => {
-                self.recall(&line.draft.text);
+                self.recall(&line.draft.words());
                 true
             }
             _ => false,
@@ -380,7 +404,12 @@ impl App {
     /// `line` is on its way to the session again, which reads `input` for it.
     pub(crate) fn sent_again(&mut self, mut line: Line, input: &Input) -> Ticket {
         self.echo_skills(input);
-        line.draft.files.clone_from(&input.attachments);
+        // The ones with a label are on the line already.
+        let labelled = line.draft.attached();
+        let is_labelled =
+            |file: &&Attachment| labelled.iter().any(|label| label.bytes() == file.bytes());
+        let bare = input.attachments.iter().filter(|file| !is_labelled(file));
+        line.draft.files = bare.cloned().collect();
         self.enqueue(line, input)
     }
 

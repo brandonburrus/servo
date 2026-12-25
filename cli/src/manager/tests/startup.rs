@@ -140,7 +140,7 @@ fn the_walk_of_a_start_is_given_once() {
                 let walk = manager.startup_walk();
 
                 let before = project_walks(&project);
-                let sources = app::sources_at(Some(&project), manager.policy(), &[]);
+                let sources = app::sources_at(Some(&project), manager.policy(), &Given::default());
                 let sources = sources.expect("sources").with_walk(walk);
                 let review = sources.review().expect("a review");
                 assert_eq!(review.is_trusted(), accept != Some(false));

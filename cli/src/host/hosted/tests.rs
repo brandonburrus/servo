@@ -13,6 +13,8 @@ use servo_agent_sdk::{
 
 use super::super::tests::{STORED, at_home, effort, eventually, files, program, runs, scripted};
 use super::*;
+use crate::app::Given;
+use crate::assemble::First;
 use crate::checkouts::write;
 use crate::manager::Launch;
 use crate::tests::store_session;
@@ -21,22 +23,47 @@ use crate::worktree::testing::repository;
 fn hosted(root: &Path) -> Hosted {
     let manager = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let hosts = Hosts::new(root.join("home/.servo"), program(root));
-    Hosted::new(Arc::new(manager), hosts, vec![own("new", &["model"])])
+    let commands = [own("new", &["model"]), Arc::new(for_a_session("mine"))];
+    Hosted::new(
+        Arc::new(manager),
+        hosts,
+        Own::of(&commands, &[Arc::new(Says)]),
+    )
+}
+
+/// A status of the terminal's.
+struct Says;
+
+impl StatusContribution for Says {
+    fn id(&self) -> &str {
+        "says"
+    }
+
+    fn status(&self) -> Option<String> {
+        Some("Downloading".to_owned())
+    }
 }
 
 /// A command of the terminal's.
-struct Own(&'static str, &'static [&'static str]);
+struct OfTerminal(&'static str, &'static [&'static str]);
+
+fn for_a_session(name: &'static str) -> SlashCommandEntry {
+    SlashCommandEntry::new(
+        Arc::new(OfTerminal(name, &[])),
+        SlashCommandOptions::default(),
+    )
+}
 
 fn own(name: &'static str, aliases: &'static [&'static str]) -> Arc<SlashCommandEntry> {
     let options = SlashCommandOptions::new().for_surface();
     Arc::new(SlashCommandEntry::new(
-        Arc::new(Own(name, aliases)),
+        Arc::new(OfTerminal(name, aliases)),
         options,
     ))
 }
 
 #[async_trait]
-impl SlashCommand for Own {
+impl SlashCommand for OfTerminal {
     fn name(&self) -> &str {
         self.0
     }
@@ -191,7 +218,7 @@ fn a_session_that_is_not_there_is_no_session_to_open_or_close() {
     );
 }
 
-/// What the terminal's own plugins would say is of no session that it shows.
+/// The terminal has loaded the commands for a session as well, and does not run those.
 #[test]
 fn a_terminal_has_the_commands_of_the_host_beside_its_own() {
     at_home(
@@ -217,7 +244,11 @@ fn a_terminal_has_the_commands_of_the_host_beside_its_own() {
             assert!(!has("new", false) && !has("model", false));
             assert!(has("effort", false) && has("config", false));
 
-            assert_eq!(sessions.statuses(&session).expect("it is here").len(), 1);
+            assert!(!has("mine", false));
+
+            let statuses = sessions.statuses(&session).expect("it is here");
+            let said: Vec<_> = statuses.iter().map(|status| status.status()).collect();
+            assert_eq!(said, [None, Some("Downloading".to_owned())]);
             assert!(sessions.prompt_adornments(&session).is_some());
             // Another terminal has its own handle of it.
             let other = hosted(&root);
@@ -317,9 +348,9 @@ fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
                     frontend: "tui".to_owned(),
                     resume: None,
                 };
-                let manager = Arc::new(Manager::for_surface(launch, Vec::new()));
+                let manager = Arc::new(Manager::for_surface(launch, Given::default()));
                 let hosts = Hosts::new(root.join("home/.servo"), program.clone());
-                let sessions = Hosted::new(manager, hosts, Vec::new());
+                let sessions = Hosted::new(manager, hosts, Own::default());
                 let asked = sessions.startup().await.expect("settled");
                 assert!(matches!(asked, StartupStep::Ask(_)), "{asked:?}");
                 sessions.answer_startup(accept).await.expect("answered");
@@ -331,6 +362,37 @@ fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
                     assert_eq!(start.project, policy);
                     assert_eq!(serde_json::to_value(start.walk).expect("JSON"), walk);
                 }
+            }
+        },
+    );
+}
+
+/// An option is for the first session that opens, not for the first that was tried.
+#[test]
+fn a_start_that_was_refused_leaves_its_options_for_the_next() {
+    at_home(
+        "host::hosted::tests::a_start_that_was_refused_leaves_its_options_for_the_next",
+        |root| async move {
+            let launch = Launch {
+                frontend: "tui".to_owned(),
+                resume: None,
+            };
+            let manager = Manager::for_surface(launch, Given::default()).starting_with(First {
+                name: Some("Login page".to_owned()),
+                ..First::default()
+            });
+            let hosts = Hosts::new(root.join("home/.servo"), program(&root));
+            let sessions = Hosted::new(Arc::new(manager), hosts, Own::default());
+            let with = |level: &str| {
+                let open = OpenOptions::default().with_effort(effort(level).expect("one"));
+                new_in(&root).with_open(open)
+            };
+            sessions.create(with("extreme")).await.unwrap_err();
+            for title in [Some("Login page".to_owned()), None] {
+                let opened = sessions.create(with("low")).await.expect("it opens");
+                assert_eq!(opened.session.title(), title);
+                let ended = sessions.close(opened.session, EndReason::Completed).await;
+                ended.expect("it ends");
             }
         },
     );

@@ -1,16 +1,21 @@
 //! `servo run --detach`: hand the run to a process of its own, and return once it has begun.
 
+use std::path::PathBuf;
+
 use serde_json::json;
-use servo_agent_core::{ConfigOverride, ProjectWalk};
 use servo_agent_sdk::{RunTerms, SessionId, Warning};
 use tokio_util::sync::CancellationToken;
 
-use super::{Chosen, INTERRUPTED, read_text, warn, watch_interrupt};
-use crate::answer::AnswerSchema;
+use super::{
+    Chosen, INTERRUPTED, Left, forked, read_text, trusted_for_this_run, warn, watch_interrupt,
+};
+use crate::answer::{AnswerSchema, SchemaSource};
+use crate::app::Given;
 use crate::args::{Access, Fail, Resume, RunArgs};
 use crate::assemble::{self, OpenError};
 use crate::host::{self, Asked, Run, Start};
 use crate::out::Out;
+use crate::plugins;
 use crate::sessions;
 use crate::style;
 use crate::verbs::Verb;
@@ -20,15 +25,28 @@ pub(super) async fn run(
     args: RunArgs,
     access: Access,
     verb: &Verb,
-    overrides: Vec<ConfigOverride>,
+    mut given: Given,
+    left: &mut Left,
 ) -> Result<u8, Fail> {
     // Before standard input is read, which can take as long as whatever writes to it.
     let mut skipped = Vec::new();
-    let resumed = args.resume.as_ref();
+    let resume = match args.resume {
+        Some(target) if args.fork => Some(forked(&target, left)?),
+        resume => resume,
+    };
+    let resumed = resume.as_ref();
     let resumed = resumed.map(|resume| stored(resume, &mut skipped));
     let resumed = resumed.transpose()?;
     skipped.iter().for_each(warn);
-    let task = read_text(args.task, "task")?;
+    if args.simple {
+        style::say(style::stderr(plugins::SIMPLE_NOTICE));
+    }
+    if args.trust {
+        let folder = resumed.as_ref().map(folder_of).transpose()?;
+        given.trust = Some(trusted_for_this_run(folder.as_deref())?);
+    }
+    let from_stdin = args.output_schema == Some(SchemaSource::Stdin);
+    let task = read_text(args.task, "task", !from_stdin)?;
     let schema = args.output_schema.as_ref().map(AnswerSchema::read);
     let schema = schema.transpose()?;
     let project = verb.needs.policy()?;
@@ -38,10 +56,11 @@ pub(super) async fn run(
         effort: args.effort,
         worktree: args.worktree,
         limits,
+        read_only: args.read_only,
     };
     let mut run_as = None;
     if let Some(name) = &args.agent {
-        let mut spec = chosen.following(name, resumed.is_some(), project, &overrides, access)?;
+        let mut spec = chosen.following(name, resumed.is_some(), project, &given, access)?;
         // They hold as long as the run does, as those of the command line do.
         let defined = std::mem::take(&mut spec.limits);
         limits.requests = limits.requests.or(defined.requests);
@@ -57,32 +76,32 @@ pub(super) async fn run(
         .with_on_ask(args.on_ask)
         .with_approve(args.approve)
         .with_from(args.from);
-    let start = Start {
-        session: match resumed {
-            Some(id) => Asked::Stored {
-                id,
-                model: chosen.model,
-            },
-            None => Asked::New {
-                cwd: None,
-                model: chosen.model,
-                worktree: chosen.worktree,
-                unsaved: false,
-            },
+    let session = match resumed {
+        Some(id) => Asked::Stored {
+            id,
+            model: chosen.model,
         },
-        overrides,
-        project,
-        walk: ProjectWalk::default(),
+        None => Asked::New {
+            cwd: None,
+            model: chosen.model,
+            worktree: chosen.worktree,
+            unsaved: false,
+        },
+    };
+    let start = Start {
         permissions: args.permissions,
         effort: chosen.effort,
+        read_only: args.read_only,
+        name: args.name,
+        base: args.base,
         run: Some(Run {
             task,
             attach: args.attach,
             terms,
             run_as,
-            name: args.name,
             no_stream: args.no_stream,
         }),
+        ..Start::plain(session, given, project)
     };
 
     let interrupted = CancellationToken::new();
@@ -95,8 +114,9 @@ pub(super) async fn run(
         () = interrupted.cancelled() => return Ok(INTERRUPTED),
     };
     let Some(begun) = begun else {
-        return Err(taken(&start, args.resume.as_ref(), access));
+        return Err(taken(&start, resume.as_ref(), access));
     };
+    left.fork = None;
     if !args.quiet {
         for note in &begun.notes {
             style::say(style::stderr(note));
@@ -115,6 +135,19 @@ pub(super) async fn run(
 fn stored(resume: &Resume, skipped: &mut Vec<Warning>) -> Result<SessionId, Fail> {
     let (store, cwd) = sessions::store()?;
     assemble::resolve(&store, resume, &cwd, skipped).map_err(OpenError::into_fail)
+}
+
+/// The folder that the stored session `id` works in, whose project is the one to trust.
+fn folder_of(id: &SessionId) -> Result<PathBuf, Fail> {
+    let listed = sessions::store()?.0.list(None).map_err(sessions::fail)?;
+    let mut stored = listed.entries.into_iter();
+    let stored = stored.find(|stored| stored.id == *id);
+    stored.map(|stored| stored.cwd.into()).ok_or_else(|| {
+        Fail::new(
+            format!("the folder of session {id} is not known"),
+            "resume it once without --trust, which writes its entry again",
+        )
+    })
 }
 
 /// Why there is no run in a session that another process has.

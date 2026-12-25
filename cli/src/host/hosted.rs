@@ -1,7 +1,6 @@
 //! The sessions of a terminal, each in a process of its own.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -29,52 +28,65 @@ const LETS_GO: Duration = Duration::from_secs(5);
 /// How long a host has to end, as long as `servo session stop` gives it.
 const ENDS: Duration = Duration::from_secs(10);
 
+/// What the terminal's own build contributes to it, whichever session it shows.
+#[derive(Default)]
+pub(crate) struct Own {
+    commands: Vec<Arc<SlashCommandEntry>>,
+    statuses: Vec<Arc<dyn StatusContribution>>,
+}
+
+impl Own {
+    /// Of `commands` only those that act on the terminal itself are kept: those for a
+    /// session are its host's to run.
+    pub(crate) fn of(
+        commands: &[Arc<SlashCommandEntry>],
+        statuses: &[Arc<dyn StatusContribution>],
+    ) -> Self {
+        let commands = commands.iter().filter(|command| command.is_for_surface());
+        Self {
+            commands: commands.cloned().collect(),
+            statuses: statuses.to_vec(),
+        }
+    }
+}
+
 /// Opens every session in its host. Everything else is `manager`'s, which opens none.
 pub(crate) struct Hosted {
     manager: Arc<Manager>,
     hosts: Hosts,
-    /// The commands that act on the terminal itself, whichever session it shows.
-    own: Vec<Arc<SlashCommandEntry>>,
+    own: Mutex<Own>,
     /// What was opened here and is still held by somebody.
     open: Mutex<Vec<Weak<RemoteSession>>>,
-    /// Whether this terminal has opened the session that its command line asked for.
-    has_opened: AtomicBool,
     /// What it has told of the sessions of other hosts.
     told: Mutex<Told>,
 }
 
 impl Hosted {
-    /// `commands` are those of the terminal's build. Those for a session are its host's to
-    /// run, so only the rest are kept.
-    pub(super) fn new(
-        manager: Arc<Manager>,
-        hosts: Hosts,
-        commands: Vec<Arc<SlashCommandEntry>>,
-    ) -> Self {
-        let own = commands.into_iter();
+    pub(super) fn new(manager: Arc<Manager>, hosts: Hosts, own: Own) -> Self {
         Self {
             manager,
             hosts,
-            own: own.filter(|command| command.is_for_surface()).collect(),
+            own: Mutex::new(own),
             open: Mutex::default(),
-            has_opened: AtomicBool::new(false),
             told: Mutex::default(),
         }
     }
 
     /// Open `session`, and remember it as one of this terminal's.
     async fn reached(&self, session: Asked, effort: Option<ReasoningEffort>) -> Result<Opened> {
+        let asked = self.manager.first();
+        let first = asked.is_some();
+        let asked = asked.unwrap_or_default();
         let start = Start {
-            session,
-            overrides: self.manager.overrides().to_vec(),
-            project: self.manager.policy(),
             walk: self.manager.startup_walk(),
-            permissions: self.manager.start_permissions().mode,
+            permissions: asked.permissions.mode,
             effort,
-            run: None,
+            read_only: asked.read_only,
+            name: asked.name,
+            base: asked.base,
+            agent: asked.agent,
+            ..Start::plain(session, self.manager.given().clone(), self.manager.policy())
         };
-        // Set once one has opened, so that a first one that is refused does not count.
-        let first = !self.has_opened.load(Ordering::Relaxed);
         let others = async {
             match first {
                 true => self.hosts.all().await.unwrap_or_default(),
@@ -87,7 +99,7 @@ impl Hosted {
             warnings,
             mut notes,
         } = reached?;
-        self.has_opened.store(true, Ordering::Relaxed);
+        self.manager.note_opened();
         notes.extend(running::others(&others, &session.id()));
         self.remember(&session);
         Ok(Opened::new(session)
@@ -99,6 +111,10 @@ impl Hosted {
         let mut open = self.open();
         open.retain(|session| session.strong_count() > 0);
         open.push(Arc::downgrade(session));
+    }
+
+    fn own(&self) -> MutexGuard<'_, Own> {
+        self.own.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn open(&self) -> MutexGuard<'_, Vec<Weak<RemoteSession>>> {
@@ -262,8 +278,14 @@ impl SessionControl for Hosted {
         self.manager.startup().await
     }
 
+    /// The plugins may have been loaded again for it, and what those contribute belongs
+    /// together: `/voice` sets up the microphone that the key then starts.
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
-        self.manager.answer_startup(accept).await
+        let answer = self.manager.answer_startup(accept).await?;
+        if let (Some(commands), Some(statuses)) = (&answer.commands, &answer.statuses) {
+            *self.own() = Own::of(commands, statuses);
+        }
+        Ok(answer)
     }
 
     /// Ask the host, which moves the session if it is to have a worktree, and join the one
@@ -297,8 +319,9 @@ impl SessionControl for Hosted {
     }
 }
 
-/// What the plugins of the session's host contribute, since the terminal's own have no
-/// session to say anything of.
+/// What the plugins of the session's host contribute, beside what the terminal's own do for
+/// the terminal. What listens is only the terminal's, so [`SessionSurfaces::dictations`] has
+/// nothing to change.
 impl SessionSurfaces for Hosted {
     /// The terminal reads the same files as the host.
     fn presentation(&self, cwd: &Path) -> Presentation {
@@ -311,12 +334,13 @@ impl SessionSurfaces for Hosted {
         session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<SlashCommandEntry>>> {
         let theirs = self.remote(session).ok()?.slash_commands();
-        let own = |name: &str| {
-            let mut own = self.own.iter();
+        let own = self.own().commands.clone();
+        let has = |name: &str| {
+            let mut own = own.iter();
             own.any(|own| own.name() == name || own.aliases().contains(&name))
         };
-        let theirs = theirs.into_iter().filter(|command| !own(command.name()));
-        Some(self.own.iter().cloned().chain(theirs).collect())
+        let theirs = theirs.into_iter().filter(|command| !has(command.name()));
+        Some(own.iter().cloned().chain(theirs).collect())
     }
 
     fn prompt_adornments(
@@ -326,11 +350,15 @@ impl SessionSurfaces for Hosted {
         Some(self.remote(session).ok()?.prompt_adornments())
     }
 
+    /// What the session is waiting for comes before what the terminal does, such as a
+    /// download that `/voice` began.
     fn statuses(
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn StatusContribution>>> {
-        Some(self.remote(session).ok()?.statuses())
+        let mut statuses = self.remote(session).ok()?.statuses();
+        statuses.extend(self.own().statuses.iter().cloned());
+        Some(statuses)
     }
 }
 

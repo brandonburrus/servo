@@ -1,5 +1,7 @@
 use std::time::Instant;
 
+use servo_agent_core::ConfigOverride;
+
 use super::*;
 
 const SOON: Duration = Duration::from_secs(20);
@@ -12,9 +14,16 @@ fn start() -> Start {
             worktree: WorktreeChoice::Auto,
             unsaved: false,
         },
-        overrides: vec![ConfigOverride::parse("tui.theme=dark").expect("an override")],
+        given: Given {
+            simple: true,
+            ..vec![ConfigOverride::parse("tui.theme=dark").expect("an override")].into()
+        },
         project: ProjectConfigPolicy::IgnoreUntrusted,
         walk: ProjectWalk::default(),
+        read_only: true,
+        name: Some("Login page".to_owned()),
+        base: Some("origin/main".to_owned()),
+        agent: Some("reviewer".to_owned()),
         permissions: Some(PermissionMode::Manual),
         effort: Some(ReasoningEffort::parse("high").expect("a level")),
         run: None,
@@ -67,7 +76,11 @@ async fn a_host_is_told_what_to_open_and_says_where_it_is() {
     assert_eq!(ready.notes, ["n"]);
     let told: Start = serde_json::from_slice(&std::fs::read(&told).expect("it was told"))
         .expect("what a host reads");
-    assert_eq!(told.overrides, start().overrides);
+    assert_eq!(told.given, start().given);
+    assert!(told.read_only);
+    assert_eq!(told.name.as_deref(), Some("Login page"));
+    assert_eq!(told.base.as_deref(), Some("origin/main"));
+    assert_eq!(told.agent.as_deref(), Some("reviewer"));
     assert_eq!(told.project, ProjectConfigPolicy::IgnoreUntrusted);
     assert_eq!(told.permissions, Some(PermissionMode::Manual));
     assert_eq!(told.effort, start().effort);

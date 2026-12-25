@@ -82,22 +82,32 @@ fn config(args: ConfigArgs) -> Command {
 
 #[test]
 fn config_reads_each_sub_command() {
-    let list = config(ConfigArgs::List { json: false });
+    let list = config(ConfigArgs::List {
+        json: false,
+        resolved: false,
+    });
     assert_eq!(parse_args(&["config"]).unwrap(), list);
     assert_eq!(parse_args(&["config", "list"]).unwrap(), list);
     assert_eq!(parse_args(&["config", "ls"]).unwrap(), list);
     assert_eq!(
         parse_args(&["config", "--json"]).unwrap(),
-        config(ConfigArgs::List { json: true })
+        config(ConfigArgs::List {
+            json: true,
+            resolved: false,
+        })
     );
     assert_eq!(
         parse_args(&["config", "ls", "--json"]).unwrap(),
-        config(ConfigArgs::List { json: true })
+        config(ConfigArgs::List {
+            json: true,
+            resolved: false,
+        })
     );
     assert_eq!(
         parse_args(&["config", "get", "tui.bash_verbosity"]).unwrap(),
         config(ConfigArgs::Get {
-            key: "tui.bash_verbosity".to_owned()
+            key: "tui.bash_verbosity".to_owned(),
+            resolved: false,
         })
     );
     assert_eq!(
@@ -110,7 +120,7 @@ fn config_reads_each_sub_command() {
     assert_eq!(
         parse_args(&["config", "unset", "tui.bash_verbosity"]).unwrap(),
         config(ConfigArgs::Unset {
-            key: "tui.bash_verbosity".to_owned()
+            key: "tui.bash_verbosity".to_owned(),
         })
     );
     assert_eq!(
@@ -519,7 +529,8 @@ fn list_is_an_alias_of_ls_wherever_a_command_lists() {
         Command::Session(SessionArgs::Ls {
             all: true,
             running: false,
-            json: false
+            json: false,
+            limit: None
         })
     );
     assert_eq!(
@@ -1009,6 +1020,13 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             no_session: false,
             name: None,
             detach: false,
+            base: None,
+            fork: false,
+            read_only: false,
+            simple: false,
+            trust: false,
+            allow: Vec::new(),
+            deny: Vec::new(),
         }))
     );
 }
@@ -1224,6 +1242,7 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         all: false,
         running: false,
         json: false,
+        limit: None,
     });
     assert_eq!(parse_args(&["session"]).unwrap(), listed);
     assert_eq!(parse_args(&["session", "ls"]).unwrap(), listed);
@@ -1232,7 +1251,8 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         Command::Session(SessionArgs::Ls {
             all: true,
             running: false,
-            json: true
+            json: true,
+            limit: None
         })
     );
     assert_eq!(
@@ -1240,7 +1260,8 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         Command::Session(SessionArgs::Ls {
             all: true,
             running: false,
-            json: true
+            json: true,
+            limit: None
         })
     );
 }
@@ -1252,6 +1273,7 @@ fn the_running_sessions_are_asked_for_with_and_without_ls() {
             all: false,
             running: true,
             json,
+            limit: None,
         })
     };
     for args in [
@@ -1623,7 +1645,7 @@ fn a_terminal_session_takes_the_model_effort_and_worktree_run_takes() {
         model: Some("a/b".to_owned()),
         effort: effort("low"),
         worktree: WorktreeChoice::Off,
-        prompt: None,
+        ..TerminalArgs::default()
     };
     let options = [
         "--permissions",
@@ -1936,7 +1958,7 @@ fn help_names_the_command_to_describe() {
 fn the_index_carries_no_command_options() {
     let index = help(HelpTopic::Root, Access::Human);
     assert!(index.contains("Commands:"));
-    for flag in ["--json", "--no-stream", "--quiet", "--agent"] {
+    for flag in ["--json", "--no-stream", "--quiet", "--trust"] {
         assert!(!index.contains(flag), "root help mentions {flag}");
     }
     assert!(!index.contains("a small coding agent with one tool"));
@@ -1973,7 +1995,7 @@ fn a_command_help_lists_its_own_options_and_nothing_else() {
     for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
         assert!(run.contains(flag), "run help is missing {flag}");
     }
-    assert!(!run.contains("--all"), "run help borrowed a sessions flag");
+    assert!(!run.contains("--all "), "run help borrowed a sessions flag");
     assert!(!run.contains("--cmd"), "run help still offers --cmd");
 
     let session = help(HelpTopic::Session, Access::Human);
@@ -2629,6 +2651,14 @@ fn the_mcp_forms_refuse_what_they_cannot_read() {
             "--scope",
         ),
         (&["mcp", "login"][..], "mcp login needs a server name"),
+        (&["mcp", "logout"][..], "mcp logout needs a server name"),
+        (&["mcp", "logout", "a", "b"][..], "one server name"),
+        (&["mcp", "add-json"][..], "mcp add-json needs"),
+        (
+            &["mcp", "add-json", "a", "{}", "--scope", "global"][..],
+            "global is not a scope",
+        ),
+        (&["mcp", "add-json", "a", "{}", "--bogus"][..], "--bogus"),
         (&["mcp", "login", "a", "b"][..], "one server name"),
         (&["mcp", "approve"][..], "mcp approve needs a server name"),
         (&["mcp", "approve", "a", "b"][..], "one server name"),
@@ -2680,6 +2710,10 @@ fn every_mcp_help_topic_is_reachable() {
         (&["mcp", "rm", "--help"][..], HelpTopic::McpRm),
         (&["mcp", "remove", "-h"][..], HelpTopic::McpRm),
         (&["mcp", "login", "--help"][..], HelpTopic::McpLogin),
+        (&["mcp", "logout", "--help"][..], HelpTopic::McpLogout),
+        (&["mcp", "add-json", "--help"][..], HelpTopic::McpAddJson),
+        (&["help", "mcp", "logout"][..], HelpTopic::McpLogout),
+        (&["help", "mcp", "add-json"][..], HelpTopic::McpAddJson),
         (&["help", "mcp"][..], HelpTopic::Mcp),
         (&["help", "mcp", "ls"][..], HelpTopic::McpLs),
         (&["help", "mcp", "list"][..], HelpTopic::McpLs),
@@ -2713,6 +2747,8 @@ fn the_index_lists_mcp_and_each_mcp_page_says_what_it_takes() {
         (HelpTopic::McpAdd, "Usage: servo mcp add <name>"),
         (HelpTopic::McpRm, "Usage: servo mcp rm <name> [options]"),
         (HelpTopic::McpLogin, "Usage: servo mcp login <name>"),
+        (HelpTopic::McpLogout, "Usage: servo mcp logout <name>"),
+        (HelpTopic::McpAddJson, "Usage: servo mcp add-json [<name>]"),
         (HelpTopic::McpApprove, "Usage: servo mcp approve <name>"),
     ] {
         let text = help(topic, Access::Human);
@@ -2779,6 +2815,10 @@ fn an_agent_bash_call_cannot_change_approve_or_log_in_to_a_server_or_read_about_
         &["mcp", "rm", "x"][..],
         &["mcp", "remove", "x", "--scope", "project"][..],
         &["mcp", "login", "x"][..],
+        &["mcp", "logout", "x"][..],
+        &["mcp", "add-json", "x", "{}"][..],
+        &["mcp", "logout", "--help"][..],
+        &["help", "mcp", "add-json"][..],
         &["mcp", "approve", "x"][..],
         &["mcp", "add", "--help"][..],
         &["mcp", "rm", "--help"][..],
@@ -2820,13 +2860,27 @@ fn an_agent_bash_call_does_not_see_how_to_change_approve_or_log_in_in_help() {
     let mcp = help(HelpTopic::Mcp, Access::AgentBash);
     assert!(mcp.contains("ls [options]"), "{mcp}");
     assert!(mcp.contains("tools <name>"), "{mcp}");
-    for hidden in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
+    for hidden in [
+        "add <name>",
+        "add-json",
+        "rm <name>",
+        "login <name>",
+        "logout <name>",
+        "approve <name>",
+    ] {
         assert!(!mcp.contains(hidden), "{hidden} shown: {mcp}");
     }
     assert!(mcp.ends_with('\n'), "{mcp:?}");
 
     let human = help(HelpTopic::Mcp, Access::Human);
-    for shown in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
+    for shown in [
+        "add <name>",
+        "add-json",
+        "rm <name>",
+        "login <name>",
+        "logout <name>",
+        "approve <name>",
+    ] {
         assert!(human.contains(shown), "{shown} missing: {human}");
     }
     assert!(
@@ -2853,8 +2907,10 @@ fn the_mcp_help_pages_read_as_written() {
         ("mcp ls", HelpTopic::McpLs, Access::Human),
         ("mcp tools", HelpTopic::McpTools, Access::Human),
         ("mcp add", HelpTopic::McpAdd, Access::Human),
+        ("mcp add-json", HelpTopic::McpAddJson, Access::Human),
         ("mcp rm", HelpTopic::McpRm, Access::Human),
         ("mcp login", HelpTopic::McpLogin, Access::Human),
+        ("mcp logout", HelpTopic::McpLogout, Access::Human),
         ("mcp approve", HelpTopic::McpApprove, Access::Human),
     ] {
         pages.push_str(&format!("=== {name} ===\n{}\n", help(topic, access)));
@@ -3267,7 +3323,7 @@ fn a_run_can_be_named_and_left_to_itself() {
         ),
         (&["--name", " "], "at least one character"),
         (&["--name", "a\nb"], "control character"),
-        (&["--name"], "takes a name"),
+        (&["--name"], "takes a title"),
         (&["--name", "x", "--name", "y"], "one name"),
     ] {
         let fail = parse_args(&[&["run", "fix it"], argv].concat()).unwrap_err();
@@ -3331,4 +3387,260 @@ fn wait_takes_a_session_a_limit_and_how_to_say_it() {
         let fail = parse_args(&["session", "wait", "01AB", &time]).unwrap_err();
         assert!(fail.to_string().contains("at least 1"), "{time}: {fail:?}");
     }
+}
+
+#[test]
+fn a_run_reads_the_further_start_options() {
+    let run = run_of;
+    let args = run(&[
+        "run",
+        "--read-only",
+        "--simple",
+        "--trust",
+        "--allow",
+        "git  push",
+        "--allow=npm test",
+        "--deny",
+        "rm *",
+        "do it",
+    ]);
+    assert!(args.read_only && args.simple && args.trust);
+    assert_eq!(args.allow, ["git push", "npm test"]);
+    assert_eq!(args.deny, ["rm *"]);
+
+    let args = run(&["run", "--worktree=fix", "--base", "origin/main", "do it"]);
+    assert_eq!(args.worktree, WorktreeChoice::New(Some("fix".to_owned())));
+    assert_eq!(args.base.as_deref(), Some("origin/main"));
+
+    assert!(run(&["run", "-r", "01ABC", "--fork", "do it"]).fork);
+}
+
+#[test]
+fn the_terminal_reads_the_further_start_options() {
+    let started = terminal_of(&[
+        "--agent",
+        "reviewer",
+        "--attach",
+        "shot.png",
+        "--attach=spec.pdf",
+        "--name",
+        "Login page",
+        "--read-only",
+        "--simple",
+    ]);
+    assert_eq!(
+        started,
+        TerminalArgs {
+            agent: Some("reviewer".to_owned()),
+            attach: vec!["shot.png".into(), "spec.pdf".into()],
+            name: Some("Login page".to_owned()),
+            read_only: true,
+            simple: true,
+            ..TerminalArgs::default()
+        }
+    );
+    for argv in [
+        &["-r", "01ABC", "--fork", "--read-only"][..],
+        &["session", "resume", "--fork", "--read-only", "01ABC"][..],
+    ] {
+        let resumed = terminal_of(argv);
+        assert_eq!(resumed.resume, reopened("01ABC"), "{argv:?}");
+        assert!(resumed.fork && resumed.read_only, "{argv:?}");
+    }
+}
+
+#[test]
+fn start_options_that_do_not_fit_together_are_refused_with_what_to_type() {
+    for (argv, why, hint) in [
+        (&["run", "--fork", "go"][..], "--fork needs --resume", "-r"),
+        (&["--fork"][..], "--fork needs --resume", "-r"),
+        (
+            &["run", "--base", "main", "go"][..],
+            "--base needs --worktree",
+            "--worktree --base",
+        ),
+        (
+            &["--base", "main"][..],
+            "--base needs --worktree",
+            "--worktree --base",
+        ),
+        (
+            &["--worktree", "--base", "main", "--base", "dev"][..],
+            "one commit",
+            "only once",
+        ),
+        (
+            &["--worktree", "--base", ""][..],
+            "--base takes a commit",
+            "origin/main",
+        ),
+        (
+            &["run", "--read-only", "--worktree", "go"][..],
+            "--read-only cannot be used with --worktree",
+            "drop one",
+        ),
+        (
+            &["--read-only", "--worktree"][..],
+            "--read-only cannot be used with --worktree",
+            "drop one",
+        ),
+        (
+            &["-r", "01ABC", "--name", "Login"][..],
+            "--name cannot be used with --resume",
+            "servo session rename",
+        ),
+        (
+            &["session", "resume", "01ABC", "--name", "Login"][..],
+            "--name cannot be used with --resume",
+            "servo session rename",
+        ),
+        (&["--name", " "][..], "", "one line"),
+        (&["--name", "a", "--name", "b"][..], "one name", "only once"),
+        (
+            &["--name", "Login", "run", "go"][..],
+            "--name",
+            "servo session rename",
+        ),
+        (
+            &["--agent", "a", "--agent", "b"][..],
+            "one agent",
+            "only once",
+        ),
+        (&["--attach"][..], "--attach takes a file", "shot.png"),
+        (
+            &["run", "--allow", "git push", "--deny", "git  push", "go"][..],
+            "both --allow and --deny",
+            "one of them",
+        ),
+        (
+            &["run", "--allow", " ", "go"][..],
+            "not a command",
+            "git push",
+        ),
+        (&["run", "--deny"][..], "--deny takes a command", "git push"),
+    ] {
+        let refused = parse_args(argv).expect_err("refused");
+        assert!(refused.problem.contains(why), "{argv:?}: {refused:?}");
+        assert!(refused.hint.contains(hint), "{argv:?}: {refused:?}");
+    }
+}
+
+/// What only plain `servo` takes is not silently dropped in front of a command.
+#[test]
+fn a_terminal_start_option_in_front_of_a_command_is_refused() {
+    for argv in [
+        &["--agent", "a", "run", "go"][..],
+        &["--attach", "a.png", "run", "go"][..],
+        &["--read-only", "run", "go"][..],
+        &["--simple", "run", "go"][..],
+        &["--fork", "session", "resume"][..],
+        &["--base", "main", "run", "go"][..],
+    ] {
+        parse_args(argv).expect_err(&format!("{argv:?}"));
+    }
+}
+
+#[test]
+fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
+    let denied = |argv: &[&str]| {
+        let raw = argv.iter().map(OsString::from);
+        Access::AgentBash.denied(&parse_invocation(raw).unwrap())
+    };
+    for (flag, argv) in [
+        ("--simple", &["run", "--simple", "go"][..]),
+        ("--trust", &["run", "--trust", "go"][..]),
+        ("--allow", &["run", "--allow", "git push", "go"][..]),
+    ] {
+        let failure = denied(argv).expect("refused").to_string();
+        assert!(
+            failure.contains(&format!("{flag} is not available from a bash tool call")),
+            "{failure}"
+        );
+        assert!(!help(HelpTopic::Run, Access::AgentBash).contains(&format!("      {flag}")));
+        assert!(help(HelpTopic::Run, Access::Human).contains(&format!("      {flag}")));
+    }
+    for argv in [
+        &["run", "--deny", "git push", "go"][..],
+        &["run", "--read-only", "go"][..],
+        &["run", "-r", "01ABC", "--fork", "go"][..],
+    ] {
+        assert_eq!(denied(argv).map(|fail| fail.to_string()), None, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_session_listing_takes_a_limit_of_at_least_one() {
+    let limited = Command::Session(SessionArgs::Ls {
+        all: false,
+        running: false,
+        json: false,
+        limit: Some(3),
+    });
+    for argv in [
+        &["session", "ls", "--limit", "3"][..],
+        &["session", "ls", "--limit=3"],
+        &["session", "--limit", "3"],
+        &["session", "--limit=3"],
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), limited, "{argv:?}");
+    }
+    for argv in [
+        &["session", "ls", "--limit", "0"][..],
+        &["session", "ls", "--limit=-1"],
+        &["session", "ls", "--limit", "few"],
+        &["session", "ls", "--limit"],
+        &["session", "--limit", "1", "--limit", "2"],
+    ] {
+        let error = parse_args(argv).expect_err(&format!("{argv:?} is refused"));
+        assert!(error.problem.contains("--limit"), "{argv:?}: {error}");
+        assert!(!error.hint.is_empty(), "{argv:?}");
+    }
+}
+
+#[test]
+fn mcp_add_json_takes_the_json_last_and_a_name_before_it() {
+    let added = |name: Option<&str>, json: &str, scope| {
+        Command::Mcp(McpArgs::AddJson {
+            name: name.map(str::to_owned),
+            json: json.to_owned(),
+            scope,
+        })
+    };
+    assert_eq!(
+        parse_args(&["mcp", "add-json", "{}"]).unwrap(),
+        added(None, "{}", ConfigScope::User)
+    );
+    assert_eq!(
+        parse_args(&["mcp", "add-json", "github", "-", "--scope", "project"]).unwrap(),
+        added(Some("github"), "-", ConfigScope::Project)
+    );
+    // An unquoted object reaches the program as several words.
+    let split = parse_args(&["mcp", "add-json", "a", "{", "}"]).unwrap_err();
+    assert!(split.hint.contains("quote the JSON"), "{split}");
+}
+
+#[test]
+fn resolved_is_for_reading_config_and_not_for_changing_it() {
+    let list = |json| {
+        config(ConfigArgs::List {
+            json,
+            resolved: true,
+        })
+    };
+    assert_eq!(parse_args(&["config", "--resolved"]).unwrap(), list(false));
+    assert_eq!(
+        parse_args(&["config", "ls", "--json", "--resolved"]).unwrap(),
+        list(true)
+    );
+    let get = config(ConfigArgs::Get {
+        key: "model".to_owned(),
+        resolved: true,
+    });
+    for argv in [
+        ["config", "get", "--resolved", "model"],
+        ["config", "get", "model", "--resolved"],
+    ] {
+        assert_eq!(parse_args(&argv).unwrap(), get, "{argv:?}");
+    }
+    assert!(parse_args(&["config", "unset", "model", "--resolved"]).is_err());
 }

@@ -41,6 +41,18 @@ version number.
 `servo docs` lists the manual built into the version you installed, and
 `servo docs <page>` prints one page. It needs no network.
 
+## Complete commands with Tab
+
+For zsh, add this line to `~/.zshrc` and open a new terminal:
+
+```sh
+eval "$(servo completions zsh)"
+```
+
+Tab then completes commands, flags, and names such as your sessions. The
+[completions reference](/reference/commands/completions/) has the lines for bash
+and fish.
+
 ## If `servo` is not found
 
 Cargo installs binaries into `~/.cargo/bin`. If your shell cannot find `servo`,

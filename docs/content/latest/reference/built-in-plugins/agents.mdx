@@ -201,7 +201,8 @@ starts is read-only too.
 
 The sandbox enforces this, which the `macos` executor can and `none` cannot. Where it
 cannot be enforced the start is refused, unless `agents.allow_unenforced_read_only`
-is `true`. The agent is then only told not to write, and lists mark it
+is `true` or the session that starts the agent is
+[read-only itself](/reference/commands/run/#keep-a-run-from-writing). The agent is then only told not to write, and lists mark it
 `read-only (not enforced)`.
 
 Servo's own commands run outside the sandbox, so a read-only agent is offered only

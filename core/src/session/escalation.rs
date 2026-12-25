@@ -146,6 +146,8 @@ pub(super) struct Watch<'a> {
     pub(super) cancel: &'a CancellationToken,
     pub(super) live: &'a dyn OutputTap,
     pub(super) clock: Option<&'a CallClock>,
+    /// The name of the shell it runs in, when it has one.
+    pub(super) named: Option<&'a str>,
 }
 
 /// What became of a refused command.
@@ -171,7 +173,7 @@ impl Session {
         mut outcome: Outcome,
         watch: Watch<'_>,
     ) -> Option<Escalated> {
-        let around = self.surroundings(call.dir);
+        let around = self.surroundings(call.dir, watch.named.zip(call.named));
         let call_id = CallId::from(call.call_id);
         let mut approved = approved.to_vec();
         let mut said: Vec<String> = Vec::new();

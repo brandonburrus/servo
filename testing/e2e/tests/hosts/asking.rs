@@ -4,6 +4,7 @@ use servo_agent_core::host::HostState;
 
 use super::commands::DOWN;
 use super::terminal::Terminal;
+use super::waiting::Waiting;
 use super::*;
 
 /// A terminal whose session asks whether it may run `command`.
@@ -77,10 +78,15 @@ fn a_detached_run_asks_whoever_comes_as_long_as_it_was_told_to() {
     let home = Home::new();
     let config = r#"{"session": {"on_ask_detached": "refuse"}}"#;
     std::fs::write(home.servo().join("config.json"), config).expect("a config");
+    // Somebody waits for each run before it asks.
+    let later = |command| Reply {
+        delay_ms: 1_000,
+        ..calls(command)
+    };
     let replies = vec![
-        calls("touch never"),
+        later("touch never"),
         says("I went on without you."),
-        calls("touch once"),
+        later("touch once"),
         says("It is done."),
     ];
     let mock = Mock::start(replies);
@@ -96,13 +102,17 @@ fn a_detached_run_asks_whoever_comes_as_long_as_it_was_told_to() {
     home.stop_all();
 
     let waits = run(&["--on-ask", "wait"]);
+    let mut told = Waiting::start(&home, &mock, &waits, &[]);
+    told.hears(&format!("Needs you: permission (session {waits})"));
     eventually("it asks", || needs_you(&home));
     let mut terminal = Terminal::open(home.path(), &mock, &["session", "resume", &waits]);
     terminal.wait_for("Command: touch once");
     terminal.press_until(DOWN, "\u{203a} Once");
     terminal.press_until_gone("\r", "Run this command?");
     terminal.wait_for("It is done.");
-    assert_eq!(answer(&waits), "It is done.\n");
+    let (code, said, heard) = told.end();
+    assert_eq!((code, said.as_str()), (Some(0), "It is done.\n"), "{heard}");
+    assert_eq!(heard.matches("Needs you").count(), 1, "{heard}");
     assert!(home.path().join("once").exists() && !home.path().join("never").exists());
     drop(terminal);
     home.stop_all();

@@ -103,7 +103,7 @@ impl Attended<'_> {
             .into_iter()
             .flat_map(|refused| refused.lines)
         {
-            app.recall(&returned.line.draft.text);
+            app.recall(&returned.line.draft.words());
         }
     }
 }

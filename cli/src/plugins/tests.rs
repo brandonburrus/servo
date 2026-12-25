@@ -76,6 +76,13 @@ fn the_build_links_the_agents_plugin() {
     );
 }
 
+/// Voice input is linked like the other shipped plugins, so `/voice` exists in every
+/// build and `servo plugin` can switch it off.
+#[test]
+fn the_build_links_the_voice_plugin() {
+    assert!(ids().contains(&servo_agent_plugin_voice::ID), "{:?}", ids());
+}
+
 /// The side-question plugin is linked like the other shipped plugins, so
 /// `/btw` exists in every build and `servo plugin` can switch it off.
 #[test]
@@ -96,8 +103,8 @@ fn the_build_links_the_commands_plugin_after_the_terminal() {
     assert_eq!(ids[commands - 1], "tui", "{ids:?}");
 }
 
-/// What the terminal registers is its own: every command it brings is for the surface,
-/// and every other command in the build is for the session.
+/// What the terminal registers is its own, and so is what needs its microphone. Every other
+/// command in the build is for the session.
 #[test]
 fn only_the_terminals_own_commands_are_for_the_surface() {
     let tui = surface("tui", &loaded(&PluginSettings::default())).expect("the surface starts");
@@ -111,6 +118,7 @@ fn only_the_terminals_own_commands_are_for_the_surface() {
     assert_eq!(
         named(true),
         [
+            "voice",
             "new",
             "resume",
             "copy",
@@ -267,6 +275,7 @@ fn the_table_says_which_column_is_empty() {
             "SLASH",
             "ADORNMENTS",
             "STATUSES",
+            "DICTATION",
             "FRONTENDS",
             "STORES",
             "REDACTORS",
@@ -763,4 +772,42 @@ fn a_toggle_does_not_load_a_project_that_changed_after_it_was_checked() {
             assert_eq!(toggled.btw, Some(written), "the check had passed");
         },
     );
+}
+
+/// The plugins a `--simple` start turns off when `needed` are asked for.
+fn off_when_simple(needed: &[&str]) -> Vec<String> {
+    super::simple(needed)
+        .into_iter()
+        .map(|item| {
+            assert_eq!(item.key[1..], ["disabled"]);
+            assert_eq!(item.value, serde_json::Value::Bool(true));
+            item.key[0].clone()
+        })
+        .collect()
+}
+
+#[test]
+fn a_simple_start_keeps_the_rules_the_provider_and_what_is_needed() {
+    let off = off_when_simple(&[]);
+    let kept: Vec<_> = ids()
+        .into_iter()
+        .filter(|id| !off.iter().any(|off| off == id))
+        .collect();
+    for id in super::SIMPLE {
+        assert!(kept.contains(&id), "{id} stays on");
+    }
+    for id in ["hooks", "mcp", "skills", "agents", "worktree", "jobs"] {
+        assert!(!kept.contains(&id), "{id} is off");
+    }
+    for id in &kept {
+        let builtin = builtins()
+            .into_iter()
+            .find(|plugin| plugin.manifest().id == *id)
+            .expect("a plugin of the build");
+        assert!(
+            super::SIMPLE.contains(id) || super::registers_provider(builtin.as_ref(), id),
+            "{id} is on and is neither listed nor a provider's"
+        );
+    }
+    assert!(!off_when_simple(&["worktree"]).contains(&"worktree".to_owned()));
 }

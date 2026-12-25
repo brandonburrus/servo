@@ -88,3 +88,21 @@ fn a_line_that_opens_like_a_command_names_no_file() {
     };
     assert_eq!(words(&draft, names(&draft, &candidates())), ["/okf"]);
 }
+
+/// The session is sent the words of a line, so that is where the names have to be.
+#[test]
+fn names_are_placed_in_the_words_that_are_sent() {
+    let file = |name: &str| servo_agent_sdk::Attachment::new(name, name.as_bytes().to_vec());
+    let mut input = crate::input::Input::default();
+    input.insert("é @a.txt ");
+    input.attach(file("b"));
+    input.insert("with /okf @");
+    input.attach(file("c"));
+    input.insert("and @d.txt");
+    let draft = input.draft();
+    let sent = draft.words();
+    assert_eq!(sent, "é @a.txt with /okf @and @d.txt");
+    let found = names(&draft, &candidates());
+    let named: Vec<&str> = found.into_iter().map(|name| &sent[name]).collect();
+    assert_eq!(named, ["@a.txt", "/okf", "@d.txt"]);
+}

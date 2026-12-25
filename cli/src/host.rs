@@ -34,18 +34,19 @@ use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Input, OpenOptions, Opened, OwnerNeed, SessionHandle,
-    SessionSurfaces as _, Sessions as _, SlashCommandEntry, StatusContribution,
+    SessionSurfaces as _, Sessions as _, StatusContribution,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::args::{Access, Fail, Resume};
-use crate::assemble::{self, OpenError, StartPermissions};
+use crate::assemble::{self, First, OpenError, StartPermissions};
 use crate::manager::{Manager, Unopened};
 use crate::sessions;
 use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
+pub(crate) use hosted::Own;
 use keep::{Beside, Kept};
 use moving::{Mover, Next};
 pub(crate) use notify::by_name as notify_by_name;
@@ -119,16 +120,13 @@ pub(crate) fn in_use() -> bool {
     HOSTS.load(Ordering::Relaxed)
 }
 
-/// What opens the sessions of a terminal whose build has `commands`, unless `manager` does
-/// that itself.
-pub(crate) fn hosted(
-    manager: &Arc<Manager>,
-    commands: Vec<Arc<SlashCommandEntry>>,
-) -> Result<Option<Arc<Hosted>>, Fail> {
+/// What opens the sessions of a terminal that has something of its `own`, unless `manager`
+/// does that itself.
+pub(crate) fn hosted(manager: &Arc<Manager>, own: Own) -> Result<Option<Arc<Hosted>>, Fail> {
     if !in_use() {
         return Ok(None);
     }
-    let hosted = Hosted::new(Arc::clone(manager), hosts()?, commands);
+    let hosted = Hosted::new(Arc::clone(manager), hosts()?, own);
     Ok(Some(Arc::new(hosted)))
 }
 
@@ -242,17 +240,27 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
 /// Open the session `start` asks for, with the task it has for it, or `None` when another
 /// process has it.
 async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input>)>, Fail> {
-    let mut manager = Manager::new(start.project, start.overrides)
-        .permitting(StartPermissions {
-            mode: start.permissions,
-            ..StartPermissions::default()
+    let run = start.run.as_ref();
+    let mut manager = Manager::new(start.project, start.given)
+        .starting_with(First {
+            permissions: StartPermissions {
+                mode: start.permissions,
+                ..StartPermissions::default()
+            },
+            read_only: start.read_only,
+            name: start.name,
+            base: start.base,
+            agent: start.agent,
+            run_as: run.and_then(|run| run.run_as.clone()).map(Arc::new),
+            run: run.map(|run| run.terms.clone()),
         })
         .after_walk(start.walk);
     let mut as_asked = OpenOptions::interactive();
     as_asked.effort = start.effort;
     let mut task = None;
-    if let Some(run) = &start.run {
-        manager = run.opened_by(manager);
+    if let Some(run) = run {
+        // There is a task already, so what it changes can go to a worktree at once.
+        manager = manager.placing_at_once();
         as_asked = run.options(as_asked)?;
         task = Some(run.input(&as_asked));
     }

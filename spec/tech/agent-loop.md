@@ -159,8 +159,7 @@ on interrupt (Ctrl-C / SessionHandle::interrupt):
 ## Bash tool
 
 The only tool the model sees ([ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md)).
-The target schema below includes `shell`; the current schema omits it until
-[named shells](named-shells.md) ship.
+`shell` names a [named shell](named-shells.md).
 
 ```json
 {
@@ -191,17 +190,13 @@ The bash tool's mechanics — one fresh process per call, `timeout`, truncation 
 
 `dir` is a bet to measure, not a settled feature: it costs about 57 tokens of schema and one more way to name a path the model can get wrong. The first benchmark run records how often it is used on tasks that need a second directory, and whether dropping it changes the pass rate. If a `cd` in the command or a plain absolute path does the same job, `dir` is deleted before the tool surface is frozen.
 
-`shell` is planned (`F34`). Until named shells ship, the tool schema omits it: a parameter that always errors would teach the model something false.
-
 **Semantics**
-
-Rows marked planned describe [named shells](named-shells.md) (`F34`) rather than current behavior.
 
 | Concern | Behavior |
 |---|---|
 | Fresh call (no `shell`) | `bash -c <command>` in a new process group. The cwd is the session's workspace root, unless `dir` names another one. stdin is `/dev/null`. stdout and stderr are merged into one pipe. |
-| Named call (`shell: "x"`) (planned) | A fresh `bash` that starts with the folder and exported variables the last command in `x` left, and reports its own when it exits. The result header gives the shell and its folder. |
-| Shells per session (planned) | At most 8, kept in memory. A ninth replaces the one used longest ago. |
+| Named call (`shell: "x"`) | A fresh `bash` that starts with the folder and exported variables the last command in `x` left, and reports its own when it exits ([named shells](named-shells.md)). The result header gives the shell and its folder. |
+| Shells per session | At most 8, kept in memory. A ninth replaces the one used longest ago. |
 | Timeout | `timeout` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. |
 | `dir` | Resolved once, before spawn: a value starting with `/` is used as given, `~` and `~/…` expand to the user's home directory, anything else is joined onto the session cwd, and `~user` is left literal. Expansion makes the result depend on `$HOME`, which is acceptable because `tool.finished.cwd` records the path that was actually used. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. |
 | Detached children | A call completes when the `bash` process exits. It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
@@ -210,15 +205,15 @@ Rows marked planned describe [named shells](named-shells.md) (`F34`) rather than
 | Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: $SESSION/outputs/bash-<n>.txt]`. The full output is streamed next to the log as `outputs/bash-<n>.txt`, counted from 1 and never reusing a number, so a result's file keeps holding what that result saw; it saves at most `bash.max_output_bytes` (64 MiB by default), after which bytes are still counted for the result but not written, and the marker adds `; full output save capped at <bytes> bytes` after the path. A spill that fails while running or finishing removes its partial files and reports `full output could not be saved: <error>` instead; the marker names it through `$SESSION`, which the same shell expands, so the model reads the file back by copying the marker into its next call. The counts in the marker are the command's own totals, not what survived the limit. When the full output cannot be stored, the same marker carries the reason instead of a path (`[… N lines / M bytes omitted; full output could not be saved: <error>]`, or the same suffix on `[binary output, N bytes…]`): the command still ran and still exits as it did, and the model is told the full text is gone rather than being pointed at a file that is not there. |
 | Environment | The user's environment, minus every variable named by a provider `api_key_env`, minus the resolved endpoint's effective key variable (`api_key_env` or `SERVO_API_KEY_ENV`), and minus `bash.env_strip`. A variable withheld once stays withheld: a `/reload` onto a config that names another one, and any child spawned afterwards, still keep the old name out, because the process environment still holds it. Plus `SESSION` (the session's directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1`, `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`. The session `bin/` directory is prepended to `PATH`. `SESSION` and `SERVO_BASH=1` are set after the strip, so a result that names a file through `SESSION` cannot point at a variable the command is not given and configuration cannot remove the marker the CLI reads. `SERVO_BASH=1` marks the command as one the agent spawned, so the CLI hides and refuses interfaces meant for a person and sensitive commands such as `servo secret` and `servo plugin enable|disable`; it is an implicit guardrail, not containment, because a command can unset it before running `servo`. Tool output, live `tool.output` and `shell.output` streams, spilled output files, user input, model requests, prompts before storage/hashing, replies before persistence/display, tool metadata/errors, and child spawn specs pass the host redaction boundary using the contributed `Redactor` and `SecretStore`, in addition to the `secrets` plugin's hooks. While that boundary is active, streamed reply text and reasoning are released incrementally through the redactor's safe-prefix boundary so a secret split across chunks cannot be shown; live command output is redacted with the same hold-back, tool-call id and name metadata is streamed as it arrives while argument fragments are buffered until the attempt ends and emitted redacted, and recorded tool arguments and command invocations are redacted without changing what a command runs. The store and redactor are both contributions of that plugin, so disabling it leaves the boundary inert, except in a session that already had the redactor, which keeps it across a `/reload`. |
 | Several calls in one reply | Run sequentially in the order given. If one fails, the rest still run. |
-| Result format | First line `exit=<code>[ signal=<sig>][ timeout] <duration>`, then the output. The planned named-shell header adds `[ shell=<name> cwd=<path>]`. |
+| Result format | First line `exit=<code>[ signal=<sig>][ timeout] <duration>`, then the output. A named shell adds `shell=<name>[ (<notes>)] cwd=<path>` to that line, where the notes say `new`, `replaced <name>`, or `state not saved: <why>`. |
 
 These rows are two jobs, deliberately. The shell manager owns everything about a
 single call — spawn, the clamp, the process-group kill, the drain, decoding,
 truncation, the header — so no executor can change how a command looks to the model.
 The session supplies what a call inherits: `SESSION`, `SERVO_SESSION_ID`,
 `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1` (not for a command a person runs), the
-`bin/` entry on `PATH`, and the `outputs/` directory the truncation marker points at. The `shell` parameter and its `shell=` and
-`cwd=` result fields are part of the planned named-shell contract (`F34`).
+`bin/` entry on `PATH`, and the `outputs/` directory the truncation marker points at. The session also
+holds what each named shell left, and its `shell=` and `cwd=` result fields.
 
 ## Commands and progressive disclosure
 
@@ -270,7 +265,7 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction is a deliberate bet: how the model behaves is a benchmark question, not a wording question, and the top line is the cheapest thing to tune later.
 - Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The architecture sits beside the operating system on one line, as `macos (aarch64)`. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path cannot push the base contribution past its token budget or raise a startup base-budget warning.
 - The prompt names nothing that changes by itself and nothing the model can ask for: no date, which `date` prints, and no shell, which the tool's name already says. A session resumed on a later day renders the same bytes, so it keeps the provider's prompt cache ([ADR-0076](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)).
-- The `shell` clause appears in the tool description once named shells ship. Until then the tool schema has no `shell` field, so no prompt or description names a parameter that would silently do nothing.
+- The tool description, not the prompt, says what a named shell keeps.
 - The index section is omitted entirely when no command is visible to the model, its introduction included. An owner-capable session lists the core `ask-user` command; a headless or child session has no owner and omits it. A command's `Command::requires_owner` filters commands from the prompt index, `PATH` shims, and dispatcher catalog together.
 - `inspect --system-prompt --json` reports those contributions by tag, and lists the same command index as `commands[]`, which is what a test reads to check that a plugin's command reached the model.
 

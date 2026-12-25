@@ -149,6 +149,7 @@ fn tool_finished(
     EventPayload::ToolFinished {
         call_id: CallId::from("call_1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(10, String::new())
             .with_exit_code(exit_code)

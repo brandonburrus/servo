@@ -555,6 +555,7 @@ impl<'a> Observation<'a> {
                 call_id,
                 shell_reset,
                 outcome,
+                shell,
                 ..
             } => new("tool.finished", exit_level(outcome.is_error()))
                 .both("call_id", "tool.call.id", call_id.as_str())
@@ -566,7 +567,13 @@ impl<'a> Observation<'a> {
                 .both("signal", "tool.signal", outcome.signal.map(i64::from))
                 .both("timed_out", "servo.timed_out", outcome.timed_out)
                 .both("interrupted", "servo.interrupted", outcome.interrupted)
+                .both("shell", "servo.shell", shell.shell.as_deref())
                 .both("shell_reset", "servo.shell_reset", *shell_reset)
+                .both(
+                    "shell_unsaved",
+                    "servo.shell_unsaved",
+                    shell.shell_unsaved.as_deref(),
+                )
                 .both("duration_ms", "servo.duration_ms", outcome.duration_ms)
                 .both("output_bytes", "servo.output_bytes", outcome.output_bytes)
                 .both("output_lines", "servo.output_lines", outcome.output_lines)
@@ -711,10 +718,12 @@ impl<'a> Observation<'a> {
                 unreadable,
                 rerun,
                 agent,
+                shell,
             } => new("permission.requested", LogLevel::Info)
                 .log("permission_id", permission_id.as_str())
                 .log("call_id", call_id.as_ref().map(CallId::as_str))
                 .log("agent", agent.as_ref().map(|agent| agent.id.as_str()))
+                .log("shell", shell.as_ref().map(|shell| shell.name.as_str()))
                 .log("items", items.len() as u64)
                 .log("unreadable", unreadable.is_some().then_some(true))
                 .log("rerun", rerun.then_some(true))

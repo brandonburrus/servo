@@ -9,6 +9,7 @@
 
 #![cfg(unix)]
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -313,6 +314,38 @@ fn an_add_that_cannot_make_a_valid_entry_is_refused_and_writes_nothing() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["name"], longest.as_str());
     assert_eq!(rows[0]["status"], "ready", "{rows:?}");
+}
+
+/// The block a server's documentation shows, piped in, makes a server that starts.
+#[test]
+fn a_server_is_added_from_the_json_its_documentation_shows() {
+    let install = Install::new();
+    let documented = json!({ "mcpServers": { "fixture": { "command": fixture_server() } } });
+    let mut child = harness::command(&install.project, &install.mock.base_url())
+        .env("HOME", &install.home)
+        .env("SERVO_HOME", &install.home)
+        .args(["mcp", "add-json", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("servo runs");
+    let mut stdin = child.stdin.take().expect("a pipe");
+    stdin
+        .write_all(documented.to_string().as_bytes())
+        .expect("the JSON is read");
+    drop(stdin);
+    let added = child.wait_with_output().expect("servo ends");
+    assert_eq!(added.status.code(), Some(0), "{added:?}");
+
+    let rows = listing(&install.servo(&install.project, &["mcp", "ls", "--json"]));
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["name"], "fixture");
+    assert_eq!(rows[0]["status"], "ready", "{rows:?}");
+
+    let logout = install.servo(&install.project, &["mcp", "logout", "fixture"]);
+    assert_eq!(logout.code, Some(0), "{logout:?}");
+    assert_eq!(logout.stdout, "fixture has no stored login\n");
 }
 
 /// A login is for a remote server: a stdio server has none, and a name nothing

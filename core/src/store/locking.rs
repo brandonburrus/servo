@@ -107,6 +107,16 @@ impl LockedDir {
         &self.dir
     }
 
+    /// The directory the session works in, when its index can say so before
+    /// [`into_session`](Self::into_session) has read or rebuilt it.
+    #[must_use]
+    pub fn cwd(&self) -> Option<String> {
+        read_meta(&self.dir)
+            .ok()
+            .filter(|meta| meta.id == self.id)
+            .map(|meta| meta.cwd)
+    }
+
     /// Whether the session belongs to a run that is not saved.
     #[must_use]
     pub fn is_unsaved(&self) -> bool {

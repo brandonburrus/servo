@@ -109,7 +109,7 @@ impl fmt::Display for TrustError {
 impl std::error::Error for TrustError {}
 
 /// A canonical, UTF-8 project root used as the trust identity.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ProjectRoot(PathBuf);
 
 impl ProjectRoot {
@@ -207,7 +207,7 @@ impl ProjectApproval {
 }
 
 /// A project root and the digest of its trust-relevant content.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ProjectContent {
     root: ProjectRoot,
     digest: Sha256Hex,
@@ -637,6 +637,8 @@ pub enum Standing {
     Granted,
     /// A linked worktree that takes the grant of its repository's main checkout.
     Inherited(ProjectRoot),
+    /// Trusted for this run alone, by a [`RunTrust`]. The store says nothing of it.
+    ForThisRun,
     /// Not trusted. The reason is set for a worktree of a checkout the person
     /// granted, which they would expect to carry over.
     Untrusted(Option<String>),
@@ -646,6 +648,52 @@ impl Standing {
     /// Whether the project is trusted, by its own grant or an inherited one.
     pub fn is_trusted(&self) -> bool {
         !matches!(self, Self::Untrusted(_))
+    }
+}
+
+/// A project's content that is trusted for one run and the agents it starts, with
+/// nothing of it in the store.
+///
+/// It is the content as it was when the run started, so a project that changes while the
+/// run goes on is not trusted by it any more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "ProjectContent", into = "ProjectContent")]
+pub struct RunTrust(Arc<ProjectContent>);
+
+impl From<ProjectContent> for RunTrust {
+    fn from(content: ProjectContent) -> Self {
+        Self::of(content)
+    }
+}
+
+impl From<RunTrust> for ProjectContent {
+    fn from(trust: RunTrust) -> Self {
+        Arc::unwrap_or_clone(trust.0)
+    }
+}
+
+impl RunTrust {
+    /// Trust `content` as it is.
+    #[must_use]
+    pub fn of(content: ProjectContent) -> Self {
+        Self(Arc::new(content))
+    }
+
+    /// The project it is about.
+    #[must_use]
+    pub fn root(&self) -> &ProjectRoot {
+        self.0.root()
+    }
+
+    /// Whether `content` is trusted by this: the same content in the same place, or a
+    /// worktree of that repository whose trust files are all among it.
+    #[must_use]
+    pub fn covers(&self, content: &ProjectContent) -> bool {
+        if content.root == self.0.root {
+            return content.digest == self.0.digest;
+        }
+        let main = |root: &ProjectRoot| main_checkout(&root.0).unwrap_or_else(|| root.0.clone());
+        main(&content.root) == main(&self.0.root) && difference(content, &self.0).is_none()
     }
 }
 
@@ -912,9 +960,18 @@ impl StoreState {
     /// Where `content` stands and what is approved for it, from one walk of the main
     /// checkout for both, or none when neither needs one: a grant of its own says where it
     /// stands, and when nothing is approved for another root there is nothing to inherit.
-    fn review(self, content: ProjectContent, walk: &ProjectWalk) -> TrustReview {
+    ///
+    /// What `run` covers is trusted whatever the store says. What was approved there still
+    /// counts, because each approval is for one exact definition.
+    fn review(
+        self,
+        content: ProjectContent,
+        walk: &ProjectWalk,
+        run: Option<&RunTrust>,
+    ) -> TrustReview {
         let root = &content.root.0;
         let granted = self.granted(&content);
+        let run = run.filter(|run| run.covers(&content));
         let mut walked = None;
         let inheritance = if granted && self.approvals.keys().all(|(other, _, _)| other == root) {
             Standing::Untrusted(None)
@@ -926,8 +983,16 @@ impl StoreState {
             Standing::Inherited(checkout) => Some(checkout.clone()),
             _ => None,
         };
-        let roots: Vec<ProjectRoot> = own.into_iter().chain(checkout).collect();
-        let standing = self.standing(&content, || inheritance);
+        let for_the_run = run.map(|run| [content.root.clone(), run.root().clone()]);
+        let roots: Vec<ProjectRoot> = own
+            .into_iter()
+            .chain(checkout)
+            .chain(for_the_run.into_iter().flatten())
+            .collect();
+        let standing = match self.standing(&content, || inheritance) {
+            Standing::Untrusted(_) if run.is_some() => Standing::ForThisRun,
+            standing => standing,
+        };
         let approvals = self
             .approvals
             .into_iter()
@@ -1028,16 +1093,18 @@ impl TrustStore {
     /// of the main checkout. A store that cannot be read is an error, as for
     /// [`status`](Self::status).
     pub fn review(&self, content: ProjectContent) -> Result<TrustReview, TrustError> {
-        self.review_from(content, &ProjectWalk::default())
+        self.review_for(content, &ProjectWalk::default(), None)
     }
 
-    /// [`review`](Self::review), with the main checkout looked at through `walk`.
-    pub(crate) fn review_from(
+    /// [`review`](Self::review), with the main checkout looked at through `walk`, for a run
+    /// that `run` trusts content for.
+    pub(crate) fn review_for(
         &self,
         content: ProjectContent,
         walk: &ProjectWalk,
+        run: Option<&RunTrust>,
     ) -> Result<TrustReview, TrustError> {
-        Ok(self.read_state()?.review(content, walk))
+        Ok(self.read_state()?.review(content, walk, run))
     }
 
     /// Whether this exact project content is trusted, by its own grant or an
@@ -1608,7 +1675,7 @@ impl From<&TrustReview> for ProjectTrust {
             trusted: review.is_trusted(),
             why: match &review.standing {
                 Standing::Untrusted(why) => why.clone(),
-                Standing::Granted | Standing::Inherited(_) => None,
+                Standing::Granted | Standing::Inherited(_) | Standing::ForThisRun => None,
             },
         }
     }

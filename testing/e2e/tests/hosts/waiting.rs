@@ -12,10 +12,10 @@ use super::terminal::Terminal;
 use super::*;
 
 /// A script that waits, and what it was told on standard error so far.
-struct Waiting(Child, BufReader<ChildStderr>, String);
+pub(super) struct Waiting(Child, BufReader<ChildStderr>, String);
 
 impl Waiting {
-    fn start(home: &Home, mock: &Mock, id: &str, args: &[&str]) -> Self {
+    pub(super) fn start(home: &Home, mock: &Mock, id: &str, args: &[&str]) -> Self {
         let mut child = harness::command_for("servo-fixture", home.path(), &mock.base_url())
             .env("FIXTURE_COPIES", "1")
             .args([&["session", "wait", id], args].concat())
@@ -28,7 +28,7 @@ impl Waiting {
     }
 
     /// Wait until it was told `text`.
-    fn hears(&mut self, text: &str) {
+    pub(super) fn hears(&mut self, text: &str) {
         while !self.2.contains(text) {
             let read = self.1.read_line(&mut self.2).expect("text");
             assert_ne!(read, 0, "it ended without {text}: {}", self.2);
@@ -36,7 +36,7 @@ impl Waiting {
     }
 
     /// Its exit code, its standard output, and all it was told.
-    fn end(mut self) -> (Option<i32>, String, String) {
+    pub(super) fn end(mut self) -> (Option<i32>, String, String) {
         self.1.read_to_string(&mut self.2).expect("text");
         let ended = self.0.wait_with_output().expect("it ends");
         let said = String::from_utf8(ended.stdout).expect("text");

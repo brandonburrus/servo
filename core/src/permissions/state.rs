@@ -34,15 +34,7 @@ impl Remembered {
     /// they are left out. The mode is kept: forking a `manual` session must not
     /// loosen it.
     pub(crate) fn from_events(events: &[Event]) -> Self {
-        let copied_through = events
-            .iter()
-            .find_map(|event| match &event.payload {
-                EventPayload::SessionCreated { forked_from, .. } => {
-                    Some(forked_from.as_ref().map_or(0, |from| from.seq))
-                }
-                _ => None,
-            })
-            .unwrap_or_default();
+        let copied_through = crate::session::copied_through(events);
         let mut remembered = Self::default();
         for event in events {
             let own = event.seq().is_some_and(|seq| seq > copied_through);
@@ -349,6 +341,8 @@ impl Permissions {
     }
 
     /// What a nested run started from here may do.
+    /// What a nested run is held to. Whether it may write to the project is the
+    /// session's to say, not its permissions'.
     pub(crate) fn inherited(&self, checkout: &Path) -> Inherited {
         let policy = self.policy();
         let owners = self.checkout().unwrap_or(checkout);
@@ -365,6 +359,7 @@ impl Permissions {
                 .collect(),
             answers: policy.answers.iter().map(Allowed::pattern).collect(),
             read_only_commands: policy.read_only_commands,
+            read_only: false,
             checkout: owners.to_path_buf(),
         }
         .read_from(checkout);

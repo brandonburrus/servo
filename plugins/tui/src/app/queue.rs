@@ -63,8 +63,12 @@ impl Conversation {
                 text: line,
                 marks,
                 files,
+                attachments,
                 ..
-            } => !marks.is_empty() && files.is_empty() && accepted(line, said),
+            } => {
+                let waits = files.is_empty() && attachments.is_empty();
+                !marks.is_empty() && waits && accepted(line, said)
+            }
             _ => false,
         };
         if let Some(at) = self.blocks.rposition(echo) {

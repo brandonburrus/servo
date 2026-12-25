@@ -34,6 +34,7 @@ fn a_question_records_the_line_and_what_raised_it() {
             unreadable: None,
             rerun: false,
             agent: None,
+            shell: None,
         },
         serde_json::json!({
             "type": "permission.requested",
@@ -77,6 +78,7 @@ fn an_unreadable_line_and_a_second_run_say_so() {
             unreadable: Some("the command's name is not known".to_owned()),
             rerun: true,
             agent: None,
+            shell: None,
         },
         serde_json::json!({
             "type": "permission.requested",

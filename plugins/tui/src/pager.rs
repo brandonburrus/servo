@@ -32,6 +32,7 @@ use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{Page, PageContent, PageDetail, PagePart, is_invisible};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::keymap::{By, Context, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 
@@ -105,6 +106,8 @@ pub(crate) enum Control {
 enum Motion {
     Up,
     Down,
+    HalfPageUp,
+    HalfPageDown,
     PageUp,
     PageDown,
     Top,
@@ -263,7 +266,25 @@ impl Pager {
     }
 
     /// Take one key, and say whether the page is still open.
-    pub(crate) fn key(&mut self, key: KeyEvent) -> Control {
+    ///
+    /// The page's own keys are fixed. What scrolls the transcript scrolls it too, as the
+    /// person has those keys.
+    pub(crate) fn key(&mut self, keymap: &Keymap, key: KeyEvent) -> Control {
+        if let Some(scroll) = keymap.scroll(&key, Context::Transcript) {
+            self.go(match (scroll.by, scroll.up) {
+                // One key wraps at the ends of a table, and this one does not.
+                (By::Line, down) if self.at_end(!down) => return Control::Stay,
+                (By::Line, true) => Motion::Up,
+                (By::Line, false) => Motion::Down,
+                (By::HalfPage, true) => Motion::HalfPageUp,
+                (By::HalfPage, false) => Motion::HalfPageDown,
+                (By::Page, true) => Motion::PageUp,
+                (By::Page, false) => Motion::PageDown,
+                (By::End, true) => Motion::Top,
+                (By::End, false) => Motion::Bottom,
+            });
+            return Control::Stay;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let plain = !ctrl && !key.modifiers.contains(KeyModifiers::ALT);
         let motion = match key.code {
@@ -297,16 +318,21 @@ impl Pager {
         let motion = if down { Motion::Down } else { Motion::Up };
         match self.mode() {
             Mode::List => {
-                let end = match down {
-                    true => self.rows().len().saturating_sub(1),
-                    false => 0,
-                };
-                if self.cursor.picked != end {
+                if !self.at_end(down) {
                     self.go(motion);
                 }
             }
             Mode::Read | Mode::Detail => (0..lines).for_each(|_| self.go(motion)),
         }
+    }
+
+    /// Whether the cursor is on the last row of a table that way.
+    fn at_end(&self, down: bool) -> bool {
+        let end = match down {
+            true => self.rows().len().saturating_sub(1),
+            false => 0,
+        };
+        self.mode() == Mode::List && self.cursor.picked == end
     }
 
     /// Leave an open detail for the table under it. `false` when there was none to
@@ -348,6 +374,7 @@ impl Pager {
     fn go(&mut self, motion: Motion) {
         let shape = self.shape.get();
         let page = shape.rows.saturating_sub(1).max(1);
+        let half = (shape.rows / 2).max(1);
         match self.mode() {
             Mode::List => {
                 let len = self.rows().len();
@@ -360,6 +387,8 @@ impl Pager {
                 self.cursor.picked = match motion {
                     Motion::Down => (picked + 1) % len,
                     Motion::Up => (picked + len - 1) % len,
+                    Motion::HalfPageDown => (picked + half).min(len - 1),
+                    Motion::HalfPageUp => picked.saturating_sub(half),
                     Motion::PageDown => (picked + page).min(len - 1),
                     Motion::PageUp => picked.saturating_sub(page),
                     Motion::Top => 0,
@@ -381,6 +410,8 @@ impl Pager {
                 self.scroll = match motion {
                     Motion::Down => scroll + 1,
                     Motion::Up => scroll.saturating_sub(1),
+                    Motion::HalfPageDown => scroll + half,
+                    Motion::HalfPageUp => scroll.saturating_sub(half),
                     Motion::PageDown => scroll + page,
                     Motion::PageUp => scroll.saturating_sub(page),
                     Motion::Top => 0,

@@ -11,7 +11,7 @@ use servo_agent_sdk::{
     AttentionKind, Error, Event, EventPayload, OwnerNeed, SessionDriver as _, SessionId,
     StreamItem, TransientPayload, WatchFrom, Watched,
 };
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use super::{fail, stopping, store};
 use crate::args::{Fail, WaitArgs};
@@ -26,6 +26,10 @@ mod ending;
 
 /// How long a host that is gone may take to be known as gone.
 const MOMENT: Duration = Duration::from_secs(1);
+
+/// How long a question can be open that the settings refuse at once. The session announces
+/// only the others, but not again to somebody who comes later.
+const SETTLES: Duration = Duration::from_millis(500);
 
 /// Wait for the session `args` names, and say what it came to.
 pub(crate) fn run(args: &WaitArgs, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
@@ -67,7 +71,7 @@ impl View {
         json: bool,
         overrides: &[ConfigOverride],
     ) -> Result<Self, Fail> {
-        let sources = app::sources_at(None, ProjectConfigPolicy::UserOnly, overrides)?;
+        let sources = app::sources_at(None, ProjectConfigPolicy::UserOnly, &overrides.into())?;
         let tui = LoadedConfig::read(&sources)?.tui();
         style::adopt(&tui.theme);
         let mode = Mode::Human {
@@ -106,24 +110,28 @@ impl View {
                 };
             }
         };
-        for event in &moment.waiting {
-            self.tell_need(event);
-        }
+        let mut open: Vec<_> = moment.waiting.iter().filter_map(question).collect();
+        let mut settled = pin!(sleep(SETTLES));
         let waited = loop {
             tokio::select! {
                 biased;
-                Some(item) = events.next() => self.take(item),
+                Some(item) = events.next() => self.take(item, &mut open),
+                () = &mut settled, if !open.is_empty() => {
+                    open.drain(..).for_each(|(_, need)| self.tell_need(need));
+                }
                 waited = &mut waited => break waited,
             }
         };
         // The last events can have come between the two looks.
         while let Ok(Some(item)) = timeout(Duration::ZERO, events.next()).await {
-            self.take(item);
+            self.take(item, &mut open);
         }
         Ok(waited)
     }
 
-    fn take(&self, item: StreamItem) {
+    /// Tell what `item` says. `open` are the questions from before this began to listen that
+    /// nobody was told of yet.
+    fn take(&self, item: StreamItem, open: &mut Vec<(String, OwnerNeed)>) {
         let StreamItem::Event { event, .. } = item else {
             return;
         };
@@ -131,14 +139,19 @@ impl View {
             // It is a view, and cannot fail.
             let _ = self.sink.write((*event).clone());
         }
-        self.tell_need(&event);
+        if let Some(answered) = answered(&event) {
+            open.retain(|(id, _)| id != answered);
+        }
+        if let Some(need) = announced(&event) {
+            if let Some(at) = open.iter().position(|(_, open)| *open == need) {
+                open.remove(at);
+            }
+            self.tell_need(need);
+        }
     }
 
-    /// Say that the session needs its owner, if `event` does.
-    fn tell_need(&self, event: &Event) {
-        let Some(need) = need(event) else {
-            return;
-        };
+    /// Say that the session needs its owner.
+    fn tell_need(&self, need: OwnerNeed) {
         // Behind what the session did before it asked.
         self.sink.settle();
         let id = &self.id;
@@ -206,21 +219,48 @@ impl View {
     }
 }
 
-/// What `event` needs the owner for. Each question is asked with one event. The keychain has
-/// none of its own, and is only announced.
-fn need(event: &Event) -> Option<OwnerNeed> {
+/// The question that `event` asks: its ID, and what it needs the owner for.
+fn question(event: &Event) -> Option<(String, OwnerNeed)> {
     match &event.payload {
-        EventPayload::ApprovalRequested { .. } | EventPayload::PermissionRequested { .. } => {
-            Some(OwnerNeed::Permission)
+        EventPayload::ApprovalRequested { approval_id, .. } => {
+            Some((approval_id.to_string(), OwnerNeed::Permission))
         }
-        EventPayload::QuestionRequested { .. } => Some(OwnerNeed::Question),
-        EventPayload::Transient(TransientPayload::Attention {
-            kind: AttentionKind::NeedsYou,
-            line,
-            ..
-        }) if line == OwnerNeed::Keychain.line() => Some(OwnerNeed::Keychain),
+        EventPayload::PermissionRequested { permission_id, .. } => {
+            Some((permission_id.to_string(), OwnerNeed::Permission))
+        }
+        EventPayload::QuestionRequested { question_id, .. } => {
+            Some((question_id.to_string(), OwnerNeed::Question))
+        }
         _ => None,
     }
+}
+
+/// The ID of the question that `event` ends.
+fn answered(event: &Event) -> Option<&str> {
+    match &event.payload {
+        EventPayload::ApprovalResolved { approval_id, .. } => Some(approval_id.as_str()),
+        EventPayload::PermissionResolved { permission_id, .. } => Some(permission_id.as_str()),
+        EventPayload::QuestionResolved { question_id, .. } => Some(question_id.as_str()),
+        _ => None,
+    }
+}
+
+/// What the session announces with `event` that it needs its owner for.
+fn announced(event: &Event) -> Option<OwnerNeed> {
+    let EventPayload::Transient(TransientPayload::Attention {
+        kind: AttentionKind::NeedsYou,
+        line,
+        ..
+    }) = &event.payload
+    else {
+        return None;
+    };
+    let needs = [
+        OwnerNeed::Permission,
+        OwnerNeed::Question,
+        OwnerNeed::Keychain,
+    ];
+    needs.into_iter().find(|need| need.line() == line)
 }
 
 #[cfg(test)]

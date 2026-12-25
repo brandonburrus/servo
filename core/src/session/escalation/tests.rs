@@ -104,9 +104,9 @@ impl ExecChild for Refused {
     }
 }
 
-/// Asks for one command, then says it is done.
+/// Asks for one call after another, then says it is done.
 struct CallsThenStops {
-    command: &'static str,
+    calls: Vec<serde_json::Value>,
     rounds: AtomicUsize,
 }
 
@@ -129,16 +129,14 @@ impl Provider for CallsThenStops {
         _: WireRequest,
         _: CancellationToken,
     ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>> {
-        let (delta, reason) = if self.rounds.fetch_add(1, Ordering::SeqCst) == 0 {
+        let round = self.rounds.fetch_add(1, Ordering::SeqCst);
+        let (delta, reason) = if let Some(call) = self.calls.get(round) {
             (
                 ModelDelta::ToolCall {
                     index: 0,
-                    id: Some(CallId::from("call_1")),
+                    id: Some(CallId::from(format!("call_{}", round + 1))),
                     name: Some("bash".to_owned()),
-                    arguments: Some(
-                        serde_json::json!({"command": self.command, "description": "try"})
-                            .to_string(),
-                    ),
+                    arguments: Some(call.to_string()),
                     opaque: None,
                 },
                 FinishReason::TOOL_CALLS,
@@ -276,7 +274,7 @@ fn session_hooked(
         ))
         .expect("a prompt with nothing to wait for renders at once"),
         Arc::new(CallsThenStops {
-            command,
+            calls: vec![serde_json::json!({"command": command, "description": "try"})],
             rounds: AtomicUsize::new(0),
         }),
         Shell::new(
@@ -383,6 +381,34 @@ async fn a_run_is_answered_by_its_policy() {
         run(&mut session).await;
         assert_eq!(keeps.resolutions(), vec![(decision, ApprovalBy::Policy)]);
     }
+}
+
+/// The second run starts from what the shell held before the first, and what was
+/// granted to it is not granted to the next command.
+#[tokio::test]
+async fn a_command_rerun_in_a_named_shell_counts_once() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut session = session(&executor, &keeps, GUARDED, false, ApprovalPolicy::Always);
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mut settings = ShellSettings::new(scratch.path());
+    settings.temp_dir = Some(scratch.path().to_path_buf());
+    session.shell = Shell::new(Arc::new(executor.clone()), settings);
+    let guarded = format!("export RUNS=\"${{RUNS}}x\"; {GUARDED}");
+    session.provider = Arc::new(CallsThenStops {
+        calls: [guarded.as_str(), "echo \"$RUNS ${GRANTED-none}\""]
+            .map(|command| {
+                serde_json::json!({"command": command, "description": "try", "shell": "py"})
+            })
+            .to_vec(),
+        rounds: AtomicUsize::new(0),
+    });
+
+    run(&mut session).await;
+
+    assert_eq!(executor.grants().len(), 3, "the first command ran twice");
+    let results = keeps.results();
+    assert!(results[0].1.ends_with("through\n"), "{results:?}");
+    assert_eq!(results[1], (Some(0), "x none\n".to_owned()));
 }
 
 #[tokio::test]

@@ -57,8 +57,8 @@ pub use event::{
     BlobRef, CallId, ChildKind, ChildSpawnSpec, CommittedPayload, ContextOp, EVENT_SCHEMA_VERSION,
     ErrorKind, Event, EventPayload, ExecOutcome, InvocationId, LogSchema, Logged,
     MIN_EVENT_SCHEMA_VERSION, MsgId, NoticeKind, PluginRef, ReapOutcome, ReqId, SessionId,
-    Sha256Hex, Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason,
-    WakeTrigger, log_schema,
+    Sha256Hex, ShellRecord, Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId,
+    TurnReason, WakeTrigger, log_schema,
 };
 pub use hook::{HookPoint, ModelRef, SessionView};
 pub use log::{LogReadError, visit_committed};
@@ -69,9 +69,9 @@ pub use message::{
     outside_words,
 };
 pub use permission::{
-    AskingAgent, COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess, PermissionCause,
-    PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
-    PermissionPattern, PermissionVerdict,
+    AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess,
+    PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
+    PermissionMode, PermissionPattern, PermissionVerdict,
 };
 pub use pick::PickItem;
 pub use plugin_host::{

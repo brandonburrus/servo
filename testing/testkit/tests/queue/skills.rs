@@ -12,7 +12,7 @@ use servo_agent_sdk::{
 use tokio::sync::Notify;
 
 use super::names::{Workspace, block, warnings};
-use super::{Disk, Opened, held, messages, says};
+use super::{Disk, Opened, held, messages, picture, says};
 
 /// What a skill does when it is loaded.
 #[derive(Clone)]
@@ -133,6 +133,24 @@ async fn a_message_carries_the_skills_it_names_before_its_words() {
     assert_eq!(messages(&log), [read]);
     assert_eq!(warnings(&log), []);
     assert_eq!(loaded.load(Ordering::SeqCst), 2, "each once");
+}
+
+#[tokio::test]
+async fn a_file_goes_along_with_the_skills_and_names_beside_it() {
+    let workspace = Workspace::new();
+    let (disk, _) = with(workspace.disk(), &[("review", Does::Loads)]);
+    let open = disk.open(Vec::new(), [says("done")]);
+    let line = "/review this and @a.txt";
+    open.send(naming(line).with_attachments(vec![picture()]))
+        .await;
+    open.idle().await;
+    let log = open.stop().await;
+    let read = format!(
+        "- read: <review>\n\nARGUMENTS: {line}{} +shot.png",
+        block("a.txt", "alpha")
+    );
+    assert_eq!(messages(&log), [read]);
+    assert_eq!(warnings(&log), []);
 }
 
 /// A program that sends text, and a paste, name nothing whatever they look like.

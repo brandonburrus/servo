@@ -543,6 +543,7 @@ fn turn_recovery(
         recovery.repair.push(CommittedPayload::ToolFinished {
             call_id: call.clone(),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(
                 0,

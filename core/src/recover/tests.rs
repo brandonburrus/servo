@@ -92,6 +92,7 @@ fn tool_finished(call_id: &str) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, "a".to_owned())
             .with_exit_code(Some(0))
@@ -371,6 +372,7 @@ fn permission_requested(id: &str, call_id: Option<&str>, rerun: bool) -> Committ
         unreadable: None,
         rerun,
         agent: None,
+        shell: None,
     }
 }
 

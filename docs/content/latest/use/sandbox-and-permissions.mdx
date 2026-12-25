@@ -132,6 +132,13 @@ These also ask:
 - Setting a variable on the line.
 - Running a program of the same name from your project.
 
+When commands [share a shell](/docs/understand/how-a-turn-works/#one-tool-many-commands), a
+variable that one exports can change what a later one runs. For example,
+`GIT_EXTERNAL_DIFF` names a program that `git diff` starts. Once a command there
+changes a variable Servo does not know to be harmless, every later command in that
+shell asks. Activating a virtual environment does not turn the list off, but `git`
+asks afterwards.
+
 `git` counts only in the sandbox, on a line where every command only reads. It
 still asks in a repository that has submodules or whose configuration names a
 program `git` would run.
@@ -150,6 +157,10 @@ The question takes the prompt's place and shows the whole line with the part
 that raised it. A `Folder:` row follows when the command asks to run somewhere
 other than the session's folder. Nothing on the line has run yet, and its time
 limit does not start until you answer.
+
+A `Shell:` row names the shell the command shares with earlier ones. If those
+changed any variables, the box lists their names, so you can tell when a familiar
+command might do something else.
 
 | Answer | Effect |
 |---|---|

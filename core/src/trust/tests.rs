@@ -2486,3 +2486,77 @@ fn a_large_project_is_walked_as_before() {
     }
     assert_eq!(walked_as_before(project.path()).len(), 70);
 }
+
+/// The standing `run` gives the content of `path`, with `store` as it is.
+fn standing_under(store: &TrustStore, path: &std::path::Path, run: &RunTrust) -> Standing {
+    store
+        .review_for(content(path), &ProjectWalk::default(), Some(run))
+        .expect("a review")
+        .standing()
+        .clone()
+}
+
+#[test]
+fn a_run_trusts_the_content_it_started_with_and_stores_nothing() {
+    let project = repo();
+    define(project.path(), ".servo.json", "{}");
+    let home = tempfile::tempdir().expect("home");
+    let store = store(home.path());
+    let run = RunTrust::of(content(project.path()));
+
+    assert_eq!(
+        standing_under(&store, project.path(), &run),
+        Standing::ForThisRun
+    );
+    assert!(
+        !home.path().join("trust.json").exists(),
+        "nothing is written"
+    );
+    assert!(
+        matches!(
+            store
+                .review(content(project.path()))
+                .expect("a review")
+                .standing(),
+            Standing::Untrusted(_)
+        ),
+        "the next start asks as before"
+    );
+
+    define(project.path(), ".servo.json", r#"{"session": {}}"#);
+    assert!(
+        matches!(
+            standing_under(&store, project.path(), &run),
+            Standing::Untrusted(_)
+        ),
+        "a project that changed is not what was trusted"
+    );
+}
+
+#[test]
+fn a_run_trusts_a_worktree_of_the_project_while_its_trust_files_are_the_same() {
+    let base = tempfile::tempdir().expect("base");
+    let main = base.path().join("main");
+    std::fs::create_dir_all(main.join(".git")).expect("a repository");
+    define(&main, ".servo.json", "{}");
+    define(&main, "SKILL.md", "from a worktree");
+    let tree = base.path().join("tree");
+    linked_worktree(&main.join(".git"), &tree, "tree");
+    define(&tree, ".servo.json", "{}");
+    let other = base.path().join("other");
+    std::fs::create_dir_all(other.join(".git")).expect("a repository");
+    define(&other, ".servo.json", "{}");
+    let store = store(base.path());
+    let run = RunTrust::of(content(&main));
+
+    assert_eq!(standing_under(&store, &tree, &run), Standing::ForThisRun);
+    assert!(
+        matches!(standing_under(&store, &other, &run), Standing::Untrusted(_)),
+        "the same files in another project are not this one"
+    );
+    define(&tree, ".servo.json", r#"{"session": {}}"#);
+    assert!(matches!(
+        standing_under(&store, &tree, &run),
+        Standing::Untrusted(_)
+    ));
+}

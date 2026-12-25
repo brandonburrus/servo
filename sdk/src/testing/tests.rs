@@ -1118,6 +1118,7 @@ fn asked(id: &str, items: Vec<crate::PermissionItem>) -> CommittedPayload {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     }
 }
 

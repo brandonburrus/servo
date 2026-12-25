@@ -13,16 +13,45 @@ use crate::blocking::block_on;
 use crate::hint;
 use crate::plugins;
 use crate::verbs::{Load, Needs, Owner, Verb};
+use serde::{Deserialize, Serialize};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
-    ProjectConfigPolicy, Prompt, PromptSetup, RedactionBoundary, Shell, ShellSettings, Sources,
-    TuiConfig, load_tui_config, render, render_with_blocks,
+    ProjectConfigPolicy, Prompt, PromptSetup, RedactionBoundary, RunTrust, Shell, ShellSettings,
+    Sources, TuiConfig, load_tui_config, render, render_with_blocks,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
     SecretStore, SessionId, TextRedactor, Warning,
 };
+
+/// What the command line says about every config read of this process, which the
+/// sessions it starts and each reload are under too.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Given {
+    /// `-c`, and the options that stand for one.
+    pub(crate) overrides: Vec<ConfigOverride>,
+    /// `--trust`: the content that is trusted for this run alone.
+    pub(crate) trust: Option<RunTrust>,
+    /// Whether `--simple` is among what `overrides` stands for.
+    pub(crate) simple: bool,
+}
+
+impl From<Vec<ConfigOverride>> for Given {
+    fn from(overrides: Vec<ConfigOverride>) -> Self {
+        Self {
+            overrides,
+            trust: None,
+            simple: false,
+        }
+    }
+}
+
+impl From<&[ConfigOverride]> for Given {
+    fn from(overrides: &[ConfigOverride]) -> Self {
+        overrides.to_vec().into()
+    }
+}
 
 /// Everything a surface needs before it makes a session.
 pub(crate) struct Prepared {
@@ -52,7 +81,7 @@ pub(crate) struct Prepared {
     pub policy: ProjectConfigPolicy,
     /// The `-c` overrides this was loaded with, so a child session and a reload
     /// read config under the same command line.
-    pub overrides: Vec<ConfigOverride>,
+    pub overrides: Given,
 }
 
 /// The environment holds the API keys every endpoint was resolved with, so it is
@@ -88,7 +117,7 @@ pub(crate) fn prepare_with_policy(
     inherited: Option<&str>,
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<Prepared, Fail> {
     prepare_from(&read_at(cwd, policy, overrides)?, model, inherited, None)
 }
@@ -99,7 +128,7 @@ pub(crate) fn prepare_with_policy(
 pub(crate) fn read_at(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<LoadedConfig, Fail> {
     LoadedConfig::read(&sources_at(cwd, policy, overrides)?).map_err(fail_from)
 }
@@ -281,7 +310,11 @@ pub(crate) fn prepare_from(
         home,
         user_config,
         policy: sources.project_config,
-        overrides: sources.overrides.clone(),
+        overrides: Given {
+            overrides: sources.overrides.clone(),
+            trust: sources.run_trust.clone(),
+            ..Given::default()
+        },
     })
 }
 
@@ -338,16 +371,17 @@ async fn render_prompt_from(
 pub(crate) fn sources_at(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<Sources, Fail> {
     Ok(with_cwd(Sources::from_process().map_err(fail_from)?, cwd)
         .with_project_config(policy)
-        .with_overrides(overrides))
+        .with_overrides(&overrides.overrides)
+        .with_run_trust(overrides.trust.clone()))
 }
 
 /// Where a verb's config comes from, under the trust policy its needs name.
 pub(crate) fn sources_for(needs: Needs, overrides: &[ConfigOverride]) -> Result<Sources, Fail> {
-    sources_at(None, needs.policy()?, overrides)
+    sources_at(None, needs.policy()?, &overrides.into())
 }
 
 /// A verb's config and the plugins registered from it, as its needs say, refusing
@@ -391,7 +425,7 @@ pub(crate) fn load_at(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
     load: Load,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<(Sources, PromptSetup, PluginSet), Fail> {
     load_from(&sources_at(cwd, policy, overrides)?, load)
 }
@@ -421,7 +455,7 @@ pub(crate) fn load_from(
 pub(crate) fn tui_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> TuiConfig {
     sources_at(cwd, policy, overrides)
         .map_or_else(|_| TuiConfig::default(), |sources| tui_of(&sources))
@@ -491,11 +525,13 @@ impl Prepared {
     /// also the list of shims the child's dispatcher installs: a command the child
     /// cannot run is not one it should be told about.
     ///
-    /// `added` is what the host says to a child besides, such as what an agent is.
+    /// `owner` is whether somebody is there to answer, for the commands that ask. `added` is
+    /// what the host says to a child besides, such as what an agent is.
     pub(crate) fn child_prompt(
         &self,
         cwd: &str,
         hosted: &[String],
+        owner: bool,
         base: Option<&str>,
         added: &[HostBlock],
     ) -> Prompt {
@@ -504,7 +540,7 @@ impl Prepared {
         // an invitation to a failure the child cannot see coming.
         let index: Vec<IndexEntry> = self
             .plugins
-            .index_for(false)
+            .index_for(owner)
             .into_iter()
             .filter(|entry| hosted.contains(&entry.name))
             .collect();

@@ -10,11 +10,12 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use servo_agent_sdk::PageDetail;
 use tokio::sync::{mpsc, oneshot};
 
+use super::vim::Field;
 use super::{App, Standing, WHEEL, notch};
 use crate::history::Walk;
 use crate::input::{Draft, Input};
 use crate::keybinds::{Editor, Outcome};
-use crate::keymap::{KeyAction, Keymap};
+use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::pager::{Control, Pager};
 use crate::picker::Picker;
 
@@ -97,6 +98,7 @@ impl App {
         self.close_modal();
         if let Shown::Ask { aside, .. } = &mut shown {
             self.trade_field(aside);
+            self.edit_with(self.hands.clone());
         }
         self.modal = Some(Modal {
             shown,
@@ -109,6 +111,7 @@ impl App {
         let mut shown = self.modal.take()?.shown;
         if let Shown::Ask { aside, .. } = &mut shown {
             self.trade_field(aside);
+            self.input.start_over();
         }
         self.stand_leaving();
         self.stand_permission();
@@ -180,6 +183,18 @@ impl App {
         let Some(up) = &mut self.modal else {
             return;
         };
+        if let Shown::List { picker, .. } = &up.shown {
+            let own = match picker.typing {
+                true => Context::Approval,
+                false => Context::Picker,
+            };
+            if let Some(scroll) = keymap.scroll(key, own) {
+                if !picker.typing || up.standing.settled() {
+                    self.scroll_list(scroll);
+                }
+                return;
+            }
+        }
         match &mut up.shown {
             Shown::List { picker, .. } if picker.typing => {
                 let settled = up.standing.settled();
@@ -204,7 +219,7 @@ impl App {
                 None => {}
             },
             Shown::Ask { .. } => self.ask_key(keymap, key),
-            Shown::Page { pager, heard } => match pager.key(*key) {
+            Shown::Page { pager, heard } => match pager.key(keymap, *key) {
                 Control::Stay => {}
                 Control::Open(row, detail) => {
                     let _ = heard.send(Reading::Opened(row, detail));
@@ -261,6 +276,16 @@ impl App {
         }
     }
 
+    /// Move a list as far as a key that scrolls says.
+    fn scroll_list(&mut self, scroll: Scroll) {
+        if let Some(Shown::List { picker, heard }) = self.modal.as_mut().map(|up| &mut up.shown) {
+            picker.scroll(scroll);
+            if let Some(row) = picker.picked() {
+                let _ = heard.send(Row::Marked(row));
+            }
+        }
+    }
+
     /// Close what is read rather than answered, and say that the person did.
     fn close_read(&mut self) {
         match self.close_modal() {
@@ -282,6 +307,9 @@ impl App {
     }
 
     fn ask_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
+        let Some(key) = &self.vim_key(keymap, key, Field::Ask) else {
+            return;
+        };
         match keymap.focus(key) {
             Some(KeyAction::Cancel | KeyAction::Interrupt) => {
                 self.drop_answer();

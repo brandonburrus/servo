@@ -107,6 +107,7 @@ The default view maps each event to at most one message:
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
 | `model.changed` | No message. It records a model switch. |
+| `session.read_only` | No message. It records that no command of the session may write to its project. The prompt says so. |
 | `session.renamed` | No message. It records a session name: one a person gave, or with `generated: true` one the summarizer wrote. The title is the latest name a person gave, else the latest generated one. |
 | `session.moved` | A developer message ahead of the next message, saying which folder the session left and which it is in now. |
 

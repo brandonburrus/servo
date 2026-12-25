@@ -181,6 +181,7 @@ impl Log {
             cwd: None,
             outcome: outcome(call, exit),
             annotations: Vec::new(),
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
         })
     }
 

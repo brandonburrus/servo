@@ -476,6 +476,8 @@ pub struct TuiConfig {
     /// `steer` or `queue`. User-only: it decides what a typed line does to a turn
     /// that is running, which a repository has no business choosing.
     pub submit_while_running: SubmitWhileRunning,
+    /// `default` or `vim`. User-only: it is how a person types.
+    pub editing_mode: EditingMode,
     /// What tells the owner about a session that no terminal shows. User-only: a
     /// repository has no say in what appears on their screen.
     pub notify_detached: NotifyDetached,
@@ -1407,6 +1409,8 @@ pub struct Sources {
     /// The `-c key=value` overrides, applied above the environment and below the
     /// dedicated flags, in the order given.
     pub overrides: Vec<Override>,
+    /// What `servo run --trust` trusts, for this run alone.
+    pub run_trust: Option<RunTrust>,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
     /// What the process that began this start found (see [`Sources::with_walk`]).
@@ -1465,6 +1469,7 @@ impl Sources {
             env: BTreeMap::new(),
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            run_trust: None,
             held: None,
             walk: ProjectWalk::default(),
         }
@@ -1494,6 +1499,7 @@ impl Sources {
             env,
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            run_trust: None,
             held: None,
             walk: ProjectWalk::default(),
         }
@@ -1560,6 +1566,14 @@ impl Sources {
         review.map(ProjectWalk::from).unwrap_or_default()
     }
 
+    /// Trust what `trust` covers for the run these are read in.
+    #[must_use]
+    pub fn with_run_trust(mut self, trust: Option<RunTrust>) -> Self {
+        self.run_trust = trust;
+        self.held = None;
+        self
+    }
+
     /// The project files a read of these looks at, in merge order.
     pub(super) fn project_files(&self) -> Vec<PathBuf> {
         match self.project_config {
@@ -1616,7 +1630,7 @@ impl Sources {
             return Ok(Arc::clone(held));
         }
         Ok(Arc::new(match self.walk.content(root.clone(), &self.cwd) {
-            Ok(content) => Held::of(store, content, &self.walk),
+            Ok(content) => Held::of(store, content, &self.walk, self.run_trust.as_ref()),
             Err(error) => Held {
                 root,
                 store: path,
@@ -1640,12 +1654,13 @@ impl Held {
         store: Result<TrustStore, TrustError>,
         content: ProjectContent,
         walk: &ProjectWalk,
+        run: Option<&RunTrust>,
     ) -> Self {
         let root = content.root().clone();
         Self {
             store: store_path(&store),
             outcome: store
-                .and_then(|store| store.review_from(content, walk))
+                .and_then(|store| store.review_for(content, walk, run))
                 .map(Arc::new)
                 .map_err(|error| error.of_project(root.clone())),
             root,
@@ -1672,6 +1687,10 @@ pub struct StoredKey {
 pub struct RuntimeSelection {
     pub(super) providers: BTreeMap<String, ProviderConfig>,
     pub(super) default_provider: Option<String>,
+    /// The model a session starts on, when the config or environment names one.
+    pub(super) default_model: Option<ResolvedModel>,
+    /// The models the summarizer and decision roles name.
+    pub(super) role_models: Vec<ResolvedModel>,
     pub(super) env_provides: bool,
     /// Whether `SERVO_API_KEY_ENV` names the default provider's key.
     pub(super) env_key: bool,
@@ -1703,6 +1722,58 @@ impl RuntimeSelection {
             }
             _ => self.default_provider.clone(),
         }
+    }
+
+    /// Every model the config names, as `provider/model`: the default first, then the
+    /// roles', then each provider's profiles. Nothing is asked of a provider.
+    #[must_use]
+    pub fn named_models(&self) -> Vec<String> {
+        let selected = self.default_model.iter().chain(&self.role_models);
+        let profiled = self.providers.iter().flat_map(|(provider, config)| {
+            config
+                .models
+                .keys()
+                .map(move |model| format!("{provider}/{model}"))
+        });
+        let mut named: Vec<String> = Vec::new();
+        for model in selected
+            .map(|model| format!("{}/{}", model.provider, model.id))
+            .chain(profiled)
+        {
+            if !named.contains(&model) {
+                named.push(model);
+            }
+        }
+        named
+    }
+
+    /// The reasoning levels declared for `model`, or for the configured default when
+    /// it is `None`. Empty when the model does not resolve or declares none.
+    #[must_use]
+    pub fn efforts(&self, model: Option<&str>) -> Vec<ReasoningEffort> {
+        let resolved = match model.map(str::trim) {
+            Some(spec) if !spec.is_empty() => {
+                model::resolve(spec, &self.providers, self.env_provides, "model").ok()
+            }
+            _ => self.default_model.clone(),
+        };
+        let Some(resolved) = resolved else {
+            return Vec::new();
+        };
+        let Some(provider) = self.providers.get(&resolved.provider) else {
+            return Vec::new();
+        };
+        provider
+            .models
+            .get(&resolved.id)
+            .and_then(|profile| profile.capabilities.as_ref())
+            .and_then(|capabilities| capabilities.reasoning.as_ref())
+            .and_then(|reasoning| reasoning.efforts.clone())
+            .or_else(|| {
+                let reasoning = provider.capabilities.reasoning.as_ref()?;
+                reasoning.efforts.clone()
+            })
+            .unwrap_or_default()
     }
 
     /// The provider api the configured default model selects.

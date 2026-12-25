@@ -5,20 +5,21 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, ProjectWalk};
+use servo_agent_core::{ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{PermissionMode, ReasoningEffort, SessionId, Warning, WorktreeChoice};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 
 use super::run::Run;
+use crate::app::Given;
 use crate::args::Fail;
 
 /// What a host is started with, on its standard input. It asks for nothing after this.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Start {
     pub(crate) session: Asked,
-    /// The command line's `-c`.
-    pub(crate) overrides: Vec<ConfigOverride>,
+    /// What the command line says of every config read, such as `-c`.
+    pub(crate) given: Given,
     /// What came of asking whether the project is trusted.
     pub(crate) project: ProjectConfigPolicy,
     /// What was found in the project for that, so that the host does not walk it again.
@@ -27,8 +28,35 @@ pub(crate) struct Start {
     pub(crate) permissions: Option<PermissionMode>,
     /// `--effort`.
     pub(crate) effort: Option<ReasoningEffort>,
+    /// `--read-only`.
+    pub(crate) read_only: bool,
+    /// `--name`.
+    pub(crate) name: Option<String>,
+    /// `--base`: where the branch of the worktree asked for starts.
+    pub(crate) base: Option<String>,
+    /// `--agent`, which the host reads. That of a run was read already.
+    pub(crate) agent: Option<String>,
     /// What the session is opened to do, when nobody goes to it.
     pub(crate) run: Option<Run>,
+}
+
+impl Start {
+    /// Open `session` as it is, with nothing else asked of it.
+    pub(crate) fn plain(session: Asked, given: Given, project: ProjectConfigPolicy) -> Self {
+        Self {
+            session,
+            given,
+            project,
+            walk: ProjectWalk::default(),
+            permissions: None,
+            effort: None,
+            read_only: false,
+            name: None,
+            base: None,
+            agent: None,
+            run: None,
+        }
+    }
 }
 
 /// The session a host is to open.

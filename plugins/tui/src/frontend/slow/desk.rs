@@ -277,6 +277,7 @@ impl Desk {
             unreadable: None,
             rerun: false,
             agent: None,
+            shell: None,
         });
         self.shows("git push origin main").await;
         settle(&mut self.shared.app());

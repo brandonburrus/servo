@@ -502,8 +502,9 @@ MCP servers run on the host, outside the session's executor and its sandbox:
 The boundary is the configuration that names a server. User config is yours.
 Project config needs a trust grant for its current content and an exact-definition
 approval per server before that program runs on your machine. Under a bash tool call
-(`SERVO_BASH`), `servo mcp add`, `rm`, `login`, and `approve` are refused, because adding
-or approving a server can run code outside the sandbox and login is interactive. Config
+(`SERVO_BASH`), `servo mcp add`, `add-json`, `rm`, `login`, `logout`, and `approve` are
+refused, because adding or approving a server can run code outside the sandbox and
+login is interactive. Config
 secret references cannot use the reserved `mcp/` login namespace.
 
 On macOS, the `macos` executor also write-protects every `.servo.json` under the

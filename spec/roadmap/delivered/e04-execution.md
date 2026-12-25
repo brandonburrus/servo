@@ -65,3 +65,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S517** — Let a project add `ask` and `deny` entries or a stricter mode, and refuse anything looser there.
   - [x] **S518** — Check a Servo command again when it is invoked, so a script cannot reach one that the parsed line did not show.
   - [x] **S550** — Let a `permission_request` hook deny or allow a command that would be asked about, never one a rule denies.
+- [x] **F34 — Named shells** (M12) (P2) (after `F31`) ([ADR-0060](../../adr/0060-named-shells-are-saved-state.md), [spec](../../tech/named-shells.md), [state](../../../core/src/shell/named.rs), [E2E](../../../testing/e2e/tests/named_shells.rs))
+  - [x] **S95** — Keep the folder and exported variables between commands that name the same `shell`, each in a fresh process.
+  - [x] **S96** — Keep at most eight shells in memory, and say in the result when a command's state was not saved, a shell is new, or one was replaced.
+  - [x] **S97** — Hold the sandbox, withheld variables, and permission rules in a named shell, and apply the read-only list only when no changed variable could alter what runs.
+  - [x] **S444** — Record named-shell latency against the documented target. ([bench](../../../core/benches/shell.rs), [result](../../tech/named-shells.md#performance-targets))

@@ -560,7 +560,7 @@ fn attended(resume: Option<ResumeTarget>, frontend: &Left) -> Result<u8> {
         runtime,
         &manager,
         frontend,
-        Vec::new(),
+        crate::host::Own::default(),
         FrontendStart::default(),
     )
 }
@@ -763,7 +763,7 @@ fn a_surface_that_is_left_waits_for_a_setting_to_be_written() {
                     runtime,
                     &manager,
                     &frontend,
-                    Vec::new(),
+                    crate::host::Own::default(),
                     FrontendStart::default(),
                 )
             });

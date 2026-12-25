@@ -25,7 +25,7 @@ Where a command takes `<id>`, enough of the id to name a single session is enoug
 A command the model runs in a `bash` call is refused `resume`, `stop`, `send`, `wait`, and
 `move`.
 
-## `servo session ls [--all] [--running] [--json]`
+## `servo session ls [--all] [--running] [--limit N] [--json]`
 
 Aliases: `list`. By default only sessions started
 [here](#which-sessions-are-here), including the ones a plugin spawned.
@@ -47,6 +47,14 @@ The table's `STATUS` column says what a session is doing, or how it ended:
 | blank | It is saved. |
 
 The listing reads files and asks no session, so one that hangs does not hold it up.
+
+`--limit N` lists only the `N` newest of the sessions the other flags choose. `N`
+is a whole number of at least 1, and anything else exits 2:
+
+```sh
+servo session ls --limit 10
+servo session ls --all --limit 1 --json
+```
 
 A session whose log cannot be read, or whose `session.created` names a schema
 newer than this build reads, is skipped with a warning on stderr and the
@@ -190,6 +198,11 @@ These options also work with `servo -r`:
 | `-m`, `--model <model>` | Continue on this model instead of the stored one. |
 | `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
 | `--permissions <mode>` | Continue in permission mode `all` or `manual`, which is saved with the session. |
+| `--fork` | Continue in a copy, up to the latest finished turn, and leave the original as it is. A session that is open elsewhere can be copied too. |
+| `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
+| `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
+| `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
+| `--simple` | Open it [without your setup](/reference/commands/#start-without-your-setup), this time only. |
 | `-p`, `--prompt <text>` | Send `<text>` once the session is open, [as if typed there](/reference/commands/#open-with-a-first-message). |
 
 ```sh
@@ -199,6 +212,14 @@ servo -r "login test" -m openai/gpt-6.2-sol --effort high
 A session that is working takes the permission mode at once. It takes the model and the
 effort when it is done, and a warning says so. `-c` sets config for the start of a session,
 so it changes nothing in one that is running, and a warning says that too.
+
+`--read-only`, `--agent`, and `--simple` need a session that is not running yet, and exit 2
+otherwise:
+
+```text
+Error: session 01K3TA... runs already, so --read-only cannot be put on it
+Hint: end it with servo session stop 01K3TA..., then resume it with --read-only
+```
 
 ### When it cannot join
 

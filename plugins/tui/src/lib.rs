@@ -17,6 +17,7 @@ mod clipboard;
 mod commands;
 mod compose;
 mod diagram;
+mod dictation;
 mod editor;
 mod elsewhere;
 mod error_hint;

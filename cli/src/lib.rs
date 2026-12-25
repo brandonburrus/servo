@@ -13,6 +13,7 @@ mod changelog;
 #[cfg(test)]
 mod checkouts;
 mod child;
+mod completions;
 mod config;
 mod docs;
 mod doctor;
@@ -39,12 +40,14 @@ mod sink;
 mod skills;
 mod style;
 mod table;
+mod takes;
 mod telemetry;
 mod trust;
 mod unsaved;
 mod usage;
 mod verbs;
 mod version;
+mod voice_cmd;
 mod waits;
 mod worktree;
 mod worktree_cmd;
@@ -56,8 +59,11 @@ use std::time::Duration;
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
 use servo_agent_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
-    ResumeTarget, SessionControl, SessionSurfaces, Sessions, SlashCommandEntry, WorktreeAdmin,
+    ResumeTarget, SessionControl, SessionId, SessionSurfaces, Sessions, WorktreeAdmin,
+    WorktreeChoice,
 };
+
+use app::Given;
 
 use args::{
     Access, Command, Fail, InspectArgs, PluginArgs, Reopen, RunArgs, SandboxArgs, SessionArgs,
@@ -115,6 +121,9 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     if argv0.as_deref().is_some_and(host::invoked_as) {
         return host::run();
     }
+    if argv0.as_deref().is_some_and(voice_cmd::is_helper) {
+        return voice_cmd::listen(Access::from_env());
+    }
     // Started under a command's name, this binary is that command's shim and the
     // arguments are the command's, not servo's.
     if let Some(name) = argv0
@@ -166,6 +175,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
         Command::Version => printed(|out| out.line(version::line())),
         Command::Docs(docs_args) => match docs::run(docs_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Completions(args) => match completions::run(args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -267,6 +280,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
+        Command::VoiceRm => match voice_cmd::rm() {
+            Ok(said) => printed(|out| out.line(said)),
+            Err(fail) => usage(fail),
+        },
         Command::Doctor(mode) => match doctor::run(mode, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -299,16 +316,19 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Config(config_args) => match config::run(config_args) {
+        Command::Config(config_args) => match config::run(config_args, needs, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Session(SessionArgs::Ls { all, running, json }) => {
-            match sessions::ls(all, running, json, access) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
-        }
+        Command::Session(SessionArgs::Ls {
+            all,
+            running,
+            json,
+            limit,
+        }) => match sessions::ls(all, running, json, limit, access) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
     }
 }
 
@@ -328,22 +348,59 @@ fn run_task(
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
-    let mut left = None;
-    let ran = runtime.block_on(run::run(args, access, verb, overrides.clone(), &mut left));
+    let given = run_settings(&args, overrides);
+    let mut left = run::Left::default();
+    let ran = runtime.block_on(run::run(args, access, verb, given, &mut left));
     // Whatever still held the session goes with the tasks of the runtime.
     see_out(FINISHING, || drop(runtime));
-    if let Some(top) = left {
+    if let Some(copy) = &left.fork {
+        sessions::drop_fork(copy);
+    }
+    if let Some((top, given)) = left.unsaved {
         // Deleting can wait for git. The next start finishes one that is cut short.
         let signals = self::runtime(needs);
         if let Ok(signals) = &signals {
             signals.spawn(run::exit_on_signal());
         }
-        unsaved::delete(&top, &overrides);
+        unsaved::delete(&top, &given);
     }
     match ran {
         Ok(code) => ExitCode::from(code),
         Err(fail) => usage(fail),
     }
+}
+
+/// The settings of this run alone: what `-c` says, and then each option that stands for
+/// one, which the person typed for the same key or not.
+fn run_settings(args: &RunArgs, mut overrides: Vec<ConfigOverride>) -> Given {
+    if args.simple {
+        overrides.extend(plugins::simple(&needed(
+            &args.worktree,
+            args.agent.is_some(),
+        )));
+    }
+    for (globs, rule) in [(&args.allow, "allow"), (&args.deny, "deny")] {
+        overrides.extend(globs.iter().map(|glob| ConfigOverride {
+            key: vec!["permissions".into(), "commands".into(), glob.clone()],
+            value: rule.into(),
+        }));
+    }
+    Given {
+        simple: args.simple,
+        ..Given::from(overrides)
+    }
+}
+
+/// The plugins a `--simple` start keeps because another option uses them.
+fn needed(worktree: &WorktreeChoice, agent: bool) -> Vec<&'static str> {
+    let worktree = matches!(worktree, WorktreeChoice::New(_));
+    [
+        worktree.then_some(servo_agent_plugin_worktree::ID),
+        agent.then_some(servo_agent_plugin_agents::PLUGIN_ID),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// What the terminal surface is asked to start on.
@@ -356,8 +413,19 @@ fn run_task(
 /// Words that name a session are looked up here, before anything is drawn: that reads
 /// the session store and nothing of the project, and a refusal prints like any other.
 fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
+    // Read first: a file that cannot be sent leaves no copy of a session behind.
+    let attachments = run::read_attachments(&terminal.attach)?;
+    fits_one_line(&attachments)?;
     let resume = match &terminal.resume {
         None => None,
+        Some(reopen) if terminal.fork => {
+            let named = match reopen {
+                Reopen::Latest => None,
+                Reopen::Named(words) => Some(sessions::find(words)?.to_string()),
+            };
+            let copy = sessions::fork_to_resume(named.as_deref())?;
+            Some(ResumeTarget::Id(copy.to_string()))
+        }
         Some(Reopen::Latest) => Some(sessions::resuming::unnamed()?),
         Some(Reopen::Named(words)) => Some(ResumeTarget::Id(sessions::find(words)?.to_string())),
     };
@@ -366,7 +434,25 @@ fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
         .with_model(terminal.model.clone())
         .with_effort(terminal.effort.clone())
         .with_worktree(terminal.worktree.clone())
-        .with_prompt(terminal.prompt.clone()))
+        .with_prompt(terminal.prompt.clone())
+        .with_attachments(attachments)
+        .with_notice(terminal.simple.then(|| plugins::SIMPLE_NOTICE.to_owned())))
+}
+
+/// Refuse more files than one line of the prompt field may carry.
+fn fits_one_line(attachments: &[servo_agent_core::Attachment]) -> Result<(), Fail> {
+    const LARGEST: usize = 128 << 20;
+    let mut total = 0;
+    for file in attachments {
+        total += file.bytes().len();
+        if total > LARGEST {
+            return Err(Fail::new(
+                format!("{} would put this line over 128 MiB of files", file.name()),
+                "attach fewer files; the rest can go with a later message",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// One plugin command, run the way a shim would run it.
@@ -472,7 +558,7 @@ fn frontend_for(
     id: &str,
     absent: Fail,
     needs: Needs,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<(plugins::Surface, TuiConfig), Fail> {
     // A verb that declares no plugin set cannot register one.
     needs.plugin_set()?;
@@ -512,7 +598,7 @@ fn surface(
     terminal: TerminalArgs,
     absent: Fail,
     needs: Needs,
-    overrides: Vec<ConfigOverride>,
+    mut overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
     let mut start = match started(&terminal) {
         Ok(start) => start,
@@ -520,6 +606,21 @@ fn surface(
             unsaved::sweep();
             return usage(fail);
         }
+    };
+    // Deleted again when it is not opened, so a start that fails leaves nothing.
+    let copy = match &start.resume {
+        Some(ResumeTarget::Id(id)) if terminal.fork => Some(SessionId::from(id.clone())),
+        _ => None,
+    };
+    if terminal.simple {
+        overrides.extend(plugins::simple(&needed(
+            &terminal.worktree,
+            terminal.agent.is_some(),
+        )));
+    }
+    let overrides = Given {
+        simple: terminal.simple,
+        ..Given::from(overrides)
     };
     let found = frontend_for(id, absent, needs, &overrides)
         .and_then(|(chosen, tui)| Ok((chosen, tui, runtime(needs)?)));
@@ -531,6 +632,9 @@ fn surface(
             // coming, and it must not go on writing to the workspace once this has ended.
             if let Some(target) = start.resume.as_ref() {
                 manager::settle_leftovers(target);
+            }
+            if let Some(copy) = &copy {
+                sessions::drop_fork(copy);
             }
             return usage(fail);
         }
@@ -544,7 +648,9 @@ fn surface(
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
+    let own = host::Own::of(&chosen.commands, &chosen.statuses);
     chosen.frontend.install_statuses(chosen.statuses);
+    chosen.frontend.install_dictations(chosen.dictations);
     let manager = Arc::new(
         manager::Manager::for_surface(
             manager::Launch {
@@ -553,13 +659,24 @@ fn surface(
             },
             overrides,
         )
-        .permitting(assemble::StartPermissions {
-            mode: terminal.permissions,
-            ..assemble::StartPermissions::default()
+        .starting_with(assemble::First {
+            permissions: assemble::StartPermissions {
+                mode: terminal.permissions,
+                ..assemble::StartPermissions::default()
+            },
+            read_only: terminal.read_only,
+            name: terminal.name,
+            base: terminal.base,
+            agent: terminal.agent,
+            ..assemble::First::default()
         }),
     );
     let frontend = chosen.frontend.as_ref();
-    match attend(runtime, &manager, frontend, chosen.commands, start) {
+    let ran = attend(runtime, &manager, frontend, own, start);
+    if let Some(copy) = copy.filter(|_| !manager.has_opened()) {
+        sessions::drop_fork(&copy);
+    }
+    match ran {
         Ok(code) => ExitCode::from(code),
         // What an option asked for can be refused only once the session opens, and
         // that refusal has its own hint.
@@ -624,7 +741,7 @@ fn attend(
     runtime: Driver,
     manager: &Arc<manager::Manager>,
     frontend: &dyn Frontend,
-    commands: Vec<Arc<SlashCommandEntry>>,
+    own: host::Own,
     start: FrontendStart,
 ) -> servo_agent_sdk::Result<u8> {
     // A frontend can be left before it has asked the host for anything, or while the host
@@ -632,8 +749,8 @@ fn attend(
     // with that still going. The terminal has been given back by the time it is waited for.
     let ran = {
         let _leftovers = Leftovers(manager);
-        let ran = opened_by(manager, commands)
-            .and_then(|host| runtime.block_on(frontend.run(host, start)));
+        let ran =
+            opened_by(manager, own).and_then(|host| runtime.block_on(frontend.run(host, start)));
         if let Some(farewell) = manager.farewell() {
             style::say(style::literal(farewell));
         }
@@ -653,9 +770,9 @@ fn attend(
 /// What a frontend on `manager` is given: its sessions are in this process or in hosts.
 fn opened_by(
     manager: &Arc<manager::Manager>,
-    commands: Vec<Arc<SlashCommandEntry>>,
+    own: host::Own,
 ) -> servo_agent_sdk::Result<FrontendHost> {
-    let hosted = host::hosted(manager, commands).map_err(manager::failed)?;
+    let hosted = host::hosted(manager, own).map_err(manager::failed)?;
     Ok(match hosted {
         Some(hosted) => frontend_host(manager, hosted.clone(), hosted.clone(), hosted),
         None => served_by(manager),

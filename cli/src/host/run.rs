@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{ChildSpec, Input, OpenOptions, RunTerms, SessionHandle};
 
 use crate::args::Fail;
-use crate::manager::Manager;
 use crate::run::read_attachments;
 
 /// What a run is to do, and what its session is held to until that is done.
@@ -18,23 +17,11 @@ pub(crate) struct Run {
     pub(crate) terms: RunTerms,
     /// `--agent`. Its limits are among the terms.
     pub(crate) run_as: Option<ChildSpec>,
-    /// `--name`.
-    pub(crate) name: Option<String>,
     /// `--no-stream`.
     pub(crate) no_stream: bool,
 }
 
 impl Run {
-    /// `manager`, opening the session for this run.
-    pub(super) fn opened_by(&self, manager: Manager) -> Manager {
-        manager
-            // There is a task already, so what it changes can go to a worktree at once.
-            .placing_at_once()
-            .running_as(self.run_as.clone())
-            .naming(self.name.clone())
-            .beginning(Some(self.terms.clone()))
-    }
-
     /// What the session is asked for, besides `open`.
     pub(super) fn options(&self, open: OpenOptions) -> Result<OpenOptions, Fail> {
         let mut open = open

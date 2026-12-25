@@ -10,8 +10,8 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing, ReasoningEcho,
-    ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
+    CacheRates, CommandLevel, EditingMode, HostPort, NetworkMode, NetworkPolicy, Pricing,
+    ReasoningEcho, ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
 };
 
 use crate::provider::reserved_headers;
@@ -1245,6 +1245,25 @@ fn extract_tui(
                 format!(
                     "use one of: {}",
                     NotifyDetached::ALL.map(NotifyDetached::as_str).join(", ")
+                ),
+            )
+        })?;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(mode) = string_field(block, "editing_mode", origins, &key("tui.editing_mode"))?
+    {
+        tui.editing_mode = EditingMode::parse(&mode).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.editing_mode"),
+                format!("tui.editing_mode is {mode}, which is not an editing mode"),
+                format!(
+                    "use one of: {}",
+                    EditingMode::ALL
+                        .iter()
+                        .map(|mode| mode.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
             )
         })?;

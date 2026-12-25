@@ -3,7 +3,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, RemoteSession};
-use servo_agent_core::{LoadedConfig, ProjectConfigPolicy, ProjectWalk};
+use servo_agent_core::{LoadedConfig, ProjectConfigPolicy};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
 use servo_agent_sdk::{ReasoningEffort, SessionId, SessionRef as _, WorktreeChoice};
 use tokio::io::AsyncWriteExt as _;
@@ -11,6 +11,7 @@ use tokio::process::Command;
 
 use super::start::{Launched, Starting, launch};
 use super::*;
+use crate::app::Given;
 use crate::checkouts::{Checkouts, names_project_skill};
 use crate::tests::{ThrowawayHome, in_throwaway_home, store_session};
 
@@ -105,15 +106,7 @@ pub(crate) async fn running(root: &Path, cwd: PathBuf) -> SessionId {
 }
 
 pub(super) fn asked(session: Asked) -> Start {
-    Start {
-        session,
-        overrides: Vec::new(),
-        project: ProjectConfigPolicy::RequireTrust,
-        walk: ProjectWalk::default(),
-        permissions: None,
-        effort: None,
-        run: None,
-    }
+    Start::plain(session, Given::default(), ProjectConfigPolicy::RequireTrust)
 }
 
 pub(super) fn effort(level: &str) -> Option<ReasoningEffort> {
@@ -367,8 +360,11 @@ fn a_host_does_not_walk_what_was_walked_for_it() {
             checkouts.grant_in(&root.join("home/.servo"));
             store_session(&root, STORED, checkouts.main().to_str().expect("utf8"));
             let walked = |cwd: &Path| {
-                let sources =
-                    crate::app::sources_at(Some(cwd), ProjectConfigPolicy::RequireTrust, &[]);
+                let sources = crate::app::sources_at(
+                    Some(cwd),
+                    ProjectConfigPolicy::RequireTrust,
+                    &Given::default(),
+                );
                 let mut sources = sources.expect("sources");
                 LoadedConfig::read_reviewed(&mut sources).expect("a trusted project");
                 sources.walk()

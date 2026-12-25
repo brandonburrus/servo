@@ -186,7 +186,7 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool) -> String {
 
 /// What a session that may not write to its project is told. One that nothing keeps
 /// from it is only asked not to.
-fn read_only_note(unenforced: bool) -> &'static str {
+pub(crate) fn read_only_note(unenforced: bool) -> &'static str {
     if unenforced {
         "Do not change any file of the project."
     } else {

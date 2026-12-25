@@ -575,7 +575,8 @@ pub struct Created {
     pub branch: String,
     /// The commit it branched from, abbreviated.
     pub base: String,
-    /// What the source checkout was on: its branch, or `detached`.
+    /// What it was asked to start from, or else what the source checkout was on: its
+    /// branch, or `detached`.
     pub from: String,
     /// Whether the source checkout had uncommitted changes to tracked files,
     /// which stay there and are not in the new worktree.
@@ -598,9 +599,29 @@ pub fn add(
     name: Option<&str>,
     prefix: &str,
 ) -> Result<Created, Refusal> {
+    add_from(source, root, name, prefix, None)
+}
+
+/// [`add`], on a new branch from `base`, a branch, tag, or commit the repository already
+/// has. Nothing is fetched. `None` is `source`'s HEAD.
+///
+/// # Errors
+///
+/// As for [`add`], and `base` names no commit the repository has.
+pub fn add_from(
+    source: &Path,
+    root: &Path,
+    name: Option<&str>,
+    prefix: &str,
+    base: Option<&str>,
+) -> Result<Created, Refusal> {
     let _busy = ACTIVITY.adding();
     let checkout = checkout_of(source)?;
-    let base = head_commit(&checkout, git(source, HEAD_COMMIT))?;
+    let from = base;
+    let base = match from {
+        Some(named) => named_commit(source, named)?,
+        None => head_commit(&checkout, git(source, HEAD_COMMIT))?,
+    };
     let group = root.join(checkout.repo_name());
     let (path, branch) = match name {
         Some(name) => {
@@ -653,8 +674,8 @@ pub fn add(
         path: fs::canonicalize(&path).unwrap_or(path),
         branch,
         base: short,
-        from: checkout
-            .branch()
+        from: from
+            .or(checkout.branch())
             .map_or_else(|| "detached".to_owned(), str::to_owned),
         left_changes,
     })
@@ -687,6 +708,23 @@ fn head_commit(checkout: &Checkout, said: Result<String, Refusal>) -> Result<Str
         )),
         Err(refusal) => Err(refusal),
     }
+}
+
+/// The commit `named` is, when the repository `source` is in has it.
+fn named_commit(source: &Path, named: &str) -> Result<String, Refusal> {
+    // No ref starts with a dash, which git would read as an option.
+    let said = if named.starts_with('-') {
+        None
+    } else {
+        let commit = format!("{named}^{{commit}}");
+        run_git(source, &["rev-parse", "--verify", "--quiet", &commit])?.ok()
+    };
+    said.map(|sha| sha.trim().to_owned()).ok_or_else(|| {
+        Refusal::hinted(
+            format!("git knows no branch, tag, or commit {named} here"),
+            "check the name, or run git fetch first: servo does not fetch",
+        )
+    })
 }
 
 fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, String), Refusal> {

@@ -192,6 +192,7 @@ impl Seeded {
         self.emitter.commit(CommittedPayload::ToolFinished {
             call_id: CallId::from(call_id),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, "a.txt".to_owned())
                 .with_exit_code(Some(0))

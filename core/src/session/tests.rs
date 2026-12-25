@@ -15069,3 +15069,53 @@ async fn a_returned_to_block_is_not_streamed_again_while_redaction_is_active() {
 fn thinking_piece(block: u32, text: &str) -> super::Result<ModelDelta> {
     thinking(block, text, None)
 }
+
+/// A name and a limit given at the start belong to the session, which has no log until
+/// something is sent: they follow the record that names it.
+#[tokio::test]
+async fn what_a_session_is_started_as_is_written_with_its_identity() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let main = Plays::new([saying("done", FinishReason::STOP)]);
+    let summarizer = Plays::new([saying("Generated", FinishReason::STOP)]);
+    let mut set = settings(&cwd);
+    set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+    let mut session = session_with_settings(&cwd, &keeps, set, main);
+    session.set_auto_title(true);
+    session.record_read_only();
+    assert_eq!(session.name(" Login page ").expect("a name"), "Login page");
+    assert!(session.name("\n").is_err());
+    assert!(keeps.events().is_empty(), "nothing was sent yet");
+
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    let events = committed(&keeps);
+    assert!(matches!(
+        events[0].payload,
+        servo_agent_sdk::EventPayload::SessionCreated { .. }
+    ));
+    assert_eq!(
+        events[1..3]
+            .iter()
+            .map(|event| &event.payload)
+            .collect::<Vec<_>>(),
+        [
+            &servo_agent_sdk::EventPayload::SessionReadOnly {},
+            &servo_agent_sdk::EventPayload::SessionRenamed {
+                title: "Login page".to_owned(),
+                generated: false,
+            }
+        ]
+    );
+    assert!(summarizer.asked().is_empty(), "the chosen name stays");
+    assert!(super::recorded_read_only(&events));
+
+    // Once the log names the session, the record is written at once.
+    session.record_read_only();
+    assert!(matches!(
+        committed(&keeps).last().expect("a record").payload,
+        servo_agent_sdk::EventPayload::SessionReadOnly {}
+    ));
+}

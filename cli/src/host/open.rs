@@ -7,9 +7,7 @@ use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
-use servo_agent_core::{
-    ConfigOverride, ProjectConfigPolicy, ProjectWalk, SessionStore, StoreError,
-};
+use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, SessionStore, StoreError};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello, SurfaceEnv};
 use servo_agent_sdk::{
     Error, PermissionMode, ReasoningEffort, Result, SessionDriver as _, SessionId, SessionRef as _,
@@ -97,15 +95,8 @@ impl Hosts {
         overrides: Vec<ConfigOverride>,
         project: ProjectConfigPolicy,
     ) -> Result<Reached> {
-        let start = Start {
-            session: Asked::Stored { id, model: None },
-            overrides,
-            project,
-            walk: ProjectWalk::default(),
-            permissions: None,
-            effort: None,
-            run: None,
-        };
+        let session = Asked::Stored { id, model: None };
+        let start = Start::plain(session, overrides.into(), project);
         self.open(&start, true).await
     }
 
@@ -213,11 +204,7 @@ impl Hosts {
     /// The inner error is nothing when another process has the session, and otherwise of a
     /// host that ended as soon as it had started.
     async fn launch(&self, start: &Start) -> Result<std::result::Result<Reached, Option<Error>>> {
-        match self
-            .start(start, patience(&start.session))
-            .await
-            .map_err(failed)?
-        {
+        match self.start(start, patience(start)).await.map_err(failed)? {
             Launched::Locked => Ok(Err(None)),
             Launched::Ready(starting, ready) => {
                 let pid = starting.pid();
@@ -263,29 +250,29 @@ impl Hosts {
         first: bool,
     ) -> Result<Result<Reached>> {
         let id = &host.session;
+        if let Some(flag) = whole(start).filter(|_| first) {
+            return Err(failed(Fail::new(
+                format!("session {id} runs already, so {flag} cannot be put on it"),
+                format!("end it with servo session stop {id}, then resume it with {flag}"),
+            )));
+        }
         let session = match self.reach(id, &host.socket, host.pid).await? {
             Ok(session) => session,
             Err(error) => return Ok(Err(error)),
         };
         let mut warnings = Vec::new();
-        if !start.overrides.is_empty() {
+        if !start.given.overrides.is_empty() {
+            let flag = if start.given.simple { "--simple" } else { "-c" };
             warnings.push(Warning::new(
-                "this session runs already, so -c changes nothing in it",
-                format!("end it with servo session stop {id}, then resume it with -c"),
+                format!("this session runs already, so {flag} changes nothing in it"),
+                format!("end it with servo session stop {id}, then resume it with {flag}"),
             ));
         }
-        if start.permissions.is_some() && !first {
-            warnings.push(Warning::new(
-                "this session runs already, so --permissions changes nothing in it",
-                "/permissions changes it",
-            ));
-        }
-        let mode = start.permissions.filter(|_| first);
         let effort = start.effort.as_ref();
         // What is only changed between two turns.
         let late = [model.map(|_| "-m"), effort.map(|_| "--effort")];
         let late: Vec<&str> = late.into_iter().flatten().collect();
-        let mut told = pin!(tell(&session, mode, model, effort));
+        let mut told = pin!(tell(&session, start.permissions, model, effort));
         let give_up = Instant::now() + PATIENCE;
         loop {
             match timeout(MOMENT, &mut told).await {
@@ -454,15 +441,30 @@ fn silent(id: &SessionId, pid: u32) -> Error {
     ))
 }
 
-/// How long the host of the session that is `asked` for may take to be ready.
-fn patience(asked: &Asked) -> Duration {
-    match asked {
+/// How long the host that `start` is for may take to be ready.
+fn patience(start: &Start) -> Duration {
+    match &start.session {
         Asked::New {
             worktree: WorktreeChoice::New(_),
             ..
         } => PATIENCE_WITH_GIT,
+        // The definition can ask for a worktree as well.
+        Asked::New { .. } if start.agent.is_some() => PATIENCE_WITH_GIT,
         _ => PATIENCE,
     }
+}
+
+/// What `start` asks of a whole session that only a new process can give it: a session that
+/// runs would go on without it while the person takes it to be in force.
+fn whole(start: &Start) -> Option<&'static str> {
+    let asked = [
+        (start.read_only, "--read-only"),
+        (start.agent.is_some(), "--agent"),
+        (start.given.simple, "--simple"),
+    ];
+    asked
+        .into_iter()
+        .find_map(|(asked, flag)| asked.then_some(flag))
 }
 
 /// Take leave of a session that is not going to be shown. A connection that only ends is a

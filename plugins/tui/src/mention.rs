@@ -51,7 +51,8 @@ pub(crate) fn ranges(draft: &Draft) -> Vec<Range<usize>> {
 }
 
 /// Where `draft` names what the session is to read for the model, in order: files, and
-/// the skills among `candidates`.
+/// the skills among `candidates`. They are places in the words of the draft, which are what
+/// the session is sent.
 ///
 /// A line that opens with a `/` or a `!` mentions no file, as the list offers none for it,
 /// and what looks like a skill in a quoted path is part of the path.
@@ -64,7 +65,9 @@ pub(crate) fn names(draft: &Draft, candidates: &[Candidate]) -> Vec<Range<usize>
     skills.retain(|skill| !names.iter().any(|file| file.contains(&skill.start)));
     names.append(&mut skills);
     names.sort_by_key(|name| name.start);
-    names
+    let sent = names.iter().map(|name| draft.in_words(name));
+    // An `@` right before the label of a file has no name left.
+    sent.filter(|name| name.len() > 1).collect()
 }
 
 #[cfg(test)]

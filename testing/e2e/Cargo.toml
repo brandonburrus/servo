@@ -34,8 +34,9 @@ tokio = { workspace = true, features = ["rt", "net", "time", "sync"] }
 unicode-width.workspace = true
 
 [dev-dependencies]
+axum = { workspace = true, features = ["ws"] }
 futures = { workspace = true, features = ["async-await"] }
-tokio = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

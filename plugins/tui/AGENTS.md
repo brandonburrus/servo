@@ -58,7 +58,7 @@ gotcha there unless it spans files.
   files are put under it when the `user.message` comes, and a `skill_not_loaded`
   warning means it failed: `conversation.rs` finds the line for both.
 - **Pasted is not typed.** A pasted `/`, `!` or `@` is text (`Draft::typed_at`).
-  Change `Input` only through `splice`, and send `draft()`, never `text()`, which
+  Change `Input` only through `splice`, which vim's undo history follows, and send `draft()`, never `text()`, which
   holds a placeholder for a large paste.
 - **A held line holds the rest until its work says it went well** (`held.rs`);
   saying nothing sends none of them. `SlashCommand::run` answers `Ok` for a refusal
@@ -82,8 +82,13 @@ gotcha there unless it spans files.
   `take_queued` removed it. So each path that ends the edit, or the surface, sends it
   back or puts its words in the history. An unsent one stays in the session, because
   taking it cannot be undone.
-- **Files are in the field and not in its text** (`Input::files`). Only sending a message or
-  clearing the field takes them away, so what replaces the text has to leave them.
+- **A file is on a line in one of two ways.** One the start attached has a label in the text
+  (`Draft::placed`), which is edited like a character and takes the file with it. One that came
+  back from the session has none (`Input::files`): only sending a message or clearing the field
+  takes it away, so what replaces the text has to leave it.
+- **What is sent and what is kept of a line are its `Draft::words`**, which leave the labels
+  out. `mention::names` answers with places in those words, and whatever compares a line with
+  what the session says of it, or puts it in the history, uses them too, never `Draft::text`.
 - **A new send path calls `App::wire` once**, or what the line names is lost, and its files.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
@@ -148,6 +153,14 @@ gotcha there unless it spans files.
 - **A link travels as an underline colour** (`links.rs`), which `link` turns into
   OSC 8 after the frame is drawn. Anything drawn over the transcript without
   `Clear` must reset `underline_color`, or it inherits the link under it.
+- **A key for a field passes `App::vim_key` first** (`app/vim.rs`). It takes the vim
+  commands and hands back what the keymap should see, or nothing. Whatever else sends,
+  clears or puts back a line calls `Input::start_over`, or the field stays in NORMAL. A field
+  that is lent to an ask or to a message that is open gets the hands with `App::edit_with`.
+- **A recording writes in the field it began in** (`dictation.rs`), and ends when that field is
+  traded for another: call `Input::accept_dictation` first, so the words stay as they are shown.
+- **What scrolls answers `Keymap::scroll`**, so the transcript's scroll keys work in it.
+  A new list or page does too, naming its own context, whose keys come first.
 - **SDK only.** Depend on `servo-agent-sdk` and no other workspace crate
   (`task deps:rule`), so code shared with the CLI is copied. Core owns what `!`
   runs ([ADR-0030](../../spec/adr/0030-person-run-shell-commands.md)).
@@ -187,8 +200,10 @@ one:
   plugin's included. `commands/testing.rs`: stand-ins for those, since the crate
   cannot link that plugin. `keybinds.rs`: the `/keybinds` screen, which `frontend.rs`
   opens by name.
-- Composer: `input.rs`, `menu.rs` (completion), `files.rs` (the files the session
-  offers), `mention.rs` (where a line names something), `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
+- Composer: `input.rs`, `input/vim.rs` (vim's commands, undo and register, knowing
+  only the field), `app/vim.rs` (which field a key is for), `menu.rs` (completion),
+  `files.rs` (the files the session offers), `mention.rs` (where a line names something),
+  `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
 - `elsewhere.rs`: what sessions that no terminal shows have to tell, asked of the host
   every five seconds.
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.

@@ -51,11 +51,12 @@ flowchart LR
 Two words are used the same way everywhere below:
 
 - **Finished**: no turn, no queued message, no live agent, no armed `job wake`, and every agent's result
-  has been read. [Agents](subagents.md), `servo run`, and
+  has been read. The planned [workflows](workflows.md#the-graph) (`F58`) add: no run that is at work or waits with an `ask` step. [Agents](subagents.md), `servo run`, and
   [notifications](visibility.md#notifications) use the same rule. A question that waits belongs to a
   turn or an agent, so a session with one is not finished.
 - **Empty**: finished, and also no job, no `!` command, and no slash command at work. A development
-  server running as a job keeps a session from being empty, not from being finished.
+  server running as a job keeps a session from being empty, not from being finished. A planned workflow
+  run that waits for a repair, or that a limit or a restart stopped, keeps it from neither.
 
 `SessionRef::standing()` answers both, and whether the session is **used**: whether it has recorded
 anything the owner did, which includes starting an agent. A choice of reasoning effort alone does not
@@ -91,8 +92,10 @@ servo session stop <id>... | --all
   terminal, and that one prints the list. An agent's session is opened by its ID alone.
 - **What the command line says is told to a session that runs**: its model, effort, and permission mode. One
   that is at work takes the mode at once, and the other two when it is done, which a warning says. `-c`
-  belongs to a session's start, so it changes nothing and warns. `--permissions` is for the session the
-  command line names. One that the terminal goes to later keeps its mode, and a warning says so.
+  belongs to a session's start, so it changes nothing and warns. `--read-only`, `--agent`, and `--simple`
+  hold from a session's start as well, and are refused, since going on without them would allow or load
+  more than was asked for. All but `-c` and `--simple`, which are config of the whole terminal, are for the
+  first session that opens. A later one that runs already warns that those two change nothing in it.
 - **`/new` starts in the folder of the session on screen**, not in the one the terminal was opened in.
 - *Later* (`F139`): **[`/sessions`](sessions-screen.md)** shows every running session and this project's
   saved ones, and switches to the chosen one by the same rules.
@@ -253,9 +256,8 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
   missing key, or a locked keychain fails before that, with the exit codes of `servo run`. While the keychain waits
   for its owner, so does the command, and an interrupt then ends the host too. A key that the
   provider rejects is only known later, and shows in `wait`. `--json` prints an object with the ID.
-- **It takes the other flags of `servo run`**: a model, limits, `--agent`, `--worktree`,
-  `--permissions`, `--attach`, `--output-schema`, and `--resume`. `--no-session` is refused, since
-  there would be nothing to come back to.
+- **It takes the other flags of `servo run`, and piped input.** `--trust` covers the project's config as it
+  was when the command was typed. `--no-session` is refused, since there would be nothing to come back to.
 - **`--name TITLE`** names the session as `servo session rename` does, so a list of detached runs can be
   read. It works without `--detach` too. No title is then made by a model. With `--resume` it renames the
   session, and with `--no-session` it is refused.
@@ -578,6 +580,8 @@ rest stay.
   from. The default list has none of them.
 - **It is each session's own.** The clients of a session that moved greet the new one, and the order
   in which they do so counts there.
+- **A [named shell](named-shells.md) does not keep any of the five** as something its commands set, unless one
+  of them did. What a command there exported wins over the surface's.
 - Hooks and MCP servers keep the host's own environment.
 
 ## Security

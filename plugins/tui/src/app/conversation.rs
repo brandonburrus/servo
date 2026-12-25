@@ -726,8 +726,14 @@ impl Conversation {
                 items,
                 unreadable,
                 agent,
+                shell,
                 ..
             } => {
+                if let Some(shell) = shell {
+                    permission::spell::spell(&mut shell.name);
+                    permission::spell::spell(&mut shell.dir);
+                    shell.changed.iter_mut().for_each(permission::spell::spell);
+                }
                 permission::spell::spell_question(line, items, unreadable);
                 if let Some(agent) = agent {
                     permission::spell::spell(&mut agent.id);
@@ -917,8 +923,13 @@ impl Conversation {
                 call_id,
                 description,
                 command,
+                shell,
                 ..
-            } => self.tool_started(call_id, description, command, person, at),
+            } => self.tool_started(Tool {
+                shell,
+                started: self.began(at),
+                ..Tool::running(call_id, description, command, person)
+            }),
             EventPayload::Transient(TransientPayload::ToolOutput { call_id, data }) => {
                 self.tool_output(&call_id, &data)
             }
@@ -1106,9 +1117,11 @@ impl Conversation {
                 unreadable,
                 rerun,
                 agent,
+                shell,
             } => self.permission_requested(
                 permission::Ask::new(permission_id, call_id, line, items, unreadable, rerun)
-                    .asked_by(agent),
+                    .asked_by(agent)
+                    .in_shell(shell),
             ),
             EventPayload::PermissionResolved {
                 permission_id,
@@ -1260,7 +1273,7 @@ impl Conversation {
         }
         let skills = skill_turns(&text);
         if !skills.is_empty() {
-            self.carried(&typed, files);
+            self.carried(&typed, files, attachments);
             for name in skills {
                 self.push_block(Block::Skill {
                     name: name.to_owned(),
@@ -1281,20 +1294,31 @@ impl Conversation {
         true
     }
 
-    /// Show `files` on the line that `turn` was made of, which went up as it was sent and
-    /// before anything it names was read.
-    fn carried(&mut self, turn: &str, files: Vec<MentionedFile>) {
+    /// Show `files` and `attached` on the line that `turn` was made of, which went up as it
+    /// was sent and before anything it names was read.
+    fn carried(&mut self, turn: &str, files: Vec<MentionedFile>, attached: Vec<Attachment>) {
         let waits = |block: &Block| match block {
             // One that has its files is another turn of the same words.
-            Block::User { text, files, .. } => files.is_empty() && skill_accepted(turn, text),
+            Block::User {
+                text,
+                files,
+                attachments,
+                ..
+            } => files.is_empty() && attachments.is_empty() && skill_accepted(turn, text),
             _ => false,
         };
         let Some(at) = self.blocks.rposition(waits) else {
             return;
         };
         self.preserve(at);
-        if let Some(Block::User { files: shown, .. }) = self.blocks.get_mut(at) {
+        if let Some(Block::User {
+            files: shown,
+            attachments,
+            ..
+        }) = self.blocks.get_mut(at)
+        {
             *shown = files;
+            *attachments = attached;
         }
         self.mark(at);
     }
@@ -1418,14 +1442,8 @@ impl Conversation {
     }
 
     /// Open a running command's row, or turn the row it was written on into it.
-    fn tool_started(
-        &mut self,
-        call_id: CallId,
-        description: String,
-        command: String,
-        person: bool,
-        at: Option<i64>,
-    ) -> bool {
+    fn tool_started(&mut self, tool: Tool) -> bool {
+        let person = tool.person;
         self.set_status(Status::Executing);
         // A call the model was writing has the row it was written on, and
         // starting it is that call beginning to run rather than a second
@@ -1434,36 +1452,8 @@ impl Conversation {
         // in. A call that arrives with nothing composed — a replay, or a
         // provider that sent no fragments — opens its own row.
         if person {
-            self.person = Some(call_id.clone());
+            self.person = Some(tool.call_id.clone());
         }
-        let tool = Tool {
-            call_id,
-            description,
-            description_placeholder: false,
-            command,
-            output: String::new(),
-            state: ToolState::Running,
-            exit: None,
-            duration_ms: None,
-            output_bytes: None,
-            output_newlines: 0,
-            output_lines: None,
-            output_head: String::new(),
-            output_path: None,
-            output_whole: true,
-            binary: false,
-            // What a person ran is what they asked to see, so it opens
-            // with its output showing rather than behind a key.
-            expanded: person,
-            phase: 0,
-            started: self.began(at),
-            person,
-            questions: 0,
-            background_jobs: 0,
-            mcp_calls: 0,
-            agents_started: 0,
-            agents_completed: 0,
-        };
         match self.started_call(&tool.call_id) {
             Some(at) => {
                 self.mark(at);
@@ -2024,6 +2014,7 @@ impl Conversation {
                     description: head,
                     description_placeholder: placeholder,
                     command,
+                    shell: None,
                     output: String::new(),
                     state: ToolState::Composing,
                     exit: None,
@@ -2431,6 +2422,7 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
             EventPayload::ToolFinished {
                 call_id: shell_id,
                 shell_reset: false,
+                shell: servo_agent_sdk::protocol::ShellRecord::default(),
                 cwd: None,
                 outcome: servo_agent_sdk::protocol::ExecOutcome::new(duration_ms, output_inline)
                     .with_exit_code(exit_code)
