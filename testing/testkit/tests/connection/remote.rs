@@ -60,6 +60,39 @@ async fn a_remote_session_says_of_itself_what_the_host_says() {
     assert_eq!(session.activity(), host.session.activity());
 }
 
+/// The host can wait minutes for the provider's key, so a message goes to it while the one
+/// before it still waits. One that was kept here would be sent after the interrupt.
+#[tokio::test]
+async fn an_interrupt_gives_back_every_message_that_waits_for_the_key() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let locked = host.model.key.lock().await;
+    let sent: Vec<_> = ["first", "second", "third"]
+        .into_iter()
+        .map(|text| {
+            let session = Arc::clone(&session);
+            tokio::spawn(async move { session.send(text.into()).await })
+        })
+        .collect();
+    let started = || host.session.activity().busy;
+    eventually("the host has the first", started).await;
+    // The others follow it at once, and nothing says when they have arrived.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    session.interrupt().await.expect("it stops");
+    for sent in sent {
+        let given_back = soon("the message is given back", sent).await.unwrap();
+        let why = given_back.expect_err("it is not sent").to_string();
+        assert!(why.contains("not sent"), "{why}");
+    }
+    drop(locked);
+    assert!(host.logged().is_empty());
+
+    session.send("again".into()).await.expect("it is taken");
+    host.model.say(0, "done").await;
+    soon("the turn ends", session.wait_idle()).await.unwrap();
+    assert_eq!(host.model.seen.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn a_host_of_another_protocol_is_not_joined() {
     let (near, far) = tokio::io::duplex(1024);

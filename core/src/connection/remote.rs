@@ -8,8 +8,11 @@
 //! surface finds what it asked for as soon as it is told that it has it.
 
 use std::fmt;
+use std::future::poll_fn;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::{Arc, Weak};
+use std::task::Poll;
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -27,7 +30,7 @@ use servo_agent_sdk::{
     ReloadReport, Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef,
     SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
 };
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio::task::JoinHandle;
 
 use super::client::{Client, Connected, FromHost, HostSaid, lost};
@@ -55,8 +58,8 @@ pub struct RemoteSession {
     /// it. Held while more is read back, so that nothing is asked for twice.
     first: Mutex<Option<u64>>,
     seen: Arc<watch::Sender<Seen>>,
-    /// Held by each message until the host has it. Its files go first, and the next
-    /// message must not overtake it meanwhile.
+    /// Held by each message until it is on its way to the host. Its files go first, and the
+    /// next message must not overtake it meanwhile.
     turnstile: Mutex<()>,
     following: JoinHandle<()>,
 }
@@ -215,6 +218,21 @@ impl RemoteSession {
         let mut seen = self.seen.subscribe();
         let _ = seen.wait_for(|seen| seen.over || seen.taken >= place).await;
         Ok(reply)
+    }
+
+    /// Call the host with a message, and let the next one go once this one is on its way.
+    ///
+    /// The host keeps them in order from there, and can take minutes to answer while it
+    /// waits for the provider's key. An interrupt has to find all of them there.
+    async fn hand_over<C: Call>(&self, first: MutexGuard<'_, ()>, message: C) -> Result<C::Reply> {
+        let mut call = pin!(self.call(message));
+        // A call is written when it is first looked at.
+        let answered = poll_fn(|context| Poll::Ready(call.as_mut().poll(context))).await;
+        drop(first);
+        match answered {
+            Poll::Ready(reply) => reply,
+            Poll::Pending => call.await,
+        }
     }
 
     /// Read something of what the host said last.
@@ -426,18 +444,18 @@ impl SessionDriver for RemoteSession {
 
     async fn send(&self, input: Input) -> Result<TurnId> {
         let _sending = self.sending();
-        let _first = self.turnstile.lock().await;
+        let first = self.turnstile.lock().await;
         let files = self.upload(input.attachments).await?;
         let sent = SendInput::new(input.text).with_attachments(files);
-        Ok(self.call(sent).await?.turn_id)
+        Ok(self.hand_over(first, sent).await?.turn_id)
     }
 
     async fn steer(&self, input: Input) -> Result<Delivery> {
         let _sending = self.sending();
-        let _first = self.turnstile.lock().await;
+        let first = self.turnstile.lock().await;
         let files = self.upload(input.attachments).await?;
         let steered = SteerInput::new(input.text).with_attachments(files);
-        let steered = self.call(steered).await?;
+        let steered = self.hand_over(first, steered).await?;
         match steered.delivery {
             DeliveryKind::Steered => Ok(Delivery::Steered(steered.turn_id)),
             DeliveryKind::Queued => Ok(Delivery::Queued(steered.turn_id)),
@@ -509,8 +527,9 @@ impl SessionDriver for RemoteSession {
 
     async fn send_unsent(&self, id: &QueueId) -> Result<TurnId> {
         let _sending = self.sending();
-        let _first = self.turnstile.lock().await;
-        Ok(self.call(SendUnsent::new(id.clone())).await?.turn_id)
+        let first = self.turnstile.lock().await;
+        let sent = SendUnsent::new(id.clone());
+        Ok(self.hand_over(first, sent).await?.turn_id)
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
