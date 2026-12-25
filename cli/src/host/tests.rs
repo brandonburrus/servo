@@ -387,3 +387,40 @@ fn a_host_does_not_walk_what_was_walked_for_it() {
         },
     );
 }
+
+/// Each start looks for them, so what a crash or an update leaves does not stay.
+#[test]
+fn a_host_that_starts_clears_away_the_programs_that_nobody_uses() {
+    at_home(
+        "host::tests::a_host_that_starts_clears_away_the_programs_that_nobody_uses",
+        |root| async move {
+            let copies = ProgramCopies::new(&root.join("home/.servo"));
+            let old = {
+                let copy = copies.prepare(&program(&root), "0.0.1").expect("a copy");
+                copy.path().to_path_buf()
+            };
+            let used = copies.prepare(&program(&root), "0.0.2").expect("a copy");
+
+            let (_starting, ready) = ready(&root, new_in(root.join("project"))).await;
+            eventually("the old one is gone", || !old.exists()).await;
+            assert!(used.path().exists(), "somebody has it");
+            let record = files(&root).find(&ready.session).expect("it can be read");
+            let record = record.expect("it is published");
+            assert!(record.program.exists(), "it runs from it");
+            end(&record).await;
+        },
+    );
+}
+
+/// End the session of `host`, and wait until the process is gone.
+async fn end(host: &HostRecord) {
+    let hello = Hello::new(ClientKind::Surface, SERVO_VERSION);
+    let connected = Client::connect(&host.socket, hello).await;
+    let session = RemoteSession::join(connected.expect("it answers")).await;
+    session
+        .expect("it is joined")
+        .stop()
+        .await
+        .expect("it ends");
+    eventually("the host is gone", || !runs(host.pid)).await;
+}

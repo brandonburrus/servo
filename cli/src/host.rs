@@ -116,8 +116,9 @@ fn failure(what: &str, why: &dyn std::fmt::Display) -> Fail {
 async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let home = sessions::home()?;
     // Held to the end, so that no other process clears it away as unused.
+    let copies = ProgramCopies::new(&home);
     let program = {
-        let copies = ProgramCopies::new(&home);
+        let copies = copies.clone();
         let program = std::env::current_exe()
             .map_err(|error| failure("the session's process could not find its program", &error))?;
         blocking(
@@ -138,6 +139,8 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let served = announce(&home, program.path(), &manager, opened).await;
     let ended = match served {
         Ok(listener) => {
+            // Nobody waits for this one. What cannot be removed now is there for the next.
+            tokio::task::spawn_blocking(move || copies.remove_unused());
             listener.serve().await;
             Ok(None)
         }
