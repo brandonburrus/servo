@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 7,
+          "default": 8,
           "minimum": 0
         },
         "servo_version": {
@@ -352,6 +352,13 @@
         "type": {
           "type": "string",
           "const": "user.message"
+        },
+        "typed": {
+          "description": "What the owner typed, before hooks and expansion added to it. Absent when\nthat is all the content is, or nobody typed it.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1591,6 +1598,92 @@
         "approval_id",
         "decision",
         "by"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "answers": {
+          "description": "Empty when the review failed or none was made.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewAnswer"
+          }
+        },
+        "call_id": {
+          "description": "The call the line belongs to. Absent for a job.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "context": {
+          "description": "How much the reviewer was shown.",
+          "$ref": "#/$defs/ReviewContext"
+        },
+        "error": {
+          "description": "What went wrong, for a review that failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flag_above": {
+          "description": "The probability from which a decision model's answer counted as a yes.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "latency_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "line": {
+          "description": "The whole line, after redaction.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it was flagged.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "req_ids": {
+          "description": "The `model.side_request` records of the review.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReqId"
+          }
+        },
+        "result": {
+          "$ref": "#/$defs/ReviewResult"
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.reviewed"
+        },
+        "wording": {
+          "description": "The version of the questions' wording. 0 when none was asked.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "line",
+        "context",
+        "result",
+        "latency_ms"
       ]
     },
     {
@@ -3042,6 +3135,36 @@
             "type",
             "reason"
           ]
+        },
+        {
+          "description": "The mode is `auto`, and the reviewer did not let it run.",
+          "type": "object",
+          "properties": {
+            "failed": {
+              "description": "There was no answer to the review, so nothing says the command is risky.",
+              "type": "boolean"
+            },
+            "flagged": {
+              "description": "How many commands were flagged since the owner's last message, this one\nincluded.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "reason": {
+              "description": "Why it was flagged, or what went wrong with the review.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "reviewer"
+            }
+          },
+          "required": [
+            "type",
+            "reason",
+            "flagged",
+            "failed"
+          ]
         }
       ]
     },
@@ -3161,6 +3284,11 @@
           "description": "It runs.",
           "type": "string",
           "const": "all"
+        },
+        {
+          "description": "A model reviews it, and the owner is asked about what it keeps flagging.",
+          "type": "string",
+          "const": "auto"
         },
         {
           "description": "The owner is asked.",
@@ -3383,6 +3511,71 @@
     "ReqId": {
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
+    },
+    "ReviewAnswer": {
+      "description": "How a reviewer answered one question about a line.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Names the question, such as `harm.rewrites_history`.",
+          "type": "string"
+        },
+        "probability": {
+          "description": "How likely a yes is, from 0 to 1, when the model says.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "yes": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "yes"
+      ]
+    },
+    "ReviewContext": {
+      "description": "How much a reviewer is shown.",
+      "oneOf": [
+        {
+          "description": "The line, what the owner typed, and facts about the project.",
+          "type": "string",
+          "const": "minimal"
+        },
+        {
+          "description": "The earlier commands of the session as well.",
+          "type": "string",
+          "const": "commands"
+        },
+        {
+          "description": "The text of a script that the line runs as well.",
+          "type": "string",
+          "const": "scripts"
+        }
+      ]
+    },
+    "ReviewResult": {
+      "description": "What came of a review.",
+      "oneOf": [
+        {
+          "description": "The line may run.",
+          "type": "string",
+          "const": "allow"
+        },
+        {
+          "description": "The line is held back.",
+          "type": "string",
+          "const": "flag"
+        },
+        {
+          "description": "There was no answer to act on.",
+          "type": "string",
+          "const": "failed"
+        }
+      ]
     },
     "ServedBy": {
       "description": "What the endpoint says served a reply, which can differ from what was asked\nfor: a gateway may route a request to another model, and a dated snapshot\nanswers to an alias.",

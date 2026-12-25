@@ -1183,7 +1183,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 7,
+              "default": 8,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -1371,6 +1371,13 @@
             "type": {
               "const": "user.message",
               "type": "string"
+            },
+            "typed": {
+              "description": "What the owner typed, before hooks and expansion added to it. Absent when\nthat is all the content is, or nobody typed it.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -2615,6 +2622,92 @@
         },
         {
           "properties": {
+            "answers": {
+              "description": "Empty when the review failed or none was made.",
+              "items": {
+                "$ref": "#/$defs/ReviewAnswer"
+              },
+              "type": "array"
+            },
+            "call_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CallId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The call the line belongs to. Absent for a job."
+            },
+            "context": {
+              "$ref": "#/$defs/ReviewContext",
+              "description": "How much the reviewer was shown."
+            },
+            "error": {
+              "description": "What went wrong, for a review that failed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "flag_above": {
+              "description": "The probability from which a decision model's answer counted as a yes.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "latency_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "line": {
+              "description": "The whole line, after redaction.",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why it was flagged.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "req_ids": {
+              "description": "The `model.side_request` records of the review.",
+              "items": {
+                "$ref": "#/$defs/ReqId"
+              },
+              "type": "array"
+            },
+            "result": {
+              "$ref": "#/$defs/ReviewResult"
+            },
+            "type": {
+              "const": "permission.reviewed",
+              "type": "string"
+            },
+            "wording": {
+              "default": 0,
+              "description": "The version of the questions' wording. 0 when none was asked.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "type",
+            "line",
+            "context",
+            "result",
+            "latency_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "agent": {
               "anyOf": [
                 {
@@ -3788,6 +3881,36 @@
             "reason"
           ],
           "type": "object"
+        },
+        {
+          "description": "The mode is `auto`, and the reviewer did not let it run.",
+          "properties": {
+            "failed": {
+              "description": "There was no answer to the review, so nothing says the command is risky.",
+              "type": "boolean"
+            },
+            "flagged": {
+              "description": "How many commands were flagged since the owner's last message, this one\nincluded.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "description": "Why it was flagged, or what went wrong with the review.",
+              "type": "string"
+            },
+            "type": {
+              "const": "reviewer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "reason",
+            "flagged",
+            "failed"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -3906,6 +4029,11 @@
         {
           "const": "all",
           "description": "It runs.",
+          "type": "string"
+        },
+        {
+          "const": "auto",
+          "description": "A model reviews it, and the owner is asked about what it keeps flagging.",
           "type": "string"
         },
         {
@@ -4669,6 +4797,71 @@
     "ReqId": {
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
+    },
+    "ReviewAnswer": {
+      "description": "How a reviewer answered one question about a line.",
+      "properties": {
+        "id": {
+          "description": "Names the question, such as `harm.rewrites_history`.",
+          "type": "string"
+        },
+        "probability": {
+          "description": "How likely a yes is, from 0 to 1, when the model says.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "yes": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "yes"
+      ],
+      "type": "object"
+    },
+    "ReviewContext": {
+      "description": "How much a reviewer is shown.",
+      "oneOf": [
+        {
+          "const": "minimal",
+          "description": "The line, what the owner typed, and facts about the project.",
+          "type": "string"
+        },
+        {
+          "const": "commands",
+          "description": "The earlier commands of the session as well.",
+          "type": "string"
+        },
+        {
+          "const": "scripts",
+          "description": "The text of a script that the line runs as well.",
+          "type": "string"
+        }
+      ]
+    },
+    "ReviewResult": {
+      "description": "What came of a review.",
+      "oneOf": [
+        {
+          "const": "allow",
+          "description": "The line may run.",
+          "type": "string"
+        },
+        {
+          "const": "flag",
+          "description": "The line is held back.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "There was no answer to act on.",
+          "type": "string"
+        }
+      ]
     },
     "Role": {
       "description": "A job a colour does on the surface.\n\nThe list is closed on purpose. A new hue means a new job, and a new job means\na decision, not a call site that wanted one more shade of grey.",
