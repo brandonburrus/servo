@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 
 # Workflows
 
-**Status**: Draft, nothing is built. The owner approved the file format, the folder, one run at a time in a session, no circles, and how a step hands back its results. The other commands and flags, the helper, and the SDK additions wait for approval · **Owner**: @brandonburrus
+**Status**: Draft, nothing is built. The owner approved the file format, the folder, one run at a time in a session, no circles, the `workflow` command, `servo workflow`, and `servo run --workflow`. `/workflows` and `/<name>`, the helper, and the SDK additions wait for approval · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F58`) · **Decisions**: [ADR-0098](../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [ADR-0056](../adr/0056-subagents-are-background-jobs.md)
 
 A workflow is a plan that Servo carries out: which agents work, on what, in what order, and what each
@@ -132,7 +132,7 @@ Fix these problems in {{file}}: {{Evaluate.findings}}
 - **A loop that reaches `at most` has failed.** Servo does not go on as if the condition held.
 - **An unknown setting is refused**, with the nearest one that exists.
 - **A heading** has letters, digits, spaces, and `-`, up to 60 characters, and is used once in a file. Names of inputs
-  and results have lowercase letters, digits, and `_`.
+  and results have lowercase letters, digits, and `_`, and a step cannot use one name for both.
 
 ### Scripts
 
@@ -274,17 +274,19 @@ else:
 |---|---|
 | `run.inputs` | The inputs of the workflow, as attributes |
 | `run.steps_left` | How many steps the group may still start |
-| `run.done(step)`, `run.running(step)`, `run.failed(step)`, `run.skipped(step)` | Those steps, with inputs and results as attributes |
-| `run.lowest(step, by, count=1)`, `run.highest(...)` | The finished steps with the lowest or highest value |
+| `run.done(step)` | The steps that finished, with their inputs and results as attributes: `run.done("Experiment")[0].score` |
+| `run.running(step)`, `run.failed(step)`, `run.skipped(step)` | Those steps, with their inputs only |
+| `run.lowest(step, by, count=1)`, `run.highest(...)` | A list of the finished steps with the lowest or highest value, the best first |
 | `run.start(step, **inputs)` | Start one |
-| `run.keep_running(step, count, each)` | Start as many as it takes to have `count` running, going through `each` in turn |
-| `run.finish(**outputs)` | End the group |
+| `run.keep_running(step, count, each)` | Start as many as it takes to have `count` running, and never more than `steps_left`. `each` is a list of inputs that it goes through in turn, and is left out when the step has none |
+| `run.finish(**outputs)` | End the group with its results |
 
 - **Servo carries it.** It is one file in the binary, written to a folder of its own for each version under `~/.servo/cache/`, which is put on
-  `PYTHONPATH` for the commands of a workflow. So it always fits the Servo that runs it, and nothing is installed.
+  `PYTHONPATH` for `next` commands. So it always fits the Servo that runs it, and nothing is installed.
 - **It uses the standard library only** and works from Python 3.9, which macOS has.
 - **A `print` cannot break the answer**: the helper sends what the script prints to standard error.
-- **A step name that the group does not have ends the script** with the names it does have.
+- **A wrong name ends the script** with the names there are, whether of a step, an input, or a result.
+- **An answer starts steps or finishes.** `start` and `finish` in one script run end it with an error, because `finish` would drop what was started.
 - **Servo never installs it from PyPI.** The name `servo-workflow` is to be held there with the same file, because
   someone whose script cannot import it will try `pip install`, and a stranger could own what that brings.
 
@@ -533,7 +535,6 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 | `servo workflow show <name> [--json]` | Its steps as an outline, with inputs, what it uses, and its limits |
 | `servo workflow check <name\|folder> [--json]` | The check, which runs nothing. Exits `1` with every error when there are any |
 | `servo workflow setup <name>` | [Prepare](#preparing) the workflow and those it `uses` ahead of the first start, printing what `setup` prints. When it is prepared, that is said and nothing runs. Exits `1` when it fails. Refused under `SERVO_BASH`, and in a project that is not trusted |
-| `servo workflow add <name> [--global]` | Make the folder with a small example, and open it in `$VISUAL` or `$EDITOR`. Refused under `SERVO_BASH` |
 | `servo run --workflow <name> [--input name=value]...` | A headless session that starts the workflow, waits for it, and ends with the coordinator's answer |
 
 - **There is no `servo workflow run`**, because `servo run` has the limits, the output formats, and the exit codes already.
