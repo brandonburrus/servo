@@ -241,12 +241,32 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
   the value `wait` and overrides it. With `refuse` or `fail`, no question waits, sandbox reruns
   included. `--approve` answers those first, as today.
 
-**`servo session wait <id>`** blocks until the run ends, or for any other session until it is
-finished. It prints the last answer and exits as `servo run` would have, with `--json` too. While
-the session needs an answer it says so on stderr and goes on waiting. `--timeout SECONDS` gives up
-with exit code `124` and leaves the session alone. `--progress` writes what `servo run` writes to stderr
-while it waits, from the moment it connects, and nothing about what came before. The outcome is in the
-log, so `wait` also works after the host has ended.
+## Waiting from a script
+
+```
+servo session wait <id> [--timeout SECONDS] [--progress] [--json]
+```
+
+It blocks until the session is [finished](#what-counts-as-running), prints the answer of its last turn, and exits as
+`servo run` would have.
+
+- **While the session needs an answer** it says so on stderr, once for each question, and goes on
+  waiting. A wait for the keychain that began before it connected is not told of.
+- `--timeout` gives up with exit code `124` and leaves the session alone. Reaching the session counts
+  toward it.
+- `--progress` writes what `servo run` writes to stderr, from the moment it connects, and nothing about
+  what came before.
+- `--json` prints one object: `{"session_id","reason","exit_code","answer","result?"}`. `reason` is that of the last
+  `turn.finished`, or `timeout`. `answer` is `null` when the turn said nothing or failed. `result` is there
+  when the answer had to fit a [schema](visibility.md#headless-runs).
+
+**What it came to is read from the log**, so `wait` also works after the host has ended, and starts none.
+A host that ended early leaves something undone in the log: a turn, a message that waited, or an agent
+whose answer was not read. `wait` then says so and exits `1`, also when it was connected as the host
+crashed. A stop is no crash: it interrupts the turn, and `wait` exits `3`. A session that was opened
+again has settled what was left before, so only what came after counts. An armed `job wake` is not in the
+log: when a host crashed with nothing else left to do, a later `wait` takes the session for finished.
+For a detached run, `wait` will prefer the end that the run records itself.
 
 ## Sending from a script
 
@@ -256,23 +276,44 @@ servo session send <id> "message" [--steer] [--attach FILE] [--from NAME] [--wai
 
 - **To a running session**, the message is queued for after the current turn. `--steer` gives it to
   the turn that is running, with its files.
-- **To a saved session**, a host is started, takes the message, and ends 10 minutes after it is
-  finished, like any other.
+- **To a saved session**, a host is started, takes the message, and goes on by itself.
 - **It does not answer a question that waits.** The message is queued behind it.
-- **It is in the log before the command exits `0`**, so a crash does not lose it. The session then shows
-  it as [not sent](#queued-messages).
-- `-` in place of the message reads standard input. `--wait` waits as `servo session wait` does, for
-  the first time the session is finished after this message.
+- **It is in the log before the command exits `0`**, which means that the operating system has it. A crash of
+  the host does not lose it, and a power cut can. After a crash the session shows it as
+  [not sent](#queued-messages).
+- `-` in place of the message reads standard input. `--wait` waits as
+  [`servo session wait`](#waiting-from-a-script) does, for the first time the session is finished after this message.
+- It connects as a script, so the session does not count it among its surfaces.
+- It is never sent twice. When the connection ends before the answer, the command fails and names the
+  session to look at.
 
 **It counts as the owner speaking**, because the owner wrote the command. Hooks see it. It is not read
 for `@` files, skills, or slash commands, as `servo run` does not either: a script may build the text
 from pieces, and one of them could name a file. `--attach` sends files.
 
 **`--from NAME` marks text that came from somewhere else**, such as an issue or an email. It reaches
-the model as an [agent's answer](subagents.md#results) does: in its own message kind, between
-delimiters with a random token, with the name. In `auto` it is never evidence that the owner asked
-for anything, and hooks are told that it is not the owner's. A name has at most 40 letters, digits,
-and `-_./#:`. `servo run` takes `--from` as well, so a trigger can start a session with outside text.
+the model as an [agent's answer](subagents.md#results) does: in its own message kind
+([`outside.message`](protocols.md#event-schema)), between delimiters with a random token, with the name. The files it
+brings are inside them too. A name has at most 40 letters, digits, and `-_./#:`. `servo run` takes `--from` as
+well, so a trigger can start a session with outside text.
+
+It is never evidence that the owner asked for something:
+
+| Where | What becomes of it |
+|---|---|
+| The terminal, and the list of messages that wait | Shown under its name, never as the owner's prompt. It can be dropped, and not be taken back to edit: sent again, it would be the owner's |
+| Hooks | `user_message` hooks run, and are told [`outside` and the name](plugin-system.md) |
+| Names in it | `@` files, skills, and slash commands stay plain text, also for a client that says where one is |
+| Title | `from NAME: ` and its first line, so that nobody takes it for the owner's words. It is not sent to the summarizer |
+| Compaction | It is summarized as text from `NAME`. A plan that keeps what the owner said word for word keeps it too, in its delimiters |
+| Undo and checkpoints | A turn it opened is named `from NAME: `, and nothing is added to it |
+| `/copy` | Copies replies only |
+| Forks, `/aside`, resuming, and exports of the log | It stays what it is |
+| An agent | Takes none: a message to one is refused with `from` |
+| `auto` permissions | *Later*: the reviewer reads `user.message`, which this never is |
+
+Its text and its name are redacted, and cleaned for display, as other text is.
+
 [Automations](automations.md#where-a-run-goes) use this for every trigger. For them, sending also takes limits and whether to wait or refuse, which hold for the
 turns that message starts.
 
@@ -293,7 +334,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. `standing` in it says whether the session is [finished or empty](#what-counts-as-running) |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
-| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. *Later* (`F136`): `from` in a `send`, and `limits` for an [automation](automations.md#where-a-run-goes) |
+| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. `from` in both says that the text [came from somewhere else](#sending-from-a-script). *Later* (`F136`): `limits` for an [automation](automations.md#where-a-run-goes) |
 | Settling the worktree of a new session before its first message | Host | `place`, and `ui.switch` for every client that did not ask: [where a session goes on](protocols.md#where-a-session-goes-on) |
 | `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
@@ -420,7 +461,7 @@ session's lock.
    reached the same host.
 
 **A session that stays locked without a host file** belongs to a plain `servo run` or an older Servo.
-`resume`, `send`, and `stop` say which process holds it, and change nothing.
+`resume`, `send`, `wait`, and `stop` say which process holds it, and change nothing.
 
 **Before a session exists**, the client does what needs answers first: trusting the project and setting
 up a provider. The terminal draws, settles both beside its loop, and only then starts a host. A key that

@@ -291,6 +291,36 @@ fn a_message_that_waited_names_what_it_was_queued_as() {
     assert_eq!(rewritten(&line), line);
 }
 
+/// Words from somewhere else are a record of their own, so that nothing that looks for
+/// the owner's finds them.
+#[test]
+fn a_message_from_elsewhere_names_where_and_what_it_waited_as() {
+    let words = serde_json::json!([{"type": "text", "text": "it crashes"}]);
+    let line = serde_json::json!({
+        "type": "outside.message", "msg_id": "msg_2", "content": words, "from": "acme/app#7",
+    });
+    assert_eq!(rewritten(&line), line);
+    let line = serde_json::json!({
+        "type": "outside.message", "msg_id": "msg_2", "content": words, "from": "acme/app#7",
+        "steered": true, "queue_id": "queue_1",
+    });
+    assert_eq!(rewritten(&line), line);
+    let queued = serde_json::json!({
+        "type": "message.queued", "queue_id": "queue_1", "text": "it crashes",
+        "from": "acme/app#7",
+    });
+    assert_eq!(rewritten(&queued), queued);
+}
+
+#[test]
+fn a_message_from_elsewhere_that_does_not_say_where_is_not_read() {
+    let line = serde_json::json!({
+        "type": "outside.message", "msg_id": "msg_2",
+        "content": [{"type": "text", "text": "it crashes"}],
+    });
+    assert!(serde_json::from_value::<EventPayload>(line).is_err());
+}
+
 /// An edit is a flat `context.edit` line whose op is lower-case, and a `drop`
 /// carries no text: an absent field must not appear as `null`.
 #[test]

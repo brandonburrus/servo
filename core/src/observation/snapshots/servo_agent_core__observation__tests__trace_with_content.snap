@@ -147,7 +147,9 @@ servo.turn kind=Internal parent=servo.session status=Ok
   turn.reason=stopped
   event user.message [servo.content.user=C_USER]
   event developer.message [servo.content.developer=C_DEVELOPER]
+  event outside.message [servo.content.outside=C_OUTSIDE]
   event user.message [servo.content.user=C_STEERED]
+  event outside.message [servo.content.outside=C_OUTSIDE_STEERED]
   event warning [servo.content.message=C_WARNING]
   event plugin.error [hook.point=tool_before, servo.content.error_message=C_PLUGIN_ERROR, servo.plugin=guard]
 servo.session kind=Internal parent=- status=Error { description: "session replaced" }

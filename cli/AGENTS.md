@@ -44,6 +44,8 @@ each surface does is in `spec/tech/surfaces.md`.
   asking each host: one that hangs would hold up everybody. A file can be written by any program
   of the owner, so connect only through `Client::dial`, which checks who listens, and signal only
   the process that it matched, after another look at the file (`src/sessions/stopping.rs`).
+- **What a session came to is said in one place**, `src/sessions/waiting/ending.rs`, and from its
+  log. `servo session wait` has to answer the same with its host, without it, and after a crash.
 - **A session can end at any moment while it is opened** (`src/host/open.rs`). An error of a
   host that has ended is not an answer: look again, and join or start the next one.
 - **A host stands in its session's folder, a terminal where it was started.** So what a

@@ -16,7 +16,7 @@ use crate::protocol::{ContextEdit, MsgId};
 #[non_exhaustive]
 pub struct ContextEntry {
     pub id: MsgId,
-    /// `user` or `assistant`.
+    /// `user`, `assistant`, or `outside` for text that came from somewhere else.
     pub role: Cow<'static, str>,
     /// The text this message adds to what the model is sent, in bytes: its own, the
     /// reasoning that goes back with it on an endpoint that takes it, and the

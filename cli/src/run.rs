@@ -72,6 +72,7 @@ pub(crate) async fn run(
         end_on_ask,
         worktree,
         attach,
+        from,
         output_schema,
         limits,
         max_time,
@@ -116,7 +117,7 @@ pub(crate) async fn run(
         warn(&warning);
     }
     let resuming = opening.locked.is_some();
-    let task = read_task(task)?;
+    let task = read_text(task, "task")?;
     let schema = output_schema.as_ref().map(AnswerSchema::read).transpose()?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
@@ -254,7 +255,9 @@ pub(crate) async fn run(
         .map(|limit| Clock::start(limit.after, cancel.clone()));
     let mut finished = conversation
         .hold(
-            Input::new(task).with_attachments(attachments),
+            Input::new(task)
+                .with_attachments(attachments)
+                .with_from(from),
             &mut hears,
             waiting,
         )
@@ -421,7 +424,7 @@ fn refused_lines(refused: &[String]) -> Vec<String> {
 }
 
 /// A line the run has to say about itself, apart from what the session says.
-fn warn(warning: &Warning) {
+pub(crate) fn warn(warning: &Warning) {
     eprintln!(
         "{}",
         style::stderr(format_args!("warning: {}", warning.message))
@@ -965,7 +968,7 @@ pub(crate) fn torn_log_warning(dropped: u64) -> Option<Warning> {
 }
 
 /// The files `--attach` named, each read whole and checked.
-fn read_attachments(paths: &[PathBuf]) -> Result<Vec<Attachment>, Fail> {
+pub(crate) fn read_attachments(paths: &[PathBuf]) -> Result<Vec<Attachment>, Fail> {
     paths.iter().map(|path| read_attachment(path)).collect()
 }
 
@@ -1037,9 +1040,9 @@ pub(crate) fn check_declared_parts(
     Ok(())
 }
 
-/// The task text, from the arguments or from stdin.
-fn read_task(task: Task) -> Result<String, Fail> {
-    let text = match task {
+/// The text of a task or a message, whichever `what` says, from the arguments or from stdin.
+pub(crate) fn read_text(given: Task, what: &str) -> Result<String, Fail> {
+    let text = match given {
         Task::Missing => {
             return Err(Fail::new(
                 "run needs a task",
@@ -1054,7 +1057,7 @@ fn read_task(task: Task) -> Result<String, Fail> {
                 .map_err(|error| {
                     Fail::new(
                         format!("stdin could not be read: {error}"),
-                        "pass the task as an argument instead",
+                        format!("pass the {what} as an argument instead"),
                     )
                 })?;
             text
@@ -1062,8 +1065,8 @@ fn read_task(task: Task) -> Result<String, Fail> {
     };
     if text.trim().is_empty() {
         return Err(Fail::new(
-            "the task is empty",
-            "pass a task, or - to read it from stdin",
+            format!("the {what} is empty"),
+            format!("pass a {what}, or - to read it from stdin"),
         ));
     }
     Ok(text)
@@ -1088,7 +1091,7 @@ fn print_answer(answer: &str, sink: &StreamSink) {
 }
 
 /// The exit code of a run whose answer does not fit its schema.
-const MISFIT: u8 = 6;
+pub(crate) const MISFIT: u8 = 6;
 
 /// Check the run's answer. A reply that was refused or cut off is no answer, whatever its
 /// text happens to parse as, and neither is one that had a secret: what is left of it is
@@ -1148,7 +1151,7 @@ fn delivered(written: Result<(), String>) -> u8 {
 
 /// What to say about an answer that does not fit: why, then the answer itself, unless
 /// the log on stdout has it.
-fn misfit_lines(result: &AnswerResult, json: bool) -> Vec<String> {
+pub(crate) fn misfit_lines(result: &AnswerResult, json: bool) -> Vec<String> {
     if result.valid {
         return Vec::new();
     }
@@ -1223,7 +1226,7 @@ fn report_teardown_failure(
 /// resuming, so a script has to tell it from a clean finish. A hook fault is a
 /// failure, `1`. A command that needed permission, under `--on-ask fail`, is `5`:
 /// a script fixes it by allowing the command. Any other stop ended the turn on purpose and exits `0`.
-fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
+pub(crate) fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     match reason {
         TurnReason::Completed => 0,
         TurnReason::Stopped => match stopped_by.and_then(|stop| stop.kind.as_ref()) {
@@ -1249,7 +1252,11 @@ const RESUME: &str = "resume the session with servo run -r";
 /// lines themselves rather than something prefixed to them.
 ///
 /// A session that is not `saved` cannot be resumed, whatever the advice was written for.
-fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>, saved: bool) -> Vec<String> {
+pub(crate) fn stop_lines(
+    reason: TurnReason,
+    stopped_by: Option<&StoppedBy>,
+    saved: bool,
+) -> Vec<String> {
     let Some(stop) = stopped_by.filter(|_| reason == TurnReason::Stopped) else {
         return Vec::new();
     };

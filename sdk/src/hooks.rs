@@ -1055,6 +1055,10 @@ impl TurnStartInput {
 #[non_exhaustive]
 pub struct UserMessageInput {
     pub input: String,
+    /// Where it came from, such as an issue or an email, when it is not the owner's own
+    /// words. It is then never evidence that the owner asked for something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl UserMessageInput {
@@ -1062,7 +1066,15 @@ impl UserMessageInput {
     pub fn new(input: impl Into<String>) -> Self {
         Self {
             input: input.into(),
+            from: None,
         }
+    }
+
+    /// The same input, which came `from` somewhere else than its owner.
+    #[must_use]
+    pub fn with_from(mut self, from: Option<String>) -> Self {
+        self.from = from;
+        self
     }
 }
 

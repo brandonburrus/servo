@@ -11,7 +11,7 @@ use servo_agent_e2e::common::scenario::ToolCall;
 use super::terminal::Terminal;
 use super::*;
 
-const DOWN: &str = "\u{1b}[B";
+pub(crate) const DOWN: &str = "\u{1b}[B";
 const CTRL_Y: &str = "\u{19}";
 
 fn runs_command(command: &str) -> Reply {

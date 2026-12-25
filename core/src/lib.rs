@@ -39,6 +39,7 @@ mod inspect;
 mod logging;
 mod names;
 mod observation;
+mod outside;
 mod permissions;
 mod plugins;
 mod prompt;
@@ -115,6 +116,7 @@ pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
 pub use names::FirstNames;
+pub use outside::check_outside_name;
 pub use permissions::{
     ExplainedPart, Explanation, Inherited, PermissionPlace, Permissions, explain_permissions,
 };

@@ -197,7 +197,7 @@ methods! {
 /// client has open, until [`AgentClosed`]. [`History`] reads it whether or not it is
 /// open. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the
 /// message before its next model request, and one that has ended goes on with it. They
-/// carry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its
+/// carry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its
 /// jobs and everything it started, and is answered when it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -505,6 +505,10 @@ pub struct SendInput {
     /// and takes no notice of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub front: bool,
+    /// Where the text came from, when it is not the sender's own: see
+    /// [`Input::from`](crate::Input::from).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl SendInput {
@@ -516,6 +520,7 @@ impl SendInput {
             attachments: Vec::new(),
             expand: Vec::new(),
             front: false,
+            from: None,
         }
     }
 
@@ -523,6 +528,7 @@ impl SendInput {
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
         with_front => front: bool,
+        with_from => from: Option<String>,
     );
 }
 
@@ -554,6 +560,9 @@ pub struct SteerInput {
     /// As for [`SendInput::expand`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// As for [`SendInput::from`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl SteerInput {
@@ -564,12 +573,14 @@ impl SteerInput {
             text: text.into(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            from: None,
         }
     }
 
     with_fields!(
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
+        with_from => from: Option<String>,
     );
 }
 

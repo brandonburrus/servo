@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
 use servo_agent_core::host::{HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy};
-use servo_agent_core::{SessionStore, StoreError};
+use servo_agent_core::{
+    ConfigOverride, ProjectConfigPolicy, ProjectWalk, SessionStore, StoreError,
+};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello, SurfaceEnv};
 use servo_agent_sdk::{
     Error, PermissionMode, ReasoningEffort, Result, SessionDriver as _, SessionId, SessionRef as _,
@@ -41,8 +43,10 @@ pub(crate) const CHECK_IT: &str =
 const NEXT_LOOK: Duration = Duration::from_millis(50);
 
 /// The hosts of one Servo home.
-pub(super) struct Hosts {
+pub(crate) struct Hosts {
     home: PathBuf,
+    /// What connects to them.
+    client: ClientKind,
     /// The program a host is started from, by way of a copy that no update changes.
     program: PathBuf,
     copy: OnceCell<ProgramCopy>,
@@ -51,19 +55,72 @@ pub(super) struct Hosts {
 
 /// A session that was reached, with what there is to say of how it was opened.
 #[derive(Debug)]
-pub(super) struct Reached {
-    pub(super) session: Arc<RemoteSession>,
-    pub(super) warnings: Vec<Warning>,
-    pub(super) notes: Vec<String>,
+pub(crate) struct Reached {
+    pub(crate) session: Arc<RemoteSession>,
+    pub(crate) warnings: Vec<Warning>,
+    pub(crate) notes: Vec<String>,
 }
 
 impl Hosts {
     pub(super) fn new(home: PathBuf, program: PathBuf) -> Self {
         Self {
             home,
+            client: ClientKind::Surface,
             program,
             copy: OnceCell::new(),
             patience: PATIENCE,
+        }
+    }
+
+    /// These hosts for a client that is a `client`.
+    pub(super) fn of(self, client: ClientKind) -> Self {
+        Self { client, ..self }
+    }
+
+    /// Open the stored session `id` as it was left, for somebody who only has something to
+    /// tell it.
+    pub(crate) async fn open_stored(
+        &self,
+        id: SessionId,
+        overrides: Vec<ConfigOverride>,
+        project: ProjectConfigPolicy,
+    ) -> Result<Reached> {
+        let start = Start {
+            session: Asked::Stored { id, model: None },
+            overrides,
+            project,
+            walk: ProjectWalk::default(),
+            permissions: None,
+            effort: None,
+        };
+        self.open(&start, true).await
+    }
+
+    /// The session `id` in the host it has, or nothing when no process has it. None is
+    /// started for it, and one that is ending is waited for: its hooks can take minutes.
+    pub(crate) async fn running(&self, id: &SessionId) -> Result<Option<Arc<RemoteSession>>> {
+        let mut give_up = None;
+        loop {
+            let mut unreached = None;
+            match self.record(id).await? {
+                Some(host) if host.state == HostState::Ending => give_up = None,
+                Some(host) => match self.reach(id, &host.socket, host.pid).await? {
+                    Ok(session) => return Ok(Some(session)),
+                    Err(error) => unreached = Some(error),
+                },
+                None if self.holder(id).await?.is_none() => return Ok(None),
+                None => {}
+            }
+            // As for one that is opened: its host starts or ends right now, or it is in a
+            // process that is no host.
+            let give_up = give_up.get_or_insert_with(|| Instant::now() + self.patience);
+            if Instant::now() >= *give_up {
+                return Err(match unreached {
+                    Some(error) => error,
+                    None => self.held(id).await?,
+                });
+            }
+            tokio::time::sleep(NEXT_LOOK).await;
         }
     }
 
@@ -249,8 +306,10 @@ impl Hosts {
             }
             Err(error) => return Ok(Err(error)),
         };
-        let env = SurfaceEnv::of(|name| std::env::var(name).ok());
-        let hello = Hello::new(ClientKind::Surface, SERVO_VERSION).with_env(Some(env));
+        // Only a person's screen has something to lend.
+        let env = (self.client == ClientKind::Surface)
+            .then(|| SurfaceEnv::of(|name| std::env::var(name).ok()));
+        let hello = Hello::new(self.client, SERVO_VERSION).with_env(env);
         let joining = async {
             let connected = Client::over(stream, hello).await?;
             let other = matches!(connected, Connected::Incompatible { .. });
@@ -283,14 +342,16 @@ impl Hosts {
 
     /// The host of `id`, unless it has none or that one is ending.
     pub(super) async fn host_of(&self, id: &SessionId) -> Result<Option<HostRecord>> {
+        let host = self.record(id).await?;
+        Ok(host.filter(|host| host.state != HostState::Ending))
+    }
+
+    /// What the host of `id` says of itself, if it has one.
+    async fn record(&self, id: &SessionId) -> Result<Option<HostRecord>> {
         let (files, id) = (HostFiles::new(&self.home), id.clone());
-        let found = blocking("the session's process could not be looked for", move || {
-            files.find(&id)
-        })
-        .await;
-        Ok(found
-            .map_err(failed)?
-            .filter(|host| host.state != HostState::Ending))
+        let found = move || files.find(&id);
+        let found = blocking("the session's process could not be looked for", found).await;
+        found.map_err(failed)
     }
 
     /// The process that has the session `id`.

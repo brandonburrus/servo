@@ -18,6 +18,7 @@
 //! the name and the redacted text. A message is in the log before anything can read it
 //! and before its sender is told that it was taken.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -29,6 +30,7 @@ use servo_agent_sdk::{
 
 use crate::events::Emitter;
 use crate::names;
+use crate::plugins::without_notices;
 use crate::session::{BlobStore, blocking, store_error, stored_attachment};
 use crate::steer::Accepted;
 
@@ -61,6 +63,9 @@ struct Lists {
     queued: Vec<QueuedInput>,
     /// Left from when the session was last open, for a person to decide about.
     unsent: Vec<Described>,
+    /// Where each message that is not its owner's came from, also once it was read: what
+    /// a message is does not change with where it waits.
+    outside: BTreeMap<QueueId, String>,
 }
 
 impl fmt::Debug for Board {
@@ -96,9 +101,17 @@ impl Board {
     pub(crate) fn restore(&self, left: Left) {
         self.change(|lists| {
             lists.named = left.named;
+            let outside = left.messages.iter();
+            let outside = outside.filter_map(|left| Some((left.id.clone(), left.from.clone()?)));
+            lists.outside = outside.collect();
             lists.unsent = left.messages;
             !lists.unsent.is_empty()
         });
+    }
+
+    /// Where the message `id` came from, if that is not its owner.
+    pub(crate) fn outside(&self, id: &QueueId) -> Option<String> {
+        self.lists().outside.get(id).cloned()
     }
 
     /// The unsent message `id`, if nobody has decided about it.
@@ -132,16 +145,23 @@ impl Board {
             lists.named += 1;
             QueueId::from(format!("{NAMED}{}", lists.named))
         });
-        let text = match &self.told {
-            Some(told) => (told.redact)(&message.input.text),
-            None => message.input.text.clone(),
+        let redacted = |text: &String| match &self.told {
+            Some(told) => (told.redact)(text),
+            None => text.clone(),
         };
+        let text = redacted(&message.input.text);
+        let from = message.input.from.as_ref();
+        let from = from.map(|from| without_notices(&redacted(from)));
+        if let Some(from) = &from {
+            self.lists().outside.insert(id.clone(), from.clone());
+        }
         Described {
             id,
             expand: names::moved(&message.input.text, &text, &message.input.expand),
             text,
             files: message.files.clone(),
             front: message.input.front,
+            from,
         }
     }
 
@@ -159,6 +179,7 @@ impl Board {
             expand: message.expand.clone(),
             steering,
             front: message.front && !steering,
+            from: message.from.clone(),
         });
         match told.emitter.failure() {
             Some(failure) => Err(store_error(failure)),
@@ -306,6 +327,7 @@ impl Left {
                     expand,
                     steering,
                     front,
+                    from,
                 } => {
                     // An unsent one that was sent behind a turn is queued again, at its
                     // new place.
@@ -326,10 +348,14 @@ impl Left {
                         expand: names::held(text, expand.clone()),
                         files: attachments.clone(),
                         front: *front,
+                        from: from.clone(),
                     };
                     left.messages.insert(at, message);
                 }
                 EventPayload::UserMessage {
+                    queue_id: Some(id), ..
+                }
+                | EventPayload::OutsideMessage {
                     queue_id: Some(id), ..
                 }
                 | EventPayload::MessageWithdrawn { queue_id: id, .. } => {
@@ -361,12 +387,14 @@ pub(crate) struct Described {
     files: Vec<ContentPart>,
     /// Whether it goes ahead of what is queued.
     front: bool,
+    /// Where it came from, when it is not its owner's.
+    from: Option<String>,
 }
 
 impl Described {
     fn reading_in(self, turn: TurnId, steering: bool) -> QueuedInput {
         let files = self.names();
-        QueuedInput::new(self.id, turn, self.text)
+        QueuedInput::new(self.id.clone(), turn, self.shown())
             .with_steering(steering)
             .with_attachments(files)
             .with_expand(self.expand)
@@ -374,7 +402,9 @@ impl Described {
 
     /// The message as it can be sent or edited again, with its files read from `blobs`.
     pub(crate) async fn reread(self, blobs: Option<Arc<dyn BlobStore>>) -> Result<Input> {
-        let input = Input::new(self.text.clone()).with_expand(self.expand.clone());
+        let input = Input::new(self.text.clone())
+            .with_expand(self.expand.clone())
+            .with_from(self.from.clone());
         if self.files.is_empty() {
             return Ok(input);
         }
@@ -391,9 +421,18 @@ impl Described {
     }
 
     fn unsent(&self) -> UnsentInput {
-        UnsentInput::new(self.id.clone(), self.text.clone())
+        UnsentInput::new(self.id.clone(), self.shown())
             .with_attachments(self.names())
             .with_expand(self.expand.clone())
+    }
+
+    /// What a list of what waits says of it. Whoever reads that is told what is not their
+    /// own.
+    fn shown(&self) -> String {
+        match &self.from {
+            Some(from) => format!("from {from}: {}", self.text),
+            None => self.text.clone(),
+        }
     }
 
     /// What its files are called.

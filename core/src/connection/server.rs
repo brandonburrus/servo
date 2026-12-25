@@ -820,7 +820,8 @@ impl Served {
                     let input = files
                         .input(sent.text, &sent.attachments)?
                         .with_expand(sent.expand)
-                        .with_front(sent.front);
+                        .with_front(sent.front)
+                        .with_from(sent.from);
                     let (session, remote) = shared.takes(turn, typed_in);
                     let turn = REMOTE.scope(remote, session.send(input)).await?;
                     shared.place.begun();
@@ -834,7 +835,8 @@ impl Served {
                     let turn = shared.turn(turnstile).await;
                     let input = files
                         .input(sent.text, &sent.attachments)?
-                        .with_expand(sent.expand);
+                        .with_expand(sent.expand)
+                        .with_from(sent.from);
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
@@ -1016,9 +1018,10 @@ impl Served {
                     text,
                     attachments,
                     expand,
+                    from,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty() && expand.is_empty();
+                let alone = attachments.is_empty() && expand.is_empty() && from.is_none();
                 agents::tell(shared, turnstile, agent, text, alone)
             }),
             SteerInput::METHOD => self.run(id, params, |asked: ForAgent<SteerInput>| {
@@ -1026,9 +1029,10 @@ impl Served {
                     text,
                     attachments,
                     expand,
+                    from,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty() && expand.is_empty();
+                let alone = attachments.is_empty() && expand.is_empty() && from.is_none();
                 agents::tell(shared, turnstile, agent, text, alone)
             }),
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {

@@ -5,6 +5,10 @@
 - A message whose own turn is stopped while it waits for the provider's key, or that a hook refuses, returns to the
   [prompt](tech/surfaces.md#messages-that-wait) with the ones behind it. The files of an edited message return with
   its words. The words of one that is on its way to the prompt when the terminal quits go to the input history.
+- [`servo session send`](tech/detached-sessions.md#sending-from-a-script) gives a running or saved session a message, and
+  [`servo session wait`](tech/detached-sessions.md#waiting-from-a-script) waits until one is finished and exits as a run would.
+  `--from NAME`, on `servo run` too, marks text from somewhere else: an `outside.message`, a kind of its own that is never the
+  owner speaking. The owner approved the commands, their output, and the event.
 - The dock of the terminal shows the session's own [messages that wait](tech/surfaces.md#messages-that-wait), those of other
   terminals and those that were never sent included. `edit_first_queued`, `edit_last_queued`, and `clear_queue` open and drop
   them, and `send` has [`front`](tech/protocols.md#session-connection) for a client that puts one back. The owner approved the keys and the field.

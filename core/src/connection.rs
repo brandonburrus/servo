@@ -22,5 +22,5 @@ mod wire;
 
 pub use client::{Answering, Client, Connected, FromHost, HostSaid};
 pub use placing::{Asker, Goes, Placing};
-pub use remote::RemoteSession;
+pub use remote::{RemoteSession, Waited};
 pub use server::{Left, Listener, Server, socket_path};

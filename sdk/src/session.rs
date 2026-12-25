@@ -829,9 +829,10 @@ pub struct Inspection {
 pub struct InspectedMessage {
     /// The id an edit names it by.
     pub id: crate::protocol::MsgId,
-    /// `user`, `assistant`, or `developer`. A tool result is counted into the
-    /// assistant message that made the call, as it is for a context edit, and a
-    /// finished `!` shell command folds into a `user` message.
+    /// `user`, `assistant`, `developer`, or `outside` for text that came from somewhere
+    /// else. A tool result is counted into the assistant message that made the call, as
+    /// it is for a context edit, and a finished `!` shell command folds into a `user`
+    /// message.
     pub role: String,
     /// The text the message adds to the transcript, in bytes, with the results of
     /// its tool calls: the size `context` reports for it.

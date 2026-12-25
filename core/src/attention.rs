@@ -290,6 +290,8 @@ impl Work {
 /// only in a turn, and so after a message, so the first in a log is the owner's. A plugin
 /// can too, and its session then counts as used: what is kept needlessly is not lost.
 ///
+/// Text from somewhere else counts, because it was the owner's command that sent it.
+///
 /// `reasoning.changed` is left out although choosing an effort writes it. A resume and a
 /// change of model write it as well, when the model does not take the effort that was
 /// chosen, and it does not say which it was.
@@ -297,6 +299,7 @@ pub(crate) fn by_owner(payload: &EventPayload) -> bool {
     matches!(
         payload,
         EventPayload::UserMessage { .. }
+            | EventPayload::OutsideMessage { .. }
             | EventPayload::MessageQueued { .. }
             | EventPayload::ShellStarted { .. }
             | EventPayload::AgentQueued { .. }

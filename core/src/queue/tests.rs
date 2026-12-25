@@ -26,10 +26,13 @@ fn one(name: Range<usize>) -> Vec<Range<usize>> {
 }
 
 fn board() -> (Board, Arc<Heard>) {
+    board_by(|text| text.replace("hunter2", "[redacted]"))
+}
+
+fn board_by(redact: fn(&str) -> String) -> (Board, Arc<Heard>) {
     let heard = Arc::new(Heard::default());
     let emitter = Emitter::new(Arc::clone(&heard) as Arc<dyn EventSink>);
-    let board = Board::telling(emitter, |text| text.replace("hunter2", "[redacted]"), || {});
-    (board, heard)
+    (Board::telling(emitter, redact, || {}), heard)
 }
 
 fn said(text: &str) -> Accepted {
@@ -138,6 +141,26 @@ fn a_recorded_message_holds_no_secret() {
     assert!(!log.contains("hunter2"), "{log}");
 }
 
+/// Its name is one line wherever it is shown, so nothing in it says that a secret was
+/// taken out.
+#[test]
+fn a_name_that_held_a_secret_stays_one_line() {
+    let (board, heard) = board_by(|text| {
+        let hidden = text.replace("hunter2", "[redacted]");
+        match hidden == text {
+            true => hidden,
+            false => format!("{hidden}\n[redacted 1 secret(s)]"),
+        }
+    });
+    let input = Input::new("it crashes").with_from(Some("hunter2/app#7".to_owned()));
+    let message = board.describe(&Accepted::plain(input));
+    assert_eq!(message.from.as_deref(), Some("[redacted]/app#7"));
+    board.record(&message, false).expect("it is written");
+    let log = serde_json::to_string(&*heard.1.lock().unwrap()).unwrap();
+    assert!(log.contains("\"from\":\"[redacted]/app#7\""), "{log}");
+    assert!(!log.contains("hunter2"), "{log}");
+}
+
 /// The list and the log say where the names are in what they show, which the redaction
 /// may have moved.
 #[test]
@@ -198,6 +221,7 @@ fn log(records: &[&str]) -> Vec<Event> {
             expand: Vec::new(),
             steering: text.starts_with('>'),
             front: text.starts_with('^'),
+            from: None,
         }
     };
     let records = records.iter().map(of).enumerate();

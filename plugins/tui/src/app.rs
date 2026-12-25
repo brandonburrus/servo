@@ -194,7 +194,8 @@ pub(crate) enum Block {
     /// the way a finished thought is one line and not the reasoning. A skill the
     /// model loads itself is a [`Block::Tool`] that [`Tool::skill_load`] reads.
     Skill { name: String },
-    /// What an agent answered the session that started it.
+    /// What an agent answered the session that started it, or text that came from somewhere
+    /// else, such as an issue.
     ///
     /// It is drawn as the command that did the work would be: the title says which agent
     /// ended and how, and the words fold as a command's output does. They are the
