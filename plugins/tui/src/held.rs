@@ -246,7 +246,7 @@ impl Held {
         let may = match &self.out {
             None => idle || !first.runs_a_command(),
             Some(out) if idle => out.went_well(),
-            Some(out) => out.joined && !first.is_command() && !out.went_wrong(),
+            Some(out) => out.joined && !first.is_command() ,
         };
         if self.bar.is_some() || !may {
             return None;

@@ -2162,18 +2162,23 @@ impl App {
 
     /// Turn a line into what it asks for, as the session it goes to now reads it.
     fn read_line(&mut self, line: Line) -> Action {
-        self.sending = Some(line.clone());
-        let Line { draft, alternate } = line;
+        let Line { draft, alternate } = line.clone();
         // A line that opens with a slash is the surface's, not the model's:
         // it runs here, and the session never hears about it. A slash that was
         // pasted is not a command the person typed: a path pasted into the field is
         // text for the model, not a command that does not exist.
         let typed = draft.typed_at(0);
+        if typed && draft.text.starts_with('!') {
+            let action = self.shell(draft.text);
+            // One that is refused beside the command that runs did not take its place.
+            if action != Action::None {
+                self.sending = Some(line);
+            }
+            return action;
+        }
+        self.sending = Some(line);
         if typed && draft.text.starts_with('/') {
             return Action::Slash(draft.text);
-        }
-        if typed && draft.text.starts_with('!') {
-            return self.shell(draft.text);
         }
         // The files the line names are read now, while the person is looking, and
         // follow the line to the session. The line itself stays as typed: it is
