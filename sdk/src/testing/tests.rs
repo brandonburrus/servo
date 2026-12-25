@@ -1142,13 +1142,13 @@ async fn choosing_the_mode_already_chosen_records_nothing() {
 #[tokio::test]
 async fn a_fake_session_names_the_projects_mode_only_while_it_differs() {
     let report = PermissionReport {
-        project_mode: Some((PermissionMode::Manual, ".servo.json".to_owned())),
+        project_mode: Some(ProjectMode::new(PermissionMode::Manual, ".servo.json")),
         ..PermissionReport::default()
     };
     let session = FakeSession::new(test_fold).with_permissions(report);
     assert_eq!(
         session.permissions().await.unwrap().project_mode,
-        Some((PermissionMode::Manual, ".servo.json".to_owned()))
+        Some(ProjectMode::new(PermissionMode::Manual, ".servo.json"))
     );
 
     session

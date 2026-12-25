@@ -18,7 +18,7 @@ use crate::{
     AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalBy, CommandGlob, PathGlob,
     PermissionAnswer, PermissionDecision, PermissionEntry, PermissionId, PermissionItem,
     PermissionKind, PermissionMode, PermissionModeSource, PermissionPattern, PermissionReport,
-    PermissionVerdict,
+    PermissionVerdict, ProjectMode,
 };
 use crate::{
     AssistantBlock, BlobRef, ChildHandle, CommittedPayload, ContentPart, Event, FinishReason,
@@ -105,7 +105,7 @@ struct Permissions {
     report: PermissionReport,
     /// The mode the project asks for. A report names it only while the session is
     /// on another.
-    project_mode: Option<(PermissionMode, String)>,
+    project_mode: Option<ProjectMode>,
     /// The questions asked and not answered.
     pending: Vec<PendingPermission>,
     resolved: Vec<(PermissionId, PermissionAnswer)>,
@@ -1165,7 +1165,7 @@ impl SessionDriver for FakeSession {
         report.project_mode = permissions
             .project_mode
             .clone()
-            .filter(|(mode, _)| *mode != report.mode);
+            .filter(|project| project.mode != report.mode);
         Ok(report)
     }
 

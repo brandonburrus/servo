@@ -63,6 +63,9 @@
 - A [client that misbehaves](tech/protocols.md#session-connection) has limits: 256 calls that wait for their answers,
   and 4 KiB for the reason to refuse a command. When a session ends, whatever a client still waits for shares one
   deadline of 5 seconds, so it hears of the ending rather than taking its host for lost.
+- The mode a project asks for is an [object with names](tech/protocols.md#session-connection) in what a host tells of
+  its permissions, `{mode, file}` in place of an array of two, which could never gain a field. In the SDK it is
+  `ProjectMode`.
 
 ## 2026-12-24
 

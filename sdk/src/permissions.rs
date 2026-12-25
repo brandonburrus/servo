@@ -144,6 +144,26 @@ impl PermissionEntry {
     }
 }
 
+/// The mode a project asks for, and where.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ProjectMode {
+    pub mode: PermissionMode,
+    /// The project's file that asks for it.
+    pub file: String,
+}
+
+impl ProjectMode {
+    #[must_use]
+    pub fn new(mode: PermissionMode, file: impl Into<String>) -> Self {
+        Self {
+            mode,
+            file: file.into(),
+        }
+    }
+}
+
 /// What decides a session's commands right now.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -151,10 +171,9 @@ impl PermissionEntry {
 pub struct PermissionReport {
     pub mode: PermissionMode,
     pub mode_source: PermissionModeSource,
-    /// The mode a project file asks for and the file, when the owner chose
-    /// another.
+    /// The mode a project file asks for, when the owner chose another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_mode: Option<(PermissionMode, String)>,
+    pub project_mode: Option<ProjectMode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<PermissionEntry>,
     /// What the owner allowed for this session.
