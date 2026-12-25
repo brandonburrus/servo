@@ -3,8 +3,8 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    ApiError, CallId, EndpointSecrets, FinishReason, ModelDelta, ProviderError, ProviderOpaque,
-    ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
+    ApiError, CallId, EndpointSecrets, ErrorKind, FinishReason, ModelDelta, ProviderError,
+    ProviderOpaque, ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
 };
 
 use crate::provider::http::{self, label};
@@ -338,6 +338,14 @@ impl http::Decoder for Decoder {
         decoder.take(reply, &mut deltas)?;
         decoder.finish(&mut deltas)?;
         Ok(deltas)
+    }
+
+    fn error_kind(error_type: Option<&str>, code: Option<&str>) -> Option<&'static str> {
+        Some(match (error_type, code) {
+            (_, Some(INVALID_KEY)) | (Some("PERMISSION_DENIED"), _) => ErrorKind::INVALID_KEY,
+            (Some("UNAVAILABLE"), _) => ErrorKind::OVERLOADED,
+            _ => return None,
+        })
     }
 
     fn api_error(status: u16, body: &str, secrets: &EndpointSecrets) -> Option<Box<ApiError>> {

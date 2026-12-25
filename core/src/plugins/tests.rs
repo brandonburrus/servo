@@ -2872,6 +2872,25 @@ fn redacting_an_error_carries_the_api_error_and_scrubs_its_strings() {
     );
 }
 
+/// The kind is an open string a provider plugin writes, and it goes into the log.
+#[test]
+fn a_stated_error_kind_survives_redaction_without_a_secret_in_it() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let redacted = |kind: &str| {
+        let mut said = api_error(None, None, None);
+        said.error_kind = Some(servo_agent_sdk::ErrorKind::new(kind));
+        let error = boundary.redact_error(Error::Status {
+            status: 503,
+            message: String::new(),
+            retry_after_ms: None,
+            api_error: Some(Box::new(said)),
+        });
+        error.error_kind().expect("a kind").as_str().to_owned()
+    };
+    assert_eq!(redacted("overloaded"), "overloaded");
+    assert!(!redacted("pattern-secret").contains("pattern-secret"));
+}
+
 #[test]
 fn an_error_without_an_api_error_stays_without_one_when_redacted() {
     let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);

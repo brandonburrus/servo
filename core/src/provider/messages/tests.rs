@@ -250,3 +250,66 @@ async fn a_redirect_on_the_same_origin_is_followed_with_the_key_and_the_body() {
     assert!(asked[1].starts_with("POST /moved "), "{}", asked[1]);
     assert!(asked[1].contains("x-api-key: sk-test"), "{}", asked[1]);
 }
+
+/// The kind the log gets for an error of `kind`, as a response and inside a stream.
+async fn logged_kinds(status: &str, error: Value) -> [String; 2] {
+    let body = json!({"type": "error", "error": error}).to_string();
+    let (base_url, _server) = serve_once(status, "application/json", body.clone()).await;
+    let refused = send(&subject(&base_url)).await.expect_err("refused");
+    let events = format!("event: error\ndata: {body}\n\n");
+    let (base_url, _server) = serve_once("200 OK", "text/event-stream", events).await;
+    let mut deltas = send(&subject(&base_url)).await.expect("a stream");
+    let broken = deltas.pop().expect("an item").expect_err("an error");
+    [refused, broken].map(|error| crate::retry::error_kind(&error).as_str().to_owned())
+}
+
+#[tokio::test]
+async fn an_error_is_logged_as_the_kind_its_type_says_it_is() {
+    for (status, sent, kind) in [
+        ("429 Too Many Requests", "rate_limit_error", "rate_limit"),
+        ("529 Overloaded", "overloaded_error", "overloaded"),
+        // The type decides where a gateway answers with a status of its own.
+        ("503 Service Unavailable", "overloaded_error", "overloaded"),
+        ("401 Unauthorized", "authentication_error", "invalid_key"),
+        ("402 Payment Required", "billing_error", "quota"),
+        (
+            "413 Payload Too Large",
+            "request_too_large",
+            "context_length",
+        ),
+        ("500 Internal Server Error", "api_error", "server"),
+        ("504 Gateway Timeout", "timeout_error", "server"),
+        (
+            "400 Bad Request",
+            "invalid_request_error",
+            "invalid_request",
+        ),
+        ("403 Forbidden", "permission_error", "invalid_request"),
+        ("404 Not Found", "not_found_error", "invalid_request"),
+    ] {
+        let kinds = logged_kinds(status, json!({"type": sent, "message": "no"})).await;
+        assert_eq!(kinds, [kind, kind], "{status} {sent}");
+    }
+    let spent = json!({
+        "type": "rate_limit_error", "message": "no",
+        "details": {"error_code": "enforced_spend_limit_reached"}
+    });
+    let kinds = logged_kinds("429 Too Many Requests", spent).await;
+    assert_eq!(kinds, ["quota", "quota"]);
+}
+
+/// A proxy in front of the API answers with a page, which has only its status.
+#[tokio::test]
+async fn an_error_page_is_logged_by_its_status() {
+    for (status, kind) in [
+        ("401 Unauthorized", "invalid_key"),
+        ("429 Too Many Requests", "rate_limit"),
+        ("502 Bad Gateway", "server"),
+        ("404 Not Found", "invalid_request"),
+        ("304 Not Modified", "http_status"),
+    ] {
+        let (base_url, _server) = serve_once(status, "text/html", "<html>".to_owned()).await;
+        let error = send(&subject(&base_url)).await.expect_err("refused");
+        assert_eq!(crate::retry::error_kind(&error).as_str(), kind, "{status}");
+    }
+}

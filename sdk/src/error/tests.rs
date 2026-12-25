@@ -35,7 +35,7 @@ fn retry_after_is_carried_by_the_status_error() {
         api_error: Some(Box::new(ApiError {
             kind: Some("rate_limit_error".into()),
             code: Some("rate_limit_exceeded".into()),
-            param: None,
+            ..ApiError::default()
         })),
     };
     assert_eq!(error.code(), Some("rate_limit_exceeded"));
@@ -69,7 +69,7 @@ fn a_quota_exhausted_rate_limit_is_permanent_and_codes_are_readable() {
         api_error: Some(Box::new(ApiError {
             kind: Some("insufficient_quota".into()),
             code: Some("insufficient_quota".into()),
-            param: None,
+            ..ApiError::default()
         })),
     };
     assert!(!error.is_retryable());
@@ -82,6 +82,7 @@ fn a_quota_exhausted_rate_limit_is_permanent_and_codes_are_readable() {
             kind: Some("invalid_request_error".into()),
             code: Some("context_length_exceeded".into()),
             param: Some("messages".into()),
+            ..ApiError::default()
         })),
     };
     assert!(context.is_context_length());
@@ -353,4 +354,42 @@ fn an_error_stays_small_enough_to_hold_inside_another() {
         "{} bytes",
         std::mem::size_of::<Error>()
     );
+}
+
+fn stated(status: u16, kind: &str) -> Error {
+    Error::Status {
+        status,
+        message: String::new(),
+        retry_after_ms: None,
+        api_error: Some(Box::new(ApiError {
+            error_kind: Some(ErrorKind::new(kind)),
+            ..ApiError::default()
+        })),
+    }
+}
+
+#[test]
+fn a_kind_the_provider_stated_is_read_back() {
+    let error = stated(503, ErrorKind::OVERLOADED);
+    assert_eq!(
+        error.error_kind().map(ErrorKind::as_str),
+        Some("overloaded")
+    );
+    assert_eq!(error.code(), None);
+    assert_eq!(rate_limited(None).error_kind(), None);
+    assert_eq!(Error::Connect("refused".into()).error_kind(), None);
+}
+
+/// What the log calls a failure and what is done about it cannot disagree.
+#[test]
+fn a_stated_quota_or_context_length_is_acted_on_like_one_the_code_names() {
+    let quota = stated(429, ErrorKind::QUOTA);
+    assert!(quota.is_quota());
+    assert!(!quota.is_retryable());
+    assert!(stated(400, ErrorKind::CONTEXT_LENGTH).is_context_length());
+
+    let limited = stated(429, ErrorKind::RATE_LIMIT);
+    assert!(!limited.is_quota());
+    assert!(!limited.is_context_length());
+    assert!(limited.is_retryable());
 }

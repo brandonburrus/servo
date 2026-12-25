@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use servo_agent_sdk::{
-    ApiError, CallId, EndpointSecrets, FinishReason, ModelDelta, ProviderError, ProviderOpaque,
-    ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
+    ApiError, CallId, EndpointSecrets, ErrorKind, FinishReason, ModelDelta, ProviderError,
+    ProviderOpaque, ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
 };
 
 use crate::provider::http::{self, label};
@@ -140,7 +140,8 @@ struct WireError {
 fn known_code(code: &str) -> Option<&'static str> {
     Some(match code {
         "invalid_encrypted_content" => "invalid_thinking",
-        "credit_balance_exhausted"
+        "billing_not_active"
+        | "credit_balance_exhausted"
         | "organization_spend_limit_exceeded"
         | "project_spend_limit_exceeded"
         | "api_key_spend_limit_exceeded"
@@ -492,6 +493,16 @@ impl http::Decoder for Decoder {
         decoder.reply = reply;
         decoder.finish(&mut deltas)?;
         Ok(deltas)
+    }
+
+    fn error_kind(error_type: Option<&str>, code: Option<&str>) -> Option<&'static str> {
+        Some(match (code, error_type) {
+            (Some("rate_limit_exceeded" | "slow_down"), _) => ErrorKind::RATE_LIMIT,
+            (Some("server_is_overloaded"), _) => ErrorKind::OVERLOADED,
+            (_, Some("rate_limit_error")) => ErrorKind::RATE_LIMIT,
+            (_, Some("authentication_error")) => ErrorKind::INVALID_KEY,
+            _ => return None,
+        })
     }
 
     fn api_error(_status: u16, body: &str, secrets: &EndpointSecrets) -> Option<Box<ApiError>> {

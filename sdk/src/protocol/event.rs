@@ -240,6 +240,7 @@ pub struct ErrorKind(String);
 impl ErrorKind {
     pub const CONNECT: &'static str = "connect";
     pub const TIMEOUT: &'static str = "timeout";
+    /// An error status whose provider did not say what kind of failure it is.
     pub const HTTP_STATUS: &'static str = "http_status";
     /// The endpoint refused the prompt for exceeding the context window.
     pub const CONTEXT_LENGTH: &'static str = "context_length";
@@ -248,6 +249,16 @@ impl ErrorKind {
     /// The account is out of quota or credit. Permanent: a retry spends the
     /// attempts and only delays the message that says what to do.
     pub const QUOTA: &'static str = "quota";
+    /// The endpoint is limiting how fast this account may ask. Waiting ends it.
+    pub const RATE_LIMIT: &'static str = "rate_limit";
+    /// The endpoint has no room for the request at the moment, for any account.
+    pub const OVERLOADED: &'static str = "overloaded";
+    /// The endpoint failed on its own side.
+    pub const SERVER: &'static str = "server";
+    /// The endpoint did not accept the API key.
+    pub const INVALID_KEY: &'static str = "invalid_key";
+    /// The endpoint refused the request for a reason no other kind names.
+    pub const INVALID_REQUEST: &'static str = "invalid_request";
     /// A failure the provider could not classify. Never retried.
     pub const OTHER: &'static str = "other";
 

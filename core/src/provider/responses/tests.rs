@@ -285,3 +285,49 @@ fn the_factory_builds_a_provider_that_names_its_api_and_version() {
         ResponsesFactory.known_encoder_version()
     );
 }
+
+#[tokio::test]
+async fn an_error_is_logged_as_the_kind_its_code_says_it_is() {
+    for (status, sent, kind) in [
+        ("429 Too Many Requests", "rate_limit_exceeded", "rate_limit"),
+        // The code decides, whatever status it comes with.
+        ("503 Service Unavailable", "slow_down", "rate_limit"),
+        (
+            "503 Service Unavailable",
+            "server_is_overloaded",
+            "overloaded",
+        ),
+        ("500 Internal Server Error", "server_error", "server"),
+        ("400 Bad Request", "invalid_prompt", "invalid_request"),
+        (
+            "400 Bad Request",
+            "context_length_exceeded",
+            "context_length",
+        ),
+        ("429 Too Many Requests", "credit_balance_exhausted", "quota"),
+        ("429 Too Many Requests", "billing_not_active", "quota"),
+    ] {
+        let error = json!({"code": sent, "message": "no"});
+        let body = json!({ "error": error }).to_string();
+        let (base_url, _server) = serve_once(status, "application/json", body).await;
+        let refused = send(&subject(&base_url)).await.expect_err("refused");
+        let failed =
+            json!({"type": "response.failed", "response": {"status": "failed", "error": error}});
+        let (base_url, _server) = serve_once("200 OK", "text/event-stream", sse(&[failed])).await;
+        let mut deltas = send(&subject(&base_url)).await.expect("a stream");
+        let broken = deltas.pop().expect("an item").expect_err("an error");
+        for error in [refused, broken] {
+            assert_eq!(crate::retry::error_kind(&error).as_str(), kind, "{sent}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_key_the_api_does_not_know_is_logged_as_one() {
+    let error =
+        json!({"type": "invalid_request_error", "code": "invalid_api_key", "message": "no"});
+    let body = json!({ "error": error }).to_string();
+    let (base_url, _server) = serve_once("401 Unauthorized", "application/json", body).await;
+    let error = send(&subject(&base_url)).await.expect_err("refused");
+    assert_eq!(crate::retry::error_kind(&error).as_str(), "invalid_key");
+}

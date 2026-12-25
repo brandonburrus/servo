@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::{
     CallId, FinishReason, ModelDelta, ModelRequest, ReasoningField, ServedBy, Usage, WireRequest,
 };
-use servo_agent_sdk::{Error, Provider, ProviderError, Result};
+use servo_agent_sdk::{Error, ErrorKind, Provider, ProviderError, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{DEFAULT_API, Endpoint, KeySource};
@@ -359,6 +359,19 @@ struct Ending {
 }
 
 impl http::Decoder for Reply {
+    /// Gateways put the same words in either field.
+    fn error_kind(error_type: Option<&str>, code: Option<&str>) -> Option<&'static str> {
+        [code, error_type]
+            .into_iter()
+            .flatten()
+            .find_map(|word| match word {
+                "rate_limit_exceeded" | "rate_limit_error" => Some(ErrorKind::RATE_LIMIT),
+                "overloaded_error" => Some(ErrorKind::OVERLOADED),
+                "authentication_error" => Some(ErrorKind::INVALID_KEY),
+                _ => None,
+            })
+    }
+
     fn event(&mut self, data: &str, out: &mut Vec<ModelDelta>) -> Result<bool, ProviderError> {
         if data.trim() == "[DONE]" {
             return Ok(true);

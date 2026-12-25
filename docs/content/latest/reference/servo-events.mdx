@@ -329,12 +329,26 @@ back unchanged, and present only when the reply had some. `reasoning_field` is
 and left out otherwise. A reply that ended in a refusal records the refusal as its
 text and `refusal` as `finish_reason`.
 
-`model.retry` and `model.error` name the failure in `error_kind`: `connect`,
-`timeout`, `http_status` (any other error status, retried or not), `stream`,
-`decode`, `other`, and two the endpoint's error body decides.
-`quota` is a permanent refusal for want of credit, such as a 402 or 429 whose
-error says `insufficient_quota`, and is never retried. `context_length` is a request
-the model's window refused (`context_length_exceeded`).
+`model.retry` and `model.error` name the failure in `error_kind`:
+
+| `error_kind` | The failure |
+|---|---|
+| `connect`, `timeout` | The endpoint was not reached, or did not answer in time |
+| `rate_limit` | The endpoint limits how fast the account may ask. Retried |
+| `overloaded` | The endpoint has no room for the request at the moment. Retried |
+| `server` | Any other failure on the endpoint's side, such as a `500`. Retried |
+| `quota` | The account is out of credit or over a spending limit, such as a `402`, or a `429` whose error says `insufficient_quota`. Never retried |
+| `invalid_key` | The endpoint did not accept the API key |
+| `context_length` | The request is longer than the model's context window |
+| `invalid_request` | Any other refusal of the request, such as a `400` or a `404`. A `408` and a `409` are retried |
+| `stream`, `decode` | The reply broke off, or could not be read |
+| `http_status` | An error status from a plugin's provider that did not say which kind it is, or any error status in a log written before these kinds were told apart |
+| `other` | None of these |
+
+The type or code in the endpoint's error decides the kind, and the status decides
+where the endpoint sent neither or one that Servo does not know. An error that arrives
+inside a stream gets the same kind as one that arrives as a response. Whether a
+request is retried goes by the status, which `status` records, and by `quota`.
 
 `model.retry` is recorded when an attempt failed and another will follow.
 `attempt` is the one that failed, counting from 1, and `message` is why, in the

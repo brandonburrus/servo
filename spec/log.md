@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- A provider's error states its kind (`S796`), so the log tells `rate_limit`, `overloaded`, `server`,
+  `invalid_key`, and `invalid_request` apart ([provider APIs](tech/provider-apis.md#errors)). The table there
+  no longer has a spend limit or a too-long input for `generate_content`, which Google does not tell apart.
 - The terminal draws before it looks at the project (`F168`,
   [ADR-0097](adr/0097-draw-before-trust.md)). One walk of the tree decides on trust for a whole
   start, `SessionControl::startup()` replaces `startup_question()`, a line entered early is held,

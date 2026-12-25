@@ -21,9 +21,9 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
-    AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext,
-    Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig,
-    Redactor, RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand,
+    AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, ErrorKind,
+    HostContext, Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin,
+    PluginConfig, Redactor, RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand,
     RegisteredHook, RegisteredProvider, Registry, Result, SecretStore, SettingsLayer,
     StreamRedaction, ToolCall, Warning,
 };
@@ -1409,6 +1409,9 @@ impl RedactionBoundary {
                     api_error.kind = api_error.kind.map(&redact);
                     api_error.code = api_error.code.map(&redact);
                     api_error.param = api_error.param.map(&redact);
+                    api_error.error_kind = api_error
+                        .error_kind
+                        .map(|kind| ErrorKind::new(redact(kind.as_str().to_owned())));
                     api_error
                 }),
             },

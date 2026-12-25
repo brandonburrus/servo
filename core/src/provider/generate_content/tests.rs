@@ -279,3 +279,55 @@ fn the_factory_builds_a_provider_that_names_its_api_and_version() {
         GenerateContentFactory.known_encoder_version()
     );
 }
+
+#[tokio::test]
+async fn an_error_is_logged_as_the_kind_its_status_word_says_it_is() {
+    for (status, word, reason, kind) in [
+        (
+            "429 Too Many Requests",
+            "RESOURCE_EXHAUSTED",
+            None,
+            "rate_limit",
+        ),
+        ("402 Payment Required", "RESOURCE_EXHAUSTED", None, "quota"),
+        ("503 Service Unavailable", "UNAVAILABLE", None, "overloaded"),
+        (
+            "400 Bad Request",
+            "INVALID_ARGUMENT",
+            Some("API_KEY_INVALID"),
+            "invalid_key",
+        ),
+        ("403 Forbidden", "PERMISSION_DENIED", None, "invalid_key"),
+        ("500 Internal Server Error", "INTERNAL", None, "server"),
+        ("504 Gateway Timeout", "DEADLINE_EXCEEDED", None, "server"),
+        (
+            "400 Bad Request",
+            "INVALID_ARGUMENT",
+            None,
+            "invalid_request",
+        ),
+    ] {
+        let code: u16 = status[..3].parse().expect("a status");
+        let details = json!([{ "reason": reason }]);
+        let body = json!({"error": {
+            "code": code, "message": "no", "status": word, "details": details
+        }})
+        .to_string();
+        let (base_url, _server) = serve_once(status, "application/json", body.clone()).await;
+        let refused = send(&subject(&base_url), json!({}))
+            .await
+            .expect_err("refused");
+        let events = format!("data: {body}\n\n");
+        let (base_url, _server) = serve_once("200 OK", "text/event-stream", events).await;
+        let broken = send(&subject(&base_url), json!({}))
+            .await
+            .expect_err("an error in the stream");
+        for error in [refused, broken] {
+            assert_eq!(
+                crate::retry::error_kind(&error).as_str(),
+                kind,
+                "{status} {word}"
+            );
+        }
+    }
+}

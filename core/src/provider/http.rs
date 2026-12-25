@@ -11,7 +11,7 @@ use futures::stream::BoxStream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde_json::Value;
 use servo_agent_sdk::{
-    ApiError, EndpointSecrets, Error, ModelDelta, ProviderError, Result, WireRequest,
+    ApiError, EndpointSecrets, Error, ErrorKind, ModelDelta, ProviderError, Result, WireRequest,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -37,6 +37,10 @@ pub(super) trait Decoder: Default + Send + 'static {
         api_error_of(body, secrets)
     }
 
+    /// The kind of failure the API's own type and code name, as [`ErrorKind`]
+    /// spells it, or `None` where only the status is left to go by.
+    fn error_kind(error_type: Option<&str>, code: Option<&str>) -> Option<&'static str>;
+
     /// The deltas of an answer the API refused to give, when it says so with the
     /// body of a failed response.
     fn refusal(_body: &str, _secrets: &EndpointSecrets) -> Option<Vec<ModelDelta>> {
@@ -47,6 +51,36 @@ pub(super) trait Decoder: Default + Send + 'static {
 /// The error for a stream that closed before it said how the reply ended.
 pub(super) fn no_ending() -> ProviderError {
     ProviderError::Stream("the reply ended without a completion signal".to_owned())
+}
+
+/// `error` with the kind of failure it is stated in it.
+///
+/// The one place that decides it, so an error inside a stream is the kind it would
+/// be as a response. What the API says about itself wins over the status, because
+/// a gateway can answer with a status of its own. Quota and context length are left
+/// as they are: their codes already say so, and the retry and the meter read those.
+fn with_kind<D: Decoder>(mut error: Error) -> Error {
+    if error.is_quota() || error.is_context_length() {
+        return error;
+    }
+    let named = D::error_kind(error.error_type(), error.code());
+    let Error::Status {
+        status, api_error, ..
+    } = &mut error
+    else {
+        return error;
+    };
+    let kind = named.or(match *status {
+        401 => Some(ErrorKind::INVALID_KEY),
+        429 => Some(ErrorKind::RATE_LIMIT),
+        400..=499 => Some(ErrorKind::INVALID_REQUEST),
+        500..=599 => Some(ErrorKind::SERVER),
+        _ => None,
+    });
+    if let Some(kind) = kind {
+        api_error.get_or_insert_default().error_kind = Some(ErrorKind::new(kind));
+    }
+    error
 }
 
 /// `base_url` with `path` on the end of its path, before any query or fragment.
@@ -127,7 +161,7 @@ pub(super) async fn send<D: Decoder>(
             .map(|message| error_excerpt(message, secrets))
             .unwrap_or_else(|| error_excerpt(&raw, secrets));
         let detail = detail.trim();
-        return Err(Error::Status {
+        return Err(with_kind::<D>(Error::Status {
             status: status.as_u16(),
             message: match detail {
                 "" => url,
@@ -136,7 +170,7 @@ pub(super) async fn send<D: Decoder>(
             retry_after_ms,
             // From the body as sent: redacting it as text can break its JSON.
             api_error: D::api_error(status.as_u16(), &raw, secrets),
-        });
+        }));
     }
     if !stream {
         let body = read_body(
@@ -146,7 +180,8 @@ pub(super) async fn send<D: Decoder>(
             body_timeout(deadline, timeouts.request),
         )
         .await?;
-        let deltas = D::body(&body).map_err(|error| redact_error(error, secrets))?;
+        let deltas =
+            D::body(&body).map_err(|error| redact_error(with_kind::<D>(error), secrets))?;
         return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
             as BoxStream<'static, Result<ModelDelta>>);
     }
@@ -362,7 +397,7 @@ impl<D: Decoder> Events<D> {
     /// Hand the reader one failure, and remember that it has been told.
     fn fail(&mut self, error: impl Into<Error>) {
         self.failed = true;
-        let error = self.failure(redact_error(error.into(), &self.secrets));
+        let error = self.failure(redact_error(with_kind::<D>(error.into()), &self.secrets));
         self.ready.push_back(Err(error));
     }
 

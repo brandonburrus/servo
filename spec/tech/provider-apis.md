@@ -285,7 +285,7 @@ sent. The fields were checked against each vendor's documentation on 2026-12-24.
 | `model.request` records those and the digest, and `thinking.dropped` is a new event | A resume has to decide the same way |
 | `ProviderFactory` can list models | ADR-0053 |
 | `caching.ttl` in config | Above |
-| A provider's error can state its kind, and `ErrorKind` gains `rate_limit`, `overloaded`, `server`, `invalid_key`, and `invalid_request` | Only the encoder can read an API's own codes. Today core tells quota and length apart and calls the rest `http_status` |
+| A provider's error can state its kind, and `ErrorKind` gains `rate_limit`, `overloaded`, `server`, `invalid_key`, and `invalid_request` | Only the provider can read an API's own codes. `ApiError.error_kind` carries it, so a provider plugin can state one too |
 
 **The first two changed published types** and are made: the text and reasoning variants of
 `AssistantBlock` and `ModelDelta` hold structs, so a later field breaks no plugin. The third can be
@@ -299,23 +299,27 @@ keeps every released encoder version of each API, as it does for `chat_completio
 ## Errors
 
 Each encoder maps its API's errors to the kinds that retry and [backup](provider-setup.md#backup-models)
-use. `chat_completions` does the same. Of the kinds below, `quota` and `context_length` are built; until the
-others are, those failures are recorded as `http_status`. `connect`, `timeout`, `stream`, and `decode` stay as they are.
+use. `chat_completions` does the same, by the words gateways copy from the APIs below. `connect`, `timeout`,
+`stream`, and `decode` are failures without an error from the API.
 
 | Kind | `messages` | `responses` | `interactions` | `generate_content` |
 |---|---|---|---|---|
 | `rate_limit` | `rate_limit_error` | `rate_limit_exceeded`, `slow_down` | `rate_limit_exceeded`, `too_many_requests` | `RESOURCE_EXHAUSTED` with 429 |
 | `overloaded` | `overloaded_error` | `server_is_overloaded` | `service_unavailable` | `UNAVAILABLE` |
 | `invalid_key` | `authentication_error` | 401 | `authentication` | `API_KEY_INVALID` in the details, or `PERMISSION_DENIED` |
-| `quota` | `billing_error`, or `enforced_spend_limit_reached` | `credit_balance_exhausted`, a spend or usage limit, `billing_not_active` | `payment_required`, `quota_exceeded` | `RESOURCE_EXHAUSTED` with 402, or a spend limit |
-| `context_length` | `invalid_request_error` that says the prompt is too long, or 413 | `context_length_exceeded` | Not documented† | `INTERNAL` that says the input is too long† |
+| `quota` | `billing_error`, or `enforced_spend_limit_reached` | `credit_balance_exhausted`, a spend or usage limit, `billing_not_active` | `payment_required`, `quota_exceeded` | 402 |
+| `context_length` | `invalid_request_error` that says the prompt is too long, or 413 | `context_length_exceeded` | Not documented | Not told apart from `server` ([above](#generate_content)) |
 | `server` | Any other 5xx | Same | Same | Same |
 | `invalid_request` | Any other 4xx | Same | Same | Same |
 
-- **The API's own code decides, never the status alone.** A 429 also means that there is no credit, and
-  that is never retried.
+- **The API's own code decides over the status.** A 429 also means that there is no credit, and
+  that is never retried. Where the error has no code Servo knows, such as a proxy's page, 401 is
+  `invalid_key`, 429 is `rate_limit`, and the last two rows cover the rest.
+- **Google does not say when a 429 is a spend limit**, so it is a `rate_limit` and is retried.
 - **An error inside a stream**, after a 200, is mapped the same way.
-- **`model.error` and `model.retry` record the kind.** A log written before has `http_status`.
+- **`model.error` and `model.retry` record the kind.** `http_status` is a log written before, or a
+  provider plugin that stated no kind. Whether to retry goes by the status and `quota`
+  ([providers](providers.md)).
 - **A refusal is an ending, not an error**, as today.
 - Text from a provider is redacted and has control characters removed before it is shown.
 

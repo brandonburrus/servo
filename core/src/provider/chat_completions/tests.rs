@@ -2081,20 +2081,19 @@ async fn no_field_of_the_error_envelope_carries_the_key() {
 }
 
 #[tokio::test]
-async fn a_body_that_is_not_json_leaves_the_message_as_it_was_and_no_envelope() {
+async fn a_body_that_is_not_json_leaves_the_message_as_it_was_and_only_a_kind() {
     let (base_url, server) =
         serve_once(failing("502 Bad Gateway", "<html>bad gateway</html>")).await;
     let provider = served(&base_url);
     let wire = provider.encode(&request()).expect("encodes");
     let error = expect_error(provider.send(wire, CancellationToken::new()).await);
 
-    let Error::Status {
-        message, api_error, ..
-    } = &error
-    else {
+    let Error::Status { message, .. } = &error else {
         panic!("a status error: {error:?}");
     };
-    assert_eq!(*api_error, None);
+    let said = (error.error_type(), error.code(), error.param());
+    assert_eq!(said, (None, None, None));
+    assert_eq!(crate::retry::error_kind(&error).as_str(), "server");
     assert_eq!(
         *message,
         format!("{base_url}/chat/completions: <html>bad gateway</html>")
@@ -2197,7 +2196,7 @@ async fn a_plain_rate_limit_still_spends_every_attempt() {
 
     let error = outcome.expect_err("every attempt was refused");
     assert_eq!(seen.load(Ordering::SeqCst), 3);
-    assert_eq!(error_kind(&error).as_str(), "http_status");
+    assert_eq!(error_kind(&error).as_str(), "rate_limit");
 }
 #[tokio::test]
 async fn a_streamed_endpoint_error_does_not_echo_the_key_back() {
@@ -2359,6 +2358,69 @@ async fn an_in_band_numeric_code_is_its_http_status() {
             assert_eq!(found.is_retryable(), retryable, "{error}");
         }
     }
+}
+
+#[tokio::test]
+async fn an_error_is_logged_as_the_kind_the_endpoint_said_it_is() {
+    for (status, error, kind) in [
+        (
+            "429 Too Many Requests",
+            r#"{"code":"rate_limit_exceeded"}"#,
+            "rate_limit",
+        ),
+        (
+            "429 Too Many Requests",
+            r#"{"type":"insufficient_quota"}"#,
+            "quota",
+        ),
+        (
+            "400 Bad Request",
+            r#"{"code":"context_length_exceeded"}"#,
+            "context_length",
+        ),
+        // The words decide where a gateway answers with a status of its own.
+        (
+            "500 Internal Server Error",
+            r#"{"type":"overloaded_error"}"#,
+            "overloaded",
+        ),
+        (
+            "400 Bad Request",
+            r#"{"type":"authentication_error"}"#,
+            "invalid_key",
+        ),
+        ("502 Bad Gateway", r#"{"code":502}"#, "server"),
+        (
+            "400 Bad Request",
+            r#"{"type":"invalid_request_error"}"#,
+            "invalid_request",
+        ),
+    ] {
+        let (base_url, _server) =
+            serve_once(failing(status, &format!(r#"{{"error":{error}}}"#))).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let refused = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let (streamed, _) = in_band(error).await;
+        for found in [refused, streamed] {
+            assert_eq!(crate::retry::error_kind(&found).as_str(), kind, "{error}");
+        }
+    }
+}
+
+/// An endpoint that answers `200` with an error in a body that is not streamed.
+#[tokio::test]
+async fn an_error_in_a_whole_reply_is_logged_as_its_kind() {
+    let body = r#"{"error":{"type":"overloaded_error","message":"busy"}}"#;
+    let (base_url, _server) = serve_once(failing("200 OK", body)).await;
+    let provider = served(&base_url);
+    let mut request = request();
+    request
+        .params
+        .insert("stream".to_owned(), Value::Bool(false));
+    let wire = provider.encode(&request).expect("encodes");
+    let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+    assert_eq!(crate::retry::error_kind(&error).as_str(), "overloaded");
 }
 
 /// A type or code that is named and not one this build knows, and a number that

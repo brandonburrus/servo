@@ -243,3 +243,41 @@ fn the_factory_builds_a_provider_that_names_its_api_and_version() {
         InteractionsFactory.known_encoder_version()
     );
 }
+
+#[tokio::test]
+async fn an_error_is_logged_as_the_kind_its_code_says_it_is() {
+    for (status, sent, kind) in [
+        ("429 Too Many Requests", "rate_limit_exceeded", "rate_limit"),
+        ("429 Too Many Requests", "too_many_requests", "rate_limit"),
+        ("429 Too Many Requests", "quota_exceeded", "quota"),
+        ("402 Payment Required", "payment_required", "quota"),
+        (
+            "503 Service Unavailable",
+            "service_unavailable",
+            "overloaded",
+        ),
+        // The code decides, whatever status it comes with.
+        ("400 Bad Request", "authentication", "invalid_key"),
+        ("500 Internal Server Error", "api_error", "server"),
+        ("504 Gateway Timeout", "deadline_exceeded", "server"),
+        ("400 Bad Request", "invalid_request", "invalid_request"),
+        ("404 Not Found", "model_not_found", "invalid_request"),
+    ] {
+        let error = json!({"code": sent, "message": "no"});
+        let body = json!({ "error": error }).to_string();
+        let (base_url, _server) = serve_once(status, "application/json", body).await;
+        let refused = send(&subject(&base_url), json!({}))
+            .await
+            .expect_err("refused");
+        let event = json!({"event_type": "error", "error": error});
+        let (base_url, _server) =
+            serve_once("200 OK", "text/event-stream", format!("data: {event}\n\n")).await;
+        let mut deltas = send(&subject(&base_url), json!({}))
+            .await
+            .expect("a stream");
+        let broken = deltas.pop().expect("an item").expect_err("an error");
+        for error in [refused, broken] {
+            assert_eq!(crate::retry::error_kind(&error).as_str(), kind, "{sent}");
+        }
+    }
+}

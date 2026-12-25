@@ -473,10 +473,10 @@ fn a_context_length_rejection_is_logged_as_context_length() {
     );
 }
 
-/// Every other status failure keeps the kind it always had, whatever its
-/// body said, so a log's reader sees no new class it did not ask for.
+/// A provider that did not say what kind of failure it is gets no guess from the
+/// status: a 429 is not always a limit that waiting ends.
 #[test]
-fn other_status_failures_keep_the_http_status_kind() {
+fn a_status_failure_without_a_stated_kind_is_http_status() {
     for error in [
         status_with(429, None),
         status_with(429, Some("rate_limit_exceeded")),
@@ -484,6 +484,29 @@ fn other_status_failures_keep_the_http_status_kind() {
         status_with(503, Some("insufficient_quota")),
     ] {
         assert_eq!(error_kind(&error).as_str(), ErrorKind::HTTP_STATUS);
+    }
+}
+
+#[test]
+fn the_kind_a_provider_stated_is_the_kind_that_is_logged() {
+    for kind in [
+        ErrorKind::RATE_LIMIT,
+        ErrorKind::OVERLOADED,
+        ErrorKind::SERVER,
+        ErrorKind::INVALID_KEY,
+        ErrorKind::INVALID_REQUEST,
+        "a_kind_of_a_plugin",
+    ] {
+        let mut error = status_with(429, Some("odd"));
+        let Error::Status {
+            api_error: Some(api_error),
+            ..
+        } = &mut error
+        else {
+            panic!("a status error with a code");
+        };
+        api_error.error_kind = Some(ErrorKind::new(kind));
+        assert_eq!(error_kind(&error).as_str(), kind);
     }
 }
 
