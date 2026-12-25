@@ -102,6 +102,13 @@ pub fn end_empty_after(empty: std::time::Duration) {
     host::end_empty_after(empty);
 }
 
+/// Have the program that shows a notification of the system found on `PATH`. For tests, which
+/// have another in its place.
+#[doc(hidden)]
+pub fn notify_by_name() {
+    host::notify_by_name();
+}
+
 /// [`run`] over a command line the caller supplies, argv0 first.
 fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     let argv0 = args.next();

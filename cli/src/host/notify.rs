@@ -3,6 +3,7 @@
 
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -94,6 +95,14 @@ pub(super) trait Notify: Send + Sync {
     async fn notify(&self, title: &str, line: &str);
 }
 
+/// Whether the program of the system is found on `PATH`.
+static BY_NAME: AtomicBool = AtomicBool::new(cfg!(test));
+
+/// Find what shows a notification on `PATH`, also where the system has one place for it.
+pub(crate) fn by_name() {
+    BY_NAME.store(true, Ordering::Relaxed);
+}
+
 /// A program that comes with the system, or with its desktop.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Program {
@@ -110,10 +119,21 @@ impl Program {
     };
 
     fn command(self, title: &str, line: &str) -> Command {
+        self.named(BY_NAME.load(Ordering::Relaxed), title, line)
+    }
+
+    /// The command, whose program is found on `PATH` when it is run `by_name`.
+    fn named(self, by_name: bool, title: &str, line: &str) -> Command {
         let (name, how): (_, &[&str]) = match self {
             // The text is what the script is given and never a part of it.
             Self::Osascript => (
-                "osascript",
+                // A folder of the project can come first on `PATH`, and a sandboxed command
+                // could put a program of its own there for this process to run.
+                if by_name {
+                    "osascript"
+                } else {
+                    "/usr/bin/osascript"
+                },
                 &[
                     "-e",
                     "on run argv",

@@ -48,6 +48,7 @@ use hosted::Hosted;
 use keep::Kept;
 use moving::{Mover, Next};
 use notify::{Notify, Program};
+pub(crate) use notify::by_name as notify_by_name;
 pub(crate) use open::{CHECK_IT, Hosts};
 pub(crate) use run::Run;
 use start::{Answer, Ready};

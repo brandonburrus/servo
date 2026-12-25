@@ -55,6 +55,13 @@ async fn the_text_is_an_argument_of_its_own_and_never_a_script_or_an_option() {
     }
 }
 
+/// A folder that commands of the agent write to can come first on `PATH`.
+#[test]
+fn the_program_of_a_mac_is_run_from_where_the_system_has_it() {
+    let command = Program::Osascript.named(false, "title", "line");
+    assert_eq!(command.as_std().get_program(), "/usr/bin/osascript");
+}
+
 #[tokio::test]
 async fn a_program_that_is_missing_fails_or_hangs_holds_nobody_up() {
     let nothing = tempfile::tempdir().expect("a folder");
