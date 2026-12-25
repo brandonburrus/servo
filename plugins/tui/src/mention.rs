@@ -9,8 +9,7 @@
 //! A mention that cannot be read does not stop the line. It is sent as the words it
 //! was, and the reason is returned beside it for the surface to say.
 
-use servo_agent_sdk::Warning;
-use std::borrow::Cow;
+use servo_agent_sdk::{Warning, mention_block};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -31,11 +30,6 @@ const SNIFF: usize = 8 * 1024;
 /// path unless the path really ends in one.
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
-/// The tags of the block a file is sent in. [`split`] reads them back from the log,
-/// which records no mention, so a stored session depends on their spelling.
-const OPEN: &str = "\n\n<file path=\"";
-const CLOSE: &str = "\n</file>";
-
 /// What a line names, read.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Attachments {
@@ -44,13 +38,6 @@ pub(crate) struct Attachments {
     pub(crate) suffix: String,
     /// One sentence for each mention that was sent as the words it was.
     pub(crate) warnings: Vec<Warning>,
-}
-
-/// A file a sent line carried, as the transcript says it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Mentioned {
-    pub(crate) path: String,
-    pub(crate) lines: usize,
 }
 
 /// Why a mention was not read.
@@ -216,47 +203,12 @@ pub(crate) fn attach(draft: &Draft, workspace: &Path, protected: &[PathBuf]) -> 
                     continue;
                 }
                 total += body.len();
-                out.suffix
-                    .push_str(&format!("{OPEN}{label}\">\n{}{CLOSE}", escaped(&body)));
+                out.suffix.push_str(&mention_block(&label, &body));
                 read.push(canonical);
             }
             None => out.warnings.push(unread(&token.written, &refused)),
         }
     }
-    out
-}
-
-/// `body` with anything that could read as one of the two tags a block is made of
-/// turned into text that is not one, whatever case it is written in and whatever
-/// follows its name: the model does not read tags the way a parser does, so
-/// `<FILE path=` and `</file >` and `<file path = "x">` are as much a forgery of a
-/// block as the exact spelling. Any `<file` or `</file` is changed, which also
-/// changes the start of a name like `<filename>`: a mark in front of it is a small
-/// price against a file that can close its own block.
-fn escaped(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(at) = rest.find('<') {
-        out.push_str(&rest[..at]);
-        let tag = &rest[at..];
-        let close = tag
-            .get(..6)
-            .is_some_and(|head| head.eq_ignore_ascii_case("</file"));
-        let open = tag
-            .get(..5)
-            .is_some_and(|head| head.eq_ignore_ascii_case("<file"));
-        match (close, open) {
-            (true, _) => out.push_str("<\\/"),
-            (_, true) => out.push_str("<\\"),
-            _ => {
-                out.push('<');
-                rest = &tag[1..];
-                continue;
-            }
-        }
-        rest = &tag[if close { 2 } else { 1 }..];
-    }
-    out.push_str(rest);
     out
 }
 
@@ -413,48 +365,6 @@ fn same_file(opened: &std::fs::Metadata, path: &Path) -> bool {
 #[cfg(not(unix))]
 fn same_file(_opened: &std::fs::Metadata, path: &Path) -> bool {
     path.is_file()
-}
-
-/// A sent line read back as the line that was typed and the files it carried, when
-/// it is of the shape [`attach`] makes.
-///
-/// This is the shape of the text and not a record that a mention made it, which the
-/// log does not keep: a person who types that whole shape hides their own words from
-/// themselves and from no one else, and the model is sent them as written.
-pub(crate) fn split(text: &str) -> Option<(Cow<'_, str>, Vec<Mentioned>)> {
-    let at = text.find(OPEN)?;
-    let (typed, mut rest) = (&text[..at], &text[at + 2..]);
-    let mut files = Vec::new();
-    loop {
-        let after = rest.strip_prefix(&OPEN[2..])?;
-        let (path, after) = after.split_once("\">\n")?;
-        let (body, after) = after.split_once(CLOSE)?;
-        files.push(Mentioned {
-            path: path.to_owned(),
-            lines: body.lines().count(),
-        });
-        if after.is_empty() {
-            return Some((Cow::Borrowed(typed), files));
-        }
-        // Host redaction counts what it took out of the message after the last
-        // block, and that count is the person's to see: it stays with their words.
-        if is_notice(after) {
-            let notice = after.trim_start_matches('\n');
-            let said = match typed.is_empty() {
-                true => notice.to_owned(),
-                false => format!("{typed}\n{notice}"),
-            };
-            return Some((Cow::Owned(said), files));
-        }
-        rest = after.strip_prefix("\n\n")?;
-    }
-}
-
-/// Whether `text` is the line host redaction appends: `\n[redacted N secret(s)]`.
-fn is_notice(text: &str) -> bool {
-    text.strip_prefix("\n[redacted ")
-        .and_then(|rest| rest.strip_suffix(" secret(s)]"))
-        .is_some_and(|count| !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 #[cfg(test)]

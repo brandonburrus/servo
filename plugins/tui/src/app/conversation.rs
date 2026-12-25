@@ -1,7 +1,7 @@
 use super::*;
 use servo_agent_sdk::{
     Change, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId, StoppedBy,
-    Transcript,
+    Transcript, split_mentions,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -1194,7 +1194,7 @@ impl Conversation {
             .collect::<Vec<_>>()
             .join(" ");
         let attachments: Vec<Attachment> = content.iter().filter_map(Attachment::of).collect();
-        let (typed, files) = match mention::split(&text) {
+        let (typed, files) = match split_mentions(&text) {
             Some((typed, files)) => (typed.into_owned(), files),
             None => (text.clone(), Vec::new()),
         };

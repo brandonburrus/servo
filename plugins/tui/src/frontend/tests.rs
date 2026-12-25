@@ -46,10 +46,7 @@ async fn an_inline_skill_turn_moved_to_a_new_session_keeps_its_row_files_and_not
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = original.clone();
     let line = "use /okf on @notes.txt";
-    let files = vec![crate::mention::Mentioned {
-        path: "notes.txt".to_owned(),
-        lines: 3,
-    }];
+    let files = vec![servo_agent_sdk::MentionedFile::new("notes.txt", 3)];
     shared.app().slashed_with(line, files.clone());
     shared
         .app()
@@ -101,10 +98,7 @@ async fn a_kept_inline_skill_turn_keeps_its_row_once_and_its_notes() {
         let original = Taking::named("original");
         let mut session: Arc<dyn SessionHandle> = original.clone();
         let line = "use /okf on @notes.txt";
-        let files = vec![crate::mention::Mentioned {
-            path: "notes.txt".to_owned(),
-            lines: 3,
-        }];
+        let files = vec![servo_agent_sdk::MentionedFile::new("notes.txt", 3)];
         shared.app().slashed_with(line, files.clone());
         shared
             .app()
@@ -1996,7 +1990,7 @@ async fn send_command_turns(
 struct InlineSkillTurn<'a> {
     turn: String,
     line: &'a str,
-    files: Vec<crate::mention::Mentioned>,
+    files: Vec<servo_agent_sdk::MentionedFile>,
     steer: bool,
 }
 

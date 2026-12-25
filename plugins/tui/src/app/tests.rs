@@ -3819,7 +3819,7 @@ fn an_inline_skill_turn_keeps_its_file_and_its_mention_note() {
         .strip_prefix(&line)
         .expect("the line leads the wire text")
         .to_owned();
-    let files = crate::mention::split(&wire)
+    let files = servo_agent_sdk::split_mentions(&wire)
         .map(|(_, files)| files)
         .unwrap_or_default();
     app.slashed_with(&line, files);
@@ -4653,10 +4653,7 @@ fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
     assert_eq!(text, "see @notes.txt and @missing.txt");
     assert_eq!(
         files,
-        &[crate::mention::Mentioned {
-            path: "notes.txt".to_owned(),
-            lines: 2
-        }]
+        &[servo_agent_sdk::MentionedFile::new("notes.txt", 2)]
     );
     assert!(
         matches!(

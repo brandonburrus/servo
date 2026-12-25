@@ -3887,7 +3887,7 @@ fn report_lines(
 fn user_lines(
     out: &mut Vec<Line<'static>>,
     (text, ran, marks): (&str, bool, &[Range<usize>]),
-    files: &[crate::mention::Mentioned],
+    files: &[servo_agent_sdk::MentionedFile],
     attachments: &[Attachment],
     width: usize,
     ink: Ink,
@@ -4254,7 +4254,7 @@ fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width:
 /// line that carries both reads as one list. The path is what the row is for, so it
 /// is the part that gives way, cut from its middle; the size is short and says how
 /// much the model was given.
-fn mentioned(file: &crate::mention::Mentioned, width: usize, ink: Ink) -> Line<'static> {
+fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> Line<'static> {
     let size = match file.lines {
         1 => "1 line".to_owned(),
         lines => format!("{lines} lines"),

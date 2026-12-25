@@ -11,7 +11,8 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, EventStream, Opened, PermissionReport, Placed, Result, SessionHandle, SessionSurfaces,
+    Error, EventStream, MentionedFile, Opened, PermissionReport, Placed, Result, SessionHandle,
+    SessionSurfaces,
 };
 
 use super::command::{Job, Ran};
@@ -23,7 +24,6 @@ use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
 use crate::held::Work;
 use crate::history::History;
-use crate::mention::Mentioned;
 
 /// What the surface says while the manager settles where a session belongs.
 pub(super) const PLACING: &str = "Preparing the session";
@@ -46,7 +46,7 @@ pub(super) enum Outgoing {
     Skills {
         turn: String,
         line: String,
-        files: Vec<Mentioned>,
+        files: Vec<MentionedFile>,
         steer: bool,
     },
 }

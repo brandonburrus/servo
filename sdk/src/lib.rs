@@ -68,6 +68,8 @@ mod manager;
 #[cfg(feature = "plugin")]
 mod manifest;
 #[cfg(feature = "plugin")]
+mod mention;
+#[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
 mod permissions;
@@ -198,6 +200,8 @@ pub use manifest::{
     API_VERSION, ApiVersionError, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
     PluginPriority, negotiate_api_version,
 };
+#[cfg(feature = "plugin")]
+pub use mention::{MentionedFile, mention_block, split_mentions};
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]

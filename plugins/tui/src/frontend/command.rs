@@ -16,7 +16,7 @@ use std::task::Poll;
 
 use futures::FutureExt;
 use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{Error, FrontendServices, Placed, Result, SessionHandle};
+use servo_agent_sdk::{Error, FrontendServices, MentionedFile, Placed, Result, SessionHandle};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -29,7 +29,6 @@ use crate::app::{Block, Compactor, ERROR_ABOVE};
 use crate::calls::{Came, Kind};
 use crate::commands;
 use crate::held::{Ahead, Ending, Work};
-use crate::mention::Mentioned;
 use crate::opening::see_out;
 use crate::seen::{self, Seen};
 use crate::surface::Shared;
@@ -57,7 +56,7 @@ pub(super) enum Job {
         names: String,
         /// The files that `line` names, as they go to the session.
         suffix: String,
-        files: Vec<Mentioned>,
+        files: Vec<MentionedFile>,
         steer: bool,
     },
     /// Asking where the session belongs, for what is to be sent to it. The person can take
@@ -254,7 +253,7 @@ impl Attended<'_> {
         // loaded skills with the line as their arguments.
         let wired = self.shared.app().wire(&line);
         let suffix = wired.strip_prefix(&line).unwrap_or_default().to_owned();
-        let files = crate::mention::split(&wired)
+        let files = servo_agent_sdk::split_mentions(&wired)
             .map(|(_, files)| files)
             .unwrap_or_default();
         {

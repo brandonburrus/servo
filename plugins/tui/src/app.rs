@@ -17,7 +17,8 @@ use servo_agent_sdk::{
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
-    CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
+    CommandLevel, Delivery, MentionedFile, StreamItem, SubmitWhileRunning, TranscriptVerbosity,
+    TurnOutcome,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
@@ -33,7 +34,7 @@ use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving};
-use crate::mention::{self, Mentioned};
+use crate::mention;
 use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
@@ -144,7 +145,7 @@ pub(crate) enum Block {
         ran: bool,
         /// The files the line named with `@`, which went to the model beside it and
         /// which the reader gets one row each of instead of their text.
-        files: Vec<Mentioned>,
+        files: Vec<MentionedFile>,
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
@@ -2811,7 +2812,7 @@ impl App {
     }
 
     /// The line a prompt sent for a command, with the files it named shown beside it.
-    pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<crate::mention::Mentioned>) {
+    pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<MentionedFile>) {
         self.recall(line);
         // A line that opens with a slash is a command, and only its name is one:
         // what follows are its arguments, which load no skill of their own.

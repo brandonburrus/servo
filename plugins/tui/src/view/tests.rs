@@ -5523,18 +5523,12 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         text: "explain the entrypoint".to_owned(),
         ran: true,
         files: vec![
-            crate::mention::Mentioned {
-                path: "src/main.rs".to_owned(),
-                lines: 120,
-            },
-            crate::mention::Mentioned {
-                path: "notes.txt".to_owned(),
-                lines: 1,
-            },
-            crate::mention::Mentioned {
-                path: "a/very/deep/directory/tree/that/goes/on/and/on/file.rs".to_owned(),
-                lines: 7,
-            },
+            servo_agent_sdk::MentionedFile::new("src/main.rs", 120),
+            servo_agent_sdk::MentionedFile::new("notes.txt", 1),
+            servo_agent_sdk::MentionedFile::new(
+                "a/very/deep/directory/tree/that/goes/on/and/on/file.rs",
+                7,
+            ),
         ],
         attachments: Vec::new(),
         marks: Vec::new(),
