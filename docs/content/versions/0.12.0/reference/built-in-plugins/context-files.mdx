@@ -1,0 +1,207 @@
+---
+title: Context Files
+description: "The context_files built-in plugin: AGENTS.md and its relatives, Cursor and Copilot rule files, and nested files attached to command output."
+order: 22
+---
+
+`context_files` puts a repository's own instructions in front of the model:
+`AGENTS.md` and its relatives, Cursor-style `*.mdc` rule files, and
+Copilot-style `*.instructions.md` files. Root files and always-on rules are in
+the system prompt from the start.
+
+Files that matter only in one place, such as a subdirectory's `AGENTS.md` or a
+rule scoped to `*.rs`, are attached to the output of the first command that
+touches that place. The plugin is on by default; setting
+`context_files.disabled: true` turns all of it off. For an overview, see the
+[Context Files concept](/docs/customize/instructions/).
+
+## What the model sees
+
+### Root files
+
+`context_files.files` names the files read at the workspace root. Each one that
+exists is shown under its own name, in list order.
+
+- A file is shown up to `max_context_read_tokens` (default 3500) and
+  `max_context_read_lines` (default 200), whichever is reached first. A longer
+  file is cut after a whole line and ends with a note such as
+  `[truncated: shown 200 of 412 lines; read AGENTS.md for the rest]`, so the
+  model can `cat` the remainder. A single line longer than the whole byte cap is
+  cut inside that line instead, and the note counts bytes:
+  `[truncated: shown 14000 of 20000 bytes; read AGENTS.md for the rest]`.
+- A file reached twice is shown once. A `CLAUDE.md` that is a symlink to
+  `AGENTS.md` is one file, and two different files with identical content count
+  as one instruction. The first name in the list wins.
+- Missing, empty, binary, and non-UTF-8 files are skipped without an error.
+- A symlink is followed only when its target is inside the workspace. A link to
+  a file or directory outside it is skipped, for root files, nested files, and
+  rule files alike.
+- When a context file named in `files` without a `/` also exists in a
+  subdirectory and `read_nested` is on, the prompt says how those files reach the
+  model: `Context files in subdirectories are auto-attached to a bash command's
+  output the first time it touches that directory.` With `read_nested` off the
+  prompt says nothing about them. Hidden directories, `target`, and
+  `node_modules` are not searched for this.
+
+### Nested files
+
+With `read_nested` on (the default), a context file in a subdirectory is
+attached once per session, to the output of the first command that names a path
+in or below its directory. Files between the workspace root and the named path
+all attach, shallowest first, so a deeper file reads as the more specific one.
+They appear after the command's own output:
+
+```text
+<output of the command>
+
+<context_files>
+[sub/AGENTS.md]
+<contents of sub/AGENTS.md>
+
+</context_files>
+```
+
+A command that names a path that does not exist yet (`touch src/new/a.rs`) uses
+the nearest existing directory above it. A command that names the context file
+itself (`cat sub/AGENTS.md`) does not get it attached a second time. A resumed
+session does not repeat a file its history already shows.
+
+Servo records which files a result carried beside its output, as an
+[`annotations`](/reference/servo-events/#tool-result-annotations) entry, and reads that record, not the
+output's text. Output that only looks like an attachment block changes nothing.
+
+Only bare file names from `files` are looked for in subdirectories. With the
+default list that is `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `CONTEXT.md`;
+an entry such as `.github/copilot-instructions.md` matches only at the root. The
+same two read limits apply to each attached file. A single command's attachments
+are also limited in total, to four times the per-file limit.
+
+Files over that are named in a short note at the end of the output, so the model
+can `cat` them, and attach on a later command.
+
+### Rule files
+
+Rules come from two directory formats, both read recursively. A missing
+directory is not an error. Files with other extensions are ignored, so a plain
+`*.md` file in a rule directory is not a rule. Rule paths are shown relative to
+the workspace root.
+
+**Cursor rules** (`rule_files`, `*.mdc`) take their mode from the front matter:
+
+| Front matter | Mode | Shown as |
+|---|---|---|
+| `alwaysApply: true` | always | In full in the system prompt, under the same read limits |
+| `globs:` set | glob | Attached to output the first time a command names a matching path |
+| `description:` only | described | Listed as `- <path>: <description>` for the model to read with `cat` when it applies |
+| none of these (or no front matter) | manual | Listed as `- <path> (manual)` |
+
+`alwaysApply: true` wins over `globs` and `description`; `globs` wins over
+`description`.
+
+**Copilot instructions** (`instruction_files`, `*.instructions.md`) use
+`applyTo:`:
+
+| Front matter | Mode | Shown as |
+|---|---|---|
+| `applyTo` of `*`, `**`, or `**/*` | always | In full in the system prompt |
+| any other `applyTo` pattern | glob | Attached when a command names a matching path |
+| no `applyTo` | manual | Listed as `- <path> (manual)` |
+
+Glob patterns may be a comma-separated string, a YAML list, or a bracketed list,
+and braces stay together (`**/*.{ts,tsx}` is one pattern). A pattern with no `/`
+matches at any depth (`*.tsx` is `**/*.tsx`), and `*` never crosses a `/`. Match
+paths are relative to the workspace root.
+
+A rule file that cannot be used (unclosed front matter, an unreadable line, a
+bad pattern, invalid UTF-8) does not hide the others. It is listed in the prompt
+as `- <path> (unreadable: <reason>)`.
+
+## Settings
+
+Every key is optional. This example shows each key at its default:
+
+```jsonc
+{
+  "context_files": {
+    "files": [
+      "AGENTS.md",
+      "CLAUDE.md",
+      "GEMINI.md",
+      "CONTEXT.md",
+      ".github/copilot-instructions.md"
+    ],
+    "read_nested": true,
+    "max_context_read_tokens": 3500,
+    "max_context_read_lines": 200,
+    "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
+    "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
+  }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `files` | array of strings | the five files above | Root context files, in the order shown. Setting it replaces the default list. |
+| `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the command that touches them. Off removes the attachment, not the root files. |
+| `max_context_read_tokens` | integer | `3500` | The most of any one file shown, in tokens. At least 1. |
+| `max_context_read_lines` | integer | `200` | The most lines of any one file shown. At least 1. |
+| `rule_files.enabled` | boolean | `true` | Read Cursor `*.mdc` rules. |
+| `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned for `*.mdc`. Replaces the default list. |
+| `instruction_files.enabled` | boolean | `true` | Read Copilot `*.instructions.md` files. |
+| `instruction_files.directories` | array of strings | `[".github/instructions"]` | Directories scanned for `*.instructions.md`. Replaces the default list. |
+
+Rules for every entry in `files` and `directories`:
+
+- It must be a relative path inside the workspace. An empty string, an absolute
+  path, and any path with a `..` segment are refused at startup.
+- Setting a list replaces the default list whole; it does not add to it. A block
+  with only some keys keeps the defaults for the rest.
+- Unknown keys are refused at every level, including inside `rule_files` and
+  `instruction_files`.
+
+To turn pieces off, set `read_nested: false`, `rule_files.enabled: false`, or
+`instruction_files.enabled: false`. `files: []` removes the root files too. The
+`disabled` key (see
+[Configuration](/reference/configuration/config-json/#context_files)) removes
+the whole plugin:
+
+```jsonc
+{ "context_files": { "disabled": true } }
+```
+
+## Trust
+
+Context files load regardless of project trust. Trust gates project
+configuration, not repository content the model can already read with `cat`. A
+project that declined trust with `no_config` still gets its `AGENTS.md` in the
+prompt, but a project `.servo.json` cannot change the `context_files` settings
+until the project root is trusted.
+
+## Known limits
+
+- Servo decides which paths a command touches by reading the command text, not
+  by watching what it does, so it is a good guess rather than a guarantee. It
+  understands comments, quoting, `&&` and pipes, `cd`, `pushd`, `popd`, compound
+  command keywords (`then`, `do`, `{`), subshells, `-C dir`-style flags,
+  `--flag=path`, redirections, globs, and heredocs, and it skips URLs, quoted
+  search patterns, and variables other than `$PWD`.
+
+  A wrong guess costs a missing or extra attachment, never a changed command. If
+  a file you expected did not attach, naming its directory in a command
+  (`ls sub/`) attaches it.
+
+- An unresolvable `cd` (a variable other than `$PWD`, `cd -`, bare `cd` without
+  a known home, or a directory that does not exist) marks the working directory
+  unknown. Relative paths after it are not guessed until an absolute path or a
+  new known `cd`.
+- Nested files match only bare file names from `files`, as described above.
+- Rules in a subdirectory's own `.cursor/rules` are not read. Only the
+  configured directories under the workspace root are scanned.
+- Nothing outside the workspace root is read.
+
+## Related
+
+- [Context Files concept](/docs/customize/instructions/)
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [Configuration](/reference/configuration/config-json/#context_files)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
