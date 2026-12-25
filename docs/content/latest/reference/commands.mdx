@@ -17,6 +17,7 @@ through the interactive terminal session surface.
 | `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
 | `--cwd <dir>` | Run as if Servo had been started in `<dir>`. See [Run in another folder](#run-in-another-folder). |
 | `-r`, `--resume [<session>]` | With no command, open a stored session in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, the latest session you started in this checkout. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
+| `-p`, `--prompt <text>` | With no command, open the terminal and send `<text>` as if you had typed it there. See [Open with a first message](#open-with-a-first-message). |
 | `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
 | `-m`, `--model <model>` | With no command, work on this model instead of the default one, or the stored one with `-r`. |
 | `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model does not declare exits `2`. |
@@ -28,6 +29,22 @@ through the interactive terminal session surface.
 `--permissions`, `-m`, `--effort`, `--worktree`, and `--no-worktree` are about the
 session that opens, and `/new` goes back to the config. Before a command they are
 a usage error, exit `2`; for a headless run, write them after `run`.
+
+## Open with a first message
+
+```sh
+servo -p "fix the failing test"
+servo -r -p "now run the whole suite"
+servo -p "/model openai/gpt-5"
+```
+
+The terminal opens and takes the text as a line typed in the prompt field: a
+[slash command](/reference/slash-commands/) or a `!` command runs, and `@` files and
+skills are read. If the project needs your trust, Servo asks that first.
+
+It combines with every other option that opens the terminal, `-r` included. Empty
+text, a second `--prompt`, or a command after it exits `2`. For a run without the
+terminal, use [`servo run`](/reference/commands/run/).
 
 ## Run in another folder
 

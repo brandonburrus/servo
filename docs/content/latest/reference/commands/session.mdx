@@ -123,6 +123,7 @@ These options change how the session continues, through `servo -r` as well:
 | `-m`, `--model <model>` | Continue on this model instead of the stored one. |
 | `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
 | `--permissions <mode>` | Continue in permission mode `all` or `manual`, which is saved with the session. |
+| `-p`, `--prompt <text>` | Send `<text>` once the session is open, [as if typed there](/reference/commands/#open-with-a-first-message). |
 
 ```sh
 servo -r "login test" -m openai/gpt-6.2-sol --effort high

@@ -324,6 +324,8 @@ pub(crate) struct TerminalArgs {
     pub effort: Option<ReasoningEffort>,
     /// `--worktree[=<name>]` or `--no-worktree`, for a new session.
     pub worktree: WorktreeChoice,
+    /// `-p`: the line to send once the terminal is open, as if typed there.
+    pub prompt: Option<String>,
 }
 
 /// Which stored session the terminal brings back.
@@ -713,6 +715,7 @@ pub(crate) fn parse_invocation(
                 terminal.permissions = Some(permission_mode(&mut parser)?);
                 about_session.get_or_insert(("--permissions", "--permissions manual"));
             }
+            Short('p') | Long("prompt") => first_prompt(&mut terminal.prompt, &mut parser)?,
             Short('m') | Long("model") => {
                 terminal.model = Some(model_name(&mut parser)?);
                 about_session.get_or_insert(("--model", "--model <model>"));
@@ -745,6 +748,12 @@ pub(crate) fn parse_invocation(
             Short('V') | Long("version") => break (Command::Version, &verbs::BARE),
             Value(_) if terminal.resume.is_some() => return Err(one_session()),
             Value(name) => {
+                if terminal.prompt.is_some() {
+                    return Err(Fail::new(
+                        "--prompt opens the terminal, so no command can follow it",
+                        "for a run without the terminal, write servo run <task>",
+                    ));
+                }
                 if let Some((option, example)) = about_session {
                     return Err(Fail::new(
                         format!(
@@ -1314,6 +1323,7 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionResume)),
+            Short('p') | Long("prompt") => first_prompt(&mut terminal.prompt, parser)?,
             Long("permissions") => terminal.permissions = Some(permission_mode(parser)?),
             Short('m') | Long("model") => terminal.model = Some(model_name(parser)?),
             Long("effort") | Long("thinking") => set_effort(&mut terminal.effort, parser)?,
@@ -1334,6 +1344,28 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     no_worktree_on_resume(true, &terminal.worktree)?;
     terminal.resume = Some(resume.unwrap_or(Reopen::Latest));
     Ok(Command::Session(SessionArgs::Resume(terminal)))
+}
+
+/// The line `--prompt` sends once the terminal is open.
+fn first_prompt(prompt: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    if prompt.is_some() {
+        return Err(Fail::new(
+            "the terminal takes one first message",
+            "pass --prompt only once",
+        ));
+    }
+    *prompt = parser
+        .value()
+        .ok()
+        .and_then(|value| value.into_string().ok())
+        .filter(|text| !text.trim().is_empty());
+    match prompt {
+        Some(_) => Ok(()),
+        None => Err(Fail::new(
+            "--prompt takes the message to send",
+            "quote it, as in servo -p \"fix the failing test\"",
+        )),
+    }
 }
 
 /// `servo session fork <id> [--at <turn>]`.
@@ -2088,7 +2120,8 @@ fn hide_denied_commands(text: &str, topic: HelpTopic) -> String {
 }
 
 /// The options of bare `servo` that only a person can use.
-const ROOT_FOR_A_PERSON: [&str; 8] = [
+const ROOT_FOR_A_PERSON: [&str; 9] = [
+    "-p",
     "-c",
     "--cwd",
     "-r",
@@ -2157,6 +2190,8 @@ Options:
                          With no command: open a stored session in the terminal,
                          by its id or words from its title, or the latest one a
                          person started in this checkout
+  -p, --prompt <text>    With no command: open the terminal and send this as if
+                         typed there, so /name and !command work
       --permissions <mode>
                          With no command: start the session in permission mode
                          `all` or `manual`
@@ -2339,6 +2374,7 @@ Options:
                           --thinking is the same
       --permissions <mode>
                           Continue in permission mode `all` or `manual`
+  -p, --prompt <text>     Send this once the session is open, as if typed there
 
 Words that name several sessions list them and exit 2; a child session resumes by
 its id while the session that started it is still stored.

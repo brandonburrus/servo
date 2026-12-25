@@ -1565,6 +1565,7 @@ fn a_terminal_session_takes_the_model_effort_and_worktree_run_takes() {
         model: Some("a/b".to_owned()),
         effort: effort("low"),
         worktree: WorktreeChoice::Off,
+        prompt: None,
     };
     let options = [
         "--permissions",
@@ -2899,4 +2900,44 @@ fn a_limit_that_is_none_or_given_twice_is_refused() {
             "a run has one limit of each kind"
         );
     }
+}
+
+#[test]
+fn a_first_message_opens_the_terminal() {
+    let prompt = |argv: &[&str]| match parse_args(argv).unwrap() {
+        Command::Tui(args) | Command::Session(SessionArgs::Resume(args)) => args.prompt,
+        other => panic!("expected the terminal, got {other:?}"),
+    };
+    let said = Some("fix the test".to_owned());
+    for argv in [
+        &["-p", "fix the test"][..],
+        &["--prompt", "fix the test"][..],
+        &["--prompt=fix the test", "-m", "a/b"][..],
+        &["-r", "-p", "fix the test"][..],
+        &["-r", "01ABC", "--prompt=fix the test"][..],
+        &["session", "resume", "01ABC", "-p", "fix the test"][..],
+    ] {
+        assert_eq!(prompt(argv), said, "{argv:?}");
+    }
+    assert_eq!(prompt(&["-p", "/help"]), Some("/help".to_owned()));
+    assert_eq!(prompt(&["-p", "--cwd"]), Some("--cwd".to_owned()));
+    assert_eq!(prompt(&[]), None);
+}
+
+#[test]
+fn a_first_message_is_one_text_and_no_command_follows_it() {
+    for (argv, said) in [
+        (&["-p"][..], "--prompt takes the message"),
+        (&["-p", "  "][..], "--prompt takes the message"),
+        (&["--prompt="][..], "--prompt takes the message"),
+        (&["-p", "a", "--prompt", "b"][..], "one first message"),
+        (&["-p", "a", "run", "b"][..], "no command can follow it"),
+        (&["-p", "a", "b"][..], "no command can follow it"),
+    ] {
+        let error = parse_args(argv).unwrap_err();
+        assert!(error.problem.contains(said), "{argv:?}: {}", error.problem);
+    }
+    assert!(parse_args(&["run", "-p", "a"]).is_err());
+    assert!(!help(HelpTopic::Root, Access::AgentBash).contains("--prompt"));
+    assert!(help(HelpTopic::Root, Access::Human).contains("-p, --prompt <text>"));
 }

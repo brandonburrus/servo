@@ -1940,6 +1940,14 @@ impl App {
         }
     }
 
+    /// The action for a line the command line gave, read as one typed in the field
+    /// and sent.
+    pub(crate) fn typed(&mut self, line: &str) -> Action {
+        self.input
+            .insert(&line.replace("\r\n", "\n").replace('\r', "\n"));
+        self.submit(false)
+    }
+
     /// What goes to the session for `line`, the line the surface just handed to
     /// the frontend: the line, and after it the files it named.
     ///

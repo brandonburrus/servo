@@ -261,3 +261,34 @@ fn a_session_whose_folder_is_gone_is_refused_until_it_is_back() {
     let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
     assert!(log.contains("run the tests"), "{log}");
 }
+
+/// `servo -p` sends its text as if it had been typed in the field: a message starts a
+/// turn, in the worktree a first message is moved to, while `!` and `/` lines run here.
+#[test]
+fn a_first_message_is_read_as_a_typed_line() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("The parser is fixed."), says("The tests pass.")]);
+    work.succeeds(&mock, &["trust", "grant"]);
+
+    let shell = work.terminal(&mock, &["-p", "!echo out-$((20 + 3))"]);
+    shell.wait_for("out-23");
+    drop(shell);
+    let slash = work.terminal(&mock, &["--prompt", "/rename Night shift"]);
+    slash.wait_for("Night shift");
+    drop(slash);
+    assert!(mock.requests().is_empty(), "neither line was sent");
+
+    let auto = ["-c", "worktree.auto=true", "-p", "repair the parser"];
+    let opened = work.terminal(&mock, &auto);
+    opened.wait_for("The parser is fixed.");
+    drop(opened);
+    let created = work.log_of("repair the parser")[0].clone();
+    assert_ne!(created["cwd"], work.project.to_str().expect("utf8"));
+
+    let parser = work.session_of("repair the parser");
+    let again = work.terminal(&mock, &["-r", &parser, "-p", "run the tests"]);
+    again.wait_for("The tests pass.");
+    drop(again);
+    let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
+    assert!(log.contains("run the tests"), "{log}");
+}

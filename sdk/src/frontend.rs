@@ -133,7 +133,8 @@ pub struct FrontendStart {
     /// Whether a new session gets a worktree of its own. A resume keeps the
     /// directory the session was started in.
     pub worktree: WorktreeChoice,
-    /// A task to send as the session's first turn.
+    /// A line to take as if the person had typed it and sent it once the session is
+    /// open: a surface with commands of its own runs one that names a command.
     pub task: Option<String>,
     /// How the surface presents the workspace's session.
     pub presentation: Presentation,
