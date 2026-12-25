@@ -113,6 +113,15 @@ impl Hosted {
         open.push(Arc::downgrade(session));
     }
 
+    /// Take over what `answer` brings of the terminal's own. The plugins were loaded again for
+    /// it, and what those contribute belongs together: the key starts the microphone that
+    /// `/voice` sets up and whose status is shown.
+    fn take_own(&self, answer: &StartupAnswer) {
+        if let (Some(commands), Some(statuses)) = (&answer.commands, &answer.statuses) {
+            *self.own() = Own::of(commands, statuses);
+        }
+    }
+
     fn own(&self) -> MutexGuard<'_, Own> {
         self.own.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -275,16 +284,16 @@ async fn stored(target: ResumeTarget, cwd: PathBuf) -> Result<(SessionId, Vec<Wa
 #[async_trait]
 impl SessionControl for Hosted {
     async fn startup(&self) -> Result<StartupStep> {
-        self.manager.startup().await
+        let step = self.manager.startup().await?;
+        if let StartupStep::Ready(answer) = &step {
+            self.take_own(answer);
+        }
+        Ok(step)
     }
 
-    /// The plugins may have been loaded again for it, and what those contribute belongs
-    /// together: `/voice` sets up the microphone that the key then starts.
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
         let answer = self.manager.answer_startup(accept).await?;
-        if let (Some(commands), Some(statuses)) = (&answer.commands, &answer.statuses) {
-            *self.own() = Own::of(commands, statuses);
-        }
+        self.take_own(&answer);
         Ok(answer)
     }
 

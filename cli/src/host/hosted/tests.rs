@@ -5,8 +5,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::json;
-use servo_agent_core::host::HostState;
 use servo_agent_core::{ProjectConfigPolicy, ProjectContent};
+use servo_agent_core::{TrustStore, host::HostState};
 use servo_agent_sdk::{
     FrontendServices, OpenOptions, Placed, SlashCommand, SlashCommandOptions, WorktreeChoice,
 };
@@ -363,6 +363,50 @@ fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
                     assert_eq!(serde_json::to_value(start.walk).expect("JSON"), walk);
                 }
             }
+        },
+    );
+}
+
+/// `/voice`, the key, and the status that says what they do have to be of one registration, and
+/// each load of the plugins makes another.
+#[test]
+fn a_terminal_takes_its_own_from_the_plugins_its_startup_loaded() {
+    at_home(
+        "host::hosted::tests::a_terminal_takes_its_own_from_the_plugins_its_startup_loaded",
+        |root| async move {
+            let project = ProjectContent::resolve(&root.join("project")).expect("a project");
+            let trust = TrustStore::at(root.join("home/.servo/trust.json"));
+            trust.grant(&project).expect("a grant");
+            let launch = Launch {
+                frontend: "tui".to_owned(),
+                resume: None,
+            };
+            let manager = Arc::new(Manager::for_surface(launch, Given::default()));
+            let hosts = Hosts::new(root.join("home/.servo"), program(&root));
+            let sessions = Hosted::new(manager, hosts, Own::default());
+            let step = sessions.startup().await.expect("settled");
+            let StartupStep::Ready(answer) = step else {
+                panic!("nothing is to be asked: {step:?}");
+            };
+
+            let loaded = answer.statuses.expect("the statuses");
+            let own = Vec::clone(&sessions.own().statuses);
+            assert!(!own.is_empty() && own.len() == loaded.len());
+            assert!(
+                own.iter()
+                    .zip(&loaded)
+                    .all(|(own, one)| Arc::ptr_eq(own, one))
+            );
+            let commands = answer.commands.expect("the commands");
+            let is_loaded = |own: &Arc<SlashCommandEntry>| {
+                own.is_for_surface() && commands.iter().any(|one| Arc::ptr_eq(own, one))
+            };
+            let own = Vec::clone(&sessions.own().commands);
+            assert!(!own.is_empty() && own.iter().all(is_loaded));
+
+            // It runs once, and one that is refused takes nothing away.
+            sessions.startup().await.unwrap_err();
+            assert_eq!(sessions.own().commands.len(), own.len());
         },
     );
 }

@@ -437,7 +437,8 @@ those that act on it alone: `/quit`, `/new`, `/resume`, `/help`, `/copy`, `/them
 `/keybinds`, `/changelog`, `/detach`, and the planned `/sessions`. A command says which side it is
 for when it registers (`SlashCommandOptions::for_surface`), and the host is
 the default. A plugin that needs the owner's own machine, such as [voice](voice.md), is loaded by the
-terminal instead of the host.
+terminal instead of the host. It has the settings of when the terminal started, since a `/reload` is the
+host's.
 
 ### Finding and starting a host
 
