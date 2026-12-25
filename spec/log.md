@@ -55,6 +55,9 @@
   a turn from `state` alone then. It waited forever for a turn that a job had started.
 - Listing the [stored secrets](tech/surfaces.md) waits for nobody. The names are read from a file that is only ever
   replaced as a whole, so no lock is needed to read it.
+- Servo does not stay for the [keychain](tech/quality.md#failure-modes) when it ends. A read of a secret that still
+  waits, for another Servo or at the system's own prompt, is given up. A change of one, like everything else that is
+  being written, is still seen through, and `servo run` then says so and ends at a second signal.
 
 ## 2026-12-24
 

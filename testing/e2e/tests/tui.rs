@@ -3285,6 +3285,21 @@ fn a_turn_blocked_on_the_keychain_says_it_is_waiting() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A home whose keychain is open, while another servo has the turn at it: gives back the
+/// keychain, and the lock which that turn is.
+fn keychain_of_another(home: &Path, mock: &Mock) -> (std::path::PathBuf, std::fs::File) {
+    let backend = locked_keychain(home, mock);
+    std::fs::remove_file(&backend).expect("no pipe");
+    std::fs::write(
+        &backend,
+        r#"{"servo-agent/provider/mock":"sk-surface-e2e"}"#,
+    )
+    .expect("an open keychain");
+    let lock = std::fs::File::create(home.join(".servo/secrets-index.lock")).expect("a lock file");
+    lock.lock().expect("a free lock");
+    (backend, lock)
+}
+
 /// The keychain can be held up by the prompt of another servo, whose lock is waited for.
 /// That is a wait for the person all the same.
 #[test]
@@ -3294,17 +3309,7 @@ fn a_turn_behind_the_keychain_prompt_of_another_servo_says_it_is_waiting() {
         text: Some("my turn now".to_owned()),
         ..Reply::default()
     }]);
-    let backend = locked_keychain(scratch.path(), &mock);
-    // The keychain itself is open. Only the turn at it is not this one's yet.
-    std::fs::remove_file(&backend).expect("no pipe");
-    std::fs::write(
-        &backend,
-        r#"{"servo-agent/provider/mock":"sk-surface-e2e"}"#,
-    )
-    .expect("an open keychain");
-    let lock = std::fs::File::create(scratch.path().join(".servo/secrets-index.lock"))
-        .expect("a lock file");
-    lock.lock().expect("a free lock");
+    let (backend, lock) = keychain_of_another(scratch.path(), &mock);
     let mut surface = start_locked(scratch.path(), &mock, &backend);
     surface.wait_for(SETTLED);
     surface.type_at("hello\r");
@@ -3316,6 +3321,43 @@ fn a_turn_behind_the_keychain_prompt_of_another_servo_says_it_is_waiting() {
 
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Nobody needs the key once the person has left, however they do, and whoever has the
+/// keychain can keep it for hours.
+#[test]
+fn leaving_at_the_keychain_does_not_wait_for_it() {
+    type Leave = fn(&mut Surface) -> i32;
+    let leaves: [Leave; 2] = [
+        |surface| {
+            surface.type_at("/quit\r");
+            surface.wait_for("Still running: 1 turn");
+            surface.stop_and_leave()
+        },
+        |surface| {
+            signal(surface, "-TERM");
+            surface.wait_for_exit()
+        },
+    ];
+    for leave in leaves {
+        for ours in [false, true] {
+            let scratch = tempfile::TempDir::new().expect("a scratch directory");
+            let mock = Mock::start(Vec::new());
+            let (backend, _lock) = match ours {
+                true => (locked_keychain(scratch.path(), &mock), None),
+                false => {
+                    let (backend, lock) = keychain_of_another(scratch.path(), &mock);
+                    (backend, Some(lock))
+                }
+            };
+            let mut surface = start_locked(scratch.path(), &mock, &backend);
+            surface.wait_for(SETTLED);
+            surface.type_at("hello\r");
+            surface.wait_for(KEYCHAIN_WAIT);
+            assert_eq!(leave(&mut surface), 3, "our own prompt: {ours}");
+            assert_eq!(mock.received(), 0);
+        }
+    }
 }
 
 /// The surface still reads keys while the keychain is locked: what is typed shows in

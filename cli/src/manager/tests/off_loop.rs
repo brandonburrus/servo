@@ -554,7 +554,7 @@ fn leftover(root: &Path) -> PathBuf {
 
 /// Run `frontend` over a resume of `resume`, as the command line does.
 fn attended(resume: Option<ResumeTarget>, frontend: &Left) -> Result<u8> {
-    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let runtime = crate::driving_runtime().expect("a runtime");
     let manager = Arc::new(for_surface(resume));
     crate::attend(
         runtime,
@@ -757,7 +757,7 @@ fn a_surface_that_is_left_waits_for_a_setting_to_be_written() {
             let (gone, left) = mpsc::channel();
             let frontend = Writing(std::sync::Mutex::new(Some(reading)), gone);
             let run = std::thread::spawn(move || {
-                let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+                let runtime = crate::driving_runtime().expect("a runtime");
                 let manager = Arc::new(for_surface(None));
                 crate::attend(
                     runtime,

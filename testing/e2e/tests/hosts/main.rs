@@ -4,6 +4,7 @@
 
 mod commands;
 mod ending;
+mod keychain;
 mod opening;
 mod surviving;
 mod terminal;

@@ -16,6 +16,7 @@ mod child;
 mod config;
 mod docs;
 mod doctor;
+mod driver;
 mod hint;
 mod host;
 mod inspect;
@@ -63,6 +64,7 @@ use args::{
     Access, Command, Fail, InspectArgs, PluginArgs, Reopen, RunArgs, SandboxArgs, SessionArgs,
     TerminalArgs,
 };
+use driver::Driver;
 use verbs::{Load, Needs, Verb};
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
@@ -285,7 +287,7 @@ fn run_task(
     let mut left = None;
     let ran = runtime.block_on(run::run(args, access, verb, overrides.clone(), &mut left));
     // Whatever still held the session goes with the tasks of the runtime.
-    drop(runtime);
+    see_out(FINISHING, || drop(runtime));
     if let Some(top) = left {
         // Deleting can wait for git. The next start finishes one that is cut short.
         let signals = self::runtime(needs);
@@ -390,7 +392,7 @@ fn printed(write: impl FnOnce(&mut out::Out) -> Result<(), Fail>) -> ExitCode {
 }
 
 /// The async runtime, for a command whose verb says it drives async work.
-fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
+fn runtime(needs: Needs) -> Result<Driver, Fail> {
     if !needs.runtime {
         return Err(Fail::new(
             "this command declares no async runtime",
@@ -401,12 +403,13 @@ fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
 }
 
 /// The runtime sessions are driven on.
-fn driving_runtime() -> Result<tokio::runtime::Runtime, Fail> {
+fn driving_runtime() -> Result<Driver, Fail> {
     // The terminal surface draws and polls while commands run. A blocking
     // keychain read on the session must not hold the thread that drives it.
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .map(Driver::over)
         .map_err(|error| {
             Fail::new(
                 format!("the async runtime could not start: {error}"),
@@ -542,11 +545,14 @@ impl Drop for Leftovers<'_> {
     }
 }
 
+/// What is waited for while a runtime ends.
+const FINISHING: &str = "finishing work like a config write";
+
 /// How long a wait with nothing on screen goes on before the person is told of it.
 const PATIENCE: Duration = Duration::from_secs(1);
 
-/// Do `work` for somebody who has left the surface, and say that servo is still doing
-/// `what` once that has taken long enough to wonder at.
+/// Do `work` for somebody who has left the surface, or whose run is over, and say that
+/// servo is still doing `what` once that has taken long enough to wonder at.
 ///
 /// A termination signal ends the process: the surface's handlers are what one meets now,
 /// and with the surface gone nobody listens to them.
@@ -573,7 +579,7 @@ fn see_out<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
 /// Run `frontend`, whose build has `commands`, on `manager` until the person leaves it, and
 /// end `runtime`.
 fn attend(
-    runtime: tokio::runtime::Runtime,
+    runtime: Driver,
     manager: &Arc<manager::Manager>,
     frontend: &dyn Frontend,
     commands: Vec<Arc<SlashCommandEntry>>,
@@ -596,9 +602,9 @@ fn attend(
     // still under way needs. A frontend that left before the project was settled has sent
     // nothing else there, and settling can take as long as the project is large.
     if manager.is_settling() {
-        runtime.shutdown_background();
+        runtime.abandon();
     } else {
-        see_out("finishing work like a config write", || drop(runtime));
+        see_out(FINISHING, || drop(runtime));
     }
     ran
 }
