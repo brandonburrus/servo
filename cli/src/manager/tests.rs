@@ -6,6 +6,7 @@ use servo_agent_sdk::EventPayload;
 use super::*;
 use crate::checkouts::{Checkouts, has_project_skill};
 
+pub(crate) mod moving;
 mod off_loop;
 mod startup;
 
@@ -21,7 +22,7 @@ fn tempdir() -> PathBuf {
 
 /// A handle that names a session, and nothing else: the identity a close is
 /// decided on is the allocation, so the rest of the trait is not reached.
-struct Named(SessionId);
+pub(crate) struct Named(pub(crate) SessionId);
 
 use servo_agent_sdk::{
     ChildSpec, EventStream, ModelInfo, SessionDriver, SessionOps, SessionRef, Spawned, TurnOutcome,
@@ -320,7 +321,9 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         warnings: vec![Warning::new("a plugin had something to say", "review it")],
         deferred: None,
         open: OpenOptions::default(),
+        first: First::default(),
         notes: Vec::new(),
+        before: None,
     };
 
     let opened = sessions
@@ -404,7 +407,9 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
             warnings: vec![Warning::new(owed, "review it")],
             deferred: None,
             open: OpenOptions::default(),
+            first: First::default(),
             notes: Vec::new(),
+            before: None,
         };
         opened.push(
             sessions
@@ -569,6 +574,7 @@ fn published(
                     text: "hello".to_owned(),
                 }],
                 steered: false,
+                queue_id: None,
             },
         ))
         .expect("publish the index");
@@ -670,6 +676,7 @@ fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     let (prepared, deferred, notes, _) = arranged(
         automatic,
         WorktreeChoice::Auto,
+        None,
         false,
         &OpenOptions::default(),
         |_| panic!("nothing is prepared again"),
@@ -682,6 +689,7 @@ fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     let (prepared, deferred, notes, _) = arranged(
         prepared_in(&dir, &dir),
         WorktreeChoice::Off,
+        None,
         false,
         &OpenOptions::default(),
         |_| panic!("nothing is prepared again"),
@@ -706,6 +714,7 @@ fn new_makes_the_worktree_now_and_prepares_the_session_there() {
     let (prepared, deferred, notes, _) = arranged(
         prepared_in(&config, &repo),
         WorktreeChoice::New(Some("fix".to_owned())),
+        None,
         false,
         &OpenOptions::default(),
         |path| Ok(prepared_in(&config, Path::new(path))),
@@ -724,6 +733,7 @@ fn new_outside_a_checkout_is_refused() {
     let fail = arranged(
         prepared_in(&dir, &dir),
         WorktreeChoice::New(None),
+        None,
         false,
         &OpenOptions::default(),
         |_| panic!("nothing is prepared again"),
@@ -749,6 +759,7 @@ fn new_discards_the_worktree_when_preparing_the_session_there_fails() {
     let fail = arranged(
         prepared_in(&config, &repo),
         WorktreeChoice::New(Some("fix".to_owned())),
+        None,
         false,
         &OpenOptions::default(),
         |_| Err(Fail::new("rejected config", "fix it")),
@@ -803,6 +814,8 @@ pub(crate) fn fresh(worktree: WorktreeChoice) -> Fresh {
     Fresh {
         worktree,
         unsaved: false,
+        before: None,
+        first: First::default(),
     }
 }
 
@@ -839,7 +852,9 @@ async fn open_with(
         warnings: Vec::new(),
         deferred,
         open: OpenOptions::default(),
+        first: First::default(),
         notes: Vec::new(),
+        before: None,
     };
     sessions
         .build(
@@ -863,6 +878,7 @@ fn deferred(source: &Path, root: &Path, auto: bool) -> Deferred {
         entry.as_object().cloned().expect("an object"),
     )]);
     Deferred {
+        first: First::default(),
         source: source.to_path_buf(),
         // Servo's home sits beside the root, so a root a test blocks with a
         // file leaves the trust store readable.
@@ -893,6 +909,30 @@ fn kept(placed: Result<servo_agent_sdk::Placed>) -> Option<String> {
         servo_agent_sdk::Placed::Moved { note, .. } => panic!("moved: {note}"),
         _ => panic!("unrecognized placement"),
     }
+}
+
+/// The first message of a session that moves is read as the person who typed it saw the
+/// checkout, so what its replacement is told is of the session it takes the place of.
+#[tokio::test]
+async fn a_replacement_is_told_where_its_first_message_was_typed() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let sessions = manager();
+    let session = opened_session(&sessions, &dir).await;
+    let source = dir.join("proj");
+
+    let first = sessions.first_names(&session, &source);
+
+    assert_eq!(first.folder, source);
+    let posture = session.sandbox().expect("a live session");
+    // A machine that cannot sandbox protects nothing.
+    assert_eq!(first.protected.is_empty(), !posture.sandboxed);
+    assert_eq!(first.protected, posture.protected_paths);
+    let commands = sessions.slash_commands(&session).expect("its own");
+    assert!(!commands.is_empty());
+    assert_eq!(first.commands.len(), commands.len());
+    let same = |(a, b): (&Arc<_>, &Arc<_>)| Arc::ptr_eq(a, b);
+    assert!(first.commands.iter().zip(&commands).all(same));
 }
 
 /// Only the first send can move a session: the answer and its note come
@@ -1376,6 +1416,7 @@ async fn a_resumed_session_is_opened_as_its_options_say() {
         .resume_opened(
             opening_in(store, &dir, Some(locked)),
             open,
+            First::default(),
             None,
             move |_| Ok(prepared_with(&prepared_dir, LEVELS)),
         )
@@ -1518,6 +1559,7 @@ async fn a_resume_with_an_attachment_the_model_does_not_take_writes_nothing() {
         .resume_opened(
             opening_in(store, &dir, Some(locked)),
             pdf(),
+            First::default(),
             None,
             move |_| Ok(prepared_with(&prepared_dir, &without_pdf())),
         )
@@ -1642,9 +1684,9 @@ fn a_replacement_does_not_insist_on_an_effort_no_longer_in_force() {
 fn each_manager_reads_config_under_its_own_overrides() {
     let temp = tempfile::tempdir().expect("temp");
     let under = |level: &str| {
-        let item = ConfigOverride::parse(&format!("tui.bash_verbosity={level}"))
+        let item = servo_agent_core::ConfigOverride::parse(&format!("tui.bash_verbosity={level}"))
             .expect("a well-formed override");
-        Manager::new(ProjectConfigPolicy::RequireTrust, vec![item])
+        Manager::new(ProjectConfigPolicy::RequireTrust, vec![item].into())
     };
 
     // Neither is the default level.
@@ -1715,6 +1757,7 @@ fn auto_with_the_setting_off_is_deferred_as_off() {
     let (_, deferred, _, _) = arranged(
         prepared_in(&dir, &dir),
         WorktreeChoice::Auto,
+        None,
         false,
         &OpenOptions::default(),
         |_| panic!("nothing is prepared again"),
@@ -1737,8 +1780,9 @@ async fn a_worktree_setting_written_before_the_first_send_decides_it() {
         ("false", true, "theme", true),
     ] {
         // An override beats every config file, so what is read again is this.
-        let auto = ConfigOverride::parse(&format!("worktree.auto={now}")).expect("an override");
-        let sessions = Manager::new(ProjectConfigPolicy::RequireTrust, vec![auto]);
+        let auto = servo_agent_core::ConfigOverride::parse(&format!("worktree.auto={now}"))
+            .expect("an override");
+        let sessions = Manager::new(ProjectConfigPolicy::RequireTrust, vec![auto].into());
         let opened = open_in(
             &sessions,
             &dir,
@@ -1846,6 +1890,7 @@ async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
         .resume_opened(
             opening_in(store, &dir, Some(locked)),
             OpenOptions::headless(),
+            First::default(),
             Some(say),
             move |_| {
                 Ok(crate::assemble::tests::prepared_with(
@@ -1965,7 +2010,7 @@ fn a_toggle_does_not_load_a_project_that_changed_after_it_was_checked() {
 /// A manager for a surface that brings back `resume`, if anything.
 fn for_surface(resume: Option<ResumeTarget>) -> Manager {
     let frontend = "tui".to_owned();
-    Manager::for_surface(Launch { frontend, resume }, Vec::new())
+    Manager::for_surface(Launch { frontend, resume }, Given::default())
 }
 
 /// A manager for a surface in the main checkout of `checkouts`, which has to ask.

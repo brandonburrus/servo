@@ -42,6 +42,32 @@ fn the_status_can_decline_to_show() {
     assert_eq!(shown.status().as_deref(), Some("Waiting"));
 }
 
+/// A status on its own is only shown: most of what a plugin is busy with needs nobody.
+#[test]
+fn a_status_needs_nobody_unless_it_says_so() {
+    struct Locked;
+    impl StatusContribution for Locked {
+        fn id(&self) -> &'static str {
+            "locked"
+        }
+
+        fn status(&self) -> Option<String> {
+            None
+        }
+
+        fn needs_owner(&self) -> Option<crate::OwnerNeed> {
+            Some(crate::OwnerNeed::Keychain)
+        }
+    }
+
+    let shown = Fixed {
+        id: "shown",
+        status: Some("Waiting".into()),
+    };
+    assert_eq!(shown.needs_owner(), None);
+    assert_eq!(Locked.needs_owner(), Some(crate::OwnerNeed::Keychain));
+}
+
 #[test]
 fn a_status_can_be_named_at_run_time() {
     struct Remote(String);

@@ -1,0 +1,560 @@
+//! A session in a process of its own, which surfaces connect to and leave.
+//!
+//! A host is this program started as [`NAME`]. It says that it runs, is told what to open on
+//! its standard input, answers one more line on its standard output, and has nothing to do
+//! with either after that. It never asks anything: whoever starts one has settled that.
+
+mod hosted;
+mod keep;
+mod moving;
+mod news;
+mod notify;
+mod open;
+mod run;
+mod start;
+mod staying;
+
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{self, Read as _, Write as _};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
+
+use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
+use servo_agent_core::NotifyDetached;
+use servo_agent_core::connection::{Attendance, Listener, Server, socket_path};
+use servo_agent_core::host::{
+    HostFile, HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy,
+};
+use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
+use servo_agent_sdk::signals::SignalWatcher;
+use servo_agent_sdk::{
+    CreateOpts, EndReason, Input, OpenOptions, Opened, OwnerNeed, SessionHandle,
+    SessionSurfaces as _, Sessions as _, StatusContribution,
+};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+use crate::args::{Access, Fail, Resume};
+use crate::assemble::{self, First, OpenError, StartPermissions};
+use crate::manager::{Manager, Unopened};
+use crate::sessions;
+use crate::version::VERSION as SERVO_VERSION;
+use hosted::Hosted;
+pub(crate) use hosted::Own;
+use keep::{Beside, Kept};
+use moving::{Mover, Next};
+pub(crate) use notify::by_name as notify_by_name;
+use notify::{Notify, Program};
+pub(crate) use open::{CHECK_IT, Hosts};
+pub(crate) use run::Run;
+use start::{Answer, Ready};
+pub(crate) use start::{Asked, Start};
+use staying::{Patience, Staying};
+
+/// The name a host is started under.
+const NAME: &str = "servo-host";
+
+/// Whether this process was started to be a host.
+pub(crate) fn invoked_as(argv0: &OsStr) -> bool {
+    Path::new(argv0).file_name() == Some(OsStr::new(NAME))
+}
+
+/// Whether this process opens the sessions of a terminal in hosts.
+static HOSTS: AtomicBool = AtomicBool::new(false);
+
+/// Open the sessions of a terminal in hosts from here on.
+pub(crate) fn use_hosts() {
+    HOSTS.store(true, Ordering::Relaxed);
+}
+
+/// Whether hosts run from the program itself, in place of a copy of it.
+static FROM_ITSELF: AtomicBool = AtomicBool::new(false);
+
+/// Have hosts run from the program itself from here on.
+pub(crate) fn from_itself() {
+    FROM_ITSELF.store(true, Ordering::Relaxed);
+}
+
+/// What a host runs from.
+struct Runs {
+    program: PathBuf,
+    /// Not cleared away as unused for as long as somebody has this.
+    _copy: Option<ProgramCopy>,
+}
+
+impl Runs {
+    /// A copy of `program` in `home` that no update changes. `what` says what went wrong when
+    /// there can be none.
+    async fn from(home: &Path, program: PathBuf, what: &'static str) -> Result<Self, Fail> {
+        if FROM_ITSELF.load(Ordering::Relaxed) {
+            return Ok(Self {
+                program,
+                _copy: None,
+            });
+        }
+        let copies = ProgramCopies::new(home);
+        let copy = blocking(what, move || copies.prepare(&program, SERVO_VERSION)).await?;
+        Ok(Self {
+            program: copy.path().to_path_buf(),
+            _copy: Some(copy),
+        })
+    }
+}
+
+/// How long an empty session that no surface shows stays, where that is not the usual time.
+static EMPTY_STAYS: OnceLock<Duration> = OnceLock::new();
+
+/// End an empty session after `empty` when this process is its host.
+pub(crate) fn end_empty_after(empty: Duration) {
+    let _ = EMPTY_STAYS.set(empty);
+}
+
+/// Whether the terminals of this build open their sessions in hosts.
+pub(crate) fn in_use() -> bool {
+    HOSTS.load(Ordering::Relaxed)
+}
+
+/// What opens the sessions of a terminal that has something of its `own`, unless `manager`
+/// does that itself.
+pub(crate) fn hosted(manager: &Arc<Manager>, own: Own) -> Result<Option<Arc<Hosted>>, Fail> {
+    if !in_use() {
+        return Ok(None);
+    }
+    let hosted = Hosted::new(Arc::clone(manager), hosts()?, own);
+    Ok(Some(Arc::new(hosted)))
+}
+
+/// What reaches the sessions of this home for a script, which is no surface of any of them.
+pub(crate) fn for_script() -> Result<Hosts, Fail> {
+    Ok(hosts()?.of(ClientKind::Script))
+}
+
+fn hosts() -> Result<Hosts, Fail> {
+    let program = std::env::current_exe()
+        .map_err(|error| failure("the program of a session could not be found", &error))?;
+    Ok(Hosts::new(sessions::home()?, program))
+}
+
+/// Be the host of the session that standard input names, until that session ends.
+pub(crate) fn run() -> ExitCode {
+    if Access::from_env() == Access::AgentBash {
+        return crate::usage(Fail::new(
+            "a session's process cannot be started from a bash tool call",
+            "use servo run <task> for a headless task",
+        ));
+    }
+    let answer = match serve() {
+        Ok(None) => return ExitCode::SUCCESS,
+        Ok(Some(answer)) => answer,
+        Err(fail) => Answer::from(&fail),
+    };
+    // Whoever started it may have given up on it, and then nobody reads this.
+    let _ = answer_with(&answer);
+    ExitCode::from(2)
+}
+
+/// Host a session to its end, or say why there is none to host.
+fn serve() -> Result<Option<Answer>, Fail> {
+    // Whoever started it may have given up on it, which shows once it has an answer.
+    let _ = say(start::RUNNING.as_bytes());
+    // The terminal it was started from closes one day, and must not take it along.
+    setsid()
+        .map_err(|error| failure("the session's process could not leave its terminal", &error))?;
+    let mut asked = Vec::new();
+    io::stdin()
+        .read_to_end(&mut asked)
+        .map_err(|error| failure("the session's process could not read what to open", &error))?;
+    let start: Start = serde_json::from_slice(&asked)
+        .map_err(|error| failure("the session's process could not read what to open", &error))?;
+    crate::driving_runtime()?.block_on(host(start))
+}
+
+fn failure(what: &str, why: &dyn std::fmt::Display) -> Fail {
+    Fail::new(format!("{what}: {why}"), start::HINT)
+}
+
+async fn host(start: Start) -> Result<Option<Answer>, Fail> {
+    let home = sessions::home()?;
+    // Held to the end, so that no other process clears it away as unused.
+    let program = std::env::current_exe()
+        .map_err(|error| failure("the session's process could not find its program", &error))?;
+    let what = "the session's process could not keep its program";
+    let runs = Runs::from(&home, program, what).await?;
+    let copies = ProgramCopies::new(&home);
+    let Some((manager, opened, task)) = open(start).await? else {
+        return Ok(Some(Answer::Locked));
+    };
+    let session = Arc::clone(&opened.session);
+    // From here on there is something to end in order: a file, a socket, what the session runs.
+    let stop = CancellationToken::new();
+    if let Some(mut signals) = SignalWatcher::install() {
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            if signals.recv().await.is_some() {
+                stop.cancel();
+            }
+        });
+    }
+    let host = Arc::new(Host {
+        home,
+        program: runs.program.clone(),
+        manager,
+        stop,
+    });
+    let mut serving = match host.announce(opened, task).await {
+        Ok(serving) => serving,
+        Err(fail) => {
+            // It has no client that could end it.
+            let _ = host.manager.close(session, EndReason::Completed).await;
+            return Err(fail);
+        }
+    };
+    // Nobody waits for this one. What cannot be removed now is there for the next.
+    tokio::task::spawn_blocking(move || copies.remove_unused());
+    loop {
+        // One that panicked has served all it will.
+        let _ = serving.served.await;
+        // The clients are told of the end before the session is done with it.
+        let ended = host.manager.close(serving.session, EndReason::Completed);
+        let _ = ended.await;
+        // For longer than a notification takes, and not for good if the session never ends.
+        let _ = tokio::time::timeout(notify::PATIENCE * 2, serving.kept).await;
+        let next = serving
+            .next
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        match next {
+            Some(next) => serving = next,
+            None => return Ok(None),
+        }
+    }
+}
+
+/// Open the session `start` asks for, with the task it has for it, or `None` when another
+/// process has it.
+async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input>)>, Fail> {
+    let run = start.run.as_ref();
+    let mut manager = Manager::new(start.project, start.given)
+        .starting_with(First {
+            permissions: StartPermissions {
+                mode: start.permissions,
+                ..StartPermissions::default()
+            },
+            read_only: start.read_only,
+            name: start.name,
+            base: start.base,
+            agent: start.agent,
+            run_as: run.and_then(|run| run.run_as.clone()).map(Arc::new),
+            run: run.map(|run| run.terms.clone()),
+        })
+        .after_walk(start.walk);
+    let mut as_asked = OpenOptions::interactive();
+    as_asked.effort = start.effort;
+    let mut task = None;
+    if let Some(run) = run {
+        // There is a task already, so what it changes can go to a worktree at once.
+        manager = manager.placing_at_once();
+        as_asked = run.options(as_asked)?;
+        task = Some(run.input(&as_asked));
+    }
+    let opened = match start.session {
+        Asked::New {
+            cwd,
+            model,
+            worktree,
+            unsaved,
+        } => {
+            let mut opts = CreateOpts::none();
+            opts.cwd = cwd;
+            opts.model = model;
+            opts.worktree = worktree;
+            opts.unsaved = unsaved;
+            opts.open = as_asked;
+            manager.create_in(None, opts).await
+        }
+        Asked::Stored { id, model } => {
+            let id = Resume::Id(id.to_string());
+            match assemble::opening_without_blocking(Some(id), None).await {
+                Ok(opening) => manager.resume_in(opening, model, as_asked, None).await,
+                Err(OpenError::Locked(_)) => return Ok(None),
+                Err(error) => Err(Unopened::Store(error)),
+            }
+        }
+    };
+    let opened = opened.map_err(Unopened::into_fail)?;
+    Ok(Some((Arc::new(manager), opened.into(), task)))
+}
+
+/// What sees to it that `session` ends when nobody needs it, unless it is ending already.
+/// From here on, what it asks waits for a terminal only as long as the user wants that.
+fn staying(
+    manager: &Arc<Manager>,
+    session: Arc<dyn SessionHandle>,
+    listener: &Listener,
+    attendance: watch::Receiver<Attendance>,
+    patience: Patience,
+) -> Option<Staying> {
+    let closer = manager.closer(&session)?;
+    // The session has this to its end, and must not keep what keeps the session.
+    let config = Arc::downgrade(manager);
+    closer.attended_by(attendance.clone(), move || {
+        let manager = config.upgrade();
+        manager.map(|now| now.on_ask_detached()).unwrap_or_default()
+    });
+    let config = Arc::clone(manager);
+    let closer = manager.closer(&session)?;
+    closer.shown_by(attendance.clone());
+    Some(Staying {
+        closer,
+        session,
+        sessions: Arc::clone(manager) as _,
+        attendance,
+        door: listener.door(),
+        on_disconnect: Arc::new(move || config.on_disconnect()),
+        patience,
+    })
+}
+
+/// What every session of this process is served with.
+struct Host {
+    home: PathBuf,
+    /// What this process runs from.
+    program: PathBuf,
+    manager: Arc<Manager>,
+    /// Cancelled by a signal to stop. For a moment there can be two sessions, and it is for
+    /// both.
+    stop: CancellationToken,
+}
+
+/// A session that clients can find, and nobody answers yet.
+struct Published {
+    session: Arc<dyn SessionHandle>,
+    listener: Listener,
+    file: Kept,
+    record: HostRecord,
+    next: Next,
+}
+
+/// A session that is being served.
+struct Serving {
+    session: Arc<dyn SessionHandle>,
+    /// Over once the session has ended and its clients are told.
+    served: JoinHandle<()>,
+    /// Over once the owner is told what the session ended with.
+    kept: JoinHandle<()>,
+    next: Next,
+}
+
+impl Published {
+    fn server(&self) -> Server {
+        self.listener.server()
+    }
+}
+
+impl Host {
+    /// Let clients find the session that was `opened`, serve it, and tell whoever started
+    /// this process that it has begun: with its `task`, when it has one.
+    async fn announce(
+        self: &Arc<Self>,
+        opened: Opened,
+        task: Option<Input>,
+    ) -> Result<Serving, Fail> {
+        let published = self.publish(&opened.session).await?;
+        let ready = Answer::Ready(Ready {
+            session: opened.session.id(),
+            socket: published.listener.path().to_path_buf(),
+            warnings: opened.warnings,
+            notes: opened.notes,
+        });
+        let unanswered = |error| failure("the session's process could not answer", &error);
+        let nowhere = File::options().read(true).write(true).open("/dev/null");
+        let nowhere = nowhere.map_err(unanswered)?;
+        // Whoever started it closes its ends once it has the answer, and a write to one of
+        // those would fail.
+        dup2_stdin(&nowhere)
+            .and_then(|()| dup2_stderr(&nowhere))
+            .map_err(|error| unanswered(error.into()))?;
+        // Before the task, whose commands run where this process is.
+        let serving = self.serve(published);
+        if let Some(task) = task {
+            run::begin(&*serving.session, task).await?;
+        }
+        answer_with(&ready).map_err(unanswered)?;
+        dup2_stdout(&nowhere).map_err(|error| unanswered(error.into()))?;
+        Ok(serving)
+    }
+
+    /// Open a socket for `session`, and say in a file where that is.
+    async fn publish(
+        self: &Arc<Self>,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Published, Fail> {
+        let next = Next::default();
+        let mover = Mover::new(Arc::clone(self), Arc::clone(&next));
+        let frontend = crate::served_by(&self.manager);
+        let mut server = Server::new(Arc::clone(session), frontend, SERVO_VERSION)
+            .placed_by(Arc::new(mover))
+            .lending(self.manager.attached_env(session));
+        if let Some(closer) = self.manager.closer(session) {
+            server = server.closed_by(closer);
+        }
+        let listener = server
+            .listen(&socket_path())
+            .map_err(|error| failure("the session's process could not listen", &error))?;
+        let record = HostRecord {
+            session: session.id(),
+            pid: std::process::id(),
+            protocol: PROTOCOL,
+            version: SERVO_VERSION.to_owned(),
+            program: self.program.clone(),
+            socket: listener.path().to_path_buf(),
+            cwd: session.cwd().unwrap_or_default(),
+            title: session.title().map(|title| session.redact_text(&title)),
+            state: HostState::Idle,
+            since: keep::now(),
+            line: None,
+            agents: 0,
+            surfaces: 0,
+            news: None,
+        };
+        let file = {
+            let (files, record) = (HostFiles::new(&self.home), record.clone());
+            blocking(
+                "the session's process could not say where it is",
+                move || files.publish(&record),
+            )
+            .await?
+        };
+        let file: Kept = Arc::new(Mutex::new(Some(file)));
+        let kept = Arc::clone(&file);
+        // The next host of this session may publish as soon as the session is free, so this
+        // file has to be gone before that.
+        self.manager.before_release(session, move || {
+            let file = kept.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let _ = file.map(HostFile::remove);
+        });
+        Ok(Published {
+            session: Arc::clone(session),
+            listener,
+            file,
+            record,
+            next,
+        })
+    }
+
+    /// Serve a session that clients can find, which is the one this process is for now.
+    fn serve(&self, published: Published) -> Serving {
+        let Published {
+            session,
+            listener,
+            file,
+            record,
+            next,
+        } = published;
+        // Its commands resolve paths and read the config from where they run. The folder the
+        // terminal was started in can be another one, and can be removed.
+        if let Some(folder) = session.cwd() {
+            let _ = std::env::set_current_dir(folder);
+        }
+        self.manager.log_panics(session.id());
+        let attendance = listener.server().attendance();
+        let counted = attendance.clone();
+        let (manager, of) = (Arc::clone(&self.manager), Arc::clone(&session));
+        let (statuses, whose) = (Arc::clone(&manager), Arc::clone(&of));
+        let beside = Beside {
+            surfaces: Box::new(move || counted.borrow().surfaces),
+            closing: Box::new(move || manager.is_closing(&of)),
+            needs: Box::new(move || need_of(&statuses.statuses(&whose).unwrap_or_default())),
+        };
+        let kept = tokio::spawn(keep::keep(
+            file,
+            record,
+            Arc::clone(&session),
+            beside,
+            self.notifies(&session),
+        ));
+        let mut patience = Patience::default();
+        if let Some(empty) = EMPTY_STAYS.get() {
+            patience.empty = *empty;
+        }
+        let staying = staying(
+            &self.manager,
+            Arc::clone(&session),
+            &listener,
+            attendance,
+            patience,
+        );
+        let stop = self.stop.clone();
+        // Both are over only once the session is: its clients are told of the end before it
+        // is done with it.
+        let served = tokio::spawn(async move {
+            match staying {
+                Some(staying) => {
+                    tokio::join!(listener.serve(), staying.keep(stop));
+                }
+                None => listener.serve().await,
+            }
+        });
+        Serving {
+            session,
+            served,
+            kept,
+            next,
+        }
+    }
+
+    /// What shows the owner a notification about `session` while nobody shows it, unless they
+    /// turned that off.
+    fn notifies(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn Notify>> {
+        let tui = self.manager.style(session).map(|(_, tui)| tui);
+        match tui.unwrap_or_default().notify_detached {
+            NotifyDetached::System => Some(Arc::new(Program::HERE)),
+            NotifyDetached::Off => None,
+        }
+    }
+}
+
+/// What the first of `statuses` that waits for the owner needs of them. One that panics says
+/// nothing, and the session goes on.
+fn need_of(statuses: &[Arc<dyn StatusContribution>]) -> Option<OwnerNeed> {
+    statuses.iter().find_map(|status| {
+        catch_unwind(AssertUnwindSafe(|| status.needs_owner())).unwrap_or_default()
+    })
+}
+
+/// Answer whoever started this process.
+fn answer_with(answer: &Answer) -> io::Result<()> {
+    say(&serde_json::to_vec(answer)?)
+}
+
+fn say(line: &[u8]) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(line)?;
+    stdout.write_all(b"\n")?;
+    stdout.flush()
+}
+
+/// Do disk work away from the threads that drive the session.
+async fn blocking<T, E>(
+    what: &str,
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, Fail>
+where
+    T: Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| failure(what, &error))?
+        .map_err(|error| failure(what, &error))
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

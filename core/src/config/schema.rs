@@ -141,6 +141,9 @@ pub(super) enum Node {
     Any(Form),
     /// An object with exactly these keys.
     Object(&'static [Entry]),
+    /// One of these strings, or a time such as `10m`. The extractor owns the check, as it
+    /// does for `OneOf`.
+    OneOfOrTime(&'static [&'static str]),
     /// One of these strings, or an object with exactly these keys. The extractor
     /// owns the check of the string, as it does for `OneOf`.
     OneOfOrObject(&'static [&'static str], &'static [Entry]),
@@ -538,6 +541,39 @@ const TUI: Node = Node::Object(&[
         Node::OneOf(&["steer", "queue"]),
     ),
     entry(
+        "editing_mode",
+        UserOnly,
+        NextSession,
+        doc(
+            Json(r#""default""#),
+            "How keys edit the line in the prompt field. `vim` gives it an INSERT and a \
+             NORMAL mode, where plain characters are commands. Read when a session opens.",
+        ),
+        Node::OneOf(&["default", "vim"]),
+    ),
+    entry(
+        "notifications",
+        UserOnly,
+        NextSession,
+        doc(
+            Unset,
+            "How you are told that a session wants you while you look elsewhere.",
+        ),
+        Node::Object(&[entry(
+            "detached",
+            UserOnly,
+            NextSession,
+            doc(
+                Json(r#""system""#),
+                "What tells you that a session that no terminal shows needs you, stopped \
+                 with an error, or finished. `system` shows a notification of the \
+                 system, with `osascript` on macOS and `notify-send` on Linux; `off` \
+                 shows none.",
+            ),
+            Node::OneOf(&["system", "off"]),
+        )]),
+    ),
+    entry(
         "disabled",
         UserOnly,
         NextSession,
@@ -827,19 +863,54 @@ const LOGGING: Node = Node::Object(&[
     ),
 ]);
 
-const SESSION: Node = Node::Object(&[entry(
-    "auto_title",
-    Project,
-    NextSession,
-    doc(
-        Json("true"),
-        "Title a new session from its first message. The message is sent once to the \
-         `summarizer` model role (the default model when none is set) for a title of a few \
-         words, which a listing shows instead of the first line of the message. `false` \
-         makes no request.",
+const SESSION: Node = Node::Object(&[
+    entry(
+        "auto_title",
+        Project,
+        NextSession,
+        doc(
+            Json("true"),
+            "Title a new session from its first message. The message is sent once to the \
+             `summarizer` model role (the default model when none is set) for a title of a few \
+             words, which a listing shows instead of the first line of the message. `false` \
+             makes no request.",
+        ),
+        Node::Bool,
     ),
-    Node::Bool,
-)]);
+    entry(
+        "on_disconnect",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""detach""#),
+            "What a session that runs in a process of its own does when its last terminal is \
+             lost: its window is closed, its connection drops, or it is killed. `detach` goes \
+             on without a terminal. `finish_turn` lets the turn that is running end, refuses \
+             whatever it asks you, then stops the jobs and agents and ends the session. `stop` \
+             ends it at once. The conversation is kept in every case.",
+        ),
+        Node::OneOf(&["detach", "finish_turn", "stop"]),
+    ),
+    entry(
+        "on_ask_detached",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""wait""#),
+            "What becomes of a question for you while no terminal shows its session, which then \
+             runs in a process of its own: permission to run a command, a rerun that the sandbox \
+             refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps \
+             it open until you answer. `refuse` refuses it at once, and also one that is open \
+             when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it \
+             open that long and then refuses it. It counts from when the last terminal went, or \
+             from the question if that came later. A terminal that comes back stops it, and it \
+             starts over when that one goes. The time a computer sleeps does not count. The \
+             model is told that nobody is there to answer, and goes on without it. A script that \
+             is connected is no terminal.",
+        ),
+        Node::OneOfOrTime(&["wait", "refuse"]),
+    ),
+]);
 
 const TRUST: Node = Node::Object(&[entry(
     "deny_behavior",
@@ -1223,6 +1294,7 @@ fn locate_in(
         Node::Map(inner) => inner,
         Node::String
         | Node::OneOf(_)
+        | Node::OneOfOrTime(_)
         | Node::Integer
         | Node::Number
         | Node::Bool
@@ -1532,7 +1604,9 @@ fn walk(
 ) -> Result<(), ConfigError> {
     match node {
         Node::Any(_) => Ok(()),
-        Node::String | Node::OneOf(_) => expect(value, path, source, "a string", Value::is_string),
+        Node::String | Node::OneOf(_) | Node::OneOfOrTime(_) => {
+            expect(value, path, source, "a string", Value::is_string)
+        }
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
             value.as_u64().is_some()
@@ -1732,8 +1806,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              \"permissions\": { \"commands\": { \"git push\": \"ask\" } }",
         ),
         "session" => Some(
-            "session.auto_title is the only session setting this build reads; \
-             worktree settings are worktree.root and worktree.auto",
+            "the session settings this build reads are session.auto_title, \
+             session.on_disconnect, and session.on_ask_detached; worktree settings are \
+             worktree.root and worktree.auto",
         ),
         "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
             "roles is not a capability: model roles are chosen with model.default, \

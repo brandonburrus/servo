@@ -83,7 +83,7 @@ pub(crate) fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
         store,
         redaction,
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
-        overrides: Vec::new(),
+        overrides: crate::app::Given::default(),
     }
 }
 
@@ -120,8 +120,7 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         telemetry: crate::telemetry::TelemetryCell::new(),
         logging: crate::logging::LoggingCell::new(),
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
-        run_as: None,
-        permissions: super::StartPermissions::default(),
+        first: super::First::default(),
     }
 }
 
@@ -558,6 +557,7 @@ fn finished_once(store: &SessionStore) -> SessionId {
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,
+        queue_id: None,
     });
     emitter.commit(turn_started());
     emitter.commit(servo_agent_sdk::CommittedPayload::TurnFinished {
@@ -1236,6 +1236,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
+            queue_id: None,
         },
         turn_started(),
         CommittedPayload::ModelResponse {
@@ -2441,7 +2442,7 @@ fn prepared_with_leaky_redactor(dir: &std::path::Path) -> Prepared {
         store,
         redaction,
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
-        overrides: Vec::new(),
+        overrides: crate::app::Given::default(),
     }
 }
 
@@ -2510,4 +2511,200 @@ fn a_session_needs_the_folder_it_runs_in() {
     // A path below a file is not missing, and is not readable either.
     let refused = super::has_its_folder(&id, &format!("{gone}/below")).unwrap_err();
     assert!(refused.to_string().contains("cannot be read"), "{refused}");
+}
+
+/// A plugin that waits for the owner from the start.
+struct Locked;
+
+#[async_trait::async_trait]
+impl servo_agent_sdk::Plugin for Locked {
+    fn manifest(&self) -> servo_agent_sdk::Manifest {
+        servo_agent_sdk::Manifest::new("locked", "1.0.0", "waits for the owner")
+    }
+
+    async fn register(
+        &self,
+        registry: &mut servo_agent_sdk::Registry,
+        _config: &servo_agent_sdk::PluginConfig,
+    ) -> servo_agent_sdk::Result<()> {
+        registry.status(Arc::new(Self));
+        Ok(())
+    }
+}
+
+impl servo_agent_sdk::StatusContribution for Locked {
+    fn id(&self) -> &'static str {
+        "locked"
+    }
+
+    fn status(&self) -> Option<String> {
+        None
+    }
+
+    fn needs_owner(&self) -> Option<servo_agent_sdk::OwnerNeed> {
+        Some(servo_agent_sdk::OwnerNeed::Keychain)
+    }
+}
+
+/// Passes on each line a session announces to its owner.
+struct Announced(tokio::sync::mpsc::UnboundedSender<String>);
+
+impl servo_agent_core::EventSink for Announced {
+    fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+        use servo_agent_sdk::{EventPayload, TransientPayload};
+        if let EventPayload::Transient(TransientPayload::Attention { line, .. }) = event.payload {
+            let _ = self.0.send(line);
+        }
+        Ok(())
+    }
+}
+
+/// What the owner is told first in the session `open`, with a plugin that waits for them.
+async fn first_told(dir: &std::path::Path, store: &SessionStore, open: OpenSession) -> String {
+    let mut prepared = prepared(dir);
+    let mut with_one_that_waits = plugins::builtins();
+    with_one_that_waits.push(Arc::new(Locked));
+    prepared.plugins = PluginSet::load(
+        &with_one_that_waits,
+        &prepared.config.plugins,
+        plugins::REQUIRED,
+        "servo",
+    )
+    .await
+    .expect("the plugins load");
+    let (announce, mut announced) = tokio::sync::mpsc::unbounded_channel();
+    let built = build(Request {
+        workspace: dir.to_string_lossy().into_owned(),
+        asks: true,
+        forward: Arc::new(Announced(announce)),
+        ..request(store, prepared, Arc::new(open))
+    })
+    .await
+    .expect("a session");
+    let _started =
+        servo_agent_core::start(built.session, built.hosted, built.children, built.fanout);
+    let line = tokio::time::timeout(Duration::from_secs(5), announced.recv()).await;
+    line.expect("in time").expect("the session is open")
+}
+
+/// The session asks the plugins it was built with, so what one waits for is announced
+/// to whoever has the session open.
+#[tokio::test]
+async fn a_plugin_that_waits_for_the_owner_is_announced_on_the_session() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::new(dir.path().join("store"));
+    let open = store.create(new_session("/work")).expect("a session");
+    let told = first_told(dir.path(), &store, open).await;
+    assert_eq!(told, "Needs you: keychain");
+}
+
+/// The owner can open an agent's session by its id, and then nothing else tells them.
+#[tokio::test]
+async fn a_plugin_that_waits_is_announced_on_an_agents_session_that_is_opened() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::new(dir.path().join("store"));
+    let parent = logged(&store, None, Vec::new());
+    let agent = logged(&store, Some(&parent), Vec::new());
+    let spawned = servo_agent_sdk::CommittedPayload::ChildSpawned {
+        child_id: agent.clone(),
+        kind: servo_agent_sdk::ChildKind::Child,
+        spec: servo_agent_sdk::ChildSpawnSpec::new("look around"),
+        agent_id: Some("1".to_owned()),
+    };
+    appended(&store, &parent, vec![spawned]);
+    let open = store.open(&agent).expect("the agent's session");
+    let told = first_told(dir.path(), &store, open).await;
+    assert_eq!(told, "Needs you: keychain");
+}
+
+/// Writes down each time one of its statuses is asked, by the load that contributed it.
+#[derive(Clone, Default)]
+struct Loaded {
+    loads: Arc<std::sync::atomic::AtomicUsize>,
+    asked: Arc<std::sync::Mutex<Vec<usize>>>,
+    load: usize,
+}
+
+impl Loaded {
+    /// Every load whose status is asked over a time that is long enough to ask each once.
+    async fn asked_now(&self) -> std::collections::BTreeSet<usize> {
+        self.asked.lock().expect("asked").clear();
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        self.asked.lock().expect("asked").iter().copied().collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl servo_agent_sdk::Plugin for Loaded {
+    fn manifest(&self) -> servo_agent_sdk::Manifest {
+        servo_agent_sdk::Manifest::new("loaded", "1.0.0", "counts its loads")
+    }
+
+    async fn register(
+        &self,
+        registry: &mut servo_agent_sdk::Registry,
+        _config: &servo_agent_sdk::PluginConfig,
+    ) -> servo_agent_sdk::Result<()> {
+        let load = self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        registry.status(Arc::new(Self {
+            load,
+            ..self.clone()
+        }));
+        Ok(())
+    }
+}
+
+impl servo_agent_sdk::StatusContribution for Loaded {
+    fn id(&self) -> &'static str {
+        "loaded"
+    }
+
+    fn status(&self) -> Option<String> {
+        None
+    }
+
+    fn needs_owner(&self) -> Option<servo_agent_sdk::OwnerNeed> {
+        self.asked.lock().expect("asked").push(self.load);
+        None
+    }
+}
+
+/// A reload loads the plugins again, and the ones it replaced know nothing of what happens
+/// from then on.
+#[test]
+fn a_reload_asks_the_plugins_it_loaded_whether_they_wait_for_the_owner() {
+    crate::tests::in_throwaway_home(
+        "assemble::tests::a_reload_asks_the_plugins_it_loaded_whether_they_wait_for_the_owner",
+        &[],
+        |root| {
+            let loaded = Loaded::default();
+            plugins::install("servo", vec![Arc::new(loaded.clone())]);
+            // Where the reload reads the config from as well.
+            let prepared = prepared(&root.join("home/.servo"));
+            let store = SessionStore::new(root.join("store"));
+            let open = store.create(new_session("/work")).expect("a session");
+            let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+            runtime.block_on(async {
+                let built = build(Request {
+                    workspace: root.join("project").to_string_lossy().into_owned(),
+                    asks: true,
+                    ..request(&store, prepared, Arc::new(open))
+                })
+                .await
+                .expect("a session");
+                let started = servo_agent_core::start(
+                    built.session,
+                    built.hosted,
+                    built.children,
+                    built.fanout,
+                );
+                let before = loaded.asked_now().await;
+                assert_eq!(before.len(), 1, "{before:?}");
+                started.session.reload().await.expect("reloaded");
+                let after = loaded.asked_now().await;
+                assert_eq!(after.len(), 1, "{after:?}");
+                assert!(after > before, "{after:?} after {before:?}");
+            });
+        },
+    );
 }

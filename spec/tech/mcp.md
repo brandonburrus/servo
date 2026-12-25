@@ -382,7 +382,8 @@ rmcp's own reqwest 0.13 is built without TLS features and is not called.
    refreshing it within 30 seconds of expiry and once on a `401`; a refreshed
    token is written back. Refreshes are serialized across processes by a file lock
    under `SERVO_HOME/locks/mcp`, so two Servo processes cannot rotate the same
-   refresh token against each other. A refresh the server rejects leaves the
+   refresh token against each other. One that waits for that lock longer than 10
+   seconds fails with an error that names it. A refresh the server rejects leaves the
    server in `needs login`.
 
 `servo mcp login <name>` and `/mcp login <name>` run the flow. `servo mcp rm`
@@ -403,8 +404,10 @@ servo mcp add <name> --type http|sse --url URL [--insecure]
               [--header NAME=VALUE]... [--header-secret NAME=SECRET]...
               [--oauth-client-id ID] [--oauth-client-secret SECRET]
               [--oauth-scope SCOPE]... [--oauth-callback-port PORT]
+servo mcp add-json [<name>] <json|-> [--scope user|project]
 servo mcp rm <name> [--scope user|project]
 servo mcp login <name>
+servo mcp logout <name>
 servo mcp approve <name>
 ```
 
@@ -430,6 +433,10 @@ servo mcp approve <name>
   an untrusted project with the `servo trust grant` hint. A name already defined
   at that scope, in any file of it, is refused with a hint to `rm` it first. The
   entry is validated before anything is written.
+- **`add-json`** takes one server's object, or an `mcpServers` object that holds one, and writes what
+  `add` would, with the same validation and refusals. A name given before the JSON wins over the one in
+  `mcpServers`. A `url` with no `type` is `http`. It reads the JSON from standard input with `-`, and refuses a key
+  beside `mcpServers`, more than one server, and a field that no server takes, each by name. `/mcp` has no form of it.
 - **`rm`** (aliases `remove`, `delete`) removes the entry from the given scope
   (default `user`); in project scope, from the nearest project file that defines
   it. A name the scope does not define is refused, naming where it is defined.
@@ -444,6 +451,10 @@ servo mcp approve <name>
   server takes, and an older Servo refuses it as an unknown key. `/mcp` has no form of the two.
 - **`login`** runs the OAuth flow for an `http` or `sse` server; it is refused for
   a stdio server.
+- **`logout`** deletes the stored login and keeps the entry. It applies to a server that is off or not approved,
+  says when there was no login (exit `0`), and never asks the secret store about a stdio server. A connection reads the
+  login for each request, so a running session loses it without `/reload`. The grant at the service
+  stays, and the output says so.
 - **`approve <name>`** records an exact-definition approval for one project
   server in the trust store. It refuses an untrusted project (with the
   `servo trust grant` hint), an unknown name, and a user-scope server (always
@@ -454,7 +465,7 @@ servo mcp approve <name>
   exit status; `tools <name>` and `login <name>` have no row, so a server failure
   there exits 1.
 
-`/mcp [ls|tools <name>|add …|rm <name>|login <name>]` takes the same arguments;
+`/mcp [ls|tools <name>|add …|rm <name>|login <name>|logout <name>]` takes the same arguments;
 there is no `/mcp approve` form because approval is a person's terminal action.
 An unapproved project server appears in `/mcp ls` as `needs approval`, is not
 started, and `tools`/`login` on it fail with a hint naming the terminal-only
@@ -465,8 +476,8 @@ and `rm` say the change applies after `/reload`, and a name added or removed
 since the session started cannot be changed again until then, because `/mcp` reads
 the definitions the session registered with.
 
-**Agent access.** Under `SERVO_BASH`, `servo mcp add`, `rm`, `login`, and
-`approve` (and their help), and the planned `enable` and `disable`, are refused with exit 2 and omitted from help: adding
+**Agent access.** Under `SERVO_BASH`, `servo mcp add`, `add-json`, `rm`, `login`, `logout`,
+`approve`, `enable`, and `disable` (and their help) are refused with exit 2 and omitted from help: adding
 or approving a server is host code execution outside the sandbox, and login is
 interactive. `servo mcp ls` and `tools` stay available.
 

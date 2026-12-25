@@ -1,6 +1,10 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use futures::FutureExt;
 use servo_agent_sdk::{
     Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretEntry, SecretStore,
     SecretValue,
@@ -67,6 +71,86 @@ impl SecretStore for MemoryStore {
             .cloned()
             .map(SecretEntry::new)
             .collect())
+    }
+}
+
+/// What `waited` comes to, which is not a wait for a prompt that nobody answers.
+async fn soon<T>(waited: impl Future<Output = T>) -> T {
+    let done = tokio::time::timeout(Duration::from_secs(20), waited).await;
+    done.expect("nothing else has to be answered")
+}
+
+/// Answers the prompts of a [`Keychain`], each with the key or with a refusal.
+pub(crate) type Owner = Sender<Option<&'static str>>;
+
+/// A store that asks its owner, who is the test, before it gives a secret out.
+pub(crate) struct Keychain {
+    prompts: AtomicUsize,
+    /// Whether one of them is on screen.
+    stands: AtomicBool,
+    answers: Mutex<Receiver<Option<&'static str>>>,
+}
+
+impl Keychain {
+    /// The store, and what answers its prompts: with the secret, or with a refusal.
+    pub(crate) fn locked() -> (Arc<Self>, Owner) {
+        let (owner, answers) = std::sync::mpsc::channel();
+        let keychain = Arc::new(Self {
+            prompts: AtomicUsize::new(0),
+            stands: AtomicBool::new(false),
+            answers: Mutex::new(answers),
+        });
+        (keychain, owner)
+    }
+
+    pub(crate) fn prompts(&self) -> usize {
+        self.prompts.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn stands(&self) -> bool {
+        self.stands.load(Ordering::SeqCst)
+    }
+
+    /// Wait for the owner to have been asked `times` times.
+    pub(crate) async fn asked(&self, times: usize) {
+        let asked = async {
+            while self.prompts() < times {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        };
+        soon(asked).await;
+    }
+}
+
+impl SecretStore for Keychain {
+    fn id(&self) -> &'static str {
+        "keychain"
+    }
+
+    fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+        self.prompts.fetch_add(1, Ordering::SeqCst);
+        self.stands.store(true, Ordering::SeqCst);
+        let answer = self.answers.lock().expect("one read at a time").recv();
+        self.stands.store(false, Ordering::SeqCst);
+        match answer {
+            Ok(Some(secret)) => Ok(Some(SecretValue::new(secret))),
+            _ => Err(Error::Secret {
+                problem: "the keychain refused".to_owned(),
+                hint: "unlock it".to_owned(),
+            }),
+        }
+    }
+
+    fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn list(&self) -> Result<Vec<SecretEntry>> {
+        Ok(Vec::new())
     }
 }
 
@@ -730,6 +814,89 @@ async fn a_failed_preparation_is_retried_after_the_key_becomes_available() {
             .known_values()
             .contains(&"sk-later".to_owned())
     );
+}
+
+const KEY: &str = "correct horse battery staple";
+
+/// A provider whose key is in a keychain that is locked.
+fn behind_a_keychain() -> (Arc<dyn Provider>, ConfiguredProviders, Arc<Keychain>, Owner) {
+    let sources =
+        Sources::new(std::env::temp_dir()).with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
+    let config = load(&sources, Some("local/qwen3")).expect("loads");
+    let (keychain, owner) = Keychain::locked();
+    let store = Arc::clone(&keychain) as Arc<dyn SecretStore>;
+    let providers = ConfiguredProviders::new(config, sources.env, Some(store))
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let provider = providers.lazy_primary().expect("a lazy provider");
+    (provider, providers, keychain, owner)
+}
+
+fn knows_the_key(providers: &ConfiguredProviders) -> bool {
+    let known = providers.redaction().known_values();
+    known.iter().any(|value| value == KEY)
+}
+
+/// A turn that was interrupted waits no more, and the prompt it raised still stands: a
+/// second one would ask for what the owner is about to give.
+#[tokio::test]
+async fn a_wait_for_the_key_joins_the_prompt_that_stands() {
+    let (provider, providers, keychain, owner) = behind_a_keychain();
+    assert!(provider.prepare().now_or_never().is_none(), "it waits");
+    keychain.asked(1).await;
+    let mut again = std::pin::pin!(provider.prepare());
+    assert!(again.as_mut().now_or_never().is_none(), "so does this one");
+    owner.send(Some(KEY)).expect("the prompt stands");
+    soon(again).await.expect("it is unlocked");
+    assert!(knows_the_key(&providers));
+    soon(provider.prepare()).await.expect("it is known");
+    assert_eq!(keychain.prompts(), 1);
+}
+
+#[tokio::test]
+async fn a_key_that_is_read_after_the_last_wait_for_it_is_kept() {
+    let (provider, providers, keychain, owner) = behind_a_keychain();
+    assert!(provider.prepare().now_or_never().is_none(), "it waits");
+    keychain.asked(1).await;
+    owner.send(Some(KEY)).expect("the prompt stands");
+    soon(async {
+        while !knows_the_key(&providers) {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await;
+    soon(provider.prepare()).await.expect("it is known");
+    assert_eq!(keychain.prompts(), 1);
+}
+
+/// An owner who refuses has answered everyone who waited, and is asked again by whoever
+/// comes later.
+#[tokio::test]
+async fn a_refusal_is_for_all_who_waited_and_for_nobody_after() {
+    let (provider, _, keychain, owner) = behind_a_keychain();
+    owner.send(None).expect("the prompt is answered");
+    let waited = async { tokio::join!(provider.prepare(), provider.prepare()) };
+    let (first, second) = soon(waited).await;
+    let refused = first.expect_err("the owner refused");
+    assert!(refused.to_string().contains("refused"), "{refused}");
+    assert_eq!(second.expect_err("so is this one"), refused);
+    assert_eq!(keychain.prompts(), 1);
+
+    owner.send(Some(KEY)).expect("the prompt is answered");
+    soon(provider.prepare()).await.expect("it is unlocked");
+    assert_eq!(keychain.prompts(), 2);
+}
+
+/// Nobody has heard a refusal that came after the last wait, so whoever comes later asks.
+#[tokio::test]
+async fn a_refusal_nobody_waited_for_is_forgotten() {
+    let (provider, _, keychain, owner) = behind_a_keychain();
+    assert!(provider.prepare().now_or_never().is_none(), "it waits");
+    keychain.asked(1).await;
+    owner.send(None).expect("the prompt is answered");
+    owner.send(Some(KEY)).expect("so is the next one");
+    // The refusal may still be on its way when the first of these asks.
+    soon(async { while provider.prepare().await.is_err() {} }).await;
+    assert_eq!(keychain.prompts(), 2);
 }
 
 const LOCAL_ENV: [(&str, &str); 3] = [

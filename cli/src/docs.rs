@@ -72,6 +72,15 @@ fn manual() -> Vec<(&'static str, Page)> {
     manual
 }
 
+/// Each page a listing shows, by name, with its title.
+pub(crate) fn pages() -> Vec<(String, String)> {
+    let manual = manual();
+    let shown = manual.into_iter().filter(|(_, page)| !page.hidden);
+    shown
+        .map(|(name, page)| (name.to_owned(), page.title))
+        .collect()
+}
+
 fn list(manual: &[(&str, Page)]) -> String {
     let rows = manual
         .iter()

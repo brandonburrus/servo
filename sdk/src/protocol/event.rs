@@ -1,17 +1,20 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use serde::de::Error as _;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::attention::AttentionKind;
 use crate::protocol::{
-    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, CacheTtl,
-    ContentPart, Dialect, Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation,
-    PermissionAccess, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput, ReasoningEffort,
-    ReasoningField, ServedBy, ToolCall, Usage, id_type,
+    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
+    AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkedFrom,
+    HookPoint, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId,
+    PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome,
+    QueueId, QueuedInput, ReasoningEffort, ReasoningField, RunTerms, ServedBy, ToolCall,
+    UnsentInput, Usage, Withdrawal, display_safe, id_type,
 };
 
 id_type! {
@@ -739,7 +742,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 7;
+pub const EVENT_SCHEMA_VERSION: u32 = 8;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1076,7 +1079,28 @@ pub enum TransientPayload {
     /// Broadcast only: the messages that wait to be read, whole, each time the list
     /// changes.
     #[serde(rename = "queue.changed")]
-    QueueChanged { queue: Vec<QueuedInput> },
+    QueueChanged {
+        queue: Vec<QueuedInput>,
+        /// Those left from when the session was last open, which wait for a person.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unsent: Vec<UnsentInput>,
+    },
+    /// Broadcast only: the session needs its owner, stopped with an error, or has
+    /// finished. A session with nobody to tell, such as a headless run's, sends none.
+    #[serde(rename = "session.attention")]
+    Attention {
+        kind: AttentionKind,
+        /// What to show, which is one of a few fixed lines and never holds a command, a
+        /// question, or an answer.
+        line: String,
+        /// How long the work took, on `finished`: from the owner's last message that was
+        /// read, by the session or by an agent, or from the last agent they started.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work_ms: Option<u64>,
+        /// How many agents of the session ended during the work, on `finished`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agents: Option<usize>,
+    },
 }
 
 impl TransientPayload {
@@ -1090,6 +1114,7 @@ impl TransientPayload {
             Self::ShellOutput { .. } => "shell.output",
             Self::Progress { .. } => "session.progress",
             Self::QueueChanged { .. } => "queue.changed",
+            Self::Attention { .. } => "session.attention",
         }
     }
 }
@@ -1101,6 +1126,7 @@ const TRANSIENT_EVENT_TYPES: &[&str] = &[
     "shell.output",
     "session.progress",
     "queue.changed",
+    "session.attention",
 ];
 
 event_payload! {
@@ -1232,6 +1258,10 @@ event_payload! {
         /// The folder it has now, absolute.
         to: String,
     },
+    /// The session was started, or resumed, as one that may not write to its project, and a
+    /// resume keeps it to that. The sandbox enforces it where it can. One a fork copied from
+    /// its source says nothing of the fork.
+    SessionReadOnly("session.read_only") {},
     UserMessage("user.message") {
         msg_id: MsgId,
         content: Vec<ContentPart>,
@@ -1240,10 +1270,70 @@ event_payload! {
         /// steering existed reads as it always did.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         steered: bool,
+        /// What the message was queued as, when `message.queued` recorded it. It is no
+        /// longer queued from here on, and a record of its own would leave a crash
+        /// between the two in which the message is sent twice.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        queue_id: Option<QueueId>,
     },
-    /// A steered input was refused by a `user_message` hook before it was
-    /// committed. The surface drops that input from its steering dock; what was
-    /// queued behind it remains for the task that drives the session to queue.
+    /// Text that somebody handed to the session and said is not their own, such as an
+    /// issue or an email. It is not the owner speaking: it names no session title, and
+    /// nothing takes it for something they asked for.
+    OutsideMessage("outside.message") {
+        msg_id: MsgId,
+        /// As the model reads it. The first and the last part are Servo's: they say where
+        /// the text came from, and hold a token that it cannot know. Between them are the
+        /// files and the text, which [`outside_words`](crate::protocol::outside_words) reads.
+        content: Vec<ContentPart>,
+        /// What the sender calls the place it came from.
+        from: String,
+        /// Delivered into a turn that was already running, rather than opening one.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        steered: bool,
+        /// What it was queued as, as in `user.message`.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        queue_id: Option<QueueId>,
+    },
+    /// A person's message that the model has not read. It is written before its sender
+    /// is told that the session has it, so it outlives the process.
+    ///
+    /// The message waits until a `user.message` or an `outside.message` names its
+    /// `queue_id` or a `message.withdrawn` does. When the log ends before that, it was never sent, and
+    /// opening the session again does not send it. Sending it then, while a turn runs,
+    /// queues it again under the same id, which moves it to where it waits from now on.
+    MessageQueued("message.queued") {
+        queue_id: QueueId,
+        /// As it was typed, redacted.
+        text: String,
+        /// The files that came with it.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        attachments: Vec<ContentPart>,
+        /// Where in `text` the person typed the name of a file or a skill, in bytes. What
+        /// they name is read when the turn that carries the message starts, so only
+        /// `user.message` holds it.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        expand: Vec<Range<usize>>,
+        /// It was left for the turn that was running, which reads it at its next round,
+        /// rather than for a turn of its own.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        steering: bool,
+        /// It went ahead of the turns that waited, rather than behind them.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        front: bool,
+        /// Where the text came from, when it is not the sender's own. The model then reads
+        /// it as an `outside.message`.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        from: Option<String>,
+    },
+    /// A queued message left the queue without being sent.
+    MessageWithdrawn("message.withdrawn") {
+        queue_id: QueueId,
+        why: Withdrawal,
+    },
+    /// A steered input was refused by a `user_message` hook, or for a skill it names that
+    /// could not be loaded, before it was committed. The surface drops that input from its
+    /// steering dock; what was queued behind it remains for the task that drives the
+    /// session to queue.
     SteerRefused("steer.refused") {
         turn_id: TurnId,
     },
@@ -1456,9 +1546,13 @@ event_payload! {
         call_id: CallId,
         @serde(flatten)
         outcome: ExecOutcome,
+        /// The named shell the call ran in started clean, because the session
+        /// held nothing under that name.
         shell_reset: bool,
         @serde(default, skip_serializing_if = "Option::is_none")
         cwd: Option<String>,
+        @serde(flatten)
+        shell: ShellRecord,
         /// What hooks recorded about the result, after redaction.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         annotations: Vec<OutputAnnotation>,
@@ -1657,6 +1751,9 @@ event_payload! {
         /// that records it.
         @serde(default, skip_serializing_if = "Option::is_none")
         agent: Option<AskingAgent>,
+        /// The named shell the line runs in.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        shell: Option<AskingShell>,
     },
     /// The answer to one permission question.
     PermissionResolved("permission.resolved") {
@@ -1729,6 +1826,26 @@ event_payload! {
         @serde(flatten)
         result: AnswerResult,
     },
+    /// A run began that goes on whether or not anybody watches it. The session is held
+    /// to its terms until the `run.ended` that follows, also when it is opened again
+    /// after its process died.
+    RunStarted("run.started") {
+        @serde(flatten)
+        terms: RunTerms,
+    },
+    /// That run is over, which can be before its session is.
+    RunEnded("run.ended") {
+        /// Its last turn. Absent when it had none.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        turn_id: Option<TurnId>,
+        reason: TurnReason,
+        /// What stopped it, when something did.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        stopped_by: Option<StoppedBy>,
+        /// Whether its answer fits the schema it was given.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        result: Option<AnswerResult>,
+    },
     /// A plugin-authored record, namespaced by the plugin that wrote it. The
     /// data is opaque to the core and must carry metadata only.
     PluginEvent("plugin.event") {
@@ -1736,6 +1853,78 @@ event_payload! {
         kind: String,
         data: Value,
     },
+}
+
+/// The named shell a `bash` call ran in, and what became of its state. Empty for
+/// a call that named none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ShellRecord {
+    /// Its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+    /// The folder its next command starts in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_cwd: Option<String>,
+    /// Why the command's folder and variables were not kept, when they were not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_unsaved: Option<String>,
+    /// The shell that was dropped to make room for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_replaced: Option<String>,
+}
+
+impl ShellRecord {
+    #[must_use]
+    pub fn new(shell: impl Into<String>, cwd: impl Into<String>) -> Self {
+        Self {
+            shell: Some(shell.into()),
+            shell_cwd: Some(cwd.into()),
+            shell_unsaved: None,
+            shell_replaced: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_unsaved(mut self, why: Option<String>) -> Self {
+        self.shell_unsaved = why;
+        self
+    }
+
+    #[must_use]
+    pub fn with_replaced(mut self, name: Option<String>) -> Self {
+        self.shell_replaced = name;
+        self
+    }
+
+    /// What a result's first line says about the shell, or `None` for a call that
+    /// named none. `new` is [`EventPayload::ToolFinished`]'s `shell_reset`.
+    #[must_use]
+    pub fn header(&self, new: bool) -> Option<String> {
+        let mut said = format!("shell={}", self.shell.as_deref()?);
+        let notes: Vec<String> = [
+            new.then(|| "new".to_owned()),
+            self.shell_replaced
+                .as_ref()
+                .map(|name| format!("replaced {name}")),
+            self.shell_unsaved
+                .as_ref()
+                .map(|why| format!("state not saved: {why}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !notes.is_empty() {
+            said.push_str(&format!(" ({})", notes.join("; ")));
+        }
+        if let Some(cwd) = &self.shell_cwd {
+            // The header is one line, whatever a folder is called.
+            let cwd = display_safe(cwd).replace(char::is_control, "?");
+            said.push_str(&format!(" cwd={cwd}"));
+        }
+        Some(said)
+    }
 }
 
 /// How a command ended, shared by `tool.finished` and `shell.finished`.

@@ -31,6 +31,9 @@ const LABEL: &str = "Command: ";
 /// What the folder of a call that names one is announced as, as wide as [`LABEL`].
 const FOLDER: &str = "Folder:  ";
 
+/// What the named shell of a call is announced as, as wide as [`LABEL`].
+const SHELL: &str = "Shell:   ";
+
 /// What the agent that asks is announced as, as wide as [`LABEL`].
 const AGENT: &str = "Agent:   ";
 
@@ -291,6 +294,11 @@ fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
         hang(&mut rows, lead, said, inner, palette);
     }
     line(&mut rows, ask, inner, palette);
+    if let Some(shell) = &ask.shell {
+        let lead = if inner < LABELLED { "" } else { SHELL };
+        let said = toned(&shell.name, palette.style(Role::Prose));
+        hang(&mut rows, lead, said, inner, palette);
+    }
     if let Some(dir) = &ask.dir {
         let lead = if inner < LABELLED { "@ " } else { FOLDER };
         let said = toned(dir, palette.style(Role::Prose));
@@ -304,6 +312,15 @@ fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
         hang(&mut rows, "", said, inner, palette);
     }
     let dim = palette.style(Role::Dim);
+    if let Some(shell) = &ask.shell
+        && !shell.changed.is_empty()
+    {
+        let said = format!(
+            "Earlier commands in this shell changed {}.",
+            shell.changed.join(", ")
+        );
+        hang(&mut rows, "", toned(&said, dim), inner, palette);
+    }
     if let Some(why) = &ask.unreadable {
         let said = format!("It could not be read: {why}. It can only be refused or run once.");
         hang(&mut rows, "", toned(&said, dim), inner, palette);

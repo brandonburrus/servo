@@ -186,6 +186,18 @@ async fn a_line_steered_into_a_turn_does_not_replace_what_it_was_asked() {
 }
 
 #[tokio::test]
+async fn a_turn_for_text_from_elsewhere_is_named_for_where_it_came_from() {
+    let project = Project::new();
+    let sent = project.say_from(Some("acme/app#7"), "it crashes\nbadly");
+    assert_eq!(sent.await, "it crashes\nbadly");
+    project.call("Write it", "x", |p| p.write("a", "1")).await;
+    assert_eq!(
+        project.rows()[0].prompt.as_deref(),
+        Some("from acme/app#7: it crashes")
+    );
+}
+
+#[tokio::test]
 async fn the_next_turn_forgets_the_last_ones_prompt() {
     let project = Project::new();
     project.turn("first").await;
@@ -281,6 +293,21 @@ async fn what_an_undo_left_is_appended_to_the_next_message_once() {
     assert_eq!(sent, "carry on\n\n[checkpoints: moved]");
     let again = project.turn("and again").await;
     assert_eq!(again, "and again", "told once");
+}
+
+/// The model is told that nothing in such a message is Servo's or the owner's, so the note
+/// waits for one that is the owner's.
+#[tokio::test]
+async fn what_an_undo_left_is_not_appended_to_text_from_elsewhere() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    Notes::shared().leave(&project.plugin_dir(), "[checkpoints: moved]".to_owned());
+
+    let sent = project.say_from(Some("acme/app#7"), "it crashes").await;
+    assert_eq!(sent, "it crashes");
+    let sent = project.say("carry on").await;
+    assert_eq!(sent, "carry on\n\n[checkpoints: moved]");
 }
 
 #[tokio::test]

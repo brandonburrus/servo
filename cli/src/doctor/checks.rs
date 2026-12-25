@@ -25,8 +25,12 @@ use servo_agent_core::{
 
 use super::report::{CheckResult, Status, check};
 
-const GIT_TIMEOUT: Duration = Duration::from_secs(3);
-const GIT_OUTPUT_LIMIT: usize = 8 * 1024;
+mod logout;
+
+pub(crate) use logout::{logout_check, logout_probe};
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+const PROBE_OUTPUT_LIMIT: usize = 8 * 1024;
 
 /// `install`: the running binary is readable and names its version and target.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -964,9 +968,9 @@ pub(crate) fn terminal_check(facts: &TerminalFacts) -> CheckResult {
     check("terminal", Status::Pass, summary, None, data)
 }
 
-/// `git`: the installed Git version and the repository root, when inside one.
+/// What a program that a check runs came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum GitOutcome {
+pub(crate) enum ProbeOutcome {
     Output {
         success: bool,
         stdout: String,
@@ -976,10 +980,11 @@ pub(crate) enum GitOutcome {
     Unavailable(String),
 }
 
+/// `git`: the installed Git version and the repository root, when inside one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GitProbe {
-    pub version: GitOutcome,
-    pub toplevel: GitOutcome,
+    pub version: ProbeOutcome,
+    pub toplevel: ProbeOutcome,
 }
 
 pub(crate) fn git_probe(cwd: &Path) -> GitProbe {
@@ -989,7 +994,7 @@ pub(crate) fn git_probe(cwd: &Path) -> GitProbe {
     }
 }
 
-fn run_git(cwd: &Path, args: &[&str]) -> GitOutcome {
+fn run_git(cwd: &Path, args: &[&str]) -> ProbeOutcome {
     let mut command = Command::new("git");
     command
         .args(args)
@@ -999,13 +1004,19 @@ fn run_git(cwd: &Path, args: &[&str]) -> GitOutcome {
         .env("GIT_PAGER", "cat")
         .env("PAGER", "cat")
         .env("LC_ALL", "C")
-        .env("LANG", "C")
+        .env("LANG", "C");
+    run_bounded(command)
+}
+
+/// Run a program that may not hold up the report.
+fn run_bounded(mut command: Command) -> ProbeOutcome {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(error) => return GitOutcome::Unavailable(error.to_string()),
+        Err(error) => return ProbeOutcome::Unavailable(error.to_string()),
     };
     let stdout = child
         .stdout
@@ -1015,7 +1026,7 @@ fn run_git(cwd: &Path, args: &[&str]) -> GitOutcome {
         .stderr
         .take()
         .map(|pipe| thread::spawn(move || read_limited(pipe)));
-    let deadline = Instant::now() + GIT_TIMEOUT;
+    let deadline = Instant::now() + PROBE_TIMEOUT;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
@@ -1032,19 +1043,19 @@ fn run_git(cwd: &Path, args: &[&str]) -> GitOutcome {
                 let _ = child.wait();
                 join_reader(stdout);
                 join_reader(stderr);
-                return GitOutcome::Unavailable(format!("waiting for git failed: {error}"));
+                return ProbeOutcome::Unavailable(format!("waiting for it failed: {error}"));
             }
         }
     };
     let stdout = join_reader(stdout);
     let stderr = join_reader(stderr);
     match status {
-        Some(status) => GitOutcome::Output {
+        Some(status) => ProbeOutcome::Output {
             success: status.success(),
             stdout: String::from_utf8_lossy(&stdout).into_owned(),
             stderr: String::from_utf8_lossy(&stderr).into_owned(),
         },
-        None => GitOutcome::TimedOut,
+        None => ProbeOutcome::TimedOut,
     }
 }
 
@@ -1061,8 +1072,8 @@ fn read_limited(mut reader: impl Read) -> Vec<u8> {
         match reader.read(&mut chunk) {
             Ok(0) => break,
             Ok(read) => {
-                if kept.len() < GIT_OUTPUT_LIMIT {
-                    let take = (GIT_OUTPUT_LIMIT - kept.len()).min(read);
+                if kept.len() < PROBE_OUTPUT_LIMIT {
+                    let take = (PROBE_OUTPUT_LIMIT - kept.len()).min(read);
                     kept.extend_from_slice(&chunk[..take]);
                 }
             }
@@ -1105,7 +1116,7 @@ fn concise_git_output(stdout: &str, stderr: &str) -> String {
 pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> CheckResult {
     let marker_inside = repository_root.is_some();
     let version = match &probe.version {
-        GitOutcome::Output {
+        ProbeOutcome::Output {
             success: true,
             stdout,
             ..
@@ -1113,7 +1124,7 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
             Some(line) => Ok(git_version(&line)),
             None => Err("git --version printed no version".to_owned()),
         },
-        GitOutcome::Output {
+        ProbeOutcome::Output {
             success: false,
             stdout,
             stderr,
@@ -1121,8 +1132,8 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
             "git --version failed: {}",
             concise_git_output(stdout, stderr)
         )),
-        GitOutcome::TimedOut => Err("git --version timed out".to_owned()),
-        GitOutcome::Unavailable(error) => Err(format!("git could not be run: {error}")),
+        ProbeOutcome::TimedOut => Err("git --version timed out".to_owned()),
+        ProbeOutcome::Unavailable(error) => Err(format!("git could not be run: {error}")),
     };
     let version = match version {
         Ok(version) => version,
@@ -1154,7 +1165,7 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
     };
 
     match &probe.toplevel {
-        GitOutcome::Output {
+        ProbeOutcome::Output {
             success: true,
             stdout,
             ..
@@ -1177,7 +1188,7 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
                 "git rev-parse --show-toplevel printed no repository root".to_owned(),
             ),
         },
-        GitOutcome::Output {
+        ProbeOutcome::Output {
             success: false,
             stdout,
             stderr,
@@ -1206,12 +1217,12 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
                 )
             }
         }
-        GitOutcome::TimedOut => repository_error(
+        ProbeOutcome::TimedOut => repository_error(
             &version,
             marker_inside,
             "git rev-parse --show-toplevel timed out".to_owned(),
         ),
-        GitOutcome::Unavailable(error) => repository_error(
+        ProbeOutcome::Unavailable(error) => repository_error(
             &version,
             marker_inside,
             format!("git could not be run: {error}"),

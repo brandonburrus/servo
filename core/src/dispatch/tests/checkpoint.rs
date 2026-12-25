@@ -394,6 +394,7 @@ async fn an_interrupted_call_takes_its_question_with_it() {
 async fn a_job_speaks_for_itself_until_it_ends() {
     let world = World::new(&config(PermissionMode::Manual, &[]), true);
     let passes = JobPasses {
+        read_only: false,
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -428,6 +429,7 @@ async fn a_job_is_not_asked_for_again_once_the_owner_refused_it() {
         true,
     );
     let passes = JobPasses {
+        read_only: false,
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -457,12 +459,54 @@ async fn a_job_is_not_asked_for_again_once_the_owner_refused_it() {
     assert_eq!(world.questions(), 1);
 }
 
+/// Nor did the owner refuse a job when they were not there. They can be by the time it asks
+/// again.
+#[tokio::test]
+async fn a_job_is_asked_for_again_when_nobody_was_there() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let there = nobody_at(&world.owner, OnAskDetached::Refuse);
+    let passes = JobPasses {
+        read_only: false,
+        permissions: Arc::clone(&world.permissions),
+        dispatcher: Arc::downgrade(&world.dispatcher),
+    };
+    let job = passes.issue(None);
+    let held = token(&job.env);
+    let ran = world.invoke("tool act", &held);
+    let ran = tokio::time::timeout(Duration::from_secs(20), ran).await;
+    let refused = ran.expect("nobody is waited for");
+    assert_eq!(
+        refused.expect_err("refused"),
+        "`tool act` needs the owner's permission (permission mode manual), and nobody is there \
+         to give it. Nothing on the line ran"
+    );
+
+    there.send_modify(|now| now.surfaces = 1);
+    let answering = async {
+        while world.questions() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let mut ids = events(&world.log)
+            .into_iter()
+            .filter_map(|event| match event {
+                EventPayload::PermissionRequested { permission_id, .. } => Some(permission_id),
+                _ => None,
+            });
+        let id = ids.next_back().expect("it is asked");
+        let answered = world.owner.resolve_permission(&id, PermissionAnswer::Once);
+        answered.expect("somebody is there");
+    };
+    let (ran, ()) = tokio::join!(world.invoke("tool act", &held), answering);
+    ran.expect("it runs");
+}
+
 /// Nobody refused a job when nobody could be asked, so each command it goes without
 /// is on record.
 #[tokio::test]
 async fn a_job_nobody_can_answer_for_leaves_every_question_on_record() {
     let world = World::new(&config(PermissionMode::Manual, &[]), false);
     let passes = JobPasses {
+        read_only: false,
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };
@@ -479,6 +523,7 @@ async fn a_job_nobody_can_answer_for_leaves_every_question_on_record() {
 async fn a_job_is_given_the_files_its_line_was_allowed() {
     let world = World::new(&config(PermissionMode::Manual, &[]), true);
     let passes = JobPasses {
+        read_only: false,
         permissions: Arc::clone(&world.permissions),
         dispatcher: Arc::downgrade(&world.dispatcher),
     };

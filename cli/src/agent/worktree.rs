@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{
-    AgentWork, ConfigOverride, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot,
-    SandboxConfig, Shell, ShellCall, ShellSettings, Standing, load_sandbox_config,
+    AgentWork, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell,
+    ShellCall, ShellSettings, Standing, load_sandbox_config,
 };
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
@@ -22,7 +22,7 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 use super::blocking;
-use crate::app;
+use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::blocking::block_on;
 use crate::child::ChildSessions;
@@ -129,7 +129,7 @@ impl Ground {
     /// files, in the sandbox the config there asks for.
     fn of(
         source: &Path,
-        overrides: &[ConfigOverride],
+        overrides: &Given,
         bounds: Option<(SandboxConfig, Arc<Permissions>)>,
     ) -> Result<Self, Fail> {
         // Read the same way whenever it is, so a project whose files changed since it
@@ -149,7 +149,8 @@ impl Ground {
             enabled,
             &sources.env,
             paths.servo_home.clone(),
-        )?;
+        )?
+        .trusting(overrides.trust.clone());
         let (sandbox, permissions) = match bounds {
             Some(bounds) => bounds,
             None => {
@@ -454,7 +455,7 @@ pub(crate) fn release(
     held: &[AgentWorktree],
     sources: &[PathBuf],
     sessions: &[&str],
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Vec<String> {
     let mut said = Vec::new();
     for held in held {

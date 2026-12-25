@@ -16,6 +16,8 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
+use crate::attachment::Attachment;
+use crate::dictation::Dictation;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
@@ -145,6 +147,10 @@ pub struct FrontendStart {
     /// The colours a surface draws in. User-only, so it is the same in every
     /// workspace and is read once, when the process starts.
     pub theme: Theme,
+    /// Files to put in the prompt field, for the person to send with a message.
+    pub attachments: Vec<Attachment>,
+    /// A line about this start that stays on screen for as long as the surface is open.
+    pub notice: Option<String>,
 }
 
 impl FrontendStart {
@@ -157,6 +163,8 @@ impl FrontendStart {
         with_prompt => prompt: Option<String>,
         with_presentation => presentation: Presentation,
         with_theme => theme: Theme,
+        with_attachments => attachments: Vec<Attachment>,
+        with_notice => notice: Option<String>,
     );
 }
 
@@ -208,6 +216,45 @@ impl SubmitWhileRunning {
 }
 
 impl fmt::Display for SubmitWhileRunning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// How keys edit the line in the prompt field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EditingMode {
+    /// A plain character is always text.
+    #[default]
+    Default,
+    /// Vim-style modes: a plain character is text in INSERT and a command in NORMAL.
+    Vim,
+}
+
+impl EditingMode {
+    /// Every mode.
+    pub const ALL: [Self; 2] = [Self::Default, Self::Vim];
+
+    /// The mode a config value names, or `None` when it names no mode.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == name)
+    }
+
+    /// The name config and an error message spell this mode with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Vim => "vim",
+        }
+    }
+}
+
+impl fmt::Display for EditingMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
@@ -606,6 +653,14 @@ pub trait Frontend: Send + Sync + 'static {
         let _ = statuses;
     }
 
+    /// Take the sources of spoken text the build registered, at most one.
+    ///
+    /// Called once, before [`run`](Frontend::run), alongside [`install`](Self::install).
+    /// A surface with no prompt field to write in can ignore this.
+    fn install_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        let _ = dictations;
+    }
+
     /// Run until the surface closes, and report the exit status.
     ///
     /// A frontend owns the process for the length of this call: it sets up its
@@ -745,7 +800,9 @@ impl PageDetail {
     }
 
     /// The detail's text. A lazy provider runs each time this is called, so a
-    /// frontend showing the same open detail across frames should hold the result.
+    /// frontend showing the same open detail across frames should hold the result. It
+    /// can block for as long as the provider needs, so a frontend calls it away from the
+    /// thread that draws.
     #[must_use]
     pub fn text(&self) -> Cow<'_, str> {
         match &*self.source {
@@ -818,15 +875,20 @@ impl PageRow {
     }
 }
 
-/// One way to finish the arguments of a [`SlashCommand`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One way to finish what a person types: the arguments of a [`SlashCommand`], or the
+/// name of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Completion {
-    /// What replaces everything typed after the command's name.
+    /// What replaces what was typed: everything after the command's name, or everything
+    /// after the `@` of a file.
     pub value: String,
     /// What the row shows, when the value is not what a person reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// What the row says about it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
 }
 
@@ -847,6 +909,30 @@ impl Completion {
         self.label = Some(label.into());
         self
     }
+}
+
+/// The ways to finish what a person types, best first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Completions {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<Completion>,
+    /// Whether the files are still being read, so that asking again can find more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
+}
+
+impl Completions {
+    #[must_use]
+    pub fn new(rows: Vec<Completion>) -> Self {
+        Self {
+            rows,
+            reading: false,
+        }
+    }
+
+    with_fields!(with_reading => reading: bool);
 }
 
 /// A command a frontend runs when the owner types `/<name>`.
@@ -949,8 +1035,8 @@ pub trait SlashCommand: Send + Sync + 'static {
     ) -> Result<()>;
 }
 
-/// How a slash command is registered: whether its names are fixed, and what a
-/// listing calls it.
+/// How a slash command is registered: whether its names are fixed, what a listing
+/// calls it, and which side it is for.
 ///
 /// These are properties of the registration rather than of the command itself:
 /// a command's code answers what it does, while the plugin that installs it
@@ -960,6 +1046,7 @@ pub trait SlashCommand: Send + Sync + 'static {
 pub struct SlashCommandOptions {
     yields: bool,
     kind: Option<String>,
+    for_surface: bool,
 }
 
 impl SlashCommandOptions {
@@ -992,6 +1079,17 @@ impl SlashCommandOptions {
         self
     }
 
+    /// Say that this command acts on the surface it is typed in, such as its colours,
+    /// its keys, the clipboard, or which session it shows.
+    ///
+    /// A command is for the session unless its registration says this: it acts on the
+    /// session through its [`SessionHandle`], and works the same in any surface.
+    #[must_use]
+    pub fn for_surface(mut self) -> Self {
+        self.for_surface = true;
+        self
+    }
+
     /// Whether this command gives way to another plugin's command.
     #[must_use]
     pub fn yields(&self) -> bool {
@@ -1002,6 +1100,12 @@ impl SlashCommandOptions {
     #[must_use]
     pub fn kind(&self) -> Option<&str> {
         self.kind.as_deref()
+    }
+
+    /// Whether this command acts on the surface rather than on the session.
+    #[must_use]
+    pub fn is_for_surface(&self) -> bool {
+        self.for_surface
     }
 }
 
@@ -1051,6 +1155,12 @@ impl SlashCommandEntry {
     #[must_use]
     pub fn kind(&self) -> Option<&str> {
         self.options.kind.as_deref()
+    }
+
+    /// Whether this command acts on the surface rather than on the session.
+    #[must_use]
+    pub fn is_for_surface(&self) -> bool {
+        self.options.is_for_surface()
     }
 }
 
@@ -1113,6 +1223,20 @@ pub trait FrontendServices: Send + Sync {
     fn progress(&self, kind: NoticeKind, message: &str) {
         let _ = (kind, message);
     }
+
+    /// Say that the command did what was asked of it, when nothing else shows that it did.
+    ///
+    /// [`SlashCommand::run`] answers `Ok` for a command that refused as well as for one
+    /// that did its work, and a [`notice`](Self::notice) can say either. So a command
+    /// whose only sign of success is a notice calls this too, once the work is done or
+    /// was done already, and never when it refused. One that submitted a turn, switched
+    /// sessions, or printed or showed a page without asking the person anything has shown
+    /// it already.
+    ///
+    /// A surface may hold the lines a person sends while a command runs. Without a sign
+    /// that the command did its work, it gives them back unsent. The default does
+    /// nothing, for a surface that holds none.
+    fn done(&self) {}
 
     /// Send `text` to the model as the next turn, once the command has returned.
     ///
@@ -1269,6 +1393,22 @@ pub trait FrontendServices: Send + Sync {
     /// Replace the surface's live statuses after a reload or a session switch.
     fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
         let _ = statuses;
+    }
+
+    /// Replace the surface's source of spoken text after a reload or a session switch.
+    fn replace_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        let _ = dictations;
+    }
+
+    /// Start a recording into the prompt field once the command has returned, or stop
+    /// the one that is on, whatever the source's [`RecordMode`](crate::RecordMode): a
+    /// typed command has no key to hold.
+    ///
+    /// The default refuses, for a surface that cannot take spoken text.
+    fn dictate(&self) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this surface cannot take spoken text".to_owned(),
+        ))
     }
 
     /// Leave the frontend, as `/quit` does.

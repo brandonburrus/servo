@@ -24,7 +24,13 @@ pub struct BashArgs {
     /// Seconds. `None` means [`DEFAULT_TIMEOUT_S`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
+    /// The named shell to run in. `None` starts clean.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
 }
+
+/// The longest name a shell can have.
+const LONGEST_SHELL_NAME: usize = 32;
 
 impl BashArgs {
     #[must_use]
@@ -39,7 +45,26 @@ impl BashArgs {
             description,
             dir,
             timeout,
+            shell: None,
         }
+    }
+
+    /// The same call, in the shell called `shell`.
+    #[must_use]
+    pub fn with_shell(mut self, shell: Option<String>) -> Self {
+        self.shell = shell;
+        self
+    }
+
+    /// Whether `shell` is a name a shell can have, when there is one.
+    #[must_use]
+    pub fn has_valid_shell(&self) -> bool {
+        self.shell.as_ref().is_none_or(|name| {
+            (1..=LONGEST_SHELL_NAME).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+        })
     }
 }
 
@@ -112,13 +137,19 @@ const DIR_PARAM: &str = "Directory to run the command in. A path starting with /
 directory, and anything else is relative to the session cwd. It must exist and be a directory, or the command is \
 not run.";
 
+/// The `shell` parameter's guidance.
+const SHELL_PARAM: &str = "Name of a shell. Commands with the same name share a folder and exported variables. \
+Omit to start clean.";
+
 /// How the tool works. The system prompt states none of this: the tool definition
 /// is what the model reads when it decides how to call it.
 #[must_use]
 pub fn bash_tool_description() -> &'static str {
     "Run a bash command and return its combined stdout and stderr, then the exit code.\n\n\
 Each call is a fresh `bash -c` at the session cwd: nothing persists between calls, so chain dependent steps \
-with `&&`. Pass `dir` to run somewhere else. Commands run as the user who started servo. The process group is \
+with `&&`. Pass `dir` to run somewhere else. Only calls that share a `shell` name keep their folder and \
+exported variables, and never functions or aliases, such as the `deactivate` of a virtual environment. \
+Commands run as the user who started servo. The process group is \
 killed after `timeout` seconds. Output over the inline limit is truncated in the middle and the full text is \
 saved to a file whose path the truncation marker names; read that file with bash. A long job survives the call \
 if you detach it: `nohup CMD > LOG 2>&1 &`, then read LOG."
@@ -128,9 +159,6 @@ if you detach it: `nohup CMD > LOG 2>&1 &`, then read LOG."
 ///
 /// `description` is required because the person often reads it without the
 /// command, and it is recorded in `tool.started` for exactly that reason.
-///
-/// The first slice omits `session`: offering a field that always errors would
-/// mislead the model, and persistent shells arrive with the shell manager.
 #[must_use]
 pub fn bash_tool_schema() -> ToolDefinition {
     ToolDefinition {
@@ -156,6 +184,10 @@ pub fn bash_tool_schema() -> ToolDefinition {
                     "timeout": {
                         "type": "integer",
                         "description": format!("Seconds before the command is killed. Default {DEFAULT_TIMEOUT_S}.")
+                    },
+                    "shell": {
+                        "type": "string",
+                        "description": SHELL_PARAM
                     }
                 },
                 "required": ["command", "description"]

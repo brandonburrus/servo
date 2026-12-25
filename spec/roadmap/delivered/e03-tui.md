@@ -46,7 +46,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S406** — Toggle the newest expandable block with `Ctrl+O` and collapse with `Esc` without moving scroll.
   - [x] **S407** — Grow the prompt upward while keeping five transcript rows visible.
   - [x] **S408** — Set the title row’s branch glyph one cell from the path.
-- [x] **F25 — Interactive controls** (M1) ([slash commands](../../../plugins/tui/src/commands.rs), [frontend](../../../plugins/tui/src/frontend.rs))
+- [x] **F25 — Interactive controls** (M1) ([slash commands](../../../plugins/tui/src/commands.rs), [`/model`](../../../plugins/commands/src/model.rs), [frontend](../../../plugins/tui/src/frontend.rs))
   - [x] **S67** — Use Enter to send, Shift-Enter for newline, and alternate submit for inverse mode; paste bypasses slash routing.
   - [x] **S390** — Show running turns with the reply’s leading wedge settling into its filled disc.
   - [x] **S389** — Draw selection boxes with keys in the title, truncated metadata, numbered overflow, and shared navigation.
@@ -123,7 +123,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S614** — Answer `/reload` with one line, plus a warning for anything that leaves commands less confined than asked.
   - [x] **S615** — Make `http`, `https`, and `mailto` links in a reply clickable through OSC 8, keeping the address readable beside the text.
   - [x] **S616** — Draw `mermaid` fences as diagrams where every label survives, and as their source otherwise.
-- [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [menu](../../../plugins/tui/src/menu.rs))
+- [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [session commands](../../../plugins/commands/src/lib.rs), [menu](../../../plugins/tui/src/menu.rs))
   - [x] **S620** — Let a slash command offer completions for its arguments, listed under the prompt as command names are.
   - [x] **S621** — Open a session from words of its title with `/resume`, searching every worktree of the repository, and offer the picker when the match is unclear.
   - [x] **S622** — Complete `/help` with the commands and subcommands it can explain.
@@ -138,3 +138,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S763** — Take typing while a slash command runs, holding a line entered meanwhile, and cancel only a command that says it can be cancelled. ([command](../../../plugins/tui/src/frontend/command.rs), [boxes](../../../plugins/tui/src/app/modal.rs), [test](../../../plugins/tui/src/frontend/command/tests.rs))
   - [x] **S764** — Keep frames and keys going while a session is placed in a worktree or replaced, with the draft, the input history, and the held lines going to the new one. ([placing](../../../plugins/tui/src/frontend/placing.rs), [test](../../../plugins/tui/src/frontend/slow/late.rs))
   - [x] **S765** — Fail a test in CI when any action of the surface stops frames or typing, against a host whose calls never finish. ([test](../../../plugins/tui/src/frontend/slow/actions.rs))
+- [x] **F93 — Keybindings** (M12) (P2) ([keymap](../../../plugins/tui/src/keymap.rs), [loader and writer](../../../plugins/tui/src/keymap_file.rs), [vim editing](../../../plugins/tui/src/input/vim.rs), [screen](../../../plugins/tui/src/keybinds.rs), [docs](../../../docs/content/latest/reference/configuration/keybinds.mdx))
+  - [x] **S412** — `/keybinds [filter]` lists and lets the owner edit user keybinds, persisting changes to `~/.servo/keybinds.json` while keeping fixed keys safe. ([spec](../../tech/surfaces.md#tui-keymap))
+  - [x] **S299** — Load user keybinding overrides once at startup, validating conflicts and refreshing key hints live without stopping on bad files. ([spec](../../tech/surfaces.md#tui-keymap))
+  - [x] **S300** — Offer vim-style modal editing in the prompt field, and make the keys that scroll the transcript scroll every screen that scrolls. ([spec](../../tech/vim-editing.md), [scroll keys](../../tech/surfaces.md#scroll-keys), [test](../../../testing/e2e/tests/tui.rs))
+- [x] **F128 — Voice input** (M12) (P2) ([ADR-0055](../../adr/0055-local-voice-input.md), [spec](../../tech/voice.md))
+  - [x] **S533** — Choose the runtime by a trial that measures delay, memory, download size, accuracy on coding prompts, and the static Linux build.
+  - [x] **S189** — Transcribe voice into editable input without silently sending it, with a key that toggles or, by config, is held.
+  - [x] **S531** — Choose the model from `voice.language`: `en` by default, or a locale or `auto` for the multilingual model.
+  - [x] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.

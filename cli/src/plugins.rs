@@ -13,15 +13,16 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use serde_json::Map;
+use serde_json::{Map, Value};
 use servo_agent_core::{
     ConfigOverride, CorePlugin, LoadedConfig, PluginError, PluginSet, PluginSettings, Sources,
     admin,
 };
 use servo_agent_sdk::{
-    Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable, PromptAdornment,
-    PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus,
-    Registry, Result, SlashCommandEntry, StatusContribution,
+    Dictation, Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
+    PromptAdornment, PromptAdornmentSlot, RegisteredDictation, RegisteredPromptAdornment,
+    RegisteredSlashCommand, RegisteredStatus, Registry, Result, SlashCommandEntry,
+    StatusContribution,
 };
 
 use crate::args::Fail;
@@ -50,6 +51,48 @@ static EXTRA: OnceLock<Vec<Arc<dyn Plugin>>> = OnceLock::new();
 pub(crate) fn install(program: &str, plugins: Vec<Arc<dyn Plugin>>) {
     let _ = PROGRAM.set(program.to_owned());
     let _ = EXTRA.set(plugins);
+}
+
+/// What a `--simple` start keeps, beside the plugin of each provider: what the person's
+/// rules, keys, and limits are kept by, and what a stored session is read with.
+const SIMPLE: [&str; 7] = [
+    "core",
+    "tui",
+    "secrets",
+    "sandbox",
+    "budgeting",
+    "compaction",
+    "context",
+];
+
+/// What a surface says for as long as a `--simple` start lasts.
+pub(crate) const SIMPLE_NOTICE: &str =
+    "Simple start: skills, hooks, MCP servers, and instructions are off";
+
+/// The settings of a `--simple` start: every plugin off but those of [`SIMPLE`], the ones
+/// that register a provider, and those in `needed`, which another option uses.
+pub(crate) fn simple(needed: &[&str]) -> Vec<ConfigOverride> {
+    builtins()
+        .iter()
+        .filter_map(|plugin| {
+            let id = plugin.manifest().id.to_string();
+            let kept = SIMPLE.contains(&id.as_str())
+                || needed.contains(&id.as_str())
+                || registers_provider(plugin.as_ref(), &id);
+            (!kept).then(|| ConfigOverride {
+                key: vec![id, "disabled".to_owned()],
+                value: Value::Bool(true),
+            })
+        })
+        .collect()
+}
+
+/// Whether `plugin` registers a provider, asked with no settings, which need not be
+/// readable for what a simple start turns off.
+fn registers_provider(plugin: &dyn Plugin, id: &str) -> bool {
+    let mut registry = Registry::new(id);
+    block_on(plugin.register(&mut registry, &PluginConfig::new(Map::new()))).is_ok()
+        && !registry.into_contributions().providers().is_empty()
 }
 
 /// The binary's own name, which a plugin command cannot take.
@@ -95,7 +138,9 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         servo_agent_plugin_agents::plugin(),
         servo_agent_plugin_btw::plugin(),
     ];
+    plugins.extend(voice());
     plugins.extend(tui());
+    plugins.push(servo_agent_plugin_commands::plugin());
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
     plugins.push(servo_agent_plugin_context_files::plugin());
     plugins.push(servo_agent_plugin_skills::plugin());
@@ -116,6 +161,17 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         }
     }
     plugins
+}
+
+/// Voice input, when this build has the `voice` feature. The default build has it.
+#[cfg(feature = "voice")]
+fn voice() -> Vec<Arc<dyn Plugin>> {
+    vec![servo_agent_plugin_voice::plugin()]
+}
+
+#[cfg(not(feature = "voice"))]
+fn voice() -> Vec<Arc<dyn Plugin>> {
+    Vec::new()
 }
 
 /// The terminal frontend, when this build has the `tui` feature.
@@ -145,6 +201,8 @@ pub(crate) struct Surface {
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     /// Every live status the build's plugins registered, in load order.
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
+    /// The source of spoken text a plugin registered, when one did.
+    pub(crate) dictations: Vec<Arc<dyn Dictation>>,
 }
 
 /// The surface this build has under `id`, when it linked one.
@@ -164,6 +222,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
     let commands = commands(plugins);
     let prompt_adornments = adornments(plugins);
     let statuses = statuses(plugins);
+    let dictations = dictations(plugins);
     contributions
         .frontends()
         .iter()
@@ -175,6 +234,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
             commands,
             prompt_adornments,
             statuses,
+            dictations,
         })
 }
 
@@ -207,6 +267,17 @@ pub(crate) fn statuses(plugins: &PluginSet) -> Vec<Arc<dyn StatusContribution>> 
     registered
         .into_iter()
         .map(RegisteredStatus::into_item)
+        .collect()
+}
+
+/// The source of spoken text the loaded plugins registered, when one did.
+pub(crate) fn dictations(plugins: &PluginSet) -> Vec<Arc<dyn Dictation>> {
+    plugins
+        .contributions()
+        .dictations()
+        .iter()
+        .cloned()
+        .map(RegisteredDictation::into_item)
         .collect()
 }
 
@@ -251,6 +322,8 @@ struct Row {
     prompt_adornments: Vec<(String, PromptAdornmentSlot, i32)>,
     /// Status ids and owner priority, in registration order.
     statuses: Vec<(String, i32)>,
+    /// Ids of the sources of spoken text.
+    dictations: Vec<String>,
     /// Frontend ids.
     frontends: Vec<String>,
     /// Secret-store ids.
@@ -298,6 +371,7 @@ impl From<PluginListing> for Row {
                 .into_iter()
                 .map(|status| (status.id, status.priority))
                 .collect(),
+            dictations: contributions.dictations,
             frontends: contributions.frontends,
             secret_stores: contributions.secret_stores,
             redactors: contributions.redactors,
@@ -583,6 +657,7 @@ fn render_table(rows: &[Row]) -> String {
         "SLASH",
         "ADORNMENTS",
         "STATUSES",
+        "DICTATION",
         "FRONTENDS",
         "STORES",
         "REDACTORS",
@@ -627,6 +702,7 @@ fn render_table(rows: &[Row]) -> String {
                         .map(|(id, priority)| format!("{id}@{priority}"))
                         .collect::<Vec<_>>(),
                 ),
+                column(&row.dictations),
                 column(&row.frontends),
                 column(&row.secret_stores),
                 column(&row.redactors),
@@ -696,6 +772,7 @@ impl Row {
             "slash_commands": self.slash_commands,
             "prompt_adornments": prompt_adornments,
             "statuses": statuses,
+            "dictations": self.dictations,
             "frontends": self.frontends,
             "secret_stores": self.secret_stores,
             "redactors": self.redactors,

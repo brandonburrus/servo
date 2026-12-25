@@ -79,8 +79,35 @@ impl Context {
     }
 }
 
-/// Ask the person a yes-or-no question and answer what they typed.
-type Ask<'a> = &'a mut dyn FnMut(&str) -> io::Result<String>;
+/// The worktrees `rm` may take, by the last part of their path, each with its branch.
+pub(crate) fn removable(
+    verb: &Verb,
+    overrides: &[ConfigOverride],
+) -> Result<Vec<(String, String)>, Fail> {
+    let context = Context::load(verb, overrides)?;
+    let entries = context.entries()?;
+    Ok(entries
+        .iter()
+        .filter(|entry| context.ours(entry))
+        .filter_map(|entry| {
+            let name = entry.path.file_name()?.to_str()?.to_owned();
+            Some((name, entry.branch.clone().unwrap_or_default()))
+        })
+        .collect())
+}
+
+/// Ask the person a question and answer what they typed.
+pub(crate) type Ask<'a> = &'a mut dyn FnMut(&str) -> io::Result<String>;
+
+/// Ask on standard output, and read a line from standard input.
+pub(crate) fn on_terminal(question: &str) -> io::Result<String> {
+    let mut out = io::stdout().lock();
+    write!(out, "{question}")?;
+    out.flush()?;
+    let mut answer = String::new();
+    io::stdin().lock().read_line(&mut answer)?;
+    Ok(answer)
+}
 
 pub(crate) fn run(
     args: WorktreeArgs,
@@ -92,14 +119,7 @@ pub(crate) fn run(
     match args {
         WorktreeArgs::Ls { json } => ls(&context, json, &mut out),
         WorktreeArgs::Rm { name, yes } => {
-            let mut on_terminal = |question: &str| {
-                let mut out = io::stdout().lock();
-                write!(out, "{question}")?;
-                out.flush()?;
-                let mut answer = String::new();
-                io::stdin().lock().read_line(&mut answer)?;
-                Ok(answer)
-            };
+            let mut on_terminal = on_terminal;
             let ask: Option<Ask<'_>> = match io::stdin().is_terminal() {
                 true => Some(&mut on_terminal),
                 false => None,
@@ -224,8 +244,8 @@ fn chosen<'a>(
 
 /// A removal Servo will not do: the two lines, and exit `1`.
 fn refuse(problem: &str, hint: &str) -> Result<u8, Fail> {
-    eprintln!("{}", style::error(problem));
-    eprintln!("{}", style::hint(hint));
+    style::say(style::error(problem));
+    style::say(style::hint(hint));
     Ok(1)
 }
 

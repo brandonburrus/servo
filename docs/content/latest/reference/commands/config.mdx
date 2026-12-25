@@ -7,14 +7,15 @@ order: 50
 `servo config` reads and writes your user config file: `~/.servo/config.json`,
 or the path in `SERVO_CONFIG` (`SERVO_HOME` moves `~/.servo`). It validates the
 whole file before every write and says when a running `servo` picks the change
-up. It never reads or writes a project `.servo.json`, and it does not show
-values that come from the environment or from `-c`.
+up. It never writes a project `.servo.json`, and it reads one only with
+[`--resolved`](#values-in-force---resolved), which shows the values in force and
+what sets each one.
 
 ## Synopsis
 
 ```text
-servo config [ls] [--json]
-servo config get <key>
+servo config [ls] [--resolved] [--json]
+servo config get [--resolved] <key>
 servo config set <key> <value>
 servo config unset <key>
 servo config edit
@@ -31,6 +32,7 @@ servo config set theme dark-high-contrast
 servo config set bash.env_strip '["AWS_PROFILE","GH_TOKEN"]'
 servo config set 'permissions.commands."git push"' ask
 servo config get tui.bash_verbosity
+servo config ls --resolved
 servo config unset tui.bash_verbosity
 EDITOR="code --wait" servo config edit
 servo -c tui.bash_verbosity=output run "explain the failing test"
@@ -81,6 +83,60 @@ Hint: use one of: tui.bash_verbosity, tui.transcript_verbosity, tui.disabled, tu
 
 A first segment that is neither a core key nor an installed plugin id exits 2
 with a hint listing the plugins this build has.
+
+## Values in force: `--resolved`
+
+`servo config ls --resolved` lists every key that any layer sets in the folder
+you are in, with the value in force and its source:
+
+```text
+KEY                   SOURCE                                   VALUE
+bash.max_timeout_s    /work/app/.servo.json                    300
+mcp.servers.docs.url  /work/app/.servo.json (waits for trust)  "https://docs.example.com/mcp"
+model.default         $SERVO_MODEL                             "openai/gpt-5"
+tui.bash_verbosity    -c                                       "output"
+```
+
+A source is a file's path, an environment variable written as `$NAME`, or `-c`.
+The layers and their order are in
+[Layers and precedence](/reference/configuration/config-json/#layers-and-precedence).
+Defaults are not listed. Values are printed as the files hold them.
+
+What an untrusted project sets behind the
+[trust gate](/docs/customize/configuration-and-trust/#trust-a-project) is listed
+as `(waits for trust)`, with a hint on stderr to run `servo trust grant`. It is
+not in force.
+
+`--json` adds two fields to each object:
+
+```json
+{"key":"tui.bash_verbosity","source":"-c","value":"output","waits_for_trust":false}
+```
+
+`servo config get --resolved <key>` prints the value in force alone on stdout,
+and what set it on stderr. It exits 1 when no layer in force sets the key:
+
+```sh
+$ servo config get --resolved bash.max_timeout_s
+300
+Set by /work/app/.servo.json
+```
+
+Both forms take `-c` before `config`, so you can see what an override does:
+
+```sh
+servo -c tui.bash_verbosity=output config ls --resolved
+```
+
+Some keys are not decided by the nearest layer alone:
+
+- A permission entry shows the strictest value that any layer gives it.
+- An MCP server is listed whole from the file nearest the folder.
+- Hook handlers from every file run, so each file's handlers have their own row.
+- A list a project can only add to, such as `sandbox.read_deny`, shows the whole
+  list with the last file that added to it as the source.
+- `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply to the provider of the default
+  model, and are listed only when that provider can be found.
 
 ## `servo config set <key> <value>`
 
@@ -232,9 +288,11 @@ servo -c model.default=openai/gpt-5-mini
 - It takes the same key and value syntax as `servo config set`, split at the
   first `=` that is not inside a quoted or bracketed segment. It is repeatable;
   overrides apply in the order given.
-- It applies to every config read in that process, including child sessions it
+- It applies to every config read in that session, including child sessions it
   runs in-process and `/reload`. It is never written to a file, and the commands
   a session runs do not inherit it.
+- It counts from the start of a session. When `servo -c ... -r` joins one that is running, it
+  changes nothing there, and a warning says so.
 - It sits above the environment and below the dedicated flags (`-m`/`--model`,
   `--bash-verbosity`, `--effort` /`--thinking`, `--approve`, `--permissions`). A `-c` of a key
   beats the environment variable for that key: `-c model.default=...` beats
@@ -251,17 +309,18 @@ servo -c model.default=openai/gpt-5-mini
   Hint: use one of: description, command, output
   ```
 
-- `servo -c ... config ...` and `servo -c ... plugin enable|disable` are refused
-  with `-c does not apply to servo config or servo plugin enable|disable`: they
-  read and write only the file, and a write is checked against what the next
-  plain `servo` would load, which an override would change.
+- `servo -c ... config ...` without `--resolved`,
+  `servo -c ... mcp add|add-json|rm|enable|disable`, and
+  `servo -c ... plugin enable|disable` are refused with `-c does not apply to`
+  and their names. They read and write only the file, and a write is checked
+  against what the next plain `servo` would load, which an override would change.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | Success, including `unset` of a key the file does not set and an `edit` with no changes. |
-| `1` | `get` of a key the file does not set; nothing is printed. |
+| `1` | `get` of a key the file does not set, or with `--resolved` a key no layer in force sets; stdout is empty. |
 | `2` | A usage error, a key this build does not read, a refused value or plugin toggle, a missing or failed editor, a refused edit, or a refusal under `SERVO_BASH`. |
 
 Errors print the standard `Error:` and `Hint:` pair.

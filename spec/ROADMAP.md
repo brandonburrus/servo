@@ -86,10 +86,10 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M6 | Budgets and diagnostics | delivered | none |
 | M7 | Subagents | delivered | none |
 | M8 | Permissions | delivered | none |
-| M9 | Detached sessions | open | `F136`, `F139`, `F154` |
+| M9 | Detached sessions | open | `F139`, `F154` |
 | M10 | Agent visibility | open | `F125` |
 | M11 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
-| M12 | Session management | open | `F8`, `F23`, `F26`, `F34`, `F93`, `F128`, `F135` |
+| M12 | Session management | open | `F8`, `F23`, `F26`, `F135` |
 | M13 | Hardening and release | open | `F61`, `F62`, `F64`, `F75`, `F76`, `F129` |
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
 | M15 | Automations | open | `F100` |
@@ -108,7 +108,6 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
-| [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38`, `F91`, `F154` |
 | [F139](roadmap/open/e03-tui.md) | Sessions screen | P1 | M9 | `F136` |
 | [F154](roadmap/open/e03-tui.md) | Notifications | P1 | M9 | `F54` |
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54`, `F136` |
@@ -122,12 +121,7 @@ Every open feature, by priority, with deferred ones last:
 | [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M12 | `F7`, `F101` |
 | [F23](roadmap/open/e02-cli.md) | Session library | P2 | M12 | `F19`, `F37`, `F139` |
 | [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P2 | M12 |  |
-| [F34](roadmap/open/e04-execution.md) | Named shells | P2 | M12 | `F31` |
-| [F93](roadmap/open/e03-tui.md) | Keybindings | P2 | M12 |  |
-| [F128](roadmap/open/e03-tui.md) | Voice input | P2 | M12 |  |
 | [F135](roadmap/open/e02-cli.md) | Storage and memory limits | P2 | M12 |  |
-| [F170](roadmap/open/e02-cli.md) | Administration from the shell | P2 | M12 |  |
-| [F172](roadmap/open/e02-cli.md) | Further start options | P2 | M12 | `F169` |
 | [F61](roadmap/open/e06-evals.md) | Acceptance and transport coverage | P2 | M13 |  |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F64](roadmap/open/e06-evals.md) | Performance evidence | P2 | M13 |  |
@@ -137,9 +131,9 @@ Every open feature, by priority, with deferred ones last:
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
 | [F155](roadmap/open/e03-tui.md) | Configurable title and status rows | P3 | M12 |  |
-| [F171](roadmap/open/e02-cli.md) | Shell completions | P3 | M12 | `F169`, `F170` |
 | [F174](roadmap/open/e02-cli.md) | Hooks outside a session | P3 | M12 | `F170` |
 | [F173](roadmap/open/e10-release.md) | Uninstall | P3 | M13 | `F76` |
+| [F177](roadmap/open/e05-plugins.md) | Trust covers whole skills | P3 | M13 | `F37`, `F49` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F66` |
 | [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46`, `F66` |
@@ -163,11 +157,13 @@ Every open feature, by priority, with deferred ones last:
 | [F83](roadmap/open/e11-sdk.md) | TypeScript SDK | P3 | M19 | `F82` |
 | [F85](roadmap/open/e05-plugins.md) | External plugin session operations | P3 | M19 | `F53` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
-| [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36` |
+| [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M20 | `F58` |
 | [F95](roadmap/open/e05-plugins.md) | GitHub issue and PR mentions | P3 | M20 | `F45`, `F59` |
 | [F131](roadmap/open/e05-plugins.md) | Cross-session memory (proposed) | P4 | M19 |  |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
+| [F175](roadmap/open/e05-plugins.md) | Goals (proposed) | P4 | M20 |  |
+| [F176](roadmap/open/e05-plugins.md) | Loops (proposed) | P4 | M20 |  |
 | [F39](roadmap/open/e04-execution.md) | Linux containment | P5 | M21 | `F31`, `S129` |
 | [F40](roadmap/open/e04-execution.md) | Container execution | P5 | M21 | `F31`, `S129` |
 | [F41](roadmap/open/e04-execution.md) | Native Windows runtime | P5 | M21 |  |
@@ -186,11 +182,11 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [25](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [10](roadmap/open/e02-cli.md) | [14](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [10](roadmap/open/e03-tui.md) | [17](roadmap/delivered/e03-tui.md) |
-| E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [7](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
+| E1 | Core Agent Harness | [8](roadmap/open/e01-core.md) | [26](roadmap/delivered/e01-core.md) |
+| E2 | CLI | [7](roadmap/open/e02-cli.md) | [17](roadmap/delivered/e02-cli.md) |
+| E3 | TUI | [8](roadmap/open/e03-tui.md) | [19](roadmap/delivered/e03-tui.md) |
+| E4 | Execution Engine | [7](roadmap/open/e04-execution.md) | [8](roadmap/delivered/e04-execution.md) |
+| E5 | Plugin Runtime | [12](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
@@ -242,14 +238,8 @@ decision before it becomes a feature.
   own for GitHub's Marketplace. The owner wants the last one later.
 - **Feedback upload.** Not scheduled. `F90` covers
   diagnostics only.
-- **Standing goals.** A `/goal`-style objective that keeps working across turns
-  is deferred. It needs the same execution model as self-waking loops, and a
-  long-lived objective is not yet distinguishable from an automation (`F100`).
 - **Webhooks for automations.** Parked. Schedules and checks (`F100`) cover most of it without anything that listens for a
   call from outside. A tunnel of the owner's own is the likely form.
-- **Self-waking loops.** A `/loop`-style command that re-runs a prompt on a timer
-  from inside a turn is deferred. `F100` is the current answer for scheduled
-  work; revisit only after its ADR settles the execution model.
 - **Sibling-agent messaging.** Agents talking to each other outside a
   parent/child edge is deferred. `F54` deliberately stays one-directional.
 - **Telling the model its remaining budget.** A reminder in the transcript or on a

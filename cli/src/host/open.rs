@@ -1,0 +1,477 @@
+//! Finding the host of a session, or starting one.
+
+use std::path::{Path, PathBuf};
+use std::pin::pin;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use servo_agent_core::connection::{Client, Connected, RemoteSession};
+use servo_agent_core::host::{HostFiles, HostRecord, HostState};
+use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, SessionStore, StoreError};
+use servo_agent_sdk::protocol::connection::{ClientKind, Hello, SurfaceEnv};
+use servo_agent_sdk::{
+    Error, PermissionMode, ReasoningEffort, Result, SessionDriver as _, SessionId, SessionRef as _,
+    Warning, WorktreeChoice,
+};
+use tokio::process::Command;
+use tokio::sync::OnceCell;
+use tokio::time::timeout;
+
+use super::start::{Asked, Launched, Start, launch};
+use super::{NAME, Runs, blocking};
+use crate::args::Fail;
+use crate::manager::failed;
+use crate::version::VERSION as SERVO_VERSION;
+use crate::{servo_paths, sessions};
+
+/// How long a host may take to be ready, and how long a session that another process has is
+/// waited for.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long a host may take that makes a worktree first, which git needs its time for: the
+/// worktree plugin gives up on one of its commands after a minute.
+const PATIENCE_WITH_GIT: Duration = Duration::from_secs(3 * 60);
+
+/// How long a session that runs may take over what it is told, before it is asked whether it
+/// is at work.
+const MOMENT: Duration = Duration::from_secs(1);
+
+/// What to do about a process that was found where a session's own should be. Its number is in
+/// what went wrong.
+pub(crate) const CHECK_IT: &str =
+    "ps -p with its number shows what a process is; end it yourself if it is Servo's";
+
+/// How long to wait before a session that another process has is looked at again.
+const NEXT_LOOK: Duration = Duration::from_millis(50);
+
+/// The hosts of one Servo home.
+pub(crate) struct Hosts {
+    home: PathBuf,
+    /// What connects to them.
+    client: ClientKind,
+    /// The program a host is started from, by way of a copy that no update changes.
+    program: PathBuf,
+    runs: OnceCell<Runs>,
+    patience: Duration,
+}
+
+/// A session that was reached, with what there is to say of how it was opened.
+#[derive(Debug)]
+pub(crate) struct Reached {
+    pub(crate) session: Arc<RemoteSession>,
+    pub(crate) warnings: Vec<Warning>,
+    pub(crate) notes: Vec<String>,
+}
+
+/// A run that goes on in its host, with what there is to say of how its session was opened.
+#[derive(Debug)]
+pub(crate) struct Begun {
+    pub(crate) session: SessionId,
+    pub(crate) warnings: Vec<Warning>,
+    pub(crate) notes: Vec<String>,
+}
+
+impl Hosts {
+    pub(super) fn new(home: PathBuf, program: PathBuf) -> Self {
+        Self {
+            home,
+            client: ClientKind::Surface,
+            program,
+            runs: OnceCell::new(),
+            patience: PATIENCE,
+        }
+    }
+
+    /// These hosts for a client that is a `client`.
+    pub(super) fn of(self, client: ClientKind) -> Self {
+        Self { client, ..self }
+    }
+
+    /// Open the stored session `id` as it was left, for somebody who only has something to
+    /// tell it.
+    pub(crate) async fn open_stored(
+        &self,
+        id: SessionId,
+        overrides: Vec<ConfigOverride>,
+        project: ProjectConfigPolicy,
+    ) -> Result<Reached> {
+        let session = Asked::Stored { id, model: None };
+        let start = Start::plain(session, overrides.into(), project);
+        self.open(&start, true).await
+    }
+
+    /// The session `id` in the host it has, or nothing when no process has it. None is
+    /// started for it, and one that is ending is waited for: its hooks can take minutes.
+    pub(crate) async fn running(&self, id: &SessionId) -> Result<Option<Arc<RemoteSession>>> {
+        let mut give_up = None;
+        loop {
+            let mut unreached = None;
+            match self.record(id).await? {
+                Some(host) if host.state == HostState::Ending => give_up = None,
+                Some(host) => match self.reach(id, &host.socket, host.pid).await? {
+                    Ok(session) => return Ok(Some(session)),
+                    Err(error) => unreached = Some(error),
+                },
+                None if self.holder(id).await?.is_none() => return Ok(None),
+                None => {}
+            }
+            // As for one that is opened: its host starts or ends right now, or it is in a
+            // process that is no host.
+            let give_up = give_up.get_or_insert_with(|| Instant::now() + self.patience);
+            if Instant::now() >= *give_up {
+                return Err(match unreached {
+                    Some(error) => error,
+                    None => self.held(id).await?,
+                });
+            }
+            tokio::time::sleep(NEXT_LOOK).await;
+        }
+    }
+
+    /// Open the session `start` asks for: in the host it has, or else in a new one.
+    ///
+    /// `first` is whether the command line asked for this one. How a session asks before it
+    /// runs a command was chosen in it, so one that runs keeps that when a terminal goes to
+    /// it later.
+    pub(super) async fn open(&self, start: &Start, first: bool) -> Result<Reached> {
+        let Asked::Stored { id, model } = &start.session else {
+            return self.launch(start).await?.map_err(|lost| {
+                let taken = || "the new session is in use by another process".to_owned();
+                lost.unwrap_or_else(|| Error::Other(taken()))
+            });
+        };
+        let mut give_up = None;
+        let (mut looked, mut started) = (false, false);
+        loop {
+            let mut unreached = None;
+            if let Some(host) = self.host_of(id).await? {
+                match self.join(&host, model.as_deref(), start, first).await? {
+                    Ok(joined) => return Ok(joined),
+                    Err(error) => unreached = Some(error),
+                }
+            } else if !looked || self.holder(id).await?.is_none() {
+                // Whether another process has the session is found out by the host. To test
+                // it here first could refuse the session to one that is just starting.
+                match self.launch(start).await? {
+                    Ok(opened) => return Ok(opened),
+                    // Somebody ended it at once. One that ends each time does so by itself.
+                    Err(Some(error)) if started => return Err(error),
+                    Err(lost) => (started, unreached) = (lost.is_some(), lost),
+                }
+            }
+            // Its host starts or ends right now, or it is in a process that is no host. That is
+            // known from here on, and to find out can have taken longer than it is waited for.
+            let give_up = give_up.get_or_insert_with(|| Instant::now() + self.patience);
+            if Instant::now() >= *give_up {
+                return Err(match unreached {
+                    Some(error) => error,
+                    None => self.held(id).await?,
+                });
+            }
+            looked = true;
+            tokio::time::sleep(NEXT_LOOK).await;
+        }
+    }
+
+    /// Join the session `id` in the host that has it, and change nothing in it.
+    pub(super) async fn join_as_is(&self, id: &SessionId) -> Result<Arc<RemoteSession>> {
+        match self.host_of(id).await? {
+            Some(host) => self.reach(id, &host.socket, host.pid).await?,
+            None => Err(Error::Other(format!("session {id} is over already"))),
+        }
+    }
+
+    /// Start a host for the run that `start` has, and leave it to itself once it has the
+    /// task. There is none when another process has the session.
+    ///
+    /// The start can wait for its owner at the keychain, so it has as long as it takes.
+    pub(crate) async fn begin(&self, start: &Start) -> std::result::Result<Option<Begun>, Fail> {
+        match self.start(start, Duration::MAX).await? {
+            Launched::Locked => Ok(None),
+            Launched::Ready(starting, ready) => {
+                starting.let_go();
+                Ok(Some(Begun {
+                    session: ready.session,
+                    warnings: ready.warnings,
+                    notes: ready.notes,
+                }))
+            }
+        }
+    }
+
+    /// Start a host and connect to it.
+    ///
+    /// The inner error is nothing when another process has the session, and otherwise of a
+    /// host that ended as soon as it had started.
+    async fn launch(&self, start: &Start) -> Result<std::result::Result<Reached, Option<Error>>> {
+        match self.start(start, patience(start)).await.map_err(failed)? {
+            Launched::Locked => Ok(Err(None)),
+            Launched::Ready(starting, ready) => {
+                let pid = starting.pid();
+                let reached = self.reach(&ready.session, &ready.socket, pid).await?;
+                let session = match reached {
+                    Ok(session) => session,
+                    Err(error) => return Ok(Err(Some(error))),
+                };
+                starting.let_go();
+                Ok(Ok(Reached {
+                    session,
+                    warnings: ready.warnings,
+                    notes: ready.notes,
+                }))
+            }
+        }
+    }
+
+    /// Start a host, and wait up to `limit` for what it answers.
+    async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
+        let what = "the program of the session's process could not be prepared";
+        let runs = || Runs::from(&self.home, self.program.clone(), what);
+        let mut host = Command::new(&self.runs.get_or_try_init(runs).await?.program);
+        host.arg0(NAME);
+        // It moves to the folder of its session, and these must not move with it.
+        for (name, path) in servo_paths::relative(|name| std::env::var_os(name)) {
+            let path = std::path::absolute(path)
+                .map_err(|error| Fail::new(error.to_string(), super::start::HINT))?;
+            host.env(name, path);
+        }
+        launch(host, start, limit).await
+    }
+
+    /// Join the session of `host`, and tell it what `start` has for a session that runs.
+    ///
+    /// The inner error is of a host that has ended meanwhile, and the outer one is there to
+    /// stay.
+    async fn join(
+        &self,
+        host: &HostRecord,
+        model: Option<&str>,
+        start: &Start,
+        first: bool,
+    ) -> Result<Result<Reached>> {
+        let id = &host.session;
+        if let Some(flag) = whole(start).filter(|_| first) {
+            return Err(failed(Fail::new(
+                format!("session {id} runs already, so {flag} cannot be put on it"),
+                format!("end it with servo session stop {id}, then resume it with {flag}"),
+            )));
+        }
+        let session = match self.reach(id, &host.socket, host.pid).await? {
+            Ok(session) => session,
+            Err(error) => return Ok(Err(error)),
+        };
+        let mut warnings = Vec::new();
+        if !start.given.overrides.is_empty() {
+            let flag = if start.given.simple { "--simple" } else { "-c" };
+            warnings.push(Warning::new(
+                format!("this session runs already, so {flag} changes nothing in it"),
+                format!("end it with servo session stop {id}, then resume it with {flag}"),
+            ));
+        }
+        let effort = start.effort.as_ref();
+        // What is only changed between two turns.
+        let late = [model.map(|_| "-m"), effort.map(|_| "--effort")];
+        let late: Vec<&str> = late.into_iter().flatten().collect();
+        let mut told = pin!(tell(&session, start.permissions, model, effort));
+        let give_up = Instant::now() + PATIENCE;
+        loop {
+            match timeout(MOMENT, &mut told).await {
+                Ok(Ok(())) => break,
+                Ok(Err(error)) => {
+                    // What ended took its file away before it refused this. One that was
+                    // killed is gone in a moment.
+                    if self.runs(host).await? {
+                        tokio::time::sleep(NEXT_LOOK).await;
+                    }
+                    if !self.runs(host).await? {
+                        return Ok(Err(error));
+                    }
+                    unshown(&session).await;
+                    return Err(error);
+                }
+                Err(_) if !late.is_empty() && session.activity().busy => {
+                    warnings.push(Warning::new(
+                        format!(
+                            "this session is at work, and takes {} once that is done",
+                            late.join(" and ")
+                        ),
+                        "interrupt it to have the change at once",
+                    ));
+                    break;
+                }
+                Err(_) if Instant::now() >= give_up => {
+                    unshown(&session).await;
+                    return Err(silent(id, host.pid));
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(Ok(Reached {
+            session: Arc::clone(&session),
+            warnings,
+            notes: Vec::new(),
+        }))
+    }
+
+    /// Connect to the host of `id`: the process `pid`, which says that it listens at
+    /// `socket`. The errors are as for [`Self::join`].
+    async fn reach(
+        &self,
+        id: &SessionId,
+        socket: &Path,
+        pid: u32,
+    ) -> Result<Result<Arc<RemoteSession>>> {
+        let stream = match Client::dial(&self.home, socket, pid).await {
+            Ok(stream) => stream,
+            Err(Error::Invalid(why)) => {
+                return Err(failed(Fail::new(
+                    format!("session {id} runs, but is not connected to: {why}"),
+                    CHECK_IT,
+                )));
+            }
+            Err(error) => return Ok(Err(error)),
+        };
+        // Only a person's screen has something to lend.
+        let env = (self.client == ClientKind::Surface)
+            .then(|| SurfaceEnv::of(|name| std::env::var(name).ok()));
+        let hello = Hello::new(self.client, SERVO_VERSION).with_env(env);
+        let joining = async {
+            let connected = Client::over(stream, hello).await?;
+            let other = matches!(connected, Connected::Incompatible { .. });
+            let joined = RemoteSession::join(connected).await;
+            Ok((other, joined))
+        };
+        match timeout(PATIENCE, joining).await {
+            Ok(Ok((true, Err(error)))) => Err(failed(Fail::new(
+                error.message(),
+                format!("resume it with that version, or end it with servo session stop {id}"),
+            ))),
+            Ok(Ok((_, joined))) => Ok(joined),
+            Err(_) | Ok(Err(Error::Timeout(_))) => Err(silent(id, pid)),
+            Ok(Err(error)) => Ok(Err(error)),
+        }
+    }
+
+    /// Whether `host` still has its session, and is not about to let it go.
+    async fn runs(&self, host: &HostRecord) -> Result<bool> {
+        let now = self.host_of(&host.session).await?;
+        Ok(now.is_some_and(|now| now.socket == host.socket))
+    }
+
+    /// Every host that runs, unless that cannot be read.
+    pub(super) async fn all(&self) -> Option<Vec<HostRecord>> {
+        let files = HostFiles::new(&self.home);
+        let found = tokio::task::spawn_blocking(move || files.list()).await;
+        Some(found.ok()?.ok()?.hosts)
+    }
+
+    /// The host of `id`, unless it has none or that one is ending.
+    pub(super) async fn host_of(&self, id: &SessionId) -> Result<Option<HostRecord>> {
+        let host = self.record(id).await?;
+        Ok(host.filter(|host| host.state != HostState::Ending))
+    }
+
+    /// What the host of `id` says of itself, if it has one.
+    async fn record(&self, id: &SessionId) -> Result<Option<HostRecord>> {
+        let (files, id) = (HostFiles::new(&self.home), id.clone());
+        let found = move || files.find(&id);
+        let found = blocking("the session's process could not be looked for", found).await;
+        found.map_err(failed)
+    }
+
+    /// The process that has the session `id`.
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
+        let (store, id) = (SessionStore::new(&self.home), id.clone());
+        let holder = move || match store.holder(&id) {
+            Err(StoreError::NotFound(_)) => Ok(None),
+            holder => holder,
+        };
+        blocking("the session could not be looked for", holder)
+            .await
+            .map_err(failed)
+    }
+
+    /// Why the session `id` cannot be opened while another process has it.
+    async fn held(&self, id: &SessionId) -> Result<Error> {
+        let pid = self.holder(id).await?;
+        let locked = StoreError::SessionLocked {
+            id: id.clone(),
+            pid,
+        };
+        Ok(Error::Locked(sessions::fail(locked).message().to_owned()))
+    }
+}
+
+/// Tell a session that runs what the command line has for it.
+///
+/// All of it is sent at once. A session that is at work changes its model and its effort
+/// only after that, and dropping this then takes neither back.
+async fn tell(
+    session: &RemoteSession,
+    mode: Option<PermissionMode>,
+    model: Option<&str>,
+    effort: Option<&ReasoningEffort>,
+) -> Result<()> {
+    let mode = async {
+        match mode {
+            Some(mode) => session.set_permission_mode(mode).await,
+            None => Ok(()),
+        }
+    };
+    let model = async {
+        match model {
+            Some(model) => session.set_model(model).await.map(drop),
+            None => Ok(()),
+        }
+    };
+    let effort = async {
+        match effort {
+            Some(effort) => session.set_reasoning(Some(effort.as_str())).await.map(drop),
+            None => Ok(()),
+        }
+    };
+    tokio::try_join!(mode, model, effort).map(drop)
+}
+
+/// What to say of the session `id` when its process `pid` does not answer.
+fn silent(id: &SessionId, pid: u32) -> Error {
+    failed(Fail::new(
+        format!("session {id} runs, but its process {pid} does not answer"),
+        format!("end it with servo session stop {id}, then resume it"),
+    ))
+}
+
+/// How long the host that `start` is for may take to be ready.
+fn patience(start: &Start) -> Duration {
+    match &start.session {
+        Asked::New {
+            worktree: WorktreeChoice::New(_),
+            ..
+        } => PATIENCE_WITH_GIT,
+        // The definition can ask for a worktree as well.
+        Asked::New { .. } if start.agent.is_some() => PATIENCE_WITH_GIT,
+        _ => PATIENCE,
+    }
+}
+
+/// What `start` asks of a whole session that only a new process can give it: a session that
+/// runs would go on without it while the person takes it to be in force.
+fn whole(start: &Start) -> Option<&'static str> {
+    let asked = [
+        (start.read_only, "--read-only"),
+        (start.agent.is_some(), "--agent"),
+        (start.given.simple, "--simple"),
+    ];
+    asked
+        .into_iter()
+        .find_map(|(asked, flag)| asked.then_some(flag))
+}
+
+/// Take leave of a session that is not going to be shown. A connection that only ends is a
+/// terminal that was lost, for which a session may have to end.
+async fn unshown(session: &RemoteSession) {
+    let _ = timeout(MOMENT, session.leave()).await;
+}
+
+#[cfg(test)]
+mod tests;

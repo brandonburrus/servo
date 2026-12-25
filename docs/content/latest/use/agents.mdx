@@ -103,6 +103,10 @@ fails. Where no sandbox can, such as on Linux, Servo refuses to start the agent.
 To start it anyway, set `agents.allow_unenforced_read_only` to `true` in your own
 config. The agent is then asked not to write, and nothing stops it if it does.
 
+To hold your own session to the same rule, start it with `servo --read-only`. It stays
+that way when you resume it. Where no sandbox can enforce it, Servo starts it all the
+same and warns you.
+
 A read-only agent cannot have a worktree. It can use a tool from an
 [MCP server](/docs/customize/mcp/) when the server marks that tool as read-only. Many
 servers mark nothing. If you know that a tool only reads, name the server and the tool
@@ -169,9 +173,9 @@ Two settings control how many agents there can be:
 | The model never uses agents | The model decides when an agent is worth starting. Ask for agents in your prompt. |
 | An agent ends with a question | Agents ask you only for permission while they work. Answer in a message to the agent, and it goes on. |
 | The status row says an agent needs permission | The agent waits for your answer before it runs a command. Press `Ctrl+Y` to see it. See [When an agent asks](/docs/use/sandbox-and-permissions/#when-an-agent-asks). |
-| An agent was refused a command | You refused it, an entry denies it, or the agent runs under `servo run`, where nobody can answer. See [What agents may run](/docs/use/sandbox-and-permissions/#what-agents-may-run). |
+| An agent was refused a command | You refused it, an entry denies it, or the agent runs under `servo run` without `--detach`, where nobody can answer. See [What agents may run](/docs/use/sandbox-and-permissions/#what-agents-may-run). |
 | A server an agent started is gone | Whatever an agent leaves running stops when the agent ends. Ask for the server in your own session. |
-| An agent is `interrupted` | Servo exited while the agent was working. Agents do not start again by themselves when you [resume](/docs/use/sessions/) the session. Send the agent a message to go on. |
+| An agent is `interrupted` | The session ended while the agent was working, for example because the computer restarted. Agents do not start again by themselves when you open the session. Send the agent a message to go on. |
 
 ## Recap
 

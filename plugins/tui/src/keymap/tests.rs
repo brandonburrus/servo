@@ -176,7 +176,7 @@ fn a_key_with_extra_modifiers_is_the_nearest_key_it_holds() {
         "a character keeps its Ctrl and loses what is extra"
     );
     assert_eq!(focus(KeyCode::Char('c'), alt), None, "Alt+C is not Ctrl+C");
-    assert_eq!(focus(KeyCode::Char('x'), ctrl), None, "Ctrl+X is not X");
+    assert_eq!(focus(KeyCode::Char('g'), ctrl), None, "Ctrl+G is not G");
 }
 
 #[test]

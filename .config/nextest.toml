@@ -23,5 +23,5 @@ filter = 'package(servo-agent-e2e)'
 retries = 2
 
 [[profile.default.overrides]]
-filter = 'binary_id(servo-agent-e2e::tui)'
+filter = 'binary_id(servo-agent-e2e::tui) | binary_id(servo-agent-e2e::hosts)'
 test-group = 'pty'

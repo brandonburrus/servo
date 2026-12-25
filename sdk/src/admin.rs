@@ -117,6 +117,8 @@ pub struct PluginContributionsListing {
     pub prompt_adornments: Vec<PluginAdornmentListing>,
     /// Live statuses with their id and priority.
     pub statuses: Vec<PluginStatusListing>,
+    /// Ids of the sources of spoken text.
+    pub dictations: Vec<String>,
     /// Secret-store ids.
     pub secret_stores: Vec<String>,
     /// Redactor ids.
@@ -140,6 +142,7 @@ impl PluginContributionsListing {
         with_slash_commands => slash_commands: Vec<String>,
         with_prompt_adornments => prompt_adornments: Vec<PluginAdornmentListing>,
         with_statuses => statuses: Vec<PluginStatusListing>,
+        with_dictations => dictations: Vec<String>,
         with_secret_stores => secret_stores: Vec<String>,
         with_redactors => redactors: Vec<String>,
         with_executors => executors: Vec<String>,

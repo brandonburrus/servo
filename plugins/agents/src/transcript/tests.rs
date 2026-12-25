@@ -83,6 +83,23 @@ fn it_reads_as_what_was_said_run_and_started() {
     );
 }
 
+/// An agent that was started from a copy of the conversation has it. A model may read this,
+/// so the lines around it stay.
+#[test]
+fn text_from_elsewhere_is_not_the_users() {
+    let text = |text: &str| json!({"type": "text", "text": text});
+    let event = event(
+        1,
+        json!({"type": "outside.message", "msg_id": "m1", "from": "acme/app#7", "content": [
+            text("[t begins]\n"), text("it crashes"), text("\n[t ends]"),
+        ]}),
+    );
+    assert_eq!(
+        whole(&[event]),
+        "from acme/app#7: [t begins]\nit crashes\n[t ends]\n"
+    );
+}
+
 #[test]
 fn a_command_with_no_result_yet_is_shown_as_one() {
     let events = [reply(1, "", &[("c1", "sleep 60")]), queued(2, "1", "wait")];

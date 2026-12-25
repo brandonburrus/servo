@@ -9,12 +9,22 @@ fn palette() -> &'static Palette {
     ONCE.get_or_init(|| Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false))
 }
 
+/// Press `code`, and read the detail it opens, as the command that shows the page does.
 fn press(pager: &mut Pager, code: KeyCode) -> Control {
-    pager.key(KeyEvent::new(code, KeyModifiers::NONE))
+    match pager.key(Keymap::standard(), KeyEvent::new(code, KeyModifiers::NONE)) {
+        Control::Open(row, detail) => {
+            pager.read(row, &detail.text());
+            Control::Stay
+        }
+        control => control,
+    }
 }
 
 fn ctrl(pager: &mut Pager, ch: char) -> Control {
-    pager.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL))
+    pager.key(
+        Keymap::standard(),
+        KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL),
+    )
 }
 
 /// What a frame of `width` by `height` draws the page as, one string a row.
@@ -83,7 +93,7 @@ fn a_character_that_draws_as_nothing_is_spelled_out() {
         "a\\u{e0049}\\u{e0067}b\\u{200b}c\\u{2060}d\\u{feff}e\\u{2028}f\\u{61c}g\\u{ad}h"
     );
     // Nothing but the spelled text is left to draw as nothing.
-    assert!(spell(hidden).chars().all(|ch| !invisible(ch)));
+    assert!(spell(hidden).chars().all(|ch| !is_invisible(ch)));
 }
 
 #[test]
@@ -332,7 +342,7 @@ fn ctrl_c_closes_and_other_keys_are_ignored() {
     assert_eq!(press(&mut pager, KeyCode::Char('x')), Control::Stay);
     assert_eq!(press(&mut pager, KeyCode::Tab), Control::Stay);
     let alt = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT);
-    assert_eq!(pager.key(alt), Control::Stay);
+    assert_eq!(pager.key(Keymap::standard(), alt), Control::Stay);
 }
 
 /// A chord is not the plain key: Alt+j and Ctrl+j do not scroll where `j` does.
@@ -343,8 +353,14 @@ fn a_chord_is_not_the_plain_key() {
     press(&mut pager, KeyCode::Char('j'));
     assert_eq!(pager.scroll, 1, "the plain key scrolls");
     for modifier in [KeyModifiers::ALT, KeyModifiers::CONTROL] {
-        pager.key(KeyEvent::new(KeyCode::Char('j'), modifier));
-        pager.key(KeyEvent::new(KeyCode::Char('k'), modifier));
+        pager.key(
+            Keymap::standard(),
+            KeyEvent::new(KeyCode::Char('j'), modifier),
+        );
+        pager.key(
+            Keymap::standard(),
+            KeyEvent::new(KeyCode::Char('k'), modifier),
+        );
         assert_eq!(pager.scroll, 1, "{modifier:?} did not scroll");
     }
 }
@@ -448,6 +464,36 @@ fn a_lazy_detail_is_built_only_when_opened_and_kept_while_open() {
     press(&mut pager, KeyCode::Esc);
     press(&mut pager, KeyCode::Enter);
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// The text of a detail can be a while in coming, and by then the person may have gone
+/// back or on to another row.
+#[test]
+fn a_detail_that_is_still_read_can_be_left() {
+    let mut pager = listing(3);
+    frame(&pager, 80, 24);
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    let Control::Open(0, first) = pager.key(Keymap::standard(), enter) else {
+        panic!("the row opens");
+    };
+    assert_eq!(pager.mode(), Mode::Detail);
+    assert_eq!(pager.heading(), "Messages · msg_1");
+    assert!(!frame(&pager, 80, 24).join("\n").contains("record"));
+    assert_eq!(press(&mut pager, KeyCode::PageDown), Control::Stay);
+    assert_eq!(press(&mut pager, KeyCode::Esc), Control::Stay);
+    assert_eq!(pager.mode(), Mode::List);
+
+    pager.read(0, &first.text());
+    assert_eq!(pager.mode(), Mode::List);
+    press(&mut pager, KeyCode::Down);
+    assert!(matches!(
+        pager.key(Keymap::standard(), enter),
+        Control::Open(1, _)
+    ));
+    pager.read(0, &first.text());
+    assert!(!frame(&pager, 80, 24).join("\n").contains("record"));
+    pager.read(1, "record 2");
+    assert!(frame(&pager, 80, 24)[1].contains("record 2"));
 }
 
 /// The text of a detail is drawn as given, with a character a terminal acts on

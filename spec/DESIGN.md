@@ -71,6 +71,10 @@ components:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
     marker: "◆ in {colors.queued-orange}"
+  unsent-turn:
+    textColor: "{colors.prose}"
+    backgroundColor: "{colors.turn-band}"
+    marker: "◆ and Not sent · in {colors.warn-amber}"
   failed-turn:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
@@ -89,6 +93,7 @@ components:
   field:
     textColor: "{colors.prose}"
     borderColor: "{colors.dim}"
+    notes: "{colors.queued-orange} or {colors.warn-amber} while it holds a message that waits"
     height: "2 to 5 rows"
   send-control:
     textColor: "{colors.steer-blue}"
@@ -192,10 +197,10 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt and in the turn it became, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
-| `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
+| `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it, and the field's border while a queued message is open in it |
 | `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt, a file `@path` on a completion row and an `@` in inline code |
 | `Alert` | `#ff5050` | `#b3261e` | a failure: the `▲` and `Error:` of a problem that stopped what was asked |
-| `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past |
+| `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past, the `◆` and `Not sent` of a message nobody has sent, and the field's border while one is open in it |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
 | `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt |
@@ -359,7 +364,7 @@ Rows, top to bottom, each at a fixed height except the transcript and the dock:
 ```
 title row          1 row   the directory, then `⤷` and the branch
 transcript         min 5   turns, replies, command blocks — the band is full-width
-dock               0+      steered and queued lines, while there are any
+dock               0+      unsent, steered, and queued lines, while there are any
 readout            1       sticky above the field: the activity spinner and Doing
                            word, modular prompt adornments above the field, and
                            background job indicator before the turn clock (blank
@@ -417,7 +422,7 @@ is a glyph.
 
 | Glyph | Meaning |
 |---|---|
-| `◆` | your turn — green sent, orange queued, red when it did not run |
+| `◆` | your turn: green sent, orange queued, amber never sent, red when it did not run |
 | `▲` | a warning or an error, on its first row: `Warning:` in `WARN` when the surface carried on past a problem, `Error:` in `ALERT` when what was asked did not run |
 | `✦` | in `DIM`: the hint under a warning or error, labelled `Hint:` in the same column as `▲`, or a feedback message, with no label |
 | `▰` | a compaction note: a neutral outcome in `DIM`, without a label or hint |
@@ -473,6 +478,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   pressing `Ctrl+End` clears it. The `⋯` marker at the top of a scrolled
   transcript remains separate. It says there is something to scroll back to and
   not how much: counting it would mean laying out every row above the window.
+- **The marker says what is not loaded.** It keeps its row above the first one
+  loaded until that is the first message, so no row moves when older ones come.
+  A reader who gets there, or asked for the first message with `Ctrl+Home`, sees
+  `⋯ Loading older messages` in `DIM`. When they did not come it says
+  `⋯ Older messages could not be loaded. Scroll up to try again.`, the words in
+  `WARN`.
 - **A live block is clamped; an expanded one is not.** While a thought, a
   command or a command's output is still arriving, its block takes at most
   `max(8, floor(terminal height / 2))` rows, including the leading `…` omission
@@ -535,6 +546,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   behind a `STEER` `◆`, on the same band, then `+ N more`. It leaves the dock when
   the turn commits it and is drawn in the transcript where the turn read it; a
   line its turn never read moves to the front of the queued dock when that turn ends.
+- **Not sent:** a message that still waited when the session was last closed docks
+  above both, as `◆ Not sent · the words` with the mark and the label in `WARN`, on
+  the same band: the two oldest, then `+ N more not sent`. It has no heading, because
+  a heading in this dock says what is read next and nothing reads these. The
+  label comes first so that a narrow row clips the words and not the label.
 - **Files the line named are a row each under the band**, `File · src/main.rs, 120
   lines`, in `DIM` and the body's column, the shape of a file the message
   carried (`Image · shot.png`): what the model was given, not the files. They
@@ -548,6 +564,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **Shape:** `╭───╮` / `│ text → │` / `╰───╯`, border in `DIM` (or `SHELL` orange
   while a typed `!` turns the field into a shell line), text in `PROSE`.
+- **A message that waits is edited in the field**, which then says so on its top edge:
+  `╭─ Editing queued message ──╮` with the border in `QUEUED`, or `Editing unsent
+  message` in `WARN`, the tone the message has in the dock. ` · 2 files` follows
+  when it carries some, because they are no part of the text and stay with it. The
+  message is not in the dock meanwhile. A typed `!` still turns the border `SHELL`.
+- **Files that came back to the field with a message** are counted on the same edge, as
+  `╭─ Message with 2 files ──╮` with the border in `DIM`.
 - **The border is dim on purpose** outside shell mode so the field recedes, while
   prompt text the surface handles in a special way takes a role of its own: a
   typed leading `/` command is `ACCENT` through its name, a typed mid-prompt `/`
@@ -556,8 +579,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   through the path, and a paste is `PASTE` purple as shown or held. A pasted
   slash, `!` or `@` is plain `PROSE`, and a mid-prompt path or unfinished slash
   word is plain `PROSE`.
-- **The `→` reports what Enter will do**: `DIM` on an empty field, `STEER` blue
-  when the line will start a turn, and `SHELL` orange on a shell line. While a turn
+- **The `→` reports what Enter will do**: `DIM` on a field with neither text nor
+  files, `STEER` blue when the line will start a turn, and `SHELL` orange on a shell line. While a turn
   is running the word for what the line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
   line joins the running turn, `Queue` with a `QUEUED` orange arrow when it waits
   behind it, as `tui.submit_while_running` says. `Ctrl+Enter` and `Enter` both
@@ -566,14 +589,24 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   `Enter` steers, and letting go turns them back; the shell line has no word
   because it only runs between turns. A terminal that does not report it gets the
   arrow in `Enter`'s tone with no word: it could not follow the key, and a word is
-  a claim about one key of two.
+  a claim about one key of two. Over a message that waits both keys do the same, so
+  every terminal shows the word: `Queue` while a turn runs, and `Drop` in `WARN` once
+  the text is gone.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
-  and it stays in the field while a turn runs.
+  and it stays in the field while a turn runs. Its shape is the terminal's own. With
+  [vim editing](tech/vim-editing.md#showing-the-mode) on it is a steady block in NORMAL
+  and a steady bar in INSERT, and the status row says `NORMAL` or `INSERT` in `DIM`
+  after the effort.
 - **A paste too large to read in the field is one purple word.** It stands as
   `[Pasted 42 lines]` (`[Pasted 1001 characters]` when its lines are short) in
   `PASTE`, so it reads as a stand-in rather than as typed text. The caret crosses it
   and a delete removes it as one character, and the words it stands for go to the
   model whole.
+- **Spoken words arrive in the field.** While a [recording](tech/voice.md#using-it) runs, the status
+  row leads with `● Recording` in `ALERT`, ahead of the model and whatever the row's width. Words that
+  may still change are `DIM`, and settled ones are typed text. `Finishing the last words` in `DIM`
+  takes its place once the microphone is off, and `Hold to record` in `WARN` says for two seconds why
+  a short press recorded nothing.
 - **A line that starts with a typed `!` runs rather than sends.** The prompt
   field's border and send control turn `SHELL` orange, the status row says
   `Enter Run`, and the line becomes a command block (see Command block). A pasted
@@ -583,7 +616,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   where what runs must be what was read.
 - **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by
   default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline ·
-  `Ctrl+E` the line in `$VISUAL` or `$EDITOR`, between turns · `Ctrl+C` stop.
+  `Ctrl+E` the line in `$VISUAL` or `$EDITOR`, between turns · `Alt+Up` and
+  `Alt+Down` the first and the last message that waits · `Ctrl+X` drop them all ·
+  `Ctrl+C` stop.
   `Alt+Enter` is the alternate submit on a terminal that cannot
   send `Ctrl+Enter`, which it delivers as a plain Enter or a bare newline.
   With nothing running, every one of them starts a turn. The newline is the
@@ -876,7 +911,8 @@ inferred from the words, and the kinds never trade places.
 - **It never takes the screen.** At most ten rows, and a longer list puts its
   window on the bottom edge as `1–10 of 24` in `FAINT`. The box is drawn over the
   transcript and never over the status row.
-- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc (and `Ctrl+C`). Nothing else.
+- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc (and `Ctrl+C`), and the
+  [scroll keys](tech/surfaces.md#scroll-keys). Nothing else.
   The wheel moves the cursor a row a notch and stops at the ends, where the keys
   wrap.
   These are the `picker` context's defaults and the only context where a plain
@@ -917,7 +953,8 @@ inferred from the words, and the kinds never trade places.
 - **Keys:** these are the defaults of the `aside` context's actions, and they move
   like any binding. `Esc` and `Ctrl+C` (`aside.cancel`, fixed) and `Enter` and
   `Space` (`aside.close`) close; Up/Down and `j`/`k` scroll a row; PgUp/PgDn a page;
-  Home/End the ends. Nothing else is taken, and nothing else reaches the field.
+  Home/End the ends. The [scroll keys](tech/surfaces.md#scroll-keys) scroll it too.
+  Nothing else is taken, and nothing else reaches the field.
   Ctrl+C closes the box and nothing more: it does not interrupt the turn running
   behind it, and the field's caret is not drawn while the box is up.
 - **The status row teaches the box's key, not the field's.** While it is up the
@@ -1041,8 +1078,11 @@ the line already ran once and was stopped at a guarded file.
   the part that raised the question underlined. Under it is one row for each command or file, with
   the entry and its file, or the mode, that asked. The model's own description is never shown. A
   call that names a folder to run in shows it on a `Folder:` row under the line.
+- **A command in a [named shell](tech/named-shells.md)** has a `Shell:` row above `Folder:`, which is
+  always there. When earlier commands in that shell changed variables, a `DIM` row names them,
+  because one of them can change what the line does.
 - **A question from an agent** has an `Agent:` row above the line, with the agent's number in `ACCENT`
-  and its name, and always shows the folder. While one waits, the status row says
+  and its name, and always shows the folder, as the one any link leads to. While one waits, the status row says
   `1 agent needs permission` in `WARN` and teaches `Ctrl+Y Answer`. The box never opens over a draft
   ([when it opens](tech/permissions.md#questions-from-agents)).
 - **What cannot be seen is written out.** Control characters, unusual spaces, and zero-width
@@ -1071,17 +1111,18 @@ the line already ran once and was stopped at a guarded file.
 
 - **It has the field's place**, in the same rounded frame, drawn as the
   [trust question](#trust-question) is: `Still running: 1 turn, 2 agents, 1 job` in `PROSE`,
-  a blank row, then `Stop     end everything and quit` and `Cancel`, the chosen row in
-  `ACCENT` behind `›`. `Stop` is chosen when it opens. It names only what there is, singular
+  a blank row, then `Detach   keep working, come back with servo session resume`,
+  `Stop     end everything and quit`, and `Cancel`, the chosen row in `ACCENT` behind `›`.
+  `Detach` is chosen when it opens. The question names only what there is, singular
   at one. A `!` command is `1 command`.
 - **The status row teaches** `j+k Move`, `Enter Choose`, `Esc Cancel`, from the picker's
   keys. `Esc` and `Ctrl+C` both cancel, so a second `Ctrl+C` is never a yes. Any other key
   is dropped, and so is a paste.
 - **Nothing unseen is confirmed.** An arrow counts only when it was
-  [typed with the box on screen](tech/surfaces.md#keys-typed-before-a-box), and `Stop` can be
-  taken only once the box has been there for 500 ms. `Enter` takes only a choice the last frame showed, and
+  [typed with the box on screen](tech/surfaces.md#keys-typed-before-a-box), and `Detach` and
+  `Stop` can be taken only once the box has been there for 500 ms. `Enter` takes only a choice the last frame showed, and
   a held Enter's repeats take nothing. Some terminals report a repeat as a new press, so
-  `Stop` also wants half a second without an `Enter` before the one that takes it. A short
+  both also want half a second without an `Enter` before the one that takes it. A short
   terminal gives up the blank row first.
 - **The counts are live**, and once nothing is left the surface leaves: the person
   already asked to, and there is nothing to ask about.
@@ -1232,7 +1273,8 @@ at the size of the band, so the two read as one kind of object.
 - **A detail is text, and the heading says whose.** Opening a row replaces the
   table with the row's detail, and the top edge reads `<title> · <first cell>`.
   An eager detail is already in hand; a lazy one is built only when its row is
-  opened and held while it stays open, then dropped on back or close. `Esc`
+  opened and held while it stays open, then dropped on back or close. The opened
+  row is empty until its text is there, which `Esc` does not wait for. `Esc`
   returns to the table with the cursor on the row it left.
 - **Text is drawn exactly as given.** It is wrapped to the page, at the last space
   that fits or at the edge when a token has none, and never cut; blank lines stay;
@@ -1352,6 +1394,9 @@ at the size of the band, so the two read as one kind of object.
   its own.
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping under
   the body column with the `$` on its first row only.
+- **A [named shell](tech/named-shells.md)** is `[py]` in `PROSE` between the `↳` and the command, on
+  its first row only. A command that started clean has none. `servo run` prints the same after its
+  `>`.
 - **Status on the right edge:** one row if it fits beside a one-row description,
   otherwise its own row. `✓ 1.4s` with the `✓` in the mark's green and the
   duration in `DIM`; `✗ (exit 101)` with the `✗` in `ALERT` and the code in
@@ -1593,7 +1638,11 @@ at the size of the band, so the two read as one kind of object.
   (`Queue` or `Steer`) only while a turn runs,
   because that is the only time it changes anything. A line that starts with a typed `!`
   teaches `Enter Run` and `Shift+Enter Newline` instead while no turn runs, since
-  `Enter` then runs a command rather than sending a turn. Every cap is read from the
+  `Enter` then runs a command rather than sending a turn. While a message waits, the
+  key that opens it (`Alt+Down Edit`, or `Alt+Up Edit` when one was never sent) stands in
+  place of the newline, because nobody finds it otherwise. An open message teaches
+  `Shift+Enter Newline`, `Enter` with what it does (`Queue`, `Send`, `Run`, or `Drop`),
+  and `Esc Cancel`, or `Esc Keep` once the text is gone. Every cap is read from the
   keymap, not written here: those strings are exactly what the defaults draw, a key
   moved in `keybinds.json` is the one taught, and a hint whose action has no key is
   left out. `Ctrl+C Stop` is

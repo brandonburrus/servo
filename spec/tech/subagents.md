@@ -15,7 +15,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 A session can start other sessions to work for it. Each one, an **agent**, has its own
 conversation, its own log, and one task. The model starts agents with the `agent` command,
 the owner with `/agents`, and a script runs one with `servo run --agent`. This is the base
-the workflow feature (`F58`) builds on.
+planned [workflows](workflows.md) (`F58`) build on.
 
 The owner approved the commands, flags, config keys, file fields, and SDK names below. A
 change to one goes back to the owner before it is built.
@@ -220,7 +220,8 @@ When an agent leaves `running` for any other state, its parent is told, once per
 - A stop the parent asked for is not reported back to it. An agent that had finished before the
   stop reached it still delivers its answer.
 - **No words a model chose are in the developer message.** The label is cut to a name of at most 40
-  letters, digits, dots, and underscores with dashes between them, and a message a session further
+  letters, digits, dots, and underscores with dashes between them, as it is in a
+  [permission question](permissions.md#questions-from-agents), and a message a session further
   up sent to the agent is mentioned and not quoted.
 
 **A headless run waits.** `servo run` follows the rule for `finished`: after a turn that
@@ -383,7 +384,7 @@ the project. Its private temporary directory stays writable.
   writable paths, and with it the repository history that a linked worktree can otherwise
   write: objects, refs, and logs. The `macos` executor supports this.
 - **An executor that cannot enforce it refuses the start**, unless the user sets
-  `allow_unenforced_read_only`. The agent is then only told not to write, and every listing
+  `allow_unenforced_read_only` or the session that starts it is [read-only itself](starting-sessions.md#--read-only). The agent is then only told not to write, and every listing
   marks it `read-only (not enforced)`.
 - **No grant can undo it.** The headless policy never allows a write to the project for a
   read-only agent, whatever `permissions.approval.roots` says.
@@ -503,8 +504,8 @@ parent is an agent itself, which may be waiting for the one that was stopped.
 
 **Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves
 background agents alone. **Quitting** with agents or jobs still going
-asks first, naming how many of each, and offers to stop them or to stay. Leaving them running
-comes with [detached sessions](detached-sessions.md#quit).
+asks first, naming how many of each, and offers to [leave them running](detached-sessions.md#quit), to
+stop them, or to stay.
 
 **`servo run --agent <name>`** runs a whole headless session as a definition: its
 instructions, model, effort, commands, limits, and `read_only` or `worktree`. Flags on the
@@ -642,5 +643,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-Notifications come with `F154`, and `/cost` and
+Notifications in the terminal come with `F154`, and `/cost` and
 `/diff` with `F125`.

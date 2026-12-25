@@ -1,15 +1,16 @@
 //! The question asked before leaving a session that still has something going.
 //!
-//! Leaving ends the turn, the agents, and the jobs of the session on screen, so a
-//! person who asks to leave is told what that is and says so. What is going is
-//! counted again on every tick while the question stands: work that ends by itself
-//! leaves nothing to ask about.
+//! Leaving ends the turn, the agents, and the jobs of a session that runs in this
+//! process, so a person who asks to leave is told what that is and says so. One that has a
+//! process of its own can go on, and is offered to, and goes on without a question when
+//! another session takes its place. What is going is counted again on every
+//! tick while the question stands: work that ends by itself leaves nothing to ask about.
 
 use std::cell::Cell;
 use std::time::Instant;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
-use servo_agent_sdk::StartupQuestion;
+use servo_agent_sdk::{SessionId, StartupQuestion};
 
 use crate::app::{SETTLE, Standing};
 use crate::keymap::{KeyAction, Keymap};
@@ -32,6 +33,42 @@ impl Going {
     }
 
     fn said(self) -> String {
+        match self.counted() {
+            // Such as an answer of an agent that the model has not read yet.
+            None => "This session is not done yet".to_owned(),
+            Some(counted) => format!("Still running: {counted}"),
+        }
+    }
+
+    /// What is said of the session `id` in the one that took its place, when it stays as it
+    /// was. `resting` is one that has nothing left to do, and `named` one that the command
+    /// which opened the other has said already how to come back to.
+    pub(crate) fn left(
+        self,
+        id: &SessionId,
+        title: Option<&str>,
+        resting: bool,
+        named: bool,
+    ) -> Option<String> {
+        let name = title.unwrap_or("The previous session");
+        let what = match self.counted() {
+            Some(counted) => format!("{name} goes on: {counted}."),
+            None if !resting => format!("{name} is not done yet."),
+            None if named => return None,
+            None => {
+                return Some(format!(
+                    "The previous session is {id}; /resume {id} opens it again."
+                ));
+            }
+        };
+        Some(match named {
+            true => what,
+            false => format!("{what} /resume {id} goes back to it."),
+        })
+    }
+
+    /// Each kind of work and how much there is of it, or none when there is nothing.
+    fn counted(self) -> Option<String> {
         let counted: Vec<String> = [
             (self.turns, "turn"),
             (self.commands, "command"),
@@ -42,8 +79,20 @@ impl Going {
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| format!("{count} {what}{}", if count == 1 { "" } else { "s" }))
         .collect();
-        format!("Still running: {}", counted.join(", "))
+        (!counted.is_empty()).then(|| counted.join(", "))
     }
+}
+
+/// What becomes of the session a person leaves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Parting {
+    /// It ends, as one that runs in this process always does.
+    #[default]
+    Ends,
+    /// It goes on, as they asked.
+    Detached,
+    /// It goes on, because another surface shows it.
+    ShownElsewhere,
 }
 
 /// What a keypress answered.
@@ -51,6 +100,8 @@ impl Going {
 pub(crate) enum Answer {
     /// Nothing yet.
     Stay,
+    /// Leave, and let everything go on.
+    Detach,
     /// End everything and leave.
     Stop,
     /// Leave nothing and end nothing.
@@ -62,6 +113,8 @@ pub(crate) enum Answer {
 pub(crate) struct Leaving {
     /// The words and choices, drawn as the startup question is.
     pub(crate) question: StartupQuestion,
+    /// What each choice answers.
+    answers: Vec<Answer>,
     pub(crate) pick: usize,
     /// How many choices the last draw showed: one nobody could read is not one to
     /// take, and before the first draw that is all of them.
@@ -84,11 +137,20 @@ impl Leaving {
                     "Cancel".to_owned(),
                 ],
             ),
+            answers: vec![Answer::Stop, Answer::Cancel],
             pick: 0,
             shown: Cell::new(0),
             standing: Standing::default(),
             entered: Instant::now(),
         }
+    }
+
+    /// Offer to let the session go on, before anything else.
+    pub(crate) fn or_detach(mut self) -> Self {
+        let row = "Detach   keep working, come back with servo session resume";
+        self.question.choices.insert(0, row.to_owned());
+        self.answers.insert(0, Answer::Detach);
+        self
     }
 
     /// Say what is going now, and whether that is different from what was said.
@@ -109,29 +171,35 @@ impl Leaving {
         if !self.standing.seen() {
             return false;
         }
-        let pick = usize::from(down);
+        let pick = match down {
+            true => (self.pick + 1).min(self.answers.len() - 1),
+            false => self.pick.saturating_sub(1),
+        };
         std::mem::replace(&mut self.pick, pick) != pick
     }
 
     pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Answer {
         match keymap.picker(key) {
-            Some(KeyAction::PickerNext | KeyAction::PickerPrevious) if self.standing.seen() => {
-                self.pick = 1 - self.pick;
+            Some(KeyAction::PickerNext) if self.standing.seen() => {
+                self.pick = (self.pick + 1) % self.answers.len();
+            }
+            Some(KeyAction::PickerPrevious) if self.standing.seen() => {
+                self.pick = (self.pick + self.answers.len() - 1) % self.answers.len();
             }
             Some(KeyAction::PickerCancel) => return Answer::Cancel,
             // The Enter that sent `/quit` repeats while it is held, and a repeat must
-            // not be what ends the work. Many terminals report one as a fresh press, so
-            // only its pace tells it from an answer: stopping takes an Enter with none
-            // in the moment before it. A keyboard set to repeat only after longer than
-            // that is not caught. Cancelling ends nothing and needs no such care.
+            // not be what ends the work or leaves. Many terminals report one as a fresh
+            // press, so only its pace tells it from an answer: leaving takes an Enter with
+            // none in the moment before it. A keyboard set to repeat only after longer than
+            // that is not caught. Cancelling changes nothing and needs no such care.
             Some(KeyAction::PickerChoose) => {
                 let settled = self.standing.settled() && self.entered.elapsed() >= SETTLE;
                 self.entered = Instant::now();
                 if key.kind == KeyEventKind::Press && self.pick < self.shown.get() {
-                    match self.pick {
-                        0 if settled => return Answer::Stop,
-                        0 => {}
-                        _ => return Answer::Cancel,
+                    match self.answers[self.pick] {
+                        Answer::Cancel => return Answer::Cancel,
+                        answer if settled => return answer,
+                        _ => {}
                     }
                 }
             }

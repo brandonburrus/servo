@@ -17,8 +17,8 @@ use crate::connection::Connections;
 use crate::error::McpError;
 use crate::escape::escape_line;
 use crate::surface::{
-    ADD_FLAGS, AddRequest, forget_removed_login, login_report, once, parse_scope, status_text,
-    tool_listing, unknown_flag,
+    ADD_FLAGS, AddRequest, forget_removed_login, login_report, logout_report, once, parse_scope,
+    status_text, tool_listing, unknown_flag,
 };
 
 /// What failed in a `/mcp` command: the plugin's own refusal, or the host's.
@@ -105,9 +105,10 @@ impl McpSlash {
             "add" => self.add(rest, services).await,
             "rm" | "remove" | "delete" => self.remove(rest, services).await,
             "login" => self.login(rest, services).await,
+            "logout" => self.logout(rest, services).await,
             other => Err(McpError::usage(
                 format!("{other} is not a form of /mcp"),
-                "the forms are ls, tools <name>, add <name> ..., rm <name>, and login <name>",
+                "the forms are ls, tools <name>, add <name> ..., rm <name>, login <name>, and logout <name>",
             )
             .into()),
         }
@@ -146,6 +147,7 @@ impl McpSlash {
         })?;
         let report = plugins.edit_plugin_setting(&edit).await?;
         self.mark_changed(&def.name);
+        services.done();
         services.notice(
             NoticeKind::Feedback,
             &format!(
@@ -192,6 +194,7 @@ impl McpSlash {
         if forgot {
             text.push_str("\n\nDeleted its stored login");
         }
+        services.done();
         services.notice(NoticeKind::Feedback, &text);
         Ok(())
     }
@@ -215,6 +218,34 @@ impl McpSlash {
         })
         .await?;
         services.notice(NoticeKind::Feedback, &login_report(name, &scopes));
+        Ok(())
+    }
+
+    /// Delete a server's stored login and keep its entry. The session's connection reads
+    /// the login for each request, so the next one is refused with no reload.
+    async fn logout(
+        &self,
+        rest: &[String],
+        services: &dyn FrontendServices,
+    ) -> StdResult<(), Fail> {
+        let [name] = rest else {
+            return Err(McpError::usage(
+                "/mcp logout takes one server name",
+                "run /mcp ls to see the servers",
+            )
+            .into());
+        };
+        let (resolved, server) = (self.resolved.clone(), name.clone());
+        let secrets = self.secrets.clone();
+        // A keychain can wait on a prompt of the system.
+        let was = tokio::task::spawn_blocking(move || admin::logout(&resolved, &server, &secrets))
+            .await
+            .map_err(|error| {
+                Fail::from(Error::Other(format!(
+                    "the task deleting the stored login did not finish: {error}"
+                )))
+            })??;
+        services.notice(NoticeKind::Feedback, &logout_report(name, was));
         Ok(())
     }
 
@@ -254,7 +285,7 @@ impl SlashCommand for McpSlash {
     }
 
     fn summary(&self) -> &str {
-        "List, add, remove, or log in to MCP servers"
+        "List, add, remove, or log in and out of MCP servers"
     }
 
     fn usage(&self) -> &str {
@@ -271,7 +302,8 @@ impl SlashCommand for McpSlash {
          follows `--`, as in `/mcp add github --env-secret GITHUB_TOKEN=github-pat -- \
          github-mcp-server stdio`. No flag takes a secret value: store it with `servo secret \
          set` and name it. A change is written to config and applies after `/reload`. \
-         `login <name>` runs the OAuth flow for a remote server and waits for the browser."
+         `login <name>` runs the OAuth flow for a remote server and waits for the browser, and \
+         `logout <name>` deletes the stored login and keeps the entry."
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -310,6 +342,12 @@ impl SlashCommand for McpSlash {
             CommandDoc::new("login", "Log in to a remote MCP server")
                 .with_usage("<name>")
                 .with_details("Runs the OAuth flow for a remote server and waits for the browser."),
+            CommandDoc::new("logout", "Delete an MCP server's stored login")
+                .with_usage("<name>")
+                .with_details(
+                    "Deletes the server's stored login and keeps its entry. The service may still \
+                     list the access it gave Servo, which only its own settings can revoke.",
+                ),
         ]
     }
 

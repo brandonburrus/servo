@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::host::SecretsSlot;
 use servo_agent_sdk::{SwitchTo, Switched};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 use crate::config::Transport;
@@ -170,6 +171,8 @@ impl PluginAdmin for Edits {
 /// The surface a command prints into, with the manager it reaches.
 struct Said {
     printed: Mutex<Vec<String>>,
+    /// Whether the command said that it did its work.
+    done: AtomicBool,
     manager: Arc<Edits>,
 }
 
@@ -181,6 +184,7 @@ impl Said {
     fn with(manager: Edits) -> Self {
         Self {
             printed: Mutex::new(Vec::new()),
+            done: AtomicBool::new(false),
             manager: Arc::new(manager),
         }
     }
@@ -197,6 +201,10 @@ impl FrontendServices for Said {
             .lock()
             .expect("not poisoned")
             .push(markdown.to_owned());
+    }
+
+    fn done(&self) {
+        self.done.store(true, Ordering::SeqCst);
     }
 
     async fn ask(&self, _: &str) -> Result<String> {
@@ -494,7 +502,7 @@ async fn a_word_that_is_no_sub_command_is_refused_with_the_forms_there_are() {
     let message = refusal(typed(&slash, &said, "frobnicate").await);
 
     assert!(message.contains("frobnicate"), "{message}");
-    for form in ["ls", "tools", "add", "rm", "login"] {
+    for form in ["ls", "tools", "add", "rm", "login", "logout"] {
         assert!(message.contains(form), "{form} missing: {message}");
     }
 }
@@ -1000,6 +1008,42 @@ async fn a_server_removed_in_this_session_is_not_removed_again_before_a_reload()
     assert_eq!(said.manager.recorded().len(), 1);
 }
 
+/// The line that says what was written is all there is to see of either.
+#[tokio::test]
+async fn a_server_that_was_added_or_removed_is_work_done() {
+    let slash = serving(&["demo"]);
+    for args in ["add new -- prog", "rm demo"] {
+        let said = Said::new();
+        typed(&slash, &said, args).await.expect("writes");
+        assert!(said.done.into_inner(), "/mcp {args}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_was_not_added_or_removed_is_not_work_done() {
+    let slash = serving(&["demo"]);
+    for args in [
+        "add demo -- prog",
+        "add",
+        "rm nobody",
+        "rm",
+        "add x",
+        "dance",
+    ] {
+        let said = Said::new();
+        refusal(typed(&slash, &said, args).await);
+        assert!(!said.done.into_inner(), "/mcp {args}");
+    }
+    for args in ["add new -- prog", "rm demo"] {
+        let said = Said::with(Edits {
+            refusal: Some("the config could not be written"),
+            ..Edits::default()
+        });
+        refusal(typed(&slash, &said, args).await);
+        assert!(!said.done.into_inner(), "/mcp {args}");
+    }
+}
+
 /// [`testing::resolved`] with remote servers, because only a remote server can hold
 /// a stored login.
 fn remote(names: &[&str]) -> Resolved {
@@ -1165,6 +1209,36 @@ async fn logging_in_to_a_stdio_server_is_refused_and_nothing_is_printed() {
     assert!(said.manager.recorded().is_empty());
 }
 
+#[tokio::test]
+async fn logging_out_deletes_the_stored_login_and_changes_no_setting() {
+    let (secrets, store) = secrets_holding(&["mcp/demo", "mcp/other"]);
+    let slash = command(remote(&["demo"]), Fake::serving(), secrets);
+    let said = Said::new();
+
+    typed(&slash, &said, "logout demo").await.expect("logs out");
+
+    assert!(!holds(&store, "mcp/demo"));
+    assert!(holds(&store, "mcp/other"));
+    assert!(said.manager.recorded().is_empty(), "the entry is kept");
+    let printed = said.printed();
+    assert!(printed.contains("Logged out of demo"), "{printed}");
+    assert!(printed.contains("service may still list"), "{printed}");
+}
+
+#[tokio::test]
+async fn logging_out_needs_one_server_that_is_configured() {
+    let slash = serving(&["alpha"]);
+    let said = Said::new();
+    for (args, problem) in [
+        ("logout", "one server name"),
+        ("logout a b", "one server name"),
+        ("logout gamma", "gamma"),
+    ] {
+        let message = refusal(typed(&slash, &said, args).await);
+        assert!(message.contains(problem), "{args}: {message}");
+    }
+}
+
 #[test]
 fn the_command_is_named_mcp_and_describes_each_form_it_takes() {
     let slash = serving(&[]);
@@ -1178,7 +1252,14 @@ fn the_command_is_named_mcp_and_describes_each_form_it_takes() {
         "a summary is a line, not a sentence"
     );
     let details = slash.details();
-    for form in ["ls", "tools <name>", "`add`", "`rm`", "login <name>"] {
+    for form in [
+        "ls",
+        "tools <name>",
+        "`add`",
+        "`rm`",
+        "login <name>",
+        "logout <name>",
+    ] {
         assert!(details.contains(form), "{form} missing: {details}");
     }
     for word in ["`/reload`", "--scope", "`--`", "login"] {
@@ -1202,6 +1283,7 @@ fn the_command_documents_each_form_as_a_subcommand() {
             "/add <name> [flags]",
             "/rm <name>",
             "/login <name>",
+            "/logout <name>",
         ]
     );
     let listing = &slash.subcommands()[0];

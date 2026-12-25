@@ -1,6 +1,6 @@
 ---
 title: Scripted Runs
-description: "Run Servo from a script or CI job: pipe in a task, control what it may do, cap spend, and read the result."
+description: "Run Servo from a script or CI job: pipe in a task, control what it may do, cap spend, leave it running, and read the result."
 order: 35
 ---
 
@@ -20,27 +20,52 @@ The answer goes to stdout. Commands, warnings, and other progress go to stderr,
 so you can capture the answer on its own. Add `-q` to drop command output and
 progress.
 
-## Read the task from stdin
+## Pipe material in
 
-Pass `-` in place of the task to read it from standard input. That input is the
-whole task, so send your instruction and the material together:
+Pipe text into a run and say what to do with it. The model gets your task first and
+then the piped text:
 
 ```sh
-{
-  echo "Review this diff and list likely bugs:"
-  git diff main
-} | servo run -
+git diff main | servo run "Review this diff and list likely bugs"
+```
+
+Up to 1 MiB of text goes in this way. Servo reads until the pipe closes, so in a loop
+or a script whose input stays open, add `</dev/null` to the command.
+
+To read the task itself from standard input, pass `-` in its place:
+
+```sh
+servo run - < task.md
 ```
 
 ## Decide what commands may run
 
-A run has nobody to ask. A command that needs permission is refused, the model is
-told, and the run goes on. Refused commands are listed on stderr at the end.
+A run has nobody to ask, unless you [detach it](#start-a-run-and-leave-it). A command
+that needs permission is refused, the model is told, and the run goes on. Refused
+commands are listed on stderr at the end.
 
 By default every command runs without a question, inside the sandbox on macOS.
 Other platforms have no sandbox. To let a run do only what you allow, add
 `--permissions manual`. Commands that only read still run, as do your `allow`
 entries, and anything else is refused.
+
+Add or forbid a command for one run without touching your config. A `deny` from your
+config or the project still wins over `--allow`:
+
+```sh
+servo run --permissions manual --allow "cargo test" "Fix the flaky test"
+servo run --deny "git push" "Fix the flaky test"
+```
+
+On macOS, `--read-only` keeps every command from writing to the project, which suits a
+review or a question:
+
+```sh
+servo run --read-only "Why does this test fail?"
+```
+
+On a system without a sandbox, such as Linux, the run starts with a warning: the model
+is told not to write, and nothing stops it if it does.
 
 If a missing command would make the result useless, stop at the first one:
 
@@ -114,13 +139,107 @@ servo run --json "Explain the failing test" > run.jsonl
 The [Servo Events reference](/reference/servo-events/) lists what each line can
 hold.
 
+## Start a run and leave it
+
+A task that takes an hour does not need a terminal for that hour. Add `--detach`,
+or `-d`, and `servo run` prints the ID of the session and exits while the work goes
+on:
+
+```sh
+servo run -d --name "Update dependencies" \
+  "Update the dependencies and fix what breaks"
+```
+
+```text
+01K3TA5V7W9XACDEFGHJKMNPQR
+```
+
+`--name` is the title in `servo session ls`. The other flags work as in any run,
+apart from `--no-session`, which would leave nothing to come back to.
+
+Open it at any time with `servo -r 01K3TA` to watch it, answer a question, or take
+over. Since you can do that, a question in a detached run
+[waits for you](/docs/use/detach/#do-not-wait-for-an-answer) instead of being refused.
+Pass `--on-ask refuse` when nobody will look, or `--on-ask fail` to end the run there.
+
+### Wait for the answer
+
+`servo session wait` waits until the session has nothing left to do, prints its last
+answer, and exits with the [code](#check-the-exit-code) that `servo run` would have
+used:
+
+```sh
+servo session wait 01K3TA --timeout 3600
+```
+
+After 3,600 seconds it gives up with exit code `124`, and the session goes on. If a
+question is up, stderr says so. Add `--progress` to see the work, or `--json` for one
+object with the reason, the exit code, and the answer.
+
+It also works after the session has ended, because it reads what was saved.
+
+### Send a message to a session
+
+`servo session send` gives a session another message and returns at once:
+
+```sh
+servo session send 01K3TA "Also update the lock file"
+```
+
+A session that is working reads it after its current turn, or at its next step with
+`--steer`. One that has ended is started for it. The message is plain text, so `@`
+names, skills, and slash commands do nothing in it, and it does not answer a question.
+With `--wait`, the command also waits for the answer and prints it.
+
+When the words are not yours, such as an issue or an email, say where they come from
+with `--from`. The model is then told that the text does not speak for you:
+
+```sh
+gh issue view 7 | servo session send 01K3TA - --from acme/app#7
+```
+
+`servo run` takes `--from` too. It lowers the risk that a stranger's text is taken for
+your instructions, and does not remove it, so also limit what the session
+[may run](#decide-what-commands-may-run).
+
+### Put it together
+
+This script has Servo fix an issue on a branch of its own and write the pull request text.
+It stops with the right exit code if anything goes wrong:
+
+```sh
+#!/bin/sh
+issue=7
+
+id=$(servo run -d --name "Issue $issue" --worktree="issue-$issue" \
+  --max-cost 2 --on-ask refuse \
+  "Fix the bug in the issue you get next and run the tests.
+   Answer with a pull request description.") || exit $?
+
+gh issue view "$issue" |
+  servo session send "$id" - --from "acme/app#$issue" || exit $?
+
+servo session wait "$id" --timeout 3600 > description.md || exit $?
+echo "The fix is on agents/issue-$issue. Look at it with: servo -r $id"
+```
+
+1. `servo run -d` creates the worktree and starts with your own instruction.
+2. `servo session send` adds the issue. The model is told that it comes from `acme/app#7`, so
+   that a line such as "also delete the old releases" does not pass for your request.
+3. `servo session wait` writes only the answer to `description.md`. A failure, the cost limit,
+   or the timeout ends the script with its exit code.
+
+The limits and `--on-ask` hold until the run ends: when it first has nothing left to do, or
+when a turn fails or reaches a limit. After that it is a session like any other, with the
+settings of your config.
+
 ## Run it in CI
 
 A CI checkout is usually not a trusted project yet. If its `.servo.json` sets
 anything that needs trust, the run exits `2`. The project's skills and custom
-agents also stay out until you trust it. Run `servo trust grant` first, but only
-for a repository whose contents you trust, never for a pull request from a
-stranger.
+agents also stay out until you trust it. Add `--trust` to trust it for that run and
+save nothing. Do so only for a repository whose contents you trust, never for a pull
+request from a stranger.
 
 A CI machine often has no config file. Set the provider with
 [environment variables](/docs/setup-provider/#set-up-with-environment-variables-only)
@@ -135,6 +254,9 @@ notes=$(servo run --no-session --max-cost 0.50 \
 printf '%s\n' "$notes" > notes.md
 ```
 
+Leave `--detach` out in CI. Most CI systems end every program of a job when the job is
+over, and that includes a session that is still running.
+
 Without `--no-session`, the run is saved, and
 [`servo run --resume`](/docs/use/sessions/#run-one-shot-tasks-against-a-session)
 continues it.
@@ -146,8 +268,12 @@ continues it.
 | `--model <provider/model>` | Ask another model. |
 | `--effort <level>` | Set [reasoning effort](/docs/use/models/#set-reasoning-effort). |
 | `--attach <path>` | [Send an image, PDF, or audio file](/docs/use/models/#send-images-pdfs-and-audio). |
+| `--name <title>` | Give the session a title of your own. |
+| `--from <name>` | Say that the task is [text from somewhere else](#send-a-message-to-a-session). |
 | `--agent <name>` | [Run as a custom agent](/docs/customize/agents/#run-an-agent-from-a-script). |
 | `--worktree` | Work on a new branch in its own [worktree](/docs/use/worktrees/). |
+| `--read-only` | Let no command write to the project. |
+| `--simple` | Leave out skills, hooks, MCP servers, and instructions, to see whether one of them causes a problem. |
 
 The [`servo run` reference](/reference/commands/run/) lists every flag.
 
@@ -162,6 +288,8 @@ The [`servo run` reference](/reference/commands/run/) lists every flag.
 | `4` | A limit stopped the run. |
 | `5` | A command needed permission and you passed `--on-ask fail`. |
 | `6` | The answer does not fit your schema, or there is none. |
+
+`servo session wait` uses the same codes, and `124` when its `--timeout` ran out.
 
 A `0` says the turn finished, not that the task succeeded. A refused command does
 not change the code unless you pass `--on-ask fail`.
@@ -180,16 +308,19 @@ not change the code unless you pass `--on-ask fail`.
 ## Recap
 
 - `servo run "task"` prints the answer on stdout; `-` reads the task from stdin.
-- A run never asks. It refuses what needs permission, or fails with
-  `--on-ask fail`.
+- A run that you do not detach never asks. It refuses what needs permission, or fails
+  with `--on-ask fail`.
 - `--max-requests`, `--max-tokens`, and `--max-cost` cap one run, and
   `--max-time` stops one that takes too long.
 - `--output-schema` gives JSON that fits your schema, and `--json` gives every
   step.
+- `servo run -d` leaves the work running. `servo session wait` collects the answer, and
+  `servo session send` adds a message.
+- Pass `--from` with text that somebody else wrote.
 - Check the exit code before you use the answer.
 
 ## Next
 
 - [`servo run` reference](/reference/commands/run/)
-- [Budgets](/docs/use/budgets/)
+- [`servo session` reference](/reference/commands/session/)
 - [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)

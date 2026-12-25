@@ -21,7 +21,8 @@ tokio-util.workspace = true
 [dev-dependencies]
 base64.workspace = true
 insta.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "rt", "test-util", "time"] }
+servo-agent-core = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util", "time"] }
 
 [lints]
 workspace = true

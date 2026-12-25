@@ -171,9 +171,13 @@ actions! {
     DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w"], false;
     Edit, Prompt, "edit", "Edit in editor", ["ctrl+e"], false;
     CyclePermissions, Prompt, "cycle_permissions", "Next permission mode", ["ctrl+p"], false;
+    Dictate, Prompt, "dictate", "Dictate", ["ctrl+t"], false;
     AnswerAgent, Prompt, "answer_agent", "Answer an agent", ["ctrl+y"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;
+    EditFirstQueued, Prompt, "edit_first_queued", "Edit next waiting message", ["alt+up"], false;
+    EditLastQueued, Prompt, "edit_last_queued", "Edit newest waiting message", ["alt+down"], false;
+    ClearQueue, Prompt, "clear_queue", "Drop waiting messages", ["ctrl+x"], false;
     ToggleOutput, Transcript, "toggle_output", "Expand output", ["ctrl+o"], false;
     ScrollHalfPageUp, Transcript, "scroll_half_page_up", "Scroll half page up", ["shift+up", "ctrl+u"], false;
     ScrollHalfPageDown, Transcript, "scroll_half_page_down", "Scroll half page down", ["shift+down", "ctrl+d"], false;
@@ -534,6 +538,33 @@ impl fmt::Display for Key {
     }
 }
 
+/// How far a key scrolls whatever is in front, and which way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Scroll {
+    pub(crate) up: bool,
+    pub(crate) by: By,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    Line,
+    HalfPage,
+    Page,
+    End,
+}
+
+impl Scroll {
+    /// The rows that is in a box that shows `page` of them.
+    pub(crate) fn rows(self, page: usize) -> usize {
+        match self.by {
+            By::Line => 1,
+            By::HalfPage => (page / 2).max(1),
+            By::Page => page.max(1),
+            By::End => usize::MAX,
+        }
+    }
+}
+
 /// Which action each key runs, in each place that takes keys.
 #[derive(Clone, Debug)]
 pub(crate) struct Keymap {
@@ -626,6 +657,29 @@ impl Keymap {
             Key::of(event),
             true,
         )
+    }
+
+    /// How a key that scrolls the transcript scrolls what is in front of it, so that one
+    /// set of keys, as the person has them, scrolls everywhere.
+    ///
+    /// Exactly the key, and not one that is bound in `own`, the keys of what is in front.
+    pub(crate) fn scroll(&self, event: &KeyEvent, own: Context) -> Option<Scroll> {
+        let key = Key::of(event);
+        if own != Context::Transcript && self.find(&[own], key).is_some() {
+            return None;
+        }
+        let (up, by) = match self.find(&[Context::Transcript], key)? {
+            KeyAction::ScrollLineUp => (true, By::Line),
+            KeyAction::ScrollLineDown => (false, By::Line),
+            KeyAction::ScrollHalfPageUp => (true, By::HalfPage),
+            KeyAction::ScrollHalfPageDown => (false, By::HalfPage),
+            KeyAction::PageUp => (true, By::Page),
+            KeyAction::PageDown => (false, By::Page),
+            KeyAction::Top => (true, By::End),
+            KeyAction::Follow => (false, By::End),
+            _ => return None,
+        };
+        Some(Scroll { up, by })
     }
 
     /// What a key does to the list of commands: exactly the key, because a list

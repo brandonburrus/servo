@@ -37,6 +37,9 @@ A resumed session resolves project layers from the session's stored working
 directory, not from where the resume command was typed. The surface it opens
 comes from those same layers.
 
+A session that is running keeps the environment and the `-c` settings it was started with,
+whichever terminal shows it. `/reload` reads the config files again.
+
 Objects merge recursively; scalars and arrays replace the earlier value whole. A
 replacing value drops the old subtree's provenance. Errors name the file that
 supplied the offending value.
@@ -88,14 +91,15 @@ The published file describes the latest release.
 | `budgets` | No | object | `system_prompt_warn_limit: 10000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
-| `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
+| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, and `notifications` are user-only | object | see below |
 | `theme` | Yes | string | `"dark"` |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
 | `hooks` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | `handlers: []`; see below |
+| `voice` | Yes | object | `language: "en"`, `record: "toggle"`; see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
-| `session` | No | object | `auto_title: true` |
+| `session` | `on_disconnect` and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
 | `experimental` | Yes | object | none; nothing in it is read |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
 | `permissions` | `approval` is user-only; the rest may only be kept or tightened | object | `mode: "all"`, no entries, `approval.headless: "never"` |
@@ -104,8 +108,8 @@ The published file describes the latest release.
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
-`jobs`, `agents`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`,
-and `hooks`.
+`jobs`, `agents`, `btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
+`mcp`, `budgeting`, and `hooks`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
 read it, and a project `.servo.json` that sets it needs no trust for it.
@@ -1012,16 +1016,46 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. | next session |
 | `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
 | `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
+| `editing_mode` | Yes | `default` \| `vim` | `"default"` | How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens. | next session |
+| `notifications.detached` | Yes | `system` \| `off` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none. | next session |
 | `disabled` | Yes | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. | next session |
 | `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
 
 {/* /config */}
 
-`bash_verbosity`, `transcript_verbosity`, and `submit_while_running` are `tui`
-config read by core, accepted even in a build without the TUI plugin linked.
+`bash_verbosity`, `transcript_verbosity`, `submit_while_running`, `editing_mode`,
+and `notifications` are `tui` config read by core, accepted even in a build
+without the TUI plugin linked.
 `disabled` and `hook_timeout_s` are host-owned plugin keys and require the TUI
-plugin. An invalid verbosity names its accepted values. Unknown `tui` keys are
-errors naming the key.
+plugin. An invalid value names the accepted ones. Unknown `tui` keys are errors
+naming the key. [Vim editing](/reference/configuration/keybinds/#vim-editing)
+lists what `"editing_mode": "vim"` adds.
+
+### Notifications
+
+`notifications.detached` is `system`, the default, or `off`, and is user-only. A session that
+no terminal shows then tells you through a notification of the system: with `osascript` on
+macOS, where it appears under the name Script Editor, and with `notify-send` on a Linux
+desktop.
+
+```jsonc title="~/.servo/config.json"
+{ "tui": { "notifications": { "detached": "off" } } }
+```
+
+The title is that of the session, or `Servo` when it has none. The text is one of these lines,
+and never quotes the conversation:
+
+| Line | When |
+|---|---|
+| `Needs you: permission` | A command waits for your permission. |
+| `Needs you: question` | The model asks you something. |
+| `Needs you: keychain` | The OS keychain waits to be unlocked. |
+| `Stopped: error` | A turn failed, or a limit or a failed hook stopped it. |
+| `Finished in 4m 12s` | The work is done, when it took at least 30 seconds or an agent worked. |
+
+Two notifications of a session are at least 5 seconds apart. What happens in between becomes one,
+which names what needs you if anything does. Other open Servo terminals show a line about the
+session with either value.
 
 ## `theme`
 
@@ -1088,6 +1122,8 @@ Local diagnostic log at `<servo_home>/logs/servo.log`.
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
 | `auto_title` | No | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. | next session |
+| `on_disconnect` | Yes | `detach` \| `finish_turn` \| `stop` | `"detach"` | What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case. | after `/reload` |
+| `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
 
 {/* /config */}
 
@@ -1098,6 +1134,35 @@ without a warning. A resumed or forked session is not titled again, and a name
 you give with [`/rename`](/reference/slash-commands/rename/) is never replaced by
 a generated one. A summarizer on a different provider than the default model is
 reached at that provider's own endpoint and key.
+
+Two keys say what a session does [without a terminal](/docs/use/detach/). Both are
+user-only, so a project cannot decide it for you:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": {
+    "on_disconnect": "detach",
+    "on_ask_detached": "1h"
+  }
+}
+```
+
+- `on_disconnect` is for a terminal that is lost: its window is closed, its connection drops,
+  or it is killed. It counts only when no other terminal shows the session, and does not apply
+  to `/detach` or `/quit`.
+- `on_ask_detached` is for a question that comes up, or is still open, while no terminal shows
+  the session: a command that needs permission, a rerun the sandbox made necessary, or a
+  question of the model, one of its agents, or an MCP server. `wait` is the default and has no
+  limit. `refuse` answers no at once, also to a question that is open when the last terminal
+  leaves.
+
+  A time such as `90s`, `30m`, or `1h` waits that long and then refuses. It runs from when the
+  last terminal left, or from the question if that came later, and stops when a terminal shows
+  the session. The model is told that nobody is there to answer.
+
+`servo session send` and `servo session wait` do not count as a terminal for either key. In a
+detached run, [`--on-ask`](/reference/commands/run/#questions-in-a-detached-run) overrides
+`on_ask_detached`.
 
 ## `trust`
 
@@ -1398,6 +1463,26 @@ with an error naming it. The
 [plugin reference](/reference/built-in-plugins/agents/#settings) has the rules for
 the directory lists.
 
+### `voice`
+
+The [voice plugin](/reference/built-in-plugins/voice/)'s entry: what you speak and
+how the key records. It is user-only.
+
+```jsonc
+{
+  "voice": { "language": "de-DE", "record": "hold" }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `language` | string | `"en"` | `en` for the English model. A [locale](/reference/built-in-plugins/voice/#languages) or `auto` for the multilingual one. |
+| `record` | string | `"toggle"` | `toggle` starts and stops with a press of the `dictate` key. `hold` records while it is held. |
+| `max_recording_s` | integer | `300` | The longest one recording runs, in seconds, from 1. |
+
+An absent key or `null` uses the default. Any other key, or a value a key does not
+take, is an error naming it.
+
 ### `hooks`
 
 Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`
@@ -1531,6 +1616,8 @@ left out below except where shown for the host-owned keys they still accept.
     "bash_verbosity": "command",
     "transcript_verbosity": "condensed",
     "submit_while_running": "steer",
+    "editing_mode": "default",
+    "notifications": { "detached": "system" },
     "disabled": false,
     "hook_timeout_s": 5
   },
@@ -1547,7 +1634,9 @@ left out below except where shown for the host-owned keys they still accept.
   },
 
   "session": {
-    "auto_title": true
+    "auto_title": true,
+    "on_disconnect": "detach",
+    "on_ask_detached": "wait"
   },
 
   "experimental": {},
@@ -1568,7 +1657,7 @@ left out below except where shown for the host-owned keys they still accept.
     }
   },
 
-  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, and
+  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, `voice`, and
   // `worktree` are the default-build plugins with settings of their own; see their own sections above.
   // `skills` also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of
   // `agents`, are computed from the environment (home directory, `SERVO_HOME`) rather than a fixed
@@ -1613,6 +1702,11 @@ left out below except where shown for the host-owned keys they still accept.
   },
   "jobs": {
     "max_log_bytes": 52428800
+  },
+  "voice": {
+    "language": "en",
+    "record": "toggle",
+    "max_recording_s": 300
   },
   "agents": {
     "max_depth": 2,

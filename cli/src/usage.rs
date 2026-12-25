@@ -327,10 +327,10 @@ pub(crate) fn run(args: UsageArgs, verb: &Verb, overrides: &[ConfigOverride]) ->
     let sources = sources_for(verb.needs, overrides)?;
     let said = report_for(verb, &rooted_in_session(sources), &args, Access::from_env())?;
     for warning in &said.warnings {
-        eprintln!(
-            "{}",
-            crate::style::stderr(format_args!("warning: {}", warning.message))
-        );
+        crate::style::say(crate::style::stderr(format_args!(
+            "warning: {}",
+            warning.message
+        )));
     }
     let mut out = Out::stdout();
     out.text(said.stdout)?;

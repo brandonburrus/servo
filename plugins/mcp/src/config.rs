@@ -9,7 +9,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    CommandSpec, ConfigScope, HostContext, PluginConfig, SettingsLayer, Sha256Hex,
+    CommandSpec, ConfigScope, HostContext, LOCKS_DIR, PluginConfig, SettingsLayer, Sha256Hex,
 };
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -1030,7 +1030,9 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     });
     let mut resolved = Resolved {
         project_root: host.project_root().map(PathBuf::from),
-        lock_dir: host.servo_home().map(|home| home.join("locks").join("mcp")),
+        lock_dir: host
+            .servo_home()
+            .map(|home| home.join(LOCKS_DIR).join("mcp")),
         pid_dir: host.servo_home().map(|home| home.join("mcp").join("pids")),
         ..Resolved::default()
     };

@@ -131,7 +131,7 @@ fn an_answer_that_fits_does_not_scroll() {
 }
 
 /// Nothing else is the box's: a letter, a tab, an arrow sideways, a chord the
-/// field or the transcript has. None of them closes it or moves it, and none of
+/// field or the transcript has other than to scroll. None of them closes it or moves it, and none of
 /// them reaches the field behind it.
 #[test]
 fn every_other_key_is_ignored() {
@@ -144,7 +144,6 @@ fn every_other_key_is_ignored() {
         press(KeyCode::Right),
         press(KeyCode::F(1)),
         press(KeyCode::Backspace),
-        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
         KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
         KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT),
     ] {
@@ -336,13 +335,12 @@ fn a_moved_scroll_key_scrolls_the_box_and_the_old_one_does_not() {
 }
 
 /// A key given to another place is not the box's: the picker's letter and the
-/// transcript's chord do nothing in it, and a key the box was left with none
-/// for does nothing either.
+/// field's chord do nothing in it, and a key the box was left with none for
+/// does nothing either.
 #[test]
 fn a_key_given_to_another_place_does_nothing_in_the_box() {
     let mut keys = Keymap::default_keys();
     keys[KeyAction::PickerNext as usize] = vec![Key::parse("n").unwrap()];
-    keys[KeyAction::Top as usize] = vec![Key::parse("ctrl+t").unwrap()];
     keys[KeyAction::Submit as usize] = vec![Key::parse("ctrl+s").unwrap()];
     keys[KeyAction::AsideTop as usize].clear();
     let keys = Keymap::from_keys(keys);
@@ -350,13 +348,46 @@ fn a_key_given_to_another_place_does_nothing_in_the_box() {
     open.key(&keys, &press(KeyCode::Down));
     for event in [
         press(KeyCode::Char('n')),
-        KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
         KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
         press(KeyCode::Home),
     ] {
         assert!(!open.key(&keys, &event), "{event:?} does not close it");
         assert_eq!(open.top(), 1, "{event:?} does not move it");
     }
+}
+
+/// The keys that scroll the transcript scroll the box as well, by a line, half
+/// a page, a page, and to either end, wherever the person has moved them.
+#[test]
+fn the_transcripts_scroll_keys_scroll_the_box() {
+    let control = KeyModifiers::CONTROL;
+    let mut open = overflowing(30, 10);
+    for (code, modifiers, top) in [
+        (KeyCode::Char('d'), control, 5),
+        (KeyCode::Char('f'), control, 15),
+        (KeyCode::Char('u'), control, 10),
+        (KeyCode::Char('b'), control, 0),
+        (KeyCode::Down, control | KeyModifiers::SHIFT, 1),
+        (KeyCode::Down, KeyModifiers::SHIFT, 6),
+        (KeyCode::Up, control | KeyModifiers::SHIFT, 5),
+        (KeyCode::End, control, 20),
+        (KeyCode::Home, control, 0),
+    ] {
+        let key = KeyEvent::new(code, modifiers);
+        assert!(
+            !open.key(Keymap::standard(), &key),
+            "{key:?} does not close it"
+        );
+        assert_eq!(open.top(), top, "{key:?}");
+    }
+
+    let mut keys = Keymap::default_keys();
+    keys[KeyAction::ScrollHalfPageDown as usize] = vec![Key::parse("ctrl+t").unwrap()];
+    let keys = Keymap::from_keys(keys);
+    open.key(&keys, &KeyEvent::new(KeyCode::Char('d'), control));
+    assert_eq!(open.top(), 0, "a key that was moved away is not one");
+    open.key(&keys, &KeyEvent::new(KeyCode::Char('t'), control));
+    assert_eq!(open.top(), 5);
 }
 
 /// The top edge teaches the keys the box answers to, in the words the picker

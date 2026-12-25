@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::PermissionMode;
 
+use super::command::says;
 use super::desk::Desk;
 use super::host::Call;
 
@@ -31,8 +32,6 @@ async fn a_steer_that_is_refused_late_says_why_once() {
     is_refused(Call::Steer).await;
 }
 
-/// What was said of the files a line names goes with the line: the next one read says it
-/// again.
 #[tokio::test(start_paused = true)]
 async fn a_skill_the_turn_would_not_take_says_why_once_and_leaves_nothing_behind() {
     let desk = Desk::in_a_turn().await;
@@ -40,15 +39,16 @@ async fn a_skill_the_turn_would_not_take_says_why_once_and_leaves_nothing_behind
     let line = "follow /okf here with @missing.txt";
     desk.sends(line);
     desk.settles().await;
-    let handed = desk.shared.app().handed.clone();
-    let handed: Vec<&str> = handed.iter().map(|held| &*held.draft.text).collect();
-    assert_eq!(handed, [line], "it waits in the dock");
+    let steering = |desk: &Desk| desk.shared.app().queue.steering().len();
+    assert_eq!(
+        desk.shared.app().queue.steering(),
+        [line],
+        "it is in the dock"
+    );
     desk.gates.refuse(Call::Steer, WHY);
     desk.says_once(WHY).await;
 
-    let mut app = desk.shared.app();
-    assert!(app.handed.is_empty());
-    assert!(app.take_mention_notes(line).is_empty());
+    assert_eq!(steering(&desk), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -215,19 +215,6 @@ async fn words_sent_while_a_session_is_placed_join_its_first_turn() {
     .await;
 }
 
-/// The files of a prompt and what was said of them go where the prompt goes.
-#[tokio::test(start_paused = true)]
-async fn a_prompt_that_is_moved_keeps_what_was_said_of_its_files() {
-    let desk = Desk::open().await;
-    *desk.host.moves.lock().expect("not poisoned") = true;
-    let line = "fix @missing.txt";
-    desk.sends(line);
-    desk.until("the prompt", |desk| !desk.host.did().is_empty())
-        .await;
-    assert_eq!(desk.host.did()[0], format!("send {line}"));
-    assert_eq!(desk.shared.app().take_mention_notes(line).len(), 1);
-}
-
 /// It is as good as sent, so the person is asked, and the session that it was moved to is
 /// closed as well when they leave all the same.
 #[tokio::test(start_paused = true)]
@@ -265,7 +252,7 @@ async fn asking_to_leave_while_a_session_is_placed_counts_the_prompt() {
 /// A line sent while the next session is read is for that one.
 #[tokio::test(start_paused = true)]
 async fn a_line_sent_while_a_session_is_read_goes_to_that_session() {
-    let desk = Desk::stuck_on(Call::Subscribe).await;
+    let desk = Desk::stuck_on(Call::Watch).await;
     // The host of this test has a status that takes the row.
     desk.until("what it waits for", |desk| {
         desk.shared.app().activity.as_deref() == Some("Opening the session")
@@ -275,7 +262,7 @@ async fn a_line_sent_while_a_session_is_read_goes_to_that_session() {
     desk.settles().await;
     assert!(desk.host.did().is_empty(), "{:?}", desk.host.did());
 
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     desk.until("the prompt", |desk| {
         desk.host.did().contains(&"send fix it".to_owned())
     })
@@ -288,13 +275,13 @@ async fn a_line_sent_while_a_session_is_read_goes_to_that_session() {
 #[tokio::test(start_paused = true)]
 async fn a_session_opened_beside_a_turn_takes_only_what_the_command_said() {
     let desk = Desk::in_a_turn().await;
-    desk.gates.hold(Call::Subscribe);
+    desk.gates.hold(Call::Watch);
     desk.sends("/new");
-    desk.until_stuck(Call::Subscribe).await;
+    desk.until_stuck(Call::Watch).await;
     desk.sends("start over");
     desk.settles().await;
 
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     desk.until("the prompt", |desk| {
         desk.host.did().contains(&"send start over".to_owned())
     })
@@ -316,9 +303,9 @@ async fn the_editor_does_not_open_while_a_session_is_placed() {
 async fn moving(line: &str) -> Desk {
     let desk = Desk::open().await;
     *desk.host.moves.lock().expect("not poisoned") = true;
-    desk.gates.hold(Call::Subscribe);
+    desk.gates.hold(Call::Watch);
     desk.sends(line);
-    desk.until_stuck(Call::Subscribe).await;
+    desk.until_stuck(Call::Watch).await;
     desk
 }
 
@@ -345,7 +332,7 @@ async fn the_mode_chosen_while_a_prompt_moves_is_the_mode_it_runs_in() {
     let desk = moving("fix it").await;
     desk.chord(KeyModifiers::CONTROL, KeyCode::Char('p'));
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     assert_eq!(mode_of(&desk, 1), PermissionMode::Manual);
     assert_eq!(desk.shared.app().mode, PermissionMode::Manual);
@@ -372,11 +359,11 @@ async fn the_mode_chosen_while_a_prompt_is_placed_is_the_mode_it_runs_in() {
 /// A press that the old session has not taken yet counts as well.
 #[tokio::test(start_paused = true)]
 async fn the_mode_chosen_while_another_session_opens_goes_with_the_person() {
-    let desk = Desk::stuck_on(Call::Subscribe).await;
+    let desk = Desk::stuck_on(Call::Watch).await;
     desk.gates.hold(Call::PermissionMode);
     desk.chord(KeyModifiers::CONTROL, KeyCode::Char('p'));
     desk.until_stuck(Call::PermissionMode).await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     desk.settles().await;
     desk.gates.let_go(Call::PermissionMode);
     switched(&desk).await;
@@ -427,7 +414,7 @@ async fn a_prompt_does_not_go_to_a_session_that_refuses_the_mode_that_was_chosen
     desk.chord(KeyModifiers::CONTROL, KeyCode::Char('p'));
     desk.settles().await;
     desk.gates.refuse(Call::PermissionMode, "the log is full");
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     desk.shows("could not be changed").await;
     assert_eq!(desk.shared.app().input.text(), "fix it");
@@ -438,12 +425,12 @@ async fn a_prompt_does_not_go_to_a_session_that_refuses_the_mode_that_was_chosen
 #[tokio::test(start_paused = true)]
 async fn what_was_for_a_session_that_cannot_be_read_is_there_to_recall() {
     let desk = moving("fix it").await;
-    let elsewhere = Desk::stuck_on(Call::Subscribe).await;
+    let elsewhere = Desk::stuck_on(Call::Watch).await;
     for (desk, ahead) in [(desk, "fix it"), (elsewhere, "/new")] {
         desk.sends("then this");
         desk.writes("a draft");
         desk.settles().await;
-        desk.gates.refuse(Call::Subscribe, "the log is full");
+        desk.gates.refuse(Call::Watch, "the log is full");
         let shared = Arc::clone(&desk.shared);
         assert_eq!(desk.ends().await, 1);
         let recall = shared.app().history.entries().to_vec();
@@ -468,19 +455,19 @@ async fn lines_taken_back_while_a_session_is_read_say_so_in_it() {
     desk.settles().await;
     desk.press(KeyCode::Esc);
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     desk.says_once("because you asked to stop").await;
     assert_eq!(desk.shared.app().input.text(), "fix it\nthen this");
     assert_eq!(desk.host.did(), ["close session-0"]);
 
-    let desk = Desk::stuck_on(Call::Subscribe).await;
+    let desk = Desk::stuck_on(Call::Watch).await;
     desk.sends("fix it");
     desk.sends("!make");
     desk.settles().await;
     desk.press(KeyCode::Esc);
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     desk.shows("1 command was not run").await;
     assert_eq!(desk.shared.app().input.text(), "fix it");
@@ -504,7 +491,7 @@ async fn leaving_while_a_session_is_read_closes_both_and_keeps_the_prompt() {
     let desk = moving("fix it").await;
     desk.shared.app().quit = true;
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     desk.until("the end", Desk::has_ended).await;
     let mut did = desk.host.did();
     did.sort();
@@ -532,9 +519,41 @@ async fn words_sent_while_a_session_is_read_join_its_first_turn() {
     let desk = moving("fix it").await;
     desk.sends("use tabs");
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     let did = desk.host.did();
     let sent: Vec<_> = did.iter().filter(|did| !did.starts_with("close")).collect();
     assert_eq!(sent, ["send fix it", "steer use tabs"]);
+}
+
+/// Whoever else has the session open can have it load its plugins again.
+#[tokio::test(start_paused = true)]
+async fn the_commands_of_plugins_that_are_loaded_again_are_there_without_being_asked_for() {
+    let desk = Desk::open().await;
+    desk.sends("/later");
+    desk.shows("there is no /later").await;
+    let again = vec![says("later", "it is there now")];
+    *desk.host.commands.lock().expect("not poisoned") = again;
+    desk.settles().await;
+    desk.sends("/later");
+    desk.shows("it is there now").await;
+    // Those that are gone go, and the surface's own stay.
+    desk.sends("/work");
+    desk.shows("there is no /work").await;
+    desk.sends("/help");
+    desk.shows("@ for file mentions").await;
+}
+
+/// A line that waits behind a command which loads the plugins again is read with the
+/// commands that there are then.
+#[tokio::test(start_paused = true)]
+async fn a_line_behind_a_command_finds_the_commands_it_leaves_behind() {
+    let desk = Desk::stuck_on(Call::Command).await;
+    desk.sends("/later");
+    desk.settles().await;
+    let again = vec![says("later", "it is there now")];
+    *desk.host.commands.lock().expect("not poisoned") = again;
+    // With no time in between for the clock to look at them.
+    desk.gates.let_go(Call::Command);
+    desk.shows("it is there now").await;
 }

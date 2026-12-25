@@ -71,6 +71,19 @@ pub fn definition(config: &PluginConfig, name: &str, model: Option<String>) -> R
     Agents::load(config)?.defined(name, model)
 }
 
+/// The name and description of every definition [`definition`] takes, sorted by name.
+///
+/// # Errors
+///
+/// Settings that cannot be read.
+pub fn definitions(config: &PluginConfig) -> Result<Vec<(String, String)>> {
+    let catalog = Agents::load(config)?.catalog;
+    let described = catalog.definitions.into_iter();
+    Ok(described
+        .map(|definition| (definition.name, definition.description))
+        .collect())
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct AgentsPlugin;
 

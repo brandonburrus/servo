@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Starting and resuming sessions
-description: "Start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, what happens when a session's folder is gone, and the planned further options such as --read-only, --fork, and --simple."
+description: "Start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, what happens when a session's folder is gone, and further options such as --read-only, --fork, and --simple."
 tags: [spec, tech, sessions, cli]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Starting and resuming sessions
 
-**Status**: Approved by the owner on 2026-12-24, except [what is still open](#still-open); [further options](#further-options) (`F172`) are planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, and `session.read_only` on 2026-12-25; built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F169`, `F172`) · **Decisions**: [ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md), [ADR-0093](../adr/0093-a-run-can-be-trusted-without-saving-it.md), [ADR-0094](../adr/0094-a-closed-session-can-be-moved.md)
 
 `servo run` can continue a session, choose a model, and make a worktree. Plain `servo` can do none
@@ -41,9 +41,9 @@ servo session move 01MAN5 ~/code/new-name
 
 ## Resuming
 
-**There is one operation with three spellings.** `servo -r`, `servo session resume`, and
-[`servo session attach`](detached-sessions.md#leaving-and-coming-back) take the same argument, find the
-same session, and take the same flags. `resume` is the documented name, and `attach`, planned, is its alias.
+**There is one operation with two spellings.** `servo -r` and `servo session resume` take the same argument,
+find the same session, and take the same flags. `resume` is the documented name. Joining a session that is
+running is [a part of it](detached-sessions.md#leaving-and-coming-back) and has no command of its own.
 
 - **An ID or the start of one matches in either case**, here and in every other command that takes one.
 - **On plain `servo`** the word after `-r` is always the session, since no command can follow it. It is
@@ -85,9 +85,9 @@ Trust finds a project's root the same way.
 - `servo session ls` covers the same folders, and lists agents' sessions too, which are never taken
   without an ID.
 - An [archived](session-library.md#archiving) session, once sessions can be archived, is passed over.
-- **Once sessions are [detached](detached-sessions.md#leaving-and-coming-back)**, a running one in this
-  checkout comes first in the terminal, which asks when there are several. `servo run -r` never asks. It
-  takes the latest, and is refused when that one is running, naming `servo session send`.
+- **A [running](detached-sessions.md#leaving-and-coming-back) session in this checkout comes first** in the
+  terminal, which asks when there are several. `servo run -r` never asks. It takes the latest, and is refused
+  when that one is running, naming `servo session resume` and `servo session stop`.
 - The session runs in its own stored folder, not in the one the command was typed in.
 
 ### When the folder is gone
@@ -218,10 +218,9 @@ servo run --trust --deny "git push" "fix the flaky test"
 
 ### Piped input
 
-Today `servo run` ignores what is piped in when the task is an argument, and the model answers without it. No
-line says so.
+`servo run` with a task that is an argument also reads what is piped in.
 
-- **The piped text goes to the model after the task**, marked as input that came with it. With `-` the input
+- **The piped text goes to the model after the task**, between `<stdin>` and `</stdin>`. With `-` the input
   is still the task, and with `--output-schema -` it is still the schema.
 - Empty input adds nothing. Input that is not text, or is over 1 MiB, exits `2` before a session is made, and
   the hint names `--attach` or a file.
@@ -233,12 +232,17 @@ line says so.
 
 - On `servo` and `servo run`. No command can write to the project, as for a [read-only
   agent](subagents.md#read-only-agents), and the agents it starts are read-only too.
-- **The sandbox enforces it.** Where it cannot, as with the `none` executor, the start is refused with exit code `2`.
-  `agents.allow_unenforced_read_only` is about agents and changes nothing here.
-- It is stored with the session, so a resume stays read-only without the flag. With `-r` it can be added to a
+- **The sandbox enforces it where it can.** Where it cannot, as with the `none` executor, the session starts with a
+  warning that writes are not blocked, and the model is only told not to write. Its agents start the same way, whatever
+  `agents.allow_unenforced_read_only` says. That setting is for an agent of a session that can write, and for `--agent`
+  with a read-only definition and no `--read-only`: both are refused without it.
+- A `/reload` that would end the enforcement is refused, since the session was started with it.
+- The committed event `session.read_only` stores it ([protocols](protocols.md#event-schema)), so a resume stays read-only without
+  the flag, and a resume where nothing enforces it warns again. With `-r` it can be added to a
   session but not taken away. A fork does not take over the record, so it can write again. `--agent` with a definition
   that is `read_only` is stored the same way.
 - It is refused with `--worktree`, as for agents.
+- **A nested run of a read-only session is read-only too.** `permissions.inherit` carries it as `read_only`.
 
 ### `--fork`
 
@@ -259,7 +263,7 @@ line says so.
 
 - Plain `servo` takes `--agent NAME` as [`servo run`](surfaces.md#cli-surface) does.
 - `--attach PATH`, repeatable, puts each file in the prompt field as if it had been
-  [attached there](terminal-attachments.md), and sends nothing.
+  [attached there](terminal-attachments.md), and sends nothing. `FrontendStart::attachments` carries them.
 - `--name TITLE` names a new session, as planned for `servo run`. With `-r` it is refused, naming `servo session rename`.
 
 ### `--simple`
@@ -272,7 +276,7 @@ Servo starts without what the owner or the project added to it, to tell whether 
 - **Off**: every other plugin, and with them skills, hooks, MCP servers, instruction files, and agents.
 - **Hooks are off, also one that blocks commands.** That is the one protection `--simple` drops.
 - A plugin that another flag needs stays on, such as `worktree` with `--worktree`.
-- The terminal says `Simple start: skills, hooks, MCP servers, and instructions are off` for as long as it is open, and
+- The terminal is given the line as `FrontendStart::notice`. It says `Simple start: skills, hooks, MCP servers, and instructions are off` for as long as it is open, and
   `servo run` says it once on stderr.
 - **Refused from a `bash` call**, because of those hooks.
 - It is for one start and is not stored. `-r --simple` opens an existing session that way.
@@ -284,6 +288,7 @@ CI job or a one-time look at a repository does not want.
 
 - **On `servo run` only**, for that run and the agents it starts. Nothing is written to the trust store, also not for a
   worktree that the run makes. A line on stderr says that the project is trusted for this run. Plain `servo` asks.
+- On a resume it covers the folder of the session. In a detached run it lasts as long as the host.
 - It covers the project's content as it is when the run starts, and such a worktree while its trusted files are the same.
 - **It does not approve the project's MCP servers.** Each still needs `servo mcp approve`.
 - **Refused from a `bash` call**, as `servo trust` is.
@@ -295,14 +300,11 @@ CI job or a one-time look at a repository does not want.
 - **Any other `deny` still wins.** `--allow` replaces only the owner's own entry for exactly the same glob, a `deny`
   included, since the owner typed both. A project's entries stay.
 - The same glob in both exits `2`, and so does an invalid one.
-- They are not stored, so a resume does not have them.
+- They are not stored, so a resume does not have them. In a
+  [detached run](detached-sessions.md#servo-run---detach) they end with the run, and the owner's own
+  entries are read again.
 - **From a `bash` call** `--deny` is taken and `--allow` is refused, because a nested run gets no more than its
   parent.
-
-## Still open
-
-**The event that records `--read-only`** goes to the owner before it is built. Today only an agent's record can say that
-it is read-only. A nested run of such a session has to be read-only too.
 
 ## Testing
 
@@ -319,7 +321,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F169`, 
 | Move | To a renamed folder, another clone, a link, the same folder, a missing one, and a file; a session that is open, one with an open agent, an agent's own, and an unknown ID; twice; a crash between two logs; agents in the folder, inside it, in a worktree, and in a place that is gone; then listing, resuming, continuing an agent with and without a worktree, forking at a turn before the move, inspecting, usage, and `/undo` with changed files in another clone; which session is the latest; an answer given before; into a folder inside the old one, twice; from a `bash` call |
 | `--prompt` | Text, a slash command, one with a picker, `!`, an `@` file, and a skill; with each other option; in a project that is not trusted, with yes and no; with `worktree.auto`, for a message, `!`, and a slash command; empty, twice, without a terminal, before a command, and from a `bash` call |
 | `--max-time` | During a request, a command, an agent, and a wait between turns; `Ctrl+C` before the limit, which exits `3`; one that ends just before; a resume afterwards; with `budgeting` off; each wrong form |
-| Further options | Piped input that is empty, large, not text, never closed, and beside `-` and a schema; `--read-only` with a write, on an executor that cannot hold it, after a resume, and in an agent; `--fork` of an idle and a running session; `--base` with a branch, a commit, and an unknown name; each flag on plain `servo`; `--simple` with a deny rule in user and in project config, a hook, a skill, and an MCP server, and from a `bash` call; `--trust` with an unchanged trust store afterwards, in an agent and a worktree, with an MCP server that is not approved, and from a `bash` call; `--allow` against a `deny` of the owner and of the project, the same glob in both, and each from a `bash` call |
+| Further options | Piped input that is empty, large, not text, never closed, and beside `-` and a schema; `--read-only` with a write, on an executor that cannot hold it, which warns, after a resume, and in an agent; `--fork` of an idle and a running session; `--base` with a branch, a commit, and an unknown name; each flag on plain `servo`; `--simple` with a deny rule in user and in project config, a hook, a skill, and an MCP server, and from a `bash` call; `--trust` with an unchanged trust store afterwards, in an agent and a worktree, with an MCP server that is not approved, and from a `bash` call; `--allow` against a `deny` of the owner and of the project, the same glob in both, and each from a `bash` call |
 
 ## Decisions
 
