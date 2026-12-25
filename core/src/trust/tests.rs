@@ -1109,6 +1109,20 @@ fn a_trust_lock_that_is_never_let_go_of_is_named_after_a_while() {
 }
 
 #[test]
+fn a_grant_gives_up_on_its_lock_after_ten_seconds() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    let home = store.path().parent().expect("a parent").to_path_buf();
+    fs::create_dir_all(&home).expect("servo's home");
+    let _held = crate::durable::tests::hold(&home.join(format!("{TRUST_FILE}.lock")));
+    let project = repo();
+    let (asked, wanted) = (store.clone(), content(project.path()));
+    let refused = crate::durable::tests::given_up(move || asked.grant(&wanted));
+    assert!(refused.problem().contains("trust store lock"), "{refused}");
+    assert!(store.grants().expect("a listing").is_empty());
+}
+
+#[test]
 fn a_grant_waits_for_the_other_writer_and_keeps_what_it_wrote() {
     let dir = tempfile::tempdir().expect("temp dir");
     let store = store(dir.path());

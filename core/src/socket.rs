@@ -14,6 +14,12 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::id;
 
+#[cfg(any(test, feature = "testing"))]
+mod strangers;
+
+#[cfg(any(test, feature = "testing"))]
+pub use strangers::Strangers;
+
 /// The longest `sun_path` a Unix socket may have, with room for the terminating
 /// NUL. A path over this is refused by the kernel, so it is what picks the
 /// fallback directory.
@@ -63,6 +69,10 @@ pub(crate) fn bind_private(socket: &Path) -> Result<UnixListener, BindError> {
 /// The socket's mode already keeps others out. This is the check that does not
 /// depend on the folder still being what it was when the socket was bound.
 pub(crate) fn same_user(stream: &UnixStream) -> io::Result<bool> {
+    #[cfg(any(test, feature = "testing"))]
+    if strangers::are_expected() {
+        return Ok(false);
+    }
     Ok(stream.peer_cred()?.uid() == uid())
 }
 

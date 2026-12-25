@@ -35,7 +35,7 @@ use servo_agent_core::connection::{
 use servo_agent_core::{
     Children, Closer, DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor,
     Permissions, PermissionsConfig, Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT,
-    Session, SessionSettings, Shell, ShellSettings, StoredLog, render,
+    Session, SessionSettings, Shell, ShellSettings, StoredLog, Strangers, render,
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
@@ -61,6 +61,7 @@ use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply, tool_call_repl
 use tokio::io::{
     AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
 };
+use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
 
 #[path = "connection/limits.rs"]
@@ -73,6 +74,8 @@ mod remote_agents;
 mod remote_commands;
 #[path = "connection/remote_interrupts.rs"]
 mod remote_interrupts;
+#[path = "connection/remote_order.rs"]
+mod remote_order;
 #[path = "connection/remote_permissions.rs"]
 mod remote_permissions;
 #[path = "connection/scripted.rs"]
@@ -2521,13 +2524,19 @@ async fn what_plugins_draw_is_told_when_it_changes() {
 
 // The socket.
 
+/// A folder of a test's own that nobody else can look into.
+fn private_folder() -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = tempdir();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    folder
+}
+
 #[tokio::test]
 async fn clients_connect_over_a_private_socket_until_the_session_ends() {
     use std::os::unix::fs::PermissionsExt as _;
     let host = Host::start();
-    let folder = tempdir();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let path = folder.join("s.sock");
+    let path = private_folder().join("s.sock");
     let listener = host.server.listen(&path).expect("it listens");
     assert_eq!(listener.path(), path);
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
@@ -2546,6 +2555,51 @@ async fn clients_connect_over_a_private_socket_until_the_session_ends() {
     drop(second);
     let gone = Client::connect(&path, hello()).await;
     assert!(matches!(&gone, Err(Error::Other(why)) if why.contains("could not be reached")));
+}
+
+/// The folder keeps other users out, but its mode can be changed under a host that runs.
+#[tokio::test]
+async fn a_client_of_another_user_is_not_served() {
+    let host = Host::start();
+    let path = private_folder().join("s.sock");
+    let listener = host.server.listen(&path).expect("it listens");
+    tokio::spawn(listener.serve());
+    let greeting = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "hello",
+        "params": Hello::new(ClientKind::Surface, "1.2.3"),
+    });
+    let greet = async || {
+        let mut stream = BufReader::new(UnixStream::connect(&path).await.expect("it connects"));
+        // It can have been let go before it has said a word.
+        let _ = stream.write_all(format!("{greeting}\n").as_bytes()).await;
+        let mut said = String::new();
+        let _ = soon("it is answered or let go", stream.read_line(&mut said)).await;
+        said
+    };
+
+    let strangers = Strangers::expected();
+    assert_eq!(greet().await, "");
+    drop(strangers);
+    assert!(greet().await.contains("session_id"));
+}
+
+/// It would be told whatever the person types, and could show them what it likes.
+#[tokio::test]
+async fn a_host_of_another_user_is_told_nothing() {
+    let path = private_folder().join("s.sock");
+    let listener = UnixListener::bind(&path).expect("it listens");
+    let hello = Hello::new(ClientKind::Surface, "1.2.3");
+
+    let _strangers = Strangers::expected();
+    let refused = soon("it is refused", Client::connect(&path, hello)).await;
+    assert!(
+        matches!(&refused, Err(Error::Other(why)) if why.contains("belongs to another user")),
+        "{refused:?}"
+    );
+    let (mut stream, _) = listener.accept().await.expect("it connected");
+    let mut said = String::new();
+    let _ = soon("it has left", stream.read_to_string(&mut said)).await;
+    assert_eq!(said, "");
 }
 
 #[tokio::test]
