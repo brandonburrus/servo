@@ -34,6 +34,8 @@ use crate::{
     LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell, ShellSettings, StoredLog,
 };
 
+mod held;
+
 /// What the keychain holds. No pattern matches it, so only knowing it hides it.
 const KEY: &str = "correct horse battery staple";
 

@@ -7,12 +7,13 @@
 //! `servo run` opens through too, so the surfaces cannot drift.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Background, Closer, ConfigOverride, DiscardEvents, FirstNames, LoadedConfig, NewSession,
+    Background, Closer, ConfigOverride, DiscardEvents, FirstNames, Held, LoadedConfig, NewSession,
     OpenSession, ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started, StoreError,
     StoredLog, TuiConfig,
 };
@@ -41,7 +42,7 @@ use crate::telemetry::TelemetryCell;
 use crate::trust;
 use crate::unsaved;
 use crate::verbs::Load;
-use crate::worktree::{Placement, Worktrees};
+use crate::worktree::{Made, Placement, Worktrees};
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -167,6 +168,8 @@ struct Registered {
     deferred: Option<Deferred>,
     /// Weak like the session: only an owner that is still driving it asks.
     background: Weak<Background>,
+    /// Whether another session took its place, with everything it had.
+    moved: bool,
 }
 
 /// A session created with `WorktreeChoice::Auto`, whose place `worktree.auto`
@@ -233,9 +236,16 @@ pub(crate) struct Fresh {
     pub(crate) worktree: WorktreeChoice,
     /// Whether it is deleted once it has ended.
     pub(crate) unsaved: bool,
-    /// Where its first message was typed, for one that takes the place of a session that
-    /// moves.
-    pub(crate) first: Option<FirstNames>,
+    /// The session it takes the place of, for one that is made because that one moves.
+    pub(crate) before: Option<Before>,
+}
+
+/// What a session is told of the one it takes the place of.
+pub(crate) struct Before {
+    /// Where the first message was typed.
+    names: FirstNames,
+    /// The name its owner gave it.
+    title: Option<String>,
 }
 
 /// What an opener settled before the session itself is built.
@@ -254,8 +264,8 @@ struct Settled {
     open: OpenOptions,
     /// What to say about where the session was made.
     notes: Vec<String>,
-    /// Where its first message was typed, when that is not where it works.
-    first: Option<FirstNames>,
+    /// The session it takes the place of, if it does.
+    before: Option<Before>,
 }
 
 /// A session and the log it was opened on, apart: the history moves on to the
@@ -596,7 +606,7 @@ impl Manager {
             deferred,
             open,
             notes,
-            first,
+            before,
         } = settled;
         // A new session was checked before it was stored; a resumed one is
         // checked here, before anything is written to its log.
@@ -633,8 +643,11 @@ impl Manager {
         })
         .await
         .map_err(Unopened::Failed)?;
-        if let Some(first) = first {
-            built.session.set_first_names(first);
+        if let Some(Before { names, title }) = before {
+            built.session.set_first_names(names);
+            if let Some(title) = title {
+                built.session.set_name(title);
+            }
         }
         let mut assembled = self.drive(built, warnings, plugin_warnings, workspace, deferred)?;
         assembled.notes = notes;
@@ -704,6 +717,7 @@ impl Manager {
                 installed,
                 deferred,
                 background,
+                moved: false,
             },
         );
         // Only a session that opened has said them: an open that failed leaves them
@@ -985,7 +999,7 @@ impl Manager {
         let Fresh {
             worktree,
             unsaved,
-            first,
+            before,
         } = new;
         // git runs on the blocking pool, off the thread driving the sessions.
         let asked = open.clone();
@@ -1051,7 +1065,7 @@ impl Manager {
             deferred,
             open,
             notes,
-            first,
+            before,
         };
         self.build(settled, prepared, taken(session), workspace, false)
             .await
@@ -1128,7 +1142,7 @@ impl Manager {
             deferred: None,
             open,
             notes: Vec::new(),
-            first: None,
+            before: None,
         };
         self.build(settled, prepared, taken(stored), workspace, true)
             .await
@@ -1146,13 +1160,12 @@ impl Manager {
         self.create_moved(opening, opts, None).await
     }
 
-    /// The same for a session that takes the place of another, whose first message was
-    /// typed where `first` says.
+    /// The same for a session that takes the place of the one that `before` tells of.
     async fn create_moved(
         &self,
         opening: Option<Opening>,
         opts: CreateOpts,
-        first: Option<FirstNames>,
+        before: Option<Before>,
     ) -> std::result::Result<Assembled, Unopened> {
         // A frontend's session is the top of its tree: nothing spawned above it
         // to inherit a model from, and no stored log to resume.
@@ -1214,7 +1227,7 @@ impl Manager {
         let new = Fresh {
             worktree,
             unsaved,
-            first,
+            before,
         };
         self.create_prepared(opening, prepared, new, open, move |path| {
             assemble::prepare_with_policy(model.as_deref(), Some(path), policy, &again)
@@ -1269,12 +1282,24 @@ impl Manager {
         }
     }
 
-    /// Settle where a session created with `WorktreeChoice::Auto` belongs, its
-    /// replacement sending its events to `forward` when one is given.
+    /// Settle where a session created with `WorktreeChoice::Auto` belongs.
     pub(crate) async fn place(
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> std::result::Result<Move, Unopened> {
+        self.place_once(session, |_| async { Ok(()) }).await
+    }
+
+    /// The same, with a last thing to do for a session that is about to take the place of
+    /// `session`. If that fails, nothing has moved.
+    pub(crate) async fn place_once<F>(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        ready: impl FnOnce(Arc<dyn SessionHandle>) -> F,
+    ) -> std::result::Result<Move, Unopened>
+    where
+        F: Future<Output = std::result::Result<(), Fail>>,
+    {
         let Some(deferred) = self.take_deferred(session).map_err(Unopened::Manager)? else {
             return Ok(Move::Kept { note: None });
         };
@@ -1282,6 +1307,39 @@ impl Manager {
         if !deferred.worktrees.auto() {
             return Ok(Move::Kept { note: None });
         }
+        // Whatever else the session is sent waits for this, and goes on where it is if this
+        // fails. One that has done something already is not taken away from what it did.
+        let Some(held) = self.hold(session).await else {
+            return Ok(Move::Kept { note: None });
+        };
+        let moved = self.make_place(session, &deferred, held, ready).await;
+        if moved.is_err() {
+            // Nothing was decided about where the session belongs, so the next send asks
+            // again.
+            self.restore_deferred(session, deferred)
+                .map_err(Unopened::Manager)?;
+        }
+        moved
+    }
+
+    async fn hold(&self, session: &Arc<dyn SessionHandle>) -> Option<Held> {
+        let closer = self.registered(session, |registered| registered.closer.clone())?;
+        closer.hold().await
+    }
+
+    /// Give the session a worktree if it is to have one, and a session in it that takes its
+    /// place and reads what is `held` back. What fails after the worktree is there takes it
+    /// away again, so that a retry does not draw a second one beside it.
+    async fn make_place<F>(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        deferred: &Deferred,
+        held: Held,
+        ready: impl FnOnce(Arc<dyn SessionHandle>) -> F,
+    ) -> std::result::Result<Move, Unopened>
+    where
+        F: Future<Output = std::result::Result<(), Fail>>,
+    {
         let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
         payload.source = Some("auto".to_owned());
         payload.cwd = Some(deferred.source.display().to_string());
@@ -1290,8 +1348,6 @@ impl Manager {
             .resolved_root()
             .map(|root| root.display().to_string());
         if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
-            self.restore_deferred(session, deferred)
-                .map_err(Unopened::Manager)?;
             return Err(Unopened::Manager(Error::Invalid(format!(
                 "Automatic worktree placement was blocked: {reason}"
             ))));
@@ -1305,41 +1361,69 @@ impl Manager {
                         "the session's worktree could not be settled: {error}"
                     )))
                 })?;
-        let made = match placement {
-            Ok(Placement::Kept(note)) => return Ok(Move::Kept { note }),
-            Ok(Placement::Made(made)) => made,
-            Err(fail) => {
-                // git failing decided nothing about where the session belongs,
-                // so the next send asks again.
-                self.restore_deferred(session, deferred)
-                    .map_err(Unopened::Manager)?;
-                return Err(Unopened::Refused(fail));
-            }
+        let made = match placement.map_err(Unopened::Refused)? {
+            Placement::Kept(note) => return Ok(Move::Kept { note }),
+            Placement::Made(made) => made,
         };
-        let opts = replacement(
-            &deferred,
-            &made.created.path,
-            session.model(),
-            session.reasoning().effort.as_deref(),
-        );
-        let first = self.first_names(session, &deferred.source);
-        // Boxed, because a replacement is opened by the path that opened this one.
-        let mut opened = match Box::pin(self.create_moved(None, opts, Some(first))).await {
+        let opened = match self.replace(session, deferred, &made).await {
+            Ok(opened) => match ready(Arc::clone(&opened.session)).await {
+                Ok(()) => Ok(opened),
+                Err(fail) => {
+                    // Nobody has used it, so it leaves nothing behind.
+                    let _ = self.close(opened.session, EndReason::Error).await;
+                    Err(Unopened::Failed(fail))
+                }
+            },
+            Err(error) => Err(error),
+        };
+        let mut opened = match opened {
             Ok(opened) => opened,
             Err(error) => {
-                // The worktree exists but no session was built in it: discard it
-                // so a retry does not find it still there and draw a second one
-                // beside it, and let the next send try placement again fresh.
                 let source = deferred.source.clone();
                 let created = made.created.clone();
                 let worktrees = deferred.worktrees.clone();
                 let _ =
                     tokio::task::spawn_blocking(move || worktrees.discard(&source, &created)).await;
-                self.restore_deferred(session, deferred)
-                    .map_err(Unopened::Manager)?;
                 return Err(error);
             }
         };
+        if let Some(there) = self.hold(&opened.session).await {
+            held.hand_on(&there).await;
+        }
+        if let Ok(mut open) = self.registry()
+            && let Some(left) = open.get_mut(&session.id())
+            && left.holds(session)
+        {
+            left.moved = true;
+        }
+        let note = made.lines().join("\n");
+        opened.warnings.extend(made.untrusted);
+        Ok(Move::Moved {
+            opened: Box::new(opened),
+            note,
+        })
+    }
+
+    /// Open the session that takes the place of `session` in the worktree that was `made`
+    /// for it, with what the owner has chosen.
+    async fn replace(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        deferred: &Deferred,
+        made: &Made,
+    ) -> std::result::Result<Assembled, Unopened> {
+        let opts = replacement(
+            deferred,
+            &made.created.path,
+            session.model(),
+            session.reasoning().effort.as_deref(),
+        );
+        let before = Before {
+            names: self.first_names(session, &deferred.source),
+            title: session.title(),
+        };
+        // Boxed, because a replacement is opened by the path that opened this one.
+        let mut opened = Box::pin(self.create_moved(None, opts, Some(before))).await?;
         if let Some(effort) = carried_effort(&session.reasoning(), &opened.session.reasoning())
             && let Err(error) = opened.session.set_reasoning(Some(&effort)).await
         {
@@ -1361,12 +1445,7 @@ impl Manager {
                 "check it with /permissions before the next message",
             ));
         }
-        let note = made.lines().join("\n");
-        opened.warnings.extend(made.untrusted);
-        Ok(Move::Moved {
-            opened: Box::new(opened),
-            note,
-        })
+        Ok(opened)
     }
 }
 
@@ -1457,9 +1536,30 @@ impl Sessions for Manager {
                 drop(done.lock().await);
                 Ok(())
             }
-            Ok((registered, _held)) => registered.closer.close(reason).await,
+            Ok((registered, _held)) => {
+                let ended = registered.closer.close(reason).await;
+                if registered.moved {
+                    forget(&session).await;
+                }
+                ended
+            }
         }
     }
+}
+
+/// Delete the log of `session`, which has ended, if it has one. All it says is that a hook
+/// was asked and what was chosen, and the session that took its place has the latter.
+async fn forget(session: &Arc<dyn SessionHandle>) {
+    let (id, dir) = (session.id(), session.dir());
+    let Some(store) = dir.as_deref().and_then(Path::parent).map(SessionStore::at) else {
+        return;
+    };
+    // One that cannot be deleted stays, as a session that says nothing.
+    let deleted = move || {
+        let locked = crate::agent::lock(&store, &id).ok()?;
+        store.remove(locked).ok()
+    };
+    let _ = tokio::task::spawn_blocking(deleted).await;
 }
 
 #[async_trait]

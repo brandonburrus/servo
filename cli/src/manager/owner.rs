@@ -191,7 +191,7 @@ impl Manager {
     }
 
     /// Read what the registry holds for exactly this instance of a session.
-    fn registered<T>(
+    pub(super) fn registered<T>(
         &self,
         session: &Arc<dyn SessionHandle>,
         read: impl FnOnce(&Registered) -> T,

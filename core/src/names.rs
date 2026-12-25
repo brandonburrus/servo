@@ -130,7 +130,7 @@ impl Lookup {
 
     /// Refuse a message that says `text` unless each range of `expand` holds a name in it.
     pub(crate) fn check(&self, text: &str, expand: &[Range<usize>]) -> Result<()> {
-        let first = self.first().clone();
+        let first = self.typed_before();
         let skills = first.as_ref().map_or(&self.skills, |first| &first.skills);
         check(text, expand, skills)
     }
@@ -139,6 +139,12 @@ impl Lookup {
     /// session works. Answers with where this was typed, if that is elsewhere.
     pub(crate) fn sent(&self) -> Option<Elsewhere> {
         self.first().take()
+    }
+
+    /// Where what was typed in the session this one took the place of is read, until the
+    /// first thing this one is sent itself has come.
+    pub(crate) fn typed_before(&self) -> Option<Elsewhere> {
+        self.first().clone()
     }
 
     fn folder(&self) -> MutexGuard<'_, Folder> {
