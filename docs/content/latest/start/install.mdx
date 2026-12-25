@@ -9,8 +9,9 @@ macOS and Linux.
 
 ## Before you start
 
-You need the Rust toolchain with Cargo. If you do not have it, install `rustup`
-from [rustup.rs](https://rustup.rs/), then check that Cargo is ready:
+You need the Rust toolchain, version 1.94 or newer, with Cargo. If you do not
+have it, install `rustup` from [rustup.rs](https://rustup.rs/), then check that
+Cargo is ready:
 
 ```sh
 cargo --version
@@ -37,6 +38,9 @@ before continuing.
 `command -v servo` prints the path to the binary, and `servo --version` prints a
 version number.
 
+`servo docs` lists the manual built into the version you installed, and
+`servo docs <page>` prints one page. It needs no network.
+
 ## If `servo` is not found
 
 Cargo installs binaries into `~/.cargo/bin`. If your shell cannot find `servo`,
@@ -48,11 +52,16 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 Open a new terminal and run `servo --version` again.
 
-<Callout type="note" label="Release profile">
-`cargo install` builds with Cargo's default release profile and ignores the
-workspace's `dist` profile. Official release and musl artifacts use the `dist`
-profile, which enables LTO, one codegen unit, and symbol stripping.
-</Callout>
+## Install without the terminal interface
+
+On a server or in a container that only runs `servo run`, you can leave out the
+interactive interface and OpenTelemetry trace export:
+
+```sh
+cargo install servo-agent --no-default-features
+```
+
+Pass the same flag when you update, or the next install brings both back.
 
 ## Update Servo
 
@@ -65,7 +74,7 @@ cargo install servo-agent --force
 ## If the build fails
 
 A compile error during install usually means your Rust toolchain is older than
-Servo requires. Update the toolchain, open a new terminal, and retry:
+1.94. Update the toolchain, open a new terminal, and retry:
 
 ```sh
 rustup update

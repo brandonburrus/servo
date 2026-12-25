@@ -21,12 +21,12 @@ command available in your build, including commands added by plugins.
 | `/model [provider/model]` | Show the current model, or switch it between turns |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/mcp [command]` | List MCP servers and their status, see a server's tools, add or remove a server, or log in to one (contributed by the `mcp` plugin) |
-| `/worktree [command]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, or remove one Servo created (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
+| `/worktree [command]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
 | `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
 | `/compact` | Summarize older work to free the context window, or turn doing it automatically on or off (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
-| `/jobs [list\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs and agents, read a job's log, or stop one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
+| `/jobs [list [--only agents\|commands]\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs and agents, read a job's log, or stop one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
 | `/agents [list\|start [options] <task>\|send <id> <message>\|stop <id>]` | Watch the agents working for this session, start one, message one, or stop one (from the [agents plugin](/reference/built-in-plugins/agents/)) |
 | `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
 | `/permissions [command]` | Show what decides a command before it runs (`ls` or `list`, the default), set the mode with `all` or `manual`, or take back an answer with `forget` |

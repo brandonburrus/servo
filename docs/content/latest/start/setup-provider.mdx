@@ -55,8 +55,9 @@ the variable when it first uses the provider and never writes the key into your
 config.
 
 If you prefer not to keep the key in an environment variable, store it in the OS
-keychain instead. See [Secrets](/docs/customize/secrets/) for the keychain
-setup.
+keychain with `servo secret set provider/openai`. Then remove the `api_key_env`
+line, because Servo ignores the stored key while that line is there. See
+[Secrets](/docs/customize/secrets/) for more.
 
 ## 3. Check that it works
 
@@ -70,6 +71,10 @@ Servo prints the model's reply and exits. A reply of `ready` confirms the
 provider, endpoint, and key all work. If Servo reports a missing key or an
 unknown provider, check that the environment variable is set in this terminal
 and that `model.default` uses the same provider key as your config.
+
+If it still fails, run `servo doctor`. It checks your install, config, plugins,
+key source, and project trust, and changes nothing. It never reads a stored
+secret, so it cannot tell you whether a key in the keychain is correct.
 
 ## Set up with environment variables only
 

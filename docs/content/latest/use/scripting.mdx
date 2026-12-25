@@ -1,0 +1,188 @@
+---
+title: Scripted Runs
+description: "Run Servo from a script or CI job: pipe in a task, control what it may do, cap spend, and read the result."
+order: 35
+---
+
+`servo run` does one task without the interactive session, prints the answer, and
+exits. Use it in a shell script, a scheduled job, or CI. This page assumes you
+have [set up a provider](/docs/setup-provider/).
+
+## Run one task
+
+Pass the task in quotes:
+
+```sh
+servo run "Explain why the last test run failed"
+```
+
+The answer goes to stdout. Commands, warnings, and other progress go to stderr,
+so you can capture the answer on its own. Add `-q` to drop command output and
+progress.
+
+## Read the task from stdin
+
+Pass `-` in place of the task to read it from standard input. That input is the
+whole task, so send your instruction and the material together:
+
+```sh
+{
+  echo "Review this diff and list likely bugs:"
+  git diff main
+} | servo run -
+```
+
+## Decide what commands may run
+
+A run has nobody to ask. A command that needs permission is refused, the model is
+told, and the run goes on. Refused commands are listed on stderr at the end.
+
+By default every command runs without a question, inside the sandbox on macOS.
+Other platforms have no sandbox. To let a run do only what you allow, add
+`--permissions manual`. Commands that only read still run, as do your `allow`
+entries, and anything else is refused.
+
+If a missing command would make the result useless, stop at the first one:
+
+```sh
+servo run --permissions manual --on-ask fail "Check that the docs links resolve"
+```
+
+Permission is a guardrail, not a sandbox. Read
+[what it does not stop](/docs/use/sandbox-and-permissions/#what-permission-does-not-stop),
+and see [reruns in a headless run](/docs/use/sandbox-and-permissions/#reruns-in-a-headless-run)
+for commands the sandbox blocks.
+
+## Cap what a run spends
+
+Set a limit on any run nobody watches:
+
+```sh
+servo run --max-requests 20 --max-cost 0.50 "Tidy the changelog"
+```
+
+`--max-requests`, `--max-tokens`, and `--max-cost` count this run and the agents
+it starts. A run that reaches one stops with exit code `4`. A cost limit needs a
+model with a known price; without one, the run exits `2` before anything is sent.
+See [Budgets](/docs/use/budgets/#limit-one-run).
+
+## Get JSON your script can read
+
+`--output-schema` holds the answer to a [JSON Schema](https://json-schema.org).
+Save the shape you want as `severity.json`:
+
+```json
+{
+  "type": "object",
+  "properties": { "severity": { "enum": ["low", "high"] } },
+  "required": ["severity"],
+  "additionalProperties": false
+}
+```
+
+Then run the task with it and parse the result:
+
+```sh
+answer=$(servo run --output-schema severity.json \
+  "How severe is the bug in issue.txt?") || exit $?
+echo "$answer" | jq -r .severity
+```
+
+Only the JSON is printed on stdout. If the answer does not fit, stdout is empty,
+the reasons go to stderr, and the run exits `6`.
+
+Your model has to support structured output. When Servo does not know that it
+does, the run exits `2` before sending anything. The
+[`servo run` reference](/reference/commands/run/#get-the-answer-as-json) says how
+to declare it.
+
+## Follow every step
+
+Add `--json` to get everything that happens as one JSON object per line on
+stdout, instead of the plain answer:
+
+```sh
+servo run --json "Explain the failing test" > run.jsonl
+```
+
+The [Servo Events reference](/reference/servo-events/) lists what each line can
+hold.
+
+## Run it in CI
+
+A CI checkout is usually not a trusted project yet. If its `.servo.json` sets
+anything that needs trust, the run exits `2`. The project's skills and custom
+agents also stay out until you trust it. Run `servo trust grant` first, but only
+for a repository whose contents you trust, never for a pull request from a
+stranger.
+
+A CI machine often has no config file. Set the provider with
+[environment variables](/docs/setup-provider/#set-up-with-environment-variables-only)
+and keep the key in your CI system's secret store.
+
+This script keeps no session, caps the cost, and stops on any failure:
+
+```sh
+#!/bin/sh
+notes=$(servo run --no-session --max-cost 0.50 \
+  "Draft release notes from the commits since the last tag") || exit $?
+printf '%s\n' "$notes" > notes.md
+```
+
+Without `--no-session`, the run is saved, and
+[`servo run --resume`](/docs/use/sessions/#run-one-shot-tasks-against-a-session)
+continues it.
+
+## Change how a run works
+
+| Flag | Use it to |
+|---|---|
+| `--model <provider/model>` | Ask another model. |
+| `--effort <level>` | Set [reasoning effort](/docs/use/models/#set-reasoning-effort). |
+| `--attach <path>` | [Send an image, PDF, or audio file](/docs/use/models/#send-images-pdfs-and-audio). |
+| `--agent <name>` | [Run as a custom agent](/docs/customize/agents/#run-an-agent-from-a-script). |
+| `--worktree` | Work on a new branch in its own [worktree](/docs/use/worktrees/). |
+
+The [`servo run` reference](/reference/commands/run/) lists every flag.
+
+## Check the exit code
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The turn completed. |
+| `1` | The model or a tool failed, or a hook did. |
+| `2` | A usage or config problem. |
+| `3` | Interrupted, for example by `Ctrl+C` or a CI timeout. |
+| `4` | A limit stopped the run. |
+| `5` | A command needed permission and you passed `--on-ask fail`. |
+| `6` | The answer does not fit your schema, or there is none. |
+
+A `0` says the turn finished, not that the task succeeded. A refused command does
+not change the code unless you pass `--on-ask fail`.
+
+## If it does not work
+
+- The run exits `2` right away. Read the `Error:` and `Hint:` lines, and run
+  `servo doctor` to check your config, key source, and project trust.
+- A command was refused for want of permission. The list at the end of stderr
+  names the entry or mode that asked. Set that entry to `allow`, add one under
+  `permissions.commands`, or drop `--permissions manual`.
+- A command fails on a blocked write or connection. The
+  [sandbox](/docs/use/sandbox-and-permissions/#what-the-sandbox-allows) refused
+  it, and a headless run does not rerun it unless you allow that.
+
+## Recap
+
+- `servo run "task"` prints the answer on stdout; `-` reads the task from stdin.
+- A run never asks. It refuses what needs permission, or fails with
+  `--on-ask fail`.
+- `--max-requests`, `--max-tokens`, and `--max-cost` cap one run.
+- `--output-schema` gives JSON that fits your schema, and `--json` gives every
+  step.
+- Check the exit code before you use the answer.
+
+## Next
+
+- [`servo run` reference](/reference/commands/run/)
+- [Budgets](/docs/use/budgets/)
+- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
