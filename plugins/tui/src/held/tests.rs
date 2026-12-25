@@ -77,6 +77,7 @@ fn one_line_and_an_empty_field_go_back_as_it_was_typed() {
             Held::default().take_back(Some(line), true),
             Back {
                 field: Some(draft),
+                lines: 1,
                 history: Vec::new(),
             }
         );
@@ -96,6 +97,7 @@ fn commands_go_to_the_history_and_only_words_share_the_field() {
     let back = held.take_back(Some(typed("!echo one")), true);
 
     assert_eq!(back.history, ["!echo one", "/compact"]);
+    assert_eq!(back.lines, 2);
     assert_eq!(
         back.field,
         Some(Draft {
@@ -113,6 +115,7 @@ fn a_command_goes_to_the_history_when_the_field_holds_something() {
         back,
         Back {
             field: None,
+            lines: 0,
             history: vec!["!ls".to_owned()],
         }
     );
@@ -186,16 +189,48 @@ fn only_the_lines_own_work_can_say_that_it_went_well() {
     }
 }
 
-/// Whatever failed, and whatever is said afterwards, nothing that waits is sent.
+/// Whatever did not go well, and whatever is said afterwards, nothing that waits is sent.
 #[test]
-fn a_failure_of_anything_holds_what_waits_for_good() {
+fn work_of_any_kind_that_did_not_go_well_holds_what_waits_for_good() {
     for work in [Work::Turn, Work::Shell, Work::Command] {
-        let mut held = behind(&["!make", "next"]);
-        assert!(held.ended(work, Ending::Failed).is_empty());
-        assert!(held.ended(Work::Shell, Ending::Done).is_empty());
-        assert_eq!(held.next(true), None, "{work:?}");
-        assert!(held.stalled(true), "{work:?}");
-        assert!(!held.stalled(false), "it has not come to rest");
+        for ending in [Ending::Unsaid, Ending::Failed, Ending::Cancelled] {
+            let mut held = behind(&["!make", "next"]);
+            assert!(held.ended(work, ending).is_empty());
+            assert!(held.ended(Work::Shell, Ending::Done).is_empty());
+            assert_eq!(held.next(true), None, "{work:?} {ending:?}");
+            assert!(held.stalled(true), "{work:?} {ending:?}");
+            assert!(!held.stalled(false), "it has not come to rest");
+            assert_eq!(held.came_to(), Some((work, ending)));
+        }
+    }
+}
+
+/// The worst is what is said of it, and of two alike the one that is about the line that
+/// was let go.
+#[test]
+fn what_the_line_ahead_came_to_is_the_worst_that_was_said_of_it() {
+    let mut held = Held::default();
+    assert_eq!(held.came_to(), None, "nothing was let go");
+    held = behind(&["!make", "next"]);
+    assert_eq!(held.came_to(), Some((Work::Shell, Ending::Unsaid)));
+    let _ = held.ended(Work::Turn, Ending::Failed);
+    let _ = held.ended(Work::Shell, Ending::Failed);
+    assert_eq!(held.came_to(), Some((Work::Shell, Ending::Failed)));
+    let _ = held.ended(Work::Turn, Ending::Failed);
+    assert_eq!(held.came_to(), Some((Work::Shell, Ending::Failed)));
+    let _ = held.ended(Work::Shell, Ending::Cancelled);
+    assert_eq!(held.came_to(), Some((Work::Shell, Ending::Cancelled)));
+}
+
+/// A command that did not go well does not go well for having sent a turn first.
+#[test]
+fn a_command_that_did_not_go_well_holds_what_waits_though_it_sent_a_turn() {
+    for ending in [Ending::Unsaid, Ending::Failed, Ending::Cancelled] {
+        let mut held = behind(&["/okf", "next"]);
+        assert!(held.ended(Work::Command, ending).is_empty());
+        held.sends_a_turn();
+        assert!(held.ended(Work::Turn, Ending::Done).is_empty());
+        assert_eq!(held.next(true), None, "{ending:?}");
     }
 }
 
@@ -235,12 +270,13 @@ fn how_a_command_of_the_persons_ended() {
     ] {
         assert_eq!(exited, Ending::Exited);
     }
-    for failed in [
+    for cancelled in [
         of(Some(0), None, false, true),
-        of(Some(1), None, true, false),
         of(None, Some(15), false, true),
-        of(None, None, false, false),
     ] {
+        assert_eq!(cancelled, Ending::Cancelled);
+    }
+    for failed in [of(Some(1), None, true, false), of(None, None, false, false)] {
         assert_eq!(failed, Ending::Failed);
     }
 }
@@ -248,11 +284,12 @@ fn how_a_command_of_the_persons_ended() {
 #[test]
 fn only_a_completed_turn_did_its_work() {
     assert_eq!(Ending::of_turn(TurnReason::Completed), Ending::Done);
-    for reason in [
-        TurnReason::Interrupted,
-        TurnReason::Error,
-        TurnReason::Stopped,
+    for (reason, ending) in [
+        (TurnReason::Interrupted, Ending::Cancelled),
+        (TurnReason::Error, Ending::Failed),
+        // A plugin ended it, which is no failure of the turn's.
+        (TurnReason::Stopped, Ending::Unsaid),
     ] {
-        assert_eq!(Ending::of_turn(reason), Ending::Failed, "{reason:?}");
+        assert_eq!(Ending::of_turn(reason), ending, "{reason:?}");
     }
 }

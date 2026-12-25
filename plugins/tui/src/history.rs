@@ -199,6 +199,21 @@ impl History {
         }
     }
 
+    /// Store `lines`, which will not be sent, as a send stores each. Answers how many of
+    /// them the file has now.
+    pub(crate) fn keep(&mut self, lines: &[String]) -> usize {
+        for line in lines {
+            self.push(line).ok();
+        }
+        // The last chance they get: no send comes after this one.
+        self.flush();
+        if self.path.is_none() || !self.unsaved.is_empty() {
+            return 0;
+        }
+        let kept = |entry: &&String| lines.iter().any(|line| line.trim_end() == **entry);
+        self.entries.iter().filter(kept).count()
+    }
+
     /// Give up a walk, so the prompt it started from is not recalled again.
     ///
     /// The cursor is what arms a walk: left set, Up recalls from a prompt the line

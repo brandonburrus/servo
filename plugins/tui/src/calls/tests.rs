@@ -12,7 +12,7 @@ use servo_agent_sdk::{
 use tokio::time::Instant;
 
 use crate::agents::fake::FakeTree;
-use crate::opening::tests::{Desk, Step, settled};
+use crate::opening::tests::{Desk, Step, settled, unrun, unsent};
 
 /// A surface on a session whose first turn, `go`, is running.
 async fn working() -> Desk {
@@ -174,6 +174,42 @@ async fn a_steer_the_session_refuses_is_reported() {
     );
     desk.shows("no more room").await;
     assert!(steering(&desk).is_empty());
+}
+
+/// A line the session would not take is nowhere but in the prompt, ahead of what the person
+/// has begun since, and the turn it was meant for goes on.
+#[tokio::test(start_paused = true)]
+async fn a_steer_the_session_refuses_gives_its_line_back() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("steer be quick");
+    session.sits_on("steer use tabs");
+    desk.sends("be quick");
+    desk.sends("use tabs");
+    desk.asks("steer use tabs").await;
+    desk.writes("then the");
+    session.answers("steer use tabs", Ok(()));
+    settled().await;
+
+    session.answers(
+        "steer be quick",
+        Err(Error::Other("no more room".to_owned())),
+    );
+    desk.draft_is("be quick\nthen the").await;
+    assert_eq!(desk.notices(), [unsent("of the error above")]);
+    desk.shows("no more room").await;
+    desk.shows("retry the steer once the turn is running").await;
+    assert_eq!(steering(&desk), ["use tabs"], "the other was taken");
+    assert!(desk.busy(), "the turn goes on");
+    assert!(!desk.recall().contains(&"be quick".to_owned()));
+
+    desk.writes(" docs");
+    session.answers("steer be quick\nthen the docs", Ok(()));
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("sent again", |_| {
+        took(&session).contains(&"be quick\nthen the docs".to_owned())
+    })
+    .await;
 }
 
 /// What an old session has to say is not the new one's: its person asked for another.
@@ -360,6 +396,8 @@ async fn a_line_sent_after_the_mode_key_waits_for_the_mode() {
         assert_eq!(desk.shared.app().input.text(), draft);
         assert_eq!(desk.screen().contains("the log is full"), refused);
         assert_eq!(desk.waiting(), 0);
+        let back = refused.then(|| unsent("of the error above"));
+        assert_eq!(desk.notices(), Vec::from_iter(back));
     }
 }
 
@@ -473,6 +511,8 @@ async fn what_was_sent_behind_a_shell_command_that_did_not_start_comes_back() {
     settled().await;
     assert!(took(&session).is_empty(), "{:?}", took(&session));
     assert!(desk.recall().contains(&"!touch mark".to_owned()));
+    let why = "!make failed";
+    assert_eq!(desk.notices(), [unsent(why), unrun(why)]);
 }
 
 /// Jobs are given time to end before they are killed, and nobody waits for that.
@@ -590,15 +630,25 @@ async fn a_turn_settles_at_its_close_or_once_nothing_more_is_said() {
 /// steer it nor be sure of going behind it. It waits to hear how the turn went.
 #[tokio::test(start_paused = true)]
 async fn a_line_sent_while_a_turn_settles_goes_only_when_it_went_well() {
-    for (reason, unsaid, sent, draft) in [
-        (TurnReason::Completed, None, vec!["go", "and this"], ""),
-        (TurnReason::Interrupted, None, vec!["go"], "and this"),
-        (TurnReason::Error, None, vec!["go"], "and this"),
+    for (reason, unsaid, sent, why) in [
+        (TurnReason::Completed, None, vec!["go", "and this"], None),
+        (
+            TurnReason::Interrupted,
+            None,
+            vec!["go"],
+            Some("the turn above was cancelled"),
+        ),
+        (
+            TurnReason::Error,
+            None,
+            vec!["go"],
+            Some("the turn above failed"),
+        ),
         (
             TurnReason::Completed,
             Some("the session is gone"),
             vec!["go"],
-            "and this",
+            Some("the turn above did not report success"),
         ),
     ] {
         let desk = working().await;
@@ -614,7 +664,9 @@ async fn a_line_sent_while_a_turn_settles_goes_only_when_it_went_well() {
 
         settled().await;
         assert_eq!(took(&session), sent, "{reason:?}");
+        let draft = why.map_or("", |_| "and this");
         assert_eq!(desk.shared.app().input.text(), draft, "{reason:?}");
+        assert_eq!(desk.notices(), Vec::from_iter(why.map(unsent)));
         assert_eq!(desk.waiting(), 0, "{reason:?}");
     }
 }
@@ -673,6 +725,7 @@ async fn hearing_how_a_held_line_ended_does_not_hold_the_loop() {
     assert_eq!(took(&session), ["go", "!make"]);
     assert_eq!(desk.waiting(), 0);
     desk.draft_is("then this\ntyping").await;
+    assert_eq!(desk.notices(), [unsent("!make did not report success")]);
 }
 
 const ASKED: &str = "Still running: 1 turn";
@@ -723,6 +776,7 @@ async fn a_line_sent_after_asking_to_leave_comes_back_with_the_question() {
     desk.shows(ASKED).await;
     assert_eq!(desk.shared.app().input.text(), "one more thing");
     assert_eq!(desk.waiting(), 0);
+    assert_eq!(desk.notices(), [unsent("you asked to quit")]);
     settled().await;
     assert!(took(&session).is_empty(), "{:?}", took(&session));
 }

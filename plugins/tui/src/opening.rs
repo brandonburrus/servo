@@ -107,7 +107,9 @@ impl Ready {
         shared.replace(app);
         // What was sent ahead of the answer was written for the project with its config.
         if self.declined {
-            shared.app().give_back(None);
+            shared
+                .app()
+                .give_back_because(None, "the project is not trusted");
         }
         shared.app().waiting.unbar();
         // The first frame of the session says how long its replay waited for one.
@@ -158,7 +160,16 @@ pub(crate) async fn begin(
     }
     // Before the terminal is given back, because from then on Ctrl+C is a signal.
     let again = SignalWatcher::install();
+    // No prompt is left to give them back to. Whoever leaves on purpose has let go of them.
+    let kept = match &over {
+        Ok(Over::Came(_)) | Err(_) => shared.app().keep_queued(),
+        Ok(Over::Left | Over::Signalled) => None,
+    };
     shared.give_back().await;
+    if let Some(kept) = kept {
+        // Not `eprintln`, which panics once the terminal is gone.
+        let _ = writeln!(io::stderr(), "{kept}");
+    }
     let (reason, ended) = match over {
         Ok(Over::Came(came)) => return came.map(|_| Ended::Left(0)),
         Ok(Over::Left) => (TurnReason::Completed, None),

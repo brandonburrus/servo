@@ -588,6 +588,86 @@ async fn declining_the_project_sends_nothing_and_leaves() {
     assert!(host.took().is_empty() && !host.open.asked());
 }
 
+impl Desk {
+    /// Send three lines and one that says nothing, and leave a fourth half typed, with a
+    /// history that is a file. Answers the file, and the directory it is in.
+    async fn waits_with_a_history(&self) -> (tempfile::TempDir, std::path::PathBuf) {
+        let home = tempfile::tempdir().expect("a home");
+        let file = home.path().join("history");
+        std::fs::write(&file, "from before\n").expect("a history");
+        self.shared.app().history = History::at(Some(file.clone()));
+        for line in ["fix it", "!make", "!", "/new"] {
+            self.sends(line);
+        }
+        self.writes("half");
+        self.draft_is("half").await;
+        (home, file)
+    }
+}
+
+fn kept(file: &std::path::Path) -> Vec<String> {
+    let kept = std::fs::read_to_string(file).expect("a history");
+    kept.lines().map(str::to_owned).collect()
+}
+
+/// A start that comes to nothing takes the lines sent ahead of it off the screen, and
+/// they are what the person wrote: Up finds them the next time, in the order they were
+/// typed.
+#[tokio::test(start_paused = true)]
+async fn lines_sent_before_a_start_that_fails_or_is_declined_are_kept_to_recall() {
+    let broken = || Error::Other("the config is not JSON".to_owned());
+    for name in ["project", "answer", "session", "declined"] {
+        let desk = Desk::new();
+        let (_home, file) = desk.waits_with_a_history().await;
+        match name {
+            "project" => desk.host.startup.comes_to(Err(broken())),
+            "session" => {
+                desk.host.settles(StartupAnswer::proceed());
+                desk.host.open.comes_to(Err(broken()));
+            }
+            _ => {
+                desk.host.startup.comes_to(Ok(question()));
+                desk.shows("Trust this project?").await;
+                desk.press(KeyCode::Esc, KeyModifiers::NONE);
+                desk.host.answered.comes_to(match name {
+                    "answer" => Err(broken()),
+                    _ => Ok(StartupAnswer::stop()),
+                });
+            }
+        }
+        let host = Arc::clone(&desk.host);
+        assert_eq!(desk.ends().await.is_ok(), name == "declined", "{name}");
+        assert!(host.took().is_empty(), "{name}");
+        assert_eq!(
+            kept(&file),
+            ["from before", "fix it", "!make", "/new"],
+            "{name}"
+        );
+    }
+}
+
+/// Somebody who leaves on purpose has let go of what they had sent.
+#[tokio::test(start_paused = true)]
+async fn lines_sent_before_the_person_leaves_are_not_kept() {
+    for name in ["ctrl-c", "/quit", "signal"] {
+        let desk = Desk::new();
+        let (_home, file) = desk.waits_with_a_history().await;
+        match name {
+            "signal" => desk.signals.raise(),
+            "/quit" => {
+                desk.shared.app().input.clear();
+                desk.sends("/quit");
+            }
+            _ => {
+                desk.shared.app().input.clear();
+                desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+            }
+        }
+        assert!(desk.ends().await.is_ok(), "{name}");
+        assert_eq!(kept(&file), ["from before"], "{name}");
+    }
+}
+
 /// The question can come up in the middle of a sentence: the sentence goes on into the
 /// draft, its `Enter` neither sends it nor answers, and all of it is there afterwards.
 #[tokio::test(start_paused = true)]
@@ -795,7 +875,15 @@ async fn what_was_installed_stays_when_nothing_replaces_it() {
     desk.shows("installed-edge").await;
 }
 
-const KEPT: &str = "1 command was not run and is in input history; Up brings it back";
+/// The notice of one message that came back to the prompt, `why` it was not sent.
+pub(crate) fn unsent(why: &str) -> String {
+    format!("1 message was not sent because {why}; it is back in the prompt")
+}
+
+/// The notice of one command that Up recalls, `why` it was not run.
+pub(crate) fn unrun(why: &str) -> String {
+    format!("1 command was not run because {why}; Up brings it back from input history")
+}
 
 /// The lines are sent before there is a session, and the session's place cannot be made
 /// when the first one is released.
@@ -818,7 +906,8 @@ async fn released_with_no_place(lines: &[&str]) -> Desk {
 async fn commands_that_come_back_go_to_the_history_and_words_to_the_prompt() {
     let desk = released_with_no_place(&["!echo one", "touch X"]).await;
     desk.draft_is("touch X").await;
-    desk.shows(KEPT).await;
+    let why = "of the error above";
+    assert_eq!(desk.notices(), [unsent(why), unrun(why)]);
     assert!(desk.host.took().is_empty(), "nothing ran and nothing went");
 
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
@@ -837,7 +926,105 @@ async fn commands_that_come_back_go_to_the_history_and_words_to_the_prompt() {
 async fn a_single_line_comes_back_as_it_was_typed() {
     let desk = released_with_no_place(&["!  echo one"]).await;
     desk.draft_is("!  echo one").await;
-    assert!(!desk.screen().contains(KEPT), "{}", desk.screen());
+    assert_eq!(
+        desk.notices(),
+        ["1 command was not run because of the error above; it is back in the prompt"]
+    );
+}
+
+const WARNED: &str = "two skills share a name";
+
+/// A desk whose session opens with a warning, on `lines` sent before it did. The first of
+/// them, if there is one, has gone, and its turn is running.
+async fn warned(lines: &[&str]) -> Desk {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    for line in lines {
+        desk.sends(line);
+    }
+    let warning = Warning::new(WARNED, "rename one of them");
+    desk.host
+        .settles(StartupAnswer::proceed().with_warnings(vec![warning]));
+    desk.host.open.comes_to(Ok(()));
+    desk.ready().await;
+    let sent = lines.len().min(1);
+    desk.until("the first is sent", |desk| desk.host.took().len() == sent)
+        .await;
+    desk
+}
+
+impl Desk {
+    fn still_warns(&self) -> bool {
+        self.shared.app().blocks.iter().any(|block| {
+            matches!(block, crate::app::Block::Warning { message, .. } if message == WARNED)
+        })
+    }
+}
+
+/// What is wrong with the start is read once the session is up, and by then a line sent
+/// ahead of it has gone already. The person has not seen the warning, so it stays until
+/// they send a line with it in front of them.
+#[tokio::test(start_paused = true)]
+async fn a_line_sent_early_leaves_the_startup_warnings_up() {
+    let desk = warned(&["fix it", "then test it"]).await;
+    settled().await;
+    assert!(desk.still_warns());
+
+    desk.host.session().finish_turn(TurnReason::Completed);
+    desk.until("the second is sent", |desk| desk.host.took().len() == 2)
+        .await;
+    settled().await;
+    assert!(desk.still_warns());
+    desk.host.session().finish_turn(TurnReason::Completed);
+    settled().await;
+    assert!(desk.still_warns());
+
+    desk.sends("and this");
+    desk.until("theirs is sent", |desk| desk.host.took().len() == 3)
+        .await;
+    settled().await;
+    assert!(!desk.still_warns());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_line_of_all_takes_the_startup_warnings_down() {
+    let desk = warned(&[]).await;
+    settled().await;
+    assert!(desk.still_warns());
+    desk.sends("fix it");
+    desk.until("sent", |desk| desk.host.took().len() == 1).await;
+    settled().await;
+    assert!(!desk.still_warns());
+}
+
+/// A line of the person's own can join the turn that the early one started.
+#[tokio::test(start_paused = true)]
+async fn a_line_that_joins_an_early_turn_takes_the_startup_warnings_down() {
+    let desk = warned(&["fix it"]).await;
+    desk.host.session().commit(CommittedPayload::TurnStarted {
+        turn_id: servo_agent_sdk::TurnId::new("turn"),
+    });
+    desk.until("running", |desk| desk.shared.app().turn.is_some())
+        .await;
+    assert!(desk.still_warns());
+
+    desk.sends("use tabs");
+    settled().await;
+    desk.shows("use tabs").await;
+    assert!(!desk.still_warns());
+}
+
+/// A command of the person's own is not the line that says they have read the warning, and
+/// neither is the early line that goes after it.
+#[tokio::test(start_paused = true)]
+async fn a_command_behind_early_lines_leaves_the_startup_warnings_up() {
+    let desk = warned(&["fix it", "then test it"]).await;
+    desk.sends("/permissions");
+    desk.host.session().finish_turn(TurnReason::Completed);
+    desk.until("the second is sent", |desk| desk.host.took().len() == 2)
+        .await;
+    settled().await;
+    assert!(desk.still_warns());
 }
 
 /// Text that was pasted is the model's to read, and still is once it has come back.
@@ -881,7 +1068,8 @@ async fn lines_sent_before_a_declined_answer_come_back_unsent() {
     desk.ready().await;
 
     desk.draft_is("fix it").await;
-    desk.shows(KEPT).await;
+    let why = "the project is not trusted";
+    assert_eq!(desk.notices(), [unsent(why), unrun(why)]);
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
     assert_eq!(desk.shared.app().history.entries(), ["!make"]);
@@ -936,6 +1124,7 @@ async fn what_waits_behind_a_command_that_fails_is_not_sent() {
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(desk.host.took().is_empty(), "{said}");
         assert!(desk.shared.app().waiting.texts().next().is_none(), "{said}");
+        assert_eq!(desk.notices(), [unsent("/nightly failed")], "{said}");
     }
 }
 
@@ -947,6 +1136,7 @@ async fn what_waits_behind_a_command_that_is_cancelled_is_not_sent() {
     desk.draft_is("then this").await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(desk.host.took().is_empty());
+    assert_eq!(desk.notices(), [unsent("/nightly was cancelled")]);
 }
 
 /// A command that goes as a compaction does, under the name the lines were sent to, and
@@ -988,9 +1178,8 @@ async fn what_waits_behind_an_empty_shell_line_is_not_sent() {
     desk.draft_is("then this").await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(desk.host.took().is_empty());
+    assert_eq!(desk.notices(), [unsent("of the error above")]);
 }
-
-const KEPT_TWO: &str = "2 commands were not run and are in input history; Up brings them back";
 
 /// The lines are sent before there is a session, and the first of them is released into it.
 async fn released(lines: &[&str], set_up: impl FnOnce(&FakeTree)) -> Desk {
@@ -1016,6 +1205,18 @@ pub(crate) async fn settled() {
 impl Desk {
     pub(crate) fn recall(&self) -> Vec<String> {
         self.shared.app().history.entries().to_vec()
+    }
+
+    /// What was said of the lines that were not sent, in the order it was said.
+    pub(crate) fn notices(&self) -> Vec<String> {
+        let app = self.shared.app();
+        let notes = app.blocks.iter().filter_map(|block| match block {
+            crate::app::Block::Note { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        notes
+            .filter(|note| note.contains(" not sent") || note.contains(" not run"))
+            .collect()
     }
 
     pub(crate) fn waiting(&self) -> usize {
@@ -1045,10 +1246,10 @@ async fn each_held_line_goes_once_the_turn_ahead_of_it_completes() {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_turn_that_does_not_complete_comes_back() {
-    for reason in [
-        TurnReason::Interrupted,
-        TurnReason::Error,
-        TurnReason::Stopped,
+    for (reason, why) in [
+        (TurnReason::Interrupted, "the turn above was cancelled"),
+        (TurnReason::Error, "the turn above failed"),
+        (TurnReason::Stopped, "the turn above did not report success"),
     ] {
         let desk = released(&["fix it", "!make", "and this"], |_| {}).await;
         desk.host.session().finish_turn(reason);
@@ -1057,7 +1258,7 @@ async fn what_waits_behind_a_turn_that_does_not_complete_comes_back() {
         assert_eq!(desk.host.took(), ["fix it"], "{reason:?}");
         assert!(desk.recall().contains(&"!make".to_owned()), "{reason:?}");
         assert_eq!(desk.waiting(), 0, "{reason:?}");
-        desk.shows(KEPT).await;
+        assert_eq!(desk.notices(), [unsent(why), unrun(why)], "{reason:?}");
     }
 }
 
@@ -1073,6 +1274,11 @@ async fn what_waits_behind_a_prompt_the_session_would_not_take_comes_back() {
     desk.until("given back", |desk| desk.waiting() == 0).await;
     settled().await;
     assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+    assert_eq!(
+        desk.notices(),
+        ["1 command was not run because of the error above; it is back in the prompt"],
+        "no turn failed, for there was none"
+    );
 }
 
 /// A command of the person's that was cancelled, timed out, or could not run, and one
@@ -1080,11 +1286,19 @@ async fn what_waits_behind_a_prompt_the_session_would_not_take_comes_back() {
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_shell_command_that_did_not_run_to_its_end_comes_back() {
     let outcome = |exit: Option<i32>| ExecOutcome::new(1, "").with_exit_code(exit);
-    for (name, exits) in [
-        ("stopped", Some(outcome(Some(0)).with_interrupted(true))),
-        ("timed out", Some(outcome(None).with_timed_out(true))),
-        ("could not run", Some(outcome(None))),
-        ("nothing said of it", None),
+    for (name, exits, why) in [
+        (
+            "stopped",
+            Some(outcome(Some(0)).with_interrupted(true)),
+            "!make was cancelled",
+        ),
+        (
+            "timed out",
+            Some(outcome(None).with_timed_out(true)),
+            "!make failed",
+        ),
+        ("could not run", Some(outcome(None)), "!make failed"),
+        ("nothing said of it", None, "!make did not report success"),
     ] {
         let desk = released(&["!make", "!touch mark", "fix it"], |session| {
             *session.exits.lock().expect("not poisoned") = exits;
@@ -1096,6 +1310,7 @@ async fn what_waits_behind_a_shell_command_that_did_not_run_to_its_end_comes_bac
         assert_eq!(desk.host.took(), ["!make"], "{name}");
         assert!(desk.recall().contains(&"!touch mark".to_owned()), "{name}");
         assert_eq!(desk.waiting(), 0, "{name}");
+        assert_eq!(desk.notices(), [unsent(why), unrun(why)], "{name}");
     }
 }
 
@@ -1122,7 +1337,11 @@ async fn a_shell_command_that_exits_non_zero_holds_commands_and_sends_words() {
         .await;
         desk.until("the words", |desk| desk.host.took().len() >= 2)
             .await;
-        desk.shows(KEPT_TWO).await;
+        assert_eq!(
+            desk.notices(),
+            ["2 commands were not run because !cargo test failed; \
+                 Up brings them back from input history"]
+        );
         desk.host.session().finish_turn(TurnReason::Completed);
         settled().await;
         assert_eq!(
@@ -1258,6 +1477,11 @@ async fn what_waits_behind_a_command_not_seen_to_do_its_work_comes_back() {
         desk.draft_is("then this").await;
         settled().await;
         assert!(desk.host.took().is_empty(), "{did:?}");
+        let why = match did {
+            Did::Floats(_) => "/does failed",
+            _ => "/does did not report success",
+        };
+        assert_eq!(desk.notices(), [unsent(why)], "{did:?}");
     }
 }
 

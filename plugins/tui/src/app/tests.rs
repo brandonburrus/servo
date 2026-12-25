@@ -535,6 +535,20 @@ fn at_startup(app: &mut App, code: KeyCode) -> Option<bool> {
     app.answer_startup(&TerminalEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 
+/// Nothing else moves while the question stands, so the frame that shows it taking keys
+/// has to come from its own clock, once.
+#[test]
+fn the_startup_question_is_drawn_again_when_it_comes_to_take_keys() {
+    let mut app = untrusted();
+    assert!(!app.spin(), "it is not on screen");
+    app.settle(crate::view::Settled::default());
+    app.caught_up();
+    assert!(!app.spin(), "it takes no keys yet");
+    app.read_the_startup_question();
+    assert!(app.spin(), "it takes keys now");
+    assert!(!app.spin(), "and is drawn once for it");
+}
+
 #[test]
 fn the_startup_question_opens_with_nothing_marked_for_enter_to_take() {
     let mut app = trusting();
@@ -8837,7 +8851,7 @@ fn a_walk_through_the_history_does_not_put_its_next_entry_over_what_came_back() 
     key(&mut app, KeyCode::Up);
     key(&mut app, KeyCode::Up);
 
-    app.give_back(None);
+    app.give_back();
     assert_eq!(app.input.text(), "held");
     key(&mut app, KeyCode::Down);
 
@@ -8878,7 +8892,7 @@ fn words_that_come_back_during_a_walk_go_ahead_of_the_draft() {
     let mut app = drafting(&["held"], "half a thought");
     key(&mut app, KeyCode::Up);
 
-    app.give_back(None);
+    app.give_back();
 
     assert_eq!(app.input.text(), "held\nhalf a thought");
 }
@@ -8906,7 +8920,7 @@ fn text_typed_into_a_recalled_line_is_kept_under_the_draft() {
     key(&mut app, KeyCode::Up);
     chars(&mut app, " again");
 
-    app.give_back(None);
+    app.give_back();
 
     assert_eq!(app.input.text(), "held\nhalf\nolder again");
 }
@@ -8919,7 +8933,7 @@ fn commands_that_come_back_leave_an_edited_line_and_its_walk_alone() {
     key(&mut app, KeyCode::Up);
     chars(&mut app, " again");
 
-    app.give_back(None);
+    app.give_back();
 
     assert_eq!(app.input.text(), "older again");
     for _ in 0..3 {
@@ -8939,7 +8953,7 @@ fn the_draft_comes_back_whole_after_a_walk_that_turned_round() {
     key(&mut app, KeyCode::Up);
     key(&mut app, KeyCode::Down);
 
-    app.give_back(None);
+    app.give_back();
 
     assert_eq!(app.input.text(), "held\n!make");
     assert!(!app.input.typed_at(5), "a paste is still a paste");
@@ -8994,4 +9008,413 @@ fn the_line_that_is_being_sent_moves_to_the_surface_that_takes_over() {
 
     assert_eq!(new.input.text(), "see @notes.txt");
     assert!(!new.input.typed_at(4), "a paste is still a paste");
+}
+
+/// `lines` waiting, the first of them let go, and `draft` half written in the field.
+fn let_go(lines: &[&str], draft: &str) -> App {
+    let mut app = drafting(lines, draft);
+    assert!(app.release(true).is_some(), "{lines:?}");
+    app
+}
+
+/// The turn is over, as the session tells it.
+fn turn_ends(app: &mut App, reason: TurnReason) {
+    app.finished(&TurnOutcome::new(TurnId::new("turn"), reason, ""));
+}
+
+/// Words that come back are in the prompt and were not sent, which a person who watched
+/// them leave the dock has no other way to know.
+#[test]
+fn words_that_come_back_are_said_to_be_unsent_and_in_the_prompt() {
+    let mut app = let_go(&["fix it", "then test it"], "");
+    turn_ends(&mut app, TurnReason::Error);
+    app.release(true);
+    assert_eq!(app.input.text(), "then test it");
+    assert_eq!(
+        notes(&app),
+        ["1 message was not sent because the turn above failed; it is back in the prompt"]
+    );
+
+    let mut app = let_go(&["fix it", "then test it", "and push"], "half");
+    turn_ends(&mut app, TurnReason::Error);
+    app.release(true);
+    assert_eq!(app.input.text(), "then test it\nand push\nhalf");
+    assert_eq!(
+        notes(&app),
+        ["2 messages were not sent because the turn above failed; they are back in the prompt"]
+    );
+}
+
+/// One command alone goes back as it was typed, and nothing else says that it did not run.
+#[test]
+fn a_command_that_comes_back_to_an_empty_prompt_is_said_to_be_there() {
+    for line in ["!make -j4", "/review it"] {
+        let mut app = let_go(&["fix it", line], "");
+        turn_ends(&mut app, TurnReason::Error);
+        app.release(true);
+        assert_eq!(app.input.text(), line);
+        assert_eq!(
+            notes(&app),
+            ["1 command was not run because the turn above failed; it is back in the prompt"],
+            "{line}"
+        );
+    }
+}
+
+/// The reason is what is known: that the work failed only when it did, and which command it
+/// was when it was one.
+#[test]
+fn what_comes_back_says_what_the_work_ahead_of_it_came_to() {
+    for (ahead, work, ending, why) in [
+        (
+            "fix it",
+            Work::Turn,
+            Ending::Cancelled,
+            "the turn above was cancelled",
+        ),
+        (
+            "fix it",
+            Work::Turn,
+            Ending::Unsaid,
+            "the turn above did not report success",
+        ),
+        ("!make", Work::Shell, Ending::Failed, "!make failed"),
+        (
+            "!make",
+            Work::Shell,
+            Ending::Cancelled,
+            "!make was cancelled",
+        ),
+        (
+            "!make",
+            Work::Shell,
+            Ending::Unsaid,
+            "!make did not report success",
+        ),
+        (
+            "/review the diff",
+            Work::Command,
+            Ending::Failed,
+            "/review failed",
+        ),
+        (
+            "/review the diff",
+            Work::Command,
+            Ending::Cancelled,
+            "/review was cancelled",
+        ),
+        (
+            "/review the diff",
+            Work::Command,
+            Ending::Unsaid,
+            "/review did not report success",
+        ),
+    ] {
+        let mut app = let_go(&[ahead, "then this"], "");
+        app.ended(work, ending);
+        app.status = Status::Idle;
+        app.release(true);
+        assert_eq!(app.input.text(), "then this");
+        let said = format!("1 message was not sent because {why}; it is back in the prompt");
+        assert_eq!(notes(&app), [said]);
+    }
+}
+
+/// Work that ends without a word gives no sign of success, and that is all that is known.
+#[test]
+fn work_that_says_nothing_of_how_it_ended_is_not_said_to_have_failed() {
+    for (ahead, why) in [
+        ("fix it", "the turn above"),
+        ("!make", "!make"),
+        ("/review", "/review"),
+    ] {
+        let mut app = let_go(&[ahead, "then this"], "");
+        app.release(true);
+        let said = format!(
+            "1 message was not sent because {why} did not report success; it is back in the prompt"
+        );
+        assert_eq!(notes(&app), [said]);
+    }
+}
+
+/// A shell line can be long, and the notice stays a remark.
+#[test]
+fn a_long_shell_line_is_named_in_short() {
+    let mut app = let_go(
+        &[
+            "!cargo   test --workspace --all-features --no-fail-fast",
+            "go",
+        ],
+        "",
+    );
+    app.release(true);
+    assert_eq!(
+        notes(&app),
+        [
+            "1 message was not sent because !cargo test --workspace… did not report success; \
+             it is back in the prompt"
+        ]
+    );
+}
+
+/// The session refused the prompt or the answer it was given, so no turn failed: what went
+/// wrong is what was just printed.
+#[test]
+fn a_refusal_with_no_failed_turn_is_said_to_be_the_error_above() {
+    let mut app = let_go(&["fix it", "then this"], "");
+    app.failed("the session is full", "start another");
+    app.ended(Work::Turn, Ending::Failed);
+    app.release(true);
+    assert_eq!(
+        notes(&app),
+        ["1 message was not sent because of the error above; it is back in the prompt"]
+    );
+}
+
+/// Nothing came back, so there is nothing to say.
+#[test]
+fn an_end_with_nothing_behind_it_says_nothing() {
+    let mut app = drafting(&["fix it"], "half");
+    app.release(true);
+    turn_ends(&mut app, TurnReason::Error);
+    app.release(true);
+    app.give_back();
+    assert_eq!(app.input.text(), "half");
+    assert_eq!(notes(&app), [""; 0]);
+}
+
+/// A command that did not run is recalled one key away, and the notice says which key.
+#[test]
+fn commands_kept_to_recall_say_why_and_what_brings_them_back() {
+    let mut app = let_go(&["!make", "!ls", "fix it"], "");
+    app.ended(Work::Shell, Ending::Exited);
+    assert_eq!(
+        notes(&app),
+        ["1 command was not run because !make failed; Up brings it back from input history"]
+    );
+    assert_eq!(docked(&app), ["fix it"], "the words still go");
+
+    let mut app = let_go(&["!make", "!ls", "/new"], "half");
+    app.release(true);
+    assert_eq!(
+        notes(&app),
+        [
+            "2 commands were not run because !make did not report success; \
+             Up brings them back from input history"
+        ]
+    );
+}
+
+/// Words and commands that come back together went to two places, and each notice says one.
+#[test]
+fn words_and_commands_that_come_back_together_are_each_said() {
+    let mut app = let_go(&["!make", "!ls", "fix it", "/new"], "");
+    app.ended(Work::Shell, Ending::Cancelled);
+    app.release(true);
+    assert_eq!(
+        notes(&app),
+        [
+            "1 message was not sent because !make was cancelled; it is back in the prompt",
+            "2 commands were not run because !make was cancelled; \
+             Up brings them back from input history",
+        ]
+    );
+}
+
+/// The notice names the key only when its first press does what it says. Where the caret, a
+/// list or a walk through older lines takes that press, it says where the commands are.
+#[test]
+fn up_is_said_to_bring_a_command_back_only_when_its_first_press_does() {
+    let two_words: &[&str] = &["fix it", "!ls", "one", "two"];
+    let resuming = |app: &mut App| {
+        app.candidates = vec![Candidate {
+            kind: crate::menu::Kind::Command,
+            ..skill("resume")
+        }];
+    };
+    let nothing = |_: &mut App| {};
+    let walked = |app: &mut App| {
+        key(app, KeyCode::Up);
+        chars(app, " again");
+    };
+    let leaving = |app: &mut App| {
+        app.leaving = Some(Leaving::new(crate::leaving::Going::default()));
+    };
+    let asked = |app: &mut App| {
+        app.float("btw");
+    };
+    type Setup<'a> = &'a dyn Fn(&mut App);
+    let cases: [(&str, &[&str], &str, Setup<'_>, bool); 8] = [
+        (
+            "an empty prompt",
+            &["fix it", "!ls", "!pwd"],
+            "",
+            &nothing,
+            true,
+        ),
+        (
+            "one line of words",
+            &["fix it", "!ls", "one"],
+            "",
+            &nothing,
+            true,
+        ),
+        ("two lines of words", two_words, "", &nothing, false),
+        (
+            "words above a draft",
+            &["fix it", "!ls", "one"],
+            "half",
+            &nothing,
+            false,
+        ),
+        (
+            "a list that is open",
+            &["fix it", "!ls"],
+            "/re",
+            &resuming,
+            false,
+        ),
+        (
+            "a walk that goes on",
+            &["fix it", "!ls"],
+            "half",
+            &walked,
+            false,
+        ),
+        ("a question", &["fix it", "!ls"], "half", &leaving, false),
+        ("a box", &["fix it", "!ls"], "half", &asked, false),
+    ];
+    for (name, lines, draft, set_up, first) in cases {
+        let mut app = let_go(lines, draft);
+        set_up(&mut app);
+        app.give_back();
+        let said = notes(&app).pop().expect("a notice").to_owned();
+        let newest = app.history.entries().last().expect("kept").clone();
+
+        pressed(&mut app, KeyCode::Up);
+
+        assert_eq!(app.input.text() == newest, first, "{name}");
+        let place = match (lines, first) {
+            (["fix it", "!ls", "!pwd"], _) => "Up brings them back from input history",
+            (_, true) => "Up brings it back from input history",
+            (_, false) => "it is in input history",
+        };
+        assert!(said.ends_with(&format!("; {place}")), "{name}: {said}");
+    }
+}
+
+#[test]
+fn a_moved_key_is_the_one_said_to_bring_a_command_back() {
+    for (bindings, place) in [
+        (
+            r#"{ "prompt": { "cursor_up": "ctrl+p" } }"#,
+            "Ctrl+P brings it back from input history",
+        ),
+        (
+            r#"{ "prompt": { "cursor_up": [] } }"#,
+            "it is in input history",
+        ),
+    ] {
+        let mut app = let_go(&["fix it", "!ls"], "half");
+        app.keymap = Arc::new(crate::keymap_file::from_text(bindings).0);
+        app.give_back();
+        let said = notes(&app).pop().expect("a notice").to_owned();
+        assert!(said.ends_with(&format!("; {place}")), "{said}");
+    }
+}
+
+/// The surface is gone by the time this is said, so it says which program it is about, and
+/// it counts what the file has.
+#[test]
+fn lines_kept_for_the_next_time_are_said_to_be_in_the_history() {
+    let home = tempfile::tempdir().expect("a home");
+    let kept = |lines: &[&str], history: History, keys: &str| {
+        let mut app = drafting(lines, "half");
+        app.history = history;
+        app.keymap = Arc::new(crate::keymap_file::from_text(keys).0);
+        let said = app.keep_queued();
+        assert!(app.waiting.is_empty());
+        said.unwrap_or_default()
+    };
+    let file = |name: &str| History::at(Some(home.path().join(name)));
+
+    assert_eq!(
+        kept(&["fix it"], file("one"), "{}"),
+        "servo kept 1 unsent line in input history; Up brings it back the next time it opens"
+    );
+    assert_eq!(
+        kept(&["fix it", "!make", "/new"], file("three"), "{}"),
+        "servo kept 3 unsent lines in input history; Up brings them back the next time it opens"
+    );
+    assert_eq!(
+        kept(&["fix it", "!", "fix it  "], file("same"), "{}"),
+        "servo kept 1 unsent line in input history; Up brings it back the next time it opens",
+        "the same line is kept once, and a ! with nothing after it is not"
+    );
+    let moved = r#"{ "prompt": { "cursor_up": "ctrl+p" } }"#;
+    assert_eq!(
+        kept(&["fix it"], file("moved"), moved),
+        "servo kept 1 unsent line in input history; \
+         Ctrl+P brings it back the next time it opens"
+    );
+    let unbound = r#"{ "prompt": { "cursor_up": [] } }"#;
+    assert_eq!(
+        kept(&["fix it"], file("unbound"), unbound),
+        "servo kept 1 unsent line in input history"
+    );
+    for nothing in [&[][..], &["!"], &["! "]] {
+        assert_eq!(kept(nothing, file("nothing"), "{}"), "", "{nothing:?}");
+    }
+}
+
+/// A line that could not be stored is gone, and is not said to be kept.
+#[test]
+fn lines_that_cannot_be_kept_are_said_to_be_lost() {
+    let home = tempfile::tempdir().expect("a home");
+    let in_the_way = home.path().join("file");
+    std::fs::write(&in_the_way, "").expect("a file");
+    for (path, lines, said) in [
+        (
+            None,
+            &["fix it"][..],
+            "servo could not save 1 unsent line to input history",
+        ),
+        (
+            Some(in_the_way.join("history")),
+            &["fix it", "!make"],
+            "servo could not save 2 unsent lines to input history",
+        ),
+    ] {
+        let mut app = drafting(lines, "");
+        app.history = History::at(path);
+        assert_eq!(app.keep_queued().as_deref(), Some(said));
+    }
+}
+
+/// Another line can be read before the session answers for a steer, and what was pasted into
+/// the one it refuses is the model's to read when it is sent again.
+#[test]
+fn a_refused_steer_comes_back_as_it_was_typed_whatever_was_read_since() {
+    let mut app = app();
+    started_turn(&mut app, "t1");
+    app.paste("!ls prints nothing");
+    assert_eq!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::Steer("!ls prints nothing".to_owned())
+    );
+    app.handing();
+    chars(&mut app, "use tabs");
+    pressed(&mut app, KeyCode::Enter);
+    app.handing();
+
+    app.refused("!ls prints nothing".to_owned(), "no more room", "try again");
+
+    assert_eq!(app.input.text(), "!ls prints nothing");
+    assert!(!app.input.typed_at(0), "a paste is still a paste");
+    let handed = app.handed.iter().map(|line| line.draft.text.as_str());
+    assert_eq!(handed.collect::<Vec<_>>(), ["use tabs"]);
+    assert_eq!(
+        notes(&app),
+        ["1 message was not sent because of the error above; it is back in the prompt"]
+    );
 }

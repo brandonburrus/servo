@@ -32,7 +32,7 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
 
-use crate::app::{Action, App, Block, Compactor, NoteKind};
+use crate::app::{Action, App, Block, Compactor, ERROR_ABOVE, NoteKind};
 use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
 use crate::editor::Edited;
@@ -662,7 +662,7 @@ impl Attended<'_> {
                 );
                 let mut app = self.shared.app();
                 app.report(error.to_string(), hint);
-                app.give_back(None);
+                app.give_back_after(Work::Shell, Ending::Failed);
             }
             Came::Stopped(stopped) => {
                 if let Err(error) = stopped {
@@ -714,7 +714,7 @@ impl Attended<'_> {
             }
             Action::Steer(line) => {
                 let wire = self.shared.app().wire(&line);
-                self.shared.app().handed.push(line.clone());
+                self.shared.app().handing();
                 self.call(Kind::Ask, |session| async move {
                     let taken = session.steer(servo_agent_sdk::Input::new(wire)).await;
                     Came::Steered { line, taken }
@@ -818,7 +818,7 @@ impl Attended<'_> {
             true => {
                 app.leaving = Some(Leaving::new(going));
                 if ahead {
-                    app.give_back(None);
+                    app.give_back_because(None, "you asked to quit");
                 }
             }
             false => app.quit = true,
@@ -894,7 +894,7 @@ impl Attended<'_> {
             _ => {
                 let mut app = self.shared.app();
                 app.discard_mention_notes(&line);
-                app.give_back(None);
+                app.give_back_because(None, ERROR_ABOVE);
                 None
             }
         };
@@ -1322,9 +1322,9 @@ impl Settling {
         }
         let ending = self
             .outcome
-            .map_or(Ending::Failed, |outcome| Ending::of_turn(outcome.reason));
+            .map_or(Ending::Unsaid, |outcome| Ending::of_turn(outcome.reason));
         if self.ahead && ending != Ending::Done {
-            app.give_back(None);
+            app.give_back_after(Work::Turn, ending);
         }
     }
 }
@@ -1430,6 +1430,10 @@ pub(crate) fn pressed(shared: &Shared, key: KeyEvent) -> Action {
     shared.app().key(key)
 }
 
+/// What to do about a steer the session did not take.
+const STEER_AGAIN: &str =
+    "retry the steer once the turn is running, or send the message after it finishes";
+
 /// Take in where a line steered into the running turn went.
 ///
 /// It is booked after the answer, which says which dock the line waits in: a turn that had
@@ -1441,19 +1445,17 @@ fn steered(
     line: String,
     taken: Result<Delivery>,
 ) {
-    shared.app().answered_for(&line);
     match taken {
         Ok(delivery) => {
-            shared.app().delivered(line, &delivery);
+            let mut app = shared.app();
+            app.answered_for(&line);
+            app.delivered(line, &delivery);
+            drop(app);
             monitor.watch(Arc::clone(session));
         }
         Err(error) => {
-            shared.app().discard_mention_notes(&line);
-            failed(
-                shared,
-                &error,
-                "retry the steer once the turn is running, or send the message after it finishes",
-            );
+            let hint = crate::error_hint::hint(&error, STEER_AGAIN);
+            shared.app().refused(line, error.to_string(), hint);
         }
     }
 }
@@ -1557,9 +1559,7 @@ async fn deliver(
         Settled::Moved(stream) => Some(stream),
         Settled::Kept | Settled::AlreadyPlaced => None,
     };
-    // Recorded on the app the prompt is shown in, which a move has just replaced;
-    // a fresh app from a move has none of its own, so clearing them is a no-op.
-    shared.app().clear_startup_warnings();
+    // Recorded on the app the prompt is shown in, which a move has just replaced.
     shared.app().sent(line.clone());
     let wire = shared.app().wire(&line);
     match monitor.send(session, wire, &line) {
@@ -1647,7 +1647,6 @@ async fn send_command_turns(
         }
     };
     for turn in submitted {
-        shared.app().clear_startup_warnings();
         shared.app().sent_by_command(line.to_owned());
         if let Err(error) = monitor.send(session, turn, line) {
             shared.app().discard_mention_notes(line);
@@ -1710,11 +1709,10 @@ async fn send_inline_skill_turn(
         }
     };
     if steer {
-        shared.app().handed.push(line.to_owned());
+        shared.app().handing();
         monitor.steer(shared, session, turn, line);
         return Ok(moved);
     }
-    shared.app().clear_startup_warnings();
     shared.app().sent_by_command(line.to_owned());
     match monitor.send(session, turn, line) {
         Ok(()) => monitor.watch(Arc::clone(session)),
@@ -1754,7 +1752,7 @@ async fn slash(
                 format!("there is no /{name}"),
                 "/help lists what this build has",
             );
-            app.give_back(None);
+            app.give_back_after(Work::Command, Ending::Failed);
         }
         let _ = shared.draw();
         return None;
@@ -1777,7 +1775,7 @@ async fn slash(
                     &error,
                     "check the keybindings file it names, fix the reported entry, then run /reload",
                 );
-                shared.app().give_back(None);
+                shared.app().give_back_after(Work::Command, Ending::Failed);
             }
         }
         let _ = shared.draw();
@@ -1800,11 +1798,11 @@ async fn slash(
         shared.take_submitted();
     }
     if failed {
-        shared.app().give_back(None);
+        shared.app().give_back_after(Work::Command, Ending::Failed);
     } else if !saw.waits_for_an_answer() {
         let ending = match saw.did_its_work() {
             true => Ending::Done,
-            false => Ending::Failed,
+            false => Ending::Unsaid,
         };
         shared.app().ended(Work::Command, ending);
     }
@@ -2005,7 +2003,7 @@ async fn cancelled(
             };
             app.by_command(|app| app.feedback(format!("/{name} was cancelled; {outcome}")));
         }
-        app.give_back(None);
+        app.give_back_after(Work::Command, Ending::Cancelled);
     }
     let moved = match opened {
         Some(unshown) if leaving => {
