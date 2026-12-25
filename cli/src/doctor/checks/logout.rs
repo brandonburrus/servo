@@ -1,9 +1,8 @@
 //! `logout`: whether sessions that run here end when the owner logs out.
 //!
-//! On Linux systemd decides that, and by what depends on where the terminal put its
-//! programs. Those in the scope of the login, as over SSH, go by `KillUserProcesses`, and
-//! lingering changes nothing for them. Those that a desktop started through the owner's
-//! service manager end with it, which lingering keeps.
+//! A host leaves its terminal but not the scope that systemd made for the login. With
+//! `KillUserProcesses` logind ends everything in that scope at logout, and lingering changes
+//! nothing for it.
 
 use std::process::Command;
 
@@ -12,20 +11,11 @@ use serde_json::json;
 use super::super::report::{CheckResult, Status, check};
 use super::{ProbeOutcome, run_bounded};
 
-/// The setting that ends the owner's programs at logout.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EndsBy {
-    KillUserProcesses,
-    Linger,
-}
-
-/// What would end a session of this terminal, or `None` when nothing does, there is no
-/// systemd, or it cannot be asked.
-pub(crate) fn logout_probe() -> Option<EndsBy> {
-    ends_by(
-        &std::fs::read_to_string("/proc/self/cgroup").ok()?,
-        loginctl,
-    )
+/// Whether logind ends what runs in this login when it is over. `false` where there is no
+/// systemd, or where it does not say.
+pub(crate) fn logout_probe() -> bool {
+    std::fs::read_to_string("/proc/self/cgroup")
+        .is_ok_and(|cgroups| ends_at_logout(&cgroups, loginctl).unwrap_or_default())
 }
 
 fn loginctl(args: &[&str]) -> Option<String> {
@@ -42,15 +32,11 @@ fn loginctl(args: &[&str]) -> Option<String> {
     }
 }
 
-fn ends_by(cgroups: &str, ask: impl Fn(&[&str]) -> Option<String>) -> Option<EndsBy> {
-    let (uid, unit) = cgroups.lines().find_map(place)?;
-    if unit.starts_with("user@") {
-        let user = ask(&["show-user", uid, "--property=Linger"])?;
-        return (property(&user, "Linger") == "no").then_some(EndsBy::Linger);
-    }
-    if !(unit.starts_with("session-") && unit.ends_with(".scope")) {
-        return None;
-    }
+/// `None` is an answer that `loginctl` did not give.
+fn ends_at_logout(cgroups: &str, ask: impl Fn(&[&str]) -> Option<String>) -> Option<bool> {
+    let Some(uid) = cgroups.lines().find_map(login_of) else {
+        return Some(false);
+    };
     // Without a user it tells of logind itself.
     let logind = ask(&[
         "show-user",
@@ -58,53 +44,47 @@ fn ends_by(cgroups: &str, ask: impl Fn(&[&str]) -> Option<String>) -> Option<End
         "--property=KillOnlyUsers",
         "--property=KillExcludeUsers",
     ])?;
-    if property(&logind, "KillUserProcesses") != "yes" {
-        return None;
+    if property(&logind, "KillUserProcesses")? != "yes" {
+        return Some(false);
     }
     let user = ask(&["show-user", uid, "--property=Name"])?;
-    let names = |key| property(&logind, key).split_whitespace();
-    let listed = |key| names(key).any(|name| name == property(&user, "Name"));
-    let spared = listed("KillExcludeUsers")
-        || (names("KillOnlyUsers").next().is_some() && !listed("KillOnlyUsers"));
-    (!spared).then_some(EndsBy::KillUserProcesses)
+    let user = property(&user, "Name")?;
+    // A list that is empty is left out.
+    let names = |key| {
+        property(&logind, key)
+            .unwrap_or_default()
+            .split_whitespace()
+    };
+    let listed = |key| names(key).any(|name| name == user);
+    let only = names("KillOnlyUsers").next().is_some();
+    Some(!listed("KillExcludeUsers") && (!only || listed("KillOnlyUsers")))
 }
 
-/// The user and the unit that a line of `/proc/self/cgroup` puts this process in.
-fn place(line: &str) -> Option<(&str, &str)> {
+/// The user in whose login a line of `/proc/self/cgroup` puts this process.
+fn login_of(line: &str) -> Option<&str> {
     let (_, inside) = line.split_once(":/user.slice/user-")?;
     let (uid, inside) = inside.split_once(".slice/")?;
-    Some((uid, inside.split('/').next()?))
+    let unit = inside.split('/').next()?;
+    (unit.starts_with("session-") && unit.ends_with(".scope")).then_some(uid)
 }
 
-/// The value of `key`, which is left out when it is empty.
-fn property<'a>(shown: &'a str, key: &str) -> &'a str {
+fn property<'a>(shown: &'a str, key: &str) -> Option<&'a str> {
     shown
         .lines()
         .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
-        .unwrap_or_default()
 }
 
 /// A row only where there is something to warn about.
-pub(crate) fn logout_check(ends_by: Option<EndsBy>) -> Option<CheckResult> {
-    let (setting, why, hint) = match ends_by? {
-        EndsBy::KillUserProcesses => (
-            "KillUserProcesses",
-            "KillUserProcesses is on in logind.conf",
-            "to keep them running, set KillUserProcesses=no in /etc/systemd/logind.conf and restart the computer",
-        ),
-        EndsBy::Linger => (
-            "Linger",
-            "lingering is off for your user",
-            "to keep them running, run loginctl enable-linger",
-        ),
-    };
-    Some(check(
-        "logout",
-        Status::Warn,
-        format!("running sessions end when you log out, because {why}"),
-        Some(hint),
-        json!({ "setting": setting }),
-    ))
+pub(crate) fn logout_check(ends_at_logout: bool) -> Option<CheckResult> {
+    ends_at_logout.then(|| {
+        check(
+            "logout",
+            Status::Warn,
+            "logging out ends running sessions, because KillUserProcesses is on in logind.conf",
+            Some("to keep them running, set KillUserProcesses=no in /etc/systemd/logind.conf and restart the computer"),
+            json!({ "kill_user_processes": true }),
+        )
+    })
 }
 
 #[cfg(test)]

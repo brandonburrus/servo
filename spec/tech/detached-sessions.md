@@ -606,12 +606,13 @@ rest stay.
 
 - **Sleep pauses a session.** When the computer wakes, a request that broke is retried as any network
   failure is.
-- **Linux can end a host at logout**, and by what depends on where the terminal runs its programs. In
-  the scope of the login, as over SSH, `KillUserProcesses` decides and lingering changes nothing.
-  Under the user's service manager, as in many desktop terminals, a host ends with the manager
-  unless `loginctl enable-linger` is on. `servo doctor` reads its own control group, warns about the
-  one that applies, and says nothing otherwise. Nothing starts a host with `systemd-run` yet. The
-  check has not been tried on such a system.
+- **Linux can end a host at logout**, when `KillUserProcesses` is on in systemd's `logind.conf`. A host
+  calls `setsid`, which leaves it in the scope of the login, and logind ends that scope.
+  `loginctl enable-linger` changes nothing for it: it would help only a host in the user's service
+  manager, and nothing starts one there with `systemd-run --user --scope`. `servo doctor` warns when
+  the setting applies to the user and names `KillUserProcesses=no`. It says nothing when it is off or
+  cannot be read, or when the terminal itself is outside the scope of a login. The check has not been
+  tried on such a system.
 - **macOS grants access to protected folders to the terminal app.** Whether a host keeps it after that
   app quits has to be checked before this is built. If not, the docs say to allow `servo` itself.
 
