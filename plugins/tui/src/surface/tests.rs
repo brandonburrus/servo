@@ -584,6 +584,76 @@ fn a_commands_feedback_is_said_as_a_note_and_not_as_output() {
     ));
 }
 
+/// What each of `blocks` says.
+fn texts<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<&'a str> {
+    let text = |block: &'a Block| match block {
+        Block::User { text, .. } | Block::Output(text) | Block::Note { text, .. } => &**text,
+        Block::Warning { message, .. } => message,
+        Block::Failure { problem, .. } => problem,
+        _ => "something else",
+    };
+    blocks.into_iter().map(text).collect()
+}
+
+/// A command speaks while the session goes on, so what is its own cannot be told by where
+/// it stands.
+#[test]
+fn what_a_command_says_is_told_from_what_is_said_around_it() {
+    let shared = surface();
+    shared.app().warning("said at the start", "restart");
+    shared
+        .app()
+        .replay([], &[Warning::new("a torn log", "repaired")]);
+    shared.app().begin_command(None);
+    shared.print("one");
+    shared.app().feedback("the session's");
+    shared.warn(&Warning::new("two", "try again"));
+    shared.progress(NoticeKind::Compaction, "running");
+    shared.app().warning("the surface's", "check it");
+    shared.notice(NoticeKind::Compaction, "three");
+    // Rows above it go, and what is the command's moves up with the rest.
+    shared.app().clear_startup_warnings();
+
+    let own = shared.app().take_own();
+    assert_eq!(texts(&own), ["one", "two", "three"]);
+    assert_eq!(
+        texts(&shared.app().blocks),
+        ["said at the start", "the session's", "the surface's"]
+    );
+    assert!(shared.app().take_own().is_empty(), "they went once");
+}
+
+/// What the last command said is the transcript's by the time another runs.
+#[test]
+fn a_command_starts_with_nothing_of_its_own() {
+    let shared = surface();
+    shared.app().begin_command(None);
+    assert!(!shared.app().said_something());
+    shared.print("the last one's");
+    assert!(shared.app().said_something());
+    shared.app().begin_command(None);
+    assert!(!shared.app().said_something());
+    assert!(shared.app().take_own().is_empty());
+    assert_eq!(texts(&shared.app().blocks), ["the last one's"]);
+}
+
+/// The line that ran a command loses its mark when that fails, and one the running turn
+/// took meanwhile does not.
+#[test]
+fn a_command_that_fails_marks_its_own_line() {
+    let shared = surface();
+    let mut app = shared.app();
+    app.slashed("/model x");
+    let row = app.blocks.len() - 1;
+    app.begin_command(Some(row));
+    app.slashed("steered into the turn");
+    app.command_failed("there is no x", "name another");
+
+    let ran = |at: usize| matches!(app.blocks[at], Block::User { ran: true, .. });
+    assert_eq!((ran(0), ran(1)), (false, true));
+    assert_eq!(texts(&app.take_own()), ["there is no x"]);
+}
+
 /// A command waiting on a typed answer is waiting on the person, so the surface
 /// stops saying it is working, and the flag falls however the wait ends.
 #[tokio::test]

@@ -3041,13 +3041,12 @@ async fn a_surface_says_it_is_opening_a_session_until_the_manager_answers() {
 async fn a_command_cancelled_after_it_opened_a_session_shows_that_session() {
     let manager = Arc::new(Where::default());
     let shared = surface(&manager, None);
-    let before = shared.app().blocks.len();
     let switched = shared
         .switch_to(SwitchTo::New(NewSession::default()))
         .await
         .expect("it opens");
 
-    let (next, said) = cancelled(&shared, "stall", before, false)
+    let (next, said) = cancelled(&shared, "stall", false)
         .await
         .expect("the session is shown");
 
@@ -3400,7 +3399,7 @@ async fn cancelling_a_command_that_said_what_it_did_does_not_deny_it() {
 async fn a_cancelled_command_that_showed_no_progress_is_named() {
     let shared = surface(&Arc::new(Where::default()), None);
 
-    cancelled(&shared, "stall", 0, false).await;
+    cancelled(&shared, "stall", false).await;
 
     let app = shared.app();
     let [Block::Note { text, .. }] = &app.blocks[..] else {

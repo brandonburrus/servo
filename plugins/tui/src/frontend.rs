@@ -679,8 +679,10 @@ impl Attended<'_> {
             }
             Came::Permitted(taken) => self.permitted(taken),
             Came::Saved(warnings) => {
+                // Not through the services, which speak for the command that is running.
+                let mut app = self.shared.app();
                 for warning in warnings {
-                    self.shared.warn(&warning);
+                    app.warning(warning.message, warning.hint);
                 }
             }
             Came::Mode {
@@ -865,7 +867,12 @@ impl Attended<'_> {
         let files = crate::mention::split(&wired)
             .map(|(_, files)| files)
             .unwrap_or_default();
-        self.shared.app().slashed_with(&line, files.clone());
+        {
+            let mut app = self.shared.app();
+            app.slashed_with(&line, files.clone());
+            let row = app.blocks.len() - 1;
+            app.begin_command(Some(row));
+        }
         let loaded = inline_skills_loaded(&self.shared, self.session, &skills).await;
         let sent = match loaded {
             Some(turns) if !turns.is_empty() => {
@@ -1578,7 +1585,7 @@ async fn inline_skills_loaded(
     let mut turns = Vec::new();
     for name in skills {
         let Some(command) = shared.find(name) else {
-            shared.app().failed(
+            shared.app().command_failed(
                 format!("there is no /{name}"),
                 "/help lists what this build has",
             );
@@ -1586,14 +1593,14 @@ async fn inline_skills_loaded(
             return None;
         };
         if let Some(said) = caught(name, command.run("", shared, Arc::clone(session))).await {
-            shared.app().failed(said.problem, said.hint);
+            shared.app().command_failed(said.problem, said.hint);
             shared.take_submitted();
             let _ = shared.draw();
             return None;
         }
         let submitted = shared.take_submitted();
         if submitted.is_empty() {
-            shared.app().failed(
+            shared.app().command_failed(
                 format!("/{name} loaded but sent nothing to answer"),
                 "check the skill sends a turn when loaded, or type the prompt yourself",
             );
@@ -1603,7 +1610,7 @@ async fn inline_skills_loaded(
         turns.extend(submitted);
     }
     if turns.is_empty() {
-        shared.app().failed(
+        shared.app().command_failed(
             "the skills loaded sent nothing to answer",
             "check the skills send a turn when loaded, or type the prompt yourself",
         );
@@ -1776,7 +1783,6 @@ async fn slash(
         let _ = shared.draw();
         return None;
     }
-    let before = shared.app().blocks.len();
     shared.take_warned();
     let (failure, saw) = seen::watch(caught(
         &name,
@@ -1789,7 +1795,7 @@ async fn slash(
     let warned = shared.take_warned() && command.cancellable();
     let failed = failure.is_some() || warned;
     if let Some(said) = failure {
-        shared.app().failed(said.problem, said.hint);
+        shared.app().command_failed(said.problem, said.hint);
         // A command that failed has sent nothing, whatever it asked for first.
         shared.take_submitted();
     }
@@ -1815,7 +1821,7 @@ async fn slash(
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
     // it unless it is taken off here and put up again in the new one.
-    let said = switched.map(|next| (next, shared.take_since(before)));
+    let said = switched.map(|next| (next, shared.app().take_own()));
     let _ = shared.draw();
     said
 }
@@ -1834,6 +1840,8 @@ fn echo(shared: &Shared, line: &str) {
     } else {
         app.recall(line);
     }
+    let row = shown.then(|| app.blocks.len() - 1);
+    app.begin_command(row);
 }
 
 /// Whether the command a `/name` line names says a person may cancel it.
@@ -1936,7 +1944,6 @@ async fn slash_cancellable(
     let (name, _) = route(line);
     shared.app().cancellable = true;
     let _ = shared.draw();
-    let before = shared.app().blocks.len();
     let waiting = async {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1973,7 +1980,7 @@ async fn slash_cancellable(
         let _ = shared.draw();
         return ran;
     }
-    cancelled(shared, &name, before, signals.shutdown_requested()).await
+    cancelled(shared, &name, signals.shutdown_requested()).await
 }
 
 /// Say a command was cancelled, and settle what it had already opened.
@@ -1984,7 +1991,6 @@ async fn slash_cancellable(
 async fn cancelled(
     shared: &Shared,
     name: &str,
-    before: usize,
     leaving: bool,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let opened = shared.take_switch();
@@ -1994,10 +2000,10 @@ async fn cancelled(
             let outcome = match (&opened, leaving) {
                 (Some(_), false) => "the session it had opened is shown",
                 // It said what it did and was waiting on something after that.
-                _ if app.blocks.len() > before => "what it had already said stands",
+                _ if app.said_something() => "what it had already said stands",
                 _ => "nothing was changed",
             };
-            app.feedback(format!("/{name} was cancelled; {outcome}"));
+            app.by_command(|app| app.feedback(format!("/{name} was cancelled; {outcome}")));
         }
         app.give_back(None);
     }
@@ -2006,7 +2012,7 @@ async fn cancelled(
             shared.discard(unshown).await;
             None
         }
-        Some(next) => Some((next, shared.take_since(before))),
+        Some(next) => Some((next, shared.app().take_own())),
         None => None,
     };
     let _ = shared.draw();

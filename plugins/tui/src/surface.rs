@@ -972,11 +972,13 @@ impl FrontendServices for Shared {
         self.warned.store(true, Ordering::Release);
         // The command being run is the only one that can have said it is compacting,
         // and one that has warns only to say that failed.
-        self.app().compaction_failed(
-            Compactor::Command,
-            warning.message.clone(),
-            warning.hint.clone(),
-        );
+        self.app().by_command(|app| {
+            app.compaction_failed(
+                Compactor::Command,
+                warning.message.clone(),
+                warning.hint.clone(),
+            );
+        });
         let _ = self.draw();
     }
 
@@ -985,9 +987,10 @@ impl FrontendServices for Shared {
             NoticeKind::Compaction => {
                 // A compaction, or nothing to compact: either way the context is as asked.
                 seen::done();
-                self.app().compacted(Compactor::Command, message);
+                self.app()
+                    .by_command(|app| app.compacted(Compactor::Command, message));
             }
-            NoticeKind::Feedback => self.app().feedback(message),
+            NoticeKind::Feedback => self.app().by_command(|app| app.feedback(message)),
             _ => return,
         }
         let _ = self.draw();
@@ -995,7 +998,8 @@ impl FrontendServices for Shared {
 
     fn progress(&self, kind: NoticeKind, message: &str) {
         if kind == NoticeKind::Compaction {
-            self.app().compaction_running(Compactor::Command, message);
+            self.app()
+                .by_command(|app| app.compaction_running(Compactor::Command, message));
             let _ = self.draw();
         }
     }
@@ -1010,7 +1014,7 @@ impl FrontendServices for Shared {
         // The command is waiting on the person, so it is not reported as working.
         let _asking = Raised::new(&self.asking);
         self.app().activity = None;
-        self.app().question(question.to_owned());
+        self.app().by_command(|app| app.question(question));
         let _draft = DraftAside::of(self);
         self.draw()?;
         loop {

@@ -38,6 +38,7 @@ use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
+use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
 
 /// How much of a running command's output is kept to draw.
@@ -2283,9 +2284,48 @@ impl App {
         self.steering.push(SteeredLine { turn, text: line });
     }
 
+    /// A command begins, whose line is the block at `line` when it is shown.
+    pub(crate) fn begin_command(&mut self, line: Option<usize>) {
+        self.own = Own {
+            line,
+            said: Vec::new(),
+        };
+    }
+
+    /// Do `say` for the running command, whose own the blocks that it adds are.
+    pub(crate) fn by_command<T>(&mut self, say: impl FnOnce(&mut Self) -> T) -> T {
+        let from = self.blocks.len();
+        let out = say(self);
+        let to = self.blocks.len();
+        self.own.said.extend(from..to);
+        out
+    }
+
     /// A block a command printed.
     pub(crate) fn said(&mut self, markdown: &str) {
-        self.push_block(Block::Output(markdown.to_owned()));
+        self.by_command(|app| app.push_block(Block::Output(markdown.to_owned())));
+    }
+
+    /// The running command failed: its line says so too, when it is shown.
+    pub(crate) fn command_failed(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
+        let line = self.own.line.or_else(|| self.last_line());
+        self.unmark(line);
+        self.by_command(|app| app.report(problem, hint));
+    }
+
+    /// Whether the running command has put anything in the transcript.
+    pub(crate) fn said_something(&self) -> bool {
+        !self.own.said.is_empty()
+    }
+
+    /// Take what the command said off the transcript, for the session it moves to.
+    pub(crate) fn take_own(&mut self) -> Vec<Block> {
+        let said = std::mem::take(&mut self.own.said);
+        // The last one first, so that the others stay where they are said to be.
+        let own = said.into_iter().rev().map(|at| self.remove_block(at));
+        let mut own: Vec<Block> = own.collect();
+        own.reverse();
+        own
     }
 
     /// A line the surface could not send, given back to be tried again, with the reason
