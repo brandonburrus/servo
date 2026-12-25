@@ -14,7 +14,7 @@ fn screen(name: &'static str) -> Option<SurfaceEnv> {
 }
 
 /// A client that greets `host` as `kind`, and says that its environment is `env`.
-async fn greets(host: &Host, kind: ClientKind, env: Option<SurfaceEnv>) -> Surface {
+pub(super) async fn greets(host: &Host, kind: ClientKind, env: Option<SurfaceEnv>) -> Surface {
     let (stream, left) = host.accept();
     let hello = Hello::new(kind, "1.2.3").with_env(env);
     let Ok(Connected::Ready {

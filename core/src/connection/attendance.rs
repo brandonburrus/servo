@@ -7,6 +7,7 @@ use std::sync::Arc;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
 
 /// How a client went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,8 @@ pub struct Attendance {
     pub commands: usize,
     /// How the surface that went last did, once one has.
     pub left: Option<Left>,
+    /// When that was.
+    pub left_at: Option<Instant>,
 }
 
 impl Attendance {
@@ -104,6 +107,7 @@ impl Drop for Screen {
         self.of.0.send_modify(|now| {
             now.surfaces -= 1;
             now.left = Some(self.left);
+            now.left_at = Some(Instant::now());
         });
     }
 }

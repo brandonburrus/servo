@@ -186,12 +186,17 @@ keychain that needs unlocking also counts as needing the owner.
 
 - **`wait`**, the default, has no time limit.
 - **`refuse`** answers no at once, also to a question that is open when the last surface leaves. The
-  model is told that nobody is there, and may find another way.
+  model is told that nobody is there to answer, and may find another way.
 - **A time**, in `s`, `m`, or `h`, waits that long and then refuses. It runs from when the last surface
-  left, or from the question if that came later. Attaching stops it.
+  left, or from the question if that came later. Attaching stops it, and it starts over when that
+  surface leaves. The time that the computer sleeps does not count, so whoever wakes it still finds the
+  question. A client that is connecting as the time is up is waited for, since it may be a surface.
 - **It covers every question**, since they share the problem that nobody is there. A backup model that
-  is refused leaves the session on the model it has, and an `ask-user` question is answered as
-  "nobody is available".
+  is refused leaves the session on the model it has. A form or link from an MCP server is declined as
+  one [that no owner can be asked about](plugin-system.md).
+- **An answer counts or is told that it came too late**, never both. The refusal is in the log as one by
+  `policy`, not by the owner, and a job that was refused so may ask again.
+- **It is read each time the last surface leaves**, so a session that runs follows a change to it.
 - **In [`auto`](auto-permissions.md#when-a-command-is-flagged)** it decides only what happens when the
   owner would be asked. A flagged command is still refused first with its reason.
 

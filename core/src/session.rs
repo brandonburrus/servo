@@ -46,7 +46,9 @@ mod turn_state;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
 use model_round::ModelRound;
-pub(crate) use owner::OwnerRequests;
+#[cfg(test)]
+pub(crate) use owner::waiting::tests::nobody_at;
+pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
 pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;

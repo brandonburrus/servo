@@ -117,6 +117,10 @@ session in one (`cli/src/host.rs`).
   of its lock. An entry written ahead of that stays behind when a hook, an interrupt, or
   another client was first, and cannot be taken back: it may be the owner's own. A surface
   hands its own writer to the session, and `RemoteSession` drops it: the host writes.
+- **Whatever asks the owner waits in `OwnerRequests::wait`** (`core/src/session/owner/waiting.rs`),
+  which follows `Attendance` and `session.on_ask_detached`. A question that awaits its channel by
+  itself waits for good once the last surface has gone. The host gives the session both
+  (`Closer::attended_by`). Without them somebody always is there, as in a terminal's own process.
 - **Text goes through `state::redacted` on its way out**, not where it is read: what is
   compared with the last `state` is as it was read. A new text in `state` that a person, a
   model, or a plugin wrote has to be added there.

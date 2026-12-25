@@ -22,18 +22,35 @@ use crate::attention::Attention;
 use crate::events::Emitter;
 use crate::permissions::Allowed;
 
+pub(super) mod waiting;
+
+pub(crate) use waiting::Waiting;
+use waiting::Watched;
+
+/// Nobody was there to answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Nobody;
+
+impl Nobody {
+    /// Why a request is refused then, as the model is told.
+    pub(crate) const WHY: &str = "nobody is there to answer";
+}
+
+/// What became of a request: what the owner said, or a refusal because they were not there.
+pub(crate) type Answer<T> = std::result::Result<T, Nobody>;
+
 pub(crate) struct PendingApproval {
     /// Whether a narrow grant was offered, without which `allow_once` means
     /// nothing.
     offered: bool,
     /// Whether running with no sandbox is on offer.
     unsandboxed: bool,
-    answer: oneshot::Sender<ApprovalDecision>,
+    answer: oneshot::Sender<Answer<ApprovalDecision>>,
 }
 
 impl PendingApproval {
     fn refuse(self) {
-        let _ = self.answer.send(ApprovalDecision::Deny);
+        let _ = self.answer.send(Err(Nobody));
     }
 }
 
@@ -42,15 +59,12 @@ pub(crate) struct PendingPermission {
     items: Vec<PermissionItem>,
     /// Whether the whole line could be read.
     readable: bool,
-    answer: oneshot::Sender<Given>,
+    answer: oneshot::Sender<Answer<Given>>,
 }
 
 impl PendingPermission {
     fn refuse(self) {
-        let _ = self.answer.send(Given {
-            answer: PermissionAnswer::deny(Some(NOBODY.to_owned())),
-            entries: None,
-        });
+        let _ = self.answer.send(Err(Nobody));
     }
 
     /// Refuse what the owner could not be offered for question `id`: a glob for more
@@ -89,9 +103,6 @@ impl PendingPermission {
     }
 }
 
-/// Why a question is refused that nobody is there to answer.
-const NOBODY: &str = "nobody is there to answer";
-
 /// The one answer a permission question was given.
 #[derive(Debug)]
 pub(crate) struct Given {
@@ -115,6 +126,8 @@ pub(crate) struct OwnerRequests {
     /// of the map a request is put into, after that: it is refused by whoever put it there,
     /// or by [`nobody_answers`](Self::nobody_answers), which reads the map after this is set.
     nobody: AtomicBool,
+    /// Says who is there, for a session whose terminals come and go.
+    watched: OnceLock<Watched>,
 }
 
 pub(crate) struct PendingQuestion {
@@ -122,7 +135,7 @@ pub(crate) struct PendingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
-    answer: oneshot::Sender<QuestionReply>,
+    answer: oneshot::Sender<Answer<QuestionReply>>,
     /// The outcome the owner resolved with, recorded before the waiter wakes so
     /// a waiter that disappears just after a resolution still records it.
     outcome: Arc<Mutex<Option<QuestionOutcome>>>,
@@ -132,7 +145,7 @@ impl PendingQuestion {
     fn refuse(self) {
         *self.outcome.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(QuestionOutcome::Declined);
-        let _ = self.answer.send(QuestionReply::Declined);
+        let _ = self.answer.send(Err(Nobody));
     }
 }
 
@@ -153,6 +166,7 @@ impl OwnerRequests {
             attention: OnceLock::new(),
             told: Mutex::default(),
             nobody: AtomicBool::new(false),
+            watched: OnceLock::new(),
         }
     }
 
@@ -229,7 +243,7 @@ impl OwnerRequests {
         id: ApprovalId,
         offered: bool,
         unsandboxed: bool,
-    ) -> oneshot::Receiver<ApprovalDecision> {
+    ) -> oneshot::Receiver<Answer<ApprovalDecision>> {
         let (answer, receiver) = oneshot::channel();
         let request = PendingApproval {
             offered,
@@ -276,7 +290,7 @@ impl OwnerRequests {
         }
         if let Some(request) = pending.remove(id) {
             // The waiting turn may have just been cancelled.
-            let _ = request.answer.send(decision);
+            let _ = request.answer.send(Ok(decision));
         }
         Ok(())
     }
@@ -294,7 +308,7 @@ impl OwnerRequests {
         id: PermissionId,
         items: Vec<PermissionItem>,
         readable: bool,
-    ) -> oneshot::Receiver<Given> {
+    ) -> oneshot::Receiver<Answer<Given>> {
         let (answer, receiver) = oneshot::channel();
         let request = PendingPermission {
             items,
@@ -358,7 +372,7 @@ impl OwnerRequests {
         // comes of the answer.
         request
             .answer
-            .send(Given { answer, entries })
+            .send(Ok(Given { answer, entries }))
             .map_err(|_| gone())
     }
 
@@ -374,7 +388,7 @@ impl OwnerRequests {
         call_id: CallId,
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
-    ) -> Result<(oneshot::Receiver<QuestionReply>, QuestionAttempt)> {
+    ) -> Result<(oneshot::Receiver<Answer<QuestionReply>>, QuestionAttempt)> {
         self.begin_question_with_choices(id, call_id, Vec::new(), false, false, emitter, release)
     }
 
@@ -389,7 +403,7 @@ impl OwnerRequests {
         allow_blank: bool,
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
-    ) -> Result<(oneshot::Receiver<QuestionReply>, QuestionAttempt)> {
+    ) -> Result<(oneshot::Receiver<Answer<QuestionReply>>, QuestionAttempt)> {
         let (answer, receiver) = oneshot::channel();
         let outcome = Arc::new(Mutex::new(None));
         let mut pending = self.questions();
@@ -512,7 +526,7 @@ impl OwnerRequests {
             (request, reply)
         };
         // The waiting call may have just been cancelled.
-        let _ = pending.answer.send(reply);
+        let _ = pending.answer.send(Ok(reply));
         Ok(())
     }
 
