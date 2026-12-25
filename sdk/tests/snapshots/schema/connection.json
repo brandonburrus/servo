@@ -3041,7 +3041,7 @@
               "type": "string"
             },
             "work_ms": {
-              "description": "How long the work took, on `finished`: from the owner's last message that was\nread, or from the last agent they started.",
+              "description": "How long the work took, on `finished`: from the owner's last message that was\nread, by the session or by an agent, or from the last agent they started.",
               "format": "uint64",
               "minimum": 0,
               "type": [

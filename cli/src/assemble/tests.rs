@@ -2539,3 +2539,95 @@ async fn a_plugin_that_waits_is_announced_on_an_agents_session_that_is_opened() 
     let told = first_told(dir.path(), &store, open).await;
     assert_eq!(told, "Needs you: keychain");
 }
+
+/// Writes down each time one of its statuses is asked, by the load that contributed it.
+#[derive(Clone, Default)]
+struct Loaded {
+    loads: Arc<std::sync::atomic::AtomicUsize>,
+    asked: Arc<std::sync::Mutex<Vec<usize>>>,
+    load: usize,
+}
+
+impl Loaded {
+    /// Every load whose status is asked over a time that is long enough to ask each once.
+    async fn asked_now(&self) -> std::collections::BTreeSet<usize> {
+        self.asked.lock().expect("asked").clear();
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        self.asked.lock().expect("asked").iter().copied().collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl servo_agent_sdk::Plugin for Loaded {
+    fn manifest(&self) -> servo_agent_sdk::Manifest {
+        servo_agent_sdk::Manifest::new("loaded", "1.0.0", "counts its loads")
+    }
+
+    async fn register(
+        &self,
+        registry: &mut servo_agent_sdk::Registry,
+        _config: &servo_agent_sdk::PluginConfig,
+    ) -> servo_agent_sdk::Result<()> {
+        let load = self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        registry.status(Arc::new(Self {
+            load,
+            ..self.clone()
+        }));
+        Ok(())
+    }
+}
+
+impl servo_agent_sdk::StatusContribution for Loaded {
+    fn id(&self) -> &'static str {
+        "loaded"
+    }
+
+    fn status(&self) -> Option<String> {
+        None
+    }
+
+    fn needs_owner(&self) -> Option<servo_agent_sdk::OwnerNeed> {
+        self.asked.lock().expect("asked").push(self.load);
+        None
+    }
+}
+
+/// A reload loads the plugins again, and the ones it replaced know nothing of what happens
+/// from then on.
+#[test]
+fn a_reload_asks_the_plugins_it_loaded_whether_they_wait_for_the_owner() {
+    crate::tests::in_throwaway_home(
+        "assemble::tests::a_reload_asks_the_plugins_it_loaded_whether_they_wait_for_the_owner",
+        &[],
+        |root| {
+            let loaded = Loaded::default();
+            plugins::install("servo", vec![Arc::new(loaded.clone())]);
+            // Where the reload reads the config from as well.
+            let prepared = prepared(&root.join("home/.servo"));
+            let store = SessionStore::new(root.join("store"));
+            let open = store.create(new_session("/work")).expect("a session");
+            let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+            runtime.block_on(async {
+                let built = build(Request {
+                    workspace: root.join("project").to_string_lossy().into_owned(),
+                    asks: true,
+                    ..request(&store, prepared, Arc::new(open))
+                })
+                .await
+                .expect("a session");
+                let started = servo_agent_core::start(
+                    built.session,
+                    built.hosted,
+                    built.children,
+                    built.fanout,
+                );
+                let before = loaded.asked_now().await;
+                assert_eq!(before.len(), 1, "{before:?}");
+                started.session.reload().await.expect("reloaded");
+                let after = loaded.asked_now().await;
+                assert_eq!(after.len(), 1, "{after:?}");
+                assert!(after > before, "{after:?} after {before:?}");
+            });
+        },
+    );
+}

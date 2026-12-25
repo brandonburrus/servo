@@ -1398,4 +1398,4 @@ pub(crate) async fn exit_on_signal() {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

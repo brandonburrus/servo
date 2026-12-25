@@ -94,16 +94,32 @@ impl Attention {
 
     /// A turn starts, for a message `sent` then if it is for one. With no work in hand it
     /// is work of its own, as a wake's is in a session that was opened again.
-    pub(crate) fn turn_starts(&self, sent: Option<Moment>) {
-        self.work()
-            .get_or_insert_with(|| Work::since(sent.unwrap_or_else(Moment::now)));
+    ///
+    /// What no turn has read of the work is only what `agents` do. With none left, the owner
+    /// stopped them, which nothing tells the session, so that part is dropped here.
+    pub(crate) fn turn_starts(&self, sent: Option<Moment>, agents: &AgentTable) {
+        let mut held = self.work();
+        if agents.live() == 0 && !agents.has_unread() {
+            *held = held.and_then(|work| work.read.map(|since| Work { since, ..work }));
+        }
+        held.get_or_insert_with(|| Work::since(sent.unwrap_or_else(Moment::now)));
     }
 
-    /// Take in how the latest turn ended.
-    pub(crate) fn turn_over(&self, ended: Ended) {
-        if let Some(work) = &mut *self.work() {
-            work.over = (ended == Ended::Well).then(Moment::now);
+    /// Take in how the latest turn ended. `unread` is when its message was sent, if a
+    /// plugin refused it, so that the session never read it.
+    pub(crate) fn turn_over(&self, ended: Ended, unread: Option<Moment>) {
+        let mut held = self.work();
+        let Some(work) = &mut *held else {
+            return;
+        };
+        // Such a message is no part of work that was there without it.
+        if ended == Ended::Well && unread.is_some_and(|sent| sent != work.since) {
+            return;
         }
+        if unread.is_none() {
+            work.read = Some(work.since);
+        }
+        work.over = (ended == Ended::Well).then(Moment::now);
     }
 
     /// Take the work in hand, unless the owner has said more since it was `judged`.
@@ -243,11 +259,18 @@ pub(crate) struct Work {
     since: Moment,
     /// When the last turn ended, if there is anything to say about it.
     over: Option<Moment>,
+    /// What it counted from when a turn last read something in it. Only such a turn can
+    /// have armed a wake.
+    read: Option<Moment>,
 }
 
 impl Work {
     fn since(since: Moment) -> Self {
-        Self { since, over: None }
+        Self {
+            since,
+            over: None,
+            read: None,
+        }
     }
 }
 

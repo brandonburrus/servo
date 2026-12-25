@@ -1750,7 +1750,7 @@ async fn run(
             let _ = reply.send(outcome.map(|()| started));
         });
     }
-    attention.turn_starts(sent);
+    attention.turn_starts(sent, session.agents());
     let cancel = CancellationToken::new();
     let cancel_source = session.cancel_source();
     cancel_source.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -1907,7 +1907,8 @@ async fn run(
         idle.end();
     }
     let ended = Ended::of(reason, stopped_by.as_ref());
-    attention.turn_over(ended);
+    let unread = sent.filter(|_| session.entries().len() == before);
+    attention.turn_over(ended, unread);
     if ended == Ended::WithError {
         attention.stopped();
     }

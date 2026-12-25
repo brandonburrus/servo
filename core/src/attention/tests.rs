@@ -3,15 +3,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use servo_agent_sdk::{
-    AgentSent, ApprovalPolicy, ApprovalReport, AttentionKind, BackgroundProcesses, BackgroundWake,
-    ChildSpec, Delivery, EndReason, Event, EventPayload, Input, OwnerNeed, ReportedAgent,
-    SpendLimits, Standing, StatusContribution, StopKind, StoppedBy, TransientPayload, TurnReason,
-    WatchFrom,
+    AgentSent, AgentState, ApprovalPolicy, ApprovalReport, AttentionKind, BackgroundProcesses,
+    BackgroundWake, ChildSpec, Delivery, EndReason, Event, EventPayload, Input, OwnerNeed,
+    ReportedAgent, SpendLimits, Standing, StatusContribution, StopKind, StoppedBy,
+    TransientPayload, TurnReason, WatchFrom,
 };
 
 use super::{Attention, Busy, Ended, Moment, Watch, duration};
-use crate::agents::Report;
-use crate::agents::tests::{Top, World, eventually};
+use crate::agents::tests::{Top, World, eventually, in_state};
+use crate::agents::{AgentTable, Report};
 use crate::session::OwnerRequests;
 use crate::{Emitter, EventSink};
 
@@ -67,10 +67,31 @@ impl Top {
         self.session.send(Input::new(text)).await.expect("sent");
     }
 
+    /// Start an agent as a person at the surface does.
+    async fn have_an_agent(&self, task: &str) {
+        let started = self.session.start_child(ChildSpec::new(task)).await;
+        started.expect("started");
+    }
+
     /// Stop an agent as a person at the surface does.
     async fn stop(&self, id: &str) {
         let agent = self.session.agent(id).await.expect("found");
         agent.expect("an agent").stop().await.expect("stopped");
+    }
+
+    /// Send a message that a plugin takes until the test opens `late` to refuse.
+    async fn be_refused_slowly(&self) {
+        // A plugin has a few seconds, which a paused clock runs through at once.
+        tokio::time::resume();
+        // Answered once the message is refused.
+        let session = Arc::clone(&self.session);
+        tokio::spawn(async move { session.send(Input::new("refuse:late")).await });
+        self.until_it_is_being_refused().await;
+    }
+
+    async fn until_it_is_being_refused(&self) {
+        let late = || self.world.was_asked().iter().any(|asked| asked == "late");
+        eventually(|| late().then_some(())).await;
     }
 
     async fn steer(&self, text: &str) {
@@ -377,6 +398,21 @@ fn lines(told: Vec<TransientPayload>) -> Vec<(String, usize)> {
         .collect()
 }
 
+/// How long the work took that the owner was told of once, and how many agents ended.
+fn took(told: &[TransientPayload]) -> (Duration, usize) {
+    match told {
+        [
+            TransientPayload::Attention {
+                kind: AttentionKind::Finished,
+                work_ms: Some(ms),
+                agents: Some(agents),
+                ..
+            },
+        ] => (Duration::from_millis(*ms), *agents),
+        other => panic!("{other:?}"),
+    }
+}
+
 async fn pass(seconds: u64) {
     // What was just asked for gets under way first.
     tokio::time::sleep(Duration::from_millis(1)).await;
@@ -526,6 +562,23 @@ async fn the_clock_starts_at_the_last_message_that_was_not_taken_back() {
     assert_eq!(told, [("Finished in 1m 05s".to_owned(), 0)]);
 }
 
+/// What they asked for last is the agent, although the message is read after it started.
+#[tokio::test(start_paused = true)]
+async fn a_message_sent_before_the_owner_started_an_agent_leaves_the_clock_there() {
+    let top = attended().await;
+    top.send("hold:a").await;
+    pass(100).await;
+    top.send("two").await;
+    pass(30).await;
+    top.have_an_agent("hold:b").await;
+    top.world.open("a");
+    pass(35).await;
+    top.world.open("b");
+    top.told(1).await;
+    let told = lines(top.told_the_owner().await);
+    assert_eq!(told, [("Finished in 35s".to_owned(), 1)]);
+}
+
 /// The model reads it a while after the owner has gone back to waiting.
 #[tokio::test(start_paused = true)]
 async fn a_steered_message_counts_from_when_it_was_sent() {
@@ -541,6 +594,104 @@ async fn a_steered_message_counts_from_when_it_was_sent() {
     assert_eq!(told, [("Finished in 1m 05s".to_owned(), 0)]);
 }
 
+/// The owner started that agent and ended it, and a message that a plugin refuses is not
+/// more of the same.
+#[tokio::test(start_paused = true)]
+async fn a_refused_message_leaves_behind_what_the_owner_stopped() {
+    let top = attended().await;
+    top.have_an_agent("hold:a").await;
+    pass(5).await;
+    top.stop("1").await;
+    pass(3_600).await;
+    top.send("refuse").await;
+    let told = lines(top.told_the_owner().await);
+    assert_eq!(told, [("Finished in 0s".to_owned(), 0)]);
+}
+
+/// The session has not noticed yet that nothing is left to wait for.
+#[tokio::test(start_paused = true)]
+async fn a_message_refused_just_after_the_owner_stopped_the_work_does_not_finish_it() {
+    let top = attended().await;
+    top.send("start 1: hold:a").await;
+    pass(3_600).await;
+    top.stop("1").await;
+    // On the wall clock, which stamps the two endings.
+    std::thread::sleep(Duration::from_millis(5));
+    top.send("refuse").await;
+    assert_eq!(top.told_the_owner().await, []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_refused_after_an_interrupt_does_not_finish_the_work() {
+    let top = attended().await;
+    top.send("hold:a").await;
+    pass(3_600).await;
+    top.send("refuse").await;
+    top.session.interrupt().await.expect("interrupted");
+    assert_eq!(top.told_the_owner().await, []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_being_refused_as_the_owner_stops_the_work_does_not_finish_it() {
+    let top = attended().await;
+    top.have_an_agent("hold:a").await;
+    pass(3_600).await;
+    top.be_refused_slowly().await;
+    top.stop("1").await;
+    std::thread::sleep(Duration::from_millis(5));
+    top.world.open("late");
+    assert_eq!(top.told_the_owner().await, []);
+}
+
+/// The turn before it went well, but the owner is there and has ended this one.
+#[tokio::test]
+async fn an_interrupt_while_a_message_is_being_refused_is_not_announced() {
+    let top = attended().await;
+    top.send("hold:a").await;
+    top.send("refuse:late").await;
+    top.world.open("a");
+    top.until_it_is_being_refused().await;
+    top.session.interrupt().await.expect("interrupted");
+    assert_eq!(top.told_the_owner().await, []);
+}
+
+/// It asked for nothing, so the work goes on as if it had not been sent.
+#[tokio::test(start_paused = true)]
+async fn a_message_refused_while_work_goes_on_leaves_the_clock_alone() {
+    let top = attended().await;
+    top.send("hold:a").await;
+    pass(100).await;
+    top.send("refuse").await;
+    pass(65).await;
+    top.world.open("a");
+    let told = lines(top.told_the_owner().await);
+    assert_eq!(told, [("Finished in 2m 45s".to_owned(), 0)], "a turn");
+
+    let top = attended().await;
+    top.have_an_agent("hold:a").await;
+    pass(100).await;
+    top.send("refuse").await;
+    pass(65).await;
+    top.world.open("a");
+    top.told(1).await;
+    let told = lines(top.told_the_owner().await);
+    assert_eq!(told, [("Finished in 2m 45s".to_owned(), 1)], "an agent");
+
+    let top = attended().await;
+    top.have_an_agent("hold:a").await;
+    pass(165).await;
+    top.be_refused_slowly().await;
+    top.send("refuse").await;
+    top.world.open("a");
+    let agent = top.session.agent("1").await.expect("found");
+    in_state(&agent.expect("an agent"), AgentState::Finished).await;
+    top.world.open("late");
+    top.told(1).await;
+    let (time, agents) = took(&top.told_the_owner().await);
+    assert!(time >= Duration::from_secs(165), "a result: {time:?}");
+    assert_eq!(agents, 1);
+}
+
 /// The work an attention has in hand, as when it counts from and whether it is over.
 fn in_hand(attention: &Attention) -> (Moment, bool) {
     let work = attention.work().expect("work");
@@ -553,9 +704,9 @@ async fn a_message_that_waited_for_its_turn_counts_from_when_it_was_sent() {
     let attention = Attention::default();
     let sent = Moment::now();
     pass(60).await;
-    attention.turn_starts(Some(sent));
+    attention.turn_starts(Some(sent), &AgentTable::default());
     attention.owner_spoke(sent);
-    attention.turn_over(Ended::Well);
+    attention.turn_over(Ended::Well, None);
     assert_eq!(in_hand(&attention), (sent, true));
 }
 
@@ -564,11 +715,11 @@ async fn a_message_that_waited_for_its_turn_counts_from_when_it_was_sent() {
 #[tokio::test(start_paused = true)]
 async fn words_taken_in_late_leave_how_the_work_ended() {
     let attention = Attention::default();
-    attention.turn_starts(None);
+    attention.turn_starts(None, &AgentTable::default());
     pass(10).await;
     let said = Moment::now();
     pass(10).await;
-    attention.turn_over(Ended::Well);
+    attention.turn_over(Ended::Well, None);
     attention.owner_spoke(said);
     assert_eq!(in_hand(&attention), (said, true));
     pass(10).await;
@@ -581,7 +732,7 @@ async fn words_taken_in_late_leave_how_the_work_ended() {
 #[tokio::test(start_paused = true)]
 async fn work_the_owner_gives_meanwhile_is_not_taken_for_over() {
     let attention = Attention::default();
-    attention.turn_starts(None);
+    attention.turn_starts(None, &AgentTable::default());
     let judged = attention.work().expect("work");
     pass(10).await;
     let more = Moment::now();
@@ -625,6 +776,120 @@ fn standing(finished: bool, empty: bool, used: bool) -> Standing {
         .with_finished(finished)
         .with_empty(empty)
         .with_used(used)
+}
+
+#[tokio::test]
+async fn a_message_that_waits_behind_a_command_counts_from_when_it_was_sent() {
+    let top = attended().await;
+    let command = until_told(&top);
+    top.session.run_shell(&command).await.expect("started");
+    top.send("one").await;
+    tokio::time::pause();
+    pass(65).await;
+    tell_and_wait(&top, 1).await;
+    let (time, _) = took(&top.told_the_owner().await);
+    assert!(time >= Duration::from_secs(65), "{time:?}");
+}
+
+/// Have what runs [`until_told`] end, and wait until the model is asked for the `nth` time.
+async fn tell_and_wait(top: &Top, nth: usize) {
+    // It runs on the clock on the wall.
+    tokio::time::resume();
+    tell(top);
+    eventually(|| (top.world.was_asked().len() == nth).then_some(())).await;
+}
+
+/// The wake was armed before, and an agent the owner starts cannot arm one here.
+#[tokio::test]
+async fn a_wake_after_the_owner_stopped_their_agent_is_work_of_its_own() {
+    let (top, background) = with_a_job().await;
+    let wake = BackgroundWake::Job("1".to_owned());
+    background.wake(wake).await.expect("armed");
+    tokio::time::pause();
+    top.have_an_agent("hold:a").await;
+    pass(5).await;
+    // The job is `1`.
+    top.stop("2").await;
+    pass(3_600).await;
+    tell_and_wait(&top, 2).await;
+    let (time, agents) = took(&top.told_the_owner().await);
+    assert!(time < Duration::from_secs(60), "{time:?}");
+    assert_eq!(agents, 0);
+}
+
+/// The message is what that wake is for, and the agent that was stopped is no part of it.
+#[tokio::test]
+async fn a_wake_after_the_owner_stopped_their_agent_counts_from_the_message_before() {
+    let (top, background) = with_a_job().await;
+    let wake = BackgroundWake::Job("1".to_owned());
+    background.wake(wake).await.expect("armed");
+    top.send("one").await;
+    top.session.wait_idle().await.expect("idle");
+    tokio::time::pause();
+    pass(100).await;
+    top.have_an_agent("hold:a").await;
+    pass(5).await;
+    top.stop("2").await;
+    pass(60).await;
+    tell_and_wait(&top, 3).await;
+    let (time, _) = took(&top.told_the_owner().await);
+    assert!(time >= Duration::from_secs(165), "{time:?}");
+}
+
+/// That agent was not stopped, and a turn has read what it found.
+#[tokio::test]
+async fn a_wake_after_the_answer_of_the_owners_agent_counts_from_its_start() {
+    let (top, background) = with_a_job().await;
+    let wake = BackgroundWake::Job("1".to_owned());
+    background.wake(wake).await.expect("armed");
+    top.send("one").await;
+    top.session.wait_idle().await.expect("idle");
+    tokio::time::pause();
+    pass(3_600).await;
+    top.have_an_agent("hold:a").await;
+    pass(100).await;
+    top.world.open("a");
+    top.told(1).await;
+    pass(65).await;
+    // The message, the agent, its answer, and the wake.
+    tell_and_wait(&top, 4).await;
+    let (time, agents) = took(&top.told_the_owner().await);
+    let since_the_agent = Duration::from_secs(165)..Duration::from_secs(600);
+    assert!(since_the_agent.contains(&time), "{time:?}");
+    assert_eq!(agents, 1);
+}
+
+/// Neither can a turn that a plugin did not let begin.
+#[tokio::test]
+async fn a_wake_after_a_refused_message_is_work_of_its_own() {
+    let (top, background) = with_a_job().await;
+    let wake = BackgroundWake::Job("1".to_owned());
+    background.wake(wake).await.expect("armed");
+    tokio::time::pause();
+    top.send("refuse").await;
+    pass(3_600).await;
+    tell_and_wait(&top, 1).await;
+    let (time, _) = took(&top.told_the_owner().await);
+    assert!(time < Duration::from_secs(60), "{time:?}");
+}
+
+#[tokio::test]
+async fn a_message_refused_while_a_wake_is_armed_leaves_the_clock_alone() {
+    let (top, background) = with_a_job().await;
+    top.send("hold:a").await;
+    let wake = BackgroundWake::Job("1".to_owned());
+    background.wake(wake).await.expect("armed");
+    // For the turn that armed it, and for its own.
+    top.world.open("a");
+    top.world.open("a");
+    top.session.wait_idle().await.expect("idle");
+    tokio::time::pause();
+    pass(100).await;
+    top.send("refuse").await;
+    pass(65).await;
+    tell_and_wait(&top, 2).await;
+    let (time, _) = took(&top.told_the_owner().await);
+    assert!(time >= Duration::from_secs(165), "{time:?}");
 }
 
 #[tokio::test]

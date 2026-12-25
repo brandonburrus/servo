@@ -1076,7 +1076,7 @@ pub enum TransientPayload {
         /// question, or an answer.
         line: String,
         /// How long the work took, on `finished`: from the owner's last message that was
-        /// read, or from the last agent they started.
+        /// read, by the session or by an agent, or from the last agent they started.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         work_ms: Option<u64>,
         /// How many agents of the session ended during the work, on `finished`.

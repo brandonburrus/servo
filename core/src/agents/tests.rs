@@ -142,6 +142,24 @@ impl UserMessageHook for Delegate {
     }
 }
 
+/// Refuses the message `refuse`, and `refuse:x` once the test opens `x`.
+struct Refuse(Arc<World>);
+
+#[async_trait]
+impl UserMessageHook for Refuse {
+    async fn call(&self, input: UserMessageInput, _: &SessionCtx) -> Result<UserMessageAnswer> {
+        let Some(gate) = input.input.strip_prefix("refuse") else {
+            return Ok(UserMessageAnswer::unchanged());
+        };
+        if let Some(name) = gate.strip_prefix(':') {
+            self.0.asked(name);
+            let gate = self.0.gate(name);
+            gate.acquire().await.expect("open").forget();
+        }
+        Ok(UserMessageAnswer::stop("not now"))
+    }
+}
+
 /// Keeps sessions to their limits, as the budgeting plugin does.
 struct Gate;
 
@@ -336,6 +354,7 @@ impl World {
             dispatcher: None,
             hooks: vec![
                 RegisteredHook::user_message("delegate", Arc::new(Delegate)),
+                RegisteredHook::user_message("refuse", Arc::new(Refuse(Arc::clone(self)))),
                 RegisteredHook::model_request("gate", Arc::new(Gate)),
                 RegisteredHook::model_request("veto", Arc::new(Veto(Arc::clone(self)))),
                 RegisteredHook::turn_start("shut", Arc::new(Shut(Arc::clone(self)))),
