@@ -92,6 +92,11 @@ line, and the second `Enter` runs it.
 
 ## Edit a long prompt
 
+Press `Shift+Enter` to start a new line in the prompt. Some terminals cannot
+tell it from `Enter` and send the prompt instead. There, use your editor, or
+give the new-line action another key with
+[`/keybinds`](/reference/configuration/keybinds/).
+
 Press `Ctrl+E` between turns to write a prompt in your editor. Servo opens
 `$VISUAL`, or `$EDITOR` when `$VISUAL` is empty, with your draft in a temporary
 file.
@@ -118,7 +123,8 @@ ID, and `/resume` with that ID brings it back.
 - Describe the change and how to verify it in the same prompt.
 - Type `@path` to send a file with your message; use `@"name with spaces"`.
 - Type `!command` to run a shell command yourself between turns.
-- Press `Ctrl+E` to edit a long prompt in your editor.
+- Press `Shift+Enter` for a new line, or `Ctrl+E` to edit a long prompt in your
+  editor.
 - Use `/copy` to copy a reply and `/new` or `/clear` to start fresh.
 
 ## Next
