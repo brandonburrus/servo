@@ -22,6 +22,7 @@ use tokio::sync::{broadcast, watch};
 
 mod live;
 
+use crate::attention::by_owner;
 use crate::clock::utc_now;
 use crate::fold::{is_history, record};
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
@@ -714,6 +715,8 @@ struct Record {
     /// The slot the list of waiting messages was last broadcast in.
     queue_told: u64,
     title: Title,
+    /// Whether the owner did any of it.
+    used: bool,
 }
 
 /// What a listing calls the session, kept as its events land.
@@ -904,6 +907,7 @@ impl Fanout {
         let (ended, _) = watch::channel(false);
         let transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
         let title = Title::of(&history);
+        let used = history.iter().any(|event| by_owner(&event.payload));
         let committed = history.into_iter().map(Recorded::stored).collect();
         Arc::new(Self {
             inner: Mutex::new(Some(inner)),
@@ -917,6 +921,7 @@ impl Fanout {
                 live: live::Live::default(),
                 queue_told: 0,
                 title,
+                used,
             }),
             log: OnceLock::new(),
         })
@@ -934,6 +939,7 @@ impl Fanout {
         }
         record.transcript = transcript;
         record.title = title;
+        record.used |= history.iter().any(|event| by_owner(&event.payload));
         let since = std::mem::take(&mut record.committed);
         record.committed = history
             .into_iter()
@@ -1003,6 +1009,14 @@ impl Fanout {
     pub fn title(&self) -> Option<String> {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record.title.text.clone()
+    }
+
+    /// Whether the session has recorded something its owner did.
+    pub(crate) fn used(&self) -> bool {
+        self.record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .used
     }
 
     /// Say where the log this fanout records for is kept, so a surface that shows
@@ -1237,6 +1251,7 @@ impl EventSink for Fanout {
         if shared.seq().is_some() {
             record.transcript.apply(&shared.payload);
             record.title.apply(&shared.payload);
+            record.used |= by_owner(&shared.payload);
             record.committed.push(Recorded {
                 at,
                 event: Arc::clone(&shared),

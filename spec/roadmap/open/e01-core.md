@@ -16,9 +16,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out, written in the sandbox to a store only that spawn may write (after `F125`).
   - [ ] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`.
   - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
-- [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`, `F91`, `F154`) ([ADR-0062](../../adr/0062-a-session-has-its-own-host.md), [spec](../../tech/detached-sessions.md))
+- [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`, `F91`) ([ADR-0062](../../adr/0062-a-session-has-its-own-host.md), [spec](../../tech/detached-sessions.md))
   - [ ] **S570** — Run each interactive session in a process of its own that has no terminal, found from files and locks with no central service, and undisturbed by an update of Servo.
-  - [ ] **S571** — Leave a session with `/detach` and come back with `servo session attach`, an alias of `resume`, find running ones with `servo session ls`, end one with `servo session stop`, ask on `/quit` when work is running, and offer to stop and open again a session whose host is too old.
+  - [ ] **S571** — Leave a session with `/detach` and come back with `servo session resume`, which joins one that is running, find running ones with `servo session ls`, end one with `servo session stop`, ask on `/quit` when work is running, and offer to stop and open again a session whose host is too old.
   - [ ] **S572** — Keep a session working when its terminal is lost, unless the owner sets otherwise.
   - [ ] **S573** — Let several terminals use one session at once, each able to type and to answer, with a queued message in the log and shown as not sent when its host ended first.
   - [ ] **S574** — Let questions wait while nobody is attached, or refuse them at once or after a time with `session.on_ask_detached`, and tell the owner with a system notification.

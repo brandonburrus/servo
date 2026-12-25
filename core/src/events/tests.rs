@@ -3,7 +3,7 @@ use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use servo_agent_sdk::{CommittedPayload, TransientPayload, TurnReason};
+use servo_agent_sdk::{ChildKind, ChildSpawnSpec, CommittedPayload, TransientPayload, TurnReason};
 
 use super::*;
 
@@ -1525,4 +1525,103 @@ fn nothing_is_committed_after_the_last_event() {
         let last = &events.last().expect("an event").payload;
         assert!(matches!(last, EventPayload::RunResult { .. }), "{last:?}");
     }
+}
+
+/// Opening a session is nothing its owner did in it, and neither is what it writes on
+/// its own, such as a title it made up.
+#[test]
+fn a_session_is_used_once_it_holds_something_its_owner_did() {
+    let renamed = |generated| CommittedPayload::SessionRenamed {
+        title: "a name".to_owned(),
+        generated,
+    };
+    let mode = servo_agent_sdk::PermissionMode::All;
+    let mut wrong = Vec::new();
+    for (payload, used) in [
+        (started(1), false),
+        (renamed(true), false),
+        (renamed(false), true),
+        (asked("hello"), true),
+        (CommittedPayload::PermissionModeChanged { mode }, true),
+        (
+            CommittedPayload::ModelChanged {
+                provider: "p".to_owned(),
+                model: "m".to_owned(),
+                api: "chat_completions".to_owned(),
+            },
+            true,
+        ),
+        (
+            CommittedPayload::ShellStarted {
+                shell_id: "shell_1".into(),
+                command: "ls".to_owned(),
+                timeout_s: 120,
+            },
+            true,
+        ),
+        (
+            CommittedPayload::AgentQueued {
+                id: "1".to_owned(),
+                label: "helper".to_owned(),
+                spec: ChildSpawnSpec::new("look around"),
+            },
+            true,
+        ),
+        (
+            CommittedPayload::ChildSpawned {
+                child_id: "sess_child".into(),
+                kind: ChildKind::Child,
+                spec: ChildSpawnSpec::new("look around"),
+                agent_id: None,
+            },
+            true,
+        ),
+        (
+            CommittedPayload::PermissionRemembered {
+                kind: servo_agent_sdk::PermissionKind::Command,
+                pattern: "git *".to_owned(),
+                access: None,
+            },
+            true,
+        ),
+        (
+            CommittedPayload::PermissionForgotten {
+                kind: None,
+                pattern: None,
+                access: None,
+            },
+            true,
+        ),
+        (
+            CommittedPayload::SessionReloaded {
+                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+                plugins: Vec::new(),
+                api: None,
+                executor: None,
+                reasoning_effort_cleared: false,
+            },
+            true,
+        ),
+        // A resume and a change of model write it as well.
+        (
+            CommittedPayload::ReasoningChanged {
+                reasoning_effort: None,
+            },
+            false,
+        ),
+    ] {
+        let said = format!("{payload:?}");
+        let event = Event::committed(1, "2026-12-24T10:00:00.000Z", payload);
+        let live = Fanout::new(recorder(), recorder(), 8, Vec::new());
+        assert!(!live.used(), "nothing is in it");
+        live.write(event.clone()).expect("write");
+        let given = Fanout::new(recorder(), recorder(), 8, vec![event.clone()]);
+        let restored = Fanout::new(recorder(), recorder(), 8, Vec::new());
+        restored.restore_history(vec![event]);
+        if [live, given, restored].map(|fanout| fanout.used()) != [used; 3] {
+            wrong.push(said);
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
 }

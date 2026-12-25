@@ -20,9 +20,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
     AgentLoad, AgentState, LimitReached, PriceTable, SessionId, Spend, SpendCap, SpendLimit,
+    StatusContribution,
 };
 use tokio::sync::oneshot;
 
+use crate::attention::Attention;
 use crate::child::ChildHost;
 use accounts::Accounts;
 pub(crate) use accounts::{Bill, History};
@@ -48,6 +50,8 @@ struct State {
     accounts: Accounts,
     /// What reads a stored session's log, known once a log named another session.
     reader: Option<Arc<dyn ChildHost>>,
+    /// Where all of them reach the owner.
+    attention: Attention,
 }
 
 impl Default for State {
@@ -61,6 +65,7 @@ impl Default for State {
             next_seat: 0,
             accounts: Accounts::default(),
             reader: None,
+            attention: Attention::default(),
         }
     }
 }
@@ -132,6 +137,16 @@ impl Tree {
         let mut state = self.state();
         state.slots = slots.max(1);
         state.grant();
+    }
+
+    /// Ask `statuses` whether they wait for the owner, instead of any set before.
+    pub fn watch_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        self.attention().watch_statuses(statuses);
+    }
+
+    /// What tells the owner that something here wants their attention.
+    pub(crate) fn attention(&self) -> Attention {
+        self.state().attention.clone()
     }
 
     /// How many agents are working and how many wait to start.

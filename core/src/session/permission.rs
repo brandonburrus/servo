@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use servo_agent_sdk::{
     ApprovalBy, AskingAgent, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload,
-    Denial, FileAccess, FileRule, HookPayload, HookPoint, PathGlob, PermissionAccess,
+    Denial, FileAccess, FileRule, HookPayload, HookPoint, OwnerNeed, PathGlob, PermissionAccess,
     PermissionAnswer, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
     PermissionKind, PermissionVerdict,
 };
@@ -308,6 +308,7 @@ impl Gate {
                 if let Some(seat) = self.seat.as_ref().filter(|_| asked.call_id.is_some()) {
                     seat.release();
                 }
+                desk.owner.waits(&permission_id, OwnerNeed::Permission);
                 let answered = self
                     .wait(&desk, &permission_id, waiting, &mut asked, cancel)
                     .await;

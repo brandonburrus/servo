@@ -12,7 +12,7 @@ use std::sync::Arc;
 use serde_json::{Map, Number, Value};
 use servo_agent_sdk::{
     CallId, CommittedPayload, ElicitationOutcome, ElicitationRequest, HookPayload, HookPoint,
-    QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
+    OwnerNeed, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
 };
 
 use servo_agent_sdk::host::SessionState;
@@ -223,7 +223,7 @@ impl ElicitationService {
             return Asked::Cancelled("the session log cannot record a question".to_owned());
         }
         self.emitter.commit(CommittedPayload::QuestionRequested {
-            question_id,
+            question_id: question_id.clone(),
             call_id: call_id.clone(),
             question: request.question,
             title: request.title,
@@ -235,6 +235,7 @@ impl ElicitationService {
             return Asked::Cancelled("the session log cannot record a question".to_owned());
         }
         attempt.mark_requested();
+        self.approvals.waits(&question_id, OwnerNeed::Question);
         match receiver.await {
             Ok(reply @ QuestionReply::Answered(_))
             | Ok(reply @ QuestionReply::AnsweredChoices { .. }) => {

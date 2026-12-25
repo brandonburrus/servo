@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
     CommittedPayload, Denial, ESCALATION_KIND, Escalation, FileRule, Grant, HostPort, NetworkGrant,
+    OwnerNeed,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -406,6 +407,7 @@ impl Session {
         } else {
             match answer.filter(|_| !unrecorded) {
                 Some(answer) => {
+                    self.approvals.waits(&approval_id, OwnerNeed::Permission);
                     let decision = tokio::select! {
                         biased;
                         () = cancel.cancelled() => None,

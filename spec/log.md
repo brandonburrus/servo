@@ -20,6 +20,9 @@
 
 ## 2026-12-24
 
+- The owner ruled out `servo session attach`, also as an alias: `servo session resume` will join a session that is running and
+  open one that is saved ([ADR-0062](adr/0062-a-session-has-its-own-host.md), which amends
+  [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md)). Detached sessions (`F136`) no longer wait for notifications (`F154`).
 - [Start and resume options](tech/starting-sessions.md) (`F169`) are delivered, with `servo worktree ls|rm`, `trust ls` and
   `revoke`, `mcp enable|disable`, `usage --here`, and `permissions check` of [`F170`](tech/surfaces.md#cli-surface). The owner
   approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).
@@ -53,6 +56,11 @@
   commands it had left out.
 - Built `S579`: the slash commands that act on a session are the `commands` plugin, linked with or without the terminal, and
   a command says [which side it is for](tech/detached-sessions.md#slash-commands-move) when it registers.
+- Built the events behind [notifications](tech/visibility.md#notifications) (`F154`): core decides when a session needs its
+  owner, stopped with an error, or has finished, and broadcasts `session.attention`. `Needs you: keychain` joins the fixed
+  lines. `SessionRef::standing()` gives [finished and empty](tech/detached-sessions.md#what-counts-as-running), and `servo run`
+  uses it. The work counts from the owner's last message or the last agent they started, and an agent's own session
+  announces like any other when the owner opens it. The terminal does not show a notification yet.
 - Built `S590`: an `allow` entry that spells out an MCP server and a tool, such as `"mcp-github search_issues"`, opens the
   tool to [read-only agents](tech/subagents.md#read-only-agents) when the server does not tag it. A broader entry does not, by
   owner decision. In `manual`, a tool that a read-only agent may not call is refused

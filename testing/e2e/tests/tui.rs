@@ -5774,8 +5774,12 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         "the refused switch changed nothing"
     );
 
-    // `/worktree ls` lists the three checkouts.
+    // `/worktree ls` lists the three checkouts. The title row names this one already, so
+    // only the table's own edge says that the listing is done. A command typed before that
+    // is held, and a list opened by a held line has no row marked for `Enter` to choose.
+    assert!(!surface.screen.text().contains('┴'), "no table is up yet");
     surface.type_at("/worktree ls\r");
+    surface.wait_for("┴");
     surface.wait_for("agents/second");
 
     // The first worktree is free now but dirty: removing it names the file and

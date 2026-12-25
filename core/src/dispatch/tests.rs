@@ -3,6 +3,7 @@ use servo_agent_sdk::EventPayload;
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::atomic::AtomicUsize;
 
+use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
 use servo_agent_sdk::{CommittedPayload, Event, SessionId, SessionOps, SessionRef};
 use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
@@ -11,6 +12,7 @@ use tokio::sync::Notify;
 mod checkpoint;
 
 use super::*;
+use crate::attention::tests::Heard;
 use crate::events::{DiscardEvents, EventSink, Fanout};
 
 struct Echo;
@@ -3654,4 +3656,31 @@ async fn a_linked_program_stays_beside_the_shims_through_a_reload_and_goes_with_
         std::fs::symlink_metadata(&link).is_err(),
         "gone with the shims"
     );
+}
+
+#[tokio::test]
+async fn the_owner_is_told_that_a_question_of_the_model_waits() {
+    let log = QuestionLog::default();
+    let report = ApprovalReport::new(ApprovalPolicy::Never).with_asks(true);
+    let requests = Arc::new(OwnerRequests::new(report));
+    let heard = Heard::by(&requests);
+    let call = CallId::from("call_1");
+    let clocks = Arc::new(CallClocks::default());
+    let host = model_host(&log, &requests, &call, &clocks, None);
+    let asking = tokio::spawn(async move {
+        host.ask_question(&QuestionRequest::new("which branch?"))
+            .await
+    });
+    let id = loop {
+        if let Some(EventPayload::QuestionRequested { question_id, .. }) = events(&log).first() {
+            break question_id.clone();
+        }
+        tokio::task::yield_now().await;
+    };
+    requests
+        .resolve_question(&id, QuestionReply::Answered("main".to_owned()))
+        .expect("the owner answers");
+    asking.await.expect("task").expect("answered");
+
+    assert_eq!(heard.lines(), ["Needs you: question"]);
 }

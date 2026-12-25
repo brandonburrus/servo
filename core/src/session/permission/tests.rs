@@ -18,6 +18,7 @@ use servo_agent_sdk::{
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+use crate::attention::tests::Heard;
 use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
 use crate::permissions::Permissions;
 use crate::{
@@ -1191,6 +1192,31 @@ async fn a_command_the_owner_typed_is_not_stopped_by_a_file_entry() {
     assert!(log.questions().is_empty());
 }
 
+#[tokio::test]
+async fn the_owner_is_told_that_a_permission_waits() {
+    let log = Log::default();
+    let asks = config(PermissionMode::All, &[("printf", PermissionVerdict::Ask)]);
+    let mut session = session(&["printf x", "printf y"], &asks, true, &log);
+    let heard = Heard::by(&session.approvals());
+
+    let answers = vec![PermissionAnswer::Once, PermissionAnswer::deny(None)];
+    answered(&mut session, &log, answers).await;
+
+    assert_eq!(heard.lines(), ["Needs you: permission"; 2]);
+}
+
+/// What the config decides holds nobody up.
+#[tokio::test]
+async fn the_owner_is_not_told_of_a_command_that_needs_no_answer() {
+    let log = Log::default();
+    let allows = config(PermissionMode::All, &[]);
+    let mut session = session(&["printf x"], &allows, true, &log);
+    let heard = Heard::by(&session.approvals());
+    run(&mut session).await;
+    assert_eq!(log.started(), ["printf x"]);
+    assert_eq!(heard.lines(), [""; 0]);
+}
+
 /// A session somebody is at, and what its agents share with it.
 struct Above {
     session: Session,
@@ -1272,6 +1298,25 @@ async fn an_agents_question_goes_to_the_owner_of_the_session_above_it() {
         above.log.answers(),
         [(PermissionDecision::Once, ApprovalBy::User, None)]
     );
+}
+
+/// Nobody is at the agent, so the session they have open is the one that calls them.
+#[tokio::test]
+async fn the_owner_is_told_once_that_an_agents_question_waits() {
+    let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+    let log = Log::default();
+    let mut agent = above.agent("1", &["touch /dev/null"], &log).await;
+    let heard = Heard::by(&above.session.approvals());
+    let by_the_agent = Heard::by(&agent.approvals());
+
+    let answering = async {
+        let id = above.log.question(0).await;
+        above.answer(&id, PermissionAnswer::Once);
+    };
+    tokio::join!(run(&mut agent), answering);
+
+    assert_eq!(heard.lines(), ["Needs you: permission"]);
+    assert_eq!(by_the_agent.lines(), [""; 0]);
 }
 
 #[tokio::test]
@@ -1533,9 +1578,11 @@ async fn an_answer_given_while_its_question_is_looked_at_again_counts() {
             for _ in 0..moments {
                 tokio::task::yield_now().await;
             }
-            owner.resolve_permission(&asked("touch /dev/zero"), PermissionAnswer::Once)
+            let id = asked("touch /dev/zero");
+            let taken = owner.resolve_permission(&id, PermissionAnswer::Once);
+            (id, taken)
         };
-        let (.., taken) = tokio::time::timeout(Duration::from_secs(20), async {
+        let (.., (id, taken)) = tokio::time::timeout(Duration::from_secs(20), async {
             tokio::join!(run(&mut first), run(&mut second), answering)
         })
         .await
@@ -1546,14 +1593,26 @@ async fn an_answer_given_while_its_question_is_looked_at_again_counts() {
         } else {
             PermissionDecision::Session
         };
-        assert_eq!(
-            above.log.answers(),
-            [
-                (PermissionDecision::Session, ApprovalBy::User, None),
-                (second, ApprovalBy::User, None),
-            ],
-            "after {moments}: {taken:?}"
-        );
+        // By question: which of the two is recorded first is up to the runtime.
+        let payloads = above.log.payloads();
+        let given: Vec<_> = payloads
+            .iter()
+            .filter_map(|payload| match payload {
+                EventPayload::PermissionResolved {
+                    permission_id,
+                    answer,
+                    ..
+                } => Some((*permission_id == id, *answer)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(given.len(), 2, "after {moments}: {given:?}");
+        for expected in [(false, PermissionDecision::Session), (true, second)] {
+            assert!(
+                given.contains(&expected),
+                "after {moments}: {taken:?} {given:?}"
+            );
+        }
     }
 }
 

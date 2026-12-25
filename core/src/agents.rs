@@ -33,6 +33,7 @@ pub(crate) use mail::{Doorbell, Mail, Report};
 use record::{Owed, Recorded};
 
 use crate::actor::{Settled, Started};
+use crate::attention::Moment;
 use crate::background::Background;
 use crate::child::{
     AgentOpen, By, ChildHost, CurrentSession, Lineage, Place, child_depth, child_hosting,
@@ -251,6 +252,23 @@ impl AgentTable {
     #[must_use]
     pub fn has_unread(&self) -> bool {
         self.mail().waiting()
+    }
+
+    /// How many have ended since `ms`. What ended an agent in an earlier process is not
+    /// always known, and was before.
+    pub(crate) fn ended_since(&self, ms: u64) -> usize {
+        self.all()
+            .iter()
+            .filter(|agent| agent.cell().ended_at_ms.is_some_and(|ended| ended >= ms))
+            .count()
+    }
+
+    /// Whether the owner stopped one that ended since `ms`.
+    pub(crate) fn owner_stopped_since(&self, ms: u64) -> bool {
+        self.all().iter().any(|agent| {
+            let cell = agent.cell();
+            cell.stopped == Some(Stop::Owner) && cell.ended_at_ms.is_some_and(|ended| ended >= ms)
+        })
     }
 
     /// The agents as the background service lists them.
@@ -559,6 +577,7 @@ fn with_use(info: AgentInfo, used: Used) -> AgentInfo {
 
 /// Start an agent below `lineage`'s session.
 pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<AgentHandle> {
+    let asked = Moment::now();
     // Held until the agent is in the log, so a shutdown that begins now waits for it.
     let building = lineage.children.begin_build()?;
     let hosting = &lineage.hosting;
@@ -641,6 +660,9 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
             "The owner started agent {number} ({}): {}",
             agent.label, spec.task
         ));
+        // Once there is an agent to wait for, so the work is not taken for over at once,
+        // and before its first step, so the turn that reads its answer is part of it.
+        place.tree.attention().owner_spoke(asked);
     }
     put_to_work(lineage, &agent);
     Ok(AgentHandle {
@@ -1316,6 +1338,14 @@ impl AgentHandle {
         }
     }
 
+    /// The agent has what was said to it at `asked`, which starts the clock if it was the
+    /// owner who said it.
+    fn heard(&self, asked: Moment) {
+        if self.by == By::Owner {
+            self.tree.attention().owner_spoke(asked);
+        }
+    }
+
     /// Tell the session that started the agent what someone else said to it.
     fn note_message(&self, message: &str) {
         let by = self.stop_by();
@@ -1334,7 +1364,7 @@ impl AgentHandle {
     }
 
     /// Put an agent that has ended back to work. `false` when someone else did first.
-    async fn continue_with(&self, message: &str) -> Result<bool> {
+    async fn continue_with(&self, message: &str, asked: Moment) -> Result<bool> {
         let agent = &self.agent;
         let Some(parent) = &self.parent else {
             return Err(Error::Invalid(format!(
@@ -1404,6 +1434,8 @@ impl AgentHandle {
         agent.seat.stands(AgentState::Queued);
         agent.changed.send_replace(AgentState::Queued);
         drop(building);
+        // Before its first step, as for a new agent.
+        self.heard(asked);
         put_to_work(parent, agent);
         Ok(true)
     }
@@ -1425,15 +1457,20 @@ impl ChildHandle for AgentHandle {
         if message.trim().is_empty() {
             return Err(Error::Invalid("there is nothing to send".to_owned()));
         }
+        let asked = Moment::now();
         let sent = loop {
             match self.agent.take_message(message) {
-                Reached::Queued => break AgentSent::Queued,
+                Reached::Queued => {
+                    self.heard(asked);
+                    break AgentSent::Queued;
+                }
                 Reached::Open(open) if open.started.tell(message).await? => {
+                    self.heard(asked);
                     break AgentSent::Delivered;
                 }
                 // It is closing, so there is nothing to tell until it has.
                 Reached::Open(_) | Reached::Closing => self.agent.ended().await,
-                Reached::Ended if self.continue_with(message).await? => {
+                Reached::Ended if self.continue_with(message, asked).await? => {
                     break AgentSent::Continued;
                 }
                 Reached::Ended => {}
@@ -1498,4 +1535,4 @@ impl ChildHandle for AgentHandle {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

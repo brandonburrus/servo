@@ -41,9 +41,9 @@ servo session move 01MAN5 ~/code/new-name
 
 ## Resuming
 
-**There is one operation with three spellings.** `servo -r`, `servo session resume`, and
-[`servo session attach`](detached-sessions.md#leaving-and-coming-back) take the same argument, find the
-same session, and take the same flags. `resume` is the documented name, and `attach`, planned, is its alias.
+**There is one operation with two spellings.** `servo -r` and `servo session resume` take the same argument,
+find the same session, and take the same flags. `resume` is the documented name. Joining a session that is
+running is planned as [a part of it](detached-sessions.md#leaving-and-coming-back), not as a command of its own.
 
 - **An ID or the start of one matches in either case**, here and in every other command that takes one.
 - **On plain `servo`** the word after `-r` is always the session, since no command can follow it. It is
